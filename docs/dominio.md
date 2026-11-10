@@ -49,6 +49,7 @@ Quien crea un proyecto queda como su `Admin`. En modo local hay un único usuari
 ### identity
 
 - **`Account`** — `username` único e inmutable como identificador de inicio de sesión; `email` opcional. Una cuenta desactivada no puede iniciar sesión ni recibir asignaciones nuevas, pero conserva su historial. Siempre queda al menos un `Admin` del servidor activo.
+- **`Password`** — al menos 8 caracteres, una letra mayúscula, una minúscula y un símbolo especial (cualquier carácter que no sea letra, dígito ni espacio). Solo se guarda su hash.
 - **`Session`** — dura 30 días; revocable. Cambiar o restablecer la contraseña revoca las demás sesiones.
 - **`TeamCode`** — código de registro; la primera cuenta de un servidor nuevo no lo necesita y queda como `Admin`. Regenerarlo invalida el anterior.
 - **`ApiToken`** — pertenece a una cuenta (normalmente de servicio) y hereda como máximo sus permisos.
