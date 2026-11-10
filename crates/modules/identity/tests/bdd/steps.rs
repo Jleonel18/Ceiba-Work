@@ -10,13 +10,32 @@ use cucumber::{given, then, when};
 
 use crate::IdentityWorld;
 
-async fn account_named(world: &IdentityWorld, username: &str) -> Account {
+async fn find_account(world: &IdentityWorld, username: &str) -> Option<Account> {
     world
         .accounts
         .find_by_username(&Username::new(username))
         .await
         .unwrap()
+}
+
+async fn account_named(world: &IdentityWorld, username: &str) -> Account {
+    find_account(world, username)
+        .await
         .unwrap_or_else(|| panic!("no account with username {username:?}"))
+}
+
+async fn register(
+    world: &IdentityWorld,
+    username: String,
+    password: String,
+) -> Result<(), RegisterAccountError> {
+    RegisterAccount::new(&world.accounts, &world.hasher, &world.events)
+        .execute(RegisterAccountCommand {
+            username,
+            password,
+            team_code: None,
+        })
+        .await
 }
 
 #[given("un servidor nuevo sin cuentas")]
@@ -24,19 +43,18 @@ async fn fresh_server(world: &mut IdentityWorld) {
     assert_eq!(world.accounts.count().await.unwrap(), 0);
 }
 
+#[given(expr = "que {string} ya creó la primera cuenta")]
+async fn first_account_already_created(world: &mut IdentityWorld, username: String) {
+    register(world, username, "Clave-de-Prueba".to_owned())
+        .await
+        .unwrap();
+}
+
 #[when(
     expr = "una persona se registra sin código del equipo con el nombre de usuario {string} y la contraseña {string}"
 )]
 async fn register_without_team_code(world: &mut IdentityWorld, username: String, password: String) {
-    let register = RegisterAccount::new(&world.accounts, &world.hasher, &world.events);
-    let result = register
-        .execute(RegisterAccountCommand {
-            username,
-            password,
-            team_code: None,
-        })
-        .await;
-    world.registration = Some(result);
+    world.registration = Some(register(world, username, password).await);
 }
 
 #[then(expr = "existe una cuenta activa con el nombre de usuario {string}")]
@@ -91,6 +109,19 @@ async fn registration_is_rejected(world: &mut IdentityWorld, reason: String) {
         world.registration,
         Some(Err(RegisterAccountError::Password(violation)))
     );
+}
+
+#[then("el registro se rechaza porque falta el código del equipo")]
+async fn registration_needs_team_code(world: &mut IdentityWorld) {
+    assert_eq!(
+        world.registration,
+        Some(Err(RegisterAccountError::TeamCodeRequired))
+    );
+}
+
+#[then(expr = "no existe la cuenta {string}")]
+async fn account_does_not_exist(world: &mut IdentityWorld, username: String) {
+    assert!(find_account(world, &username).await.is_none());
 }
 
 #[then("no existe ninguna cuenta")]

@@ -1,5 +1,5 @@
 use super::ports::{AccountRepository, EventPublisher, PasswordHasher, StorageError};
-use crate::domain::PasswordPolicyViolation;
+use crate::domain::{Account, Password, PasswordPolicyViolation, ServerRole, Username};
 
 /// Input of [`RegisterAccount`]: raw data as typed by the person.
 pub struct RegisterAccountCommand {
@@ -12,8 +12,22 @@ pub struct RegisterAccountCommand {
 /// Why a registration was rejected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RegisterAccountError {
+    /// Only the first person of a new server registers without a team code.
+    TeamCodeRequired,
     Password(PasswordPolicyViolation),
     Storage(StorageError),
+}
+
+impl From<PasswordPolicyViolation> for RegisterAccountError {
+    fn from(violation: PasswordPolicyViolation) -> Self {
+        Self::Password(violation)
+    }
+}
+
+impl From<StorageError> for RegisterAccountError {
+    fn from(error: StorageError) -> Self {
+        Self::Storage(error)
+    }
 }
 
 /// Use case: a person creates their own account (E1-1).
@@ -41,8 +55,22 @@ where
         &self,
         command: RegisterAccountCommand,
     ) -> Result<(), RegisterAccountError> {
-        // Red phase (BDD): signature only. The scenarios of E1-1 must fail here.
-        let _ = (self.accounts, self.hasher, self.events, command);
-        todo!("register the account: green iteration of E1-1")
+        // The first account of a new server needs no team code and becomes
+        // its admin. Registering with a team code arrives with E1-2.
+        let is_first_account = self.accounts.count().await? == 0;
+        if !is_first_account {
+            return Err(RegisterAccountError::TeamCodeRequired);
+        }
+
+        let password = Password::new(&command.password)?;
+        let (account, event) = Account::register(
+            Username::new(command.username),
+            self.hasher.hash(&password),
+            ServerRole::Admin,
+        );
+
+        self.accounts.save(&account).await?;
+        self.events.publish(event).await?;
+        Ok(())
     }
 }

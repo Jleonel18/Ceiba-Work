@@ -21,6 +21,12 @@ Característica: Primera cuenta del servidor
     Cuando una persona se registra sin código del equipo con el nombre de usuario "ana" y la contraseña "Clave-de-Ana"
     Entonces la contraseña guardada de la cuenta "ana" no es "Clave-de-Ana"
 
+  Escenario: Solo la primera persona se registra sin código del equipo
+    Dado que "ana" ya creó la primera cuenta
+    Cuando una persona se registra sin código del equipo con el nombre de usuario "luis" y la contraseña "Clave-de-Luis"
+    Entonces el registro se rechaza porque falta el código del equipo
+    Y no existe la cuenta "luis"
+
   Esquema del escenario: Se rechaza una contraseña que no cumple las reglas
     Cuando una persona se registra sin código del equipo con el nombre de usuario "ana" y la contraseña "<contraseña>"
     Entonces el registro se rechaza porque la contraseña <motivo>

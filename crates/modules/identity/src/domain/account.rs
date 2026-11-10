@@ -1,3 +1,4 @@
+use super::events::IdentityEvent;
 use super::password::PasswordHash;
 
 /// Role of an account at server (instance) level.
@@ -36,6 +37,25 @@ pub struct Account {
 }
 
 impl Account {
+    /// Creates a new, active account and the event that announces it.
+    pub fn register(
+        username: Username,
+        password_hash: PasswordHash,
+        server_role: ServerRole,
+    ) -> (Self, IdentityEvent) {
+        let event = IdentityEvent::AccountRegistered {
+            username: username.clone(),
+            server_role,
+        };
+        let account = Self {
+            username,
+            password_hash,
+            server_role,
+            active: true,
+        };
+        (account, event)
+    }
+
     pub fn username(&self) -> &Username {
         &self.username
     }

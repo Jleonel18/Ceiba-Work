@@ -20,15 +20,30 @@ impl Password {
     /// Validates the policy: at least [`Self::MIN_LENGTH`] characters, one
     /// uppercase letter, one lowercase letter and one symbol.
     pub fn new(plaintext: &str) -> Result<Self, PasswordPolicyViolation> {
-        // Red phase (BDD): signature only, no logic yet.
-        let _ = plaintext;
-        todo!("password policy: green iteration of E1-1")
+        if plaintext.chars().count() < Self::MIN_LENGTH {
+            return Err(PasswordPolicyViolation::TooShort);
+        }
+        if !plaintext.chars().any(char::is_uppercase) {
+            return Err(PasswordPolicyViolation::MissingUppercase);
+        }
+        if !plaintext.chars().any(char::is_lowercase) {
+            return Err(PasswordPolicyViolation::MissingLowercase);
+        }
+        if !plaintext.chars().any(is_symbol) {
+            return Err(PasswordPolicyViolation::MissingSymbol);
+        }
+        Ok(Self(plaintext.to_owned()))
     }
 
     /// The plaintext, for the password hasher only.
     pub fn expose(&self) -> &str {
         &self.0
     }
+}
+
+/// A symbol is anything that is not a letter, a digit or whitespace.
+fn is_symbol(character: char) -> bool {
+    !character.is_alphanumeric() && !character.is_whitespace()
 }
 
 /// One-way hash of a password, the only form in which it is stored.
