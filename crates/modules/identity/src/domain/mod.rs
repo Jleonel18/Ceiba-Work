@@ -1,0 +1,4 @@
+//! Pure domain of the identity module: aggregates, value objects, invariants
+//! and domain events.
+//!
+//! No I/O in this layer: no database, HTTP, filesystem or async runtime.

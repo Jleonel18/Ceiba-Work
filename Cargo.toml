@@ -1,0 +1,24 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/kernel",
+    "crates/modules/identity",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[workspace.dependencies]
+# Test-only: never linked into the shipped binaries.
+cucumber = "0.23"
+futures = "0.3"
