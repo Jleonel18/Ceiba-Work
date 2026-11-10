@@ -5,3 +5,6 @@
 //! its role before touching the domain.
 
 pub mod ports;
+mod register_account;
+
+pub use register_account::{RegisterAccount, RegisterAccountCommand, RegisterAccountError};

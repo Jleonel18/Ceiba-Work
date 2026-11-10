@@ -17,4 +17,5 @@ futures.workspace = true
 # libtest harness is disabled for this target.
 [[test]]
 name = "bdd"
+path = "tests/bdd/main.rs"
 harness = false

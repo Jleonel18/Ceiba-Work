@@ -2,3 +2,11 @@
 //! and domain events.
 //!
 //! No I/O in this layer: no database, HTTP, filesystem or async runtime.
+
+mod account;
+mod events;
+mod password;
+
+pub use account::{Account, ServerRole, Username};
+pub use events::IdentityEvent;
+pub use password::{Password, PasswordHash, PasswordPolicyViolation};
