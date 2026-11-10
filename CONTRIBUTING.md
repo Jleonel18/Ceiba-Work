@@ -71,6 +71,20 @@ git merge develop
 
 Después de que se fusione el pull request, borra la rama.
 
+## Metodología: BDD
+
+Cada historia sigue tres pasos, en iteraciones pequeñas que se revisan antes de continuar (decisión D16):
+
+1. **Escenarios.** Se escriben en Gherkin, en español, en `crates/modules/<módulo>/tests/features/<ID>-<descripcion>.feature`, con el ID de la historia como etiqueta (`@E1-1`).
+2. **Rojo.** Se escriben las definiciones de pasos contra los casos de uso y se comprueba que fallan.
+3. **Verde.** Se escribe el código mínimo que hace pasar los escenarios.
+
+Para ejecutar los escenarios de un módulo:
+
+```bash
+cargo test -p ceiba-identity --test bdd
+```
+
 ## Commits
 
 Formato [Conventional Commits](https://www.conventionalcommits.org/), en inglés, con el ID de la historia al final:
@@ -107,5 +121,5 @@ Las decisiones de [docs/decisiones.md](docs/decisiones.md) no son intocables, pe
 
 ## Pendiente de acordar
 
-- Diseño de los sprints y metodología de desarrollo (SDD, TDD u otra). Hasta entonces no hay una definición de «terminado» común.
+- Reparto de las historias por sprint.
 - Integración continua y protección de las ramas `main` y `develop`.

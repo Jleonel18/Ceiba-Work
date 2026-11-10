@@ -92,7 +92,7 @@ apps/
   web/                    empaquetado web
 ```
 
-Cada crate de `modules/` tiene `domain/` y `application/` (con `ports/`). El workspace todavía no existe; se crea en la primera historia técnica, cuando esté definido el diseño de los sprints.
+Cada crate de `modules/` tiene `domain/` y `application/` (con `ports/`). El workspace se crea de forma incremental: un crate aparece cuando lo necesita la primera historia que lo usa. Los escenarios de aceptación de cada módulo viven en su carpeta `tests/features/` (decisión D16).
 
 ## Micro-kernel y plugins
 

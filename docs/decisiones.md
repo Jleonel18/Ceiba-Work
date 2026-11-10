@@ -87,9 +87,15 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Decisión:** las ramas de trabajo salen de `develop` y vuelven por pull request; `main` solo recibe entregas.
 - **Por qué:** es un proyecto en grupo que trabaja con Scrum; `develop` integra el sprint sin desestabilizar lo publicado. El detalle está en [CONTRIBUTING.md](../CONTRIBUTING.md).
 
+## D16 · Desarrollo guiado por comportamiento (BDD)
+
+- **Decisión:** cada historia se desarrolla con BDD, empezando por el backend. Primero se escriben sus escenarios en Gherkin, en español y etiquetados con el ID de la historia; después las definiciones de pasos, que deben fallar; por último el código que los hace pasar. Los escenarios se ejecutan con `cucumber` contra los casos de uso, con adaptadores en memoria.
+- **Por qué:** las historias no traían criterios de aceptación. Los escenarios los fijan en un formato que el equipo revisa antes de que exista código y que después se ejecuta como prueba.
+- **Consecuencia:** una historia no está terminada mientras falle alguno de sus escenarios. `cucumber` es una dependencia solo de pruebas y no entra en los binarios.
+
 ## Sin decidir
 
-- Diseño de los sprints y metodología de desarrollo (SDD, TDD u otra variante).
+- Reparto de las historias por sprint.
 - Biblioteca de interfaz (Leptos es la propuesta).
 - Gramática del JQL y sus palabras clave en español.
 - Alcances de los tokens de API y contrato de la API pública.

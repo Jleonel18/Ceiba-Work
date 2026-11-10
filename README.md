@@ -10,7 +10,7 @@ GitHub, inteligencia artificial y correo se integran como plugins.
 
 ## Estado
 
-En planificación. Todavía no hay código: el diseño está en `docs/`.
+Primeros sprints: workspace de Cargo y pruebas de aceptación (BDD), empezando por el backend. El diseño está en `docs/`.
 
 ## Documentación
 
