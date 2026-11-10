@@ -1,0 +1,111 @@
+# Cómo contribuir a Ceiba Work
+
+Guía para quien se suma al equipo. Antes de escribir código, lee en este orden:
+
+1. [docs/decisiones.md](docs/decisiones.md) — qué se decidió y por qué.
+2. [docs/arquitectura.md](docs/arquitectura.md) — cómo está organizado el sistema.
+3. [docs/dominio.md](docs/dominio.md) — el vocabulario y las reglas del negocio.
+4. [docs/modelo-datos.md](docs/modelo-datos.md) — las tablas.
+
+Las historias de usuario están en Notion, página «Historias de Usuario». Cada una tiene un ID (`E4-1`) que se usa en ramas, commits y pull requests.
+
+## Ramas
+
+| Rama                         | Para qué                                                                 | Quién escribe en ella                                            |
+| ---------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| `main`                       | Lo publicado y estable. Cada commit es una versión entregable.           | Nadie directamente; solo recibe `develop` al cerrar una entrega. |
+| `develop`                    | Integración del trabajo terminado del sprint.                            | Nadie directamente; solo recibe pull requests.                   |
+| `feature/<ID>-<descripcion>` | Una historia de usuario.                                                 | Quien toma la historia.                                          |
+| `fix/<descripcion>`          | Corrección de un error que está en `develop`.                            | Quien lo corrige.                                                |
+| `docs/<descripcion>`         | Solo documentación.                                                      | Quien la escribe.                                                |
+| `chore/<descripcion>`        | Tareas técnicas sin historia: configuración, dependencias, CI.           | Quien la hace.                                                   |
+| `hotfix/<descripcion>`       | Error urgente en `main`. Sale de `main` y vuelve a `main` y a `develop`. | Quien lo corrige.                                                |
+
+Las ramas de trabajo siempre salen de `develop` y vuelven a `develop`. Nombres en minúsculas y con guiones: `feature/E4-1-crear-tareas`.
+
+```mermaid
+gitGraph
+  commit id: "inicial"
+  branch develop
+  checkout develop
+  branch feature/E4-1-crear-tareas
+  commit id: "agregado Issue"
+  commit id: "caso de uso"
+  checkout develop
+  merge feature/E4-1-crear-tareas
+  branch feature/E4-3-cambiar-estado
+  commit id: "transiciones"
+  checkout develop
+  merge feature/E4-3-cambiar-estado
+  checkout main
+  merge develop tag: "v0.1.0"
+```
+
+## Paso a paso para una historia
+
+Actualiza `develop` y crea tu rama desde ahí:
+
+```bash
+git switch develop
+```
+
+```bash
+git pull
+```
+
+```bash
+git switch -c feature/E4-1-crear-tareas
+```
+
+Trabaja y haz commits pequeños. Cuando termines, sube la rama:
+
+```bash
+git push -u origin feature/E4-1-crear-tareas
+```
+
+Abre un pull request **hacia `develop`** (no hacia `main`). Si `develop` avanzó mientras trabajabas, tráelo a tu rama antes de pedir revisión:
+
+```bash
+git merge develop
+```
+
+Después de que se fusione el pull request, borra la rama.
+
+## Commits
+
+Formato [Conventional Commits](https://www.conventionalcommits.org/), en inglés, con el ID de la historia al final:
+
+```
+feat(issues): create issue aggregate (E4-1)
+fix(workflow): reject deleting a status with issues (E5-1)
+docs: explain branching model
+```
+
+Tipos: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`. El ámbito entre paréntesis es el módulo (`issues`, `projects`, `kernel`…).
+
+## Pull requests
+
+- Uno por historia. Si la historia es grande, divídela en varios pull requests que tengan sentido por separado.
+- El título sigue el formato de los commits. La descripción dice qué historia resuelve y cómo probarlo.
+- Al menos una persona distinta del autor lo revisa antes de fusionar.
+- Si el cambio contradice un documento de `docs/`, el mismo pull request actualiza el documento.
+
+## Reglas de arquitectura que revisa quien revisa
+
+- El dominio no importa nada de entrada/salida (base de datos, HTTP, sistema de archivos).
+- Un módulo no importa el dominio de otro; se comunican por eventos o por puertos de consulta.
+- Los permisos se comprueban en el caso de uso, no en la interfaz.
+- Toda función nueva funciona en SQLite y en PostgreSQL.
+- Todo cambio de estado emite un evento de dominio.
+- Se usan los términos de [docs/dominio.md](docs/dominio.md), sin sinónimos.
+
+El detalle está en [docs/arquitectura.md](docs/arquitectura.md).
+
+## Cambiar una decisión
+
+Las decisiones de [docs/decisiones.md](docs/decisiones.md) no son intocables, pero no se cambian en silencio. Para cambiar una, abre un pull request que edite ese documento explicando el motivo, y espera el acuerdo del equipo antes de tocar el código.
+
+## Pendiente de acordar
+
+- Diseño de los sprints y metodología de desarrollo (SDD, TDD u otra). Hasta entonces no hay una definición de «terminado» común.
+- Integración continua y protección de las ramas `main` y `develop`.

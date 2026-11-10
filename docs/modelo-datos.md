@@ -1,0 +1,264 @@
+# Modelo de datos de Ceiba Work
+
+Esquema lógico único para los dos motores: SQLite en modo local y PostgreSQL en el servidor (autoalojado o en la nube). El dominio que lo origina está en [dominio.md](dominio.md).
+
+Los tipos del diagrama son lógicos. En PostgreSQL `uuid`, `json` y `timestamp` son tipos nativos (`uuid`, `jsonb`, `timestamptz`); en SQLite se guardan como texto con el mismo formato.
+
+Convenciones: identificadores UUID v7 generados por la aplicación (así un proyecto local se sube al servidor sin renumerar), fechas en UTC, secretos solo como hash.
+
+## Identidad, proyectos, flujo y planificación
+
+```mermaid
+erDiagram
+  ACCOUNT ||--o{ SESSION : abre
+  ACCOUNT ||--o{ API_TOKEN : emite
+  ACCOUNT ||--o{ MEMBERSHIP : tiene
+  PROJECT ||--|{ MEMBERSHIP : incluye
+  PROJECT ||--o{ PROJECT_KEY_ALIAS : conserva
+  PROJECT ||--|{ STATUS : define
+  PROJECT ||--|{ BOARD_COLUMN : muestra
+  BOARD_COLUMN ||--|{ STATUS : agrupa
+  PROJECT ||--o{ SPRINT : planifica
+  PROJECT ||--o{ VERSION : publica
+  PROJECT ||--o{ AUTOMATION_RULE : automatiza
+  PROJECT ||--o{ SAVED_FILTER : agrupa
+  ACCOUNT ||--o{ SAVED_FILTER : guarda
+  ACCOUNT {
+    uuid id PK
+    string username UK
+    string display_name
+    string email "opcional"
+    string password_hash
+    string kind "person o service"
+    string server_role "admin o user"
+    bool active
+  }
+  SESSION {
+    uuid id PK
+    uuid account_id FK
+    string token_hash UK
+    timestamp expires_at
+  }
+  API_TOKEN {
+    uuid id PK
+    uuid account_id FK
+    string token_hash UK
+    string scopes
+  }
+  PROJECT {
+    uuid id PK
+    string key UK
+    string name
+    text description
+    string board_mode "sprint o kanban"
+    int next_issue_number
+    uuid done_status_id FK
+    json rules
+    timestamp deleted_at
+  }
+  PROJECT_KEY_ALIAS {
+    string old_key PK
+    uuid project_id FK
+  }
+  MEMBERSHIP {
+    uuid project_id PK, FK
+    uuid account_id PK, FK
+    string role
+  }
+  BOARD_COLUMN {
+    uuid id PK
+    uuid project_id FK
+    string name
+    int position
+    int wip_limit "opcional"
+  }
+  STATUS {
+    uuid id PK
+    uuid project_id FK
+    uuid column_id FK
+    string name
+    string category
+    int position
+  }
+  SPRINT {
+    uuid id PK
+    uuid project_id FK
+    string name
+    string state
+    date start_date
+    date end_date
+    int committed_points
+    int completed_points
+  }
+  VERSION {
+    uuid id PK
+    uuid project_id FK
+    string name
+    string state
+    date release_date
+  }
+  SAVED_FILTER {
+    uuid id PK
+    uuid owner_id FK
+    uuid project_id FK
+    string name
+    json query "arbol canonico"
+    bool shared
+    json columns
+  }
+  AUTOMATION_RULE {
+    uuid id PK
+    uuid project_id FK
+    string trigger
+    json conditions
+    json actions
+    bool enabled
+  }
+```
+
+Además existe una fila única `INSTANCE_SETTINGS` con el hash del código de equipo y el idioma por defecto.
+
+## Tareas, eventos y plugins
+
+```mermaid
+erDiagram
+  PROJECT ||--o{ ISSUE : contiene
+  STATUS ||--o{ ISSUE : clasifica
+  SPRINT |o--o{ ISSUE : agrupa
+  VERSION |o--o{ ISSUE : entrega
+  ISSUE |o--o{ ISSUE : padre
+  ISSUE ||--o{ ISSUE_LABEL : etiqueta
+  ISSUE ||--o{ COMMENT : recibe
+  ISSUE ||--o{ WORKLOG : registra
+  ISSUE ||--o{ ATTACHMENT : adjunta
+  ISSUE ||--o{ WATCHER : observada
+  ACCOUNT ||--o{ WATCHER : observa
+  ISSUE |o--o{ CHANGE_EVENT : historial
+  PROJECT ||--o{ CHANGE_EVENT : actividad
+  CHANGE_EVENT ||--o{ NOTIFICATION : genera
+  ACCOUNT ||--o{ NOTIFICATION : recibe
+  PLUGIN_INSTALLATION ||--o{ PROJECT_PLUGIN : habilitado
+  PROJECT ||--o{ PROJECT_PLUGIN : usa
+  ISSUE ||--o{ EXTERNAL_LINK : vincula
+  PLUGIN_INSTALLATION ||--o{ EXTERNAL_LINK : aporta
+  ACCOUNT ||--o{ EXTERNAL_IDENTITY : vincula
+  ISSUE {
+    uuid id PK
+    uuid project_id FK
+    int number "unico por proyecto"
+    string type
+    string title
+    text description
+    uuid status_id FK
+    uuid parent_id FK
+    uuid assignee_id FK
+    uuid reporter_id FK
+    uuid sprint_id FK
+    uuid fix_version_id FK
+    string priority
+    int story_points
+    string rank "orden fraccionario"
+    date start_date
+    date due_date
+    int revision "concurrencia"
+    timestamp deleted_at
+  }
+  ISSUE_LABEL {
+    uuid issue_id PK, FK
+    string label PK
+  }
+  COMMENT {
+    uuid id PK
+    uuid issue_id FK
+    uuid author_id FK
+    text body_md
+    timestamp created_at
+  }
+  WORKLOG {
+    uuid id PK
+    uuid issue_id FK
+    uuid author_id FK
+    int seconds
+    timestamp started_at
+  }
+  ATTACHMENT {
+    uuid id PK
+    uuid issue_id FK
+    uuid uploader_id FK
+    string filename
+    string mime
+    int size_bytes
+    string blob_key
+  }
+  WATCHER {
+    uuid issue_id PK, FK
+    uuid account_id PK, FK
+  }
+  CHANGE_EVENT {
+    uuid id PK
+    uuid project_id FK
+    uuid issue_id FK
+    uuid actor_id FK
+    string kind
+    string field
+    json old_value
+    json new_value
+    string origin "usuario, regla o plugin"
+    timestamp occurred_at
+  }
+  NOTIFICATION {
+    uuid id PK
+    uuid recipient_id FK
+    uuid event_id FK
+    string reason
+    timestamp read_at
+  }
+  PLUGIN_INSTALLATION {
+    string plugin_id PK
+    string version
+    bool enabled
+    json settings
+  }
+  PROJECT_PLUGIN {
+    uuid project_id PK, FK
+    string plugin_id PK, FK
+    json settings
+  }
+  EXTERNAL_LINK {
+    uuid id PK
+    uuid issue_id FK
+    string plugin_id FK
+    string kind "rama, commit, pr, issue"
+    string external_id
+    string url
+    json state
+  }
+  EXTERNAL_IDENTITY {
+    uuid account_id PK, FK
+    string plugin_id PK
+    string external_user
+  }
+```
+
+Notas:
+
+- `ISSUE (project_id, number)` es único. La clave visible `APP-12` se compone al leer, por eso cambiar la clave del proyecto no toca las tareas.
+- `CHANGE_EVENT` solo admite inserciones. Sirve al historial de la tarea, a la actividad del proyecto y a los informes.
+- `EXTERNAL_LINK` y `EXTERNAL_IDENTITY` son genéricas para cualquier plugin; los secretos de un plugin (tokens de GitHub, API key de IA) se guardan cifrados aparte, no en `settings`.
+- Índices previstos: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id, rank)`, `ISSUE(assignee_id)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`, `NOTIFICATION(recipient_id, read_at)`.
+
+## Modo local
+
+El modo local usa el mismo esquema en un único archivo SQLite por espacio de trabajo:
+
+```
+<espacio-de-trabajo>/
+  ceiba.db                   base SQLite con todas las tablas de este documento
+  attachments/<blob_key>     contenido de los adjuntos
+```
+
+Para no tener dos modelos distintos, el modo local no elimina las tablas de identidad: al crear el espacio de trabajo se inserta una única fila en `ACCOUNT` (el usuario local, admin) y se le da membresía de admin en cada proyecto que crea. No hay contraseñas, sesiones ni código de equipo.
+
+Al subir un proyecto al servidor (E2-5) se exportan sus filas y adjuntos y se importan en PostgreSQL. Los UUID se conservan; las referencias al usuario local se sustituyen por la cuenta que lo sube, que queda como admin. Si la clave del proyecto ya existe en el servidor, se pide otra.
+
+Las garantías de integridad y seguridad están en [arquitectura.md](arquitectura.md).

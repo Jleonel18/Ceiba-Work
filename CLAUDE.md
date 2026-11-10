@@ -1,0 +1,55 @@
+# Ceiba Work
+
+Gestor de proyectos y tareas open source al estilo de Jira, escrito en Rust. Liviano, con modo local de escritorio, servidor para equipos y cliente web.
+
+## Estado
+
+Fase de planificación. Todavía no hay código ni workspace de Cargo; solo documentos de diseño en `docs/`. No asumas que existe un crate o comando hasta verlo en el repo.
+
+## Documentos que mandan
+
+- [docs/decisiones.md](docs/decisiones.md) — qué se decidió, por qué y qué sigue abierto.
+- [docs/arquitectura.md](docs/arquitectura.md) — micro-kernel, módulos hexagonales, plugins, automatización, persistencia, decisiones tomadas.
+- [docs/dominio.md](docs/dominio.md) — lenguaje ubicuo, roles, agregados, invariantes, diagrama de clases.
+- [docs/modelo-datos.md](docs/modelo-datos.md) — diagramas ER y disposición de archivos del modo local.
+- Historias de usuario: Notion, página «Historias de Usuario» dentro de «Jira Open Source». Se leen con el MCP de Notion. Cita siempre el ID de la historia (por ejemplo `E4-3`).
+
+Si un cambio contradice estos documentos, actualiza el documento en el mismo cambio o pregunta antes; no dejes que el código y el diseño diverjan.
+
+## Reglas de arquitectura
+
+- **Dependencias hacia adentro:** `domain` ← `application` ← adaptadores ← `apps`. El dominio no importa `sqlx`, `axum`, `tokio` ni nada de entrada/salida.
+- **Un módulo no importa el dominio de otro.** Se comunican por eventos de dominio o por puertos de consulta de la capa de aplicación.
+- **El kernel no conoce conceptos de negocio** (tarea, sprint). Solo bus de eventos, registro de plugins, puntos de extensión y tipos compartidos.
+- **Los plugins usan casos de uso, nunca repositorios**, y pasan por los mismos permisos que un usuario.
+- **La autorización va en la capa de aplicación:** cada caso de uso recibe el actor y comprueba el rol.
+- **Toda persistencia pasa por un puerto** con dos motores: SQLite (modo local) y PostgreSQL (servidor, autoalojado o en la nube). Una función nueva debe funcionar en ambos; no uses SQL propio de un solo motor fuera del adaptador.
+- **Los invariantes viven en el dominio**, en constructores y métodos de los agregados, no en los adaptadores ni en la interfaz.
+- **Todo cambio de estado emite un evento de dominio**; historial, avisos, informes, tiempo real y automatización dependen de ello.
+- **Peso:** antes de añadir una dependencia, valora su impacto en el tamaño del binario y el tiempo de compilación. Presupuesto en `docs/arquitectura.md`.
+
+## Convenciones
+
+- Código, identificadores, comentarios de código y mensajes de commit en inglés. Documentación de diseño y textos de la interfaz por defecto en español, con traducción al inglés (E13-5).
+- Usa los términos del lenguaje ubicuo de `docs/dominio.md` (`Issue`, `Status`, `Membership`…); no inventes sinónimos.
+- Identificadores UUID v7 generados en la aplicación. Fechas en UTC.
+- Errores de dominio como tipos propios por módulo; sin `unwrap` ni `expect` fuera de pruebas.
+- El dominio y los casos de uso deben poder probarse sin base de datos, con adaptadores en memoria.
+
+## Flujo de trabajo (Scrum)
+
+- El trabajo se organiza en sprints a partir de las historias de usuario de Notion.
+- **Pendiente de decidir:** el diseño de los sprints y la metodología de desarrollo (SDD, TDD u otra variante). Hasta que se decida, no asumas ninguna: pregunta antes de imponer un orden entre especificación, pruebas y código, y no des por hecha una definición de «terminado».
+- Ramas: `main` es lo publicado, `develop` integra el sprint. Una rama por historia o tarea técnica, siempre desde `develop` y de vuelta a `develop` por pull request: `feature/E4-1-crear-tareas`, `fix/...`, `docs/...`, `chore/...`. Detalle en [CONTRIBUTING.md](CONTRIBUTING.md).
+- Commits pequeños con el ID de la historia: `feat(issues): create issue aggregate (E4-1)`.
+- No hacer commit ni push sin que se pida.
+
+## Comandos
+
+Cuando exista el workspace:
+
+```bash
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```

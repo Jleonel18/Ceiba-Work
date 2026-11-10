@@ -1,0 +1,95 @@
+# Decisiones de diseño
+
+Registro de lo que se decidió antes de empezar a programar, con el motivo y lo que se descartó. Sirve para que quien llegue al proyecto entienda por qué las cosas son así. Para cambiar una decisión, sigue [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+Fecha de esta ronda: 10 de noviembre de 2026.
+
+## D1 · Rust en todo el sistema
+
+- **Decisión:** núcleo, servidor, escritorio e interfaz se escriben en Rust.
+- **Por qué:** el objetivo principal es una aplicación liviana y rápida; un solo lenguaje permite compartir el dominio entre servidor, escritorio y web.
+- **Descartado:** un backend en Rust con interfaz en JavaScript, que duplicaría modelos y validaciones.
+
+## D2 · Micro-kernel con núcleo modular hexagonal
+
+- **Decisión:** un kernel mínimo aloja plugins; el núcleo de negocio se divide en módulos (`identity`, `projects`, `issues`, `workflow`, `planning`, `search`, `notifications`, `insights`, `automation`) y cada uno sigue arquitectura hexagonal.
+- **Por qué:** las historias E16-1 a E16-3 piden añadir integraciones sin tocar el núcleo, y el sistema debe funcionar con distintas bases de datos y formas de uso. Los puertos aíslan el dominio de esos cambios.
+- **Consecuencia:** un módulo no importa el dominio de otro; se comunican por eventos o por puertos de consulta.
+
+## D3 · Plugins compilados ahora, WASM de terceros después
+
+- **Decisión:** GitHub, IA y correo son crates compilados dentro del binario. «Instalar» y «desinstalar» (E11-1, E11-2) son activar el plugin y purgar sus datos. El contrato del plugin es serializable para poder cargar plugins externos en WASM más adelante.
+- **Por qué:** un cargador dinámico engorda el binario y retrasa el núcleo, y todavía no hay plugins de terceros.
+- **Descartado por ahora:** carga dinámica desde el primer día.
+
+## D4 · Una sola interfaz: WASM en web y Tauri 2 en escritorio
+
+- **Decisión:** la interfaz se escribe una vez, compilada a WASM. En escritorio corre dentro de Tauri 2; en web, en el navegador. Leptos es la propuesta para la interfaz, aún sin confirmar.
+- **Por qué:** Tauri usa el webview del sistema operativo en vez de empaquetar un navegador, así que el instalador es pequeño. Una sola interfaz evita mantener dos.
+- **Metas de peso:** instalador ≤ 15 MB, binario del servidor ≤ 25 MB, arranque < 1 s. Se miden cuando exista la primera ventana.
+
+## D5 · SQLite en modo local, PostgreSQL en el servidor
+
+- **Decisión:** el modo local de escritorio guarda en un archivo SQLite. El servidor usa PostgreSQL, tanto autoalojado como en la nube. Ambos comparten el mismo esquema lógico.
+- **Por qué:** SQLite no necesita instalación y da transacciones e integridad referencial; PostgreSQL soporta el uso concurrente de un equipo. Dos motores SQL permiten un solo traductor de búsquedas.
+- **Descartado:** archivos JSON para el modo local (la historia E13-1 original), por las dudas sobre integridad y por obligar a un segundo motor de búsqueda en memoria.
+- **Abierto:** otros motores se añadirían como adaptadores nuevos.
+
+## D6 · El navegador es solo cliente del servidor
+
+- **Decisión:** el modo local existe solo en escritorio. La versión web siempre se conecta a un servidor.
+- **Por qué:** el navegador no ofrece un almacenamiento local fiable para datos de trabajo, y simplifica la seguridad.
+
+## D7 · Dos niveles de rol
+
+- **Decisión:** a nivel de servidor hay `Admin` y `User`; a nivel de proyecto hay `Admin`, `Member` y `ReadOnly`. El admin del servidor puede administrar cualquier proyecto.
+- **Por qué:** las historias usaban «admin» con dos significados y roles que no existían (líder, product owner, scrum master). El acceso del admin del servidor resuelve los proyectos que se quedan sin admin (E3-3).
+
+## D8 · Inicio de sesión por nombre de usuario; correo opcional
+
+- **Decisión:** la identidad es el `username`. El correo es un dato opcional que solo sirve para recibir avisos.
+- **Por qué:** E15-3 pide poder trabajar sin correo.
+- **Consecuencia:** no hay recuperación de contraseña por correo; la restablece el admin del servidor (E1-6).
+
+## D9 · Parecido a Jira, con reglas ajustables por proyecto
+
+- **Decisión:** un flujo de estados por proyecto con transiciones libres. Las columnas del tablero agrupan uno o más estados. El admin del proyecto decide: sprints en paralelo, qué pasa con las subtareas al borrar una tarea, si se publica una versión con tareas abiertas y cómo se mide el avance de las épicas.
+- **Por qué:** el producto debe sentirse como Jira, pero con valores por defecto simples para equipos pequeños.
+- **Valores por defecto:** un sprint activo a la vez, una columna por estado, borrar la tarea borra sus subtareas con aviso, y al publicar una versión se pregunta qué hacer con lo abierto.
+
+## D10 · Alias de claves y estado «hecho» por defecto
+
+- **Decisión:** al cambiar la clave de un proyecto, la anterior queda como alias permanente. Cada proyecto marca uno de sus estados de categoría hecho como el estado por defecto.
+- **Por qué:** los vínculos de GitHub, los commits inteligentes y los filtros referencian tareas por clave (E12-2, E12-5), y `#done` necesita saber a qué estado mover cuando hay varios en la categoría hecho.
+
+## D11 · Motor de automatización en el núcleo
+
+- **Decisión:** las reglas «cuando pasa X, si se cumple Y, hacer Z» las ejecuta un módulo del núcleo. Los plugins solo aportan disparadores y acciones nuevos.
+- **Por qué:** la historia E12-6 las pedía dentro de GitHub, pero así cualquier plugin futuro reutiliza el mismo motor y las reglas se gestionan en un solo lugar.
+
+## D12 · Un único registro de eventos de cambio
+
+- **Decisión:** todo cambio de estado emite un evento de dominio que se guarda en `CHANGE_EVENT`, solo de añadido.
+- **Por qué:** de ese registro salen el historial de la tarea (E4-7), la actividad del proyecto (E10-2), los informes (E10-1), los avisos (E9-1), el tiempo real (E13-2) y la automatización. Sin él, el burndown no se puede calcular.
+
+## D13 · IA con API key propia; servicio de Ceiba en el futuro
+
+- **Decisión:** el plugin de IA define un puerto de proveedor. Hoy solo existe el adaptador con API key del admin del servidor. El servicio de IA gestionado por Ceiba será otro adaptador (E14-6).
+- **Por qué:** ese servicio es el modelo de negocio previsto, pero no debe condicionar el núcleo ni exigir cobros dentro de una aplicación autoalojada.
+
+## D14 · Cuentas de servicio para agentes y aplicaciones externas
+
+- **Decisión:** un agente de IA externo o una aplicación de la suite Ceiba entra con el token de una cuenta de servicio, que tiene membresías y rol como cualquier cuenta.
+- **Por qué:** así los permisos existentes limitan qué proyectos ve (E14-5) sin un sistema de permisos paralelo.
+
+## D15 · Flujo de ramas con `main` y `develop`
+
+- **Decisión:** las ramas de trabajo salen de `develop` y vuelven por pull request; `main` solo recibe entregas.
+- **Por qué:** es un proyecto en grupo que trabaja con Scrum; `develop` integra el sprint sin desestabilizar lo publicado. El detalle está en [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+## Sin decidir
+
+- Diseño de los sprints y metodología de desarrollo (SDD, TDD u otra variante).
+- Biblioteca de interfaz (Leptos es la propuesta).
+- Gramática del JQL y sus palabras clave en español.
+- Alcances de los tokens de API y contrato de la API pública.

@@ -1,0 +1,233 @@
+# Arquitectura de Ceiba Work
+
+Ceiba Work es un gestor de proyectos y tareas open source al estilo de Jira, escrito en Rust. Este documento fija la arquitectura antes de escribir código. El dominio está en [dominio.md](dominio.md) y el modelo de datos en [modelo-datos.md](modelo-datos.md).
+
+## Objetivos que mandan sobre el diseño
+
+1. **Liviano y rápido.** Binarios pequeños, poco consumo de memoria, arranque inmediato.
+2. **Tres formas de uso con el mismo núcleo:** escritorio en modo local (sin servidor), escritorio conectado a un servidor, y navegador conectado a un servidor.
+3. **Extensible sin tocar el núcleo:** GitHub, IA y correo son plugins; el negocio añadirá más.
+4. **Parecido a Jira** en comportamiento, con reglas que el admin del proyecto puede ajustar.
+
+## Vista general
+
+```mermaid
+flowchart TB
+  subgraph apps[Aplicaciones]
+    desktop[Escritorio]
+    web[Web WASM]
+    server[Servidor HTTP y WebSocket]
+  end
+  subgraph core[Núcleo: módulos hexagonales]
+    identity
+    projects
+    issues
+    workflow
+    planning
+    search
+    notifications
+    insights
+    automation
+  end
+  kernel[Micro-kernel: bus de eventos, registro de plugins, puntos de extensión]
+  subgraph plugins[Plugins]
+    github[GitHub]
+    ai[IA]
+    email[Correo]
+  end
+  subgraph adapters[Adaptadores de salida]
+    sqlite[SQLite: modo local]
+    pg[PostgreSQL: servidor]
+    blobs[Almacén de adjuntos]
+  end
+  desktop --> core
+  server --> core
+  web -->|HTTP y WebSocket| server
+  core --> kernel
+  kernel --> plugins
+  adapters -.->|implementan puertos| core
+```
+
+Dos ideas se combinan:
+
+- **Micro-kernel a gran escala.** El kernel es mínimo: no sabe qué es una tarea. Solo ofrece el bus de eventos, el registro y ciclo de vida de plugins, los puntos de extensión y tipos compartidos (identificadores, reloj, actor que ejecuta una acción, errores).
+- **Hexagonal dentro de cada módulo.** Cada módulo del núcleo es un contexto delimitado con su dominio puro, sus casos de uso y sus puertos. Los adaptadores viven fuera.
+
+## Regla de dependencias
+
+```
+dominio  <-  aplicación (casos de uso + puertos)  <-  adaptadores  <-  apps
+```
+
+- `domain` no depende de nada externo: ni `sqlx`, ni `axum`, ni `tokio`, ni `serde_json` para lógica. Solo tipos del kernel compartido.
+- `application` define los puertos de entrada (casos de uso) y de salida (repositorios, reloj, almacén de blobs, publicador de eventos).
+- Un módulo nunca importa el dominio de otro. Se comunican por **eventos de dominio** o por **puertos de consulta** que el otro módulo expone en su capa de aplicación.
+- Los plugins solo ven la API pública del kernel y los casos de uso; nunca los repositorios.
+
+## Estructura del workspace (prevista)
+
+```
+crates/
+  kernel/                 bus de eventos, registro de plugins, puntos de extensión, tipos compartidos
+  modules/
+    identity/             cuentas, sesiones, código de equipo, tokens de API
+    projects/             proyectos, membresías, roles, plantillas, reglas del proyecto
+    issues/               tareas, comentarios, tiempo, adjuntos, observadores, historial
+    workflow/             estados, columnas del tablero, límites
+    planning/             sprints, backlog, versiones, hoja de ruta
+    search/               JQL, filtros guardados, vistas de lista, cambios en bloque, CSV
+    notifications/        avisos y canales
+    insights/             actividad e informes
+    automation/           reglas disparador-condición-acción
+  adapters/
+    storage-sql/          SQLite (modo local) y PostgreSQL (servidor), mismo esquema lógico
+    blobs-fs/             adjuntos en disco
+    http/                 API REST + WebSocket
+  plugins/
+    github/  ai/  email/
+  ui/                     interfaz compartida (WASM)
+apps/
+  server/                 binario del servidor
+  desktop/                app de escritorio
+  web/                    empaquetado web
+```
+
+Cada crate de `modules/` tiene `domain/` y `application/` (con `ports/`). El workspace todavía no existe; se crea en la primera historia técnica, cuando esté definido el diseño de los sprints.
+
+## Micro-kernel y plugins
+
+### Contrato
+
+Un plugin implementa un contrato único y **serializable** (todo lo que cruza la frontera son DTO, nunca tipos internos):
+
+```rust
+pub trait Plugin {
+    fn manifest(&self) -> PluginManifest;      // id, versión, permisos que pide, puntos que usa
+    fn install(&self, ctx: &InstallContext) -> Result<()>;   // crea su almacenamiento
+    fn uninstall(&self, ctx: &InstallContext) -> Result<()>; // purga sus datos
+    fn register(&self, registry: &mut ExtensionRegistry);    // se engancha a los puntos de extensión
+}
+```
+
+### Puntos de extensión
+
+| Punto                                 | Para qué                                          | Quién lo usa                |
+| ------------------------------------- | ------------------------------------------------- | --------------------------- |
+| Suscriptor de eventos                 | reaccionar a eventos de dominio                   | todos                       |
+| Canal de notificación                 | entregar avisos por otro medio                    | correo                      |
+| Disparador y acción de automatización | ampliar el motor de reglas                        | GitHub                      |
+| Panel de tarea                        | mostrar datos externos en la tarea                | GitHub (ramas, commits, PR) |
+| Ruta HTTP                             | recibir webhooks                                  | GitHub                      |
+| Trabajo programado                    | sincronización periódica                          | GitHub                      |
+| Proveedor de IA                       | generar texto y responder en el chat              | IA                          |
+| Almacenamiento propio                 | datos del plugin, aislados por espacio de nombres | todos                       |
+
+Los plugins actúan a través de los mismos casos de uso que la interfaz, con un **actor** propio, así que pasan por los mismos permisos (E3-3).
+
+### Instalación
+
+- **Fase 1 (ahora):** los plugins propios son crates compilados dentro del binario. «Instalar» es activarlos y ejecutar `install`; «desinstalar» es `uninstall` (purga de datos) y desactivarlos. Se instalan por instancia (admin del servidor, o el usuario en modo local) y se activan por proyecto (admin del proyecto).
+- **Fase 2 (futuro):** carga dinámica de plugins de terceros como componentes WASM, con el mismo contrato. Por eso el contrato es serializable desde el primer día.
+
+## Automatización (cómo funciona y por qué va en el núcleo)
+
+La historia E12-6 pide reglas como «PR fusionado → mover a Hecho». En vez de programar esa regla dentro del plugin de GitHub, el núcleo tiene un motor genérico y GitHub solo aporta piezas:
+
+- Una **regla** pertenece a un proyecto y tiene tres partes: un **disparador** (qué evento la activa), **condiciones** opcionales (filtros sobre la tarea o el evento) y una o más **acciones**.
+- El motor escucha el bus de eventos. Cuando llega un evento que coincide con el disparador de una regla activa, evalúa las condiciones y ejecuta las acciones llamando a casos de uso normales del núcleo.
+- El núcleo trae disparadores propios (tarea creada, estado cambiado, sprint cerrado) y acciones propias (cambiar estado, asignar, comentar, etiquetar).
+- Un plugin registra disparadores y acciones nuevos por el punto de extensión. GitHub registra «PR fusionado», «PR abierto», «rama creada».
+
+Ejemplo: `cuando github.pr_merged` · `si la tarea está en un estado "en curso"` · `entonces cambiar al estado hecho por defecto`.
+
+Ventajas: el mismo motor sirve a cualquier plugin futuro, las reglas se ven y editan en un solo lugar, y desinstalar GitHub solo desactiva las reglas que dependen de sus disparadores. Protecciones: las acciones se ejecutan con un actor «automatización» sujeto a permisos, y un evento causado por una regla lleva su origen para cortar bucles.
+
+Los commits inteligentes (E12-5) no son reglas: el plugin de GitHub los interpreta y llama a los casos de uso a nombre de la cuenta vinculada (E12-8).
+
+## Modos de uso y persistencia
+
+| Modo                 | Dónde corre el núcleo                        | Persistencia    | Cuentas              |
+| -------------------- | -------------------------------------------- | --------------- | -------------------- |
+| Escritorio local     | dentro de la app                             | SQLite          | un usuario implícito |
+| Servidor autoalojado | binario `server`                             | PostgreSQL      | sí                   |
+| Servidor en la nube  | binario `server`                             | PostgreSQL      | sí                   |
+| Web                  | en el servidor; el navegador solo es cliente | la del servidor | sí                   |
+
+El mismo núcleo corre en todos; solo cambia el adaptador que implementa los puertos de repositorio. Por ahora solo hay dos motores: SQLite para el modo local y PostgreSQL para el servidor, sea autoalojado o en la nube. Otros motores se añadirían como adaptadores nuevos sin tocar el núcleo.
+
+Los dos motores comparten el mismo esquema lógico ([modelo-datos.md](modelo-datos.md)), con migraciones separadas por dialecto. El adaptador evita funciones propias de un solo motor; donde no se puede (tipos JSON, búsqueda de texto), la diferencia queda encerrada en el adaptador.
+
+### Integridad y seguridad de los datos
+
+Comunes a ambos motores:
+
+- **Transacciones:** cada caso de uso se confirma entero o no se aplica; los eventos de cambio se guardan en la misma transacción que el cambio.
+- **Restricciones en la base:** claves foráneas, unicidad (`username`, clave de proyecto, número de tarea por proyecto) y valores permitidos, además de los invariantes del dominio.
+- **Migraciones versionadas** que se aplican al arrancar; la app no abre una base con un esquema más nuevo que el que conoce.
+- **Consultas siempre parametrizadas**, nunca texto concatenado.
+- **Historial solo de añadido:** los eventos de cambio no se editan ni se borran.
+- **Rutas saneadas:** los adjuntos se guardan por clave generada, no por el nombre que dio el usuario.
+
+Propias del modo local (SQLite):
+
+- Claves foráneas activadas y modo WAL, que resiste cortes de luz sin dejar la base a medias.
+- Un solo archivo de base por espacio de trabajo, con permisos solo para el usuario del sistema.
+- Copia de seguridad con el mecanismo de copia en caliente de SQLite, no copiando el archivo mientras está abierto.
+- Tokens y API keys en el llavero del sistema operativo, nunca en la base.
+
+Propias del servidor (PostgreSQL):
+
+- Conexión con usuario de mínimos privilegios y TLS cuando la base está en otra máquina.
+- Secretos de plugins cifrados en reposo con una clave que vive fuera de la base.
+- Copias diarias automáticas y copia manual (E13-4) mediante volcado de la base más el almacén de adjuntos.
+
+### Búsqueda
+
+El texto JQL (en español o inglés) se compila a un árbol de consulta canónico, independiente del idioma. Ese árbol se traduce a SQL parametrizado para el dialecto que corresponda. Los filtros guardados almacenan el árbol, así que un filtro escrito en español se muestra en inglés a quien use la interfaz en inglés.
+
+### Tiempo real
+
+El servidor publica los eventos de dominio por WebSocket. El cliente aplica sus cambios de forma optimista y los confirma o revierte al llegar la respuesta. Cada tarea lleva un número de revisión: si el cliente envía un cambio sobre una revisión vieja, el servidor fusiona cuando los campos no chocan y rechaza cuando sí. El orden por arrastre usa un rango fraccionario, que permite insertar entre dos tarjetas sin renumerar las demás.
+
+## Interfaz
+
+Una sola interfaz en Rust compilada a WASM, usada en el navegador y dentro de la ventana de escritorio. La interfaz habla con un puerto `Gateway` que tiene dos adaptadores: llamadas directas al núcleo (escritorio local) y HTTP + WebSocket (conectado y web).
+
+**Decidido: Tauri 2 para el escritorio, con Leptos como propuesta para la interfaz.** Tauri no empaqueta un navegador: usa el webview que ya trae el sistema operativo, por lo que el instalador y la memoria son una fracción de lo que pesa una app Electron. El núcleo corre nativo, no en el webview.
+
+**Objetivos de peso** (se miden en cuanto exista la primera ventana; son metas, no una condición para usar Tauri):
+
+- instalador de escritorio ≤ 15 MB;
+- binario del servidor ≤ 25 MB;
+- arranque en frío del escritorio < 1 s.
+
+## Inteligencia artificial
+
+El plugin de IA define un puerto `AiProvider` (completar texto, conversar con contexto del proyecto). Adaptadores:
+
+- **Ahora:** proveedor con API key propia del admin del servidor (E14-2).
+- **Futuro:** servicio de IA gestionado por Ceiba (E14-6), que es la línea de negocio prevista. Será otro adaptador del mismo puerto; la facturación vive en ese servicio, no en el núcleo.
+
+El chat integrado (E14-4) consulta el proyecto con los permisos del usuario que pregunta. Los agentes externos (E14-5) entran por la API pública con el token de una cuenta de servicio, que es una cuenta normal con membresías y rol.
+
+## Seguridad
+
+- Contraseñas con Argon2id. Sesiones opacas guardadas en el servidor (solo su hash), con 30 días de vigencia y revocables; cambiar la contraseña revoca las demás sesiones.
+- Tokens de API guardados como hash, con alcance limitado.
+- Autorización en la capa de aplicación: cada caso de uso recibe el actor y comprueba el rol antes de tocar el dominio.
+- Webhooks de GitHub verificados por firma HMAC y deduplicados por identificador de entrega.
+- El servidor termina HTTPS o se coloca detrás de un proxy que lo haga (E13-4).
+
+## Decisiones tomadas
+
+| #   | Decisión                                                                                                                  |
+| --- | ------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Plugins propios compilados con contrato serializable; WASM de terceros más adelante.                                      |
+| 2   | Una interfaz WASM para web y escritorio; Tauri 2 en escritorio, Leptos como propuesta de interfaz.                        |
+| 3   | SQLite en modo local; PostgreSQL en el servidor, autoalojado o en la nube.                                                |
+| 4   | El navegador es solo cliente del servidor; el modo local existe solo en escritorio.                                       |
+| 5   | El admin del servidor puede administrar cualquier proyecto.                                                               |
+| 6   | Motor de automatización genérico en el núcleo; los plugins aportan disparadores y acciones.                               |
+| 7   | Un flujo por proyecto con transiciones libres; valores por defecto simples y reglas ajustables por el admin del proyecto. |
+| 8   | IA con API key propia hoy; servicio gestionado de Ceiba como adaptador futuro.                                            |
+| 9   | Inicio de sesión por nombre de usuario; el correo es opcional.                                                            |
