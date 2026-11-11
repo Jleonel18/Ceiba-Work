@@ -4,5 +4,10 @@
 //! extension points and shared types (identifiers, clock, actor, errors).
 //! It knows nothing about business concepts such as issues or sprints.
 //!
-//! Intentionally empty for now: each piece is added by the first user story
-//! that needs it.
+//! Each piece is added by the first user story that needs it.
+
+mod clock;
+mod id;
+
+pub use clock::{Clock, InvalidTimestamp, SystemClock, Timestamp};
+pub use id::{Id, IdGenerator, InvalidId, UuidV7Generator};

@@ -19,6 +19,10 @@ unwrap_used = "deny"
 expect_used = "deny"
 
 [workspace.dependencies]
+ceiba-kernel = { path = "crates/kernel" }
+time = { version = "0.3", features = ["formatting", "parsing"] }
+uuid = { version = "1", default-features = false, features = ["std", "v7"] }
+
 # Test-only: never linked into the shipped binaries.
 cucumber = "0.23"
 futures = "0.3"

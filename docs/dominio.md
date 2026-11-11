@@ -48,7 +48,7 @@ Quien crea un proyecto queda como su `Admin`. En modo local hay un único usuari
 
 ### identity
 
-- **`Account`** — `username` único e inmutable como identificador de inicio de sesión; `email` opcional. Una cuenta desactivada no puede iniciar sesión ni recibir asignaciones nuevas, pero conserva su historial. Siempre queda al menos un `Admin` del servidor activo.
+- **`Account`** — `username` único e inmutable como identificador de inicio de sesión (el repositorio rechaza guardar una segunda cuenta con el mismo, también si llegan a la vez); `email` opcional. Una cuenta desactivada no puede iniciar sesión ni recibir asignaciones nuevas, pero conserva su historial. Siempre queda al menos un `Admin` del servidor activo.
 - **`Username`** — de 3 a 32 caracteres; solo letras minúsculas sin acento (`a`–`z`), dígitos, punto, guion bajo y guion. Empieza por una letra y termina en letra o dígito, sin dos caracteres especiales seguidos. No se normaliza: un nombre con mayúsculas se rechaza.
 - **`Password`** — al menos 8 caracteres, una letra mayúscula, una minúscula y un símbolo especial (cualquier carácter que no sea letra, dígito ni espacio). Solo se guarda su hash.
 - **`Session`** — dura 30 días; revocable. Cambiar o restablecer la contraseña revoca las demás sesiones.

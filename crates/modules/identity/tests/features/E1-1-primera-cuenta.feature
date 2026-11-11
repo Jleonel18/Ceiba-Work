@@ -17,6 +17,18 @@ Característica: Primera cuenta del servidor
     Cuando una persona se registra sin código del equipo con el nombre de usuario "ana" y la contraseña "Clave-de-Ana"
     Entonces se emite el evento "AccountRegistered" para la cuenta "ana"
 
+  Escenario: La cuenta recibe el identificador generado para ella
+    Dado que el próximo identificador generado es "019a6e5c-0000-7000-8000-000000000001"
+    Cuando una persona se registra sin código del equipo con el nombre de usuario "ana" y la contraseña "Clave-de-Ana"
+    Entonces la cuenta "ana" tiene el identificador "019a6e5c-0000-7000-8000-000000000001"
+
+  Escenario: El evento de registro lleva el identificador de la cuenta y el momento
+    Dado que el próximo identificador generado es "019a6e5c-0000-7000-8000-000000000001"
+    Y que el reloj marca "2026-11-10T15:00:00Z"
+    Cuando una persona se registra sin código del equipo con el nombre de usuario "ana" y la contraseña "Clave-de-Ana"
+    Entonces el evento "AccountRegistered" lleva el identificador "019a6e5c-0000-7000-8000-000000000001"
+    Y el evento "AccountRegistered" lleva el momento "2026-11-10T15:00:00Z"
+
   Escenario: La contraseña no se guarda en texto plano
     Cuando una persona se registra sin código del equipo con el nombre de usuario "ana" y la contraseña "Clave-de-Ana"
     Entonces la contraseña guardada de la cuenta "ana" no es "Clave-de-Ana"
@@ -26,6 +38,33 @@ Característica: Primera cuenta del servidor
     Cuando una persona se registra sin código del equipo con el nombre de usuario "luis" y la contraseña "Clave-de-Luis"
     Entonces el registro se rechaza porque falta el código del equipo
     Y no existe la cuenta "luis"
+
+  Escenario: Dos personas se registran a la vez en un servidor nuevo y solo una queda como admin
+    Cuando "ana" y "luis" se registran a la vez sin código del equipo
+    Entonces solo uno de los dos registros se acepta
+    Y el otro registro se rechaza porque falta el código del equipo
+    Y existe una sola cuenta
+    Y se emite un solo evento "AccountRegistered"
+
+  Escenario: Dos personas se registran a la vez con el mismo nombre de usuario y solo una lo consigue
+    Cuando "ana" y "ana" se registran a la vez sin código del equipo
+    Entonces solo uno de los dos registros se acepta
+    Y el otro registro se rechaza porque falta el código del equipo
+    Y existe una sola cuenta
+    Y se emite un solo evento "AccountRegistered"
+
+  Escenario: No se guarda una segunda cuenta con un nombre de usuario que ya está en uso
+    Dado que "ana" ya creó la primera cuenta
+    Cuando se intenta guardar otra cuenta con el nombre de usuario "ana"
+    Entonces el guardado se rechaza porque el nombre de usuario ya está en uso
+    Y existe una sola cuenta
+
+  Escenario: Dos cuentas con el mismo nombre de usuario se guardan a la vez y solo una queda
+    Dado que "ana" ya creó la primera cuenta
+    Cuando se intentan guardar a la vez dos cuentas con el nombre de usuario "luis"
+    Entonces solo uno de los dos guardados se acepta
+    Y el otro guardado se rechaza porque el nombre de usuario ya está en uso
+    Y existen 2 cuentas
 
   Esquema del escenario: Se rechaza una contraseña que no cumple las reglas
     Cuando una persona se registra sin código del equipo con el nombre de usuario "ana" y la contraseña "<contraseña>"

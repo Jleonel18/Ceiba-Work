@@ -9,8 +9,12 @@ mod steps;
 mod support;
 
 use ceiba_identity::application::RegisterAccountError;
+use ceiba_identity::application::ports::SaveOutcome;
 use cucumber::World;
-use support::{FakePasswordHasher, InMemoryAccountRepository, RecordingEventPublisher};
+use support::{
+    FakePasswordHasher, FixedClock, InMemoryAccountRepository, QueuedIdGenerator,
+    RecordingEventPublisher,
+};
 
 /// State shared by the steps of one scenario. Cucumber builds a fresh one
 /// per scenario, so scenarios never leak state into each other.
@@ -19,8 +23,14 @@ pub struct IdentityWorld {
     pub accounts: InMemoryAccountRepository,
     pub hasher: FakePasswordHasher,
     pub events: RecordingEventPublisher,
+    pub clock: FixedClock,
+    pub ids: QueuedIdGenerator,
     /// Result of the last registration attempt.
     pub registration: Option<Result<(), RegisterAccountError>>,
+    /// Results of the registrations attempted at the same time.
+    pub simultaneous: Vec<Result<(), RegisterAccountError>>,
+    /// Outcomes of the accounts saved straight through the repository.
+    pub saves: Vec<SaveOutcome>,
 }
 
 fn main() {

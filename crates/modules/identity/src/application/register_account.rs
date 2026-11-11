@@ -1,6 +1,10 @@
-use super::ports::{AccountRepository, EventPublisher, PasswordHasher, StorageError};
+use ceiba_kernel::{Clock, IdGenerator};
+
+use super::ports::{
+    AccountRepository, EventPublisher, PasswordHasher, SaveFirstOutcome, StorageError,
+};
 use crate::domain::{
-    Account, Password, PasswordPolicyViolation, ServerRole, Username, UsernameViolation,
+    Account, AccountId, Password, PasswordPolicyViolation, ServerRole, Username, UsernameViolation,
 };
 
 /// Input of [`RegisterAccount`]: raw data as typed by the person.
@@ -40,23 +44,29 @@ impl From<StorageError> for RegisterAccountError {
 }
 
 /// Use case: a person creates their own account (E1-1).
-pub struct RegisterAccount<'a, A, H, E> {
+pub struct RegisterAccount<'a, A, H, E, C, G> {
     accounts: &'a A,
     hasher: &'a H,
     events: &'a E,
+    clock: &'a C,
+    ids: &'a G,
 }
 
-impl<'a, A, H, E> RegisterAccount<'a, A, H, E>
+impl<'a, A, H, E, C, G> RegisterAccount<'a, A, H, E, C, G>
 where
     A: AccountRepository,
     H: PasswordHasher,
     E: EventPublisher,
+    C: Clock,
+    G: IdGenerator,
 {
-    pub fn new(accounts: &'a A, hasher: &'a H, events: &'a E) -> Self {
+    pub fn new(accounts: &'a A, hasher: &'a H, events: &'a E, clock: &'a C, ids: &'a G) -> Self {
         Self {
             accounts,
             hasher,
             events,
+            clock,
+            ids,
         }
     }
 
@@ -66,17 +76,27 @@ where
     ) -> Result<(), RegisterAccountError> {
         // The first account of a new server needs no team code and becomes
         // its admin. Registering with a team code arrives with E1-2.
-        let is_first_account = self.accounts.count().await? == 0;
-        if !is_first_account {
+        //
+        // This count is only an early exit that spares hashing a password
+        // for nothing; it can be stale, so `save_first` below has the last
+        // word.
+        if self.accounts.count().await? > 0 {
             return Err(RegisterAccountError::TeamCodeRequired);
         }
 
         let username = Username::new(&command.username)?;
         let password = Password::new(&command.password)?;
-        let (account, event) =
-            Account::register(username, self.hasher.hash(&password), ServerRole::Admin);
+        let (account, event) = Account::register(
+            AccountId::new(self.ids.generate()),
+            username,
+            self.hasher.hash(&password),
+            ServerRole::Admin,
+            self.clock.now(),
+        );
 
-        self.accounts.save(&account).await?;
+        if self.accounts.save_first(&account).await? == SaveFirstOutcome::NotFirst {
+            return Err(RegisterAccountError::TeamCodeRequired);
+        }
         self.events.publish(event).await?;
         Ok(())
     }

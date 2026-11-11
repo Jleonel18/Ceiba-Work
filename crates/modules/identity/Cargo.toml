@@ -9,6 +9,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+ceiba-kernel.workspace = true
+
 [dev-dependencies]
 cucumber.workspace = true
 futures.workspace = true

@@ -93,6 +93,14 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Por qué:** las historias no traían criterios de aceptación. Los escenarios los fijan en un formato que el equipo revisa antes de que exista código y que después se ejecuta como prueba.
 - **Consecuencia:** una historia no está terminada mientras falle alguno de sus escenarios. `cucumber` es una dependencia solo de pruebas y no entra en los binarios.
 
+## D17 · Identificadores y tiempo en el kernel
+
+- **Decisión:** el kernel ofrece `Id` (UUID versión 7, con el crate `uuid`), `Timestamp` (instante en UTC con precisión de milisegundos, con el crate `time`) y dos puertos compartidos por todos los módulos: `Clock` e `IdGenerator`. Los casos de uso piden la hora y los identificadores a esos puertos; nunca al sistema operativo.
+- **Por qué:** un instante en UTC significa lo mismo en una PC y en un servidor con otra zona horaria, así que un proyecto local se sube sin convertir fechas; la zona horaria solo se aplica al mostrar la fecha en la interfaz. Con los puertos, las pruebas fijan la hora y los identificadores. Los módulos usan los tipos del kernel y no dependen de `uuid` ni de `time` directamente.
+- **Consecuencia:** los adaptadores SQL guardan los instantes siempre en UTC (`timestamptz` en PostgreSQL, texto RFC 3339 terminado en `Z` en SQLite). Todo evento de dominio lleva su momento.
+- **Descartado:** un `Timestamp` propio sin biblioteca de fechas, que obligaba a escribir a mano la lectura y escritura de fechas; y crear el identificador dentro del caso de uso sin puerto, que no dejaba fijarlo en las pruebas.
+- **Pendiente:** el actor de los eventos, que se decide cuando el kernel tenga el tipo de actor.
+
 ## Sin decidir
 
 - Reparto de las historias por sprint.

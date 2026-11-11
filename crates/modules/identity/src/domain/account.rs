@@ -1,5 +1,21 @@
+use ceiba_kernel::{Id, Timestamp};
+
 use super::events::IdentityEvent;
 use super::password::PasswordHash;
+
+/// Identifier of an [`Account`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AccountId(Id);
+
+impl AccountId {
+    pub fn new(id: Id) -> Self {
+        Self(id)
+    }
+
+    pub fn as_id(&self) -> Id {
+        self.0
+    }
+}
 
 /// Role of an account at server (instance) level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +100,7 @@ fn is_separator(character: char) -> bool {
 /// that keep its invariants.
 #[derive(Debug, Clone)]
 pub struct Account {
+    id: AccountId,
     username: Username,
     password_hash: PasswordHash,
     server_role: ServerRole,
@@ -93,21 +110,30 @@ pub struct Account {
 impl Account {
     /// Creates a new, active account and the event that announces it.
     pub fn register(
+        id: AccountId,
         username: Username,
         password_hash: PasswordHash,
         server_role: ServerRole,
+        now: Timestamp,
     ) -> (Self, IdentityEvent) {
         let event = IdentityEvent::AccountRegistered {
+            account_id: id,
             username: username.clone(),
             server_role,
+            occurred_at: now,
         };
         let account = Self {
+            id,
             username,
             password_hash,
             server_role,
             active: true,
         };
         (account, event)
+    }
+
+    pub fn id(&self) -> AccountId {
+        self.id
     }
 
     pub fn username(&self) -> &Username {
