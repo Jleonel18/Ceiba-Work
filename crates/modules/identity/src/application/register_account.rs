@@ -88,16 +88,26 @@ where
         let password = Password::new(&command.password)?;
         let (account, event) = Account::register(
             AccountId::new(self.ids.generate()),
+            self.ids.generate(),
             username,
             self.hasher.hash(&password),
             ServerRole::Admin,
             self.clock.now(),
         );
 
-        if self.accounts.save_first(&account).await? == SaveFirstOutcome::NotFirst {
+        // Account and event are stored together or not at all.
+        let outcome = self
+            .accounts
+            .save_first(&account, std::slice::from_ref(&event))
+            .await?;
+        if outcome == SaveFirstOutcome::NotFirst {
             return Err(RegisterAccountError::TeamCodeRequired);
         }
-        self.events.publish(event).await?;
+
+        // The event is already safe in storage. Telling the listeners is
+        // best effort: failing here must not report as failed a registration
+        // that did happen.
+        let _ = self.events.publish(event).await;
         Ok(())
     }
 }

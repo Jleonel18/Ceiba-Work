@@ -128,6 +128,8 @@ classDiagram
     +ServerRole serverRole
     +AccountKind kind
     +bool active
+    +Timestamp createdAt
+    +Timestamp updatedAt
     +changePassword()
     +deactivate()
   }

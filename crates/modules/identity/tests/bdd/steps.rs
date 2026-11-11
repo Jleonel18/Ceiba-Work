@@ -1,13 +1,12 @@
 //! Step definitions: the glue between the Gherkin sentences (Spanish) and
 //! the use cases of the identity module.
 
-use ceiba_identity::application::ports::{AccountRepository, SaveOutcome};
+use ceiba_identity::application::ports::AccountRepository;
 use ceiba_identity::application::{RegisterAccount, RegisterAccountCommand, RegisterAccountError};
 use ceiba_identity::domain::{
-    Account, AccountId, IdentityEvent, PasswordHash, PasswordPolicyViolation, ServerRole, Username,
-    UsernameViolation,
+    Account, IdentityEvent, PasswordPolicyViolation, ServerRole, Username, UsernameViolation,
 };
-use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
+use ceiba_kernel::{Id, Timestamp};
 use cucumber::{given, then, when};
 
 use crate::IdentityWorld;
@@ -34,18 +33,6 @@ fn registered_event(world: &IdentityWorld) -> IdentityEvent {
     let published = world.events.published();
     assert_eq!(published.len(), 1, "expected exactly one event");
     published.into_iter().next().unwrap()
-}
-
-/// A brand-new account, not saved yet, with its own identifier.
-fn new_account(world: &IdentityWorld, username: &str) -> Account {
-    let (account, _event) = Account::register(
-        AccountId::new(world.ids.generate()),
-        Username::new(username).unwrap(),
-        PasswordHash::new("hashed:Clave-de-Prueba"),
-        ServerRole::User,
-        world.clock.now(),
-    );
-    account
 }
 
 async fn register(
@@ -127,41 +114,6 @@ async fn exactly_one_account(world: &mut IdentityWorld) {
 async fn exactly_one_event(world: &mut IdentityWorld, event_name: String) {
     let names: Vec<_> = world.events.published().iter().map(|e| e.name()).collect();
     assert_eq!(names, [event_name.as_str()]);
-}
-
-#[when(expr = "se intenta guardar otra cuenta con el nombre de usuario {string}")]
-async fn save_another_account(world: &mut IdentityWorld, username: String) {
-    let account = new_account(world, &username);
-    world.saves = vec![world.accounts.save(&account).await.unwrap()];
-}
-
-#[when(expr = "se intentan guardar a la vez dos cuentas con el nombre de usuario {string}")]
-async fn save_two_accounts_at_the_same_time(world: &mut IdentityWorld, username: String) {
-    let first = new_account(world, &username);
-    let second = new_account(world, &username);
-    assert_ne!(first.id(), second.id());
-    let (first, second) = futures::join!(world.accounts.save(&first), world.accounts.save(&second));
-    world.saves = vec![first.unwrap(), second.unwrap()];
-}
-
-#[then("solo uno de los dos guardados se acepta")]
-async fn only_one_save_is_accepted(world: &mut IdentityWorld) {
-    let saved = world.saves.iter().filter(|o| **o == SaveOutcome::Saved);
-    assert_eq!(saved.count(), 1, "outcomes: {:?}", world.saves);
-}
-
-#[then(regex = "^el (?:otro )?guardado se rechaza porque el nombre de usuario ya está en uso$")]
-async fn save_is_rejected_as_taken(world: &mut IdentityWorld) {
-    let taken = world
-        .saves
-        .iter()
-        .filter(|o| **o == SaveOutcome::UsernameTaken);
-    assert_eq!(taken.count(), 1, "outcomes: {:?}", world.saves);
-}
-
-#[then(expr = "existen {int} cuentas")]
-async fn account_count_is(world: &mut IdentityWorld, expected: u64) {
-    assert_eq!(world.accounts.count().await.unwrap(), expected);
 }
 
 #[then(expr = "existe una cuenta activa con el nombre de usuario {string}")]

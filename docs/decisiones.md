@@ -92,6 +92,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Decisión:** cada historia se desarrolla con BDD, empezando por el backend. Primero se escriben sus escenarios en Gherkin, en español y etiquetados con el ID de la historia; después las definiciones de pasos, que deben fallar; por último el código que los hace pasar. Los escenarios se ejecutan con `cucumber` contra los casos de uso, con adaptadores en memoria.
 - **Por qué:** las historias no traían criterios de aceptación. Los escenarios los fijan en un formato que el equipo revisa antes de que exista código y que después se ejecuta como prueba.
 - **Consecuencia:** una historia no está terminada mientras falle alguno de sus escenarios. `cucumber` es una dependencia solo de pruebas y no entra en los binarios.
+- **Alcance:** los escenarios Gherkin describen el comportamiento visto desde los casos de uso. El contrato técnico de un puerto se prueba con una batería en Rust (decisión D18), no con Gherkin.
 
 ## D17 · Identificadores y tiempo en el kernel
 
@@ -100,6 +101,15 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Consecuencia:** los adaptadores SQL guardan los instantes siempre en UTC (`timestamptz` en PostgreSQL, texto RFC 3339 terminado en `Z` en SQLite). Todo evento de dominio lleva su momento.
 - **Descartado:** un `Timestamp` propio sin biblioteca de fechas, que obligaba a escribir a mano la lectura y escritura de fechas; y crear el identificador dentro del caso de uso sin puerto, que no dejaba fijarlo en las pruebas.
 - **Pendiente:** el actor de los eventos, que se decide cuando el kernel tenga el tipo de actor.
+
+## D18 · Adaptadores SQL: contrato compartido y eventos en la misma transacción
+
+- **Decisión:** los adaptadores de persistencia viven en `crates/adapters/storage-sql`, con `sqlx` sobre `tokio`, un motor por feature de Cargo (`sqlite`, `postgres`) y migraciones por dialecto incrustadas en el binario. Cada puerto de repositorio tiene una batería de contrato en el módulo `testing` de su crate, que deben pasar el adaptador en memoria, el de SQLite y el de PostgreSQL.
+- **Eventos:** el repositorio guarda el agregado junto con los eventos que produjo, en una sola transacción (`save(cuenta, eventos)`). No hay una unidad de trabajo general: un caso de uso cambia un agregado, y los demás módulos se enteran por eventos. Los eventos se guardan en `change_event` (D12) con su contenido en JSON, que se genera con `serde_json` solo dentro del adaptador.
+- **Por qué:** así un fallo no deja un cambio sin su evento ni un evento sin su cambio, que es de lo que dependen historial, avisos, informes y automatización. La batería compartida garantiza que los tres adaptadores se comportan igual, también cuando dos operaciones llegan a la vez.
+- **Consecuencia:** dominio y casos de uso siguen sin `sqlx`, `tokio` ni `serde`. Las pruebas de PostgreSQL necesitan un servidor (`docker compose up -d` y la variable `CEIBA_TEST_POSTGRES_URL`); sin ella se omiten con un aviso.
+- **Descartado:** una unidad de trabajo que abra transacciones desde el caso de uso, por su complejidad y porque invita a transacciones que cruzan módulos.
+- **Pendiente:** la entrega fiable de los eventos a los suscriptores, que se diseña con el bus de eventos del kernel leyendo de `change_event`; hoy `EventPublisher` avisa después de guardar, sin garantía. TLS hacia PostgreSQL, junto con el binario del servidor.
 
 ## Sin decidir
 

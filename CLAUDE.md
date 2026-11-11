@@ -58,3 +58,11 @@ Solo los escenarios BDD de un módulo:
 ```bash
 cargo test -p ceiba-identity --test bdd
 ```
+
+Las pruebas del adaptador de PostgreSQL necesitan un servidor; sin la variable se omiten con un aviso:
+
+```bash
+docker compose up -d
+export CEIBA_TEST_POSTGRES_URL=postgres://ceiba:ceiba@localhost:54329/postgres
+cargo test -p ceiba-storage-sql
+```

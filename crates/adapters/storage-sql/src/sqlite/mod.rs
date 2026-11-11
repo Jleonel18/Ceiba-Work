@@ -1,0 +1,92 @@
+//! SQLite: the storage of the local mode, one database file per workspace.
+
+mod account;
+
+use std::path::Path;
+
+use ceiba_identity::application::ports::StorageError;
+use ceiba_kernel::Timestamp;
+use sqlx::SqlitePool;
+use sqlx::migrate::Migrator;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+
+pub use account::SqliteAccountRepository;
+
+use crate::error::storage_error;
+
+/// Versioned migrations of the SQLite dialect, embedded in the binary.
+static MIGRATOR: Migrator = sqlx::migrate!("migrations/sqlite");
+
+/// An open SQLite database with its schema up to date.
+#[derive(Debug, Clone)]
+pub struct SqliteStorage {
+    pool: SqlitePool,
+}
+
+impl SqliteStorage {
+    /// Opens the database file, creating it if it does not exist, and applies
+    /// the pending migrations. It refuses a database whose schema is newer
+    /// than the one this version knows.
+    pub async fn open(path: &Path) -> Result<Self, StorageError> {
+        create_private_file(path).map_err(storage_error)?;
+
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            // Enforce the references between tables.
+            .foreign_keys(true)
+            // Write-ahead log: survives a power cut without a half-written
+            // database, and readers do not block the writer.
+            .journal_mode(SqliteJournalMode::Wal);
+        let pool = SqlitePoolOptions::new()
+            .connect_with(options)
+            .await
+            .map_err(storage_error)?;
+
+        MIGRATOR.run(&pool).await.map_err(storage_error)?;
+        Ok(Self { pool })
+    }
+
+    pub fn accounts(&self) -> SqliteAccountRepository {
+        SqliteAccountRepository::new(self.pool.clone())
+    }
+
+    /// Closes every connection. Dropping the storage closes them too, but in
+    /// the background; this waits until it is done.
+    pub async fn close(self) {
+        self.pool.close().await;
+    }
+}
+
+/// Instants are stored as text in UTC, always with milliseconds, so they
+/// sort as text: `2026-11-10T15:00:00.000Z`.
+fn timestamp_to_text(timestamp: Timestamp) -> String {
+    let instant = timestamp.as_utc_date_time();
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        instant.year(),
+        instant.month() as u8,
+        instant.day(),
+        instant.hour(),
+        instant.minute(),
+        instant.second(),
+        instant.millisecond(),
+    )
+}
+
+fn timestamp_from_text(text: &str) -> Result<Timestamp, StorageError> {
+    Timestamp::parse_rfc3339(text)
+        .map_err(|_| storage_error(format!("stored instant {text:?} is not valid")))
+}
+
+/// Creates the database file readable and writable by its owner only, so no
+/// other user of the machine can read it. An existing file is left as it is.
+fn create_private_file(path: &Path) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map(|_file| ())
+}

@@ -1,0 +1,30 @@
+[package]
+name = "ceiba-storage-sql"
+description = "SQL storage adapters: SQLite (local mode) and PostgreSQL (server)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# One feature per engine, so the desktop app does not link the PostgreSQL
+# driver and the server does not link SQLite.
+sqlite = ["sqlx/sqlite-bundled"]
+postgres = ["sqlx/postgres", "sqlx/time", "dep:time"]
+
+[dependencies]
+ceiba-identity.workspace = true
+ceiba-kernel.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+time = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Enables both engines for this crate's own tests.
+ceiba-storage-sql = { path = ".", features = ["sqlite", "postgres"] }
+ceiba-identity = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+tokio.workspace = true

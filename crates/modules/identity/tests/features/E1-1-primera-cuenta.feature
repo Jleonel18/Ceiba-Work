@@ -53,19 +53,6 @@ Característica: Primera cuenta del servidor
     Y existe una sola cuenta
     Y se emite un solo evento "AccountRegistered"
 
-  Escenario: No se guarda una segunda cuenta con un nombre de usuario que ya está en uso
-    Dado que "ana" ya creó la primera cuenta
-    Cuando se intenta guardar otra cuenta con el nombre de usuario "ana"
-    Entonces el guardado se rechaza porque el nombre de usuario ya está en uso
-    Y existe una sola cuenta
-
-  Escenario: Dos cuentas con el mismo nombre de usuario se guardan a la vez y solo una queda
-    Dado que "ana" ya creó la primera cuenta
-    Cuando se intentan guardar a la vez dos cuentas con el nombre de usuario "luis"
-    Entonces solo uno de los dos guardados se acepta
-    Y el otro guardado se rechaza porque el nombre de usuario ya está en uso
-    Y existen 2 cuentas
-
   Esquema del escenario: Se rechaza una contraseña que no cumple las reglas
     Cuando una persona se registra sin código del equipo con el nombre de usuario "ana" y la contraseña "<contraseña>"
     Entonces el registro se rechaza porque la contraseña <motivo>

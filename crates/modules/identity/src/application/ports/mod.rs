@@ -49,7 +49,11 @@ pub trait AccountRepository {
         username: &Username,
     ) -> impl Future<Output = Result<Option<Account>, StorageError>> + Send;
 
-    /// Saves a new account, or the changes of one that already exists.
+    /// Saves a new account, or the changes of one that already exists,
+    /// together with the events that change produced.
+    ///
+    /// Account and events are stored in one transaction: either all of them
+    /// are saved or none is. A refused save stores no event.
     ///
     /// A username belongs to one account only. The check and the save are
     /// one atomic operation: when several accounts with the same username
@@ -57,15 +61,19 @@ pub trait AccountRepository {
     fn save(
         &self,
         account: &Account,
+        events: &[IdentityEvent],
     ) -> impl Future<Output = Result<SaveOutcome, StorageError>> + Send;
 
-    /// Saves the account only if the server has no account yet.
+    /// Saves the account, with its events, only if the server has no account
+    /// yet. Account and events are stored in one transaction, as in
+    /// [`Self::save`].
     ///
     /// The check and the save are one atomic operation: when several run at
     /// the same time, exactly one gets [`SaveFirstOutcome::Saved`].
     fn save_first(
         &self,
         account: &Account,
+        events: &[IdentityEvent],
     ) -> impl Future<Output = Result<SaveFirstOutcome, StorageError>> + Send;
 }
 
@@ -74,7 +82,11 @@ pub trait PasswordHasher {
     fn hash(&self, password: &Password) -> PasswordHash;
 }
 
-/// Delivers domain events to whoever listens (history, notifications...).
+/// Tells whoever listens, right now, that an event happened (real time,
+/// notifications...).
+///
+/// The event is already stored when this is called: the repository saved it
+/// with the change that produced it. Delivery here is best effort.
 pub trait EventPublisher {
     fn publish(
         &self,
