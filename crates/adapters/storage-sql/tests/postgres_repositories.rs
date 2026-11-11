@@ -1,5 +1,5 @@
-//! The PostgreSQL account repository honours the contract of its port: the
-//! same cases the in-memory and SQLite repositories pass.
+//! The PostgreSQL repositories honour the contracts of their ports: the same
+//! cases the in-memory and SQLite repositories pass.
 //!
 //! These tests need a PostgreSQL server. Start the one of the repository
 //! with `docker compose up -d` and point the tests at it:
@@ -14,6 +14,7 @@
 #![allow(clippy::unwrap_used)]
 
 use ceiba_identity::testing::account_repository_contract as contract;
+use ceiba_identity::testing::session_repository_contract as session_contract;
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_storage_sql::postgres::PostgresStorage;
 use sqlx::{AssertSqlSafe, PgPool};
@@ -308,5 +309,98 @@ async fn the_team_code_is_stored_with_the_first_account() {
         return;
     };
     contract::the_team_code_is_stored_with_the_first_account(&database.storage.accounts()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_a_saved_session_is_found_by_token_hash_and_by_id() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    session_contract::a_saved_session_is_found_by_token_hash_and_by_id(
+        &database.storage.sessions(),
+        &database.storage.accounts(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_an_unknown_session_is_not_found() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    session_contract::an_unknown_session_is_not_found(
+        &database.storage.sessions(),
+        &database.storage.accounts(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_sessions_are_listed_by_account() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    session_contract::sessions_are_listed_by_account(
+        &database.storage.sessions(),
+        &database.storage.accounts(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_saving_a_session_again_updates_it() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    session_contract::saving_a_session_again_updates_it(
+        &database.storage.sessions(),
+        &database.storage.accounts(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_two_sessions_never_share_a_token_hash() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    session_contract::two_sessions_never_share_a_token_hash(
+        &database.storage.sessions(),
+        &database.storage.accounts(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_the_events_are_stored_with_the_session() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    session_contract::the_events_are_stored_with_the_session(
+        &database.storage.sessions(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_an_event_that_cannot_be_stored_leaves_the_session_as_it_was() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    session_contract::an_event_that_cannot_be_stored_leaves_the_session_as_it_was(
+        &database.storage.sessions(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
     database.drop().await;
 }
