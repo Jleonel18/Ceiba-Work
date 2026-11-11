@@ -1,0 +1,24 @@
+# PostgreSQL for development and for the tests of the SQL storage adapter.
+#
+#   docker compose up -d
+#   export CEIBA_TEST_POSTGRES_URL=postgres://ceiba:ceiba@localhost:54329/postgres
+#   cargo test -p ceiba-storage-sql
+#
+# Throwaway credentials and data: never use this file for a real server.
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ceiba
+      POSTGRES_PASSWORD: ceiba
+    ports:
+      # Not 5432, so it does not clash with a PostgreSQL of your own.
+      - "127.0.0.1:54329:5432"
+    # Data lives in memory: fast, and gone when the container stops.
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ceiba"]
+      interval: 2s
+      timeout: 2s
+      retries: 20

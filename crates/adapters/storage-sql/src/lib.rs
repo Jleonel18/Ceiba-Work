@@ -1,0 +1,15 @@
+//! SQL storage adapters: implement the repository ports of the modules on
+//! SQLite (local mode) and PostgreSQL (server).
+//!
+//! Both engines share the same logical schema, with migrations per dialect
+//! under `migrations/`. Engine-specific SQL never leaves this crate. Each
+//! engine is behind its own cargo feature.
+
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod account_row;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod error;
+#[cfg(feature = "postgres")]
+pub mod postgres;
+#[cfg(feature = "sqlite")]
+pub mod sqlite;

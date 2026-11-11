@@ -132,6 +132,24 @@ impl Account {
         (account, event)
     }
 
+    /// Rebuilds an account from stored data. It emits no event: nothing
+    /// happened, the account is only being read back.
+    pub fn restore(
+        id: AccountId,
+        username: Username,
+        password_hash: PasswordHash,
+        server_role: ServerRole,
+        active: bool,
+    ) -> Self {
+        Self {
+            id,
+            username,
+            password_hash,
+            server_role,
+            active,
+        }
+    }
+
     pub fn id(&self) -> AccountId {
         self.id
     }
