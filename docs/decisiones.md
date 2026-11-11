@@ -125,6 +125,13 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Consecuencia:** al iniciar sesión la contraseña se comprueba tal como se escribe, sin aplicar la política, para que una contraseña anterior a una política más estricta siga sirviendo. Un hash ilegible es un error de datos, nunca una contraseña incorrecta. Cada hash cuesta decenas de milisegundos de CPU, así que el servidor debe calcularlo fuera de los hilos que atienden peticiones. Hashear y generar códigos pueden fallar si falla la fuente aleatoria del sistema; los puertos lo reflejan.
 - **Pendiente:** volver a hashear al iniciar sesión cuando suban los parámetros (E1-3).
 
+## D21 · Sesiones opacas en el servidor, con vencimiento fijo
+
+- **Decisión:** iniciar sesión crea una fila en `session` con el hash del token, el dispositivo que nombra el cliente, el vencimiento y la revocación. El token son 32 bytes aleatorios que se entregan una sola vez; en la base se guarda su hash BLAKE2b-256 (crate `blake2` de RustCrypto, el mismo que usa `argon2`). La sesión dura 30 días desde que empieza. La política de sesiones admite renovarla con el uso, como mucho una vez al día, pero por defecto está desactivada.
+- **Por qué:** una sesión guardada en el servidor se puede listar y cerrar, como hacen las páginas web con los dispositivos conectados. Un hash rápido basta porque el token ya es largo y aleatorio, y se comprueba en cada petición. El vencimiento fijo es más simple y predecible.
+- **Consecuencia:** un usuario inexistente y una contraseña incorrecta reciben la misma respuesta, y en ambos casos se hace el mismo trabajo de hash, para no revelar qué nombres existen. Cada persona solo ve y cierra sus propias sesiones. El modo local sin servidor no tiene sesiones; el escritorio conectado a un servidor inicia sesión en él como el navegador y guarda el token en el llavero del sistema operativo.
+- **Pendiente:** que una cuenta desactivada no pueda iniciar sesión ni usar las suyas ya está en los casos de uso, pero no se puede desactivar hasta E1-7. Revocar las demás sesiones al cambiar la contraseña llega con E1-4.
+
 ## Sin decidir
 
 - Reparto de las historias por sprint.

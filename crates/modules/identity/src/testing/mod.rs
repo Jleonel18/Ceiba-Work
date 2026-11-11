@@ -11,8 +11,13 @@
 
 pub mod account_repository_contract;
 mod fake_password_hasher;
+mod fake_session_tokens;
 mod in_memory;
+mod in_memory_sessions;
 pub mod password_hasher_contract;
+pub mod session_repository_contract;
 
 pub use fake_password_hasher::FakePasswordHasher;
+pub use fake_session_tokens::FakeSessionTokens;
 pub use in_memory::InMemoryAccountRepository;
+pub use in_memory_sessions::InMemorySessionRepository;

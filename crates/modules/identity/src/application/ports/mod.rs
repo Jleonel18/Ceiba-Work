@@ -13,7 +13,8 @@
 use std::future::Future;
 
 use crate::domain::{
-    Account, AccountId, IdentityEvent, Password, PasswordHash, TeamCode, Username,
+    Account, AccountId, IdentityEvent, Password, PasswordHash, Session, SessionId, SessionToken,
+    SessionTokenHash, TeamCode, Username,
 };
 
 /// Failure of the storage behind a port (database down, disk full...).
@@ -116,6 +117,45 @@ pub trait PasswordHasher {
 /// generator instead of creating them so tests can fix their value.
 pub trait TeamCodeGenerator {
     fn generate(&self) -> Result<TeamCode, SecurityError>;
+}
+
+/// Creates the secret tokens of sessions and hashes them.
+pub trait SessionTokens {
+    /// A new token, impossible to guess.
+    fn generate(&self) -> Result<SessionToken, SecurityError>;
+
+    /// The hash under which a token is stored and searched. Always the same
+    /// for the same token, and fast: it runs on every request.
+    fn hash(&self, token: &str) -> SessionTokenHash;
+}
+
+/// Persistence of sessions.
+pub trait SessionRepository {
+    fn find_by_id(
+        &self,
+        id: SessionId,
+    ) -> impl Future<Output = Result<Option<Session>, StorageError>> + Send;
+
+    fn find_by_token_hash(
+        &self,
+        token_hash: &SessionTokenHash,
+    ) -> impl Future<Output = Result<Option<Session>, StorageError>> + Send;
+
+    /// Every session of the account, whatever its status.
+    fn list_by_account(
+        &self,
+        account_id: AccountId,
+    ) -> impl Future<Output = Result<Vec<Session>, StorageError>> + Send;
+
+    /// Saves a new session, or the changes of one that already exists,
+    /// together with the events that change produced, in one transaction.
+    /// Two sessions never share a token hash: trying it is an error and
+    /// stores nothing.
+    fn save(
+        &self,
+        session: &Session,
+        events: &[IdentityEvent],
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
 }
 
 /// Tells whoever listens, right now, that an event happened (real time,

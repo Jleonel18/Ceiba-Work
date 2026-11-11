@@ -1,0 +1,413 @@
+use std::time::Duration;
+
+use ceiba_kernel::{Id, Timestamp};
+
+use super::account::AccountId;
+use super::events::IdentityEvent;
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Identifier of a [`Session`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SessionId(Id);
+
+impl SessionId {
+    pub fn new(id: Id) -> Self {
+        Self(id)
+    }
+
+    pub fn as_id(&self) -> Id {
+        self.0
+    }
+}
+
+/// The secret a client keeps to prove which session it holds. It is handed
+/// out once, when the session starts, and never stored: only its hash is.
+///
+/// It has no `Debug` and no `Display`, so it cannot end up in a log.
+pub struct SessionToken(String);
+
+impl SessionToken {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    /// The token, to hand it to the client or to hash it.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+/// One-way hash of a [`SessionToken`]: what the storage keeps and searches.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SessionTokenHash(String);
+
+impl SessionTokenHash {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Name the client gives to the device a session was started from, such as
+/// "portátil" or "Chrome en Mac", so the person can tell their sessions apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceName(String);
+
+impl DeviceName {
+    /// Longer names are cut: they come from the client, often from a browser
+    /// that describes itself at length.
+    pub const MAX_LENGTH: usize = 100;
+
+    /// `None` when there is nothing but spaces.
+    pub fn new(text: &str) -> Option<Self> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        Some(Self(trimmed.chars().take(Self::MAX_LENGTH).collect()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Whether using a session pushes its end further away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionRenewal {
+    /// It ends a fixed time after it started, however much it is used.
+    Fixed,
+    /// Every use moves the end to a full duration after that use, at most
+    /// once a day.
+    OnUse,
+}
+
+/// How long sessions last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionPolicy {
+    pub duration: Duration,
+    pub renewal: SessionRenewal,
+}
+
+impl SessionPolicy {
+    pub const DEFAULT_DURATION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+    /// 30 days from the start, however much the session is used (E1-3).
+    pub const fn fixed() -> Self {
+        Self {
+            duration: Self::DEFAULT_DURATION,
+            renewal: SessionRenewal::Fixed,
+        }
+    }
+
+    /// 30 days from the last use.
+    pub const fn renewed_on_use() -> Self {
+        Self {
+            duration: Self::DEFAULT_DURATION,
+            renewal: SessionRenewal::OnUse,
+        }
+    }
+}
+
+impl Default for SessionPolicy {
+    fn default() -> Self {
+        Self::fixed()
+    }
+}
+
+/// Where a session stands at a given instant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SessionStatus {
+    Active,
+    /// Closed by the person.
+    Revoked,
+    /// Its time ran out.
+    Expired,
+}
+
+/// A login of an account from one device. It lets the client act as that
+/// account, until it expires or is revoked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    id: SessionId,
+    account_id: AccountId,
+    token_hash: SessionTokenHash,
+    device: Option<DeviceName>,
+    started_at: Timestamp,
+    expires_at: Timestamp,
+    revoked_at: Option<Timestamp>,
+    updated_at: Timestamp,
+}
+
+impl Session {
+    /// Starts a session and the event that announces it.
+    pub fn start(
+        id: SessionId,
+        event_id: Id,
+        account_id: AccountId,
+        token_hash: SessionTokenHash,
+        device: Option<DeviceName>,
+        policy: SessionPolicy,
+        now: Timestamp,
+    ) -> (Self, IdentityEvent) {
+        let expires_at = now.saturating_add(policy.duration);
+        let event = IdentityEvent::SessionStarted {
+            event_id,
+            session_id: id,
+            account_id,
+            expires_at,
+            occurred_at: now,
+        };
+        let session = Self {
+            id,
+            account_id,
+            token_hash,
+            device,
+            started_at: now,
+            expires_at,
+            revoked_at: None,
+            updated_at: now,
+        };
+        (session, event)
+    }
+
+    /// Rebuilds a session from stored data. It emits no event.
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore(
+        id: SessionId,
+        account_id: AccountId,
+        token_hash: SessionTokenHash,
+        device: Option<DeviceName>,
+        started_at: Timestamp,
+        expires_at: Timestamp,
+        revoked_at: Option<Timestamp>,
+        updated_at: Timestamp,
+    ) -> Self {
+        Self {
+            id,
+            account_id,
+            token_hash,
+            device,
+            started_at,
+            expires_at,
+            revoked_at,
+            updated_at,
+        }
+    }
+
+    pub fn status(&self, now: Timestamp) -> SessionStatus {
+        if self.revoked_at.is_some() {
+            SessionStatus::Revoked
+        } else if now >= self.expires_at {
+            SessionStatus::Expired
+        } else {
+            SessionStatus::Active
+        }
+    }
+
+    pub fn is_active(&self, now: Timestamp) -> bool {
+        self.status(now) == SessionStatus::Active
+    }
+
+    /// Closes the session. Closing one that no longer works changes nothing
+    /// and emits no event.
+    pub fn revoke(&mut self, event_id: Id, now: Timestamp) -> Option<IdentityEvent> {
+        if !self.is_active(now) {
+            return None;
+        }
+        self.revoked_at = Some(now);
+        self.updated_at = now;
+        Some(IdentityEvent::SessionRevoked {
+            event_id,
+            session_id: self.id,
+            account_id: self.account_id,
+            occurred_at: now,
+        })
+    }
+
+    /// Records a use of the session. With [`SessionRenewal::OnUse`] it moves
+    /// the end to a full duration after now, but only once a full day has been
+    /// gained, so a busy session is not rewritten on every request.
+    pub fn renew(
+        &mut self,
+        event_id: Id,
+        policy: SessionPolicy,
+        now: Timestamp,
+    ) -> Option<IdentityEvent> {
+        if policy.renewal == SessionRenewal::Fixed || !self.is_active(now) {
+            return None;
+        }
+        let expires_at = now.saturating_add(policy.duration);
+        if expires_at < self.expires_at.saturating_add(DAY) {
+            return None;
+        }
+        self.expires_at = expires_at;
+        self.updated_at = now;
+        Some(IdentityEvent::SessionRenewed {
+            event_id,
+            session_id: self.id,
+            account_id: self.account_id,
+            expires_at,
+            occurred_at: now,
+        })
+    }
+
+    pub fn id(&self) -> SessionId {
+        self.id
+    }
+
+    pub fn account_id(&self) -> AccountId {
+        self.account_id
+    }
+
+    pub fn token_hash(&self) -> &SessionTokenHash {
+        &self.token_hash
+    }
+
+    pub fn device(&self) -> Option<&DeviceName> {
+        self.device.as_ref()
+    }
+
+    pub fn started_at(&self) -> Timestamp {
+        self.started_at
+    }
+
+    pub fn expires_at(&self) -> Timestamp {
+        self.expires_at
+    }
+
+    pub fn revoked_at(&self) -> Option<Timestamp> {
+        self.revoked_at
+    }
+
+    pub fn updated_at(&self) -> Timestamp {
+        self.updated_at
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    fn at(text: &str) -> Timestamp {
+        Timestamp::parse_rfc3339(text).unwrap()
+    }
+
+    fn start(policy: SessionPolicy) -> Session {
+        Session::start(
+            SessionId::new(Id::new_v7(at("2026-11-10T15:00:00Z"))),
+            Id::new_v7(at("2026-11-10T15:00:00Z")),
+            AccountId::new(Id::new_v7(at("2026-11-10T15:00:00Z"))),
+            SessionTokenHash::new("hash"),
+            DeviceName::new("portátil"),
+            policy,
+            at("2026-11-10T15:00:00Z"),
+        )
+        .0
+    }
+
+    fn event_id() -> Id {
+        Id::new_v7(Timestamp::UNIX_EPOCH)
+    }
+
+    #[test]
+    fn lasts_thirty_days_and_then_expires() {
+        let session = start(SessionPolicy::fixed());
+        assert_eq!(session.expires_at(), at("2026-12-10T15:00:00Z"));
+        assert_eq!(
+            session.status(at("2026-12-10T14:59:59.999Z")),
+            SessionStatus::Active
+        );
+        assert_eq!(
+            session.status(at("2026-12-10T15:00:00Z")),
+            SessionStatus::Expired
+        );
+    }
+
+    #[test]
+    fn revoking_twice_emits_one_event() {
+        let mut session = start(SessionPolicy::fixed());
+        let now = at("2026-11-11T15:00:00Z");
+        assert!(session.revoke(event_id(), now).is_some());
+        assert_eq!(session.status(now), SessionStatus::Revoked);
+        assert_eq!(session.revoked_at(), Some(now));
+        assert!(session.revoke(event_id(), now).is_none());
+    }
+
+    #[test]
+    fn an_expired_session_is_not_revoked() {
+        let mut session = start(SessionPolicy::fixed());
+        let later = at("2026-12-11T15:00:00Z");
+        assert!(session.revoke(event_id(), later).is_none());
+        assert_eq!(session.status(later), SessionStatus::Expired);
+    }
+
+    #[test]
+    fn a_fixed_session_is_never_renewed() {
+        let mut session = start(SessionPolicy::fixed());
+        let renewed = session.renew(
+            event_id(),
+            SessionPolicy::fixed(),
+            at("2026-12-01T15:00:00Z"),
+        );
+        assert!(renewed.is_none());
+        assert_eq!(session.expires_at(), at("2026-12-10T15:00:00Z"));
+    }
+
+    #[test]
+    fn a_session_renewed_on_use_moves_its_end_once_a_day() {
+        let policy = SessionPolicy::renewed_on_use();
+        let mut session = start(policy);
+
+        // Less than a day gained: nothing to write.
+        assert!(
+            session
+                .renew(event_id(), policy, at("2026-11-11T14:00:00Z"))
+                .is_none()
+        );
+
+        let event = session.renew(event_id(), policy, at("2026-11-20T15:00:00Z"));
+        assert!(matches!(event, Some(IdentityEvent::SessionRenewed { .. })));
+        assert_eq!(session.expires_at(), at("2026-12-20T15:00:00Z"));
+        assert_eq!(session.updated_at(), at("2026-11-20T15:00:00Z"));
+    }
+
+    #[test]
+    fn a_session_that_no_longer_works_is_not_renewed() {
+        let policy = SessionPolicy::renewed_on_use();
+        let mut expired = start(policy);
+        assert!(
+            expired
+                .renew(event_id(), policy, at("2026-12-11T15:00:00Z"))
+                .is_none()
+        );
+
+        let mut revoked = start(policy);
+        revoked.revoke(event_id(), at("2026-11-11T15:00:00Z"));
+        assert!(
+            revoked
+                .renew(event_id(), policy, at("2026-11-20T15:00:00Z"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn device_names_are_trimmed_and_cut() {
+        assert_eq!(
+            DeviceName::new("  portátil  ").unwrap().as_str(),
+            "portátil"
+        );
+        assert_eq!(DeviceName::new("   "), None);
+        let long = "ñ".repeat(150);
+        assert_eq!(
+            DeviceName::new(&long).unwrap().as_str().chars().count(),
+            DeviceName::MAX_LENGTH
+        );
+    }
+}

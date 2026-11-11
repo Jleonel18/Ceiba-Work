@@ -8,8 +8,15 @@
 mod steps;
 mod support;
 
-use ceiba_identity::application::{RegisterAccountError, ViewTeamCodeError};
-use ceiba_identity::testing::{FakePasswordHasher, InMemoryAccountRepository};
+use std::collections::HashMap;
+
+use ceiba_identity::application::{
+    LogInError, LogOutError, RegisterAccountError, SessionSummary, ViewTeamCodeError,
+};
+use ceiba_identity::domain::{SessionId, SessionPolicy};
+use ceiba_identity::testing::{
+    FakePasswordHasher, FakeSessionTokens, InMemoryAccountRepository, InMemorySessionRepository,
+};
 use cucumber::World;
 use support::{FixedClock, QueuedIdGenerator, QueuedTeamCodeGenerator, RecordingEventPublisher};
 
@@ -29,6 +36,15 @@ pub struct IdentityWorld {
     pub simultaneous: Vec<Result<(), RegisterAccountError>>,
     /// Result of the last attempt to view the team code, as text.
     pub team_code_view: Option<Result<String, ViewTeamCodeError>>,
+    pub sessions: InMemorySessionRepository,
+    pub tokens: FakeSessionTokens,
+    pub session_policy: SessionPolicy,
+    /// The session each device holds: its token and its identifier.
+    pub devices: HashMap<String, (String, SessionId)>,
+    /// Result of the last login attempt, as the expiry it got.
+    pub login: Option<Result<ceiba_kernel::Timestamp, LogInError>>,
+    pub logout: Option<Result<(), LogOutError>>,
+    pub session_list: Option<Vec<SessionSummary>>,
 }
 
 fn main() {

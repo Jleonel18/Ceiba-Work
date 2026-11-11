@@ -30,6 +30,33 @@ pub(crate) fn event_row(event: &IdentityEvent) -> EventRow {
             "username": username.as_str(),
             "server_role": server_role_to_text(*server_role),
         }),
+        IdentityEvent::SessionStarted {
+            session_id,
+            account_id,
+            expires_at,
+            event_id: _,
+            occurred_at: _,
+        }
+        | IdentityEvent::SessionRenewed {
+            session_id,
+            account_id,
+            expires_at,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "session_id": session_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+            "expires_at": expires_at.to_string(),
+        }),
+        IdentityEvent::SessionRevoked {
+            session_id,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "session_id": session_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+        }),
     };
     EventRow {
         id: event.id().to_string(),
