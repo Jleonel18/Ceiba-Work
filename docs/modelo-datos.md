@@ -120,7 +120,7 @@ erDiagram
   }
 ```
 
-Además existe una fila única `INSTANCE_SETTINGS` con el hash del código de equipo y el idioma por defecto.
+Además existe una fila única `INSTANCE_SETTINGS` con el código de equipo y el idioma por defecto. El código se guarda legible, porque el admin del servidor tiene que poder verlo para compartirlo; no es una contraseña personal, sino una invitación que se invalida al regenerarla.
 
 ## Tareas, eventos y plugins
 

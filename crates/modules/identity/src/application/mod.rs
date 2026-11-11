@@ -6,5 +6,7 @@
 
 pub mod ports;
 mod register_account;
+mod view_team_code;
 
 pub use register_account::{RegisterAccount, RegisterAccountCommand, RegisterAccountError};
+pub use view_team_code::{ViewTeamCode, ViewTeamCodeError};

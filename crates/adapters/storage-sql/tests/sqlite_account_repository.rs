@@ -122,3 +122,15 @@ async fn an_event_that_cannot_be_stored_leaves_no_account() {
     )
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_account_is_found_by_id() {
+    let database = TestDatabase::create().await;
+    contract::a_saved_account_is_found_by_id(&database.storage.accounts()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_team_code_is_stored_with_the_first_account() {
+    let database = TestDatabase::create().await;
+    contract::the_team_code_is_stored_with_the_first_account(&database.storage.accounts()).await;
+}

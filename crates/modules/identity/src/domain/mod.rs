@@ -6,7 +6,9 @@
 mod account;
 mod events;
 mod password;
+mod team_code;
 
 pub use account::{Account, AccountId, ServerRole, Username, UsernameViolation};
 pub use events::IdentityEvent;
 pub use password::{Password, PasswordHash, PasswordPolicyViolation};
+pub use team_code::{InvalidTeamCode, TeamCode};

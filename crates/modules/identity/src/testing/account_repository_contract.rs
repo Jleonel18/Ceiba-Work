@@ -13,7 +13,9 @@
 use ceiba_kernel::{Id, Timestamp};
 
 use crate::application::ports::{AccountRepository, SaveFirstOutcome, SaveOutcome};
-use crate::domain::{Account, AccountId, IdentityEvent, PasswordHash, ServerRole, Username};
+use crate::domain::{
+    Account, AccountId, IdentityEvent, PasswordHash, ServerRole, TeamCode, Username,
+};
 
 /// An instant with milliseconds, to catch a storage that drops them.
 fn now() -> Timestamp {
@@ -35,6 +37,20 @@ fn registration(username: &str, server_role: ServerRole) -> (Account, IdentityEv
 /// A brand-new account whose events do not matter to the case.
 fn account(username: &str, server_role: ServerRole) -> Account {
     registration(username, server_role).0
+}
+
+fn team_code() -> TeamCode {
+    TeamCode::parse("K7QM-2XRD-9TFA").unwrap()
+}
+
+fn another_team_code() -> TeamCode {
+    TeamCode::parse("AAAA-BBBB-CCCC").unwrap()
+}
+
+/// The code as text, because its `Debug` hides it.
+async fn stored_team_code<R: AccountRepository>(accounts: &R) -> Option<String> {
+    let code = accounts.team_code().await.unwrap();
+    code.map(|code| code.to_string())
 }
 
 fn username(text: &str) -> Username {
@@ -77,10 +93,51 @@ pub async fn a_saved_account_is_found_by_username_with_all_its_data<R: AccountRe
     assert_eq!(accounts.count().await.unwrap(), 2);
 }
 
+pub async fn a_saved_account_is_found_by_id<R: AccountRepository>(accounts: &R) {
+    let ana = account("ana", ServerRole::Admin);
+    let luis = account("luis", ServerRole::User);
+    accounts.save(&ana, &[]).await.unwrap();
+    accounts.save(&luis, &[]).await.unwrap();
+
+    let found = accounts.find_by_id(luis.id()).await.unwrap();
+    assert_eq!(found.map(|a| a.username().clone()), Some(username("luis")));
+
+    let nobody = AccountId::new(Id::new_v7(now()));
+    assert!(accounts.find_by_id(nobody).await.unwrap().is_none());
+}
+
+pub async fn the_team_code_is_stored_with_the_first_account<R: AccountRepository>(accounts: &R) {
+    assert_eq!(stored_team_code(accounts).await, None);
+
+    let ana = account("ana", ServerRole::Admin);
+    assert_eq!(
+        accounts.save_first(&ana, &team_code(), &[]).await.unwrap(),
+        SaveFirstOutcome::Saved
+    );
+    assert_eq!(
+        stored_team_code(accounts).await,
+        Some("K7QM-2XRD-9TFA".to_owned())
+    );
+
+    // A refused first account does not replace the code.
+    let luis = account("luis", ServerRole::Admin);
+    assert_eq!(
+        accounts
+            .save_first(&luis, &another_team_code(), &[])
+            .await
+            .unwrap(),
+        SaveFirstOutcome::NotFirst
+    );
+    assert_eq!(
+        stored_team_code(accounts).await,
+        Some("K7QM-2XRD-9TFA".to_owned())
+    );
+}
+
 pub async fn save_first_saves_into_an_empty_repository<R: AccountRepository>(accounts: &R) {
     let ana = account("ana", ServerRole::Admin);
     assert_eq!(
-        accounts.save_first(&ana, &[]).await.unwrap(),
+        accounts.save_first(&ana, &team_code(), &[]).await.unwrap(),
         SaveFirstOutcome::Saved
     );
     let found = accounts.find_by_username(ana.username()).await.unwrap();
@@ -93,7 +150,7 @@ pub async fn save_first_refuses_when_an_account_exists<R: AccountRepository>(acc
 
     let luis = account("luis", ServerRole::Admin);
     assert_eq!(
-        accounts.save_first(&luis, &[]).await.unwrap(),
+        accounts.save_first(&luis, &team_code(), &[]).await.unwrap(),
         SaveFirstOutcome::NotFirst
     );
     assert_eq!(accounts.count().await.unwrap(), 1);
@@ -105,9 +162,10 @@ pub async fn simultaneous_save_first_saves_exactly_one<R: AccountRepository>(acc
     let (ana, ana_registered) = registration("ana", ServerRole::Admin);
     let (luis, luis_registered) = registration("luis", ServerRole::Admin);
 
+    let (code, another_code) = (team_code(), another_team_code());
     let (first, second) = futures::join!(
-        accounts.save_first(&ana, std::slice::from_ref(&ana_registered)),
-        accounts.save_first(&luis, std::slice::from_ref(&luis_registered)),
+        accounts.save_first(&ana, &code, std::slice::from_ref(&ana_registered)),
+        accounts.save_first(&luis, &another_code, std::slice::from_ref(&luis_registered)),
     );
 
     let mut outcomes = [first.unwrap(), second.unwrap()];
@@ -117,6 +175,19 @@ pub async fn simultaneous_save_first_saves_exactly_one<R: AccountRepository>(acc
         [SaveFirstOutcome::Saved, SaveFirstOutcome::NotFirst]
     );
     assert_eq!(accounts.count().await.unwrap(), 1);
+
+    // The code that stays is the one of the account that was saved.
+    let winner = if accounts
+        .find_by_username(ana.username())
+        .await
+        .unwrap()
+        .is_some()
+    {
+        team_code()
+    } else {
+        another_team_code()
+    };
+    assert_eq!(stored_team_code(accounts).await, Some(winner.to_string()));
 }
 
 pub async fn save_refuses_a_username_taken_by_another_account<R: AccountRepository>(accounts: &R) {
@@ -171,7 +242,7 @@ pub async fn the_events_are_stored_with_the_account<R: AccountRepository>(
 
     let (ana, ana_registered) = registration("ana", ServerRole::Admin);
     let outcome = accounts
-        .save_first(&ana, std::slice::from_ref(&ana_registered))
+        .save_first(&ana, &team_code(), std::slice::from_ref(&ana_registered))
         .await
         .unwrap();
     assert_eq!(outcome, SaveFirstOutcome::Saved);
@@ -195,14 +266,18 @@ pub async fn a_refused_save_stores_no_event<R: AccountRepository>(
 ) {
     let (ana, ana_registered) = registration("ana", ServerRole::Admin);
     accounts
-        .save_first(&ana, std::slice::from_ref(&ana_registered))
+        .save_first(&ana, &team_code(), std::slice::from_ref(&ana_registered))
         .await
         .unwrap();
 
     // Not the first account.
     let (luis, luis_registered) = registration("luis", ServerRole::Admin);
     let outcome = accounts
-        .save_first(&luis, std::slice::from_ref(&luis_registered))
+        .save_first(
+            &luis,
+            &another_team_code(),
+            std::slice::from_ref(&luis_registered),
+        )
         .await
         .unwrap();
     assert_eq!(outcome, SaveFirstOutcome::NotFirst);
@@ -226,12 +301,18 @@ pub async fn an_event_that_cannot_be_stored_leaves_no_account<R: AccountReposito
 ) {
     let (ana, ana_registered) = registration("ana", ServerRole::Admin);
     let twice = [ana_registered.clone(), ana_registered.clone()];
-    assert!(accounts.save_first(&ana, &twice).await.is_err());
+    assert!(
+        accounts
+            .save_first(&ana, &team_code(), &twice)
+            .await
+            .is_err()
+    );
     assert_eq!(accounts.count().await.unwrap(), 0);
     assert_eq!(stored_event_ids().await, []);
+    assert_eq!(stored_team_code(accounts).await, None);
 
     accounts
-        .save_first(&ana, std::slice::from_ref(&ana_registered))
+        .save_first(&ana, &team_code(), std::slice::from_ref(&ana_registered))
         .await
         .unwrap();
 

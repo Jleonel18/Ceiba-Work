@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use std::task::Poll;
 
 use crate::application::ports::{AccountRepository, SaveFirstOutcome, SaveOutcome, StorageError};
-use crate::domain::{Account, IdentityEvent, Username};
+use crate::domain::{Account, AccountId, IdentityEvent, TeamCode, Username};
 
 /// Hands control to the other tasks once, as a real database call would.
 /// Without it two registrations "at the same time" would run one after the
@@ -25,6 +25,7 @@ async fn yield_now() {
 struct State {
     accounts: Vec<Account>,
     events: Vec<IdentityEvent>,
+    team_code: Option<TeamCode>,
 }
 
 impl State {
@@ -65,6 +66,11 @@ impl AccountRepository for InMemoryAccountRepository {
         Ok(count)
     }
 
+    async fn find_by_id(&self, id: AccountId) -> Result<Option<Account>, StorageError> {
+        let state = self.state.lock().unwrap();
+        Ok(state.accounts.iter().find(|a| a.id() == id).cloned())
+    }
+
     async fn find_by_username(&self, username: &Username) -> Result<Option<Account>, StorageError> {
         let state = self.state.lock().unwrap();
         Ok(state
@@ -100,6 +106,7 @@ impl AccountRepository for InMemoryAccountRepository {
     async fn save_first(
         &self,
         account: &Account,
+        team_code: &TeamCode,
         events: &[IdentityEvent],
     ) -> Result<SaveFirstOutcome, StorageError> {
         yield_now().await;
@@ -110,6 +117,11 @@ impl AccountRepository for InMemoryAccountRepository {
         }
         state.append(events)?;
         state.accounts.push(account.clone());
+        state.team_code = Some(team_code.clone());
         Ok(SaveFirstOutcome::Saved)
+    }
+
+    async fn team_code(&self) -> Result<Option<TeamCode>, StorageError> {
+        Ok(self.state.lock().unwrap().team_code.clone())
     }
 }

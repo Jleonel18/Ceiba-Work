@@ -2,9 +2,12 @@
 //! the use cases of the identity module.
 
 use ceiba_identity::application::ports::AccountRepository;
-use ceiba_identity::application::{RegisterAccount, RegisterAccountCommand, RegisterAccountError};
+use ceiba_identity::application::{
+    RegisterAccount, RegisterAccountCommand, RegisterAccountError, ViewTeamCode, ViewTeamCodeError,
+};
 use ceiba_identity::domain::{
-    Account, IdentityEvent, PasswordPolicyViolation, ServerRole, Username, UsernameViolation,
+    Account, IdentityEvent, PasswordPolicyViolation, ServerRole, TeamCode, Username,
+    UsernameViolation,
 };
 use ceiba_kernel::{Id, Timestamp};
 use cucumber::{given, then, when};
@@ -37,6 +40,7 @@ fn registered_event(world: &IdentityWorld) -> IdentityEvent {
 
 async fn register(
     world: &IdentityWorld,
+    team_code: Option<&str>,
     username: String,
     password: String,
 ) -> Result<(), RegisterAccountError> {
@@ -46,11 +50,12 @@ async fn register(
         &world.events,
         &world.clock,
         &world.ids,
+        &world.team_codes,
     )
     .execute(RegisterAccountCommand {
         username,
         password,
-        team_code: None,
+        team_code: team_code.map(str::to_owned),
     })
     .await
 }
@@ -62,9 +67,30 @@ async fn fresh_server(world: &mut IdentityWorld) {
 
 #[given(expr = "que {string} ya creó la primera cuenta")]
 async fn first_account_already_created(world: &mut IdentityWorld, username: String) {
-    register(world, username, "Clave-de-Prueba".to_owned())
+    register(world, None, username, "Clave-de-Prueba".to_owned())
         .await
         .unwrap();
+}
+
+#[given(expr = "que el próximo código del equipo generado es {string}")]
+async fn next_generated_team_code(world: &mut IdentityWorld, team_code: String) {
+    world.team_codes.queue(TeamCode::parse(&team_code).unwrap());
+}
+
+#[given(expr = "que {string} ya se registró con el código del equipo {string}")]
+async fn already_registered_with_team_code(
+    world: &mut IdentityWorld,
+    username: String,
+    team_code: String,
+) {
+    register(
+        world,
+        Some(&team_code),
+        username,
+        "Clave-de-Prueba".to_owned(),
+    )
+    .await
+    .unwrap();
 }
 
 #[given(expr = "que el próximo identificador generado es {string}")]
@@ -81,14 +107,96 @@ async fn clock_shows(world: &mut IdentityWorld, now: String) {
     expr = "una persona se registra sin código del equipo con el nombre de usuario {string} y la contraseña {string}"
 )]
 async fn register_without_team_code(world: &mut IdentityWorld, username: String, password: String) {
-    world.registration = Some(register(world, username, password).await);
+    world.registration = Some(register(world, None, username, password).await);
+}
+
+#[when(
+    expr = "una persona se registra con el código del equipo {string}, el nombre de usuario {string} y la contraseña {string}"
+)]
+async fn register_with_team_code(
+    world: &mut IdentityWorld,
+    team_code: String,
+    username: String,
+    password: String,
+) {
+    world.registration = Some(register(world, Some(&team_code), username, password).await);
+}
+
+#[when(
+    expr = "dos personas se registran a la vez con el código del equipo {string} y el nombre de usuario {string}"
+)]
+async fn two_register_with_one_username(
+    world: &mut IdentityWorld,
+    team_code: String,
+    username: String,
+) {
+    let (first, second) = futures::join!(
+        register(
+            world,
+            Some(&team_code),
+            username.clone(),
+            "Clave-de-Prueba".to_owned()
+        ),
+        register(
+            world,
+            Some(&team_code),
+            username.clone(),
+            "Clave-de-Prueba".to_owned()
+        ),
+    );
+    world.simultaneous = vec![first, second];
+}
+
+#[when(expr = "{string} consulta el código del equipo")]
+async fn view_team_code(world: &mut IdentityWorld, username: String) {
+    let actor = account_named(world, &username).await.id();
+    let result = ViewTeamCode::new(&world.accounts).execute(actor).await;
+    world.team_code_view = Some(result.map(|team_code| team_code.to_string()));
+}
+
+#[then(expr = "obtiene el código del equipo {string}")]
+async fn team_code_is_shown(world: &mut IdentityWorld, team_code: String) {
+    assert_eq!(world.team_code_view, Some(Ok(team_code)));
+}
+
+#[then("la consulta se rechaza porque no es admin del servidor")]
+async fn team_code_view_is_refused(world: &mut IdentityWorld) {
+    assert_eq!(
+        world.team_code_view,
+        Some(Err(ViewTeamCodeError::NotServerAdmin))
+    );
+}
+
+#[then(expr = "el código del equipo del servidor es {string}")]
+async fn server_team_code_is(world: &mut IdentityWorld, team_code: String) {
+    let stored = world.accounts.team_code().await.unwrap();
+    assert_eq!(stored.map(|code| code.to_string()), Some(team_code));
+}
+
+#[then("el registro se rechaza porque el código del equipo no es correcto")]
+async fn registration_has_wrong_team_code(world: &mut IdentityWorld) {
+    assert_eq!(
+        world.registration,
+        Some(Err(RegisterAccountError::InvalidTeamCode))
+    );
+}
+
+#[then("el otro registro se rechaza porque el nombre de usuario ya está en uso")]
+async fn the_other_has_taken_username(world: &mut IdentityWorld) {
+    let rejected: Vec<_> = world.simultaneous.iter().filter(|r| r.is_err()).collect();
+    assert_eq!(rejected, [&Err(RegisterAccountError::UsernameTaken)]);
+}
+
+#[then(expr = "existen {int} cuentas")]
+async fn account_count_is(world: &mut IdentityWorld, expected: u64) {
+    assert_eq!(world.accounts.count().await.unwrap(), expected);
 }
 
 #[when(expr = "{string} y {string} se registran a la vez sin código del equipo")]
 async fn register_at_the_same_time(world: &mut IdentityWorld, first: String, second: String) {
     let (first, second) = futures::join!(
-        register(world, first, "Clave-de-Prueba".to_owned()),
-        register(world, second, "Clave-de-Prueba".to_owned()),
+        register(world, None, first, "Clave-de-Prueba".to_owned()),
+        register(world, None, second, "Clave-de-Prueba".to_owned()),
     );
     world.simultaneous = vec![first, second];
 }
@@ -194,19 +302,20 @@ async fn registration_is_rejected(world: &mut IdentityWorld, reason: String) {
 
 #[then(expr = "el registro se rechaza porque el nombre de usuario {}")]
 async fn registration_is_rejected_by_username(world: &mut IdentityWorld, reason: String) {
-    let violation = match reason.as_str() {
-        "tiene menos de 3 caracteres" => UsernameViolation::TooShort,
-        "tiene más de 32 caracteres" => UsernameViolation::TooLong,
-        "tiene caracteres no permitidos" => UsernameViolation::InvalidCharacter,
-        "no empieza por una letra" => UsernameViolation::InvalidStart,
-        "no termina en letra o dígito" => UsernameViolation::InvalidEnd,
-        "tiene caracteres especiales seguidos" => UsernameViolation::ConsecutiveSeparators,
+    let violation = |violation| RegisterAccountError::Username(violation);
+    let expected = match reason.as_str() {
+        "tiene menos de 3 caracteres" => violation(UsernameViolation::TooShort),
+        "tiene más de 32 caracteres" => violation(UsernameViolation::TooLong),
+        "tiene caracteres no permitidos" => violation(UsernameViolation::InvalidCharacter),
+        "no empieza por una letra" => violation(UsernameViolation::InvalidStart),
+        "no termina en letra o dígito" => violation(UsernameViolation::InvalidEnd),
+        "tiene caracteres especiales seguidos" => {
+            violation(UsernameViolation::ConsecutiveSeparators)
+        }
+        "ya está en uso" => RegisterAccountError::UsernameTaken,
         other => panic!("unknown rejection reason {other:?}"),
     };
-    assert_eq!(
-        world.registration,
-        Some(Err(RegisterAccountError::Username(violation)))
-    );
+    assert_eq!(world.registration, Some(Err(expected)));
 }
 
 #[then("el registro se rechaza porque falta el código del equipo")]
