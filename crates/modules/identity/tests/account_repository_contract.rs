@@ -3,10 +3,15 @@
 
 use ceiba_identity::testing::InMemoryAccountRepository;
 use ceiba_identity::testing::account_repository_contract as contract;
+use ceiba_kernel::Id;
 use futures::executor::block_on;
 
 fn repository() -> InMemoryAccountRepository {
     InMemoryAccountRepository::default()
+}
+
+fn stored_event_ids(accounts: &InMemoryAccountRepository) -> impl AsyncFn() -> Vec<Id> {
+    async || accounts.stored_events().iter().map(|e| e.id()).collect()
 }
 
 #[test]
@@ -59,8 +64,29 @@ fn saving_the_same_account_again_updates_it() {
     ));
 }
 
-/// Guards `check_all` itself, which is what the other adapters may call.
 #[test]
-fn check_all_runs_every_case() {
-    block_on(contract::check_all(|| async { repository() }));
+fn the_events_are_stored_with_the_account() {
+    let accounts = repository();
+    block_on(contract::the_events_are_stored_with_the_account(
+        &accounts,
+        stored_event_ids(&accounts),
+    ));
+}
+
+#[test]
+fn a_refused_save_stores_no_event() {
+    let accounts = repository();
+    block_on(contract::a_refused_save_stores_no_event(
+        &accounts,
+        stored_event_ids(&accounts),
+    ));
+}
+
+#[test]
+fn an_event_that_cannot_be_stored_leaves_no_account() {
+    let accounts = repository();
+    block_on(contract::an_event_that_cannot_be_stored_leaves_no_account(
+        &accounts,
+        stored_event_ids(&accounts),
+    ));
 }

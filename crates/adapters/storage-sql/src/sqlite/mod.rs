@@ -5,6 +5,7 @@ mod account;
 use std::path::Path;
 
 use ceiba_identity::application::ports::StorageError;
+use ceiba_kernel::Timestamp;
 use sqlx::SqlitePool;
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
@@ -54,6 +55,27 @@ impl SqliteStorage {
     pub async fn close(self) {
         self.pool.close().await;
     }
+}
+
+/// Instants are stored as text in UTC, always with milliseconds, so they
+/// sort as text: `2026-11-10T15:00:00.000Z`.
+fn timestamp_to_text(timestamp: Timestamp) -> String {
+    let instant = timestamp.as_utc_date_time();
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        instant.year(),
+        instant.month() as u8,
+        instant.day(),
+        instant.hour(),
+        instant.minute(),
+        instant.second(),
+        instant.millisecond(),
+    )
+}
+
+fn timestamp_from_text(text: &str) -> Result<Timestamp, StorageError> {
+    Timestamp::parse_rfc3339(text)
+        .map_err(|_| storage_error(format!("stored instant {text:?} is not valid")))
 }
 
 /// Creates the database file readable and writable by its owner only, so no

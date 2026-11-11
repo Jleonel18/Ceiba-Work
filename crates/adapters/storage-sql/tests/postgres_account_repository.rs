@@ -24,6 +24,7 @@ const URL_VARIABLE: &str = "CEIBA_TEST_POSTGRES_URL";
 struct TestDatabase {
     admin: PgPool,
     name: String,
+    url: String,
     storage: PostgresStorage,
 }
 
@@ -48,14 +49,28 @@ impl TestDatabase {
 
         // Same server and credentials, another database.
         let (server, _database) = admin_url.rsplit_once('/').unwrap();
-        let storage = PostgresStorage::connect(&format!("{server}/{name}"))
-            .await
-            .unwrap();
+        let url = format!("{server}/{name}");
+        let storage = PostgresStorage::connect(&url).await.unwrap();
         Some(Self {
             admin,
             name,
+            url,
             storage,
         })
+    }
+
+    /// Reads the stored events with a connection of its own, behind the
+    /// adapter's back.
+    fn stored_event_ids(&self) -> impl AsyncFn() -> Vec<Id> {
+        async || {
+            let pool = PgPool::connect(&self.url).await.unwrap();
+            let ids: Vec<String> = sqlx::query_scalar("SELECT id::text FROM change_event")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            pool.close().await;
+            ids.iter().map(|id| id.parse().unwrap()).collect()
+        }
     }
 
     async fn drop(self) {
@@ -142,6 +157,45 @@ async fn saving_the_same_account_again_updates_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_events_are_stored_with_the_account() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    contract::the_events_are_stored_with_the_account(
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_save_stores_no_event() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    contract::a_refused_save_stores_no_event(
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_that_cannot_be_stored_leaves_no_account() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    contract::an_event_that_cannot_be_stored_leaves_no_account(
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn connecting_again_applies_no_migration_twice_and_keeps_the_data() {
     use ceiba_identity::application::ports::AccountRepository;
 
@@ -150,16 +204,78 @@ async fn connecting_again_applies_no_migration_twice_and_keeps_the_data() {
     };
     contract::save_first_saves_into_an_empty_repository(&database.storage.accounts()).await;
 
-    let (server, _database) = std::env::var(URL_VARIABLE)
-        .unwrap()
-        .rsplit_once('/')
-        .map(|(server, database)| (server.to_owned(), database.to_owned()))
-        .unwrap();
-    let again = PostgresStorage::connect(&format!("{server}/{}", database.name))
-        .await
-        .unwrap();
+    let again = PostgresStorage::connect(&database.url).await.unwrap();
     assert_eq!(again.accounts().count().await.unwrap(), 1);
     again.close().await;
 
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_is_stored_with_its_kind_content_and_instants() {
+    use ceiba_identity::application::ports::AccountRepository;
+    use ceiba_identity::domain::{Account, AccountId, PasswordHash, ServerRole, Username};
+    use sqlx::Row;
+
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let now = Timestamp::parse_rfc3339("2026-11-10T15:00:00.120Z").unwrap();
+    let (ana, registered) = Account::register(
+        AccountId::new(Id::new_v7(now)),
+        Id::new_v7(now),
+        Username::new("ana").unwrap(),
+        PasswordHash::new("hash-of-ana"),
+        ServerRole::Admin,
+        now,
+    );
+    database
+        .storage
+        .accounts()
+        .save_first(&ana, std::slice::from_ref(&registered))
+        .await
+        .unwrap();
+
+    // Read as text in UTC whatever the time zone of the session.
+    const AS_UTC_TEXT: &str = r#"'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'"#;
+    let pool = PgPool::connect(&database.url).await.unwrap();
+    let event = sqlx::query(AssertSqlSafe(format!(
+        "SELECT id::text AS id, kind, payload::text AS payload,
+                to_char(occurred_at AT TIME ZONE 'UTC', {AS_UTC_TEXT}) AS occurred_at,
+                to_char(created_at AT TIME ZONE 'UTC', {AS_UTC_TEXT}) AS created_at,
+                to_char(updated_at AT TIME ZONE 'UTC', {AS_UTC_TEXT}) AS updated_at
+         FROM change_event"
+    )))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(event.get::<String, _>("id"), registered.id().to_string());
+    assert_eq!(event.get::<String, _>("kind"), "AccountRegistered");
+    let payload: serde_json::Value =
+        serde_json::from_str(&event.get::<String, _>("payload")).unwrap();
+    assert_eq!(
+        payload,
+        serde_json::json!({
+            "account_id": ana.id().as_id().to_string(),
+            "username": "ana",
+            "server_role": "admin",
+        })
+    );
+    for column in ["occurred_at", "created_at", "updated_at"] {
+        assert_eq!(event.get::<String, _>(column), "2026-11-10T15:00:00.120Z");
+    }
+
+    let account = sqlx::query(AssertSqlSafe(format!(
+        "SELECT to_char(created_at AT TIME ZONE 'UTC', {AS_UTC_TEXT}) AS created_at,
+                to_char(updated_at AT TIME ZONE 'UTC', {AS_UTC_TEXT}) AS updated_at
+         FROM account"
+    )))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    for column in ["created_at", "updated_at"] {
+        assert_eq!(account.get::<String, _>(column), "2026-11-10T15:00:00.120Z");
+    }
+    pool.close().await;
     database.drop().await;
 }

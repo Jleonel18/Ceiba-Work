@@ -105,18 +105,25 @@ pub struct Account {
     password_hash: PasswordHash,
     server_role: ServerRole,
     active: bool,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl Account {
     /// Creates a new, active account and the event that announces it.
+    ///
+    /// `event_id` identifies the event, so it can be stored and delivered
+    /// exactly once.
     pub fn register(
         id: AccountId,
+        event_id: Id,
         username: Username,
         password_hash: PasswordHash,
         server_role: ServerRole,
         now: Timestamp,
     ) -> (Self, IdentityEvent) {
         let event = IdentityEvent::AccountRegistered {
+            event_id,
             account_id: id,
             username: username.clone(),
             server_role,
@@ -128,6 +135,8 @@ impl Account {
             password_hash,
             server_role,
             active: true,
+            created_at: now,
+            updated_at: now,
         };
         (account, event)
     }
@@ -140,6 +149,8 @@ impl Account {
         password_hash: PasswordHash,
         server_role: ServerRole,
         active: bool,
+        created_at: Timestamp,
+        updated_at: Timestamp,
     ) -> Self {
         Self {
             id,
@@ -147,6 +158,8 @@ impl Account {
             password_hash,
             server_role,
             active,
+            created_at,
+            updated_at,
         }
     }
 
@@ -168,5 +181,15 @@ impl Account {
 
     pub fn is_active(&self) -> bool {
         self.active
+    }
+
+    pub fn created_at(&self) -> Timestamp {
+        self.created_at
+    }
+
+    /// When the account last changed. Every method that changes it must
+    /// move this forward.
+    pub fn updated_at(&self) -> Timestamp {
+        self.updated_at
     }
 }

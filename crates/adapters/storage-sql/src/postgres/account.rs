@@ -1,18 +1,24 @@
 use ceiba_identity::application::ports::{
     AccountRepository, SaveFirstOutcome, SaveOutcome, StorageError,
 };
-use ceiba_identity::domain::{Account, Username};
-use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Row};
+use ceiba_identity::domain::{Account, IdentityEvent, Username};
+use sqlx::postgres::{PgArguments, PgRow};
+use sqlx::{PgPool, Postgres, Row, Transaction};
+use time::OffsetDateTime;
 
+use super::{timestamp_from_sql, timestamp_to_sql};
 use crate::account_row::{account_from_columns, server_role_to_text};
 use crate::error::storage_error;
+use crate::event_row::event_row;
 
-/// Accounts in the `account` table of a PostgreSQL database.
+type Query<'q> = sqlx::query::Query<'q, Postgres, PgArguments>;
+
+/// Accounts in the `account` table of a PostgreSQL database, and their
+/// events in `change_event`.
 ///
 /// Identifiers travel as text and are cast to the native `uuid` type inside
 /// the SQL, so the column is a real `uuid` without this crate depending on
-/// the UUID library.
+/// the UUID library. The same goes for the JSON of the events.
 #[derive(Debug, Clone)]
 pub struct PostgresAccountRepository {
     pool: PgPool,
@@ -22,6 +28,41 @@ impl PostgresAccountRepository {
     pub(super) fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+}
+
+/// Binds the columns of an account, in the order of the `INSERT`s below.
+fn bind_account<'q>(query: Query<'q>, account: &'q Account) -> Query<'q> {
+    query
+        .bind(account.id().as_id().to_string())
+        .bind(account.username().as_str())
+        .bind(account.password_hash().as_str())
+        .bind(server_role_to_text(account.server_role()))
+        .bind(account.is_active())
+        .bind(timestamp_to_sql(account.created_at()))
+        .bind(timestamp_to_sql(account.updated_at()))
+}
+
+async fn insert_events(
+    transaction: &mut Transaction<'_, Postgres>,
+    events: &[IdentityEvent],
+) -> Result<(), StorageError> {
+    for event in events {
+        let row = event_row(event);
+        // An event is written once and never changes, so the three instants
+        // are the same.
+        sqlx::query(
+            "INSERT INTO change_event (id, kind, payload, occurred_at, created_at, updated_at)
+             VALUES ($1::uuid, $2, $3::jsonb, $4, $4, $4)",
+        )
+        .bind(row.id)
+        .bind(row.kind)
+        .bind(row.payload)
+        .bind(timestamp_to_sql(row.occurred_at))
+        .execute(&mut **transaction)
+        .await
+        .map_err(storage_error)?;
+    }
+    Ok(())
 }
 
 impl AccountRepository for PostgresAccountRepository {
@@ -35,7 +76,8 @@ impl AccountRepository for PostgresAccountRepository {
 
     async fn find_by_username(&self, username: &Username) -> Result<Option<Account>, StorageError> {
         let row = sqlx::query(
-            "SELECT id::text AS id, username, password_hash, server_role, active
+            "SELECT id::text AS id, username, password_hash, server_role, active,
+                    created_at, updated_at
              FROM account
              WHERE username = $1",
         )
@@ -46,38 +88,51 @@ impl AccountRepository for PostgresAccountRepository {
         row.as_ref().map(account_from_row).transpose()
     }
 
-    async fn save(&self, account: &Account) -> Result<SaveOutcome, StorageError> {
+    async fn save(
+        &self,
+        account: &Account,
+        events: &[IdentityEvent],
+    ) -> Result<SaveOutcome, StorageError> {
+        // Leaving this function before `commit` rolls everything back.
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+
         // One statement, so check and save are atomic. A conflict on the
         // identifier is an update of that account; the only other unique
         // column is the username, so a unique violation means it is taken.
         // When two accounts with one username arrive together, the second
         // waits on the unique index until the first commits, then fails.
-        let result = sqlx::query(
-            "INSERT INTO account (id, username, password_hash, server_role, active)
-             VALUES ($1::uuid, $2, $3, $4, $5)
+        let query = sqlx::query(
+            "INSERT INTO account
+                 (id, username, password_hash, server_role, active, created_at, updated_at)
+             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7)
              ON CONFLICT (id) DO UPDATE SET
                  password_hash = excluded.password_hash,
                  server_role = excluded.server_role,
-                 active = excluded.active",
-        )
-        .bind(account.id().as_id().to_string())
-        .bind(account.username().as_str())
-        .bind(account.password_hash().as_str())
-        .bind(server_role_to_text(account.server_role()))
-        .bind(account.is_active())
-        .execute(&self.pool)
-        .await;
-
-        match result {
-            Ok(_) => Ok(SaveOutcome::Saved),
+                 active = excluded.active,
+                 updated_at = excluded.updated_at",
+        );
+        match bind_account(query, account)
+            .execute(&mut *transaction)
+            .await
+        {
+            Ok(_) => {}
             Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
-                Ok(SaveOutcome::UsernameTaken)
+                return Ok(SaveOutcome::UsernameTaken);
             }
-            Err(error) => Err(storage_error(error)),
+            Err(error) => return Err(storage_error(error)),
         }
+
+        insert_events(&mut transaction, events).await?;
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(SaveOutcome::Saved)
     }
 
-    async fn save_first(&self, account: &Account) -> Result<SaveFirstOutcome, StorageError> {
+    async fn save_first(
+        &self,
+        account: &Account,
+        events: &[IdentityEvent],
+    ) -> Result<SaveFirstOutcome, StorageError> {
+        // Leaving this function before `commit` rolls everything back.
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
 
         // PostgreSQL lets several transactions write at once, and each one
@@ -90,27 +145,23 @@ impl AccountRepository for PostgresAccountRepository {
             .await
             .map_err(storage_error)?;
 
-        let result = sqlx::query(
-            "INSERT INTO account (id, username, password_hash, server_role, active)
-             SELECT $1::uuid, $2, $3, $4, $5
+        let query = sqlx::query(
+            "INSERT INTO account
+                 (id, username, password_hash, server_role, active, created_at, updated_at)
+             SELECT $1::uuid, $2, $3, $4, $5, $6, $7
              WHERE NOT EXISTS (SELECT 1 FROM account)",
-        )
-        .bind(account.id().as_id().to_string())
-        .bind(account.username().as_str())
-        .bind(account.password_hash().as_str())
-        .bind(server_role_to_text(account.server_role()))
-        .bind(account.is_active())
-        .execute(&mut *transaction)
-        .await
-        .map_err(storage_error)?;
+        );
+        let result = bind_account(query, account)
+            .execute(&mut *transaction)
+            .await
+            .map_err(storage_error)?;
+        if result.rows_affected() == 0 {
+            return Ok(SaveFirstOutcome::NotFirst);
+        }
 
+        insert_events(&mut transaction, events).await?;
         transaction.commit().await.map_err(storage_error)?;
-
-        Ok(if result.rows_affected() == 1 {
-            SaveFirstOutcome::Saved
-        } else {
-            SaveFirstOutcome::NotFirst
-        })
+        Ok(SaveFirstOutcome::Saved)
     }
 }
 
@@ -120,5 +171,15 @@ fn account_from_row(row: &PgRow) -> Result<Account, StorageError> {
     let password_hash: String = row.try_get("password_hash").map_err(storage_error)?;
     let server_role: String = row.try_get("server_role").map_err(storage_error)?;
     let active: bool = row.try_get("active").map_err(storage_error)?;
-    account_from_columns(&id, &username, password_hash, &server_role, active)
+    let created_at: OffsetDateTime = row.try_get("created_at").map_err(storage_error)?;
+    let updated_at: OffsetDateTime = row.try_get("updated_at").map_err(storage_error)?;
+    account_from_columns(
+        &id,
+        &username,
+        password_hash,
+        &server_role,
+        active,
+        timestamp_from_sql(created_at)?,
+        timestamp_from_sql(updated_at)?,
+    )
 }

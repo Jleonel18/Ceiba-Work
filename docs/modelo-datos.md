@@ -6,6 +6,10 @@ Los tipos del diagrama son lógicos. En PostgreSQL `uuid`, `json` y `timestamp` 
 
 Convenciones: identificadores UUID v7 generados por la aplicación (así un proyecto local se sube al servidor sin renumerar), fechas en UTC, secretos solo como hash.
 
+Todas las tablas llevan `created_at` y `updated_at`, que pone la aplicación con su reloj, no la base. Los diagramas no las repiten. En SQLite las fechas son texto con milisegundos (`2026-11-10T15:00:00.000Z`), que ordena igual como texto que como fecha.
+
+Las tablas se crean por pasos: cada migración añade solo las columnas que usa la historia que la introduce. Los diagramas muestran el esquema previsto; lo que existe hoy está en `crates/adapters/storage-sql/migrations/`.
+
 ## Identidad, proyectos, flujo y planificación
 
 ```mermaid
@@ -243,7 +247,7 @@ erDiagram
 Notas:
 
 - `ISSUE (project_id, number)` es único. La clave visible `APP-12` se compone al leer, por eso cambiar la clave del proyecto no toca las tareas.
-- `CHANGE_EVENT` solo admite inserciones. Sirve al historial de la tarea, a la actividad del proyecto y a los informes.
+- `CHANGE_EVENT` solo admite inserciones. Sirve al historial de la tarea, a la actividad del proyecto y a los informes. Además de las columnas del diagrama lleva `payload` (JSON), con el contenido de los eventos que no son cambios de un campo, como `AccountRegistered`. Como una fila nunca se edita, su `updated_at` coincide siempre con `created_at`.
 - `EXTERNAL_LINK` y `EXTERNAL_IDENTITY` son genéricas para cualquier plugin; los secretos de un plugin (tokens de GitHub, API key de IA) se guardan cifrados aparte, no en `settings`.
 - Índices previstos: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id, rank)`, `ISSUE(assignee_id)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`, `NOTIFICATION(recipient_id, read_at)`.
 

@@ -3,19 +3,29 @@
 #![allow(clippy::unwrap_used)]
 
 use ceiba_identity::application::ports::{AccountRepository, SaveOutcome};
-use ceiba_identity::domain::{Account, AccountId, PasswordHash, ServerRole, Username};
+use ceiba_identity::domain::{
+    Account, AccountId, IdentityEvent, PasswordHash, ServerRole, Username,
+};
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_storage_sql::sqlite::SqliteStorage;
 
-fn ana() -> Account {
-    let (account, _event) = Account::register(
-        AccountId::new(Id::new_v7(Timestamp::UNIX_EPOCH)),
+fn now() -> Timestamp {
+    Timestamp::parse_rfc3339("2026-11-10T15:00:00.120Z").unwrap()
+}
+
+fn ana_registers() -> (Account, IdentityEvent) {
+    Account::register(
+        AccountId::new(Id::new_v7(now())),
+        Id::new_v7(now()),
         Username::new("ana").unwrap(),
         PasswordHash::new("hash-of-ana"),
         ServerRole::Admin,
-        Timestamp::UNIX_EPOCH,
-    );
-    account
+        now(),
+    )
+}
+
+fn ana() -> Account {
+    ana_registers().0
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -26,7 +36,7 @@ async fn data_survives_closing_and_reopening_the_database() {
 
     let storage = SqliteStorage::open(&path).await.unwrap();
     assert_eq!(
-        storage.accounts().save(&ana).await.unwrap(),
+        storage.accounts().save(&ana, &[]).await.unwrap(),
         SaveOutcome::Saved
     );
     storage.close().await;
@@ -49,7 +59,7 @@ async fn the_database_file_is_private_to_its_owner() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
     let storage = SqliteStorage::open(&path).await.unwrap();
-    storage.accounts().save(&ana()).await.unwrap();
+    storage.accounts().save(&ana(), &[]).await.unwrap();
 
     for entry in std::fs::read_dir(directory.path()).unwrap() {
         let entry = entry.unwrap();
@@ -88,4 +98,57 @@ async fn a_database_with_a_newer_schema_is_refused() {
     pool.close().await;
 
     assert!(SqliteStorage::open(&path).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_is_stored_with_its_kind_content_and_instants() {
+    use sqlx::Row;
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    let storage = SqliteStorage::open(&path).await.unwrap();
+    let (ana, registered) = ana_registers();
+    storage
+        .accounts()
+        .save_first(&ana, std::slice::from_ref(&registered))
+        .await
+        .unwrap();
+    storage.close().await;
+
+    let pool = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(&path))
+        .await
+        .unwrap();
+    let event = sqlx::query(
+        "SELECT id, kind, payload, occurred_at, created_at, updated_at FROM change_event",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(event.get::<String, _>("id"), registered.id().to_string());
+    assert_eq!(event.get::<String, _>("kind"), "AccountRegistered");
+    let payload: serde_json::Value =
+        serde_json::from_str(&event.get::<String, _>("payload")).unwrap();
+    assert_eq!(
+        payload,
+        serde_json::json!({
+            "account_id": ana.id().as_id().to_string(),
+            "username": "ana",
+            "server_role": "admin",
+        })
+    );
+    // Instants are text in UTC, always with milliseconds, so they sort.
+    for column in ["occurred_at", "created_at", "updated_at"] {
+        assert_eq!(event.get::<String, _>(column), "2026-11-10T15:00:00.120Z");
+    }
+
+    let account = sqlx::query("SELECT created_at, updated_at FROM account")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    for column in ["created_at", "updated_at"] {
+        assert_eq!(account.get::<String, _>(column), "2026-11-10T15:00:00.120Z");
+    }
+    pool.close().await;
 }

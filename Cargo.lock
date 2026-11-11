@@ -190,8 +190,10 @@ dependencies = [
  "ceiba-identity",
  "ceiba-kernel",
  "ceiba-storage-sql",
+ "serde_json",
  "sqlx",
  "tempfile",
+ "time",
  "tokio",
 ]
 
@@ -1618,6 +1620,7 @@ dependencies = [
  "sha2 0.10.9",
  "smallvec",
  "thiserror",
+ "time",
  "tokio",
  "tokio-stream",
  "tracing",
@@ -1654,6 +1657,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sqlx-core",
+ "sqlx-mysql",
  "sqlx-postgres",
  "sqlx-sqlite",
  "syn 2.0.119",
@@ -1685,6 +1689,7 @@ dependencies = [
  "sha2 0.11.1",
  "sqlx-core",
  "thiserror",
+ "time",
  "tracing",
 ]
 
@@ -1719,6 +1724,7 @@ dependencies = [
  "sqlx-core",
  "stringprep",
  "thiserror",
+ "time",
  "tracing",
  "whoami",
 ]
@@ -1743,6 +1749,7 @@ dependencies = [
  "serde",
  "sqlx-core",
  "thiserror",
+ "time",
  "tracing",
  "url",
 ]

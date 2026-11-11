@@ -3,9 +3,11 @@
 mod account;
 
 use ceiba_identity::application::ports::StorageError;
+use ceiba_kernel::Timestamp;
 use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::PgPoolOptions;
+use time::OffsetDateTime;
 
 pub use account::PostgresAccountRepository;
 
@@ -42,4 +44,17 @@ impl PostgresStorage {
     pub async fn close(self) {
         self.pool.close().await;
     }
+}
+
+/// Instants are stored in `timestamptz` columns, which hold an absolute
+/// instant whatever the time zone of the server or the session.
+fn timestamp_to_sql(timestamp: Timestamp) -> OffsetDateTime {
+    OffsetDateTime::from(timestamp.as_utc_date_time())
+}
+
+fn timestamp_from_sql(instant: OffsetDateTime) -> Result<Timestamp, StorageError> {
+    let millis = instant.unix_timestamp_nanos().div_euclid(1_000_000);
+    let millis = i64::try_from(millis).map_err(storage_error)?;
+    Timestamp::from_unix_millis(millis)
+        .map_err(|_| storage_error(format!("stored instant {instant} is out of range")))
 }
