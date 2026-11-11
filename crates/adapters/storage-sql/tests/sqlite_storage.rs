@@ -4,7 +4,7 @@
 
 use ceiba_identity::application::ports::{AccountRepository, SaveOutcome};
 use ceiba_identity::domain::{
-    Account, AccountId, IdentityEvent, PasswordHash, ServerRole, Username,
+    Account, AccountId, IdentityEvent, PasswordHash, ServerRole, TeamCode, Username,
 };
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_storage_sql::sqlite::SqliteStorage;
@@ -111,7 +111,11 @@ async fn an_event_is_stored_with_its_kind_content_and_instants() {
     let (ana, registered) = ana_registers();
     storage
         .accounts()
-        .save_first(&ana, std::slice::from_ref(&registered))
+        .save_first(
+            &ana,
+            &TeamCode::parse("K7QM-2XRD-9TFA").unwrap(),
+            std::slice::from_ref(&registered),
+        )
         .await
         .unwrap();
     storage.close().await;
@@ -150,5 +154,12 @@ async fn an_event_is_stored_with_its_kind_content_and_instants() {
     for column in ["created_at", "updated_at"] {
         assert_eq!(account.get::<String, _>(column), "2026-11-10T15:00:00.120Z");
     }
+
+    // The team code is stored as it is shown, so the admin can read it.
+    let team_code: String = sqlx::query_scalar("SELECT team_code FROM instance_settings")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(team_code, "K7QM-2XRD-9TFA");
     pool.close().await;
 }

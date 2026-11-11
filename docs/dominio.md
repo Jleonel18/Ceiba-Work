@@ -52,7 +52,7 @@ Quien crea un proyecto queda como su `Admin`. En modo local hay un único usuari
 - **`Username`** — de 3 a 32 caracteres; solo letras minúsculas sin acento (`a`–`z`), dígitos, punto, guion bajo y guion. Empieza por una letra y termina en letra o dígito, sin dos caracteres especiales seguidos. No se normaliza: un nombre con mayúsculas se rechaza.
 - **`Password`** — al menos 8 caracteres, una letra mayúscula, una minúscula y un símbolo especial (cualquier carácter que no sea letra, dígito ni espacio). Solo se guarda su hash.
 - **`Session`** — dura 30 días; revocable. Cambiar o restablecer la contraseña revoca las demás sesiones.
-- **`TeamCode`** — código de registro; la primera cuenta de un servidor nuevo no lo necesita y queda como `Admin`. Regenerarlo invalida el anterior.
+- **`TeamCode`** — código de registro que el equipo comparte para que solo entre quien lo tiene. Se genera al crear la primera cuenta, que no lo necesita y queda como `Admin`. Son 12 caracteres en tres grupos (`K7QM-2XRD-9TFA`), sin letras ni cifras que se confundan. El `Admin` del servidor puede verlo siempre para copiarlo y compartirlo; por eso se guarda legible, no como hash. Regenerarlo invalida el anterior.
 - **`ApiToken`** — pertenece a una cuenta (normalmente de servicio) y hereda como máximo sus permisos.
 
 ### projects

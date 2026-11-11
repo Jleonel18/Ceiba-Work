@@ -90,3 +90,15 @@ fn an_event_that_cannot_be_stored_leaves_no_account() {
         stored_event_ids(&accounts),
     ));
 }
+
+#[test]
+fn a_saved_account_is_found_by_id() {
+    block_on(contract::a_saved_account_is_found_by_id(&repository()));
+}
+
+#[test]
+fn the_team_code_is_stored_with_the_first_account() {
+    block_on(contract::the_team_code_is_stored_with_the_first_account(
+        &repository(),
+    ));
+}

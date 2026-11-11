@@ -4,8 +4,10 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use ceiba_identity::application::ports::{EventPublisher, PasswordHasher, StorageError};
-use ceiba_identity::domain::{IdentityEvent, Password, PasswordHash};
+use ceiba_identity::application::ports::{
+    EventPublisher, PasswordHasher, StorageError, TeamCodeGenerator,
+};
+use ceiba_identity::domain::{IdentityEvent, Password, PasswordHash, TeamCode};
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
 
 /// Fast, predictable stand-in for Argon2id: prefixes the plaintext.
@@ -80,5 +82,25 @@ impl IdGenerator for QueuedIdGenerator {
     fn generate(&self) -> Id {
         let queued = self.queued.lock().unwrap().pop_front();
         queued.unwrap_or_else(|| Id::new_v7(Timestamp::UNIX_EPOCH))
+    }
+}
+
+/// Hands out the team codes the scenario queued, in order. With none queued
+/// it gives a fixed one, for scenarios that do not care.
+#[derive(Debug, Default)]
+pub struct QueuedTeamCodeGenerator {
+    queued: Mutex<VecDeque<TeamCode>>,
+}
+
+impl QueuedTeamCodeGenerator {
+    pub fn queue(&self, team_code: TeamCode) {
+        self.queued.lock().unwrap().push_back(team_code);
+    }
+}
+
+impl TeamCodeGenerator for QueuedTeamCodeGenerator {
+    fn generate(&self) -> TeamCode {
+        let queued = self.queued.lock().unwrap().pop_front();
+        queued.unwrap_or_else(|| TeamCode::from_entropy([0; TeamCode::LENGTH]))
     }
 }

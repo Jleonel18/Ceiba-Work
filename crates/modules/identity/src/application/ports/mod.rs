@@ -12,7 +12,9 @@
 
 use std::future::Future;
 
-use crate::domain::{Account, IdentityEvent, Password, PasswordHash, Username};
+use crate::domain::{
+    Account, AccountId, IdentityEvent, Password, PasswordHash, TeamCode, Username,
+};
 
 /// Failure of the storage behind a port (database down, disk full...).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,13 +38,19 @@ pub enum SaveOutcome {
     UsernameTaken,
 }
 
-/// Persistence of accounts.
+/// Persistence of accounts, and of the team code that is created with the
+/// first of them.
 pub trait AccountRepository {
     /// Number of accounts in the server, active or not.
     ///
     /// The answer can be stale by the time it is used: never decide on it
     /// alone whether an account is the first one, use [`Self::save_first`].
     fn count(&self) -> impl Future<Output = Result<u64, StorageError>> + Send;
+
+    fn find_by_id(
+        &self,
+        id: AccountId,
+    ) -> impl Future<Output = Result<Option<Account>, StorageError>> + Send;
 
     fn find_by_username(
         &self,
@@ -64,8 +72,9 @@ pub trait AccountRepository {
         events: &[IdentityEvent],
     ) -> impl Future<Output = Result<SaveOutcome, StorageError>> + Send;
 
-    /// Saves the account, with its events, only if the server has no account
-    /// yet. Account and events are stored in one transaction, as in
+    /// Saves the first account of the server, with its events and the team
+    /// code the rest of the team will register with, only if the server has
+    /// no account yet. All of it is stored in one transaction, as in
     /// [`Self::save`].
     ///
     /// The check and the save are one atomic operation: when several run at
@@ -73,13 +82,23 @@ pub trait AccountRepository {
     fn save_first(
         &self,
         account: &Account,
+        team_code: &TeamCode,
         events: &[IdentityEvent],
     ) -> impl Future<Output = Result<SaveFirstOutcome, StorageError>> + Send;
+
+    /// The team code of the server; none until the first account exists.
+    fn team_code(&self) -> impl Future<Output = Result<Option<TeamCode>, StorageError>> + Send;
 }
 
 /// One-way password hashing (Argon2id in production).
 pub trait PasswordHasher {
     fn hash(&self, password: &Password) -> PasswordHash;
+}
+
+/// Source of new team codes (random in production). Use cases ask a
+/// generator instead of creating them so tests can fix their value.
+pub trait TeamCodeGenerator {
+    fn generate(&self) -> TeamCode;
 }
 
 /// Tells whoever listens, right now, that an event happened (real time,

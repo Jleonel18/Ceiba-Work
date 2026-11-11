@@ -1,7 +1,7 @@
 use ceiba_identity::application::ports::{
     AccountRepository, SaveFirstOutcome, SaveOutcome, StorageError,
 };
-use ceiba_identity::domain::{Account, IdentityEvent, Username};
+use ceiba_identity::domain::{Account, AccountId, IdentityEvent, TeamCode, Username};
 use sqlx::postgres::{PgArguments, PgRow};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use time::OffsetDateTime;
@@ -74,6 +74,20 @@ impl AccountRepository for PostgresAccountRepository {
         u64::try_from(count).map_err(storage_error)
     }
 
+    async fn find_by_id(&self, id: AccountId) -> Result<Option<Account>, StorageError> {
+        let row = sqlx::query(
+            "SELECT id::text AS id, username, password_hash, server_role, active,
+                    created_at, updated_at
+             FROM account
+             WHERE id = $1::uuid",
+        )
+        .bind(id.as_id().to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(storage_error)?;
+        row.as_ref().map(account_from_row).transpose()
+    }
+
     async fn find_by_username(&self, username: &Username) -> Result<Option<Account>, StorageError> {
         let row = sqlx::query(
             "SELECT id::text AS id, username, password_hash, server_role, active,
@@ -130,6 +144,7 @@ impl AccountRepository for PostgresAccountRepository {
     async fn save_first(
         &self,
         account: &Account,
+        team_code: &TeamCode,
         events: &[IdentityEvent],
     ) -> Result<SaveFirstOutcome, StorageError> {
         // Leaving this function before `commit` rolls everything back.
@@ -159,9 +174,33 @@ impl AccountRepository for PostgresAccountRepository {
             return Ok(SaveFirstOutcome::NotFirst);
         }
 
+        // The single row of settings is born with the first account.
+        sqlx::query(
+            "INSERT INTO instance_settings (id, team_code, created_at, updated_at)
+             VALUES (1, $1, $2, $2)",
+        )
+        .bind(team_code.to_string())
+        .bind(timestamp_to_sql(account.created_at()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+
         insert_events(&mut transaction, events).await?;
         transaction.commit().await.map_err(storage_error)?;
         Ok(SaveFirstOutcome::Saved)
+    }
+
+    async fn team_code(&self) -> Result<Option<TeamCode>, StorageError> {
+        let stored: Option<String> =
+            sqlx::query_scalar("SELECT team_code FROM instance_settings WHERE id = 1")
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(storage_error)?;
+        stored
+            .map(|text| {
+                TeamCode::parse(&text).map_err(|_| storage_error("stored team code is not valid"))
+            })
+            .transpose()
     }
 }
 

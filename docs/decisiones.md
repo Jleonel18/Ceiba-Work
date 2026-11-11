@@ -111,6 +111,13 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Descartado:** una unidad de trabajo que abra transacciones desde el caso de uso, por su complejidad y porque invita a transacciones que cruzan módulos.
 - **Pendiente:** la entrega fiable de los eventos a los suscriptores, que se diseña con el bus de eventos del kernel leyendo de `change_event`; hoy `EventPublisher` avisa después de guardar, sin garantía. TLS hacia PostgreSQL, junto con el binario del servidor.
 
+## D19 · El código del equipo es una invitación legible
+
+- **Decisión:** el código del equipo se genera al crear la primera cuenta del servidor y se guarda legible en `instance_settings`. El admin del servidor puede verlo siempre para copiarlo y compartirlo. Tiene 12 símbolos en tres grupos (`K7QM-2XRD-9TFA`), sin letras ni cifras que se confundan, y se acepta escrito en minúsculas, sin guiones o con espacios.
+- **Por qué:** «que no entre cualquiera» significa que hace falta el código para registrarse, no que el código sea secreto para quien administra. Si solo se viera una vez, nadie podría unirse después sin regenerarlo. Es una invitación compartida, no una contraseña personal: da acceso a crear una cuenta de rol `User` y se invalida al regenerarlo (E1-8).
+- **Consecuencia:** al registrarse se comprueba primero el código y después el nombre de usuario, para que quien no tiene el código no pueda averiguar qué nombres existen. Limitar los intentos fallidos queda para el adaptador HTTP.
+- **Descartado:** guardar solo el hash del código, como decía antes el modelo de datos.
+
 ## Sin decidir
 
 - Reparto de las historias por sprint.
