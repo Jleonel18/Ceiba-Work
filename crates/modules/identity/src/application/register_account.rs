@@ -1,8 +1,8 @@
 use ceiba_kernel::{Clock, IdGenerator};
 
 use super::ports::{
-    AccountRepository, EventPublisher, PasswordHasher, SaveFirstOutcome, SaveOutcome, StorageError,
-    TeamCodeGenerator,
+    AccountRepository, EventPublisher, PasswordHasher, SaveFirstOutcome, SaveOutcome,
+    SecurityError, StorageError, TeamCodeGenerator,
 };
 use crate::domain::{
     Account, AccountId, IdentityEvent, Password, PasswordPolicyViolation, ServerRole, TeamCode,
@@ -30,6 +30,7 @@ pub enum RegisterAccountError {
     UsernameTaken,
     Password(PasswordPolicyViolation),
     Storage(StorageError),
+    Security(SecurityError),
 }
 
 impl From<UsernameViolation> for RegisterAccountError {
@@ -47,6 +48,12 @@ impl From<PasswordPolicyViolation> for RegisterAccountError {
 impl From<StorageError> for RegisterAccountError {
     fn from(error: StorageError) -> Self {
         Self::Storage(error)
+    }
+}
+
+impl From<SecurityError> for RegisterAccountError {
+    fn from(error: SecurityError) -> Self {
+        Self::Security(error)
     }
 }
 
@@ -99,7 +106,7 @@ where
         if self.accounts.count().await? == 0 {
             // A new server: any team code sent is ignored, there is none yet.
             let (account, event) = self.new_account(&command, ServerRole::Admin)?;
-            let team_code = self.team_codes.generate();
+            let team_code = self.team_codes.generate()?;
             // Account, team code and event are stored together or not at all.
             let outcome = self
                 .accounts
@@ -141,11 +148,12 @@ where
     ) -> Result<(Account, IdentityEvent), RegisterAccountError> {
         let username = Username::new(&command.username)?;
         let password = Password::new(&command.password)?;
+        let password_hash = self.hasher.hash(&password)?;
         Ok(Account::register(
             AccountId::new(self.ids.generate()),
             self.ids.generate(),
             username,
-            self.hasher.hash(&password),
+            password_hash,
             server_role,
             self.clock.now(),
         ))

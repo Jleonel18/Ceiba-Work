@@ -118,6 +118,13 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Consecuencia:** al registrarse se comprueba primero el código y después el nombre de usuario, para que quien no tiene el código no pueda averiguar qué nombres existen. Limitar los intentos fallidos queda para el adaptador HTTP.
 - **Descartado:** guardar solo el hash del código, como decía antes el modelo de datos.
 
+## D20 · Contraseñas con Argon2id y códigos con la aleatoriedad del sistema
+
+- **Decisión:** las contraseñas se guardan como hash Argon2id (versión 19) con los parámetros que recomienda OWASP: 19 MiB de memoria, 2 pasadas y 1 hilo, con una sal aleatoria por contraseña. El hash se guarda en formato PHC, que lleva dentro el algoritmo y sus parámetros. El código del equipo se genera con la fuente aleatoria del sistema operativo. Ambos adaptadores viven en `crates/adapters/security`, con el crate `argon2` de RustCrypto.
+- **Por qué:** Argon2id es lento y gasta memoria a propósito, lo que encarece adivinar contraseñas por fuerza bruta. Como los parámetros viajan en el hash, se pueden subir más adelante sin romper las contraseñas guardadas.
+- **Consecuencia:** al iniciar sesión la contraseña se comprueba tal como se escribe, sin aplicar la política, para que una contraseña anterior a una política más estricta siga sirviendo. Un hash ilegible es un error de datos, nunca una contraseña incorrecta. Cada hash cuesta decenas de milisegundos de CPU, así que el servidor debe calcularlo fuera de los hilos que atienden peticiones. Hashear y generar códigos pueden fallar si falla la fuente aleatoria del sistema; los puertos lo reflejan.
+- **Pendiente:** volver a hashear al iniciar sesión cuando suban los parámetros (E1-3).
+
 ## Sin decidir
 
 - Reparto de las historias por sprint.

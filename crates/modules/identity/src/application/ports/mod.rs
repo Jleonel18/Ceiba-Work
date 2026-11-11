@@ -90,15 +90,32 @@ pub trait AccountRepository {
     fn team_code(&self) -> impl Future<Output = Result<Option<TeamCode>, StorageError>> + Send;
 }
 
+/// Failure of a security adapter: the random source of the system failed,
+/// or a stored password hash cannot be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecurityError {
+    pub message: String,
+}
+
 /// One-way password hashing (Argon2id in production).
+///
+/// Hashing is slow on purpose, to make guessing expensive.
 pub trait PasswordHasher {
-    fn hash(&self, password: &Password) -> PasswordHash;
+    fn hash(&self, password: &Password) -> Result<PasswordHash, SecurityError>;
+
+    /// Whether `plaintext` is the password that produced `hash`.
+    ///
+    /// It takes the text as typed, not a [`Password`]: the policy applies when
+    /// a password is chosen, never when it is used, so a password chosen
+    /// before a stricter policy keeps working. An error means the stored hash
+    /// cannot be read, never that the password is wrong.
+    fn verify(&self, plaintext: &str, hash: &PasswordHash) -> Result<bool, SecurityError>;
 }
 
 /// Source of new team codes (random in production). Use cases ask a
 /// generator instead of creating them so tests can fix their value.
 pub trait TeamCodeGenerator {
-    fn generate(&self) -> TeamCode;
+    fn generate(&self) -> Result<TeamCode, SecurityError>;
 }
 
 /// Tells whoever listens, right now, that an event happened (real time,
