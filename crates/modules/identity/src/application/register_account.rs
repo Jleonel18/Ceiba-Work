@@ -1,5 +1,7 @@
 use super::ports::{AccountRepository, EventPublisher, PasswordHasher, StorageError};
-use crate::domain::{Account, Password, PasswordPolicyViolation, ServerRole, Username};
+use crate::domain::{
+    Account, Password, PasswordPolicyViolation, ServerRole, Username, UsernameViolation,
+};
 
 /// Input of [`RegisterAccount`]: raw data as typed by the person.
 pub struct RegisterAccountCommand {
@@ -14,8 +16,15 @@ pub struct RegisterAccountCommand {
 pub enum RegisterAccountError {
     /// Only the first person of a new server registers without a team code.
     TeamCodeRequired,
+    Username(UsernameViolation),
     Password(PasswordPolicyViolation),
     Storage(StorageError),
+}
+
+impl From<UsernameViolation> for RegisterAccountError {
+    fn from(violation: UsernameViolation) -> Self {
+        Self::Username(violation)
+    }
 }
 
 impl From<PasswordPolicyViolation> for RegisterAccountError {
@@ -62,12 +71,10 @@ where
             return Err(RegisterAccountError::TeamCodeRequired);
         }
 
+        let username = Username::new(&command.username)?;
         let password = Password::new(&command.password)?;
-        let (account, event) = Account::register(
-            Username::new(command.username),
-            self.hasher.hash(&password),
-            ServerRole::Admin,
-        );
+        let (account, event) =
+            Account::register(username, self.hasher.hash(&password), ServerRole::Admin);
 
         self.accounts.save(&account).await?;
         self.events.publish(event).await?;

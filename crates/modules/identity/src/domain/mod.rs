@@ -7,6 +7,6 @@ mod account;
 mod events;
 mod password;
 
-pub use account::{Account, ServerRole, Username};
+pub use account::{Account, ServerRole, Username, UsernameViolation};
 pub use events::IdentityEvent;
 pub use password::{Password, PasswordHash, PasswordPolicyViolation};

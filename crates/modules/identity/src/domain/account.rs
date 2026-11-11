@@ -8,20 +8,74 @@ pub enum ServerRole {
     User,
 }
 
+/// Reason why a text is not a valid [`Username`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UsernameViolation {
+    TooShort,
+    TooLong,
+    InvalidCharacter,
+    /// The first character is not a letter.
+    InvalidStart,
+    /// The last character is not a letter or a digit.
+    InvalidEnd,
+    /// Two dots, underscores or hyphens in a row.
+    ConsecutiveSeparators,
+}
+
 /// Login identifier of an account: unique in the server and immutable.
 ///
-/// Its format rules are still undecided, so it accepts any text for now.
+/// It ends up in `@username` mentions and URLs, hence the narrow alphabet.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Username(String);
 
 impl Username {
-    pub fn new(value: impl Into<String>) -> Self {
-        Self(value.into())
+    /// Minimum number of characters.
+    pub const MIN_LENGTH: usize = 3;
+    /// Maximum number of characters.
+    pub const MAX_LENGTH: usize = 32;
+
+    /// Validates the rules: between [`Self::MIN_LENGTH`] and
+    /// [`Self::MAX_LENGTH`] characters, only ASCII lowercase letters, digits,
+    /// dot, underscore and hyphen; it starts with a letter, ends with a
+    /// letter or a digit and never has two separators in a row. The text is never normalized.
+    pub fn new(value: &str) -> Result<Self, UsernameViolation> {
+        let length = value.chars().count();
+        if length < Self::MIN_LENGTH {
+            return Err(UsernameViolation::TooShort);
+        }
+        if length > Self::MAX_LENGTH {
+            return Err(UsernameViolation::TooLong);
+        }
+        if !value.chars().all(is_allowed) {
+            return Err(UsernameViolation::InvalidCharacter);
+        }
+        if !value.starts_with(|c: char| c.is_ascii_lowercase()) {
+            return Err(UsernameViolation::InvalidStart);
+        }
+        if !value.ends_with(|c: char| c.is_ascii_alphanumeric()) {
+            return Err(UsernameViolation::InvalidEnd);
+        }
+        if value
+            .as_bytes()
+            .windows(2)
+            .any(|pair| pair.iter().all(|byte| is_separator(char::from(*byte))))
+        {
+            return Err(UsernameViolation::ConsecutiveSeparators);
+        }
+        Ok(Self(value.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+fn is_allowed(character: char) -> bool {
+    character.is_ascii_lowercase() || character.is_ascii_digit() || is_separator(character)
+}
+
+fn is_separator(character: char) -> bool {
+    matches!(character, '.' | '_' | '-')
 }
 
 /// Identity of a person or service in a server.

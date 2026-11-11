@@ -4,18 +4,16 @@
 use ceiba_identity::application::ports::AccountRepository;
 use ceiba_identity::application::{RegisterAccount, RegisterAccountCommand, RegisterAccountError};
 use ceiba_identity::domain::{
-    Account, IdentityEvent, PasswordPolicyViolation, ServerRole, Username,
+    Account, IdentityEvent, PasswordPolicyViolation, ServerRole, Username, UsernameViolation,
 };
 use cucumber::{given, then, when};
 
 use crate::IdentityWorld;
 
 async fn find_account(world: &IdentityWorld, username: &str) -> Option<Account> {
-    world
-        .accounts
-        .find_by_username(&Username::new(username))
-        .await
-        .unwrap()
+    // A text that is not a valid username cannot belong to any account.
+    let username = Username::new(username).ok()?;
+    world.accounts.find_by_username(&username).await.unwrap()
 }
 
 async fn account_named(world: &IdentityWorld, username: &str) -> Account {
@@ -108,6 +106,23 @@ async fn registration_is_rejected(world: &mut IdentityWorld, reason: String) {
     assert_eq!(
         world.registration,
         Some(Err(RegisterAccountError::Password(violation)))
+    );
+}
+
+#[then(expr = "el registro se rechaza porque el nombre de usuario {}")]
+async fn registration_is_rejected_by_username(world: &mut IdentityWorld, reason: String) {
+    let violation = match reason.as_str() {
+        "tiene menos de 3 caracteres" => UsernameViolation::TooShort,
+        "tiene más de 32 caracteres" => UsernameViolation::TooLong,
+        "tiene caracteres no permitidos" => UsernameViolation::InvalidCharacter,
+        "no empieza por una letra" => UsernameViolation::InvalidStart,
+        "no termina en letra o dígito" => UsernameViolation::InvalidEnd,
+        "tiene caracteres especiales seguidos" => UsernameViolation::ConsecutiveSeparators,
+        other => panic!("unknown rejection reason {other:?}"),
+    };
+    assert_eq!(
+        world.registration,
+        Some(Err(RegisterAccountError::Username(violation)))
     );
 }
 
