@@ -9,12 +9,9 @@ mod steps;
 mod support;
 
 use ceiba_identity::application::{RegisterAccountError, ViewTeamCodeError};
-use ceiba_identity::testing::InMemoryAccountRepository;
+use ceiba_identity::testing::{FakePasswordHasher, InMemoryAccountRepository};
 use cucumber::World;
-use support::{
-    FakePasswordHasher, FixedClock, QueuedIdGenerator, QueuedTeamCodeGenerator,
-    RecordingEventPublisher,
-};
+use support::{FixedClock, QueuedIdGenerator, QueuedTeamCodeGenerator, RecordingEventPublisher};
 
 /// State shared by the steps of one scenario. Cucumber builds a fresh one
 /// per scenario, so scenarios never leak state into each other.

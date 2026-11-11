@@ -5,20 +5,10 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use ceiba_identity::application::ports::{
-    EventPublisher, PasswordHasher, StorageError, TeamCodeGenerator,
+    EventPublisher, SecurityError, StorageError, TeamCodeGenerator,
 };
-use ceiba_identity::domain::{IdentityEvent, Password, PasswordHash, TeamCode};
+use ceiba_identity::domain::{IdentityEvent, TeamCode};
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
-
-/// Fast, predictable stand-in for Argon2id: prefixes the plaintext.
-#[derive(Debug, Default)]
-pub struct FakePasswordHasher;
-
-impl PasswordHasher for FakePasswordHasher {
-    fn hash(&self, password: &Password) -> PasswordHash {
-        PasswordHash::new(format!("hashed:{}", password.expose()))
-    }
-}
 
 /// Remembers every published event so the steps can assert on them.
 #[derive(Debug, Default)]
@@ -99,8 +89,8 @@ impl QueuedTeamCodeGenerator {
 }
 
 impl TeamCodeGenerator for QueuedTeamCodeGenerator {
-    fn generate(&self) -> TeamCode {
+    fn generate(&self) -> Result<TeamCode, SecurityError> {
         let queued = self.queued.lock().unwrap().pop_front();
-        queued.unwrap_or_else(|| TeamCode::from_entropy([0; TeamCode::LENGTH]))
+        Ok(queued.unwrap_or_else(|| TeamCode::from_entropy([0; TeamCode::LENGTH])))
     }
 }
