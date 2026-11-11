@@ -38,3 +38,40 @@ Característica: Primera cuenta del servidor
       | clave-de-ana | no tiene una letra mayúscula |
       | CLAVE-DE-ANA | no tiene una letra minúscula |
       | ClaveDeAna   | no tiene un símbolo especial |
+
+  Esquema del escenario: Se acepta un nombre de usuario que cumple las reglas
+    Cuando una persona se registra sin código del equipo con el nombre de usuario "<nombre>" y la contraseña "Clave-de-Ana"
+    Entonces existe una cuenta activa con el nombre de usuario "<nombre>"
+
+    Ejemplos:
+      | nombre                           |
+      | ana                              |
+      | ana.lopez_99-dev                 |
+      | ana123                           |
+      | ana.123                          |
+      | a123456789b123456789c123456789d1 |
+
+  Esquema del escenario: Se rechaza un nombre de usuario que no cumple las reglas
+    Cuando una persona se registra sin código del equipo con el nombre de usuario "<nombre>" y la contraseña "Clave-de-Ana"
+    Entonces el registro se rechaza porque el nombre de usuario <motivo>
+    Y no existe ninguna cuenta
+
+    Ejemplos:
+      | nombre                            | motivo                               |
+      | an                                | tiene menos de 3 caracteres          |
+      | a123456789b123456789c123456789d12 | tiene más de 32 caracteres           |
+      | Ana                               | tiene caracteres no permitidos       |
+      | ana lopez                         | tiene caracteres no permitidos       |
+      | ana@lopez                         | tiene caracteres no permitidos       |
+      | añasco                            | tiene caracteres no permitidos       |
+      | -ana123                           | no empieza por una letra             |
+      | .ana                              | no empieza por una letra             |
+      | _ana                              | no empieza por una letra             |
+      | 123ana                            | no empieza por una letra             |
+      | 123                               | no empieza por una letra             |
+      | ana.                              | no termina en letra o dígito         |
+      | ana_                              | no termina en letra o dígito         |
+      | ana-                              | no termina en letra o dígito         |
+      | ana..lopez                        | tiene caracteres especiales seguidos |
+      | ana__lopez                        | tiene caracteres especiales seguidos |
+      | ana-_lopez                        | tiene caracteres especiales seguidos |
