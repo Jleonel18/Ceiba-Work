@@ -1,13 +1,17 @@
 //! Step definitions: the glue between the Gherkin sentences (Spanish) and
 //! the use cases of the identity module.
 
-use ceiba_identity::application::ports::AccountRepository;
+use std::time::Duration;
+
+use ceiba_identity::application::ports::{AccountRepository, SessionRepository};
 use ceiba_identity::application::{
-    RegisterAccount, RegisterAccountCommand, RegisterAccountError, ViewTeamCode, ViewTeamCodeError,
+    Authenticate, AuthenticateError, Authenticated, ListSessions, LogIn, LogInCommand, LogInError,
+    LogOut, LogOutError, RegisterAccount, RegisterAccountCommand, RegisterAccountError,
+    ViewTeamCode, ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
-    Account, IdentityEvent, PasswordPolicyViolation, ServerRole, TeamCode, Username,
-    UsernameViolation,
+    Account, IdentityEvent, PasswordPolicyViolation, ServerRole, SessionPolicy, SessionStatus,
+    TeamCode, Username, UsernameViolation,
 };
 use ceiba_kernel::{Id, Timestamp};
 use cucumber::{given, then, when};
@@ -244,12 +248,12 @@ async fn account_has_server_role(world: &mut IdentityWorld, username: String, ro
 
 #[then(expr = "se emite el evento {string} para la cuenta {string}")]
 async fn event_is_emitted(world: &mut IdentityWorld, event_name: String, username: String) {
-    let emitted = world.events.published().into_iter().any(|event| {
-        let IdentityEvent::AccountRegistered {
-            username: subject, ..
-        } = &event;
-        event.name() == event_name && subject.as_str() == username
-    });
+    let account_id = account_named(world, &username).await.id();
+    let emitted = world
+        .events
+        .published()
+        .iter()
+        .any(|event| event.name() == event_name && event.account_id() == account_id);
     assert!(emitted, "event {event_name:?} for {username:?} not emitted");
 }
 
@@ -263,16 +267,14 @@ async fn account_has_id(world: &mut IdentityWorld, username: String, id: String)
 async fn event_carries_id(world: &mut IdentityWorld, event_name: String, id: String) {
     let event = registered_event(world);
     assert_eq!(event.name(), event_name);
-    let IdentityEvent::AccountRegistered { account_id, .. } = event;
-    assert_eq!(account_id.as_id(), id.parse::<Id>().unwrap());
+    assert_eq!(event.account_id().as_id(), id.parse::<Id>().unwrap());
 }
 
 #[then(expr = "el evento {string} lleva el momento {string}")]
 async fn event_carries_instant(world: &mut IdentityWorld, event_name: String, now: String) {
     let event = registered_event(world);
     assert_eq!(event.name(), event_name);
-    let IdentityEvent::AccountRegistered { occurred_at, .. } = event;
-    assert_eq!(occurred_at, instant(&now));
+    assert_eq!(event.occurred_at(), instant(&now));
 }
 
 #[then(expr = "la contraseña guardada de la cuenta {string} no es {string}")]
@@ -334,4 +336,236 @@ async fn account_does_not_exist(world: &mut IdentityWorld, username: String) {
 #[then("no existe ninguna cuenta")]
 async fn no_account_exists(world: &mut IdentityWorld) {
     assert_eq!(world.accounts.count().await.unwrap(), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Sessions (E1-3)
+// ---------------------------------------------------------------------------
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+async fn log_in(
+    world: &IdentityWorld,
+    username: &str,
+    device: &str,
+    password: &str,
+) -> Result<ceiba_identity::application::LoggedIn, LogInError> {
+    LogIn::new(
+        &world.accounts,
+        &world.sessions,
+        &world.hasher,
+        &world.tokens,
+        &world.events,
+        &world.clock,
+        &world.ids,
+        world.session_policy,
+    )
+    .execute(LogInCommand {
+        username: username.to_owned(),
+        password: password.to_owned(),
+        device: Some(device.to_owned()),
+    })
+    .await
+}
+
+async fn authenticate(
+    world: &IdentityWorld,
+    token: &str,
+) -> Result<Authenticated, AuthenticateError> {
+    Authenticate::new(
+        &world.accounts,
+        &world.sessions,
+        &world.tokens,
+        &world.events,
+        &world.clock,
+        &world.ids,
+        world.session_policy,
+    )
+    .execute(token)
+    .await
+}
+
+async fn log_out(world: &IdentityWorld, username: &str, device: &str) -> Result<(), LogOutError> {
+    let actor = account_named(world, username).await.id();
+    let (_token, session_id) = device_session(world, device);
+    LogOut::new(&world.sessions, &world.events, &world.clock, &world.ids)
+        .execute(actor, session_id)
+        .await
+}
+
+fn device_session(
+    world: &IdentityWorld,
+    device: &str,
+) -> (String, ceiba_identity::domain::SessionId) {
+    world
+        .devices
+        .get(device)
+        .cloned()
+        .unwrap_or_else(|| panic!("no session from {device:?}"))
+}
+
+fn pass_days(world: &IdentityWorld, days: u64) {
+    let now = ceiba_kernel::Clock::now(&world.clock);
+    world
+        .clock
+        .set(now.saturating_add(DAY * u32::try_from(days).unwrap()));
+}
+
+fn status_text(status: SessionStatus) -> &'static str {
+    match status {
+        SessionStatus::Active => "activa",
+        SessionStatus::Revoked => "revocada",
+        SessionStatus::Expired => "vencida",
+    }
+}
+
+#[given("que las sesiones se renuevan con el uso")]
+async fn sessions_renew_on_use(world: &mut IdentityWorld) {
+    world.session_policy = SessionPolicy::renewed_on_use();
+}
+
+#[when(expr = "{string} inicia sesión desde {string} con la contraseña {string}")]
+async fn logs_in(world: &mut IdentityWorld, username: String, device: String, password: String) {
+    let result = log_in(world, &username, &device, &password).await;
+    world.login = Some(match result {
+        Ok(logged_in) => {
+            world.devices.insert(
+                device,
+                (logged_in.token.expose().to_owned(), logged_in.session_id),
+            );
+            Ok(logged_in.expires_at)
+        }
+        Err(error) => Err(error),
+    });
+}
+
+#[given(expr = "que {string} inició sesión desde {string}")]
+async fn has_logged_in(world: &mut IdentityWorld, username: String, device: String) {
+    let logged_in = log_in(world, &username, &device, "Clave-de-Prueba")
+        .await
+        .unwrap();
+    world.devices.insert(
+        device,
+        (logged_in.token.expose().to_owned(), logged_in.session_id),
+    );
+}
+
+#[then(expr = "recibe una sesión que vence el {string}")]
+async fn gets_session_until(world: &mut IdentityWorld, expires_at: String) {
+    assert_eq!(world.login, Some(Ok(instant(&expires_at))));
+}
+
+#[then(expr = "con la sesión del {string} se reconoce a {string}")]
+async fn session_identifies(world: &mut IdentityWorld, device: String, username: String) {
+    let (token, _session_id) = device_session(world, &device);
+    let expected = account_named(world, &username).await.id();
+    let authenticated = authenticate(world, &token).await.unwrap();
+    assert_eq!(authenticated.account_id, expected);
+}
+
+#[when(expr = "{string} usa la sesión del {string}")]
+async fn uses_session(world: &mut IdentityWorld, username: String, device: String) {
+    session_identifies(world, device, username).await;
+}
+
+#[then(expr = "la sesión del {string} ya no sirve")]
+async fn session_no_longer_works(world: &mut IdentityWorld, device: String) {
+    let (token, _session_id) = device_session(world, &device);
+    assert_eq!(
+        authenticate(world, &token).await,
+        Err(AuthenticateError::InvalidSession)
+    );
+}
+
+#[then(expr = "el token {string} no sirve")]
+async fn token_does_not_work(world: &mut IdentityWorld, token: String) {
+    assert_eq!(
+        authenticate(world, &token).await,
+        Err(AuthenticateError::InvalidSession)
+    );
+}
+
+#[then(expr = "la sesión guardada no contiene el token del {string}")]
+async fn stored_session_hides_token(world: &mut IdentityWorld, device: String) {
+    let (token, session_id) = device_session(world, &device);
+    let stored = world
+        .sessions
+        .find_by_id(session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!stored.token_hash().as_str().contains(&token));
+}
+
+#[then("el inicio de sesión se rechaza porque el usuario o la contraseña no son correctos")]
+async fn login_is_rejected(world: &mut IdentityWorld) {
+    assert_eq!(world.login, Some(Err(LogInError::InvalidCredentials)));
+}
+
+#[then(expr = "{string} no tiene ninguna sesión")]
+async fn has_no_session(world: &mut IdentityWorld, username: String) {
+    let account_id = account_named(world, &username).await.id();
+    let sessions = world.sessions.list_by_account(account_id).await.unwrap();
+    assert!(sessions.is_empty(), "{sessions:?}");
+}
+
+#[when(expr = "pasan {int} días")]
+async fn days_pass(world: &mut IdentityWorld, days: u64) {
+    pass_days(world, days);
+}
+
+#[given(expr = "que pasan {int} días")]
+async fn days_have_passed(world: &mut IdentityWorld, days: u64) {
+    pass_days(world, days);
+}
+
+#[when(expr = "{string} cierra la sesión del {string}")]
+async fn closes_session(world: &mut IdentityWorld, username: String, device: String) {
+    log_out(world, &username, &device).await.unwrap();
+}
+
+#[given(expr = "que {string} cerró la sesión del {string}")]
+async fn has_closed_session(world: &mut IdentityWorld, username: String, device: String) {
+    log_out(world, &username, &device).await.unwrap();
+}
+
+#[when(expr = "{string} intenta cerrar la sesión del {string}")]
+async fn tries_to_close_session(world: &mut IdentityWorld, username: String, device: String) {
+    world.logout = Some(log_out(world, &username, &device).await);
+}
+
+#[then("el cierre se rechaza porque la sesión no es suya")]
+async fn logout_is_rejected(world: &mut IdentityWorld) {
+    assert_eq!(world.logout, Some(Err(LogOutError::NotYourSession)));
+}
+
+#[when(expr = "{string} consulta sus sesiones")]
+async fn lists_sessions(world: &mut IdentityWorld, username: String) {
+    let actor = account_named(world, &username).await.id();
+    let sessions = ListSessions::new(&world.sessions, &world.clock)
+        .execute(actor)
+        .await
+        .unwrap();
+    world.session_list = Some(sessions);
+}
+
+#[then("ve estas sesiones:")]
+async fn sees_sessions(world: &mut IdentityWorld, step: &cucumber::gherkin::Step) {
+    let table = step.table.as_ref().expect("a table of sessions");
+    let expected: Vec<Vec<String>> = table.rows.iter().skip(1).cloned().collect();
+    let seen: Vec<Vec<String>> = world
+        .session_list
+        .as_ref()
+        .expect("the sessions were listed")
+        .iter()
+        .map(|session| {
+            vec![
+                session.device.clone().unwrap_or_default(),
+                status_text(session.status).to_owned(),
+                session.started_at.to_string(),
+                session.expires_at.to_string(),
+            ]
+        })
+        .collect();
+    assert_eq!(seen, expected);
 }

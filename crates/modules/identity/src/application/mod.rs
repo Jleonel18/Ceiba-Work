@@ -4,9 +4,18 @@
 //! Authorization happens here: every use case receives the actor and checks
 //! its role before touching the domain.
 
+mod authenticate;
+mod list_sessions;
+mod log_in;
+mod log_out;
 pub mod ports;
 mod register_account;
 mod view_team_code;
+
+pub use authenticate::{Authenticate, AuthenticateError, Authenticated};
+pub use list_sessions::{ListSessions, SessionSummary};
+pub use log_in::{LogIn, LogInCommand, LogInError, LoggedIn};
+pub use log_out::{LogOut, LogOutError};
 
 pub use register_account::{RegisterAccount, RegisterAccountCommand, RegisterAccountError};
 pub use view_team_code::{ViewTeamCode, ViewTeamCodeError};

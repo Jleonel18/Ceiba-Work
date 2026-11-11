@@ -1,0 +1,290 @@
+//! Contract of [`SessionRepository`]: what every adapter must do, whatever
+//! its storage.
+//!
+//! Each function is one case and expects empty repositories. A session
+//! belongs to an account, so the cases first save the accounts they need in
+//! the account repository of the same storage.
+//!
+//! The port has no way to read events back, so the cases about events take
+//! `stored_event_ids`, as in the account repository contract.
+
+use ceiba_kernel::{Id, Timestamp};
+
+use crate::application::ports::{AccountRepository, SessionRepository};
+use crate::domain::{
+    Account, AccountId, DeviceName, IdentityEvent, PasswordHash, ServerRole, Session, SessionId,
+    SessionPolicy, SessionTokenHash, Username,
+};
+
+/// An instant with milliseconds, to catch a storage that drops them.
+fn now() -> Timestamp {
+    Timestamp::parse_rfc3339("2026-11-10T15:00:00.123Z").unwrap()
+}
+
+fn later(days: u64) -> Timestamp {
+    now().saturating_add(std::time::Duration::from_secs(days * 24 * 60 * 60))
+}
+
+/// Saves a new account and returns its identifier.
+async fn account<A: AccountRepository>(accounts: &A, username: &str) -> AccountId {
+    let (account, _event) = Account::register(
+        AccountId::new(Id::new_v7(now())),
+        Id::new_v7(now()),
+        Username::new(username).unwrap(),
+        PasswordHash::new(format!("hash-of-{username}")),
+        ServerRole::User,
+        now(),
+    );
+    accounts.save(&account, &[]).await.unwrap();
+    account.id()
+}
+
+/// A new session of the account, not saved yet, and the event that starts it.
+fn start(
+    account_id: AccountId,
+    token_hash: &str,
+    device: Option<&str>,
+) -> (Session, IdentityEvent) {
+    Session::start(
+        SessionId::new(Id::new_v7(now())),
+        Id::new_v7(now()),
+        account_id,
+        SessionTokenHash::new(token_hash),
+        device.and_then(DeviceName::new),
+        SessionPolicy::fixed(),
+        now(),
+    )
+}
+
+fn assert_same(found: &Session, saved: &Session) {
+    assert_eq!(found.id(), saved.id());
+    assert_eq!(found.account_id(), saved.account_id());
+    assert_eq!(found.token_hash(), saved.token_hash());
+    assert_eq!(found.device(), saved.device());
+    assert_eq!(found.started_at(), saved.started_at());
+    assert_eq!(found.expires_at(), saved.expires_at());
+    assert_eq!(found.revoked_at(), saved.revoked_at());
+    assert_eq!(found.updated_at(), saved.updated_at());
+}
+
+fn sorted(mut ids: Vec<Id>) -> Vec<Id> {
+    ids.sort();
+    ids
+}
+
+pub async fn a_saved_session_is_found_by_token_hash_and_by_id<S, A>(sessions: &S, accounts: &A)
+where
+    S: SessionRepository,
+    A: AccountRepository,
+{
+    let ana = account(accounts, "ana").await;
+    let (laptop, _) = start(ana, "hash-laptop", Some("portátil"));
+    let (unnamed, _) = start(ana, "hash-unnamed", None);
+    sessions.save(&laptop, &[]).await.unwrap();
+    sessions.save(&unnamed, &[]).await.unwrap();
+
+    for saved in [&laptop, &unnamed] {
+        let by_hash = sessions
+            .find_by_token_hash(saved.token_hash())
+            .await
+            .unwrap();
+        assert_same(&by_hash.expect("found by token hash"), saved);
+        let by_id = sessions.find_by_id(saved.id()).await.unwrap();
+        assert_same(&by_id.expect("found by id"), saved);
+    }
+}
+
+pub async fn an_unknown_session_is_not_found<S, A>(sessions: &S, _accounts: &A)
+where
+    S: SessionRepository,
+    A: AccountRepository,
+{
+    let unknown_hash = SessionTokenHash::new("nobody-has-this-hash");
+    assert!(
+        sessions
+            .find_by_token_hash(&unknown_hash)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let unknown_id = SessionId::new(Id::new_v7(now()));
+    assert!(sessions.find_by_id(unknown_id).await.unwrap().is_none());
+}
+
+pub async fn sessions_are_listed_by_account<S, A>(sessions: &S, accounts: &A)
+where
+    S: SessionRepository,
+    A: AccountRepository,
+{
+    let ana = account(accounts, "ana").await;
+    let luis = account(accounts, "luis").await;
+    let (laptop, _) = start(ana, "hash-laptop", Some("portátil"));
+    let (phone, _) = start(ana, "hash-phone", Some("teléfono"));
+    let (luis_phone, _) = start(luis, "hash-luis", Some("teléfono"));
+    for session in [&laptop, &phone, &luis_phone] {
+        sessions.save(session, &[]).await.unwrap();
+    }
+
+    let mut listed: Vec<_> = sessions
+        .list_by_account(ana)
+        .await
+        .unwrap()
+        .iter()
+        .map(Session::id)
+        .collect();
+    listed.sort();
+    let mut expected = vec![laptop.id(), phone.id()];
+    expected.sort();
+    assert_eq!(listed, expected);
+
+    let nobody = AccountId::new(Id::new_v7(now()));
+    assert!(sessions.list_by_account(nobody).await.unwrap().is_empty());
+}
+
+pub async fn saving_a_session_again_updates_it<S, A>(sessions: &S, accounts: &A)
+where
+    S: SessionRepository,
+    A: AccountRepository,
+{
+    let ana = account(accounts, "ana").await;
+    let policy = SessionPolicy::renewed_on_use();
+    let (mut session, _) = start(ana, "hash-laptop", Some("portátil"));
+    sessions.save(&session, &[]).await.unwrap();
+
+    session.renew(Id::new_v7(now()), policy, later(5)).unwrap();
+    sessions.save(&session, &[]).await.unwrap();
+    session.revoke(Id::new_v7(now()), later(6)).unwrap();
+    sessions.save(&session, &[]).await.unwrap();
+
+    let found = sessions.find_by_id(session.id()).await.unwrap().unwrap();
+    assert_same(&found, &session);
+    assert_eq!(found.expires_at(), later(35));
+    assert_eq!(found.revoked_at(), Some(later(6)));
+    assert_eq!(sessions.list_by_account(ana).await.unwrap().len(), 1);
+}
+
+pub async fn two_sessions_never_share_a_token_hash<S, A>(sessions: &S, accounts: &A)
+where
+    S: SessionRepository,
+    A: AccountRepository,
+{
+    let ana = account(accounts, "ana").await;
+    let (first, _) = start(ana, "same-hash", Some("portátil"));
+    let (second, _) = start(ana, "same-hash", Some("teléfono"));
+    sessions.save(&first, &[]).await.unwrap();
+
+    assert!(sessions.save(&second, &[]).await.is_err());
+    let found = sessions
+        .find_by_token_hash(first.token_hash())
+        .await
+        .unwrap();
+    assert_eq!(found.map(|s| s.id()), Some(first.id()));
+    assert!(sessions.find_by_id(second.id()).await.unwrap().is_none());
+}
+
+pub async fn the_events_are_stored_with_the_session<S, A>(
+    sessions: &S,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) where
+    S: SessionRepository,
+    A: AccountRepository,
+{
+    let ana = account(accounts, "ana").await;
+    let before = stored_event_ids().await;
+
+    let (mut session, started) = start(ana, "hash-laptop", Some("portátil"));
+    sessions
+        .save(&session, std::slice::from_ref(&started))
+        .await
+        .unwrap();
+    let revoked = session.revoke(Id::new_v7(now()), later(1)).unwrap();
+    sessions
+        .save(&session, std::slice::from_ref(&revoked))
+        .await
+        .unwrap();
+
+    let mut expected = before;
+    expected.extend([started.id(), revoked.id()]);
+    assert_eq!(sorted(stored_event_ids().await), sorted(expected));
+}
+
+/// The heart of the transaction: an event that cannot be stored takes the
+/// session down with it, and a change with it.
+pub async fn an_event_that_cannot_be_stored_leaves_the_session_as_it_was<S, A>(
+    sessions: &S,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) where
+    S: SessionRepository,
+    A: AccountRepository,
+{
+    let ana = account(accounts, "ana").await;
+    let before = stored_event_ids().await;
+
+    let (mut session, started) = start(ana, "hash-laptop", Some("portátil"));
+    let twice = [started.clone(), started.clone()];
+    assert!(sessions.save(&session, &twice).await.is_err());
+    assert!(sessions.find_by_id(session.id()).await.unwrap().is_none());
+    assert_eq!(sorted(stored_event_ids().await), sorted(before.clone()));
+
+    sessions
+        .save(&session, std::slice::from_ref(&started))
+        .await
+        .unwrap();
+    // Revoking with an event that is already stored fails, and the session
+    // stays active.
+    session.revoke(Id::new_v7(now()), later(1)).unwrap();
+    assert!(
+        sessions
+            .save(&session, std::slice::from_ref(&started))
+            .await
+            .is_err()
+    );
+    let found = sessions.find_by_id(session.id()).await.unwrap().unwrap();
+    assert_eq!(found.revoked_at(), None);
+}
+
+/// Revocation is final. Two requests may read the same active session: one
+/// closes it while the other, using it, renews its own older copy. Saving
+/// that older copy afterwards must not bring the session back, nor record
+/// a renewal that never took effect.
+pub async fn a_revoked_session_is_never_overwritten_by_an_older_copy<S, A>(
+    sessions: &S,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) where
+    S: SessionRepository,
+    A: AccountRepository,
+{
+    let ana = account(accounts, "ana").await;
+    let (session, started) = start(ana, "hash-laptop", Some("portátil"));
+    sessions
+        .save(&session, std::slice::from_ref(&started))
+        .await
+        .unwrap();
+
+    // Both requests read the session while it is still active.
+    let mut logging_out = session.clone();
+    let mut using = session.clone();
+
+    let revoked = logging_out.revoke(Id::new_v7(now()), later(5)).unwrap();
+    sessions
+        .save(&logging_out, std::slice::from_ref(&revoked))
+        .await
+        .unwrap();
+
+    let renewed = using
+        .renew(Id::new_v7(now()), SessionPolicy::renewed_on_use(), later(6))
+        .unwrap();
+    sessions
+        .save(&using, std::slice::from_ref(&renewed))
+        .await
+        .unwrap();
+
+    let found = sessions.find_by_id(session.id()).await.unwrap().unwrap();
+    assert_same(&found, &logging_out);
+    let stored = stored_event_ids().await;
+    assert!(stored.contains(&revoked.id()));
+    assert!(!stored.contains(&renewed.id()), "the renewal was recorded");
+}

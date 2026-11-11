@@ -42,7 +42,7 @@ fn bind_account<'q>(query: Query<'q>, account: &'q Account) -> Query<'q> {
         .bind(timestamp_to_sql(account.updated_at()))
 }
 
-async fn insert_events(
+pub(super) async fn insert_events(
     transaction: &mut Transaction<'_, Postgres>,
     events: &[IdentityEvent],
 ) -> Result<(), StorageError> {

@@ -215,6 +215,7 @@ name = "ceiba-security"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "blake2",
  "ceiba-identity",
  "getrandom",
 ]

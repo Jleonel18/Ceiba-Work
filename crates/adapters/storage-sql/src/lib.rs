@@ -13,5 +13,7 @@ mod error;
 mod event_row;
 #[cfg(feature = "postgres")]
 pub mod postgres;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod session_row;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;

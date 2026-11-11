@@ -6,9 +6,14 @@
 mod account;
 mod events;
 mod password;
+mod session;
 mod team_code;
 
 pub use account::{Account, AccountId, ServerRole, Username, UsernameViolation};
 pub use events::IdentityEvent;
 pub use password::{Password, PasswordHash, PasswordPolicyViolation};
+pub use session::{
+    DeviceName, Session, SessionId, SessionPolicy, SessionRenewal, SessionStatus, SessionToken,
+    SessionTokenHash,
+};
 pub use team_code::{InvalidTeamCode, TeamCode};

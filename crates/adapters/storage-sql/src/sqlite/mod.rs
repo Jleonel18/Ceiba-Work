@@ -1,6 +1,7 @@
 //! SQLite: the storage of the local mode, one database file per workspace.
 
 mod account;
+mod session;
 
 use std::path::Path;
 
@@ -11,6 +12,7 @@ use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
 pub use account::SqliteAccountRepository;
+pub use session::SqliteSessionRepository;
 
 use crate::error::storage_error;
 
@@ -48,6 +50,10 @@ impl SqliteStorage {
 
     pub fn accounts(&self) -> SqliteAccountRepository {
         SqliteAccountRepository::new(self.pool.clone())
+    }
+
+    pub fn sessions(&self) -> SqliteSessionRepository {
+        SqliteSessionRepository::new(self.pool.clone())
     }
 
     /// Closes every connection. Dropping the storage closes them too, but in

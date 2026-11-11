@@ -1,0 +1,147 @@
+use ceiba_kernel::{Clock, IdGenerator, Timestamp};
+
+use super::ports::{
+    AccountRepository, EventPublisher, PasswordHasher, SecurityError, SessionRepository,
+    SessionTokens, StorageError,
+};
+use crate::domain::{
+    Account, DeviceName, Password, Session, SessionId, SessionPolicy, SessionToken, Username,
+};
+
+/// Input of [`LogIn`]: raw data as typed by the person.
+pub struct LogInCommand {
+    pub username: String,
+    pub password: String,
+    /// What the client calls the device, to tell sessions apart.
+    pub device: Option<String>,
+}
+
+/// A session that just started. The token is handed out only here.
+pub struct LoggedIn {
+    pub session_id: SessionId,
+    pub token: SessionToken,
+    pub expires_at: Timestamp,
+}
+
+/// Why a login was rejected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LogInError {
+    /// The same answer for an unknown username and a wrong password, so
+    /// nobody learns which usernames exist.
+    InvalidCredentials,
+    Storage(StorageError),
+    Security(SecurityError),
+}
+
+impl From<StorageError> for LogInError {
+    fn from(error: StorageError) -> Self {
+        Self::Storage(error)
+    }
+}
+
+impl From<SecurityError> for LogInError {
+    fn from(error: SecurityError) -> Self {
+        Self::Security(error)
+    }
+}
+
+/// Use case: a person logs in with username and password (E1-3).
+pub struct LogIn<'a, A, S, H, T, E, C, G> {
+    accounts: &'a A,
+    sessions: &'a S,
+    hasher: &'a H,
+    tokens: &'a T,
+    events: &'a E,
+    clock: &'a C,
+    ids: &'a G,
+    policy: SessionPolicy,
+}
+
+impl<'a, A, S, H, T, E, C, G> LogIn<'a, A, S, H, T, E, C, G>
+where
+    A: AccountRepository,
+    S: SessionRepository,
+    H: PasswordHasher,
+    T: SessionTokens,
+    E: EventPublisher,
+    C: Clock,
+    G: IdGenerator,
+{
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        accounts: &'a A,
+        sessions: &'a S,
+        hasher: &'a H,
+        tokens: &'a T,
+        events: &'a E,
+        clock: &'a C,
+        ids: &'a G,
+        policy: SessionPolicy,
+    ) -> Self {
+        Self {
+            accounts,
+            sessions,
+            hasher,
+            tokens,
+            events,
+            clock,
+            ids,
+            policy,
+        }
+    }
+
+    pub async fn execute(&self, command: LogInCommand) -> Result<LoggedIn, LogInError> {
+        let account = self.account_named(&command.username).await?;
+        // A deactivated account cannot log in (E1-7).
+        let Some(account) = account.filter(Account::is_active) else {
+            self.spend_as_long_as_a_check();
+            return Err(LogInError::InvalidCredentials);
+        };
+        if !self
+            .hasher
+            .verify(&command.password, account.password_hash())?
+        {
+            return Err(LogInError::InvalidCredentials);
+        }
+
+        let token = self.tokens.generate()?;
+        let (session, event) = Session::start(
+            SessionId::new(self.ids.generate()),
+            self.ids.generate(),
+            account.id(),
+            self.tokens.hash(token.expose()),
+            command.device.as_deref().and_then(DeviceName::new),
+            self.policy,
+            self.clock.now(),
+        );
+        // Session and event are stored together or not at all.
+        self.sessions
+            .save(&session, std::slice::from_ref(&event))
+            .await?;
+        // Best effort: the event is already stored.
+        let _ = self.events.publish(event).await;
+
+        Ok(LoggedIn {
+            session_id: session.id(),
+            token,
+            expires_at: session.expires_at(),
+        })
+    }
+
+    async fn account_named(&self, username: &str) -> Result<Option<Account>, StorageError> {
+        // A text that breaks the username rules cannot be anybody's.
+        match Username::new(username) {
+            Ok(username) => self.accounts.find_by_username(&username).await,
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// Checking a password takes long on purpose. Without an account there
+    /// is nothing to check, and answering at once would tell that the
+    /// username does not exist; so the same work is done anyway.
+    fn spend_as_long_as_a_check(&self) {
+        if let Ok(password) = Password::new("Nobody-Has-This-Password") {
+            let _ = self.hasher.hash(&password);
+        }
+    }
+}

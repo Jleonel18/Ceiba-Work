@@ -46,6 +46,13 @@ impl Timestamp {
         Ok(Self::truncated(parsed))
     }
 
+    /// The instant `duration` later, or the latest instant this type can hold
+    /// if that is beyond it.
+    pub fn saturating_add(self, duration: std::time::Duration) -> Self {
+        let duration = time::Duration::try_from(duration).unwrap_or(time::Duration::MAX);
+        Self::truncated(self.0.saturating_add(duration))
+    }
+
     /// The date and time, for adapters that talk to a database or format it.
     pub fn as_utc_date_time(self) -> UtcDateTime {
         self.0
@@ -113,6 +120,14 @@ mod tests {
             Timestamp::from_unix_millis(instant.as_unix_millis()),
             Ok(instant)
         );
+    }
+
+    #[test]
+    fn adds_a_duration() {
+        let start = Timestamp::parse_rfc3339("2026-11-10T15:00:00.120Z").unwrap();
+        let later = start.saturating_add(std::time::Duration::from_secs(30 * 24 * 60 * 60));
+        assert_eq!(later.to_string(), "2026-12-10T15:00:00.12Z");
+        assert!(start.saturating_add(std::time::Duration::MAX) > later);
     }
 
     #[test]
