@@ -12,7 +12,7 @@ Primeros sprints: se construye el workspace de Cargo y las pruebas de aceptació
 - [docs/arquitectura.md](docs/arquitectura.md) — micro-kernel, módulos hexagonales, plugins, automatización, persistencia, decisiones tomadas.
 - [docs/dominio.md](docs/dominio.md) — lenguaje ubicuo, roles, agregados, invariantes, diagrama de clases.
 - [docs/modelo-datos.md](docs/modelo-datos.md) — diagramas ER y disposición de archivos del modo local.
-- Historias de usuario: Notion, página «Historias de Usuario» dentro de «Jira Open Source». Se leen con el MCP de Notion. Cita siempre el ID de la historia (por ejemplo `E4-3`).
+- [docs/historias-de-usuario.md](docs/historias-de-usuario.md) — historias de usuario con su ID y cuáles están hechas. La fuente de verdad es Notion (enlace en ese archivo); si difieren, manda Notion. Cita siempre el ID de la historia (por ejemplo `E4-3`).
 
 Si un cambio contradice estos documentos, actualiza el documento en el mismo cambio o pregunta antes; no dejes que el código y el diseño diverjan.
 
@@ -38,7 +38,7 @@ Si un cambio contradice estos documentos, actualiza el documento en el mismo cam
 
 ## Flujo de trabajo (Scrum)
 
-- El trabajo se organiza en sprints a partir de las historias de usuario de Notion.
+- El trabajo se organiza en sprints a partir de las historias de usuario ([docs/historias-de-usuario.md](docs/historias-de-usuario.md)). Al terminar una historia, márcala como hecha en ese archivo.
 - **Metodología: BDD** (decisión D16). Por cada historia: primero los escenarios Gherkin en español (`crates/modules/<módulo>/tests/features/<ID>-<descripcion>.feature`, etiquetados con el ID), después las definiciones de pasos que fallan y por último el código que los hace pasar. Iteraciones pequeñas, revisadas antes de seguir. Una historia no está terminada mientras falle alguno de sus escenarios.
 - **Pendiente de decidir:** el reparto de historias por sprint.
 - Ramas: `main` es lo publicado, `develop` integra el sprint. Una rama por historia o tarea técnica, siempre desde `develop` y de vuelta a `develop` por pull request: `feature/E4-1-crear-tareas`, `fix/...`, `docs/...`, `chore/...`. Detalle en [CONTRIBUTING.md](CONTRIBUTING.md).
