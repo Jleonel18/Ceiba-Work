@@ -78,3 +78,16 @@ fn an_event_that_cannot_be_stored_leaves_the_session_as_it_was() {
         ),
     );
 }
+
+#[test]
+fn a_revoked_session_is_never_overwritten_by_an_older_copy() {
+    let sessions = InMemorySessionRepository::default();
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::a_revoked_session_is_never_overwritten_by_an_older_copy(
+            &sessions,
+            &accounts,
+            stored_event_ids(&sessions),
+        ),
+    );
+}

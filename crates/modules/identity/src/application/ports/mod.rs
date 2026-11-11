@@ -151,6 +151,10 @@ pub trait SessionRepository {
     /// together with the events that change produced, in one transaction.
     /// Two sessions never share a token hash: trying it is an error and
     /// stores nothing.
+    ///
+    /// Revocation is final: once a revoked session is stored, saving it again
+    /// changes nothing and stores none of the events. This keeps an older
+    /// copy, read before the session was closed, from bringing it back.
     fn save(
         &self,
         session: &Session,

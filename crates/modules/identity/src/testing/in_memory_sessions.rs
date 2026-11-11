@@ -57,6 +57,13 @@ impl SessionRepository for InMemorySessionRepository {
 
     async fn save(&self, session: &Session, events: &[IdentityEvent]) -> Result<(), StorageError> {
         let mut state = self.state.lock().unwrap();
+        let already_revoked = state
+            .sessions
+            .iter()
+            .any(|s| s.id() == session.id() && s.revoked_at().is_some());
+        if already_revoked {
+            return Ok(());
+        }
         let shares_token = state
             .sessions
             .iter()

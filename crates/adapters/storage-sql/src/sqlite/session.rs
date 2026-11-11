@@ -65,8 +65,9 @@ impl SessionRepository for SqliteSessionRepository {
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
 
         // A conflict on the identifier is an update of that session: only
-        // its end and its revocation ever change.
-        sqlx::query(
+        // its end and its revocation ever change. Revocation is final: once
+        // revoked, the row is not updated again.
+        let result = sqlx::query(
             "INSERT INTO session
                  (id, account_id, token_hash, device, expires_at, revoked_at,
                   created_at, updated_at)
@@ -74,7 +75,8 @@ impl SessionRepository for SqliteSessionRepository {
              ON CONFLICT (id) DO UPDATE SET
                  expires_at = excluded.expires_at,
                  revoked_at = excluded.revoked_at,
-                 updated_at = excluded.updated_at",
+                 updated_at = excluded.updated_at
+             WHERE session.revoked_at IS NULL",
         )
         .bind(session.id().as_id().to_string())
         .bind(session.account_id().as_id().to_string())
@@ -87,6 +89,12 @@ impl SessionRepository for SqliteSessionRepository {
         .execute(&mut *transaction)
         .await
         .map_err(storage_error)?;
+
+        // An older copy of a revoked session: nothing to store, not even its
+        // events. Dropping the transaction rolls it back.
+        if result.rows_affected() == 0 {
+            return Ok(());
+        }
 
         insert_events(&mut transaction, events).await?;
         transaction.commit().await.map_err(storage_error)

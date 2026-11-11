@@ -244,3 +244,47 @@ pub async fn an_event_that_cannot_be_stored_leaves_the_session_as_it_was<S, A>(
     let found = sessions.find_by_id(session.id()).await.unwrap().unwrap();
     assert_eq!(found.revoked_at(), None);
 }
+
+/// Revocation is final. Two requests may read the same active session: one
+/// closes it while the other, using it, renews its own older copy. Saving
+/// that older copy afterwards must not bring the session back, nor record
+/// a renewal that never took effect.
+pub async fn a_revoked_session_is_never_overwritten_by_an_older_copy<S, A>(
+    sessions: &S,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) where
+    S: SessionRepository,
+    A: AccountRepository,
+{
+    let ana = account(accounts, "ana").await;
+    let (session, started) = start(ana, "hash-laptop", Some("portátil"));
+    sessions
+        .save(&session, std::slice::from_ref(&started))
+        .await
+        .unwrap();
+
+    // Both requests read the session while it is still active.
+    let mut logging_out = session.clone();
+    let mut using = session.clone();
+
+    let revoked = logging_out.revoke(Id::new_v7(now()), later(5)).unwrap();
+    sessions
+        .save(&logging_out, std::slice::from_ref(&revoked))
+        .await
+        .unwrap();
+
+    let renewed = using
+        .renew(Id::new_v7(now()), SessionPolicy::renewed_on_use(), later(6))
+        .unwrap();
+    sessions
+        .save(&using, std::slice::from_ref(&renewed))
+        .await
+        .unwrap();
+
+    let found = sessions.find_by_id(session.id()).await.unwrap().unwrap();
+    assert_same(&found, &logging_out);
+    let stored = stored_event_ids().await;
+    assert!(stored.contains(&revoked.id()));
+    assert!(!stored.contains(&renewed.id()), "the renewal was recorded");
+}

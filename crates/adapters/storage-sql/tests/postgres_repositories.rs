@@ -404,3 +404,17 @@ async fn session_an_event_that_cannot_be_stored_leaves_the_session_as_it_was() {
     .await;
     database.drop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_a_revoked_session_is_never_overwritten_by_an_older_copy() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    session_contract::a_revoked_session_is_never_overwritten_by_an_older_copy(
+        &database.storage.sessions(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
