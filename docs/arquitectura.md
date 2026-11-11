@@ -81,6 +81,7 @@ crates/
     automation/           reglas disparador-condición-acción
   adapters/
     storage-sql/          SQLite (modo local) y PostgreSQL (servidor), mismo esquema lógico
+    security/             hash de contraseñas con Argon2id y aleatoriedad del sistema
     blobs-fs/             adjuntos en disco
     http/                 API REST + WebSocket
   plugins/
