@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit reviews pull requests into the default branch on its own. Story
+# branches go back to develop (see CONTRIBUTING.md), so develop is added here.
+# Everything else keeps the settings of the organization.
+reviews:
+  auto_review:
+    enabled: true
+    base_branches:
+      - develop
