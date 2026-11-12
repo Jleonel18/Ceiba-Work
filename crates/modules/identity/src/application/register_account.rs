@@ -133,8 +133,15 @@ where
             .accounts
             .save(&account, std::slice::from_ref(&event))
             .await?;
-        if outcome == SaveOutcome::UsernameTaken {
-            return Err(RegisterAccountError::UsernameTaken);
+        match outcome {
+            SaveOutcome::Saved => {}
+            SaveOutcome::UsernameTaken => return Err(RegisterAccountError::UsernameTaken),
+            // A brand-new account has no older copy to be behind of.
+            SaveOutcome::Stale => {
+                return Err(RegisterAccountError::Storage(StorageError {
+                    message: "the new account could not be saved".to_owned(),
+                }));
+            }
         }
         self.announce(event).await;
         Ok(())

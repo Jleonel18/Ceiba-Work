@@ -48,10 +48,10 @@ Quien crea un proyecto queda como su `Admin`. En modo local hay un único usuari
 
 ### identity
 
-- **`Account`** — `username` único e inmutable como identificador de inicio de sesión (el repositorio rechaza guardar una segunda cuenta con el mismo, también si llegan a la vez); `email` opcional. Una cuenta desactivada no puede iniciar sesión ni recibir asignaciones nuevas, pero conserva su historial. Siempre queda al menos un `Admin` del servidor activo.
+- **`Account`** — `username` único e inmutable como identificador de inicio de sesión (el repositorio rechaza guardar una segunda cuenta con el mismo, también si llegan a la vez); `email` opcional. Una cuenta desactivada no puede iniciar sesión ni recibir asignaciones nuevas, pero conserva su historial. Siempre queda al menos un `Admin` del servidor activo. Para cambiar su contraseña la persona escribe la actual, y la nueva tiene que ser distinta; el evento `PasswordChanged` no lleva la contraseña ni su hash. Cada cambio de contraseña sube en uno la versión de credencial de la cuenta; una copia de la cuenta leída antes de un cambio no puede guardarse encima de él.
 - **`Username`** — de 3 a 32 caracteres; solo letras minúsculas sin acento (`a`–`z`), dígitos, punto, guion bajo y guion. Empieza por una letra y termina en letra o dígito, sin dos caracteres especiales seguidos. No se normaliza: un nombre con mayúsculas se rechaza.
 - **`Password`** — al menos 8 caracteres, una letra mayúscula, una minúscula y un símbolo especial (cualquier carácter que no sea letra, dígito ni espacio). Solo se guarda su hash, con Argon2id (D20). La política se aplica al elegir la contraseña, no al usarla.
-- **`Session`** — inicio de sesión de una cuenta desde un dispositivo, con un nombre opcional («portátil») para reconocerla. Dura 30 días desde que empieza; la política de sesiones permite renovarla con el uso, como mucho una vez al día. Su estado es activa, revocada o vencida. Solo su dueño la ve y la cierra. El token se entrega una vez al iniciar sesión y solo se guarda su hash. Cambiar o restablecer la contraseña revoca las demás sesiones.
+- **`Session`** — inicio de sesión de una cuenta desde un dispositivo, con un nombre opcional («portátil») para reconocerla. Dura 30 días desde que empieza; la política de sesiones permite renovarla con el uso, como mucho una vez al día. Su estado es activa, revocada o vencida. Solo su dueño la ve y la cierra. El token se entrega una vez al iniciar sesión y solo se guarda su hash. Cambiar la contraseña revoca las demás sesiones de la cuenta y deja activa la sesión desde la que se cambia; restablecerla (E1-6) también las revoca. Cada sesión guarda la versión de credencial con la que empezó y solo sirve mientras la cuenta siga en esa versión.
 - **`TeamCode`** — código de registro que el equipo comparte para que solo entre quien lo tiene. Se genera al crear la primera cuenta, que no lo necesita y queda como `Admin`. Son 12 caracteres en tres grupos (`K7QM-2XRD-9TFA`), sin letras ni cifras que se confundan. El `Admin` del servidor puede verlo siempre para copiarlo y compartirlo; por eso se guarda legible, no como hash. Regenerarlo invalida el anterior.
 - **`ApiToken`** — pertenece a una cuenta (normalmente de servicio) y hereda como máximo sus permisos.
 
@@ -286,9 +286,9 @@ classDiagram
 
 ## Eventos de dominio principales
 
-`AccountRegistered`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `ProjectCreated`, `ProjectKeyChanged`, `MemberAdded`, `MemberRoleChanged`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `WorklogAdded`, `AttachmentAdded`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
+`AccountRegistered`, `PasswordChanged`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `ProjectCreated`, `ProjectKeyChanged`, `MemberAdded`, `MemberRoleChanged`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `WorklogAdded`, `AttachmentAdded`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
 
-Todos llevan actor, proyecto, momento y, si aplica, la tarea. Los consumen notificaciones, actividad e informes, automatización, tiempo real y los plugins.
+Los eventos de proyecto llevan actor, proyecto, momento y, si aplica, la tarea. Los eventos de identidad se refieren a una cuenta: llevan `account_id` y momento, y no llevan proyecto. Los consumen notificaciones, actividad e informes, automatización, tiempo real y los plugins.
 
 ## Pendiente de definir
 

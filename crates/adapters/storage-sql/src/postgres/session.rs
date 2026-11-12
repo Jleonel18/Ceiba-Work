@@ -10,7 +10,7 @@ use crate::error::storage_error;
 use crate::session_row::session_from_columns;
 
 const COLUMNS: &str = "id::text AS id, account_id::text AS account_id, token_hash, device,
-     expires_at, revoked_at, created_at, updated_at";
+     credential_version, expires_at, revoked_at, created_at, updated_at";
 
 /// Sessions in the `session` table of a PostgreSQL database, and their
 /// events in `change_event`.
@@ -69,14 +69,18 @@ impl SessionRepository for PostgresSessionRepository {
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
 
         // A conflict on the identifier is an update of that session: only
-        // its end and its revocation ever change. Revocation is final: once
-        // revoked, the row is not updated again.
+        // its end, its revocation and its credential version ever change. The credential
+        // version never goes back, so a copy read before a password change
+        // does not undo it. Revocation is final: once revoked, the row is
+        // not updated again.
         let result = sqlx::query(
             "INSERT INTO session
-                 (id, account_id, token_hash, device, expires_at, revoked_at,
-                  created_at, updated_at)
-             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8)
+                 (id, account_id, token_hash, device, credential_version, expires_at,
+                  revoked_at, created_at, updated_at)
+             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9)
              ON CONFLICT (id) DO UPDATE SET
+                 credential_version =
+                     GREATEST(session.credential_version, excluded.credential_version),
                  expires_at = excluded.expires_at,
                  revoked_at = excluded.revoked_at,
                  updated_at = excluded.updated_at
@@ -86,6 +90,7 @@ impl SessionRepository for PostgresSessionRepository {
         .bind(session.account_id().as_id().to_string())
         .bind(session.token_hash().as_str())
         .bind(session.device().map(|device| device.as_str()))
+        .bind(i64::from(session.credential_version()))
         .bind(timestamp_to_sql(session.expires_at()))
         .bind(session.revoked_at().map(timestamp_to_sql))
         .bind(timestamp_to_sql(session.started_at()))
@@ -125,6 +130,7 @@ fn session_from_row(row: &PgRow) -> Result<Session, StorageError> {
         &text("account_id")?,
         text("token_hash")?,
         device,
+        row.try_get("credential_version").map_err(storage_error)?,
         instant("expires_at")?,
         revoked_at,
         instant("created_at")?,

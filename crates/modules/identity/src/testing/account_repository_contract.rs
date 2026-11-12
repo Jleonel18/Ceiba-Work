@@ -14,7 +14,7 @@ use ceiba_kernel::{Id, Timestamp};
 
 use crate::application::ports::{AccountRepository, SaveFirstOutcome, SaveOutcome};
 use crate::domain::{
-    Account, AccountId, IdentityEvent, PasswordHash, ServerRole, TeamCode, Username,
+    Account, AccountId, IdentityEvent, PasswordHash, ServerRole, SessionId, TeamCode, Username,
 };
 
 /// An instant with milliseconds, to catch a storage that drops them.
@@ -37,6 +37,21 @@ fn registration(username: &str, server_role: ServerRole) -> (Account, IdentityEv
 /// A brand-new account whose events do not matter to the case.
 fn account(username: &str, server_role: ServerRole) -> Account {
     registration(username, server_role).0
+}
+
+/// After [`now`], also with milliseconds.
+fn later() -> Timestamp {
+    Timestamp::parse_rfc3339("2026-11-12T09:30:00.456Z").unwrap()
+}
+
+/// Changes the password of this copy of the account, not saved yet.
+fn change_password(account: &mut Account, new_hash: &str) -> IdentityEvent {
+    account.change_password(
+        Id::new_v7(later()),
+        PasswordHash::new(new_hash),
+        SessionId::new(Id::new_v7(later())),
+        later(),
+    )
 }
 
 fn team_code() -> TeamCode {
@@ -232,6 +247,99 @@ pub async fn saving_the_same_account_again_updates_it<R: AccountRepository>(acco
     assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Saved);
     assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Saved);
     assert_eq!(accounts.count().await.unwrap(), 1);
+}
+
+pub async fn a_changed_password_is_stored_with_its_event<R: AccountRepository>(
+    accounts: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let mut ana = account("ana", ServerRole::Admin);
+    assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Saved);
+
+    let later = later();
+    let changed = change_password(&mut ana, "another-hash");
+    let outcome = accounts
+        .save(&ana, std::slice::from_ref(&changed))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOutcome::Saved);
+
+    let found = accounts.find_by_id(ana.id()).await.unwrap().unwrap();
+    assert_eq!(found.password_hash(), &PasswordHash::new("another-hash"));
+    assert_eq!(found.credential_version(), 2);
+    assert_eq!(found.updated_at(), later);
+    assert_eq!(found.created_at(), now());
+    assert_eq!(accounts.count().await.unwrap(), 1);
+    assert_eq!(stored_event_ids().await, [changed.id()]);
+}
+
+pub async fn a_copy_read_before_a_password_change_does_not_overwrite_it<R: AccountRepository>(
+    accounts: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = account("ana", ServerRole::Admin);
+    assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Saved);
+
+    // Two copies of the same stored account, each with its own new password.
+    let mut first = ana.clone();
+    let mut second = ana.clone();
+    let first_changed = change_password(&mut first, "first-hash");
+    let second_changed = change_password(&mut second, "second-hash");
+
+    let outcome = accounts
+        .save(&first, std::slice::from_ref(&first_changed))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOutcome::Saved);
+    let outcome = accounts
+        .save(&second, std::slice::from_ref(&second_changed))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOutcome::Stale);
+    // Nor does the copy from before any change.
+    assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Stale);
+
+    let found = accounts.find_by_id(ana.id()).await.unwrap().unwrap();
+    assert_eq!(found.password_hash(), &PasswordHash::new("first-hash"));
+    assert_eq!(found.credential_version(), 2);
+    assert_eq!(stored_event_ids().await, [first_changed.id()]);
+
+    // The copy that is up to date can change the password again.
+    let mut current = found;
+    change_password(&mut current, "third-hash");
+    assert_eq!(
+        accounts.save(&current, &[]).await.unwrap(),
+        SaveOutcome::Saved
+    );
+}
+
+pub async fn simultaneous_password_changes_save_exactly_one<R: AccountRepository>(
+    accounts: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = account("ana", ServerRole::Admin);
+    assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Saved);
+
+    let mut first = ana.clone();
+    let mut second = ana.clone();
+    let first_changed = change_password(&mut first, "first-hash");
+    let second_changed = change_password(&mut second, "second-hash");
+
+    let (first_outcome, second_outcome) = futures::join!(
+        accounts.save(&first, std::slice::from_ref(&first_changed)),
+        accounts.save(&second, std::slice::from_ref(&second_changed)),
+    );
+    let outcomes = [first_outcome.unwrap(), second_outcome.unwrap()];
+    let (winner, event) = match outcomes {
+        [SaveOutcome::Saved, SaveOutcome::Stale] => (first, first_changed),
+        [SaveOutcome::Stale, SaveOutcome::Saved] => (second, second_changed),
+        other => panic!("expected one saved and one stale, got {other:?}"),
+    };
+
+    let found = accounts.find_by_id(ana.id()).await.unwrap().unwrap();
+    assert_eq!(found.password_hash(), winner.password_hash());
+    assert_eq!(found.credential_version(), 2);
+    assert_eq!(stored_event_ids().await, [event.id()]);
 }
 
 pub async fn the_events_are_stored_with_the_account<R: AccountRepository>(

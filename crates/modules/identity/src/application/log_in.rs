@@ -111,6 +111,10 @@ where
             account.id(),
             self.tokens.hash(token.expose()),
             command.device.as_deref().and_then(DeviceName::new),
+            // The version of the password that was just checked. If the
+            // password changes before this session is stored, the session
+            // is born behind the account and never works.
+            account.credential_version(),
             self.policy,
             self.clock.now(),
         );

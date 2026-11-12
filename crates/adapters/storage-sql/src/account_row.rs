@@ -22,6 +22,12 @@ fn server_role_from_text(text: &str) -> Result<ServerRole, StorageError> {
     }
 }
 
+/// Reads a credential version, of an account or of a session, as stored.
+pub(crate) fn credential_version_from_column(stored: i64) -> Result<u32, StorageError> {
+    u32::try_from(stored)
+        .map_err(|_| storage_error(format!("stored credential version {stored} is not valid")))
+}
+
 /// Rebuilds an account from the values of its row. Stored data that the
 /// domain would not accept is reported as a storage error, never ignored.
 #[allow(clippy::too_many_arguments)]
@@ -29,6 +35,7 @@ pub(crate) fn account_from_columns(
     id: &str,
     username: &str,
     password_hash: String,
+    credential_version: i64,
     server_role: &str,
     active: bool,
     created_at: Timestamp,
@@ -43,6 +50,7 @@ pub(crate) fn account_from_columns(
         AccountId::new(id),
         username,
         PasswordHash::new(password_hash),
+        credential_version_from_column(credential_version)?,
         server_role_from_text(server_role)?,
         active,
         created_at,

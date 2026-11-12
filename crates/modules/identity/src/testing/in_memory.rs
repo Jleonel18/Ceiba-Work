@@ -8,7 +8,7 @@ use crate::domain::{Account, AccountId, IdentityEvent, TeamCode, Username};
 /// Hands control to the other tasks once, as a real database call would.
 /// Without it two registrations "at the same time" would run one after the
 /// other and no scenario could catch a race.
-async fn yield_now() {
+pub(super) async fn yield_now() {
     let mut yielded = false;
     poll_fn(|context| {
         if yielded {
@@ -94,6 +94,17 @@ impl AccountRepository for InMemoryAccountRepository {
             .any(|a| a.username() == account.username() && a.id() != account.id());
         if taken {
             return Ok(SaveOutcome::UsernameTaken);
+        }
+        // A copy read before a password change does not overwrite it.
+        let stale = state.accounts.iter().any(|stored| {
+            let version = stored.credential_version();
+            let same_password = version == account.credential_version()
+                && stored.password_hash() == account.password_hash();
+            let next_password = version.checked_add(1) == Some(account.credential_version());
+            stored.id() == account.id() && !same_password && !next_password
+        });
+        if stale {
+            return Ok(SaveOutcome::Stale);
         }
         // Events first: if they cannot be stored, the account is not either.
         state.append(events)?;

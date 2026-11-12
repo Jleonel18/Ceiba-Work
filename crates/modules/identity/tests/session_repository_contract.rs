@@ -47,6 +47,15 @@ fn saving_a_session_again_updates_it() {
 }
 
 #[test]
+fn an_older_copy_never_lowers_the_credential_version() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::an_older_copy_never_lowers_the_credential_version(
+        &InMemorySessionRepository::default(),
+        &accounts,
+    ));
+}
+
+#[test]
 fn two_sessions_never_share_a_token_hash() {
     let accounts = InMemoryAccountRepository::default();
     block_on(contract::two_sessions_never_share_a_token_hash(

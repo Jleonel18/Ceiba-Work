@@ -1,5 +1,6 @@
 use std::sync::Mutex;
 
+use super::in_memory::yield_now;
 use crate::application::ports::{SessionRepository, StorageError};
 use crate::domain::{AccountId, IdentityEvent, Session, SessionId, SessionTokenHash};
 
@@ -46,6 +47,8 @@ impl SessionRepository for InMemorySessionRepository {
     }
 
     async fn list_by_account(&self, account_id: AccountId) -> Result<Vec<Session>, StorageError> {
+        // As a real database call would, so scenarios can catch races.
+        yield_now().await;
         let state = self.state.lock().unwrap();
         Ok(state
             .sessions
@@ -56,6 +59,7 @@ impl SessionRepository for InMemorySessionRepository {
     }
 
     async fn save(&self, session: &Session, events: &[IdentityEvent]) -> Result<(), StorageError> {
+        yield_now().await;
         let mut state = self.state.lock().unwrap();
         let already_revoked = state
             .sessions
@@ -79,9 +83,27 @@ impl SessionRepository for InMemorySessionRepository {
                 return Err(error(format!("event {} is already stored", event.id())));
             }
         }
+        // The credential version never goes back: a copy read before a
+        // password change does not undo it.
+        let stored_version = state
+            .sessions
+            .iter()
+            .find(|s| s.id() == session.id())
+            .map_or(0, Session::credential_version);
+        let saved = Session::restore(
+            session.id(),
+            session.account_id(),
+            session.token_hash().clone(),
+            session.device().cloned(),
+            session.credential_version().max(stored_version),
+            session.started_at(),
+            session.expires_at(),
+            session.revoked_at(),
+            session.updated_at(),
+        );
         state.events.extend_from_slice(events);
         state.sessions.retain(|s| s.id() != session.id());
-        state.sessions.push(session.clone());
+        state.sessions.push(saved);
         Ok(())
     }
 }

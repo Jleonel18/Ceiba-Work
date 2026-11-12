@@ -158,6 +158,45 @@ async fn saving_the_same_account_again_updates_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_changed_password_is_stored_with_its_event() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    contract::a_changed_password_is_stored_with_its_event(
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_read_before_a_password_change_does_not_overwrite_it() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    contract::a_copy_read_before_a_password_change_does_not_overwrite_it(
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn simultaneous_password_changes_save_exactly_one() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    contract::simultaneous_password_changes_save_exactly_one(
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_events_are_stored_with_the_account() {
     let Some(database) = TestDatabase::create().await else {
         return;
@@ -357,6 +396,19 @@ async fn session_saving_a_session_again_updates_it() {
         return;
     };
     session_contract::saving_a_session_again_updates_it(
+        &database.storage.sessions(),
+        &database.storage.accounts(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_an_older_copy_never_lowers_the_credential_version() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    session_contract::an_older_copy_never_lowers_the_credential_version(
         &database.storage.sessions(),
         &database.storage.accounts(),
     )

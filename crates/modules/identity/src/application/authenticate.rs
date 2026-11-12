@@ -78,9 +78,12 @@ where
             return Err(AuthenticateError::InvalidSession);
         };
 
-        // A deactivated account loses its sessions too (E1-7).
+        // A deactivated account loses its sessions too (E1-7), and so does a
+        // session started with a password that has changed since (E1-4).
         let account = self.accounts.find_by_id(session.account_id()).await?;
-        if !account.is_some_and(|account| account.is_active()) {
+        if !account.is_some_and(|account| {
+            account.is_active() && account.credential_version() == session.credential_version()
+        }) {
             return Err(AuthenticateError::InvalidSession);
         }
 

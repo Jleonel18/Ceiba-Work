@@ -95,6 +95,36 @@ async fn saving_the_same_account_again_updates_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_changed_password_is_stored_with_its_event() {
+    let database = TestDatabase::create().await;
+    contract::a_changed_password_is_stored_with_its_event(
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_read_before_a_password_change_does_not_overwrite_it() {
+    let database = TestDatabase::create().await;
+    contract::a_copy_read_before_a_password_change_does_not_overwrite_it(
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn simultaneous_password_changes_save_exactly_one() {
+    let database = TestDatabase::create().await;
+    contract::simultaneous_password_changes_save_exactly_one(
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_events_are_stored_with_the_account() {
     let database = TestDatabase::create().await;
     contract::the_events_are_stored_with_the_account(
@@ -170,6 +200,16 @@ async fn session_sessions_are_listed_by_account() {
 async fn session_saving_a_session_again_updates_it() {
     let database = TestDatabase::create().await;
     session_contract::saving_a_session_again_updates_it(
+        &database.storage.sessions(),
+        &database.storage.accounts(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_an_older_copy_never_lowers_the_credential_version() {
+    let database = TestDatabase::create().await;
+    session_contract::an_older_copy_never_lowers_the_credential_version(
         &database.storage.sessions(),
         &database.storage.accounts(),
     )
