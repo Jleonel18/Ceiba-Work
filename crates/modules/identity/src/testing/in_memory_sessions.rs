@@ -1,5 +1,6 @@
 use std::sync::Mutex;
 
+use super::in_memory::yield_now;
 use crate::application::ports::{SessionRepository, StorageError};
 use crate::domain::{AccountId, IdentityEvent, Session, SessionId, SessionTokenHash};
 
@@ -46,6 +47,8 @@ impl SessionRepository for InMemorySessionRepository {
     }
 
     async fn list_by_account(&self, account_id: AccountId) -> Result<Vec<Session>, StorageError> {
+        // As a real database call would, so scenarios can catch races.
+        yield_now().await;
         let state = self.state.lock().unwrap();
         Ok(state
             .sessions
@@ -56,6 +59,7 @@ impl SessionRepository for InMemorySessionRepository {
     }
 
     async fn save(&self, session: &Session, events: &[IdentityEvent]) -> Result<(), StorageError> {
+        yield_now().await;
         let mut state = self.state.lock().unwrap();
         let already_revoked = state
             .sessions

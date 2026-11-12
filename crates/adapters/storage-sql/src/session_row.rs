@@ -4,6 +4,7 @@ use ceiba_identity::application::ports::StorageError;
 use ceiba_identity::domain::{AccountId, DeviceName, Session, SessionId, SessionTokenHash};
 use ceiba_kernel::{Id, Timestamp};
 
+use crate::account_row::credential_version_from_column;
 use crate::error::storage_error;
 
 fn id(text: &str, what: &str) -> Result<Id, StorageError> {
@@ -18,6 +19,7 @@ pub(crate) fn session_from_columns(
     account_id: &str,
     token_hash: String,
     device: Option<String>,
+    credential_version: i64,
     expires_at: Timestamp,
     revoked_at: Option<Timestamp>,
     created_at: Timestamp,
@@ -28,6 +30,7 @@ pub(crate) fn session_from_columns(
         AccountId::new(id(account_id, "account id")?),
         SessionTokenHash::new(token_hash),
         device.as_deref().and_then(DeviceName::new),
+        credential_version_from_column(credential_version)?,
         created_at,
         expires_at,
         revoked_at,

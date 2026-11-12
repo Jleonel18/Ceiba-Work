@@ -37,6 +37,9 @@ pub enum SaveOutcome {
     Saved,
     /// Another account already has that username, so nothing was saved.
     UsernameTaken,
+    /// The stored account changed its password after this copy was read, so
+    /// nothing was saved.
+    Stale,
 }
 
 /// Persistence of accounts, and of the team code that is created with the
@@ -67,6 +70,16 @@ pub trait AccountRepository {
     /// A username belongs to one account only. The check and the save are
     /// one atomic operation: when several accounts with the same username
     /// are saved at the same time, exactly one gets [`SaveOutcome::Saved`].
+    ///
+    /// A copy read before a password change never overwrites it. An account
+    /// that already exists is only updated in two cases: the stored one has
+    /// the credential version and the password hash of `account` (the
+    /// password is not changing), or it is exactly one version behind
+    /// (`account` is changing the password it was read with). Otherwise the
+    /// answer is [`SaveOutcome::Stale`].
+    /// The check and the save are one atomic operation here too: when two
+    /// password changes of one account are saved at the same time, exactly
+    /// one gets [`SaveOutcome::Saved`].
     fn save(
         &self,
         account: &Account,
@@ -151,6 +164,10 @@ pub trait SessionRepository {
     /// together with the events that change produced, in one transaction.
     /// Two sessions never share a token hash: trying it is an error and
     /// stores nothing.
+    ///
+    /// A session may be stored after the password it was checked against has
+    /// changed: that is not refused here, the session simply never works
+    /// (see `Session::credential_version`).
     ///
     /// Revocation is final: once a revoked session is stored, saving it again
     /// changes nothing and stores none of the events. This keeps an older

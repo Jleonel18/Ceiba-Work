@@ -36,6 +36,7 @@ fn bind_account<'q>(query: Query<'q>, account: &'q Account) -> Query<'q> {
         .bind(account.id().as_id().to_string())
         .bind(account.username().as_str())
         .bind(account.password_hash().as_str())
+        .bind(i64::from(account.credential_version()))
         .bind(server_role_to_text(account.server_role()))
         .bind(account.is_active())
         .bind(timestamp_to_sql(account.created_at()))
@@ -76,7 +77,7 @@ impl AccountRepository for PostgresAccountRepository {
 
     async fn find_by_id(&self, id: AccountId) -> Result<Option<Account>, StorageError> {
         let row = sqlx::query(
-            "SELECT id::text AS id, username, password_hash, server_role, active,
+            "SELECT id::text AS id, username, password_hash, credential_version, server_role, active,
                     created_at, updated_at
              FROM account
              WHERE id = $1::uuid",
@@ -90,7 +91,7 @@ impl AccountRepository for PostgresAccountRepository {
 
     async fn find_by_username(&self, username: &Username) -> Result<Option<Account>, StorageError> {
         let row = sqlx::query(
-            "SELECT id::text AS id, username, password_hash, server_role, active,
+            "SELECT id::text AS id, username, password_hash, credential_version, server_role, active,
                     created_at, updated_at
              FROM account
              WHERE username = $1",
@@ -117,18 +118,26 @@ impl AccountRepository for PostgresAccountRepository {
         // waits on the unique index until the first commits, then fails.
         let query = sqlx::query(
             "INSERT INTO account
-                 (id, username, password_hash, server_role, active, created_at, updated_at)
-             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7)
+                 (id, username, password_hash, credential_version, server_role, active,
+                  created_at, updated_at)
+             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)
              ON CONFLICT (id) DO UPDATE SET
                  password_hash = excluded.password_hash,
+                 credential_version = excluded.credential_version,
                  server_role = excluded.server_role,
                  active = excluded.active,
-                 updated_at = excluded.updated_at",
+                 updated_at = excluded.updated_at
+             WHERE (account.credential_version = excluded.credential_version
+                    AND account.password_hash = excluded.password_hash)
+                OR account.credential_version = excluded.credential_version - 1",
         );
         match bind_account(query, account)
             .execute(&mut *transaction)
             .await
         {
+            // The account exists but changed its password after this copy
+            // was read: the update did not apply.
+            Ok(result) if result.rows_affected() == 0 => return Ok(SaveOutcome::Stale),
             Ok(_) => {}
             Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
                 return Ok(SaveOutcome::UsernameTaken);
@@ -162,8 +171,9 @@ impl AccountRepository for PostgresAccountRepository {
 
         let query = sqlx::query(
             "INSERT INTO account
-                 (id, username, password_hash, server_role, active, created_at, updated_at)
-             SELECT $1::uuid, $2, $3, $4, $5, $6, $7
+                 (id, username, password_hash, credential_version, server_role, active,
+                  created_at, updated_at)
+             SELECT $1::uuid, $2, $3, $4, $5, $6, $7, $8
              WHERE NOT EXISTS (SELECT 1 FROM account)",
         );
         let result = bind_account(query, account)
@@ -208,6 +218,7 @@ fn account_from_row(row: &PgRow) -> Result<Account, StorageError> {
     let id: String = row.try_get("id").map_err(storage_error)?;
     let username: String = row.try_get("username").map_err(storage_error)?;
     let password_hash: String = row.try_get("password_hash").map_err(storage_error)?;
+    let credential_version: i64 = row.try_get("credential_version").map_err(storage_error)?;
     let server_role: String = row.try_get("server_role").map_err(storage_error)?;
     let active: bool = row.try_get("active").map_err(storage_error)?;
     let created_at: OffsetDateTime = row.try_get("created_at").map_err(storage_error)?;
@@ -216,6 +227,7 @@ fn account_from_row(row: &PgRow) -> Result<Account, StorageError> {
         &id,
         &username,
         password_hash,
+        credential_version,
         &server_role,
         active,
         timestamp_from_sql(created_at)?,

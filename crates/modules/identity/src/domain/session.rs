@@ -137,6 +137,8 @@ pub struct Session {
     account_id: AccountId,
     token_hash: SessionTokenHash,
     device: Option<DeviceName>,
+    /// The credential version of the account when the password was checked.
+    credential_version: u32,
     started_at: Timestamp,
     expires_at: Timestamp,
     revoked_at: Option<Timestamp>,
@@ -145,12 +147,17 @@ pub struct Session {
 
 impl Session {
     /// Starts a session and the event that announces it.
+    ///
+    /// `credential_version` is the one of the account as it was read to check
+    /// the password, not as it may be by now.
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         id: SessionId,
         event_id: Id,
         account_id: AccountId,
         token_hash: SessionTokenHash,
         device: Option<DeviceName>,
+        credential_version: u32,
         policy: SessionPolicy,
         now: Timestamp,
     ) -> (Self, IdentityEvent) {
@@ -167,6 +174,7 @@ impl Session {
             account_id,
             token_hash,
             device,
+            credential_version,
             started_at: now,
             expires_at,
             revoked_at: None,
@@ -182,6 +190,7 @@ impl Session {
         account_id: AccountId,
         token_hash: SessionTokenHash,
         device: Option<DeviceName>,
+        credential_version: u32,
         started_at: Timestamp,
         expires_at: Timestamp,
         revoked_at: Option<Timestamp>,
@@ -192,6 +201,7 @@ impl Session {
             account_id,
             token_hash,
             device,
+            credential_version,
             started_at,
             expires_at,
             revoked_at,
@@ -227,6 +237,17 @@ impl Session {
             account_id: self.account_id,
             occurred_at: now,
         })
+    }
+
+    /// Keeps the session working after the password was changed from it, by
+    /// moving it to the new credential version of the account. It emits no
+    /// event of its own: `PasswordChanged` names the session that is kept.
+    /// A session that no longer works stays as it is.
+    pub fn keep_after_password_change(&mut self, credential_version: u32, now: Timestamp) {
+        if self.is_active(now) {
+            self.credential_version = credential_version;
+            self.updated_at = now;
+        }
     }
 
     /// Records a use of the session. With [`SessionRenewal::OnUse`] it moves
@@ -272,6 +293,12 @@ impl Session {
         self.device.as_ref()
     }
 
+    /// The credential version of the account this session was started with.
+    /// The session only works while the account is still at this version.
+    pub fn credential_version(&self) -> u32 {
+        self.credential_version
+    }
+
     pub fn started_at(&self) -> Timestamp {
         self.started_at
     }
@@ -306,6 +333,7 @@ mod tests {
             AccountId::new(Id::new_v7(at("2026-11-10T15:00:00Z"))),
             SessionTokenHash::new("hash"),
             DeviceName::new("portátil"),
+            1,
             policy,
             at("2026-11-10T15:00:00Z"),
         )
@@ -395,6 +423,21 @@ mod tests {
                 .renew(event_id(), policy, at("2026-11-20T15:00:00Z"))
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_session_kept_after_a_password_change_moves_to_the_new_version() {
+        let mut session = start(SessionPolicy::fixed());
+        let now = at("2026-11-11T15:00:00Z");
+        session.keep_after_password_change(2, now);
+        assert_eq!(session.credential_version(), 2);
+        assert_eq!(session.updated_at(), now);
+
+        let mut revoked = start(SessionPolicy::fixed());
+        revoked.revoke(event_id(), now);
+        revoked.keep_after_password_change(2, at("2026-11-12T15:00:00Z"));
+        assert_eq!(revoked.credential_version(), 1);
+        assert_eq!(revoked.updated_at(), now);
     }
 
     #[test]

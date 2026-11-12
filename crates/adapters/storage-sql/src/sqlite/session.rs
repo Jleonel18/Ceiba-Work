@@ -9,7 +9,8 @@ use crate::error::storage_error;
 use crate::session_row::session_from_columns;
 
 const COLUMNS: &str =
-    "id, account_id, token_hash, device, expires_at, revoked_at, created_at, updated_at";
+    "id, account_id, token_hash, device, credential_version, expires_at, revoked_at,
+     created_at, updated_at";
 
 /// Sessions in the `session` table of a SQLite database, and their events in
 /// `change_event`.
@@ -65,14 +66,15 @@ impl SessionRepository for SqliteSessionRepository {
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
 
         // A conflict on the identifier is an update of that session: only
-        // its end and its revocation ever change. Revocation is final: once
+        // its end, its revocation and its credential version ever change. Revocation is final: once
         // revoked, the row is not updated again.
         let result = sqlx::query(
             "INSERT INTO session
-                 (id, account_id, token_hash, device, expires_at, revoked_at,
-                  created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 (id, account_id, token_hash, device, credential_version, expires_at,
+                  revoked_at, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT (id) DO UPDATE SET
+                 credential_version = excluded.credential_version,
                  expires_at = excluded.expires_at,
                  revoked_at = excluded.revoked_at,
                  updated_at = excluded.updated_at
@@ -82,6 +84,7 @@ impl SessionRepository for SqliteSessionRepository {
         .bind(session.account_id().as_id().to_string())
         .bind(session.token_hash().as_str())
         .bind(session.device().map(|device| device.as_str()))
+        .bind(i64::from(session.credential_version()))
         .bind(timestamp_to_text(session.expires_at()))
         .bind(session.revoked_at().map(timestamp_to_text))
         .bind(timestamp_to_text(session.started_at()))
@@ -116,6 +119,7 @@ fn session_from_row(row: &SqliteRow) -> Result<Session, StorageError> {
         &text("account_id")?,
         text("token_hash")?,
         optional("device")?,
+        row.try_get("credential_version").map_err(storage_error)?,
         timestamp_from_text(&text("expires_at")?)?,
         revoked_at,
         timestamp_from_text(&text("created_at")?)?,

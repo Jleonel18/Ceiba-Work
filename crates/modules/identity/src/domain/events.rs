@@ -18,6 +18,9 @@ pub enum IdentityEvent {
     PasswordChanged {
         event_id: Id,
         account_id: AccountId,
+        /// The session the password was changed from, the only one of the
+        /// account that keeps working.
+        session_id: SessionId,
         occurred_at: Timestamp,
     },
     SessionStarted {

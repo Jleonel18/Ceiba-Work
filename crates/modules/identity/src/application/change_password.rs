@@ -21,6 +21,9 @@ pub enum ChangePasswordError {
     WrongCurrentPassword,
     /// The new password is the current one.
     SameAsCurrent,
+    /// The password of the account changed while this change was running:
+    /// this one was not applied.
+    ChangedMeanwhile,
     Password(PasswordPolicyViolation),
     Storage(StorageError),
     Security(SecurityError),
@@ -48,6 +51,12 @@ impl From<SecurityError> for ChangePasswordError {
 ///
 /// Their other sessions are closed, so whoever got in with the old password
 /// is left out; the session the change is made from keeps working.
+///
+/// Two things can happen at the same time as the change, and neither gets
+/// through. A login checked against the old password stores a session of the
+/// old credential version, which never works. Another change of the same
+/// password finds the account already changed when it saves, and fails with
+/// [`ChangePasswordError::ChangedMeanwhile`].
 ///
 /// Limiting failed attempts is up to the HTTP adapter.
 pub struct ChangePassword<'a, A, S, H, E, C, G> {
@@ -100,12 +109,14 @@ where
             return Err(ChangePasswordError::InvalidSession);
         };
         let sessions = self.sessions.list_by_account(actor).await?;
-        if !sessions
-            .iter()
-            .any(|session| session.id() == current_session && session.is_active(now))
-        {
+        let kept = sessions.iter().find(|session| {
+            session.id() == current_session
+                && session.is_active(now)
+                && session.credential_version() == account.credential_version()
+        });
+        let Some(mut kept) = kept.cloned() else {
             return Err(ChangePasswordError::InvalidSession);
-        }
+        };
 
         if !self
             .hasher
@@ -136,20 +147,31 @@ where
             }
         }
 
-        let event = account.change_password(self.ids.generate(), new_hash, now);
-        // Account and event are stored together or not at all.
+        let event = account.change_password(self.ids.generate(), new_hash, kept.id(), now);
+        // Account and event are stored together or not at all. From here on
+        // only sessions of the new credential version work.
         let outcome = self
             .accounts
             .save(&account, std::slice::from_ref(&event))
             .await?;
-        if outcome != SaveOutcome::Saved {
+        match outcome {
+            SaveOutcome::Saved => {}
+            SaveOutcome::Stale => return Err(ChangePasswordError::ChangedMeanwhile),
             // The username of an account never changes, so its own save
             // cannot find it taken.
-            return Err(ChangePasswordError::Storage(StorageError {
-                message: "the account could not be saved".to_owned(),
-            }));
+            SaveOutcome::UsernameTaken => {
+                return Err(ChangePasswordError::Storage(StorageError {
+                    message: "the account could not be saved".to_owned(),
+                }));
+            }
         }
         let _ = self.events.publish(event).await;
+
+        // Last, the session the change was made from follows the account.
+        // If this fails the password is changed all the same and the person
+        // logs in again with it.
+        kept.keep_after_password_change(account.credential_version(), now);
+        self.sessions.save(&kept, &[]).await?;
         Ok(())
     }
 }

@@ -51,6 +51,7 @@ fn start(
         account_id,
         SessionTokenHash::new(token_hash),
         device.and_then(DeviceName::new),
+        Account::FIRST_CREDENTIAL_VERSION,
         SessionPolicy::fixed(),
         now(),
     )
@@ -61,6 +62,7 @@ fn assert_same(found: &Session, saved: &Session) {
     assert_eq!(found.account_id(), saved.account_id());
     assert_eq!(found.token_hash(), saved.token_hash());
     assert_eq!(found.device(), saved.device());
+    assert_eq!(found.credential_version(), saved.credential_version());
     assert_eq!(found.started_at(), saved.started_at());
     assert_eq!(found.expires_at(), saved.expires_at());
     assert_eq!(found.revoked_at(), saved.revoked_at());
@@ -152,6 +154,7 @@ where
     sessions.save(&session, &[]).await.unwrap();
 
     session.renew(Id::new_v7(now()), policy, later(5)).unwrap();
+    session.keep_after_password_change(2, later(5));
     sessions.save(&session, &[]).await.unwrap();
     session.revoke(Id::new_v7(now()), later(6)).unwrap();
     sessions.save(&session, &[]).await.unwrap();
@@ -159,6 +162,7 @@ where
     let found = sessions.find_by_id(session.id()).await.unwrap().unwrap();
     assert_same(&found, &session);
     assert_eq!(found.expires_at(), later(35));
+    assert_eq!(found.credential_version(), 2);
     assert_eq!(found.revoked_at(), Some(later(6)));
     assert_eq!(sessions.list_by_account(ana).await.unwrap().len(), 1);
 }

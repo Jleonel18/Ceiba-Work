@@ -74,6 +74,26 @@ fn a_changed_password_is_stored_with_its_event() {
 }
 
 #[test]
+fn a_copy_read_before_a_password_change_does_not_overwrite_it() {
+    let accounts = repository();
+    block_on(
+        contract::a_copy_read_before_a_password_change_does_not_overwrite_it(
+            &accounts,
+            stored_event_ids(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn simultaneous_password_changes_save_exactly_one() {
+    let accounts = repository();
+    block_on(contract::simultaneous_password_changes_save_exactly_one(
+        &accounts,
+        stored_event_ids(&accounts),
+    ));
+}
+
+#[test]
 fn the_events_are_stored_with_the_account() {
     let accounts = repository();
     block_on(contract::the_events_are_stored_with_the_account(

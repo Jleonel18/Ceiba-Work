@@ -48,6 +48,8 @@ pub struct IdentityWorld {
     pub session_list: Option<Vec<SessionSummary>>,
     /// Result of the last attempt to change a password.
     pub password_change: Option<Result<(), ChangePasswordError>>,
+    /// Results of the password changes attempted at the same time.
+    pub simultaneous_changes: Vec<Result<(), ChangePasswordError>>,
 }
 
 fn main() {

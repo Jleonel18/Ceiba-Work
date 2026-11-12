@@ -105,6 +105,26 @@ async fn a_changed_password_is_stored_with_its_event() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_copy_read_before_a_password_change_does_not_overwrite_it() {
+    let database = TestDatabase::create().await;
+    contract::a_copy_read_before_a_password_change_does_not_overwrite_it(
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn simultaneous_password_changes_save_exactly_one() {
+    let database = TestDatabase::create().await;
+    contract::simultaneous_password_changes_save_exactly_one(
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_events_are_stored_with_the_account() {
     let database = TestDatabase::create().await;
     contract::the_events_are_stored_with_the_account(
