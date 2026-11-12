@@ -30,6 +30,14 @@ pub(crate) fn event_row(event: &IdentityEvent) -> EventRow {
             "username": username.as_str(),
             "server_role": server_role_to_text(*server_role),
         }),
+        // Never the password nor its hash.
+        IdentityEvent::PasswordChanged {
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "account_id": account_id.as_id().to_string(),
+        }),
         IdentityEvent::SessionStarted {
             session_id,
             account_id,

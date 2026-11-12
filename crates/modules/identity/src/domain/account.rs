@@ -163,6 +163,25 @@ impl Account {
         }
     }
 
+    /// Replaces the password and returns the event that announces it.
+    ///
+    /// The account only knows hashes, so whoever calls checks first that the
+    /// person knows the current password and that the new one is different.
+    pub fn change_password(
+        &mut self,
+        event_id: Id,
+        password_hash: PasswordHash,
+        now: Timestamp,
+    ) -> IdentityEvent {
+        self.password_hash = password_hash;
+        self.updated_at = now;
+        IdentityEvent::PasswordChanged {
+            event_id,
+            account_id: self.id,
+            occurred_at: now,
+        }
+    }
+
     pub fn id(&self) -> AccountId {
         self.id
     }
@@ -191,5 +210,45 @@ impl Account {
     /// move this forward.
     pub fn updated_at(&self) -> Timestamp {
         self.updated_at
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    fn at(text: &str) -> Timestamp {
+        Timestamp::parse_rfc3339(text).unwrap()
+    }
+
+    #[test]
+    fn changing_the_password_replaces_the_hash_and_moves_updated_at() {
+        let registered_at = at("2026-11-10T15:00:00Z");
+        let (mut account, _) = Account::register(
+            AccountId::new(Id::new_v7(registered_at)),
+            Id::new_v7(registered_at),
+            Username::new("ana").unwrap(),
+            PasswordHash::new("old-hash"),
+            ServerRole::User,
+            registered_at,
+        );
+        let event_id = Id::new_v7(registered_at);
+        let changed_at = at("2026-11-12T09:30:00Z");
+
+        let event = account.change_password(event_id, PasswordHash::new("new-hash"), changed_at);
+
+        assert_eq!(account.password_hash(), &PasswordHash::new("new-hash"));
+        assert_eq!(account.updated_at(), changed_at);
+        assert_eq!(account.created_at(), registered_at);
+        assert_eq!(
+            event,
+            IdentityEvent::PasswordChanged {
+                event_id,
+                account_id: account.id(),
+                occurred_at: changed_at,
+            }
+        );
     }
 }

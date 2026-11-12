@@ -234,6 +234,29 @@ pub async fn saving_the_same_account_again_updates_it<R: AccountRepository>(acco
     assert_eq!(accounts.count().await.unwrap(), 1);
 }
 
+pub async fn a_changed_password_is_stored_with_its_event<R: AccountRepository>(
+    accounts: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let mut ana = account("ana", ServerRole::Admin);
+    assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Saved);
+
+    let later = Timestamp::parse_rfc3339("2026-11-12T09:30:00.456Z").unwrap();
+    let changed = ana.change_password(Id::new_v7(later), PasswordHash::new("another-hash"), later);
+    let outcome = accounts
+        .save(&ana, std::slice::from_ref(&changed))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOutcome::Saved);
+
+    let found = accounts.find_by_id(ana.id()).await.unwrap().unwrap();
+    assert_eq!(found.password_hash(), &PasswordHash::new("another-hash"));
+    assert_eq!(found.updated_at(), later);
+    assert_eq!(found.created_at(), now());
+    assert_eq!(accounts.count().await.unwrap(), 1);
+    assert_eq!(stored_event_ids().await, [changed.id()]);
+}
+
 pub async fn the_events_are_stored_with_the_account<R: AccountRepository>(
     accounts: &R,
     stored_event_ids: impl AsyncFn() -> Vec<Id>,

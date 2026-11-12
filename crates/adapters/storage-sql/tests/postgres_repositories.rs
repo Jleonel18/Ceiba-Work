@@ -158,6 +158,19 @@ async fn saving_the_same_account_again_updates_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_changed_password_is_stored_with_its_event() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    contract::a_changed_password_is_stored_with_its_event(
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_events_are_stored_with_the_account() {
     let Some(database) = TestDatabase::create().await else {
         return;

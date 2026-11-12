@@ -13,6 +13,13 @@ pub enum IdentityEvent {
         server_role: ServerRole,
         occurred_at: Timestamp,
     },
+    /// Carries neither the password nor its hash: an event is kept forever
+    /// and read by many.
+    PasswordChanged {
+        event_id: Id,
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
     SessionStarted {
         event_id: Id,
         session_id: SessionId,
@@ -40,6 +47,7 @@ impl IdentityEvent {
     pub fn name(&self) -> &'static str {
         match self {
             Self::AccountRegistered { .. } => "AccountRegistered",
+            Self::PasswordChanged { .. } => "PasswordChanged",
             Self::SessionStarted { .. } => "SessionStarted",
             Self::SessionRenewed { .. } => "SessionRenewed",
             Self::SessionRevoked { .. } => "SessionRevoked",
@@ -50,6 +58,7 @@ impl IdentityEvent {
     pub fn id(&self) -> Id {
         match self {
             Self::AccountRegistered { event_id, .. }
+            | Self::PasswordChanged { event_id, .. }
             | Self::SessionStarted { event_id, .. }
             | Self::SessionRenewed { event_id, .. }
             | Self::SessionRevoked { event_id, .. } => *event_id,
@@ -60,6 +69,7 @@ impl IdentityEvent {
     pub fn account_id(&self) -> AccountId {
         match self {
             Self::AccountRegistered { account_id, .. }
+            | Self::PasswordChanged { account_id, .. }
             | Self::SessionStarted { account_id, .. }
             | Self::SessionRenewed { account_id, .. }
             | Self::SessionRevoked { account_id, .. } => *account_id,
@@ -69,6 +79,7 @@ impl IdentityEvent {
     pub fn occurred_at(&self) -> Timestamp {
         match self {
             Self::AccountRegistered { occurred_at, .. }
+            | Self::PasswordChanged { occurred_at, .. }
             | Self::SessionStarted { occurred_at, .. }
             | Self::SessionRenewed { occurred_at, .. }
             | Self::SessionRevoked { occurred_at, .. } => *occurred_at,

@@ -65,6 +65,15 @@ fn saving_the_same_account_again_updates_it() {
 }
 
 #[test]
+fn a_changed_password_is_stored_with_its_event() {
+    let accounts = repository();
+    block_on(contract::a_changed_password_is_stored_with_its_event(
+        &accounts,
+        stored_event_ids(&accounts),
+    ));
+}
+
+#[test]
 fn the_events_are_stored_with_the_account() {
     let accounts = repository();
     block_on(contract::the_events_are_stored_with_the_account(
