@@ -11,6 +11,7 @@ mod log_in;
 mod log_out;
 pub mod ports;
 mod register_account;
+mod reset_password;
 mod view_team_code;
 
 pub use authenticate::{Authenticate, AuthenticateError, Authenticated};
@@ -22,4 +23,5 @@ pub use log_in::{LogIn, LogInCommand, LogInError, LoggedIn};
 pub use log_out::{LogOut, LogOutError};
 
 pub use register_account::{RegisterAccount, RegisterAccountCommand, RegisterAccountError};
+pub use reset_password::{ResetPassword, ResetPasswordCommand, ResetPasswordError};
 pub use view_team_code::{ViewTeamCode, ViewTeamCodeError};

@@ -7,8 +7,8 @@ use ceiba_identity::application::ports::{AccountRepository, SessionRepository};
 use ceiba_identity::application::{
     Authenticate, AuthenticateError, Authenticated, ChangePassword, ChangePasswordCommand,
     ChangePasswordError, ListSessions, LogIn, LogInCommand, LogInError, LogOut, LogOutError,
-    PasswordChanged, RegisterAccount, RegisterAccountCommand, RegisterAccountError, ViewTeamCode,
-    ViewTeamCodeError,
+    PasswordChanged, RegisterAccount, RegisterAccountCommand, RegisterAccountError, ResetPassword,
+    ResetPasswordCommand, ResetPasswordError, ViewTeamCode, ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
     Account, IdentityEvent, PasswordPolicyViolation, ServerRole, SessionPolicy, SessionStatus,
@@ -812,4 +812,74 @@ async fn accepted_change_asks_to_log_in_again(world: &mut IdentityWorld) {
         .filter(|result| result.is_ok())
         .collect();
     assert_eq!(accepted, [&Ok(PasswordChanged::LogInAgain)]);
+}
+
+// ---------------------------------------------------------------------------
+// Resetting a password (E1-6)
+// ---------------------------------------------------------------------------
+
+async fn reset_password(
+    world: &IdentityWorld,
+    admin: &str,
+    username: &str,
+    new: &str,
+) -> Result<(), ResetPasswordError> {
+    let actor = account_named(world, admin).await.id();
+    ResetPassword::new(
+        &world.accounts,
+        &world.sessions,
+        &world.hasher,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(
+        actor,
+        ResetPasswordCommand {
+            username: username.to_owned(),
+            new_password: new.to_owned(),
+        },
+    )
+    .await
+}
+
+#[when(expr = "{string} restablece la contraseña de {string} a {string}")]
+async fn resets_password(world: &mut IdentityWorld, admin: String, username: String, new: String) {
+    reset_password(world, &admin, &username, &new)
+        .await
+        .unwrap();
+}
+
+#[when(expr = "{string} intenta restablecer la contraseña de {string} a {string}")]
+async fn tries_to_reset_password(
+    world: &mut IdentityWorld,
+    admin: String,
+    username: String,
+    new: String,
+) {
+    world.password_reset = Some(reset_password(world, &admin, &username, &new).await);
+}
+
+#[then(expr = "el restablecimiento se rechaza porque {}")]
+async fn reset_is_rejected(world: &mut IdentityWorld, reason: String) {
+    let violation = |violation| ResetPasswordError::Password(violation);
+    let expected = match reason.as_str() {
+        "no es admin del servidor" => ResetPasswordError::NotServerAdmin,
+        "la cuenta no existe" => ResetPasswordError::AccountNotFound,
+        "es su propia cuenta" => ResetPasswordError::OwnAccount,
+        "la contraseña nueva tiene menos de 8 caracteres" => {
+            violation(PasswordPolicyViolation::TooShort)
+        }
+        "la contraseña nueva no tiene una letra mayúscula" => {
+            violation(PasswordPolicyViolation::MissingUppercase)
+        }
+        "la contraseña nueva no tiene una letra minúscula" => {
+            violation(PasswordPolicyViolation::MissingLowercase)
+        }
+        "la contraseña nueva no tiene un símbolo especial" => {
+            violation(PasswordPolicyViolation::MissingSymbol)
+        }
+        other => panic!("unknown rejection reason {other:?}"),
+    };
+    assert_eq!(world.password_reset, Some(Err(expected)));
 }

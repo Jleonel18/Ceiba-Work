@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use ceiba_identity::application::{
     ChangePasswordError, LogInError, LogOutError, PasswordChanged, RegisterAccountError,
-    SessionSummary, ViewTeamCodeError,
+    ResetPasswordError, SessionSummary, ViewTeamCodeError,
 };
 use ceiba_identity::domain::{SessionId, SessionPolicy};
 use ceiba_identity::testing::{
@@ -49,6 +49,8 @@ pub struct IdentityWorld {
     /// Result of the last attempt to change a password.
     pub password_change: Option<Result<PasswordChanged, ChangePasswordError>>,
     /// Results of the password changes attempted at the same time.
+    /// Result of the last attempt to reset a password (E1-6).
+    pub password_reset: Option<Result<(), ResetPasswordError>>,
     pub simultaneous_changes: Vec<Result<PasswordChanged, ChangePasswordError>>,
 }
 

@@ -199,6 +199,30 @@ impl Account {
         }
     }
 
+    /// A server admin sets a new password for this account, and the event
+    /// that announces it. Like [`Self::change_password`], it moves the
+    /// credential version one forward, so no session of the account started
+    /// before keeps working.
+    ///
+    /// Whoever calls checks first that `reset_by` is an active server admin.
+    pub fn reset_password(
+        &mut self,
+        event_id: Id,
+        password_hash: PasswordHash,
+        reset_by: AccountId,
+        now: Timestamp,
+    ) -> IdentityEvent {
+        self.password_hash = password_hash;
+        self.credential_version = self.credential_version.saturating_add(1);
+        self.updated_at = now;
+        IdentityEvent::PasswordReset {
+            event_id,
+            account_id: self.id,
+            reset_by,
+            occurred_at: now,
+        }
+    }
+
     pub fn id(&self) -> AccountId {
         self.id
     }
@@ -246,6 +270,38 @@ mod tests {
 
     fn at(text: &str) -> Timestamp {
         Timestamp::parse_rfc3339(text).unwrap()
+    }
+
+    #[test]
+    fn resetting_the_password_replaces_the_hash_and_moves_the_version() {
+        let registered_at = at("2026-11-10T15:00:00Z");
+        let (mut account, _) = Account::register(
+            AccountId::new(Id::new_v7(registered_at)),
+            Id::new_v7(registered_at),
+            Username::new("luis").unwrap(),
+            PasswordHash::new("old-hash"),
+            ServerRole::User,
+            registered_at,
+        );
+        let admin = AccountId::new(Id::new_v7(registered_at));
+        let event_id = Id::new_v7(registered_at);
+        let reset_at = at("2026-11-12T09:30:00Z");
+
+        let event =
+            account.reset_password(event_id, PasswordHash::new("new-hash"), admin, reset_at);
+
+        assert_eq!(account.password_hash(), &PasswordHash::new("new-hash"));
+        assert_eq!(account.credential_version(), 2);
+        assert_eq!(account.updated_at(), reset_at);
+        assert_eq!(
+            event,
+            IdentityEvent::PasswordReset {
+                event_id,
+                account_id: account.id(),
+                reset_by: admin,
+                occurred_at: reset_at,
+            }
+        );
     }
 
     #[test]

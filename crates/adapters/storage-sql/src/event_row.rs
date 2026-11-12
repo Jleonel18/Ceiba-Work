@@ -40,6 +40,16 @@ pub(crate) fn event_row(event: &IdentityEvent) -> EventRow {
             "account_id": account_id.as_id().to_string(),
             "session_id": session_id.as_id().to_string(),
         }),
+        // Never the password nor its hash.
+        IdentityEvent::PasswordReset {
+            account_id,
+            reset_by,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "account_id": account_id.as_id().to_string(),
+            "reset_by": reset_by.as_id().to_string(),
+        }),
         IdentityEvent::SessionStarted {
             session_id,
             account_id,
