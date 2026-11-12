@@ -2,7 +2,7 @@
 
 Copia de trabajo de las historias de usuario. **La fuente de verdad es Notion**: página [Historias de Usuario](https://app.notion.com/p/4104345fddd98036971fda297db1437b), dentro de «Jira Open Source». Si las dos difieren, manda Notion: actualiza este archivo en el mismo cambio que lo note.
 
-Última sincronización con Notion: 11 de noviembre de 2026.
+Última sincronización con Notion: 12 de noviembre de 2026.
 
 - Cita siempre el ID de la historia (`E4-3`) en ramas, commits, pull requests y escenarios.
 - La columna «Hecha» marca las historias fusionadas en `develop` con todos sus escenarios en verde.
@@ -16,12 +16,12 @@ Roles: **admin del servidor** y **usuario** a nivel de servidor; **admin del pro
 
 | ID   | Historia                                                                                                                                                                                                                                                                                                            | Hecha |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| E1-1 | Como **primera persona** en un servidor nuevo, quiero crear mi cuenta y quedar como admin del servidor.                                                                                                                                                                                                             | ✅    |
-| E1-2 | Como **persona del equipo**, quiero registrarme con el código del equipo para que no entre cualquiera.                                                                                                                                                                                                              | ✅    |
-| E1-3 | Como **usuario**, quiero iniciar sesión con mi nombre de usuario y cerrarla, y que la sesión dure 30 días.                                                                                                                                                                                                          | ✅    |
-| E1-4 | Como **usuario**, quiero cambiar mi contraseña.                                                                                                                                                                                                                                                                     | ✅    |
-| E1-5 | Como **usuario**, quiero ver quién tiene cuenta en el servidor.                                                                                                                                                                                                                                                     | ✅    |
-| E1-6 | Como **admin del servidor**, quiero restablecer la contraseña de un usuario, porque el correo es opcional y no sirve para recuperarla.                                                                                                                                                                              | ✅    |
+| E1-1 | Como **primera persona** en un servidor nuevo, quiero crear mi cuenta con nombre de usuario, correo y contraseña, y quedar como admin del servidor.                                                                                                                                                                 | ✅     |
+| E1-2 | Como **persona del equipo**, quiero registrarme con el código del equipo y mi correo para que no entre cualquiera; el admin del servidor puede ver el código para compartirlo.                                                                                                                                      | ✅     |
+| E1-3 | Como **usuario**, quiero iniciar sesión con mi nombre de usuario, que la sesión dure 30 días, y ver y cerrar mis sesiones en cada dispositivo.                                                                                                                                                                      | ✅     |
+| E1-4 | Como **usuario**, quiero cambiar mi contraseña escribiendo la actual, y que se cierren mis demás sesiones.                                                                                                                                                                                                          | ✅     |
+| E1-5 | Como **usuario**, quiero ver quién tiene cuenta en el servidor; el correo de cada persona solo lo ven ella y el admin del servidor.                                                                                                                                                                                 | ✅     |
+| E1-6 | Como **admin del servidor**, quiero generar un código de un solo uso para que un usuario que olvidó su contraseña elija una nueva, sin que yo llegue a conocerla.                                                                                                                                                   | ✅     |
 | E1-7 | Como **admin del servidor**, quiero desactivar y reactivar cuentas sin borrar su historial.                                                                                                                                                                                                                         |       |
 | E1-8 | Como **admin del servidor**, quiero regenerar el código del equipo.                                                                                                                                                                                                                                                 |       |
 | E1-9 | (Última de E1, cuando exista la API pública) Como **admin del servidor**, quiero crear cuentas de servicio con tokens de API para que agentes y aplicaciones externas entren con permisos limitados. Es del núcleo porque es autenticación; los agentes y aplicaciones que usan el token son plug-ins (E14-5, E16). |       |
@@ -165,8 +165,8 @@ Roles: **admin del servidor** y **usuario** a nivel de servidor; **admin del pro
 | ID    | Historia                                                                                                                                           | Hecha |
 | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
 | E15-1 | Como **admin del servidor**, quiero poder conectar un servicio de correo para poder comunicar a los usuarios sobre los estados de sus actividades. |       |
-| E15-2 | Como **usuario**, quiero usar mi correo propio para recibir notificaciones de mis actividades en el programa.                                      |       |
-| E15-3 | Como **usuario**, quiero no usar mi correo para poder trabajar en la aplicación ya que no lo veo necesario.                                        |       |
+| E15-2 | Como **usuario**, quiero recibir en mi correo las notificaciones de mis actividades en el programa.                                                |       |
+| E15-3 | Como **usuario**, quiero poder no recibir avisos por correo, porque no los veo necesarios para trabajar en la aplicación.                          |       |
 
 ### E16 · Plug-ins futuros
 
