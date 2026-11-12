@@ -785,6 +785,34 @@ pub async fn an_organization_never_has_two_owners<O: OrganizationRepository>(
     assert_eq!(outcome, SaveMemberOutcome::Saved);
 }
 
+/// The Owner keeps its role: saving it with another role would leave the
+/// organization without an Owner. A transfer of ownership, when a story
+/// adds it, must keep exactly one Owner throughout.
+pub async fn an_organization_never_loses_its_owner<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let before = stored_event_ids().await;
+
+    for role in [OrganizationRole::Admin, OrganizationRole::Member] {
+        let demoted = changed(&ana.owner, role);
+        let event = some_event(&demoted);
+        let saved = organizations
+            .save_member(&demoted, std::slice::from_ref(&event))
+            .await;
+        assert!(saved.is_err());
+
+        let stored = organizations
+            .find_member(ana.organization.id(), ana.account.id())
+            .await
+            .unwrap();
+        assert_eq!(stored, Some(ana.owner.clone()));
+        assert_eq!(stored_event_ids().await, before);
+    }
+}
+
 /// The heart of the transaction: an event that cannot be stored (here, one
 /// whose identifier is repeated) takes everything else down with it.
 pub async fn an_event_that_cannot_be_stored_leaves_nothing<

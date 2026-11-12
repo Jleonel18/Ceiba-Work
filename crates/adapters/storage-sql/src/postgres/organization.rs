@@ -244,7 +244,8 @@ impl OrganizationRepository for PostgresOrganizationRepository {
         let result = sqlx::query(
             "UPDATE organization_member
              SET role = $3, revision = $4, updated_at = $5
-             WHERE organization_id = $1::uuid AND account_id = $2::uuid AND revision = $4 - 1",
+             WHERE organization_id = $1::uuid AND account_id = $2::uuid AND revision = $4 - 1
+               AND (role <> 'owner' OR $3 = 'owner')",
         )
         .bind(member.organization_id().as_id().to_string())
         .bind(member.account_id().as_id().to_string())
@@ -255,6 +256,24 @@ impl OrganizationRepository for PostgresOrganizationRepository {
         .await
         .map_err(storage_error)?;
         if result.rows_affected() == 0 {
+            // Nothing updated: a stale copy, or the Owner saved with another
+            // role, which would leave the organization without one.
+            let owner: Option<bool> = sqlx::query_scalar(
+                "SELECT true FROM organization_member
+                 WHERE organization_id = $1::uuid AND account_id = $2::uuid AND revision = $3 - 1
+                   AND role = 'owner'",
+            )
+            .bind(member.organization_id().as_id().to_string())
+            .bind(member.account_id().as_id().to_string())
+            .bind(i64::from(member.revision()))
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(storage_error)?;
+            if owner.is_some() {
+                return Err(StorageError {
+                    message: "an organization never loses its owner".to_owned(),
+                });
+            }
             return Ok(SaveMemberOutcome::Stale);
         }
 

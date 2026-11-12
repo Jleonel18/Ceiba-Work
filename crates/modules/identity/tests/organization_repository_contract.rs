@@ -73,6 +73,14 @@ fn an_organization_never_has_two_owners() {
         stored_event_ids(&accounts),
     ));
 }
+#[test]
+fn an_organization_never_loses_its_owner() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::an_organization_never_loses_its_owner(
+        &accounts.organizations(),
+        stored_event_ids(&accounts),
+    ));
+}
 
 #[test]
 fn simultaneous_foundings_with_one_username_save_exactly_one() {

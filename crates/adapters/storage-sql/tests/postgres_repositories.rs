@@ -372,6 +372,19 @@ async fn organization_an_organization_never_has_two_owners() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn organization_an_organization_never_loses_its_owner() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    organization_contract::an_organization_never_loses_its_owner(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn organization_simultaneous_foundings_with_one_username_save_exactly_one() {
     let Some(database) = TestDatabase::create().await else {
         return;

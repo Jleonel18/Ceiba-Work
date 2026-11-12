@@ -206,6 +206,16 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
         if next != Some(member.revision()) {
             return Ok(SaveMemberOutcome::Stale);
         }
+        let loses_owner = member.role() != OrganizationRole::Owner
+            && state
+                .members
+                .iter()
+                .any(|m| same(m) && m.role() == OrganizationRole::Owner);
+        if loses_owner {
+            return Err(StorageError {
+                message: "an organization never loses its owner".to_owned(),
+            });
+        }
         let second_owner = member.role() == OrganizationRole::Owner
             && state.members.iter().any(|m| {
                 m.organization_id() == member.organization_id()

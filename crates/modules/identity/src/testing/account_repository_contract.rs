@@ -404,6 +404,9 @@ pub async fn a_refused_save_stores_no_event<O: OrganizationRepository, R: Accoun
         .await
         .unwrap();
     assert_eq!(outcome, SaveOutcome::EmailTaken);
+    let stored_luis = accounts.find_by_id(luis.id()).await.unwrap().unwrap();
+    assert_eq!(stored_luis.password_hash(), luis.password_hash());
+    assert_eq!(stored_luis.credential_version(), luis.credential_version());
 
     assert_eq!(stored_event_ids().await, [first_changed.id()]);
 }
