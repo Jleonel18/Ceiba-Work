@@ -2,7 +2,9 @@
 #
 # CodeRabbit reviews pull requests into the default branch on its own. Story
 # branches go back to develop (see CONTRIBUTING.md), so develop is added here.
-# Everything else keeps the settings of the organization.
+# Everything else keeps the settings of the organization, which is what
+# `inheritance` is for: without it this file would replace them.
+inheritance: true
 reviews:
   auto_review:
     enabled: true
