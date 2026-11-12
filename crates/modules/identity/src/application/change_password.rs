@@ -24,8 +24,9 @@ pub enum PasswordChanged {
     LogInAgain,
 }
 
-/// Why a password was not changed. Any of these leaves the previous password
-/// as it was.
+/// Why this request did not change the password. None of these stores the
+/// new password of this request; the password that works is the one the
+/// account had, except after [`Self::ChangedMeanwhile`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangePasswordError {
     /// The account is gone or deactivated, or the session is not an active
@@ -34,8 +35,9 @@ pub enum ChangePasswordError {
     WrongCurrentPassword,
     /// The new password is the current one.
     SameAsCurrent,
-    /// The password of the account changed while this change was running:
-    /// this one was not applied.
+    /// Another request changed the password while this one was running: this
+    /// change was not applied, and the previous password no longer works
+    /// either. Only the password the other request set does.
     ChangedMeanwhile,
     Password(PasswordPolicyViolation),
     Storage(StorageError),
