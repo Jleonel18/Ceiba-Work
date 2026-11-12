@@ -70,7 +70,7 @@ dominio  <-  aplicación (casos de uso + puertos)  <-  adaptadores  <-  apps
 crates/
   kernel/                 bus de eventos, registro de plugins, puntos de extensión, tipos compartidos
   modules/
-    identity/             cuentas, sesiones, código de equipo, tokens de API
+    identity/             cuentas, organizaciones, sesiones, código de equipo, tokens de API
     projects/             proyectos, membresías, roles, plantillas, reglas del proyecto
     issues/               tareas, comentarios, tiempo, adjuntos, observadores, historial
     workflow/             estados, columnas del tablero, límites
@@ -127,7 +127,7 @@ Los plugins actúan a través de los mismos casos de uso que la interfaz, con un
 
 ### Instalación
 
-- **Fase 1 (ahora):** los plugins propios son crates compilados dentro del binario. «Instalar» es activarlos y ejecutar `install`; «desinstalar» es `uninstall` (purga de datos) y desactivarlos. Se instalan por instancia (admin del servidor, o el usuario en modo local) y se activan por proyecto (admin del proyecto).
+- **Fase 1 (ahora):** los plugins propios son crates compilados dentro del binario. «Instalar» es activarlos y ejecutar `install`; «desinstalar» es `uninstall` (purga de datos) y desactivarlos. Se instalan por servidor (quien opera el servidor, o el usuario en modo local) y se activan por proyecto (admin del proyecto).
 - **Fase 2 (futuro):** carga dinámica de plugins de terceros como componentes WASM, con el mismo contrato. Por eso el contrato es serializable desde el primer día.
 
 ## Automatización (cómo funciona y por qué va en el núcleo)
@@ -147,12 +147,12 @@ Los commits inteligentes (E12-5) no son reglas: el plugin de GitHub los interpre
 
 ## Modos de uso y persistencia
 
-| Modo                 | Dónde corre el núcleo                        | Persistencia    | Cuentas              |
-| -------------------- | -------------------------------------------- | --------------- | -------------------- |
-| Escritorio local     | dentro de la app                             | SQLite          | un usuario implícito |
-| Servidor autoalojado | binario `server`                             | PostgreSQL      | sí                   |
-| Servidor en la nube  | binario `server`                             | PostgreSQL      | sí                   |
-| Web                  | en el servidor; el navegador solo es cliente | la del servidor | sí                   |
+| Modo                 | Dónde corre el núcleo                        | Persistencia    | Cuentas                                          |
+| -------------------- | -------------------------------------------- | --------------- | ------------------------------------------------ |
+| Escritorio local     | dentro de la app                             | SQLite          | un usuario local, Owner de su única organización |
+| Servidor autoalojado | binario `server`                             | PostgreSQL      | cuentas y organizaciones                         |
+| Servidor en la nube  | binario `server`                             | PostgreSQL      | cuentas y organizaciones                         |
+| Web                  | en el servidor; el navegador solo es cliente | la del servidor | cuentas y organizaciones                         |
 
 El mismo núcleo corre en todos; solo cambia el adaptador que implementa los puertos de repositorio. Por ahora solo hay dos motores: SQLite para el modo local y PostgreSQL para el servidor, sea autoalojado o en la nube. Otros motores se añadirían como adaptadores nuevos sin tocar el núcleo.
 
@@ -206,7 +206,7 @@ Una sola interfaz en Rust compilada a WASM, usada en el navegador y dentro de la
 
 El plugin de IA define un puerto `AiProvider` (completar texto, conversar con contexto del proyecto). Adaptadores:
 
-- **Ahora:** proveedor con API key propia del admin del servidor (E14-2).
+- **Ahora:** proveedor con la API key propia de cada organización (E14-2).
 - **Futuro:** servicio de IA gestionado por Ceiba (E14-6), que es la línea de negocio prevista. Será otro adaptador del mismo puerto; la facturación vive en ese servicio, no en el núcleo.
 
 El chat integrado (E14-4) consulta el proyecto con los permisos del usuario que pregunta. Los agentes externos (E14-5) entran por la API pública con el token de una cuenta de servicio, que es una cuenta normal con membresías y rol.
@@ -215,20 +215,21 @@ El chat integrado (E14-4) consulta el proyecto con los permisos del usuario que 
 
 - Contraseñas con Argon2id. Sesiones opacas guardadas en el servidor (solo su hash), con 30 días de vigencia y revocables; cambiar la contraseña revoca las demás sesiones.
 - Tokens de API guardados como hash, con alcance limitado.
-- Autorización en la capa de aplicación: cada caso de uso recibe el actor y comprueba el rol antes de tocar el dominio.
+- Autorización en la capa de aplicación: cada caso de uso recibe el actor y la organización, y comprueba el rol del actor en ella (`OrganizationRole::allows`) antes de tocar el dominio.
 - Webhooks de GitHub verificados por firma HMAC y deduplicados por identificador de entrega.
 - El servidor termina HTTPS o se coloca detrás de un proxy que lo haga (E13-4).
 
 ## Decisiones tomadas
 
-| #   | Decisión                                                                                                                  |
-| --- | ------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Plugins propios compilados con contrato serializable; WASM de terceros más adelante.                                      |
-| 2   | Una interfaz WASM para web y escritorio; Tauri 2 en escritorio, Leptos como propuesta de interfaz.                        |
-| 3   | SQLite en modo local; PostgreSQL en el servidor, autoalojado o en la nube.                                                |
-| 4   | El navegador es solo cliente del servidor; el modo local existe solo en escritorio.                                       |
-| 5   | El admin del servidor puede administrar cualquier proyecto.                                                               |
-| 6   | Motor de automatización genérico en el núcleo; los plugins aportan disparadores y acciones.                               |
-| 7   | Un flujo por proyecto con transiciones libres; valores por defecto simples y reglas ajustables por el admin del proyecto. |
-| 8   | IA con API key propia hoy; servicio gestionado de Ceiba como adaptador futuro.                                            |
-| 9   | Inicio de sesión por nombre de usuario; el correo es obligatorio.                                                        |
+| #   | Decisión                                                                                                                       |
+| --- | ------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | Plugins propios compilados con contrato serializable; WASM de terceros más adelante.                                           |
+| 2   | Una interfaz WASM para web y escritorio; Tauri 2 en escritorio, Leptos como propuesta de interfaz.                             |
+| 3   | SQLite en modo local; PostgreSQL en el servidor, autoalojado o en la nube.                                                     |
+| 4   | El navegador es solo cliente del servidor; el modo local existe solo en escritorio.                                            |
+| 5   | El owner y los admins de una organización pueden administrar cualquier proyecto de ella.                                       |
+| 6   | Motor de automatización genérico en el núcleo; los plugins aportan disparadores y acciones.                                    |
+| 7   | Un flujo por proyecto con transiciones libres; valores por defecto simples y reglas ajustables por el admin del proyecto.      |
+| 8   | IA con API key propia hoy; servicio gestionado de Ceiba como adaptador futuro.                                                 |
+| 9   | Inicio de sesión por nombre de usuario; el correo es obligatorio.                                                              |
+| 10  | Cuentas globales en el servidor y organizaciones con Owner, Admin y Member; el servidor no tiene roles en la aplicación (D22). |

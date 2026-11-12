@@ -4,31 +4,56 @@ Modelo de dominio derivado de las historias de usuario (Notion, página «Histor
 
 ## Lenguaje ubicuo
 
-| Término (código)            | En las historias                        | Significado                                                     |
-| --------------------------- | --------------------------------------- | --------------------------------------------------------------- |
-| `Account`                   | cuenta, usuario                         | Identidad en un servidor. Puede ser de persona o de servicio.   |
-| `ServerRole`                | admin del servidor                      | `Admin` o `User`, a nivel de instancia.                         |
-| `Project`                   | proyecto                                | Contenedor de tareas con clave única (`APP`).                   |
-| `Membership` / `Role`       | miembro, papel                          | Vínculo cuenta-proyecto con rol `Admin`, `Member` o `ReadOnly`. |
-| `Issue`                     | tarea, incidencia                       | Unidad de trabajo. Su clave es `APP-12`.                        |
-| `IssueType`                 | épica, historia, tarea, error, subtarea | Tipo de la tarea.                                               |
-| `Status` / `StatusCategory` | estado, grupo                           | Estado del flujo; su categoría es por hacer, en curso o hecho.  |
-| `BoardColumn`               | columna                                 | Columna del tablero; agrupa uno o más estados.                  |
-| `Sprint`                    | sprint                                  | Iteración con estado planificado, activo o cerrado.             |
-| `Version`                   | versión                                 | Entrega; al publicarse genera notas.                            |
-| `Rank`                      | orden                                   | Posición de la tarea en backlog y tablero.                      |
-| `Worklog`                   | tiempo trabajado                        | Registro de tiempo sobre una tarea.                             |
-| `Watcher`                   | observar, seguir                        | Cuenta que recibe avisos de una tarea.                          |
-| `ChangeEvent`               | historial, actividad                    | Hecho ocurrido sobre una tarea o proyecto.                      |
-| `Notification`              | aviso                                   | Un `ChangeEvent` dirigido a una cuenta.                         |
-| `SavedFilter`               | filtro guardado                         | Consulta JQL con nombre, privada o compartida.                  |
-| `AutomationRule`            | regla                                   | Disparador, condiciones y acciones.                             |
+| Término (código)                          | En las historias                        | Significado                                                                                                                          |
+| ----------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `Account`                                 | cuenta, usuario                         | Identidad global en un servidor: nombre de usuario, correo, contraseña y sesiones. No tiene rol. Puede ser de persona o de servicio. |
+| `Organization`                            | organización                            | Donde vive el trabajo: nombre, código del equipo y exactamente un `Owner`.                                                           |
+| `OrganizationMember` / `OrganizationRole` | miembro de la organización              | Vínculo cuenta-organización con rol `Owner`, `Admin` o `Member`.                                                                     |
+| `TeamCode`                                | código del equipo                       | Invitación de una organización para registrarse y entrar en ella.                                                                    |
+| `Project`                                 | proyecto                                | Contenedor de tareas con clave única (`APP`).                                                                                        |
+| `Membership` / `Role`                     | miembro, papel                          | Vínculo cuenta-proyecto con rol `Admin`, `Member` o `ReadOnly`.                                                                      |
+| `Issue`                                   | tarea, incidencia                       | Unidad de trabajo. Su clave es `APP-12`.                                                                                             |
+| `IssueType`                               | épica, historia, tarea, error, subtarea | Tipo de la tarea.                                                                                                                    |
+| `Status` / `StatusCategory`               | estado, grupo                           | Estado del flujo; su categoría es por hacer, en curso o hecho.                                                                       |
+| `BoardColumn`                             | columna                                 | Columna del tablero; agrupa uno o más estados.                                                                                       |
+| `Sprint`                                  | sprint                                  | Iteración con estado planificado, activo o cerrado.                                                                                  |
+| `Version`                                 | versión                                 | Entrega; al publicarse genera notas.                                                                                                 |
+| `Rank`                                    | orden                                   | Posición de la tarea en backlog y tablero.                                                                                           |
+| `Worklog`                                 | tiempo trabajado                        | Registro de tiempo sobre una tarea.                                                                                                  |
+| `Watcher`                                 | observar, seguir                        | Cuenta que recibe avisos de una tarea.                                                                                               |
+| `ChangeEvent`                             | historial, actividad                    | Hecho ocurrido sobre una tarea o proyecto.                                                                                           |
+| `Notification`                            | aviso                                   | Un `ChangeEvent` dirigido a una cuenta.                                                                                              |
+| `SavedFilter`                             | filtro guardado                         | Consulta JQL con nombre, privada o compartida.                                                                                       |
+| `AutomationRule`                          | regla                                   | Disparador, condiciones y acciones.                                                                                                  |
+
+Tres palabras con un sentido preciso:
+
+- **Servidor:** donde está alojado el sistema. No tiene roles en la aplicación; lo que es de alojamiento conserva la palabra (PostgreSQL en el servidor, el navegador como cliente del servidor, nombre de usuario único en el servidor).
+- **Desactivar:** lo hace la persona con su propia cuenta; vale en todo el servidor.
+- **Expulsar:** lo hace el owner o un admin con un miembro de su organización.
 
 ## Roles y permisos
 
-Dos niveles independientes:
+Tres niveles independientes:
 
-- **Servidor:** `Admin` gestiona cuentas, código de equipo, plugins instalados, copias y puede administrar cualquier proyecto. `User` puede crear proyectos y ver la lista de cuentas.
+- **Servidor:** sin roles en la aplicación. HTTPS, copias, instalar plug-ins y el servicio de correo los hace quien opera el servidor.
+- **Organización:** `Owner`, `Admin` y `Member`. Los permisos están en un único sitio, `OrganizationRole::allows(acción)`, y cada caso de uso autoriza con el rol del actor en la organización sobre la que actúa:
+
+| Acción                                                      | Owner | Admin              | Member       |
+| ----------------------------------------------------------- | ----- | ------------------ | ------------ |
+| Ver quién pertenece a la organización                       | sí    | sí                 | sí           |
+| Ver el correo de los miembros                               | sí    | sí                 | solo el suyo |
+| Crear proyectos                                             | sí    | sí                 | sí           |
+| Ver y regenerar el código del equipo                        | sí    | sí                 | no           |
+| Generar un código para restablecer la contraseña de alguien | sí    | sí                 | no           |
+| Expulsar y readmitir miembros                               | sí    | sí, menos al Owner | no           |
+| Nombrar y quitar admins                                     | sí    | sí                 | no           |
+| Administrar cualquier proyecto de la organización           | sí    | sí                 | no           |
+| Configurar la IA de la organización                         | sí    | sí                 | no           |
+| Transferir la propiedad y eliminar la organización          | sí    | no                 | no           |
+
+Cada organización tiene exactamente un `Owner`, que no se puede expulsar ni perder el rol salvo transfiriendo la propiedad (D22).
+
 - **Proyecto:**
 
 | Acción                                                         | Admin | Member                 | ReadOnly      |
@@ -42,23 +67,25 @@ Dos niveles independientes:
 | Gestionar miembros, plugins del proyecto, repositorios         | sí    | no                     | no            |
 | Renombrar o borrar el proyecto                                 | sí    | no                     | no            |
 
-Quien crea un proyecto queda como su `Admin`. En modo local hay un único usuario implícito con todos los permisos.
+Quien crea un proyecto queda como su `Admin`. En modo local hay un único usuario, Owner de su única organización, con todos los permisos.
 
 ## Agregados e invariantes
 
 ### identity
 
-- **`Account`** — `username` único e inmutable como identificador de inicio de sesión (el repositorio rechaza guardar una segunda cuenta con el mismo, también si llegan a la vez); `email` obligatorio y único en el servidor (D8), guardado sin espacios y en minúsculas; no sirve para iniciar sesión. Cualquier cuenta activa ve quién tiene cuenta, pero el correo solo lo ven el admin del servidor y la propia persona (E1-5). Una cuenta desactivada no puede iniciar sesión ni recibir asignaciones nuevas, pero conserva su historial. Siempre queda al menos un `Admin` del servidor activo. Para cambiar su contraseña la persona escribe la actual, y la nueva tiene que ser distinta; el evento `PasswordChanged` no lleva la contraseña ni su hash. Cada cambio de contraseña sube en uno la versión de credencial de la cuenta; una copia de la cuenta leída antes de un cambio no puede guardarse encima de él. Quien olvidó su contraseña la restablece con un código de un solo uso que le da el admin del servidor (E1-6); el admin nunca conoce la contraseña nueva.
+- **`Account`** — identidad global en el servidor, sin rol. `username` único e inmutable como identificador de inicio de sesión (el repositorio rechaza guardar una segunda cuenta con el mismo, también si llegan a la vez); `email` obligatorio y único en el servidor (D8), guardado sin espacios y en minúsculas; no sirve para iniciar sesión. Su `active` lo decide la propia persona: una cuenta desactivada no puede iniciar sesión ni recibir asignaciones nuevas en ninguna organización, pero conserva su historial, y se reactiva con su nombre de usuario y su contraseña (E1-10). Para cambiar su contraseña la persona escribe la actual, y la nueva tiene que ser distinta; el evento `PasswordChanged` no lleva la contraseña ni su hash. Cada cambio de contraseña sube en uno la versión de credencial de la cuenta; una copia de la cuenta leída antes de un cambio no puede guardarse encima de él. Quien olvidó su contraseña la restablece con un código de un solo uso que le da el owner o un admin de su organización (E1-6), que nunca conocen la contraseña nueva.
+- **`Organization`** — donde vive el trabajo. Tiene un nombre (de 1 a 80 caracteres, sin espacios a los lados), su propio `TeamCode`, único en el servidor, y exactamente un `Owner`. Se funda con `Organization::found`, que devuelve la organización, su miembro `Owner` y los eventos; nunca nace sin Owner. La primera persona de un servidor nuevo la funda al crear su cuenta (E1-1). Solo el Owner la elimina.
+- **`OrganizationMember`** — uno por cuenta y organización, con rol `Owner`, `Admin` o `Member`. Solo nace dentro de una organización: al fundarla (`Owner`) o al entrar con su código (`Organization::admit_with_code`, siempre `Member`); `restore` solo sirve para leerlo de la base. A `Admin` y a `Owner` se llega por un cambio de rol o por una transferencia. Al Owner no se le expulsa ni se le quita el rol; deja de serlo cuando otro miembro activo acepta la propiedad, y queda como Admin. Una expulsión conserva el historial, impide volver a entrar con el código y se revierte readmitiendo (E1-7). Cada cambio sube en uno su revisión, y un guardado hecho con una copia vieja se rechaza.
 - **`Username`** — de 3 a 32 caracteres; solo letras minúsculas sin acento (`a`–`z`), dígitos, punto, guion bajo y guion. Empieza por una letra y termina en letra o dígito, sin dos caracteres especiales seguidos. No se normaliza: un nombre con mayúsculas se rechaza.
 - **`Password`** — al menos 8 caracteres, una letra mayúscula, una minúscula y un símbolo especial (cualquier carácter que no sea letra, dígito ni espacio). Solo se guarda su hash, con Argon2id (D20). La política se aplica al elegir la contraseña, no al usarla.
 - **`Session`** — inicio de sesión de una cuenta desde un dispositivo, con un nombre opcional («portátil») para reconocerla. Dura 30 días desde que empieza; la política de sesiones permite renovarla con el uso, como mucho una vez al día. Su estado es activa, revocada o vencida. Solo su dueño la ve y la cierra. El token se entrega una vez al iniciar sesión y solo se guarda su hash. Cambiar la contraseña revoca las demás sesiones de la cuenta y deja activa la sesión desde la que se cambia; restablecerla (E1-6) también las revoca. Cada sesión guarda la versión de credencial con la que empezó y solo sirve mientras la cuenta siga en esa versión.
-- **`PasswordReset`** — código de un solo uso para que una persona que olvidó su contraseña elija otra (E1-6). Lo genera el admin del servidor para otra cuenta, nunca para la suya, y se lo hace llegar a la persona; cuando exista el correo (E15-1), se enviará a su dirección. Sirve una vez, durante 24 horas, y solo mientras la cuenta no cambie de contraseña: guarda la versión de credencial con la que se generó. Solo se guarda su hash. Generarlo no cambia nada más; usarlo fija la contraseña que elige la persona y cierra todas las sesiones de la cuenta.
-- **`TeamCode`** — código de registro que el equipo comparte para que solo entre quien lo tiene. Se genera al crear la primera cuenta, que no lo necesita y queda como `Admin`. Son 12 caracteres en tres grupos (`K7QM-2XRD-9TFA`), sin letras ni cifras que se confundan. El `Admin` del servidor puede verlo siempre para copiarlo y compartirlo; por eso se guarda legible, no como hash. Regenerarlo invalida el anterior.
+- **`PasswordReset`** — código de un solo uso para que una persona que olvidó su contraseña elija otra (E1-6). Lo genera el owner o un admin de una organización para un miembro de ella que no pertenezca a otra organización ni sea owner de ninguna, nunca para sí mismo, y se lo hace llegar a la persona; cuando exista el correo (E15-1), se enviará a su dirección. Sirve una vez, durante 24 horas, y solo mientras la cuenta no cambie de contraseña: guarda la versión de credencial con la que se generó. Solo se guarda su hash. Generarlo no cambia nada más; usarlo fija la contraseña que elige la persona y cierra todas las sesiones de la cuenta.
+- **`TeamCode`** — código de registro de una organización, que su equipo comparte para que solo entre quien lo tiene. Se genera al fundar la organización; quien entra con él lo hace como `Member`. Es único en el servidor y solo vale en el servidor que lo generó. Son 12 caracteres en tres grupos (`K7QM-2XRD-9TFA`), sin letras ni cifras que se confundan. El owner y los admins pueden verlo siempre para copiarlo y compartirlo; por eso se guarda legible, no como hash. Regenerarlo invalida el anterior.
 - **`ApiToken`** — pertenece a una cuenta (normalmente de servicio) y hereda como máximo sus permisos.
 
 ### projects
 
-- **`Project`** — `key` única en la instancia, en mayúsculas. Al cambiarla, la anterior queda como alias permanente y no puede reutilizarla otro proyecto. Lleva el contador de numeración de tareas; los números nunca se reutilizan.
+- **`Project`** — pertenece a una organización. `key` única en la instancia, en mayúsculas. Al cambiarla, la anterior queda como alias permanente y no puede reutilizarla otro proyecto. Lleva el contador de numeración de tareas; los números nunca se reutilizan.
 - **`Membership`** — una por cuenta y proyecto. Siempre queda al menos un `Admin` en el proyecto.
 - **`ProjectTemplate`** — Scrum, Kanban o seguimiento de errores. Solo define la configuración inicial (tipos, estados, columnas, modo de tablero); después el proyecto se edita libremente.
 - **`ProjectRules`** — ajustes que decide el admin del proyecto:
@@ -126,13 +153,32 @@ classDiagram
     +AccountId id
     +Username username
     +Email email
-    +ServerRole serverRole
     +AccountKind kind
     +bool active
     +Timestamp createdAt
     +Timestamp updatedAt
     +changePassword()
     +deactivate()
+    +reactivate()
+  }
+  class Organization {
+    +OrganizationId id
+    +OrganizationName name
+    +TeamCode teamCode
+    +found()$
+    +admitWithCode()
+  }
+  class OrganizationMember {
+    +OrganizationRole role
+    +int revision
+    +restore()$
+  }
+  class OrganizationRole {
+    <<enumeration>>
+    Owner
+    Admin
+    Member
+    +allows(action) bool
   }
   class Session {
     +expiresAt
@@ -260,6 +306,10 @@ classDiagram
   Account "1" --> "*" Session
   Account "1" --> "*" ApiToken
   Account "1" --> "*" Membership
+  Organization "1" *-- "1..*" OrganizationMember
+  Account "1" --> "*" OrganizationMember
+  Organization "1" --> "*" Project
+  OrganizationMember --> OrganizationRole
   Project "1" *-- "1..*" Membership
   Project "1" *-- "1" Workflow
   Project "1" *-- "1" Board
@@ -287,12 +337,13 @@ classDiagram
 
 ## Eventos de dominio principales
 
-`AccountRegistered`, `PasswordChanged`, `PasswordResetIssued`, `PasswordResetCompleted`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `ProjectCreated`, `ProjectKeyChanged`, `MemberAdded`, `MemberRoleChanged`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `WorklogAdded`, `AttachmentAdded`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
+`AccountRegistered`, `OrganizationFounded`, `MemberJoinedOrganization`, `PasswordChanged`, `PasswordResetIssued`, `PasswordResetCompleted`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `ProjectCreated`, `ProjectKeyChanged`, `MemberAdded`, `MemberRoleChanged`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `WorklogAdded`, `AttachmentAdded`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
 
-Los eventos de proyecto llevan actor, proyecto, momento y, si aplica, la tarea. Los eventos de identidad se refieren a una cuenta: llevan `account_id` y momento, y no llevan proyecto. Los consumen notificaciones, actividad e informes, automatización, tiempo real y los plugins.
+Los eventos de proyecto llevan actor, proyecto, momento y, si aplica, la tarea. Los eventos de identidad se refieren a una cuenta: llevan `account_id` y momento, y no llevan proyecto; los que ocurren dentro de una organización (`OrganizationFounded`, `MemberJoinedOrganization`, `PasswordResetIssued`) llevan además `organization_id`. Ninguno lleva el código del equipo. Los consumen notificaciones, actividad e informes, automatización, tiempo real y los plugins.
 
 ## Pendiente de definir
 
 - Detalle de la gramática JQL y sus palabras clave en español.
 - Alcances concretos de los tokens de API.
+- Si la clave de un proyecto es única en el servidor o solo en su organización (se decide con E2-1).
 - Contrato de la API pública y de los webhooks salientes para la suite Ceiba y terceros (E16-2, E16-3).
