@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 use ceiba_identity::testing::account_repository_contract as contract;
+use ceiba_identity::testing::organization_repository_contract as organization_contract;
 use ceiba_identity::testing::password_reset_repository_contract as reset_contract;
 use ceiba_identity::testing::session_repository_contract as session_contract;
 use ceiba_kernel::Id;
@@ -59,27 +60,33 @@ async fn a_saved_account_is_found_by_username_with_all_its_data() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn save_first_saves_into_an_empty_repository() {
+async fn a_saved_account_is_found_by_id() {
     let database = TestDatabase::create().await;
-    contract::save_first_saves_into_an_empty_repository(&database.storage.accounts()).await;
+    contract::a_saved_account_is_found_by_id(&database.storage.accounts()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn save_first_refuses_when_an_account_exists() {
+async fn accounts_are_found_by_their_ids() {
     let database = TestDatabase::create().await;
-    contract::save_first_refuses_when_an_account_exists(&database.storage.accounts()).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn simultaneous_save_first_saves_exactly_one() {
-    let database = TestDatabase::create().await;
-    contract::simultaneous_save_first_saves_exactly_one(&database.storage.accounts()).await;
+    contract::accounts_are_found_by_their_ids(&database.storage.accounts()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn save_refuses_a_username_taken_by_another_account() {
     let database = TestDatabase::create().await;
     contract::save_refuses_a_username_taken_by_another_account(&database.storage.accounts()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn save_refuses_an_email_taken_by_another_account() {
+    let database = TestDatabase::create().await;
+    contract::save_refuses_an_email_taken_by_another_account(&database.storage.accounts()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_taken_username_is_reported_before_a_taken_email() {
+    let database = TestDatabase::create().await;
+    contract::a_taken_username_is_reported_before_a_taken_email(&database.storage.accounts()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -156,33 +163,157 @@ async fn an_event_that_cannot_be_stored_leaves_no_account() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn every_account_is_listed() {
+async fn organization_an_empty_repository_has_no_organization() {
     let database = TestDatabase::create().await;
-    contract::every_account_is_listed(&database.storage.accounts()).await;
+    organization_contract::an_empty_repository_has_no_organization(
+        &database.storage.organizations(),
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn save_refuses_an_email_taken_by_another_account() {
+async fn organization_simultaneous_registrations_of_one_username_save_exactly_one() {
     let database = TestDatabase::create().await;
-    contract::save_refuses_an_email_taken_by_another_account(&database.storage.accounts()).await;
+    organization_contract::simultaneous_registrations_of_one_username_save_exactly_one(
+        &database.storage.organizations(),
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_taken_username_is_reported_before_a_taken_email() {
+async fn organization_memberships_are_found_by_account_and_by_organization() {
     let database = TestDatabase::create().await;
-    contract::a_taken_username_is_reported_before_a_taken_email(&database.storage.accounts()).await;
+    organization_contract::memberships_are_found_by_account_and_by_organization(
+        &database.storage.organizations(),
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_saved_account_is_found_by_id() {
+async fn organization_a_member_one_revision_ahead_is_saved_with_its_events() {
     let database = TestDatabase::create().await;
-    contract::a_saved_account_is_found_by_id(&database.storage.accounts()).await;
+    organization_contract::a_member_one_revision_ahead_is_saved_with_its_events(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_team_code_is_stored_with_the_first_account() {
+async fn organization_a_stale_copy_of_a_member_is_refused() {
     let database = TestDatabase::create().await;
-    contract::the_team_code_is_stored_with_the_first_account(&database.storage.accounts()).await;
+    organization_contract::a_stale_copy_of_a_member_is_refused(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_simultaneous_saves_of_one_member_save_exactly_one() {
+    let database = TestDatabase::create().await;
+    organization_contract::simultaneous_saves_of_one_member_save_exactly_one(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_an_organization_never_has_two_owners() {
+    let database = TestDatabase::create().await;
+    organization_contract::an_organization_never_has_two_owners(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_simultaneous_foundings_with_one_username_save_exactly_one() {
+    let database = TestDatabase::create().await;
+    organization_contract::simultaneous_foundings_with_one_username_save_exactly_one(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_founding_stores_the_account_the_organization_and_its_owner() {
+    let database = TestDatabase::create().await;
+    organization_contract::founding_stores_the_account_the_organization_and_its_owner(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_founding_refuses_when_an_organization_exists() {
+    let database = TestDatabase::create().await;
+    organization_contract::founding_refuses_when_an_organization_exists(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_simultaneous_foundings_save_exactly_one() {
+    let database = TestDatabase::create().await;
+    organization_contract::simultaneous_foundings_save_exactly_one(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_founding_refuses_a_taken_username_or_email() {
+    let database = TestDatabase::create().await;
+    organization_contract::founding_refuses_a_taken_username_or_email(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_registering_a_member_stores_the_account_and_its_membership() {
+    let database = TestDatabase::create().await;
+    organization_contract::registering_a_member_stores_the_account_and_its_membership(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_register_member_refuses_a_taken_username_or_email() {
+    let database = TestDatabase::create().await;
+    organization_contract::register_member_refuses_a_taken_username_or_email(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_an_event_that_cannot_be_stored_leaves_nothing() {
+    let database = TestDatabase::create().await;
+    organization_contract::an_event_that_cannot_be_stored_leaves_nothing(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

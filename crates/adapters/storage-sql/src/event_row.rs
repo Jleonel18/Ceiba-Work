@@ -5,8 +5,6 @@ use ceiba_identity::domain::IdentityEvent;
 use ceiba_kernel::Timestamp;
 use serde_json::json;
 
-use crate::account_row::server_role_to_text;
-
 /// The values of one row of `change_event`.
 pub(crate) struct EventRow {
     pub id: String,
@@ -21,14 +19,33 @@ pub(crate) fn event_row(event: &IdentityEvent) -> EventRow {
         IdentityEvent::AccountRegistered {
             account_id,
             username,
-            server_role,
             // In their own columns.
             event_id: _,
             occurred_at: _,
         } => json!({
             "account_id": account_id.as_id().to_string(),
             "username": username.as_str(),
-            "server_role": server_role_to_text(*server_role),
+        }),
+        // Never the team code.
+        IdentityEvent::OrganizationFounded {
+            organization_id,
+            name,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "name": name.as_str(),
+            "account_id": account_id.as_id().to_string(),
+        }),
+        IdentityEvent::MemberJoinedOrganization {
+            organization_id,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
         }),
         // Never the password nor its hash.
         IdentityEvent::PasswordChanged {
@@ -43,6 +60,7 @@ pub(crate) fn event_row(event: &IdentityEvent) -> EventRow {
         // Never the code nor its hash.
         IdentityEvent::PasswordResetIssued {
             reset_id,
+            organization_id,
             account_id,
             issued_by,
             expires_at,
@@ -50,6 +68,7 @@ pub(crate) fn event_row(event: &IdentityEvent) -> EventRow {
             occurred_at: _,
         } => json!({
             "reset_id": reset_id.as_id().to_string(),
+            "organization_id": organization_id.as_id().to_string(),
             "account_id": account_id.as_id().to_string(),
             "issued_by": issued_by.as_id().to_string(),
             "expires_at": expires_at.to_string(),

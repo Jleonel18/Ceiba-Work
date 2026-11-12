@@ -2,9 +2,11 @@
 
 #![allow(clippy::unwrap_used)]
 
+use ceiba_identity::application::ports::OrganizationRepository;
 use ceiba_identity::application::ports::{AccountRepository, SaveOutcome};
 use ceiba_identity::domain::{
-    Account, AccountId, Email, IdentityEvent, PasswordHash, ServerRole, TeamCode, Username,
+    Account, AccountId, Email, IdentityEvent, Organization, OrganizationId, OrganizationName,
+    PasswordHash, TeamCode, Username,
 };
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_storage_sql::sqlite::SqliteStorage;
@@ -20,7 +22,6 @@ fn ana_registers() -> (Account, IdentityEvent) {
         Username::new("ana").unwrap(),
         Email::new("ana@ejemplo.com").unwrap(),
         PasswordHash::new("hash-of-ana"),
-        ServerRole::Admin,
         now(),
     )
 }
@@ -110,11 +111,20 @@ async fn an_event_is_stored_with_its_kind_content_and_instants() {
     let path = directory.path().join("ceiba.db");
     let storage = SqliteStorage::open(&path).await.unwrap();
     let (ana, registered) = ana_registers();
+    let (organization, owner, _) = Organization::found(
+        OrganizationId::new(Id::new_v7(now())),
+        Id::new_v7(now()),
+        OrganizationName::new("Ceiba").unwrap(),
+        TeamCode::parse("K7QM-2XRD-9TFA").unwrap(),
+        ana.id(),
+        now(),
+    );
     storage
-        .accounts()
-        .save_first(
+        .organizations()
+        .save_founding(
             &ana,
-            &TeamCode::parse("K7QM-2XRD-9TFA").unwrap(),
+            &organization,
+            &owner,
             std::slice::from_ref(&registered),
         )
         .await
@@ -140,7 +150,6 @@ async fn an_event_is_stored_with_its_kind_content_and_instants() {
         serde_json::json!({
             "account_id": ana.id().as_id().to_string(),
             "username": "ana",
-            "server_role": "admin",
         })
     );
     // Instants are text in UTC, always with milliseconds, so they sort.
@@ -156,8 +165,8 @@ async fn an_event_is_stored_with_its_kind_content_and_instants() {
         assert_eq!(account.get::<String, _>(column), "2026-11-10T15:00:00.120Z");
     }
 
-    // The team code is stored as it is shown, so the admin can read it.
-    let team_code: String = sqlx::query_scalar("SELECT team_code FROM instance_settings")
+    // The team code is stored as it is shown, so the Owner can read it.
+    let team_code: String = sqlx::query_scalar("SELECT team_code FROM organization")
         .fetch_one(&pool)
         .await
         .unwrap();

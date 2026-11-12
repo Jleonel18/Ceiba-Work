@@ -1,6 +1,7 @@
 //! SQLite: the storage of the local mode, one database file per workspace.
 
 mod account;
+mod organization;
 mod password_reset;
 mod session;
 
@@ -13,6 +14,7 @@ use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
 pub use account::SqliteAccountRepository;
+pub use organization::SqliteOrganizationRepository;
 pub use password_reset::SqlitePasswordResetRepository;
 pub use session::SqliteSessionRepository;
 
@@ -52,6 +54,12 @@ impl SqliteStorage {
 
     pub fn accounts(&self) -> SqliteAccountRepository {
         SqliteAccountRepository::new(self.pool.clone())
+    }
+
+    /// The organizations and members of the same database as
+    /// [`Self::accounts`]: founding and registering store accounts too.
+    pub fn organizations(&self) -> SqliteOrganizationRepository {
+        SqliteOrganizationRepository::new(self.pool.clone())
     }
 
     pub fn password_resets(&self) -> SqlitePasswordResetRepository {
