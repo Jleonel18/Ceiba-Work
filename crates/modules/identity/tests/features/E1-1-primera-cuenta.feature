@@ -112,8 +112,10 @@ Característica: Primera cuenta del servidor
     Y no existe ninguna cuenta
 
     Ejemplos:
-      | correo           | motivo                     |
-      |                  | falta                      |
-      | ana              | no tiene un formato válido |
-      | ana@ejemplo      | no tiene un formato válido |
-      | ana@@ejemplo.com | no tiene un formato válido |
+      | correo                 | motivo                     |
+      |                        | falta                      |
+      | ana                    | no tiene un formato válido |
+      | ana@ejemplo            | no tiene un formato válido |
+      | ana@@ejemplo.com       | no tiene un formato válido |
+      | ana@ejem/plo.com       | no tiene un formato válido |
+      | ana..lopez@ejemplo.com | no tiene un formato válido |

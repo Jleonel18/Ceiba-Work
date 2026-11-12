@@ -101,8 +101,9 @@ pub enum EmailViolation {
     /// Nothing but spaces.
     Missing,
     TooLong,
-    /// Not `name@domain.tld`: no `@`, more than one, spaces, or a domain
-    /// without a dot.
+    /// Not `name@domain.tld`: no `@` or more than one, a name with
+    /// characters an address cannot have or dots out of place, or a domain
+    /// that is not dot-separated labels of letters, digits and hyphens.
     Malformed,
 }
 
@@ -129,14 +130,7 @@ impl Email {
         let Some((local, domain)) = value.split_once('@') else {
             return Err(EmailViolation::Malformed);
         };
-        let well_formed = !local.is_empty()
-            && !domain.contains('@')
-            && !value.chars().any(char::is_whitespace)
-            && domain.contains('.')
-            && !domain.starts_with('.')
-            && !domain.ends_with('.')
-            && !domain.contains("..");
-        if !well_formed {
+        if !is_local_part(local) || !is_domain(domain) {
             return Err(EmailViolation::Malformed);
         }
         Ok(Self(value))
@@ -145,6 +139,35 @@ impl Email {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// The name before the `@`, in the unquoted form of SMTP (RFC 5321): at most
+/// 64 characters, dot-separated runs of letters, digits and the symbols an
+/// address may have, with no dot at either end or two in a row.
+fn is_local_part(local: &str) -> bool {
+    const SYMBOLS: &str = "!#$%&'*+/=?^_`{|}~-";
+    local.chars().count() <= 64
+        && local.split('.').all(|run| {
+            !run.is_empty()
+                && run
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || SYMBOLS.contains(c))
+        })
+}
+
+/// The domain after the `@`: at least two dot-separated labels of letters,
+/// digits and hyphens, each of 1 to 63 characters and without a hyphen at
+/// either end.
+fn is_domain(domain: &str) -> bool {
+    let labels: Vec<&str> = domain.split('.').collect();
+    labels.len() >= 2
+        && labels.iter().all(|label| {
+            let length = label.chars().count();
+            (1..=63).contains(&length)
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_alphanumeric() || c == '-')
+        })
 }
 
 /// Identity of a person or service in a server.
@@ -321,6 +344,18 @@ mod tests {
     }
 
     #[test]
+    fn well_formed_emails_are_accepted() {
+        for text in [
+            "ana@ejemplo.com",
+            "ana.lopez+ceiba@correo.ejemplo.es",
+            "ana_99@mi-empresa.co",
+            "josé@ejemplo.com",
+        ] {
+            assert!(Email::new(text).is_ok(), "{text}");
+        }
+    }
+
+    #[test]
     fn malformed_emails_are_rejected() {
         assert_eq!(Email::new("   "), Err(EmailViolation::Missing));
         for text in [
@@ -334,6 +369,13 @@ mod tests {
             "ana@.ejemplo.com",
             "ana@ejemplo.com.",
             "ana@ejemplo..com",
+            "ana@ejem/plo.com",
+            "ana@-ejemplo.com",
+            "ana@ejemplo-.com",
+            "ana..lopez@ejemplo.com",
+            ".ana@ejemplo.com",
+            "ana.@ejemplo.com",
+            "ana(lopez)@ejemplo.com",
         ] {
             assert_eq!(Email::new(text), Err(EmailViolation::Malformed), "{text}");
         }
