@@ -1,4 +1,4 @@
-use ceiba_identity::application::ports::{SessionRepository, StorageError};
+use ceiba_identity::application::ports::{SaveSessionOutcome, SessionRepository, StorageError};
 use ceiba_identity::domain::{AccountId, IdentityEvent, Session, SessionId, SessionTokenHash};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
@@ -61,7 +61,11 @@ impl SessionRepository for SqliteSessionRepository {
             .await
     }
 
-    async fn save(&self, session: &Session, events: &[IdentityEvent]) -> Result<(), StorageError> {
+    async fn save(
+        &self,
+        session: &Session,
+        events: &[IdentityEvent],
+    ) -> Result<SaveSessionOutcome, StorageError> {
         // Leaving this function before `commit` rolls everything back.
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
 
@@ -99,11 +103,12 @@ impl SessionRepository for SqliteSessionRepository {
         // An older copy of a revoked session: nothing to store, not even its
         // events. Dropping the transaction rolls it back.
         if result.rows_affected() == 0 {
-            return Ok(());
+            return Ok(SaveSessionOutcome::AlreadyRevoked);
         }
 
         insert_events(&mut transaction, events).await?;
-        transaction.commit().await.map_err(storage_error)
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(SaveSessionOutcome::Saved)
     }
 }
 

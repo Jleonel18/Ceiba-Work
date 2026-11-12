@@ -11,6 +11,8 @@ mod account_row;
 mod error;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod event_row;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod password_reset_row;
 #[cfg(feature = "postgres")]
 pub mod postgres;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]

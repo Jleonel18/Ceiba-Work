@@ -2,6 +2,7 @@ use ceiba_kernel::{Id, Timestamp};
 
 use super::events::IdentityEvent;
 use super::password::PasswordHash;
+use super::password_reset::PasswordResetId;
 use super::session::SessionId;
 
 /// Identifier of an [`Account`].
@@ -281,6 +282,30 @@ impl Account {
         }
     }
 
+    /// The person sets a new password with a one-time code a server admin
+    /// issued (E1-6), and the event that announces it. Like
+    /// [`Self::change_password`], it moves the credential version one
+    /// forward, so no session of the account started before keeps working.
+    ///
+    /// Whoever calls checks first that the code works for this account.
+    pub fn reset_password(
+        &mut self,
+        event_id: Id,
+        password_hash: PasswordHash,
+        reset_id: PasswordResetId,
+        now: Timestamp,
+    ) -> IdentityEvent {
+        self.password_hash = password_hash;
+        self.credential_version = self.credential_version.saturating_add(1);
+        self.updated_at = now;
+        IdentityEvent::PasswordResetCompleted {
+            event_id,
+            reset_id,
+            account_id: self.id,
+            occurred_at: now,
+        }
+    }
+
     pub fn id(&self) -> AccountId {
         self.id
     }
@@ -408,6 +433,39 @@ mod tests {
         let long = format!("ana@{domain}.{}.es", "ñ".repeat(62));
         assert!(long.chars().count() <= Email::MAX_LENGTH);
         assert_eq!(Email::new(&long), Err(EmailViolation::TooLong));
+    }
+
+    #[test]
+    fn resetting_the_password_replaces_the_hash_and_moves_the_version() {
+        let registered_at = at("2026-11-10T15:00:00Z");
+        let (mut account, _) = Account::register(
+            AccountId::new(Id::new_v7(registered_at)),
+            Id::new_v7(registered_at),
+            Username::new("luis").unwrap(),
+            Email::new("luis@ejemplo.com").unwrap(),
+            PasswordHash::new("old-hash"),
+            ServerRole::User,
+            registered_at,
+        );
+        let reset_id = PasswordResetId::new(Id::new_v7(registered_at));
+        let event_id = Id::new_v7(registered_at);
+        let reset_at = at("2026-11-12T09:30:00Z");
+
+        let event =
+            account.reset_password(event_id, PasswordHash::new("new-hash"), reset_id, reset_at);
+
+        assert_eq!(account.password_hash(), &PasswordHash::new("new-hash"));
+        assert_eq!(account.credential_version(), 2);
+        assert_eq!(account.updated_at(), reset_at);
+        assert_eq!(
+            event,
+            IdentityEvent::PasswordResetCompleted {
+                event_id,
+                reset_id,
+                account_id: account.id(),
+                occurred_at: reset_at,
+            }
+        );
     }
 
     #[test]

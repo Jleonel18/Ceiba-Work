@@ -6,7 +6,9 @@ use std::time::Duration;
 use ceiba_identity::application::ports::{AccountRepository, SessionRepository};
 use ceiba_identity::application::{
     AccountSummary, Authenticate, AuthenticateError, Authenticated, ChangePassword,
-    ChangePasswordCommand, ChangePasswordError, ListAccounts, ListAccountsError, ListSessions,
+    ChangePasswordCommand, ChangePasswordError, CompletePasswordReset,
+    CompletePasswordResetCommand, CompletePasswordResetError, IssuePasswordReset,
+    IssuePasswordResetError, IssuedPasswordReset, ListAccounts, ListAccountsError, ListSessions,
     LogIn, LogInCommand, LogInError, LogOut, LogOutError, PasswordChanged, RegisterAccount,
     RegisterAccountCommand, RegisterAccountError, ViewTeamCode, ViewTeamCodeError,
 };
@@ -952,4 +954,214 @@ async fn sees_accounts(world: &mut IdentityWorld, step: &cucumber::gherkin::Step
 #[then("la consulta de cuentas se rechaza")]
 async fn account_list_is_refused(world: &mut IdentityWorld) {
     assert_eq!(world.account_list, Some(Err(ListAccountsError::NotAllowed)));
+}
+
+// ---------------------------------------------------------------------------
+// Resetting a password with a one-time code (E1-6)
+// ---------------------------------------------------------------------------
+
+async fn issue_code(
+    world: &IdentityWorld,
+    admin: &str,
+    username: &str,
+) -> Result<IssuedPasswordReset, IssuePasswordResetError> {
+    let actor = account_named(world, admin).await.id();
+    IssuePasswordReset::new(
+        &world.accounts,
+        &world.password_resets,
+        &world.tokens,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(actor, username)
+    .await
+}
+
+async fn use_code(
+    world: &IdentityWorld,
+    code: &str,
+    new: &str,
+) -> Result<(), CompletePasswordResetError> {
+    CompletePasswordReset::new(
+        &world.accounts,
+        &world.password_resets,
+        &world.sessions,
+        &world.hasher,
+        &world.tokens,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(CompletePasswordResetCommand {
+        code: code.to_owned(),
+        new_password: new.to_owned(),
+    })
+    .await
+}
+
+fn issued_code(world: &IdentityWorld) -> String {
+    world.reset_code.clone().expect("an admin issued a code")
+}
+
+async fn remember_code(world: &mut IdentityWorld, admin: &str, username: &str) {
+    let issued = issue_code(world, admin, username).await.unwrap();
+    world.reset_code = Some(issued.code.expose().to_owned());
+    world.reset_expiry = Some(issued.expires_at);
+}
+
+#[given(expr = "que {string} generó un código para restablecer la contraseña de {string}")]
+async fn has_issued_code(world: &mut IdentityWorld, admin: String, username: String) {
+    remember_code(world, &admin, &username).await;
+}
+
+#[when(expr = "{string} genera un código para restablecer la contraseña de {string}")]
+async fn issues_code(world: &mut IdentityWorld, admin: String, username: String) {
+    remember_code(world, &admin, &username).await;
+}
+
+#[when(expr = "{string} intenta generar un código para restablecer la contraseña de {string}")]
+async fn tries_to_issue_code(world: &mut IdentityWorld, admin: String, username: String) {
+    world.code_issue = Some(issue_code(world, &admin, &username).await.map(|_| ()));
+}
+
+#[then(expr = "el código vence el {string}")]
+async fn code_expires_at(world: &mut IdentityWorld, expires_at: String) {
+    assert_eq!(world.reset_expiry, Some(instant(&expires_at)));
+}
+
+#[given(expr = "que {string} usó el código para elegir la contraseña {string}")]
+#[when(expr = "{string} usa el código para elegir la contraseña {string}")]
+async fn uses_code(world: &mut IdentityWorld, _username: String, new: String) {
+    use_code(world, &issued_code(world), &new).await.unwrap();
+}
+
+#[then(expr = "{string} puede usar el código para elegir la contraseña {string}")]
+async fn can_still_use_code(world: &mut IdentityWorld, username: String, new: String) {
+    uses_code(world, username, new).await;
+}
+
+#[when(expr = "{string} intenta usar el código para elegir la contraseña {string}")]
+async fn tries_to_use_code(world: &mut IdentityWorld, _username: String, new: String) {
+    world.code_use = Some(use_code(world, &issued_code(world), &new).await);
+}
+
+#[when(expr = "alguien intenta usar el código {string} para elegir la contraseña {string}")]
+async fn tries_to_use_made_up_code(world: &mut IdentityWorld, code: String, new: String) {
+    world.code_use = Some(use_code(world, &code, &new).await);
+}
+
+#[given(expr = "que {string} cambió su contraseña desde {string} de {string} a {string}")]
+async fn has_changed_password(
+    world: &mut IdentityWorld,
+    username: String,
+    device: String,
+    current: String,
+    new: String,
+) {
+    change_password(world, &username, &device, &current, &new)
+        .await
+        .unwrap();
+}
+
+#[then(expr = "el código se rechaza porque {}")]
+async fn code_use_is_rejected(world: &mut IdentityWorld, reason: String) {
+    let violation = |violation| CompletePasswordResetError::Password(violation);
+    let expected = match reason.as_str() {
+        "no sirve" => CompletePasswordResetError::InvalidCode,
+        "la contraseña nueva tiene menos de 8 caracteres" => {
+            violation(PasswordPolicyViolation::TooShort)
+        }
+        "la contraseña nueva no tiene una letra mayúscula" => {
+            violation(PasswordPolicyViolation::MissingUppercase)
+        }
+        "la contraseña nueva no tiene una letra minúscula" => {
+            violation(PasswordPolicyViolation::MissingLowercase)
+        }
+        "la contraseña nueva no tiene un símbolo especial" => {
+            violation(PasswordPolicyViolation::MissingSymbol)
+        }
+        other => panic!("unknown rejection reason {other:?}"),
+    };
+    assert_eq!(world.code_use, Some(Err(expected)));
+}
+
+#[then(expr = "la generación del código se rechaza porque {}")]
+async fn code_issue_is_rejected(world: &mut IdentityWorld, reason: String) {
+    let expected = match reason.as_str() {
+        "no es admin del servidor" => IssuePasswordResetError::NotServerAdmin,
+        "la cuenta no existe" => IssuePasswordResetError::AccountNotFound,
+        "es su propia cuenta" => IssuePasswordResetError::OwnAccount,
+        "la cuenta está desactivada" => IssuePasswordResetError::AccountDeactivated,
+        other => panic!("unknown rejection reason {other:?}"),
+    };
+    assert_eq!(world.code_issue, Some(Err(expected)));
+}
+
+/// There is no use case to deactivate an account until E1-7, so the scenario
+/// stores the account as a deactivated one directly.
+#[given(expr = "que la cuenta {string} está desactivada")]
+async fn account_is_deactivated(world: &mut IdentityWorld, username: String) {
+    let account = account_named(world, &username).await;
+    let deactivated = Account::restore(
+        account.id(),
+        account.username().clone(),
+        account.email().cloned(),
+        account.password_hash().clone(),
+        account.credential_version(),
+        account.server_role(),
+        false,
+        account.created_at(),
+        account.updated_at(),
+    );
+    let outcome = world.accounts.save(&deactivated, &[]).await.unwrap();
+    assert_eq!(
+        outcome,
+        ceiba_identity::application::ports::SaveOutcome::Saved
+    );
+}
+
+#[when(expr = "{string} usa el código dos veces a la vez, para elegir {string} y {string}")]
+async fn uses_code_twice_at_once(
+    world: &mut IdentityWorld,
+    _username: String,
+    first: String,
+    second: String,
+) {
+    let code = issued_code(world);
+    let (first, second) = futures::join!(
+        use_code(world, &code, &first),
+        use_code(world, &code, &second),
+    );
+    world.simultaneous_code_uses = vec![first, second];
+}
+
+#[then("solo uno de los dos usos del código se acepta")]
+async fn only_one_code_use_is_accepted(world: &mut IdentityWorld) {
+    let accepted = world
+        .simultaneous_code_uses
+        .iter()
+        .filter(|result| result.is_ok())
+        .count();
+    assert_eq!(accepted, 1, "results: {:?}", world.simultaneous_code_uses);
+}
+
+#[then("el otro uso se rechaza porque el código no sirve")]
+async fn the_other_code_use_is_rejected(world: &mut IdentityWorld) {
+    let rejected: Vec<_> = world
+        .simultaneous_code_uses
+        .iter()
+        .filter(|result| result.is_err())
+        .collect();
+    assert_eq!(rejected, [&Err(CompletePasswordResetError::InvalidCode)]);
+}
+
+#[when(expr = "{string} cierra la sesión del {string} dos veces a la vez")]
+async fn closes_session_twice_at_once(world: &mut IdentityWorld, username: String, device: String) {
+    let (first, second) = futures::join!(
+        log_out(world, &username, &device),
+        log_out(world, &username, &device),
+    );
+    first.unwrap();
+    second.unwrap();
 }

@@ -1,6 +1,7 @@
 //! PostgreSQL: the storage of the server, self-hosted or in the cloud.
 
 mod account;
+mod password_reset;
 mod session;
 
 use ceiba_identity::application::ports::StorageError;
@@ -11,6 +12,7 @@ use sqlx::postgres::PgPoolOptions;
 use time::OffsetDateTime;
 
 pub use account::PostgresAccountRepository;
+pub use password_reset::PostgresPasswordResetRepository;
 pub use session::PostgresSessionRepository;
 
 use crate::error::storage_error;
@@ -39,6 +41,10 @@ impl PostgresStorage {
 
     pub fn accounts(&self) -> PostgresAccountRepository {
         PostgresAccountRepository::new(self.pool.clone())
+    }
+
+    pub fn password_resets(&self) -> PostgresPasswordResetRepository {
+        PostgresPasswordResetRepository::new(self.pool.clone())
     }
 
     pub fn sessions(&self) -> PostgresSessionRepository {

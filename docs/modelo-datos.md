@@ -15,6 +15,7 @@ Las tablas se crean por pasos: cada migración añade solo las columnas que usa 
 ```mermaid
 erDiagram
   ACCOUNT ||--o{ SESSION : abre
+  ACCOUNT ||--o{ PASSWORD_RESET : restablece
   ACCOUNT ||--o{ API_TOKEN : emite
   ACCOUNT ||--o{ MEMBERSHIP : tiene
   PROJECT ||--|{ MEMBERSHIP : incluye
@@ -46,6 +47,15 @@ erDiagram
     int credential_version
     timestamp expires_at
     timestamp revoked_at "opcional"
+  }
+  PASSWORD_RESET {
+    uuid id PK
+    uuid account_id FK
+    string token_hash UK
+    uuid issued_by FK
+    int credential_version
+    timestamp expires_at
+    timestamp used_at "opcional"
   }
   API_TOKEN {
     uuid id PK
@@ -253,6 +263,7 @@ Notas:
 - `ISSUE (project_id, number)` es único. La clave visible `APP-12` se compone al leer, por eso cambiar la clave del proyecto no toca las tareas.
 - `ACCOUNT.email` es único y se guarda en minúsculas. Las cuentas creadas antes de que fuera obligatorio lo tienen vacío (`NULL`), que no choca con el índice único (D8).
 - En `SESSION`, `created_at` es el momento en que empezó la sesión.
+- `PASSWORD_RESET` guarda los códigos de un solo uso para restablecer una contraseña (E1-6): solo el hash del código, quién lo generó y la versión de credencial de la cuenta en ese momento. `created_at` es cuando se generó; una vez usado (`used_at`), la fila no vuelve a cambiar.
 - `ACCOUNT.credential_version` empieza en 1 y sube en uno con cada cambio de contraseña. `SESSION.credential_version` es el valor que tenía la cuenta cuando se comprobó la contraseña al iniciar la sesión. La sesión desde la que se cambia la contraseña pasa a la versión nueva al final del cambio, y el valor guardado de una sesión nunca baja. La sesión solo sirve mientras los dos coinciden (D21).
 - `CHANGE_EVENT` solo admite inserciones. Sirve al historial de la tarea, a la actividad del proyecto y a los informes. Además de las columnas del diagrama lleva `payload` (JSON), con el contenido de los eventos que no son cambios de un campo, como `AccountRegistered`. Como una fila nunca se edita, su `updated_at` coincide siempre con `created_at`.
 - `EXTERNAL_LINK` y `EXTERNAL_IDENTITY` son genéricas para cualquier plugin; los secretos de un plugin (tokens de GitHub, API key de IA) se guardan cifrados aparte, no en `settings`.

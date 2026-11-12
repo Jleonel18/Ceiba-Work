@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
 use super::in_memory::yield_now;
-use crate::application::ports::{SessionRepository, StorageError};
+use crate::application::ports::{SaveSessionOutcome, SessionRepository, StorageError};
 use crate::domain::{AccountId, IdentityEvent, Session, SessionId, SessionTokenHash};
 
 #[derive(Debug, Default)]
@@ -58,7 +58,11 @@ impl SessionRepository for InMemorySessionRepository {
             .collect())
     }
 
-    async fn save(&self, session: &Session, events: &[IdentityEvent]) -> Result<(), StorageError> {
+    async fn save(
+        &self,
+        session: &Session,
+        events: &[IdentityEvent],
+    ) -> Result<SaveSessionOutcome, StorageError> {
         yield_now().await;
         let mut state = self.state.lock().unwrap();
         let already_revoked = state
@@ -66,7 +70,7 @@ impl SessionRepository for InMemorySessionRepository {
             .iter()
             .any(|s| s.id() == session.id() && s.revoked_at().is_some());
         if already_revoked {
-            return Ok(());
+            return Ok(SaveSessionOutcome::AlreadyRevoked);
         }
         let shares_token = state
             .sessions
@@ -104,6 +108,6 @@ impl SessionRepository for InMemorySessionRepository {
         state.events.extend_from_slice(events);
         state.sessions.retain(|s| s.id() != session.id());
         state.sessions.push(saved);
-        Ok(())
+        Ok(SaveSessionOutcome::Saved)
     }
 }

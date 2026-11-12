@@ -1,8 +1,8 @@
 use ceiba_kernel::{Clock, IdGenerator};
 
 use super::ports::{
-    AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SecurityError,
-    SessionRepository, StorageError,
+    AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SaveSessionOutcome,
+    SecurityError, SessionRepository, StorageError,
 };
 use crate::domain::{Account, AccountId, Password, PasswordPolicyViolation, Session, SessionId};
 
@@ -155,11 +155,16 @@ where
                 continue;
             }
             if let Some(event) = session.revoke(self.ids.generate(), now) {
-                self.sessions
+                let outcome = self
+                    .sessions
                     .save(&session, std::slice::from_ref(&event))
                     .await?;
-                // Best effort: the event is already stored.
-                let _ = self.events.publish(event).await;
+                // Another request may have closed it first: then nothing was
+                // stored, and there is nothing to announce.
+                if outcome == SaveSessionOutcome::Saved {
+                    // Best effort: the event is already stored.
+                    let _ = self.events.publish(event).await;
+                }
             }
         }
 
@@ -194,7 +199,11 @@ where
     /// a change running at the same time may have closed it. Anything short
     /// of a working session asks the person to log in again.
     async fn keep(&self, kept: &Session, credential_version: u32) -> PasswordChanged {
-        if self.sessions.save(kept, &[]).await.is_err() {
+        // Already revoked means another change closed it at the same time.
+        if !matches!(
+            self.sessions.save(kept, &[]).await,
+            Ok(SaveSessionOutcome::Saved)
+        ) {
             return PasswordChanged::LogInAgain;
         }
         let stored = self.sessions.find_by_id(kept.id()).await;

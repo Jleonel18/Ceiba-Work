@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 use ceiba_identity::testing::account_repository_contract as contract;
+use ceiba_identity::testing::password_reset_repository_contract as reset_contract;
 use ceiba_identity::testing::session_repository_contract as session_contract;
 use ceiba_kernel::Id;
 use ceiba_storage_sql::sqlite::SqliteStorage;
@@ -271,6 +272,49 @@ async fn session_a_revoked_session_is_never_overwritten_by_an_older_copy() {
     let database = TestDatabase::create().await;
     session_contract::a_revoked_session_is_never_overwritten_by_an_older_copy(
         &database.storage.sessions(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reset_a_saved_code_is_found_by_token_hash_with_all_its_data() {
+    let database = TestDatabase::create().await;
+    reset_contract::a_saved_code_is_found_by_token_hash_with_all_its_data(
+        &database.storage.password_resets(),
+        &database.storage.accounts(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reset_using_a_code_is_stored_and_final() {
+    let database = TestDatabase::create().await;
+    reset_contract::using_a_code_is_stored_and_final(
+        &database.storage.password_resets(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reset_two_codes_never_share_a_token_hash() {
+    let database = TestDatabase::create().await;
+    reset_contract::two_codes_never_share_a_token_hash(
+        &database.storage.password_resets(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reset_the_events_are_stored_with_the_code() {
+    let database = TestDatabase::create().await;
+    reset_contract::the_events_are_stored_with_the_code(
+        &database.storage.password_resets(),
         &database.storage.accounts(),
         database.stored_event_ids(),
     )

@@ -106,3 +106,9 @@ Característica: Iniciar y cerrar sesión
     Cuando "luis" intenta cerrar la sesión del "portátil"
     Entonces el cierre se rechaza porque la sesión no es suya
     Y con la sesión del "portátil" se reconoce a "ana"
+
+  Escenario: Si se cierra la misma sesión dos veces a la vez, se emite un solo evento
+    Dado que "ana" inició sesión desde "portátil"
+    Cuando "ana" cierra la sesión del "portátil" dos veces a la vez
+    Entonces la sesión del "portátil" ya no sirve
+    Y se emite un solo evento "SessionRevoked" para la cuenta "ana"
