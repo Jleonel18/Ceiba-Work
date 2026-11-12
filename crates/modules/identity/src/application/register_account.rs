@@ -5,13 +5,15 @@ use super::ports::{
     SecurityError, StorageError, TeamCodeGenerator,
 };
 use crate::domain::{
-    Account, AccountId, IdentityEvent, Password, PasswordPolicyViolation, ServerRole, TeamCode,
-    Username, UsernameViolation,
+    Account, AccountId, Email, EmailViolation, IdentityEvent, Password, PasswordPolicyViolation,
+    ServerRole, TeamCode, Username, UsernameViolation,
 };
 
 /// Input of [`RegisterAccount`]: raw data as typed by the person.
 pub struct RegisterAccountCommand {
     pub username: String,
+    /// Required (D8); it is not used to log in.
+    pub email: String,
     pub password: String,
     /// Not needed for the first account of a new server (E1-1); required
     /// from then on (E1-2).
@@ -29,6 +31,9 @@ pub enum RegisterAccountError {
     /// Another account already has that username.
     UsernameTaken,
     Password(PasswordPolicyViolation),
+    Email(EmailViolation),
+    /// Another account already has that email.
+    EmailTaken,
     Storage(StorageError),
     Security(SecurityError),
 }
@@ -36,6 +41,12 @@ pub enum RegisterAccountError {
 impl From<UsernameViolation> for RegisterAccountError {
     fn from(violation: UsernameViolation) -> Self {
         Self::Username(violation)
+    }
+}
+
+impl From<EmailViolation> for RegisterAccountError {
+    fn from(violation: EmailViolation) -> Self {
+        Self::Email(violation)
     }
 }
 
@@ -136,6 +147,7 @@ where
         match outcome {
             SaveOutcome::Saved => {}
             SaveOutcome::UsernameTaken => return Err(RegisterAccountError::UsernameTaken),
+            SaveOutcome::EmailTaken => return Err(RegisterAccountError::EmailTaken),
             // A brand-new account has no older copy to be behind of.
             SaveOutcome::Stale => {
                 return Err(RegisterAccountError::Storage(StorageError {
@@ -147,7 +159,8 @@ where
         Ok(())
     }
 
-    /// Validates username and password and builds the account, not saved yet.
+    /// Validates username, password and email, in that order, and builds the
+    /// account, not saved yet.
     fn new_account(
         &self,
         command: &RegisterAccountCommand,
@@ -155,11 +168,13 @@ where
     ) -> Result<(Account, IdentityEvent), RegisterAccountError> {
         let username = Username::new(&command.username)?;
         let password = Password::new(&command.password)?;
+        let email = Email::new(&command.email)?;
         let password_hash = self.hasher.hash(&password)?;
         Ok(Account::register(
             AccountId::new(self.ids.generate()),
             self.ids.generate(),
             username,
+            email,
             password_hash,
             server_role,
             self.clock.now(),

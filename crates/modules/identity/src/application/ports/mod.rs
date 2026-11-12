@@ -37,6 +37,9 @@ pub enum SaveOutcome {
     Saved,
     /// Another account already has that username, so nothing was saved.
     UsernameTaken,
+    /// Another account already has that email, so nothing was saved. When
+    /// both are taken, the answer is [`Self::UsernameTaken`].
+    EmailTaken,
     /// The stored account changed its password after this copy was read, so
     /// nothing was saved.
     Stale,
@@ -66,6 +69,8 @@ pub trait AccountRepository {
     ///
     /// Account and events are stored in one transaction: either all of them
     /// are saved or none is. A refused save stores no event.
+    ///
+    /// An email belongs to one account only, too, with the same guarantee.
     ///
     /// A username belongs to one account only. The check and the save are
     /// one atomic operation: when several accounts with the same username
@@ -99,6 +104,9 @@ pub trait AccountRepository {
         team_code: &TeamCode,
         events: &[IdentityEvent],
     ) -> impl Future<Output = Result<SaveFirstOutcome, StorageError>> + Send;
+
+    /// Every account of the server, active or not, in no particular order.
+    fn list(&self) -> impl Future<Output = Result<Vec<Account>, StorageError>> + Send;
 
     /// The team code of the server; none until the first account exists.
     fn team_code(&self) -> impl Future<Output = Result<Option<TeamCode>, StorageError>> + Send;

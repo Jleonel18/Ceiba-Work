@@ -14,7 +14,8 @@ use ceiba_kernel::{Id, Timestamp};
 
 use crate::application::ports::{AccountRepository, SaveFirstOutcome, SaveOutcome};
 use crate::domain::{
-    Account, AccountId, IdentityEvent, PasswordHash, ServerRole, SessionId, TeamCode, Username,
+    Account, AccountId, Email, IdentityEvent, PasswordHash, ServerRole, SessionId, TeamCode,
+    Username,
 };
 
 /// An instant with milliseconds, to catch a storage that drops them.
@@ -28,6 +29,7 @@ fn registration(username: &str, server_role: ServerRole) -> (Account, IdentityEv
         AccountId::new(Id::new_v7(now())),
         Id::new_v7(now()),
         Username::new(username).unwrap(),
+        Email::new(&format!("{username}@ejemplo.com")).unwrap(),
         PasswordHash::new(format!("hash-of-{username}")),
         server_role,
         now(),
@@ -99,6 +101,7 @@ pub async fn a_saved_account_is_found_by_username_with_all_its_data<R: AccountRe
             .expect("the saved account is found");
         assert_eq!(found.id(), saved.id());
         assert_eq!(found.username(), saved.username());
+        assert_eq!(found.email(), saved.email());
         assert_eq!(found.password_hash(), saved.password_hash());
         assert_eq!(found.server_role(), saved.server_role());
         assert_eq!(found.is_active(), saved.is_active());
@@ -106,6 +109,67 @@ pub async fn a_saved_account_is_found_by_username_with_all_its_data<R: AccountRe
         assert_eq!(found.updated_at(), saved.updated_at());
     }
     assert_eq!(accounts.count().await.unwrap(), 2);
+}
+
+pub async fn every_account_is_listed<R: AccountRepository>(accounts: &R) {
+    assert!(accounts.list().await.unwrap().is_empty());
+
+    let ana = account("ana", ServerRole::Admin);
+    let luis = account("luis", ServerRole::User);
+    accounts.save(&ana, &[]).await.unwrap();
+    accounts.save(&luis, &[]).await.unwrap();
+
+    let mut listed: Vec<_> = accounts
+        .list()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|a| {
+            (
+                a.username().as_str().to_owned(),
+                a.email().map(|e| e.as_str().to_owned()),
+            )
+        })
+        .collect();
+    listed.sort();
+    assert_eq!(
+        listed,
+        [
+            ("ana".to_owned(), Some("ana@ejemplo.com".to_owned())),
+            ("luis".to_owned(), Some("luis@ejemplo.com".to_owned())),
+        ]
+    );
+}
+
+pub async fn save_refuses_an_email_taken_by_another_account<R: AccountRepository>(accounts: &R) {
+    let ana = account("ana", ServerRole::Admin);
+    assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Saved);
+
+    let (other, _) = Account::register(
+        AccountId::new(Id::new_v7(now())),
+        Id::new_v7(now()),
+        username("luis"),
+        Email::new("ANA@ejemplo.com").unwrap(),
+        PasswordHash::new("hash-of-luis"),
+        ServerRole::User,
+        now(),
+    );
+    assert_eq!(
+        accounts.save(&other, &[]).await.unwrap(),
+        SaveOutcome::EmailTaken
+    );
+    assert_eq!(accounts.count().await.unwrap(), 1);
+}
+
+pub async fn a_taken_username_is_reported_before_a_taken_email<R: AccountRepository>(accounts: &R) {
+    let ana = account("ana", ServerRole::Admin);
+    accounts.save(&ana, &[]).await.unwrap();
+    // Same username and same email as ana, another account.
+    let twin = account("ana", ServerRole::User);
+    assert_eq!(
+        accounts.save(&twin, &[]).await.unwrap(),
+        SaveOutcome::UsernameTaken
+    );
 }
 
 pub async fn a_saved_account_is_found_by_id<R: AccountRepository>(accounts: &R) {

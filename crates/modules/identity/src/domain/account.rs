@@ -95,6 +95,58 @@ fn is_separator(character: char) -> bool {
     matches!(character, '.' | '_' | '-')
 }
 
+/// Reason why a text is not a valid [`Email`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmailViolation {
+    /// Nothing but spaces.
+    Missing,
+    TooLong,
+    /// Not `name@domain.tld`: no `@`, more than one, spaces, or a domain
+    /// without a dot.
+    Malformed,
+}
+
+/// Email address of an account. Every new account needs one (D8); it is not
+/// used to log in, which is done with the [`Username`].
+///
+/// It is stored trimmed and in lowercase, so the same address written with
+/// other capitals is the same email.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Email(String);
+
+impl Email {
+    /// Maximum number of characters, the limit of an address in SMTP.
+    pub const MAX_LENGTH: usize = 254;
+
+    pub fn new(text: &str) -> Result<Self, EmailViolation> {
+        let value = text.trim().to_lowercase();
+        if value.is_empty() {
+            return Err(EmailViolation::Missing);
+        }
+        if value.chars().count() > Self::MAX_LENGTH {
+            return Err(EmailViolation::TooLong);
+        }
+        let Some((local, domain)) = value.split_once('@') else {
+            return Err(EmailViolation::Malformed);
+        };
+        let well_formed = !local.is_empty()
+            && !domain.contains('@')
+            && !value.chars().any(char::is_whitespace)
+            && domain.contains('.')
+            && !domain.starts_with('.')
+            && !domain.ends_with('.')
+            && !domain.contains("..");
+        if !well_formed {
+            return Err(EmailViolation::Malformed);
+        }
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// Identity of a person or service in a server.
 ///
 /// Fields are private: the only way to change an account is through methods
@@ -103,6 +155,8 @@ fn is_separator(character: char) -> bool {
 pub struct Account {
     id: AccountId,
     username: Username,
+    /// `None` only for accounts created before the email was required.
+    email: Option<Email>,
     password_hash: PasswordHash,
     credential_version: u32,
     server_role: ServerRole,
@@ -119,10 +173,12 @@ impl Account {
     ///
     /// `event_id` identifies the event, so it can be stored and delivered
     /// exactly once.
+    #[allow(clippy::too_many_arguments)]
     pub fn register(
         id: AccountId,
         event_id: Id,
         username: Username,
+        email: Email,
         password_hash: PasswordHash,
         server_role: ServerRole,
         now: Timestamp,
@@ -137,6 +193,7 @@ impl Account {
         let account = Self {
             id,
             username,
+            email: Some(email),
             password_hash,
             credential_version: Self::FIRST_CREDENTIAL_VERSION,
             server_role,
@@ -153,6 +210,7 @@ impl Account {
     pub fn restore(
         id: AccountId,
         username: Username,
+        email: Option<Email>,
         password_hash: PasswordHash,
         credential_version: u32,
         server_role: ServerRole,
@@ -163,6 +221,7 @@ impl Account {
         Self {
             id,
             username,
+            email,
             password_hash,
             credential_version,
             server_role,
@@ -207,6 +266,11 @@ impl Account {
         &self.username
     }
 
+    /// `None` only for accounts created before the email was required.
+    pub fn email(&self) -> Option<&Email> {
+        self.email.as_ref()
+    }
+
     pub fn password_hash(&self) -> &PasswordHash {
         &self.password_hash
     }
@@ -249,12 +313,42 @@ mod tests {
     }
 
     #[test]
+    fn emails_are_trimmed_and_lowercased() {
+        assert_eq!(
+            Email::new("  Ana.Lopez@Ejemplo.COM ").unwrap().as_str(),
+            "ana.lopez@ejemplo.com"
+        );
+    }
+
+    #[test]
+    fn malformed_emails_are_rejected() {
+        assert_eq!(Email::new("   "), Err(EmailViolation::Missing));
+        for text in [
+            "ana",
+            "@ejemplo.com",
+            "ana@",
+            "ana@ejemplo",
+            "ana@@ejemplo.com",
+            "ana@ejemplo@com.es",
+            "ana lopez@ejemplo.com",
+            "ana@.ejemplo.com",
+            "ana@ejemplo.com.",
+            "ana@ejemplo..com",
+        ] {
+            assert_eq!(Email::new(text), Err(EmailViolation::Malformed), "{text}");
+        }
+        let long = format!("{}@ejemplo.com", "a".repeat(250));
+        assert_eq!(Email::new(&long), Err(EmailViolation::TooLong));
+    }
+
+    #[test]
     fn changing_the_password_replaces_the_hash_and_moves_updated_at() {
         let registered_at = at("2026-11-10T15:00:00Z");
         let (mut account, _) = Account::register(
             AccountId::new(Id::new_v7(registered_at)),
             Id::new_v7(registered_at),
             Username::new("ana").unwrap(),
+            Email::new("ana@ejemplo.com").unwrap(),
             PasswordHash::new("old-hash"),
             ServerRole::User,
             registered_at,
