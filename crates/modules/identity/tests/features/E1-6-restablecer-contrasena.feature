@@ -44,6 +44,13 @@ Característica: Restablecer la contraseña de un usuario
     Y con la sesión del "portátil" se reconoce a "luis"
     Y no se emite el evento "PasswordReset"
 
+  Escenario: Un admin del servidor desactivado no puede restablecer contraseñas
+    Dado que la cuenta "ana" está desactivada
+    Cuando "ana" intenta restablecer la contraseña de "luis" a "Clave-Nueva-1"
+    Entonces el restablecimiento se rechaza porque no es admin del servidor
+    Y "luis" puede iniciar sesión con la contraseña "Clave-de-Prueba"
+    Y no se emite el evento "PasswordReset"
+
   Escenario: No se puede restablecer la contraseña de una cuenta que no existe
     Cuando "ana" intenta restablecer la contraseña de "nadie" a "Clave-Nueva-1"
     Entonces el restablecimiento se rechaza porque la cuenta no existe

@@ -883,3 +883,25 @@ async fn reset_is_rejected(world: &mut IdentityWorld, reason: String) {
     };
     assert_eq!(world.password_reset, Some(Err(expected)));
 }
+
+/// There is no use case to deactivate an account until E1-7, so the scenario
+/// stores the account as a deactivated one directly.
+#[given(expr = "que la cuenta {string} está desactivada")]
+async fn account_is_deactivated(world: &mut IdentityWorld, username: String) {
+    let account = account_named(world, &username).await;
+    let deactivated = Account::restore(
+        account.id(),
+        account.username().clone(),
+        account.password_hash().clone(),
+        account.credential_version(),
+        account.server_role(),
+        false,
+        account.created_at(),
+        account.updated_at(),
+    );
+    let outcome = world.accounts.save(&deactivated, &[]).await.unwrap();
+    assert_eq!(
+        outcome,
+        ceiba_identity::application::ports::SaveOutcome::Saved
+    );
+}
