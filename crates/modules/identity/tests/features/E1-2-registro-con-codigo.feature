@@ -91,3 +91,14 @@ Característica: Registro con el código del equipo
     Cuando una persona se registra con el código del equipo "AAAA-BBBB-CCCC", el nombre de usuario "ana" y la contraseña "Clave-de-Ana"
     Entonces existe una cuenta activa con el nombre de usuario "ana"
     Y la cuenta "ana" tiene el rol de servidor "admin"
+
+  Escenario: Se rechaza un correo que ya usa otra cuenta, aunque cambien las mayúsculas
+    Dado que "ana" ya creó la primera cuenta con el correo "ana@ejemplo.com"
+    Cuando una persona se registra con el código del equipo "K7QM-2XRD-9TFA", el nombre de usuario "luis", el correo "ANA@ejemplo.com" y la contraseña "Clave-de-Luis"
+    Entonces el registro se rechaza porque el correo ya está en uso
+    Y no existe la cuenta "luis"
+
+  Escenario: Sin el código correcto no se revela si un correo existe
+    Dado que "ana" ya creó la primera cuenta con el correo "ana@ejemplo.com"
+    Cuando una persona se registra con el código del equipo "AAAA-BBBB-CCCC", el nombre de usuario "luis", el correo "ana@ejemplo.com" y la contraseña "Clave-de-Luis"
+    Entonces el registro se rechaza porque el código del equipo no es correcto

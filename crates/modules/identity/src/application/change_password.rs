@@ -173,9 +173,9 @@ where
         match outcome {
             SaveOutcome::Saved => {}
             SaveOutcome::Stale => return Err(ChangePasswordError::ChangedMeanwhile),
-            // The username of an account never changes, so its own save
-            // cannot find it taken.
-            SaveOutcome::UsernameTaken => {
+            // Username and email do not change here, so its own save cannot
+            // find them taken.
+            SaveOutcome::UsernameTaken | SaveOutcome::EmailTaken => {
                 return Err(ChangePasswordError::Storage(StorageError {
                     message: "the account could not be saved".to_owned(),
                 }));

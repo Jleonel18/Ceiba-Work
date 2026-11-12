@@ -5,14 +5,15 @@ use std::time::Duration;
 
 use ceiba_identity::application::ports::{AccountRepository, SessionRepository};
 use ceiba_identity::application::{
-    Authenticate, AuthenticateError, Authenticated, ChangePassword, ChangePasswordCommand,
-    ChangePasswordError, ListSessions, LogIn, LogInCommand, LogInError, LogOut, LogOutError,
-    PasswordChanged, RegisterAccount, RegisterAccountCommand, RegisterAccountError, ResetPassword,
-    ResetPasswordCommand, ResetPasswordError, ViewTeamCode, ViewTeamCodeError,
+    AccountSummary, Authenticate, AuthenticateError, Authenticated, ChangePassword,
+    ChangePasswordCommand, ChangePasswordError, ListAccounts, ListAccountsError, ListSessions,
+    LogIn, LogInCommand, LogInError, LogOut, LogOutError, PasswordChanged, RegisterAccount,
+    RegisterAccountCommand, RegisterAccountError, ResetPassword, ResetPasswordCommand,
+    ResetPasswordError, ViewTeamCode, ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
-    Account, IdentityEvent, PasswordPolicyViolation, ServerRole, SessionPolicy, SessionStatus,
-    TeamCode, Username, UsernameViolation,
+    Account, EmailViolation, IdentityEvent, PasswordPolicyViolation, ServerRole, SessionPolicy,
+    SessionStatus, TeamCode, Username, UsernameViolation,
 };
 use ceiba_kernel::{Id, Timestamp};
 use cucumber::{given, then, when};
@@ -43,10 +44,26 @@ fn registered_event(world: &IdentityWorld) -> IdentityEvent {
     published.into_iter().next().unwrap()
 }
 
+/// The email of a scenario that does not care about it: one per username.
+fn default_email(username: &str) -> String {
+    format!("{username}@ejemplo.com")
+}
+
 async fn register(
     world: &IdentityWorld,
     team_code: Option<&str>,
     username: String,
+    password: String,
+) -> Result<(), RegisterAccountError> {
+    let email = default_email(&username);
+    register_with_email(world, team_code, username, email, password).await
+}
+
+async fn register_with_email(
+    world: &IdentityWorld,
+    team_code: Option<&str>,
+    username: String,
+    email: String,
     password: String,
 ) -> Result<(), RegisterAccountError> {
     RegisterAccount::new(
@@ -59,6 +76,7 @@ async fn register(
     )
     .execute(RegisterAccountCommand {
         username,
+        email,
         password,
         team_code: team_code.map(str::to_owned),
     })
@@ -815,6 +833,129 @@ async fn accepted_change_asks_to_log_in_again(world: &mut IdentityWorld) {
 }
 
 // ---------------------------------------------------------------------------
+// Required email (D8) and seeing who has an account (E1-5)
+// ---------------------------------------------------------------------------
+
+#[given(expr = "que {string} ya creó la primera cuenta con el correo {string}")]
+async fn first_account_with_email(world: &mut IdentityWorld, username: String, email: String) {
+    register_with_email(world, None, username, email, "Clave-de-Prueba".to_owned())
+        .await
+        .unwrap();
+}
+
+#[given(
+    expr = "que {string} ya se registró con el código del equipo {string} y el correo {string}"
+)]
+async fn registered_with_email(
+    world: &mut IdentityWorld,
+    username: String,
+    team_code: String,
+    email: String,
+) {
+    register_with_email(
+        world,
+        Some(&team_code),
+        username,
+        email,
+        "Clave-de-Prueba".to_owned(),
+    )
+    .await
+    .unwrap();
+}
+
+#[when(
+    expr = "una persona se registra sin código del equipo con el nombre de usuario {string}, el correo {string} y la contraseña {string}"
+)]
+async fn register_with_email_without_team_code(
+    world: &mut IdentityWorld,
+    username: String,
+    email: String,
+    password: String,
+) {
+    world.registration = Some(register_with_email(world, None, username, email, password).await);
+}
+
+#[when(
+    expr = "una persona se registra con el código del equipo {string}, el nombre de usuario {string}, el correo {string} y la contraseña {string}"
+)]
+async fn register_with_email_and_team_code(
+    world: &mut IdentityWorld,
+    team_code: String,
+    username: String,
+    email: String,
+    password: String,
+) {
+    world.registration =
+        Some(register_with_email(world, Some(&team_code), username, email, password).await);
+}
+
+#[then(expr = "la cuenta {string} tiene el correo {string}")]
+async fn account_has_email(world: &mut IdentityWorld, username: String, email: String) {
+    let account = account_named(world, &username).await;
+    assert_eq!(account.email().map(|e| e.as_str()), Some(email.as_str()));
+}
+
+#[then(expr = "el registro se rechaza porque el correo {}")]
+async fn registration_is_rejected_by_email(world: &mut IdentityWorld, reason: String) {
+    let expected = match reason.as_str() {
+        "falta" => RegisterAccountError::Email(EmailViolation::Missing),
+        "no tiene un formato válido" => RegisterAccountError::Email(EmailViolation::Malformed),
+        "ya está en uso" => RegisterAccountError::EmailTaken,
+        other => panic!("unknown rejection reason {other:?}"),
+    };
+    assert_eq!(world.registration, Some(Err(expected)));
+}
+
+#[when(expr = "{string} consulta quién tiene cuenta")]
+async fn lists_accounts(world: &mut IdentityWorld, username: String) {
+    let actor = account_named(world, &username).await.id();
+    world.account_list = Some(ListAccounts::new(&world.accounts).execute(actor).await);
+}
+
+#[when("alguien sin cuenta consulta quién tiene cuenta")]
+async fn nobody_lists_accounts(world: &mut IdentityWorld) {
+    let nobody = ceiba_identity::domain::AccountId::new(Id::new_v7(Timestamp::UNIX_EPOCH));
+    world.account_list = Some(ListAccounts::new(&world.accounts).execute(nobody).await);
+}
+
+#[then("ve estas cuentas:")]
+async fn sees_accounts(world: &mut IdentityWorld, step: &cucumber::gherkin::Step) {
+    let table = step.table.as_ref().expect("a table of accounts");
+    let expected: Vec<Vec<String>> = table.rows.iter().skip(1).cloned().collect();
+    let listed: &Vec<AccountSummary> = world
+        .account_list
+        .as_ref()
+        .expect("the accounts were listed")
+        .as_ref()
+        .expect("the accounts were listed without error");
+    let seen: Vec<Vec<String>> = listed
+        .iter()
+        .map(|account| {
+            vec![
+                account.username.clone(),
+                match account.server_role {
+                    ServerRole::Admin => "admin".to_owned(),
+                    ServerRole::User => "user".to_owned(),
+                },
+                if account.active {
+                    "activa"
+                } else {
+                    "desactivada"
+                }
+                .to_owned(),
+                account.email.clone().unwrap_or_default(),
+            ]
+        })
+        .collect();
+    assert_eq!(seen, expected);
+}
+
+#[then("la consulta de cuentas se rechaza")]
+async fn account_list_is_refused(world: &mut IdentityWorld) {
+    assert_eq!(world.account_list, Some(Err(ListAccountsError::NotAllowed)));
+}
+
+// ---------------------------------------------------------------------------
 // Resetting a password (E1-6)
 // ---------------------------------------------------------------------------
 
@@ -892,6 +1033,7 @@ async fn account_is_deactivated(world: &mut IdentityWorld, username: String) {
     let deactivated = Account::restore(
         account.id(),
         account.username().clone(),
+        account.email().cloned(),
         account.password_hash().clone(),
         account.credential_version(),
         account.server_role(),

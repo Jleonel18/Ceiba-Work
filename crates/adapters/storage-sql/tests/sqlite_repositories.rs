@@ -155,6 +155,24 @@ async fn an_event_that_cannot_be_stored_leaves_no_account() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn every_account_is_listed() {
+    let database = TestDatabase::create().await;
+    contract::every_account_is_listed(&database.storage.accounts()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn save_refuses_an_email_taken_by_another_account() {
+    let database = TestDatabase::create().await;
+    contract::save_refuses_an_email_taken_by_another_account(&database.storage.accounts()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_taken_username_is_reported_before_a_taken_email() {
+    let database = TestDatabase::create().await;
+    contract::a_taken_username_is_reported_before_a_taken_email(&database.storage.accounts()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_saved_account_is_found_by_id() {
     let database = TestDatabase::create().await;
     contract::a_saved_account_is_found_by_id(&database.storage.accounts()).await;

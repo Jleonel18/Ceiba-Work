@@ -45,11 +45,12 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Decisión:** a nivel de servidor hay `Admin` y `User`; a nivel de proyecto hay `Admin`, `Member` y `ReadOnly`. El admin del servidor puede administrar cualquier proyecto.
 - **Por qué:** las historias usaban «admin» con dos significados y roles que no existían (líder, product owner, scrum master). El acceso del admin del servidor resuelve los proyectos que se quedan sin admin (E3-3).
 
-## D8 · Inicio de sesión por nombre de usuario; correo opcional
+## D8 · Inicio de sesión por nombre de usuario; correo obligatorio
 
-- **Decisión:** la identidad es el `username`. El correo es un dato opcional que solo sirve para recibir avisos.
-- **Por qué:** E15-3 pide poder trabajar sin correo.
-- **Consecuencia:** no hay recuperación de contraseña por correo; la restablece el admin del servidor (E1-6).
+- **Decisión:** la identidad es el `username`, que es con lo que se inicia sesión. Cada cuenta nueva necesita además un correo, único en el servidor; se guarda sin espacios y en minúsculas, así que la misma dirección con otras mayúsculas cuenta como repetida.
+- **Por qué:** al principio el correo era opcional, porque E15-3 pide poder trabajar sin él. Se cambió a obligatorio para funcionar como el resto de aplicaciones: tener un medio para contactar a cada persona y, más adelante, poder recuperar la contraseña. E15-3 se entiende ahora como no recibir avisos por correo, no como no tenerlo.
+- **Consecuencia:** el correo no sirve para iniciar sesión. Los correos son datos personales: el admin del servidor ve todos y cada persona solo el suyo (E1-5). Las cuentas creadas antes del cambio no tienen correo (la columna admite `NULL`); pedírselo queda pendiente. Mientras no haya envío de correos, la contraseña la restablece el admin del servidor (E1-6).
+- **Pendiente:** recuperar la contraseña por correo, cuando exista el servicio de correo (E15-1), y pedir el correo a las cuentas que no lo tienen.
 
 ## D9 · Parecido a Jira, con reglas ajustables por proyecto
 

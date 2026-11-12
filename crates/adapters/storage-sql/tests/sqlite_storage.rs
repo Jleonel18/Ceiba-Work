@@ -4,7 +4,7 @@
 
 use ceiba_identity::application::ports::{AccountRepository, SaveOutcome};
 use ceiba_identity::domain::{
-    Account, AccountId, IdentityEvent, PasswordHash, ServerRole, TeamCode, Username,
+    Account, AccountId, Email, IdentityEvent, PasswordHash, ServerRole, TeamCode, Username,
 };
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_storage_sql::sqlite::SqliteStorage;
@@ -18,6 +18,7 @@ fn ana_registers() -> (Account, IdentityEvent) {
         AccountId::new(Id::new_v7(now())),
         Id::new_v7(now()),
         Username::new("ana").unwrap(),
+        Email::new("ana@ejemplo.com").unwrap(),
         PasswordHash::new("hash-of-ana"),
         ServerRole::Admin,
         now(),
