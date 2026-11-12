@@ -57,6 +57,8 @@ pub struct IdentityWorld {
     pub reset_expiry: Option<ceiba_kernel::Timestamp>,
     pub code_issue: Option<Result<(), IssuePasswordResetError>>,
     pub code_use: Option<Result<(), CompletePasswordResetError>>,
+    /// Results of two uses of one code at the same time.
+    pub simultaneous_code_uses: Vec<Result<(), CompletePasswordResetError>>,
     /// Result of the last attempt to list the accounts (E1-5).
     pub account_list: Option<Result<Vec<AccountSummary>, ListAccountsError>>,
     pub simultaneous_changes: Vec<Result<PasswordChanged, ChangePasswordError>>,

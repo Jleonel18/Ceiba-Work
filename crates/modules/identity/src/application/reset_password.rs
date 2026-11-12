@@ -2,7 +2,7 @@ use ceiba_kernel::{Clock, IdGenerator, Timestamp};
 
 use super::ports::{
     AccountRepository, EventPublisher, PasswordHasher, PasswordResetRepository, SaveOutcome,
-    SecurityError, SessionRepository, SessionTokens, StorageError,
+    SaveSessionOutcome, SecurityError, SessionRepository, SessionTokens, StorageError,
 };
 use crate::domain::{
     Account, AccountId, IdentityEvent, Password, PasswordPolicyViolation, PasswordReset,
@@ -26,6 +26,8 @@ pub enum IssuePasswordResetError {
     /// An admin changes their own password with `ChangePassword`, which asks
     /// for the current one.
     OwnAccount,
+    /// The account is deactivated: a code would not work for it.
+    AccountDeactivated,
     Storage(StorageError),
     Security(SecurityError),
 }
@@ -110,6 +112,9 @@ where
         };
         if account.id() == actor {
             return Err(IssuePasswordResetError::OwnAccount);
+        }
+        if !account.is_active() {
+            return Err(IssuePasswordResetError::AccountDeactivated);
         }
 
         let code = self.tokens.generate()?;
@@ -230,11 +235,23 @@ where
         // account. Sessions started meanwhile carry the old credential
         // version and never work once the account is saved.
         for mut session in self.sessions.list_by_account(account.id()).await? {
+            // A session of a later credential version was opened with a
+            // password set after this code was read, by another use of a
+            // code at the same time: it is not this reset's to close.
+            if session.credential_version() > account.credential_version() {
+                continue;
+            }
             if let Some(event) = session.revoke(self.ids.generate(), now) {
-                self.sessions
+                let outcome = self
+                    .sessions
                     .save(&session, std::slice::from_ref(&event))
                     .await?;
-                self.announce(event).await;
+                // Another request may have closed it first: then nothing was
+                // stored, and there is nothing to announce.
+                if outcome == SaveSessionOutcome::Saved {
+                    // Best effort: the event is already stored.
+                    self.announce(event).await;
+                }
             }
         }
 
@@ -258,10 +275,12 @@ where
         }
         self.announce(event).await;
 
-        // The credential version moved, so the code no longer works even if
-        // marking it used fails; this only records when it was used.
+        // The password is changed: from here on nothing is an error, so the
+        // person is never told it failed when it did not. The credential
+        // version moved, so the code no longer works even if marking it used
+        // fails; this only records when it was used.
         reset.mark_used(now);
-        self.resets.save(&reset, &[]).await?;
+        let _ = self.resets.save(&reset, &[]).await;
         Ok(())
     }
 

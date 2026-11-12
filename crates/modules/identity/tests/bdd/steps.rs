@@ -1092,6 +1092,7 @@ async fn code_issue_is_rejected(world: &mut IdentityWorld, reason: String) {
         "no es admin del servidor" => IssuePasswordResetError::NotServerAdmin,
         "la cuenta no existe" => IssuePasswordResetError::AccountNotFound,
         "es su propia cuenta" => IssuePasswordResetError::OwnAccount,
+        "la cuenta está desactivada" => IssuePasswordResetError::AccountDeactivated,
         other => panic!("unknown rejection reason {other:?}"),
     };
     assert_eq!(world.code_issue, Some(Err(expected)));
@@ -1118,4 +1119,49 @@ async fn account_is_deactivated(world: &mut IdentityWorld, username: String) {
         outcome,
         ceiba_identity::application::ports::SaveOutcome::Saved
     );
+}
+
+#[when(expr = "{string} usa el código dos veces a la vez, para elegir {string} y {string}")]
+async fn uses_code_twice_at_once(
+    world: &mut IdentityWorld,
+    _username: String,
+    first: String,
+    second: String,
+) {
+    let code = issued_code(world);
+    let (first, second) = futures::join!(
+        use_code(world, &code, &first),
+        use_code(world, &code, &second),
+    );
+    world.simultaneous_code_uses = vec![first, second];
+}
+
+#[then("solo uno de los dos usos del código se acepta")]
+async fn only_one_code_use_is_accepted(world: &mut IdentityWorld) {
+    let accepted = world
+        .simultaneous_code_uses
+        .iter()
+        .filter(|result| result.is_ok())
+        .count();
+    assert_eq!(accepted, 1, "results: {:?}", world.simultaneous_code_uses);
+}
+
+#[then("el otro uso se rechaza porque el código no sirve")]
+async fn the_other_code_use_is_rejected(world: &mut IdentityWorld) {
+    let rejected: Vec<_> = world
+        .simultaneous_code_uses
+        .iter()
+        .filter(|result| result.is_err())
+        .collect();
+    assert_eq!(rejected, [&Err(CompletePasswordResetError::InvalidCode)]);
+}
+
+#[when(expr = "{string} cierra la sesión del {string} dos veces a la vez")]
+async fn closes_session_twice_at_once(world: &mut IdentityWorld, username: String, device: String) {
+    let (first, second) = futures::join!(
+        log_out(world, &username, &device),
+        log_out(world, &username, &device),
+    );
+    first.unwrap();
+    second.unwrap();
 }

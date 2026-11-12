@@ -17,9 +17,11 @@ fn a_saved_code_is_found_by_token_hash_with_all_its_data() {
 
 #[test]
 fn using_a_code_is_stored_and_final() {
+    let resets = InMemoryPasswordResetRepository::default();
     block_on(contract::using_a_code_is_stored_and_final(
-        &InMemoryPasswordResetRepository::default(),
+        &resets,
         &InMemoryAccountRepository::default(),
+        async || resets.stored_events().iter().map(|e| e.id()).collect(),
     ));
 }
 
@@ -35,8 +37,10 @@ fn the_events_are_stored_with_the_code() {
 
 #[test]
 fn two_codes_never_share_a_token_hash() {
+    let resets = InMemoryPasswordResetRepository::default();
     block_on(contract::two_codes_never_share_a_token_hash(
-        &InMemoryPasswordResetRepository::default(),
+        &resets,
         &InMemoryAccountRepository::default(),
+        async || resets.stored_events().iter().map(|e| e.id()).collect(),
     ));
 }

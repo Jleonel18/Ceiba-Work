@@ -108,6 +108,19 @@ Característica: Restablecer la contraseña de un usuario
     Cuando "ana" intenta generar un código para restablecer la contraseña de "nadie"
     Entonces la generación del código se rechaza porque la cuenta no existe
 
+  Escenario: No se genera un código para una cuenta desactivada
+    Dado que la cuenta "luis" está desactivada
+    Cuando "ana" intenta generar un código para restablecer la contraseña de "luis"
+    Entonces la generación del código se rechaza porque la cuenta está desactivada
+    Y no se emite el evento "PasswordResetIssued"
+
+  Escenario: Si se usa el mismo código dos veces a la vez, solo un uso cuenta
+    Dado que "ana" generó un código para restablecer la contraseña de "luis"
+    Cuando "luis" usa el código dos veces a la vez, para elegir "Clave-Nueva-1" y "Clave-Nueva-2"
+    Entonces solo uno de los dos usos del código se acepta
+    Y el otro uso se rechaza porque el código no sirve
+    Y se emite un solo evento "PasswordResetCompleted" para la cuenta "luis"
+
   Escenario: El admin no genera un código para sí mismo, cambia su contraseña
     Cuando "ana" intenta generar un código para restablecer la contraseña de "ana"
     Entonces la generación del código se rechaza porque es su propia cuenta

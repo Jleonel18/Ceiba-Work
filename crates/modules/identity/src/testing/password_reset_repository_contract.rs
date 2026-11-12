@@ -89,8 +89,11 @@ where
     assert!(unknown.is_none());
 }
 
-pub async fn using_a_code_is_stored_and_final<R, A>(resets: &R, accounts: &A)
-where
+pub async fn using_a_code_is_stored_and_final<R, A>(
+    resets: &R,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) where
     R: PasswordResetRepository,
     A: AccountRepository,
 {
@@ -100,8 +103,24 @@ where
     let mut used = reset.clone();
     used.mark_used(later());
     resets.save(&used, &[]).await.unwrap();
-    // A copy read before it was used does not bring it back.
-    resets.save(&reset, &[]).await.unwrap();
+    let before = stored_event_ids().await;
+
+    // A copy read before it was used does not bring it back, nor stores the
+    // events that come with it.
+    let (_, other_event) = PasswordReset::issue(
+        PasswordResetId::new(Id::new_v7(now())),
+        Id::new_v7(now()),
+        reset.account_id(),
+        SessionTokenHash::new("hash-other"),
+        reset.issued_by(),
+        3,
+        now(),
+    );
+    resets
+        .save(&reset, std::slice::from_ref(&other_event))
+        .await
+        .unwrap();
+    assert_eq!(stored_event_ids().await, before);
 
     let found = resets
         .find_by_token_hash(reset.token_hash())
@@ -128,14 +147,18 @@ pub async fn the_events_are_stored_with_the_code<R, A>(
     assert_eq!(stored_event_ids().await, [issued.id()]);
 }
 
-pub async fn two_codes_never_share_a_token_hash<R, A>(resets: &R, accounts: &A)
-where
+pub async fn two_codes_never_share_a_token_hash<R, A>(
+    resets: &R,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) where
     R: PasswordResetRepository,
     A: AccountRepository,
 {
     let (first, _) = issue(accounts, "hash-1").await;
     resets.save(&first, &[]).await.unwrap();
-    let (second, _) = PasswordReset::issue(
+    let before = stored_event_ids().await;
+    let (second, second_event) = PasswordReset::issue(
         PasswordResetId::new(Id::new_v7(now())),
         Id::new_v7(now()),
         first.account_id(),
@@ -144,7 +167,13 @@ where
         3,
         now(),
     );
-    assert!(resets.save(&second, &[]).await.is_err());
+    assert!(
+        resets
+            .save(&second, std::slice::from_ref(&second_event))
+            .await
+            .is_err()
+    );
+    assert_eq!(stored_event_ids().await, before);
     let found = resets
         .find_by_token_hash(first.token_hash())
         .await

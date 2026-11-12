@@ -294,6 +294,7 @@ async fn reset_using_a_code_is_stored_and_final() {
     reset_contract::using_a_code_is_stored_and_final(
         &database.storage.password_resets(),
         &database.storage.accounts(),
+        database.stored_event_ids(),
     )
     .await;
 }
@@ -304,6 +305,7 @@ async fn reset_two_codes_never_share_a_token_hash() {
     reset_contract::two_codes_never_share_a_token_hash(
         &database.storage.password_resets(),
         &database.storage.accounts(),
+        database.stored_event_ids(),
     )
     .await;
 }
