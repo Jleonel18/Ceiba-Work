@@ -167,6 +167,31 @@ where
     assert_eq!(sessions.list_by_account(ana).await.unwrap().len(), 1);
 }
 
+pub async fn an_older_copy_never_lowers_the_credential_version<S, A>(sessions: &S, accounts: &A)
+where
+    S: SessionRepository,
+    A: AccountRepository,
+{
+    let ana = account(accounts, "ana").await;
+    let policy = SessionPolicy::renewed_on_use();
+    let (session, _) = start(ana, "hash-laptop", Some("portátil"));
+    sessions.save(&session, &[]).await.unwrap();
+
+    // Two copies of the stored session: one follows a password change, the
+    // other is renewed by a request that read it before the change.
+    let mut kept = session.clone();
+    kept.keep_after_password_change(2, later(5));
+    let mut renewed = session.clone();
+    renewed.renew(Id::new_v7(now()), policy, later(5)).unwrap();
+
+    sessions.save(&kept, &[]).await.unwrap();
+    sessions.save(&renewed, &[]).await.unwrap();
+
+    let found = sessions.find_by_id(session.id()).await.unwrap().unwrap();
+    assert_eq!(found.credential_version(), 2);
+    assert_eq!(found.expires_at(), later(35));
+}
+
 pub async fn two_sessions_never_share_a_token_hash<S, A>(sessions: &S, accounts: &A)
 where
     S: SessionRepository,

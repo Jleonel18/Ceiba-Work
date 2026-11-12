@@ -169,6 +169,11 @@ pub trait SessionRepository {
     /// changed: that is not refused here, the session simply never works
     /// (see `Session::credential_version`).
     ///
+    /// The credential version of a stored session never goes back: saving a
+    /// copy with an older one keeps the newer, and stores the rest. This
+    /// keeps a copy read before a password change from leaving out the
+    /// session the password was changed from.
+    ///
     /// Revocation is final: once a revoked session is stored, saving it again
     /// changes nothing and stores none of the events. This keeps an older
     /// copy, read before the session was closed, from bringing it back.

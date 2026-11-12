@@ -66,15 +66,18 @@ impl SessionRepository for SqliteSessionRepository {
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
 
         // A conflict on the identifier is an update of that session: only
-        // its end, its revocation and its credential version ever change. Revocation is final: once
-        // revoked, the row is not updated again.
+        // its end, its revocation and its credential version ever change. The credential
+        // version never goes back, so a copy read before a password change
+        // does not undo it. Revocation is final: once revoked, the row is
+        // not updated again.
         let result = sqlx::query(
             "INSERT INTO session
                  (id, account_id, token_hash, device, credential_version, expires_at,
                   revoked_at, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT (id) DO UPDATE SET
-                 credential_version = excluded.credential_version,
+                 credential_version =
+                     MAX(session.credential_version, excluded.credential_version),
                  expires_at = excluded.expires_at,
                  revoked_at = excluded.revoked_at,
                  updated_at = excluded.updated_at

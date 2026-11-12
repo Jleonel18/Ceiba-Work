@@ -404,6 +404,19 @@ async fn session_saving_a_session_again_updates_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn session_an_older_copy_never_lowers_the_credential_version() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    session_contract::an_older_copy_never_lowers_the_credential_version(
+        &database.storage.sessions(),
+        &database.storage.accounts(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn session_two_sessions_never_share_a_token_hash() {
     let Some(database) = TestDatabase::create().await else {
         return;

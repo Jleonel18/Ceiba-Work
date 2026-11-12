@@ -83,9 +83,27 @@ impl SessionRepository for InMemorySessionRepository {
                 return Err(error(format!("event {} is already stored", event.id())));
             }
         }
+        // The credential version never goes back: a copy read before a
+        // password change does not undo it.
+        let stored_version = state
+            .sessions
+            .iter()
+            .find(|s| s.id() == session.id())
+            .map_or(0, Session::credential_version);
+        let saved = Session::restore(
+            session.id(),
+            session.account_id(),
+            session.token_hash().clone(),
+            session.device().cloned(),
+            session.credential_version().max(stored_version),
+            session.started_at(),
+            session.expires_at(),
+            session.revoked_at(),
+            session.updated_at(),
+        );
         state.events.extend_from_slice(events);
         state.sessions.retain(|s| s.id() != session.id());
-        state.sessions.push(session.clone());
+        state.sessions.push(saved);
         Ok(())
     }
 }
