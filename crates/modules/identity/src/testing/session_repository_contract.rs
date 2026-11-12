@@ -12,8 +12,8 @@ use ceiba_kernel::{Id, Timestamp};
 
 use crate::application::ports::{AccountRepository, SaveSessionOutcome, SessionRepository};
 use crate::domain::{
-    Account, AccountId, DeviceName, Email, IdentityEvent, PasswordHash, ServerRole, Session,
-    SessionId, SessionPolicy, SessionTokenHash, Username,
+    Account, AccountId, DeviceName, Email, IdentityEvent, PasswordHash, Session, SessionId,
+    SessionPolicy, SessionTokenHash, Username,
 };
 
 /// An instant with milliseconds, to catch a storage that drops them.
@@ -33,7 +33,6 @@ async fn account<A: AccountRepository>(accounts: &A, username: &str) -> AccountI
         Username::new(username).unwrap(),
         Email::new(&format!("{username}@ejemplo.com")).unwrap(),
         PasswordHash::new(format!("hash-of-{username}")),
-        ServerRole::User,
         now(),
     );
     accounts.save(&account, &[]).await.unwrap();

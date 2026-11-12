@@ -25,29 +25,32 @@ fn a_saved_account_is_found_by_username_with_all_its_data() {
 }
 
 #[test]
-fn save_first_saves_into_an_empty_repository() {
-    block_on(contract::save_first_saves_into_an_empty_repository(
-        &repository(),
-    ));
+fn a_saved_account_is_found_by_id() {
+    block_on(contract::a_saved_account_is_found_by_id(&repository()));
 }
 
 #[test]
-fn save_first_refuses_when_an_account_exists() {
-    block_on(contract::save_first_refuses_when_an_account_exists(
-        &repository(),
-    ));
-}
-
-#[test]
-fn simultaneous_save_first_saves_exactly_one() {
-    block_on(contract::simultaneous_save_first_saves_exactly_one(
-        &repository(),
-    ));
+fn accounts_are_found_by_their_ids() {
+    block_on(contract::accounts_are_found_by_their_ids(&repository()));
 }
 
 #[test]
 fn save_refuses_a_username_taken_by_another_account() {
     block_on(contract::save_refuses_a_username_taken_by_another_account(
+        &repository(),
+    ));
+}
+
+#[test]
+fn save_refuses_an_email_taken_by_another_account() {
+    block_on(contract::save_refuses_an_email_taken_by_another_account(
+        &repository(),
+    ));
+}
+
+#[test]
+fn a_taken_username_is_reported_before_a_taken_email() {
+    block_on(contract::a_taken_username_is_reported_before_a_taken_email(
         &repository(),
     ));
 }
@@ -117,36 +120,5 @@ fn an_event_that_cannot_be_stored_leaves_no_account() {
     block_on(contract::an_event_that_cannot_be_stored_leaves_no_account(
         &accounts,
         stored_event_ids(&accounts),
-    ));
-}
-
-#[test]
-fn every_account_is_listed() {
-    block_on(contract::every_account_is_listed(&repository()));
-}
-
-#[test]
-fn save_refuses_an_email_taken_by_another_account() {
-    block_on(contract::save_refuses_an_email_taken_by_another_account(
-        &repository(),
-    ));
-}
-
-#[test]
-fn a_taken_username_is_reported_before_a_taken_email() {
-    block_on(contract::a_taken_username_is_reported_before_a_taken_email(
-        &repository(),
-    ));
-}
-
-#[test]
-fn a_saved_account_is_found_by_id() {
-    block_on(contract::a_saved_account_is_found_by_id(&repository()));
-}
-
-#[test]
-fn the_team_code_is_stored_with_the_first_account() {
-    block_on(contract::the_team_code_is_stored_with_the_first_account(
-        &repository(),
     ));
 }

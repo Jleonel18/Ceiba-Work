@@ -4,6 +4,7 @@ use ceiba_kernel::{Id, Timestamp};
 
 use super::account::AccountId;
 use super::events::IdentityEvent;
+use super::organization::OrganizationId;
 use super::session::SessionTokenHash;
 
 /// Identifier of a [`PasswordReset`].
@@ -20,8 +21,9 @@ impl PasswordResetId {
     }
 }
 
-/// A one-time code a server admin issues so a person who forgot their
-/// password chooses a new one themselves (E1-6). The admin never learns it.
+/// A one-time code an owner or an admin of an organization issues so a
+/// member who forgot their password chooses a new one themselves (E1-6).
+/// Whoever issues it never learns the new password.
 ///
 /// The code is a secret of the same kind as a session token: it is handed
 /// out once and only its hash is stored. It works once, for a limited time,
@@ -46,7 +48,8 @@ impl PasswordReset {
     pub const VALIDITY: Duration = Duration::from_secs(24 * 60 * 60);
 
     /// Issues a code for `account_id`, whose credential version is now
-    /// `credential_version`, and the event that announces it.
+    /// `credential_version`, and the event that announces it. `issued_by`
+    /// does it as an owner or an admin of `organization_id`.
     #[allow(clippy::too_many_arguments)]
     pub fn issue(
         id: PasswordResetId,
@@ -54,6 +57,7 @@ impl PasswordReset {
         account_id: AccountId,
         token_hash: SessionTokenHash,
         issued_by: AccountId,
+        organization_id: OrganizationId,
         credential_version: u32,
         now: Timestamp,
     ) -> (Self, IdentityEvent) {
@@ -61,6 +65,7 @@ impl PasswordReset {
         let event = IdentityEvent::PasswordResetIssued {
             event_id,
             reset_id: id,
+            organization_id,
             account_id,
             issued_by,
             expires_at,
@@ -179,6 +184,7 @@ mod tests {
             AccountId::new(Id::new_v7(now)),
             SessionTokenHash::new("hash"),
             AccountId::new(Id::new_v7(now)),
+            OrganizationId::new(Id::new_v7(now)),
             1,
             now,
         )

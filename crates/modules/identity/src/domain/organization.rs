@@ -1,0 +1,493 @@
+use ceiba_kernel::{Id, Timestamp};
+
+use super::account::AccountId;
+use super::events::IdentityEvent;
+use super::team_code::TeamCode;
+
+/// Identifier of an [`Organization`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct OrganizationId(Id);
+
+impl OrganizationId {
+    pub fn new(id: Id) -> Self {
+        Self(id)
+    }
+
+    pub fn as_id(&self) -> Id {
+        self.0
+    }
+}
+
+/// Reason why a text is not a valid [`OrganizationName`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrganizationNameViolation {
+    /// Nothing but spaces.
+    Missing,
+    TooLong,
+}
+
+/// Name of an organization, as people read it. Stored without the spaces
+/// around it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrganizationName(String);
+
+impl OrganizationName {
+    /// Maximum number of characters, counted after trimming.
+    pub const MAX_LENGTH: usize = 80;
+
+    pub fn new(text: &str) -> Result<Self, OrganizationNameViolation> {
+        let value = text.trim();
+        if value.is_empty() {
+            return Err(OrganizationNameViolation::Missing);
+        }
+        if value.chars().count() > Self::MAX_LENGTH {
+            return Err(OrganizationNameViolation::TooLong);
+        }
+        Ok(Self(value.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Role of an account in an organization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrganizationRole {
+    /// Full permissions; exactly one per organization.
+    Owner,
+    Admin,
+    /// The base role: everyone who joins with the team code.
+    Member,
+}
+
+/// Something a member may or may not do in their organization. Use cases
+/// ask [`OrganizationRole::allows`] instead of comparing roles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrganizationAction {
+    /// See who belongs to the organization (E1-5).
+    ViewMembers,
+    /// See the email of every member, not only one's own (E1-5).
+    ViewMemberEmails,
+    /// See the team code, to share it (E1-2).
+    ViewTeamCode,
+    /// Issue a one-time code for a member to reset their password (E1-6).
+    IssuePasswordReset,
+}
+
+impl OrganizationRole {
+    /// The only place that says what each role may do: one row per role.
+    /// A new role is a new variant and its row; a new action is denied to
+    /// every role but the Owner until its row says otherwise.
+    pub fn allows(self, action: OrganizationAction) -> bool {
+        use OrganizationAction::{IssuePasswordReset, ViewMemberEmails, ViewMembers, ViewTeamCode};
+        match self {
+            Self::Owner => true,
+            Self::Admin => matches!(
+                action,
+                ViewMembers | ViewMemberEmails | ViewTeamCode | IssuePasswordReset
+            ),
+            Self::Member => matches!(action, ViewMembers),
+        }
+    }
+}
+
+/// The code given to join is not the team code of the organization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WrongTeamCode;
+
+/// Where the work lives: a name, its own team code and exactly one Owner.
+///
+/// The Owner is not a field: it is the member with that role. An
+/// organization is only born through [`Self::found`], together with it.
+#[derive(Debug, Clone)]
+pub struct Organization {
+    id: OrganizationId,
+    name: OrganizationName,
+    team_code: TeamCode,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+impl Organization {
+    /// Founds an organization: the organization, its founder as its Owner
+    /// and the event that announces it. There is no other way to create an
+    /// organization, so none is ever without an Owner.
+    pub fn found(
+        id: OrganizationId,
+        event_id: Id,
+        name: OrganizationName,
+        team_code: TeamCode,
+        founder: AccountId,
+        now: Timestamp,
+    ) -> (Self, OrganizationMember, IdentityEvent) {
+        let event = IdentityEvent::OrganizationFounded {
+            event_id,
+            organization_id: id,
+            name: name.clone(),
+            account_id: founder,
+            occurred_at: now,
+        };
+        let organization = Self {
+            id,
+            name,
+            team_code,
+            created_at: now,
+            updated_at: now,
+        };
+        let owner = OrganizationMember::new(id, founder, OrganizationRole::Owner, now);
+        (organization, owner, event)
+    }
+
+    /// An account joins with the team code it was given, always as a
+    /// Member; the event announces it. A code that is not this
+    /// organization's admits nobody.
+    pub fn admit_with_code(
+        &self,
+        given: &TeamCode,
+        account_id: AccountId,
+        event_id: Id,
+        now: Timestamp,
+    ) -> Result<(OrganizationMember, IdentityEvent), WrongTeamCode> {
+        if !self.team_code.matches(given) {
+            return Err(WrongTeamCode);
+        }
+        let event = IdentityEvent::MemberJoinedOrganization {
+            event_id,
+            organization_id: self.id,
+            account_id,
+            occurred_at: now,
+        };
+        let member = OrganizationMember::new(self.id, account_id, OrganizationRole::Member, now);
+        Ok((member, event))
+    }
+
+    /// Rebuilds an organization from stored data. It emits no event.
+    pub fn restore(
+        id: OrganizationId,
+        name: OrganizationName,
+        team_code: TeamCode,
+        created_at: Timestamp,
+        updated_at: Timestamp,
+    ) -> Self {
+        Self {
+            id,
+            name,
+            team_code,
+            created_at,
+            updated_at,
+        }
+    }
+
+    pub fn id(&self) -> OrganizationId {
+        self.id
+    }
+
+    pub fn name(&self) -> &OrganizationName {
+        &self.name
+    }
+
+    /// Readable on purpose: the Owner and the Admins share it (D19).
+    pub fn team_code(&self) -> &TeamCode {
+        &self.team_code
+    }
+
+    pub fn created_at(&self) -> Timestamp {
+        self.created_at
+    }
+
+    pub fn updated_at(&self) -> Timestamp {
+        self.updated_at
+    }
+}
+
+/// An account in an organization, with its role there. One per account and
+/// organization.
+///
+/// It is only born inside an organization: as its Owner when it is founded,
+/// or as a Member when someone joins with the team code. Admin and Owner are
+/// reached later, by a change of role or a transfer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrganizationMember {
+    organization_id: OrganizationId,
+    account_id: AccountId,
+    role: OrganizationRole,
+    revision: u32,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+impl OrganizationMember {
+    /// The revision of a member that never changed.
+    pub const FIRST_REVISION: u32 = 1;
+
+    /// Only the factory methods of [`Organization`] call it.
+    fn new(
+        organization_id: OrganizationId,
+        account_id: AccountId,
+        role: OrganizationRole,
+        now: Timestamp,
+    ) -> Self {
+        Self {
+            organization_id,
+            account_id,
+            role,
+            revision: Self::FIRST_REVISION,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    /// Rebuilds a member from stored data. It emits no event.
+    pub fn restore(
+        organization_id: OrganizationId,
+        account_id: AccountId,
+        role: OrganizationRole,
+        revision: u32,
+        created_at: Timestamp,
+        updated_at: Timestamp,
+    ) -> Self {
+        Self {
+            organization_id,
+            account_id,
+            role,
+            revision,
+            created_at,
+            updated_at,
+        }
+    }
+
+    pub fn organization_id(&self) -> OrganizationId {
+        self.organization_id
+    }
+
+    pub fn account_id(&self) -> AccountId {
+        self.account_id
+    }
+
+    pub fn role(&self) -> OrganizationRole {
+        self.role
+    }
+
+    /// Grows by one with every change of the member. A copy read before a
+    /// change cannot be saved over it.
+    pub fn revision(&self) -> u32 {
+        self.revision
+    }
+
+    /// When the account joined the organization.
+    pub fn created_at(&self) -> Timestamp {
+        self.created_at
+    }
+
+    pub fn updated_at(&self) -> Timestamp {
+        self.updated_at
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    fn at(text: &str) -> Timestamp {
+        Timestamp::parse_rfc3339(text).unwrap()
+    }
+
+    fn new_id() -> Id {
+        Id::new_v7(at("2026-11-12T10:00:00Z"))
+    }
+
+    fn code() -> TeamCode {
+        TeamCode::parse("K7QM-2XRD-9TFA").unwrap()
+    }
+
+    fn founded() -> (Organization, OrganizationMember, IdentityEvent) {
+        Organization::found(
+            OrganizationId::new(new_id()),
+            new_id(),
+            OrganizationName::new("Ceiba").unwrap(),
+            code(),
+            AccountId::new(new_id()),
+            at("2026-11-12T10:00:00Z"),
+        )
+    }
+
+    #[test]
+    fn names_are_trimmed() {
+        let name = OrganizationName::new("  Ceiba Work  ").unwrap();
+        assert_eq!(name.as_str(), "Ceiba Work");
+    }
+
+    #[test]
+    fn a_name_needs_something_other_than_spaces() {
+        for text in ["", "   ", "\t\n"] {
+            assert_eq!(
+                OrganizationName::new(text),
+                Err(OrganizationNameViolation::Missing),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_has_at_most_80_characters_not_bytes() {
+        assert!(OrganizationName::new(&"a".repeat(80)).is_ok());
+        // 80 accented letters are 160 bytes, still 80 characters.
+        assert!(OrganizationName::new(&"ñ".repeat(80)).is_ok());
+        assert_eq!(
+            OrganizationName::new(&"a".repeat(81)),
+            Err(OrganizationNameViolation::TooLong)
+        );
+        // The spaces around do not count.
+        assert!(OrganizationName::new(&format!("  {}  ", "a".repeat(80))).is_ok());
+    }
+
+    #[test]
+    fn founding_makes_the_founder_its_owner() {
+        let organization_id = OrganizationId::new(new_id());
+        let event_id = new_id();
+        let founder = AccountId::new(new_id());
+        let now = at("2026-11-12T10:00:00Z");
+
+        let (organization, owner, event) = Organization::found(
+            organization_id,
+            event_id,
+            OrganizationName::new("Ceiba").unwrap(),
+            code(),
+            founder,
+            now,
+        );
+
+        assert_eq!(organization.id(), organization_id);
+        assert_eq!(organization.name().as_str(), "Ceiba");
+        assert!(organization.team_code().matches(&code()));
+        assert_eq!(organization.created_at(), now);
+        assert_eq!(organization.updated_at(), now);
+
+        assert_eq!(owner.organization_id(), organization_id);
+        assert_eq!(owner.account_id(), founder);
+        assert_eq!(owner.role(), OrganizationRole::Owner);
+        assert_eq!(owner.revision(), OrganizationMember::FIRST_REVISION);
+        assert_eq!(owner.created_at(), now);
+        assert_eq!(owner.updated_at(), now);
+
+        assert_eq!(
+            event,
+            IdentityEvent::OrganizationFounded {
+                event_id,
+                organization_id,
+                name: OrganizationName::new("Ceiba").unwrap(),
+                account_id: founder,
+                occurred_at: now,
+            }
+        );
+        assert_eq!(event.name(), "OrganizationFounded");
+        assert_eq!(event.account_id(), founder);
+        assert_eq!(event.organization_id(), Some(organization_id));
+    }
+
+    #[test]
+    fn the_team_code_admits_a_member() {
+        let (organization, _, _) = founded();
+        let account_id = AccountId::new(new_id());
+        let event_id = new_id();
+        let now = at("2026-11-13T08:00:00Z");
+        // Typed as a person would, in lower case.
+        let typed = TeamCode::parse("k7qm 2xrd 9tfa").unwrap();
+
+        let (member, event) = organization
+            .admit_with_code(&typed, account_id, event_id, now)
+            .unwrap();
+
+        assert_eq!(member.organization_id(), organization.id());
+        assert_eq!(member.account_id(), account_id);
+        assert_eq!(member.role(), OrganizationRole::Member);
+        assert_eq!(member.revision(), OrganizationMember::FIRST_REVISION);
+        assert_eq!(member.created_at(), now);
+        assert_eq!(
+            event,
+            IdentityEvent::MemberJoinedOrganization {
+                event_id,
+                organization_id: organization.id(),
+                account_id,
+                occurred_at: now,
+            }
+        );
+        assert_eq!(event.organization_id(), Some(organization.id()));
+    }
+
+    #[test]
+    fn another_code_admits_nobody() {
+        let (organization, _, _) = founded();
+        let other = TeamCode::parse("AAAA-BBBB-CCCC").unwrap();
+
+        let admitted = organization.admit_with_code(
+            &other,
+            AccountId::new(new_id()),
+            new_id(),
+            at("2026-11-13T08:00:00Z"),
+        );
+
+        assert_eq!(admitted, Err(WrongTeamCode));
+    }
+
+    #[test]
+    fn each_role_allows_its_row_of_actions() {
+        use OrganizationAction::*;
+        use OrganizationRole::*;
+        let rows = [
+            (Owner, [true, true, true, true]),
+            (Admin, [true, true, true, true]),
+            (Member, [true, false, false, false]),
+        ];
+        let actions = [
+            ViewMembers,
+            ViewMemberEmails,
+            ViewTeamCode,
+            IssuePasswordReset,
+        ];
+        for (role, allowed) in rows {
+            for (action, expected) in actions.into_iter().zip(allowed) {
+                assert_eq!(role.allows(action), expected, "{role:?} {action:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn restoring_keeps_every_field() {
+        let organization_id = OrganizationId::new(new_id());
+        let account_id = AccountId::new(new_id());
+        let joined = at("2026-11-12T10:00:00Z");
+        let changed = at("2026-11-14T10:00:00Z");
+
+        let member = OrganizationMember::restore(
+            organization_id,
+            account_id,
+            OrganizationRole::Admin,
+            3,
+            joined,
+            changed,
+        );
+        assert_eq!(member.organization_id(), organization_id);
+        assert_eq!(member.account_id(), account_id);
+        assert_eq!(member.role(), OrganizationRole::Admin);
+        assert_eq!(member.revision(), 3);
+        assert_eq!(member.created_at(), joined);
+        assert_eq!(member.updated_at(), changed);
+
+        let organization = Organization::restore(
+            organization_id,
+            OrganizationName::new("Ceiba").unwrap(),
+            code(),
+            joined,
+            changed,
+        );
+        assert_eq!(organization.id(), organization_id);
+        assert_eq!(organization.name().as_str(), "Ceiba");
+        assert!(organization.team_code().matches(&code()));
+        assert_eq!(organization.created_at(), joined);
+        assert_eq!(organization.updated_at(), changed);
+    }
+}

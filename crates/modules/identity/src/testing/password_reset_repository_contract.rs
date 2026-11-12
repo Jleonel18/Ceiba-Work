@@ -10,8 +10,8 @@ use ceiba_kernel::{Id, Timestamp};
 
 use crate::application::ports::{AccountRepository, PasswordResetRepository};
 use crate::domain::{
-    Account, AccountId, Email, IdentityEvent, PasswordHash, PasswordReset, PasswordResetId,
-    ServerRole, SessionTokenHash, Username,
+    Account, AccountId, Email, IdentityEvent, OrganizationId, PasswordHash, PasswordReset,
+    PasswordResetId, SessionTokenHash, Username,
 };
 
 /// An instant with milliseconds, to catch a storage that drops them.
@@ -31,7 +31,6 @@ async fn account<A: AccountRepository>(accounts: &A, username: &str) -> AccountI
         Username::new(username).unwrap(),
         Email::new(&format!("{username}@ejemplo.com")).unwrap(),
         PasswordHash::new(format!("hash-of-{username}")),
-        ServerRole::User,
         now(),
     );
     accounts.save(&account, &[]).await.unwrap();
@@ -51,6 +50,7 @@ async fn issue<A: AccountRepository>(
         luis,
         SessionTokenHash::new(token_hash),
         ana,
+        OrganizationId::new(Id::new_v7(now())),
         3,
         now(),
     )
@@ -113,6 +113,7 @@ pub async fn using_a_code_is_stored_and_final<R, A>(
         reset.account_id(),
         SessionTokenHash::new("hash-other"),
         reset.issued_by(),
+        OrganizationId::new(Id::new_v7(now())),
         3,
         now(),
     );
@@ -164,6 +165,7 @@ pub async fn two_codes_never_share_a_token_hash<R, A>(
         first.account_id(),
         SessionTokenHash::new("hash-1"),
         first.issued_by(),
+        OrganizationId::new(Id::new_v7(now())),
         3,
         now(),
     );

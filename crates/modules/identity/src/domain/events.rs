@@ -1,6 +1,7 @@
 use ceiba_kernel::{Id, Timestamp};
 
-use super::account::{AccountId, ServerRole, Username};
+use super::account::{AccountId, Username};
+use super::organization::{OrganizationId, OrganizationName};
 use super::password_reset::PasswordResetId;
 use super::session::SessionId;
 
@@ -11,7 +12,23 @@ pub enum IdentityEvent {
         event_id: Id,
         account_id: AccountId,
         username: Username,
-        server_role: ServerRole,
+        occurred_at: Timestamp,
+    },
+    /// An organization was founded and its founder became its Owner. Carries
+    /// no team code: an event is kept forever and read by many.
+    OrganizationFounded {
+        event_id: Id,
+        organization_id: OrganizationId,
+        name: OrganizationName,
+        /// The founder, now the Owner.
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// An account joined an organization with its team code, as a Member.
+    MemberJoinedOrganization {
+        event_id: Id,
+        organization_id: OrganizationId,
+        account_id: AccountId,
         occurred_at: Timestamp,
     },
     /// Carries neither the password nor its hash: an event is kept forever
@@ -24,11 +41,14 @@ pub enum IdentityEvent {
         session_id: SessionId,
         occurred_at: Timestamp,
     },
-    /// A server admin issued a one-time code for a person to choose a new
-    /// password (E1-6). Carries neither the code nor its hash.
+    /// An owner or an admin of an organization issued a one-time code for a
+    /// member to choose a new password (E1-6). Carries neither the code nor
+    /// its hash.
     PasswordResetIssued {
         event_id: Id,
         reset_id: PasswordResetId,
+        /// The organization whose authority the code was issued with.
+        organization_id: OrganizationId,
         account_id: AccountId,
         issued_by: AccountId,
         expires_at: Timestamp,
@@ -69,6 +89,8 @@ impl IdentityEvent {
     pub fn name(&self) -> &'static str {
         match self {
             Self::AccountRegistered { .. } => "AccountRegistered",
+            Self::OrganizationFounded { .. } => "OrganizationFounded",
+            Self::MemberJoinedOrganization { .. } => "MemberJoinedOrganization",
             Self::PasswordChanged { .. } => "PasswordChanged",
             Self::PasswordResetIssued { .. } => "PasswordResetIssued",
             Self::PasswordResetCompleted { .. } => "PasswordResetCompleted",
@@ -82,6 +104,8 @@ impl IdentityEvent {
     pub fn id(&self) -> Id {
         match self {
             Self::AccountRegistered { event_id, .. }
+            | Self::OrganizationFounded { event_id, .. }
+            | Self::MemberJoinedOrganization { event_id, .. }
             | Self::PasswordChanged { event_id, .. }
             | Self::PasswordResetIssued { event_id, .. }
             | Self::PasswordResetCompleted { event_id, .. }
@@ -95,6 +119,8 @@ impl IdentityEvent {
     pub fn account_id(&self) -> AccountId {
         match self {
             Self::AccountRegistered { account_id, .. }
+            | Self::OrganizationFounded { account_id, .. }
+            | Self::MemberJoinedOrganization { account_id, .. }
             | Self::PasswordChanged { account_id, .. }
             | Self::PasswordResetIssued { account_id, .. }
             | Self::PasswordResetCompleted { account_id, .. }
@@ -107,12 +133,36 @@ impl IdentityEvent {
     pub fn occurred_at(&self) -> Timestamp {
         match self {
             Self::AccountRegistered { occurred_at, .. }
+            | Self::OrganizationFounded { occurred_at, .. }
+            | Self::MemberJoinedOrganization { occurred_at, .. }
             | Self::PasswordChanged { occurred_at, .. }
             | Self::PasswordResetIssued { occurred_at, .. }
             | Self::PasswordResetCompleted { occurred_at, .. }
             | Self::SessionStarted { occurred_at, .. }
             | Self::SessionRenewed { occurred_at, .. }
             | Self::SessionRevoked { occurred_at, .. } => *occurred_at,
+        }
+    }
+
+    /// The organization the event happened in, if it happened in one.
+    pub fn organization_id(&self) -> Option<OrganizationId> {
+        match self {
+            Self::OrganizationFounded {
+                organization_id, ..
+            }
+            | Self::MemberJoinedOrganization {
+                organization_id, ..
+            }
+            | Self::PasswordResetIssued {
+                organization_id, ..
+            } => Some(*organization_id),
+            // Listed one by one, so a new event has to say whether it has one.
+            Self::AccountRegistered { .. }
+            | Self::PasswordChanged { .. }
+            | Self::PasswordResetCompleted { .. }
+            | Self::SessionStarted { .. }
+            | Self::SessionRenewed { .. }
+            | Self::SessionRevoked { .. } => None,
         }
     }
 }

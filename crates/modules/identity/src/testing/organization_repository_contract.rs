@@ -1,0 +1,807 @@
+//! Contract of [`OrganizationRepository`]: what every adapter must do,
+//! whatever its storage.
+//!
+//! Each function is one case and expects an **empty** storage. Founding and
+//! registering a member store accounts too, so the cases take both
+//! repositories of the same storage: the organizations under test and the
+//! accounts, to check what was stored with them. The cases with two
+//! operations "at the same time" start both before awaiting either, so an
+//! adapter that checks and saves in two steps fails.
+//!
+//! The port has no way to read events back, so the cases about events take
+//! `stored_event_ids`: a function of the test that reads, straight from the
+//! storage, the identifiers of every event stored so far.
+
+use ceiba_kernel::{Id, Timestamp};
+
+use crate::application::ports::{
+    AccountRepository, FoundingOutcome, OrganizationRepository, RegisterMemberOutcome,
+    SaveMemberOutcome, SaveOutcome,
+};
+use crate::domain::{
+    Account, AccountId, Email, IdentityEvent, Organization, OrganizationId, OrganizationMember,
+    OrganizationName, OrganizationRole, PasswordHash, TeamCode, Username,
+};
+
+/// An instant with milliseconds, to catch a storage that drops them.
+fn now() -> Timestamp {
+    Timestamp::parse_rfc3339("2026-11-10T15:00:00.123Z").unwrap()
+}
+
+/// After [`now`], also with milliseconds.
+fn later() -> Timestamp {
+    Timestamp::parse_rfc3339("2026-11-12T09:30:00.456Z").unwrap()
+}
+
+fn new_id() -> Id {
+    Id::new_v7(now())
+}
+
+fn team_code() -> TeamCode {
+    TeamCode::parse("K7QM-2XRD-9TFA").unwrap()
+}
+
+fn another_team_code() -> TeamCode {
+    TeamCode::parse("AAAA-BBBB-CCCC").unwrap()
+}
+
+fn sorted(mut ids: Vec<Id>) -> Vec<Id> {
+    ids.sort();
+    ids
+}
+
+/// A brand-new account, not saved yet, and the event of its registration.
+fn registration(username: &str) -> (Account, IdentityEvent) {
+    Account::register(
+        AccountId::new(new_id()),
+        new_id(),
+        Username::new(username).unwrap(),
+        Email::new(&format!("{username}@ejemplo.com")).unwrap(),
+        PasswordHash::new(format!("hash-of-{username}")),
+        now(),
+    )
+}
+
+/// Everything founding an organization stores, not saved yet.
+struct Founding {
+    account: Account,
+    organization: Organization,
+    owner: OrganizationMember,
+    events: Vec<IdentityEvent>,
+}
+
+fn founding(username: &str, name: &str, team_code: TeamCode) -> Founding {
+    let (account, registered) = registration(username);
+    let (organization, owner, founded) = Organization::found(
+        OrganizationId::new(new_id()),
+        new_id(),
+        OrganizationName::new(name).unwrap(),
+        team_code,
+        account.id(),
+        now(),
+    );
+    Founding {
+        account,
+        organization,
+        owner,
+        events: vec![registered, founded],
+    }
+}
+
+async fn found<O: OrganizationRepository>(organizations: &O, founding: &Founding) {
+    let outcome = organizations
+        .save_founding(
+            &founding.account,
+            &founding.organization,
+            &founding.owner,
+            &founding.events,
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome, FoundingOutcome::Saved);
+}
+
+/// Everything joining an organization with its code stores, not saved yet.
+struct Joining {
+    account: Account,
+    member: OrganizationMember,
+    events: Vec<IdentityEvent>,
+}
+
+fn joining(organization: &Organization, username: &str) -> Joining {
+    let (account, registered) = registration(username);
+    let (member, joined) = organization
+        .admit_with_code(&team_code(), account.id(), new_id(), later())
+        .unwrap();
+    Joining {
+        account,
+        member,
+        events: vec![registered, joined],
+    }
+}
+
+async fn join<O: OrganizationRepository>(organizations: &O, joining: &Joining) {
+    let outcome = organizations
+        .register_member(&joining.account, &joining.member, &joining.events)
+        .await
+        .unwrap();
+    assert_eq!(outcome, RegisterMemberOutcome::Saved);
+}
+
+/// The next revision of a stored member, with another role: what a change
+/// of role will produce, before a story adds it to the domain.
+fn changed(member: &OrganizationMember, role: OrganizationRole) -> OrganizationMember {
+    OrganizationMember::restore(
+        member.organization_id(),
+        member.account_id(),
+        role,
+        member.revision() + 1,
+        member.created_at(),
+        later(),
+    )
+}
+
+/// An event of a change of a member. No such event exists yet; any event
+/// carries an identifier to check that it is stored or not.
+fn some_event(member: &OrganizationMember) -> IdentityEvent {
+    IdentityEvent::MemberJoinedOrganization {
+        event_id: new_id(),
+        organization_id: member.organization_id(),
+        account_id: member.account_id(),
+        occurred_at: later(),
+    }
+}
+
+fn ids(events: &[IdentityEvent]) -> Vec<Id> {
+    events.iter().map(IdentityEvent::id).collect()
+}
+
+pub async fn an_empty_repository_has_no_organization<O: OrganizationRepository>(organizations: &O) {
+    let id = OrganizationId::new(new_id());
+    assert!(organizations.find_by_id(id).await.unwrap().is_none());
+    let found = organizations.find_by_team_code(&team_code()).await.unwrap();
+    assert!(found.is_none());
+    assert!(organizations.list_members(id).await.unwrap().is_empty());
+    let account_id = AccountId::new(new_id());
+    assert!(
+        organizations
+            .memberships_of(account_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+pub async fn founding_stores_the_account_the_organization_and_its_owner<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba Work", team_code());
+    found(organizations, &ana).await;
+
+    let account = accounts
+        .find_by_id(ana.account.id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(account.username(), ana.account.username());
+    assert_eq!(account.email(), ana.account.email());
+
+    let id = ana.organization.id();
+    for found in [
+        organizations.find_by_id(id).await.unwrap(),
+        // The code as a person types it.
+        organizations
+            .find_by_team_code(&TeamCode::parse("k7qm 2xrd 9tfa").unwrap())
+            .await
+            .unwrap(),
+    ] {
+        let found = found.expect("the organization is found");
+        assert_eq!(found.id(), id);
+        assert_eq!(found.name().as_str(), "Ceiba Work");
+        assert_eq!(found.team_code().to_string(), "K7QM-2XRD-9TFA");
+        assert_eq!(found.created_at(), now());
+        assert_eq!(found.updated_at(), now());
+    }
+    let other = organizations
+        .find_by_team_code(&another_team_code())
+        .await
+        .unwrap();
+    assert!(other.is_none());
+
+    let owner = organizations
+        .find_member(id, ana.account.id())
+        .await
+        .unwrap();
+    assert_eq!(owner.as_ref(), Some(&ana.owner));
+    let owner = owner.unwrap();
+    assert_eq!(owner.role(), OrganizationRole::Owner);
+    assert_eq!(owner.revision(), OrganizationMember::FIRST_REVISION);
+    assert_eq!(owner.created_at(), now());
+
+    assert_eq!(
+        organizations.list_members(id).await.unwrap(),
+        std::slice::from_ref(&ana.owner)
+    );
+    assert_eq!(
+        organizations
+            .memberships_of(ana.account.id())
+            .await
+            .unwrap(),
+        std::slice::from_ref(&ana.owner)
+    );
+    assert_eq!(sorted(stored_event_ids().await), sorted(ids(&ana.events)));
+}
+
+pub async fn founding_refuses_when_an_organization_exists<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+
+    let luis = founding("luis", "Otra", another_team_code());
+    let outcome = organizations
+        .save_founding(&luis.account, &luis.organization, &luis.owner, &luis.events)
+        .await
+        .unwrap();
+    assert_eq!(outcome, FoundingOutcome::NotFirst);
+
+    // Nothing of it was stored.
+    let account = accounts.find_by_id(luis.account.id()).await.unwrap();
+    assert!(account.is_none());
+    let organization = organizations
+        .find_by_id(luis.organization.id())
+        .await
+        .unwrap();
+    assert!(organization.is_none());
+    let by_code = organizations
+        .find_by_team_code(&another_team_code())
+        .await
+        .unwrap();
+    assert!(by_code.is_none());
+    assert!(
+        organizations
+            .memberships_of(luis.account.id())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(sorted(stored_event_ids().await), sorted(ids(&ana.events)));
+}
+
+pub async fn simultaneous_foundings_save_exactly_one<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    let luis = founding("luis", "Otra", another_team_code());
+
+    let (first, second) = futures::join!(
+        organizations.save_founding(&ana.account, &ana.organization, &ana.owner, &ana.events),
+        organizations.save_founding(&luis.account, &luis.organization, &luis.owner, &luis.events),
+    );
+    let (winner, loser) = match [first.unwrap(), second.unwrap()] {
+        [FoundingOutcome::Saved, FoundingOutcome::NotFirst] => (&ana, &luis),
+        [FoundingOutcome::NotFirst, FoundingOutcome::Saved] => (&luis, &ana),
+        other => panic!("expected one saved and one not first, got {other:?}"),
+    };
+
+    let stored = organizations
+        .find_by_team_code(winner.organization.team_code())
+        .await
+        .unwrap();
+    assert_eq!(stored.map(|o| o.id()), Some(winner.organization.id()));
+    let stored = organizations
+        .find_by_team_code(loser.organization.team_code())
+        .await
+        .unwrap();
+    assert!(stored.is_none());
+    assert!(
+        accounts
+            .find_by_id(loser.account.id())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        sorted(stored_event_ids().await),
+        sorted(ids(&winner.events))
+    );
+}
+
+/// Two founders "at the same time" with one username: the server is empty,
+/// so the unique username cannot be what stops the second one.
+pub async fn simultaneous_foundings_with_one_username_save_exactly_one<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+) {
+    let one = founding("ana", "Ceiba", team_code());
+    let other = founding("ana", "Otra", another_team_code());
+
+    let (first, second) = futures::join!(
+        organizations.save_founding(&one.account, &one.organization, &one.owner, &one.events),
+        organizations.save_founding(
+            &other.account,
+            &other.organization,
+            &other.owner,
+            &other.events
+        ),
+    );
+    let mut outcomes = [first.unwrap(), second.unwrap()];
+    outcomes.sort_by_key(|outcome| *outcome != FoundingOutcome::Saved);
+    assert_eq!(
+        outcomes,
+        [FoundingOutcome::Saved, FoundingOutcome::NotFirst]
+    );
+
+    let found = accounts
+        .find_by_username(one.account.username())
+        .await
+        .unwrap();
+    assert!(found.is_some());
+}
+
+pub async fn founding_refuses_a_taken_username_or_email<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    // An account of no organization: nothing makes one yet, but an account
+    // is global and its username and email are unique in the server.
+    let (ana, _) = registration("ana");
+    assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Saved);
+
+    let twin = founding("ana", "Ceiba", team_code());
+    let outcome = organizations
+        .save_founding(&twin.account, &twin.organization, &twin.owner, &twin.events)
+        .await
+        .unwrap();
+    assert_eq!(outcome, FoundingOutcome::UsernameTaken);
+
+    // Same email as ana, another username.
+    let (luis, registered) = Account::register(
+        AccountId::new(new_id()),
+        new_id(),
+        Username::new("luis").unwrap(),
+        Email::new("ana@ejemplo.com").unwrap(),
+        PasswordHash::new("hash-of-luis"),
+        now(),
+    );
+    let (organization, owner, founded) = Organization::found(
+        OrganizationId::new(new_id()),
+        new_id(),
+        OrganizationName::new("Ceiba").unwrap(),
+        team_code(),
+        luis.id(),
+        now(),
+    );
+    let outcome = organizations
+        .save_founding(&luis, &organization, &owner, &[registered, founded])
+        .await
+        .unwrap();
+    assert_eq!(outcome, FoundingOutcome::EmailTaken);
+
+    assert!(
+        organizations
+            .find_by_team_code(&team_code())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(stored_event_ids().await, []);
+}
+
+pub async fn registering_a_member_stores_the_account_and_its_membership<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+
+    let luis = joining(&ana.organization, "luis");
+    join(organizations, &luis).await;
+
+    let account = accounts
+        .find_by_id(luis.account.id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(account.username(), luis.account.username());
+
+    let id = ana.organization.id();
+    let member = organizations
+        .find_member(id, luis.account.id())
+        .await
+        .unwrap()
+        .expect("the member is found");
+    assert_eq!(member, luis.member);
+    assert_eq!(member.role(), OrganizationRole::Member);
+    assert_eq!(member.revision(), OrganizationMember::FIRST_REVISION);
+    assert_eq!(member.created_at(), later());
+
+    let mut members: Vec<_> = organizations
+        .list_members(id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|m| (m.account_id().as_id(), m.role()))
+        .collect();
+    members.sort_by_key(|(account_id, _)| *account_id);
+    let mut expected = vec![
+        (ana.account.id().as_id(), OrganizationRole::Owner),
+        (luis.account.id().as_id(), OrganizationRole::Member),
+    ];
+    expected.sort_by_key(|(account_id, _)| *account_id);
+    assert_eq!(members, expected);
+
+    let all_events = [ids(&ana.events), ids(&luis.events)].concat();
+    assert_eq!(sorted(stored_event_ids().await), sorted(all_events));
+}
+
+pub async fn register_member_refuses_a_taken_username_or_email<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+
+    let impostor = joining(&ana.organization, "ana");
+    let outcome = organizations
+        .register_member(&impostor.account, &impostor.member, &impostor.events)
+        .await
+        .unwrap();
+    assert_eq!(outcome, RegisterMemberOutcome::UsernameTaken);
+
+    let (luis, registered) = Account::register(
+        AccountId::new(new_id()),
+        new_id(),
+        Username::new("luis").unwrap(),
+        Email::new("ana@ejemplo.com").unwrap(),
+        PasswordHash::new("hash-of-luis"),
+        now(),
+    );
+    let (member, joined) = ana
+        .organization
+        .admit_with_code(&team_code(), luis.id(), new_id(), later())
+        .unwrap();
+    let outcome = organizations
+        .register_member(&luis, &member, &[registered, joined])
+        .await
+        .unwrap();
+    assert_eq!(outcome, RegisterMemberOutcome::EmailTaken);
+
+    assert!(accounts.find_by_id(luis.id()).await.unwrap().is_none());
+    let members = organizations
+        .list_members(ana.organization.id())
+        .await
+        .unwrap();
+    assert_eq!(members, std::slice::from_ref(&ana.owner));
+    assert_eq!(sorted(stored_event_ids().await), sorted(ids(&ana.events)));
+}
+
+pub async fn simultaneous_registrations_of_one_username_save_exactly_one<
+    O: OrganizationRepository,
+>(
+    organizations: &O,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+
+    let one = joining(&ana.organization, "luis");
+    let other = joining(&ana.organization, "luis");
+    let (first, second) = futures::join!(
+        organizations.register_member(&one.account, &one.member, &one.events),
+        organizations.register_member(&other.account, &other.member, &other.events),
+    );
+    let mut outcomes = [first.unwrap(), second.unwrap()];
+    outcomes.sort_by_key(|outcome| *outcome != RegisterMemberOutcome::Saved);
+    assert_eq!(
+        outcomes,
+        [
+            RegisterMemberOutcome::Saved,
+            RegisterMemberOutcome::UsernameTaken
+        ]
+    );
+    let members = organizations
+        .list_members(ana.organization.id())
+        .await
+        .unwrap();
+    assert_eq!(members.len(), 2);
+}
+
+pub async fn memberships_are_found_by_account_and_by_organization<O: OrganizationRepository>(
+    organizations: &O,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joining(&ana.organization, "luis");
+    join(organizations, &luis).await;
+
+    assert_eq!(
+        organizations
+            .memberships_of(luis.account.id())
+            .await
+            .unwrap(),
+        std::slice::from_ref(&luis.member)
+    );
+    let stranger = AccountId::new(new_id());
+    assert!(
+        organizations
+            .memberships_of(stranger)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let found = organizations
+        .find_member(ana.organization.id(), stranger)
+        .await
+        .unwrap();
+    assert!(found.is_none());
+    let elsewhere = organizations
+        .find_member(OrganizationId::new(new_id()), luis.account.id())
+        .await
+        .unwrap();
+    assert!(elsewhere.is_none());
+}
+
+pub async fn a_member_one_revision_ahead_is_saved_with_its_events<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joining(&ana.organization, "luis");
+    join(organizations, &luis).await;
+    let before = stored_event_ids().await;
+
+    let admin = changed(&luis.member, OrganizationRole::Admin);
+    let event = some_event(&admin);
+    let outcome = organizations
+        .save_member(&admin, std::slice::from_ref(&event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+
+    let stored = organizations
+        .find_member(ana.organization.id(), luis.account.id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored, admin);
+    assert_eq!(stored.revision(), 2);
+    assert_eq!(stored.created_at(), later());
+    assert_eq!(stored.updated_at(), later());
+    assert_eq!(
+        sorted(stored_event_ids().await),
+        sorted([before, vec![event.id()]].concat())
+    );
+
+    // The copy that is up to date can change again.
+    let back = changed(&stored, OrganizationRole::Member);
+    let outcome = organizations.save_member(&back, &[]).await.unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+}
+
+pub async fn a_stale_copy_of_a_member_is_refused<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joining(&ana.organization, "luis");
+    join(organizations, &luis).await;
+    let before = stored_event_ids().await;
+
+    // Two changes made on the same copy: the second one read it stale.
+    let first = changed(&luis.member, OrganizationRole::Admin);
+    let second = changed(&luis.member, OrganizationRole::Member);
+    let outcome = organizations.save_member(&first, &[]).await.unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+    let event = some_event(&second);
+    let outcome = organizations
+        .save_member(&second, std::slice::from_ref(&event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Stale);
+
+    // Nor the copy from before any change, nor one that skips a revision.
+    let outcome = organizations.save_member(&luis.member, &[]).await.unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Stale);
+    let skipping = changed(
+        &changed(&first, OrganizationRole::Member),
+        OrganizationRole::Admin,
+    );
+    let outcome = organizations.save_member(&skipping, &[]).await.unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Stale);
+
+    // Nor a member that is not stored.
+    let stranger = OrganizationMember::restore(
+        ana.organization.id(),
+        AccountId::new(new_id()),
+        OrganizationRole::Member,
+        2,
+        now(),
+        later(),
+    );
+    let outcome = organizations.save_member(&stranger, &[]).await.unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Stale);
+
+    let stored = organizations
+        .find_member(ana.organization.id(), luis.account.id())
+        .await
+        .unwrap();
+    assert_eq!(stored, Some(first));
+    assert_eq!(stored_event_ids().await, before);
+}
+
+pub async fn simultaneous_saves_of_one_member_save_exactly_one<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joining(&ana.organization, "luis");
+    join(organizations, &luis).await;
+    let before = stored_event_ids().await;
+
+    let admin = changed(&luis.member, OrganizationRole::Admin);
+    let member = OrganizationMember::restore(
+        luis.member.organization_id(),
+        luis.member.account_id(),
+        OrganizationRole::Member,
+        2,
+        luis.member.created_at(),
+        later(),
+    );
+    let (admin_event, member_event) = (some_event(&admin), some_event(&member));
+    let (first, second) = futures::join!(
+        organizations.save_member(&admin, std::slice::from_ref(&admin_event)),
+        organizations.save_member(&member, std::slice::from_ref(&member_event)),
+    );
+    let (winner, event) = match [first.unwrap(), second.unwrap()] {
+        [SaveMemberOutcome::Saved, SaveMemberOutcome::Stale] => (admin, admin_event),
+        [SaveMemberOutcome::Stale, SaveMemberOutcome::Saved] => (member, member_event),
+        other => panic!("expected one saved and one stale, got {other:?}"),
+    };
+    let stored = organizations
+        .find_member(ana.organization.id(), luis.account.id())
+        .await
+        .unwrap();
+    assert_eq!(stored, Some(winner));
+    assert_eq!(
+        sorted(stored_event_ids().await),
+        sorted([before, vec![event.id()]].concat())
+    );
+}
+
+pub async fn an_organization_never_has_two_owners<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joining(&ana.organization, "luis");
+    join(organizations, &luis).await;
+    let before = stored_event_ids().await;
+
+    let second_owner = changed(&luis.member, OrganizationRole::Owner);
+    let event = some_event(&second_owner);
+    let saved = organizations
+        .save_member(&second_owner, std::slice::from_ref(&event))
+        .await;
+    assert!(saved.is_err());
+
+    let stored = organizations
+        .find_member(ana.organization.id(), luis.account.id())
+        .await
+        .unwrap();
+    assert_eq!(stored, Some(luis.member.clone()));
+    assert_eq!(stored_event_ids().await, before);
+
+    // The Owner may be saved again as the Owner.
+    let owner = changed(&ana.owner, OrganizationRole::Owner);
+    let outcome = organizations.save_member(&owner, &[]).await.unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+}
+
+/// The heart of the transaction: an event that cannot be stored (here, one
+/// whose identifier is repeated) takes everything else down with it.
+pub async fn an_event_that_cannot_be_stored_leaves_nothing<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    let twice = [ana.events[0].clone(), ana.events[0].clone()];
+    let saved = organizations
+        .save_founding(&ana.account, &ana.organization, &ana.owner, &twice)
+        .await;
+    assert!(saved.is_err());
+    assert!(
+        accounts
+            .find_by_id(ana.account.id())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        organizations
+            .find_by_id(ana.organization.id())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        organizations
+            .memberships_of(ana.account.id())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(stored_event_ids().await, []);
+
+    found(organizations, &ana).await;
+
+    // An event that is already stored, attached to a new member.
+    let luis = joining(&ana.organization, "luis");
+    let saved = organizations
+        .register_member(&luis.account, &luis.member, &ana.events[..1])
+        .await;
+    assert!(saved.is_err());
+    assert!(
+        accounts
+            .find_by_id(luis.account.id())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        organizations
+            .memberships_of(luis.account.id())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // And to a change of a member.
+    let owner = changed(&ana.owner, OrganizationRole::Owner);
+    let saved = organizations.save_member(&owner, &ana.events[..1]).await;
+    assert!(saved.is_err());
+    let stored = organizations
+        .find_member(ana.organization.id(), ana.account.id())
+        .await
+        .unwrap();
+    assert_eq!(stored, Some(ana.owner.clone()));
+
+    assert_eq!(sorted(stored_event_ids().await), sorted(ids(&ana.events)));
+}
