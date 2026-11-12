@@ -25,6 +25,25 @@ pub struct PostgresAccountRepository {
 }
 
 impl PostgresAccountRepository {
+    /// After a unique violation, which of username and email another
+    /// account already has. The username wins when both are, as in the
+    /// other adapters. Read outside the failed transaction.
+    async fn which_is_taken(&self, account: &Account) -> Result<SaveOutcome, StorageError> {
+        let username_taken: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM account WHERE username = $1 AND id <> $2::uuid)",
+        )
+        .bind(account.username().as_str())
+        .bind(account.id().as_id().to_string())
+        .fetch_one(&self.pool)
+        .await
+        .map_err(storage_error)?;
+        Ok(if username_taken {
+            SaveOutcome::UsernameTaken
+        } else {
+            SaveOutcome::EmailTaken
+        })
+    }
+
     pub(super) fn new(pool: PgPool) -> Self {
         Self { pool }
     }
@@ -35,6 +54,7 @@ fn bind_account<'q>(query: Query<'q>, account: &'q Account) -> Query<'q> {
     query
         .bind(account.id().as_id().to_string())
         .bind(account.username().as_str())
+        .bind(account.email().map(|email| email.as_str()))
         .bind(account.password_hash().as_str())
         .bind(i64::from(account.credential_version()))
         .bind(server_role_to_text(account.server_role()))
@@ -77,7 +97,8 @@ impl AccountRepository for PostgresAccountRepository {
 
     async fn find_by_id(&self, id: AccountId) -> Result<Option<Account>, StorageError> {
         let row = sqlx::query(
-            "SELECT id::text AS id, username, password_hash, credential_version, server_role, active,
+            "SELECT id::text AS id, username, email, password_hash, credential_version, server_role,
+                    active,
                     created_at, updated_at
              FROM account
              WHERE id = $1::uuid",
@@ -91,7 +112,8 @@ impl AccountRepository for PostgresAccountRepository {
 
     async fn find_by_username(&self, username: &Username) -> Result<Option<Account>, StorageError> {
         let row = sqlx::query(
-            "SELECT id::text AS id, username, password_hash, credential_version, server_role, active,
+            "SELECT id::text AS id, username, email, password_hash, credential_version, server_role,
+                    active,
                     created_at, updated_at
              FROM account
              WHERE username = $1",
@@ -112,16 +134,18 @@ impl AccountRepository for PostgresAccountRepository {
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
 
         // One statement, so check and save are atomic. A conflict on the
-        // identifier is an update of that account; the only other unique
-        // column is the username, so a unique violation means it is taken.
+        // identifier is an update of that account; the other unique columns
+        // are the username and the email, so a unique violation means one of
+        // them is taken.
         // When two accounts with one username arrive together, the second
         // waits on the unique index until the first commits, then fails.
         let query = sqlx::query(
             "INSERT INTO account
-                 (id, username, password_hash, credential_version, server_role, active,
+                 (id, username, email, password_hash, credential_version, server_role, active,
                   created_at, updated_at)
-             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)
+             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9)
              ON CONFLICT (id) DO UPDATE SET
+                 email = excluded.email,
                  password_hash = excluded.password_hash,
                  credential_version = excluded.credential_version,
                  server_role = excluded.server_role,
@@ -140,7 +164,8 @@ impl AccountRepository for PostgresAccountRepository {
             Ok(result) if result.rows_affected() == 0 => return Ok(SaveOutcome::Stale),
             Ok(_) => {}
             Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
-                return Ok(SaveOutcome::UsernameTaken);
+                drop(transaction);
+                return self.which_is_taken(account).await;
             }
             Err(error) => return Err(storage_error(error)),
         }
@@ -171,9 +196,9 @@ impl AccountRepository for PostgresAccountRepository {
 
         let query = sqlx::query(
             "INSERT INTO account
-                 (id, username, password_hash, credential_version, server_role, active,
+                 (id, username, email, password_hash, credential_version, server_role, active,
                   created_at, updated_at)
-             SELECT $1::uuid, $2, $3, $4, $5, $6, $7, $8
+             SELECT $1::uuid, $2, $3, $4, $5, $6, $7, $8, $9
              WHERE NOT EXISTS (SELECT 1 FROM account)",
         );
         let result = bind_account(query, account)
@@ -200,6 +225,18 @@ impl AccountRepository for PostgresAccountRepository {
         Ok(SaveFirstOutcome::Saved)
     }
 
+    async fn list(&self) -> Result<Vec<Account>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT id::text AS id, username, email, password_hash, credential_version, server_role,
+                    active, created_at, updated_at
+             FROM account",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage_error)?;
+        rows.iter().map(account_from_row).collect()
+    }
+
     async fn team_code(&self) -> Result<Option<TeamCode>, StorageError> {
         let stored: Option<String> =
             sqlx::query_scalar("SELECT team_code FROM instance_settings WHERE id = 1")
@@ -217,6 +254,7 @@ impl AccountRepository for PostgresAccountRepository {
 fn account_from_row(row: &PgRow) -> Result<Account, StorageError> {
     let id: String = row.try_get("id").map_err(storage_error)?;
     let username: String = row.try_get("username").map_err(storage_error)?;
+    let email: Option<String> = row.try_get("email").map_err(storage_error)?;
     let password_hash: String = row.try_get("password_hash").map_err(storage_error)?;
     let credential_version: i64 = row.try_get("credential_version").map_err(storage_error)?;
     let server_role: String = row.try_get("server_role").map_err(storage_error)?;
@@ -226,6 +264,7 @@ fn account_from_row(row: &PgRow) -> Result<Account, StorageError> {
     account_from_columns(
         &id,
         &username,
+        email.as_deref(),
         password_hash,
         credential_version,
         &server_role,

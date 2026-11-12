@@ -121,6 +121,25 @@ fn an_event_that_cannot_be_stored_leaves_no_account() {
 }
 
 #[test]
+fn every_account_is_listed() {
+    block_on(contract::every_account_is_listed(&repository()));
+}
+
+#[test]
+fn save_refuses_an_email_taken_by_another_account() {
+    block_on(contract::save_refuses_an_email_taken_by_another_account(
+        &repository(),
+    ));
+}
+
+#[test]
+fn a_taken_username_is_reported_before_a_taken_email() {
+    block_on(contract::a_taken_username_is_reported_before_a_taken_email(
+        &repository(),
+    ));
+}
+
+#[test]
 fn a_saved_account_is_found_by_id() {
     block_on(contract::a_saved_account_is_found_by_id(&repository()));
 }

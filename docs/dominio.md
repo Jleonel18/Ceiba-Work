@@ -48,7 +48,7 @@ Quien crea un proyecto queda como su `Admin`. En modo local hay un único usuari
 
 ### identity
 
-- **`Account`** — `username` único e inmutable como identificador de inicio de sesión (el repositorio rechaza guardar una segunda cuenta con el mismo, también si llegan a la vez); `email` opcional. Una cuenta desactivada no puede iniciar sesión ni recibir asignaciones nuevas, pero conserva su historial. Siempre queda al menos un `Admin` del servidor activo. Para cambiar su contraseña la persona escribe la actual, y la nueva tiene que ser distinta; el evento `PasswordChanged` no lleva la contraseña ni su hash. Cada cambio de contraseña sube en uno la versión de credencial de la cuenta; una copia de la cuenta leída antes de un cambio no puede guardarse encima de él.
+- **`Account`** — `username` único e inmutable como identificador de inicio de sesión (el repositorio rechaza guardar una segunda cuenta con el mismo, también si llegan a la vez); `email` obligatorio y único en el servidor (D8), guardado sin espacios y en minúsculas; no sirve para iniciar sesión. Cualquier cuenta activa ve quién tiene cuenta, pero el correo solo lo ven el admin del servidor y la propia persona (E1-5). Una cuenta desactivada no puede iniciar sesión ni recibir asignaciones nuevas, pero conserva su historial. Siempre queda al menos un `Admin` del servidor activo. Para cambiar su contraseña la persona escribe la actual, y la nueva tiene que ser distinta; el evento `PasswordChanged` no lleva la contraseña ni su hash. Cada cambio de contraseña sube en uno la versión de credencial de la cuenta; una copia de la cuenta leída antes de un cambio no puede guardarse encima de él.
 - **`Username`** — de 3 a 32 caracteres; solo letras minúsculas sin acento (`a`–`z`), dígitos, punto, guion bajo y guion. Empieza por una letra y termina en letra o dígito, sin dos caracteres especiales seguidos. No se normaliza: un nombre con mayúsculas se rechaza.
 - **`Password`** — al menos 8 caracteres, una letra mayúscula, una minúscula y un símbolo especial (cualquier carácter que no sea letra, dígito ni espacio). Solo se guarda su hash, con Argon2id (D20). La política se aplica al elegir la contraseña, no al usarla.
 - **`Session`** — inicio de sesión de una cuenta desde un dispositivo, con un nombre opcional («portátil») para reconocerla. Dura 30 días desde que empieza; la política de sesiones permite renovarla con el uso, como mucho una vez al día. Su estado es activa, revocada o vencida. Solo su dueño la ve y la cierra. El token se entrega una vez al iniciar sesión y solo se guarda su hash. Cambiar la contraseña revoca las demás sesiones de la cuenta y deja activa la sesión desde la que se cambia; restablecerla (E1-6) también las revoca. Cada sesión guarda la versión de credencial con la que empezó y solo sirve mientras la cuenta siga en esa versión.
@@ -124,7 +124,7 @@ classDiagram
   class Account {
     +AccountId id
     +Username username
-    +Option~Email~ email
+    +Email email
     +ServerRole serverRole
     +AccountKind kind
     +bool active

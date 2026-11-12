@@ -95,6 +95,15 @@ impl AccountRepository for InMemoryAccountRepository {
         if taken {
             return Ok(SaveOutcome::UsernameTaken);
         }
+        let email_taken = account.email().is_some_and(|email| {
+            state
+                .accounts
+                .iter()
+                .any(|a| a.email() == Some(email) && a.id() != account.id())
+        });
+        if email_taken {
+            return Ok(SaveOutcome::EmailTaken);
+        }
         // A copy read before a password change does not overwrite it.
         let stale = state.accounts.iter().any(|stored| {
             let version = stored.credential_version();
@@ -130,6 +139,10 @@ impl AccountRepository for InMemoryAccountRepository {
         state.accounts.push(account.clone());
         state.team_code = Some(team_code.clone());
         Ok(SaveFirstOutcome::Saved)
+    }
+
+    async fn list(&self) -> Result<Vec<Account>, StorageError> {
+        Ok(self.state.lock().unwrap().accounts.clone())
     }
 
     async fn team_code(&self) -> Result<Option<TeamCode>, StorageError> {

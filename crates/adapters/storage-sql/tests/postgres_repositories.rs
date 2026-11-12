@@ -255,7 +255,7 @@ async fn connecting_again_applies_no_migration_twice_and_keeps_the_data() {
 async fn an_event_is_stored_with_its_kind_content_and_instants() {
     use ceiba_identity::application::ports::AccountRepository;
     use ceiba_identity::domain::{
-        Account, AccountId, PasswordHash, ServerRole, TeamCode, Username,
+        Account, AccountId, Email, PasswordHash, ServerRole, TeamCode, Username,
     };
     use sqlx::Row;
 
@@ -267,6 +267,7 @@ async fn an_event_is_stored_with_its_kind_content_and_instants() {
         AccountId::new(Id::new_v7(now)),
         Id::new_v7(now),
         Username::new("ana").unwrap(),
+        Email::new("ana@ejemplo.com").unwrap(),
         PasswordHash::new("hash-of-ana"),
         ServerRole::Admin,
         now,
@@ -330,6 +331,33 @@ async fn an_event_is_stored_with_its_kind_content_and_instants() {
         .unwrap();
     assert_eq!(team_code, "K7QM-2XRD-9TFA");
     pool.close().await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_account_is_listed() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    contract::every_account_is_listed(&database.storage.accounts()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn save_refuses_an_email_taken_by_another_account() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    contract::save_refuses_an_email_taken_by_another_account(&database.storage.accounts()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_taken_username_is_reported_before_a_taken_email() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    contract::a_taken_username_is_reported_before_a_taken_email(&database.storage.accounts()).await;
     database.drop().await;
 }
 

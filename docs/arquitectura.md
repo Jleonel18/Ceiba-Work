@@ -231,4 +231,4 @@ El chat integrado (E14-4) consulta el proyecto con los permisos del usuario que 
 | 6   | Motor de automatización genérico en el núcleo; los plugins aportan disparadores y acciones.                               |
 | 7   | Un flujo por proyecto con transiciones libres; valores por defecto simples y reglas ajustables por el admin del proyecto. |
 | 8   | IA con API key propia hoy; servicio gestionado de Ceiba como adaptador futuro.                                            |
-| 9   | Inicio de sesión por nombre de usuario; el correo es opcional.                                                            |
+| 9   | Inicio de sesión por nombre de usuario; el correo es obligatorio.                                                        |

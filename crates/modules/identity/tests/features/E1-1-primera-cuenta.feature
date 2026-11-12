@@ -101,3 +101,21 @@ Característica: Primera cuenta del servidor
       | ana..lopez                        | tiene caracteres especiales seguidos |
       | ana__lopez                        | tiene caracteres especiales seguidos |
       | ana-_lopez                        | tiene caracteres especiales seguidos |
+
+  Escenario: La cuenta guarda el correo, sin espacios y en minúsculas
+    Cuando una persona se registra sin código del equipo con el nombre de usuario "ana", el correo " Ana@Ejemplo.COM " y la contraseña "Clave-de-Ana"
+    Entonces la cuenta "ana" tiene el correo "ana@ejemplo.com"
+
+  Esquema del escenario: Se rechaza un registro sin un correo válido
+    Cuando una persona se registra sin código del equipo con el nombre de usuario "ana", el correo "<correo>" y la contraseña "Clave-de-Ana"
+    Entonces el registro se rechaza porque el correo <motivo>
+    Y no existe ninguna cuenta
+
+    Ejemplos:
+      | correo                 | motivo                     |
+      |                        | falta                      |
+      | ana                    | no tiene un formato válido |
+      | ana@ejemplo            | no tiene un formato válido |
+      | ana@@ejemplo.com       | no tiene un formato válido |
+      | ana@ejem/plo.com       | no tiene un formato válido |
+      | ana..lopez@ejemplo.com | no tiene un formato válido |
