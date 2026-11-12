@@ -1,6 +1,6 @@
 use ceiba_kernel::{Clock, IdGenerator};
 
-use super::ports::{EventPublisher, SessionRepository, StorageError};
+use super::ports::{EventPublisher, SaveSessionOutcome, SessionRepository, StorageError};
 use crate::domain::{AccountId, SessionId};
 
 /// Why a session was not closed.
@@ -51,10 +51,16 @@ where
             return Err(LogOutError::NotYourSession);
         };
         if let Some(event) = session.revoke(self.ids.generate(), self.clock.now()) {
-            self.sessions
+            let outcome = self
+                .sessions
                 .save(&session, std::slice::from_ref(&event))
                 .await?;
-            let _ = self.events.publish(event).await;
+            // Another request may have closed it first: then nothing was
+            // stored, and there is nothing to announce.
+            if outcome == SaveSessionOutcome::Saved {
+                // Best effort: the event is already stored.
+                let _ = self.events.publish(event).await;
+            }
         }
         Ok(())
     }

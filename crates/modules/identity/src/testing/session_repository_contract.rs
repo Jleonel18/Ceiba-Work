@@ -10,7 +10,7 @@
 
 use ceiba_kernel::{Id, Timestamp};
 
-use crate::application::ports::{AccountRepository, SessionRepository};
+use crate::application::ports::{AccountRepository, SaveSessionOutcome, SessionRepository};
 use crate::domain::{
     Account, AccountId, DeviceName, Email, IdentityEvent, PasswordHash, ServerRole, Session,
     SessionId, SessionPolicy, SessionTokenHash, Username,
@@ -299,22 +299,39 @@ pub async fn a_revoked_session_is_never_overwritten_by_an_older_copy<S, A>(
     let mut using = session.clone();
 
     let revoked = logging_out.revoke(Id::new_v7(now()), later(5)).unwrap();
-    sessions
+    let outcome = sessions
         .save(&logging_out, std::slice::from_ref(&revoked))
         .await
         .unwrap();
+    assert_eq!(outcome, SaveSessionOutcome::Saved);
 
     let renewed = using
         .renew(Id::new_v7(now()), SessionPolicy::renewed_on_use(), later(6))
         .unwrap();
-    sessions
+    let outcome = sessions
         .save(&using, std::slice::from_ref(&renewed))
         .await
         .unwrap();
+    // The caller learns that nothing was stored, so it announces nothing.
+    assert_eq!(outcome, SaveSessionOutcome::AlreadyRevoked);
+
+    // A second revocation, from another request that also read it active,
+    // is not stored either.
+    let mut closing_again = session.clone();
+    let revoked_again = closing_again.revoke(Id::new_v7(now()), later(7)).unwrap();
+    let outcome = sessions
+        .save(&closing_again, std::slice::from_ref(&revoked_again))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveSessionOutcome::AlreadyRevoked);
 
     let found = sessions.find_by_id(session.id()).await.unwrap().unwrap();
     assert_same(&found, &logging_out);
     let stored = stored_event_ids().await;
     assert!(stored.contains(&revoked.id()));
     assert!(!stored.contains(&renewed.id()), "the renewal was recorded");
+    assert!(
+        !stored.contains(&revoked_again.id()),
+        "the second revocation was recorded"
+    );
 }

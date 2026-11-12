@@ -152,6 +152,16 @@ pub trait SessionTokens {
     fn hash(&self, token: &str) -> SessionTokenHash;
 }
 
+/// What happened when trying to save a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveSessionOutcome {
+    /// The session and its events are stored.
+    Saved,
+    /// The stored session was already revoked, so nothing was saved, not
+    /// even the events: they must not be published either.
+    AlreadyRevoked,
+}
+
 /// Persistence of sessions.
 pub trait SessionRepository {
     fn find_by_id(
@@ -185,13 +195,14 @@ pub trait SessionRepository {
     /// session the password was changed from.
     ///
     /// Revocation is final: once a revoked session is stored, saving it again
-    /// changes nothing and stores none of the events. This keeps an older
-    /// copy, read before the session was closed, from bringing it back.
+    /// changes nothing, stores none of the events and answers
+    /// [`SaveSessionOutcome::AlreadyRevoked`]. This keeps an older copy, read
+    /// before the session was closed, from bringing it back.
     fn save(
         &self,
         session: &Session,
         events: &[IdentityEvent],
-    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+    ) -> impl Future<Output = Result<SaveSessionOutcome, StorageError>> + Send;
 }
 
 /// Persistence of the one-time codes to reset a password (E1-6).

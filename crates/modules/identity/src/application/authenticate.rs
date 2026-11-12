@@ -1,7 +1,8 @@
 use ceiba_kernel::{Clock, IdGenerator};
 
 use super::ports::{
-    AccountRepository, EventPublisher, SessionRepository, SessionTokens, StorageError,
+    AccountRepository, EventPublisher, SaveSessionOutcome, SessionRepository, SessionTokens,
+    StorageError,
 };
 use crate::domain::{AccountId, SessionId, SessionPolicy};
 
@@ -88,10 +89,16 @@ where
         }
 
         if let Some(event) = session.renew(self.ids.generate(), self.policy, now) {
-            self.sessions
+            let outcome = self
+                .sessions
                 .save(&session, std::slice::from_ref(&event))
                 .await?;
-            let _ = self.events.publish(event).await;
+            // Another request may have closed it first: then nothing was
+            // stored, and there is nothing to announce.
+            if outcome == SaveSessionOutcome::Saved {
+                // Best effort: the event is already stored.
+                let _ = self.events.publish(event).await;
+            }
         }
 
         Ok(Authenticated {

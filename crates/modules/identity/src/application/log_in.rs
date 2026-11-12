@@ -1,8 +1,8 @@
 use ceiba_kernel::{Clock, IdGenerator, Timestamp};
 
 use super::ports::{
-    AccountRepository, EventPublisher, PasswordHasher, SecurityError, SessionRepository,
-    SessionTokens, StorageError,
+    AccountRepository, EventPublisher, PasswordHasher, SaveSessionOutcome, SecurityError,
+    SessionRepository, SessionTokens, StorageError,
 };
 use crate::domain::{
     Account, DeviceName, Password, Session, SessionId, SessionPolicy, SessionToken, Username,
@@ -119,11 +119,16 @@ where
             self.clock.now(),
         );
         // Session and event are stored together or not at all.
-        self.sessions
+        let outcome = self
+            .sessions
             .save(&session, std::slice::from_ref(&event))
             .await?;
-        // Best effort: the event is already stored.
-        let _ = self.events.publish(event).await;
+        // Another request may have closed it first: then nothing was
+        // stored, and there is nothing to announce.
+        if outcome == SaveSessionOutcome::Saved {
+            // Best effort: the event is already stored.
+            let _ = self.events.publish(event).await;
+        }
 
         Ok(LoggedIn {
             session_id: session.id(),
