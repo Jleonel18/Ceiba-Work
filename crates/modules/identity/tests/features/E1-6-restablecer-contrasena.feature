@@ -3,7 +3,8 @@
 Característica: Restablecer la contraseña de un usuario
   Como admin del servidor
   quiero restablecer la contraseña de un usuario
-  para que pueda volver a entrar si la olvidó.
+  para que pueda volver a entrar si la olvidó,
+  sin que yo llegue a conocer su contraseña nueva.
 
   Antecedentes:
     Dado un servidor nuevo sin cuentas
@@ -12,61 +13,78 @@ Característica: Restablecer la contraseña de un usuario
     Y que "ana" ya creó la primera cuenta
     Y que "luis" ya se registró con el código del equipo "K7QM-2XRD-9TFA"
 
-  Escenario: El admin restablece la contraseña y la nueva sirve para iniciar sesión
-    Cuando "ana" restablece la contraseña de "luis" a "Clave-Nueva-1"
+  Escenario: Con el código del admin, la persona elige su contraseña nueva
+    Dado que "ana" generó un código para restablecer la contraseña de "luis"
+    Cuando "luis" usa el código para elegir la contraseña "Clave-Nueva-1"
     Entonces "luis" puede iniciar sesión con la contraseña "Clave-Nueva-1"
     Pero "luis" no puede iniciar sesión con la contraseña "Clave-de-Prueba"
     Y la contraseña guardada de la cuenta "luis" no es "Clave-Nueva-1"
 
-  Escenario: Restablecer la contraseña emite un evento de dominio
-    Cuando "ana" restablece la contraseña de "luis" a "Clave-Nueva-1"
-    Entonces se emite el evento "PasswordReset" para la cuenta "luis"
+  Escenario: El código vence a las 24 horas
+    Cuando "ana" genera un código para restablecer la contraseña de "luis"
+    Entonces el código vence el "2026-11-11T15:00:00Z"
 
-  Escenario: Restablecer la contraseña cierra todas las sesiones de esa cuenta
+  Escenario: Generar y usar el código emite eventos de dominio
+    Dado que "ana" generó un código para restablecer la contraseña de "luis"
+    Cuando "luis" usa el código para elegir la contraseña "Clave-Nueva-1"
+    Entonces se emite el evento "PasswordResetIssued" para la cuenta "luis"
+    Y se emite el evento "PasswordResetCompleted" para la cuenta "luis"
+
+  Escenario: Generar el código no cambia la contraseña ni cierra sesiones
+    Dado que "luis" inició sesión desde "portátil"
+    Cuando "ana" genera un código para restablecer la contraseña de "luis"
+    Entonces "luis" puede iniciar sesión con la contraseña "Clave-de-Prueba"
+    Y con la sesión del "portátil" se reconoce a "luis"
+
+  Escenario: Usar el código cierra todas las sesiones de esa cuenta
     Dado que "luis" inició sesión desde "portátil"
     Y que "luis" inició sesión desde "teléfono"
-    Cuando "ana" restablece la contraseña de "luis" a "Clave-Nueva-1"
+    Y que "ana" inició sesión desde "navegador"
+    Y que "ana" generó un código para restablecer la contraseña de "luis"
+    Cuando "luis" usa el código para elegir la contraseña "Clave-Nueva-1"
     Entonces la sesión del "portátil" ya no sirve
     Y la sesión del "teléfono" ya no sirve
     Y se emiten 2 eventos "SessionRevoked" para la cuenta "luis"
+    Y con la sesión del "navegador" se reconoce a "ana"
 
-  Escenario: Restablecer la contraseña no toca las sesiones de otras cuentas
-    Dado que "ana" inició sesión desde "navegador"
-    Cuando "ana" restablece la contraseña de "luis" a "Clave-Nueva-1"
-    Entonces con la sesión del "navegador" se reconoce a "ana"
+  Escenario: El código sirve una sola vez
+    Dado que "ana" generó un código para restablecer la contraseña de "luis"
+    Y que "luis" usó el código para elegir la contraseña "Clave-Nueva-1"
+    Cuando "luis" intenta usar el código para elegir la contraseña "Clave-Nueva-2"
+    Entonces el código se rechaza porque no sirve
+    Y "luis" puede iniciar sesión con la contraseña "Clave-Nueva-1"
 
-  Escenario: Quien no es admin del servidor no puede restablecer contraseñas
-    Dado que "marta" ya se registró con el código del equipo "K7QM-2XRD-9TFA"
+  Escenario: Un código vencido no sirve
+    Dado que "ana" generó un código para restablecer la contraseña de "luis"
+    Y que pasan 1 días
+    Cuando "luis" intenta usar el código para elegir la contraseña "Clave-Nueva-1"
+    Entonces el código se rechaza porque no sirve
+    Y "luis" puede iniciar sesión con la contraseña "Clave-de-Prueba"
+
+  Escenario: Si la persona cambia su contraseña antes de usar el código, el código deja de servir
+    Dado que "ana" generó un código para restablecer la contraseña de "luis"
     Y que "luis" inició sesión desde "portátil"
-    Cuando "marta" intenta restablecer la contraseña de "luis" a "Clave-Nueva-1"
-    Entonces el restablecimiento se rechaza porque no es admin del servidor
+    Y que "luis" cambió su contraseña desde "portátil" de "Clave-de-Prueba" a "Otra-Clave-1"
+    Cuando "luis" intenta usar el código para elegir la contraseña "Clave-Nueva-1"
+    Entonces el código se rechaza porque no sirve
+    Y "luis" puede iniciar sesión con la contraseña "Otra-Clave-1"
+
+  Escenario: Un código inventado no sirve
+    Cuando alguien intenta usar el código "codigo-inventado" para elegir la contraseña "Clave-Nueva-1"
+    Entonces el código se rechaza porque no sirve
+
+  Escenario: El código de una cuenta desactivada no sirve
+    Dado que "ana" generó un código para restablecer la contraseña de "luis"
+    Y que la cuenta "luis" está desactivada
+    Cuando "luis" intenta usar el código para elegir la contraseña "Clave-Nueva-1"
+    Entonces el código se rechaza porque no sirve
+
+  Esquema del escenario: Se rechaza una contraseña nueva que no cumple las reglas y el código sigue sirviendo
+    Dado que "ana" generó un código para restablecer la contraseña de "luis"
+    Cuando "luis" intenta usar el código para elegir la contraseña "<nueva>"
+    Entonces el código se rechaza porque la contraseña nueva <motivo>
     Y "luis" puede iniciar sesión con la contraseña "Clave-de-Prueba"
-    Y con la sesión del "portátil" se reconoce a "luis"
-    Y no se emite el evento "PasswordReset"
-
-  Escenario: Un admin del servidor desactivado no puede restablecer contraseñas
-    Dado que la cuenta "ana" está desactivada
-    Cuando "ana" intenta restablecer la contraseña de "luis" a "Clave-Nueva-1"
-    Entonces el restablecimiento se rechaza porque no es admin del servidor
-    Y "luis" puede iniciar sesión con la contraseña "Clave-de-Prueba"
-    Y no se emite el evento "PasswordReset"
-
-  Escenario: No se puede restablecer la contraseña de una cuenta que no existe
-    Cuando "ana" intenta restablecer la contraseña de "nadie" a "Clave-Nueva-1"
-    Entonces el restablecimiento se rechaza porque la cuenta no existe
-
-  Escenario: El admin no restablece su propia contraseña, la cambia
-    Cuando "ana" intenta restablecer la contraseña de "ana" a "Clave-Nueva-1"
-    Entonces el restablecimiento se rechaza porque es su propia cuenta
-    Y "ana" puede iniciar sesión con la contraseña "Clave-de-Prueba"
-
-  Esquema del escenario: Se rechaza una contraseña nueva que no cumple las reglas
-    Dado que "luis" inició sesión desde "portátil"
-    Cuando "ana" intenta restablecer la contraseña de "luis" a "<nueva>"
-    Entonces el restablecimiento se rechaza porque la contraseña nueva <motivo>
-    Y "luis" puede iniciar sesión con la contraseña "Clave-de-Prueba"
-    Y con la sesión del "portátil" se reconoce a "luis"
-    Y no se emite el evento "PasswordReset"
+    Y "luis" puede usar el código para elegir la contraseña "Clave-Nueva-1"
 
     Ejemplos:
       | nueva        | motivo                       |
@@ -74,3 +92,22 @@ Característica: Restablecer la contraseña de un usuario
       | clave-de-ana | no tiene una letra mayúscula |
       | CLAVE-DE-ANA | no tiene una letra minúscula |
       | ClaveDeAna   | no tiene un símbolo especial |
+
+  Escenario: Quien no es admin del servidor no puede generar códigos
+    Dado que "marta" ya se registró con el código del equipo "K7QM-2XRD-9TFA"
+    Cuando "marta" intenta generar un código para restablecer la contraseña de "luis"
+    Entonces la generación del código se rechaza porque no es admin del servidor
+    Y no se emite el evento "PasswordResetIssued"
+
+  Escenario: Un admin del servidor desactivado no puede generar códigos
+    Dado que la cuenta "ana" está desactivada
+    Cuando "ana" intenta generar un código para restablecer la contraseña de "luis"
+    Entonces la generación del código se rechaza porque no es admin del servidor
+
+  Escenario: No se genera un código para una cuenta que no existe
+    Cuando "ana" intenta generar un código para restablecer la contraseña de "nadie"
+    Entonces la generación del código se rechaza porque la cuenta no existe
+
+  Escenario: El admin no genera un código para sí mismo, cambia su contraseña
+    Cuando "ana" intenta generar un código para restablecer la contraseña de "ana"
+    Entonces la generación del código se rechaza porque es su propia cuenta

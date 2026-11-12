@@ -13,8 +13,8 @@
 use std::future::Future;
 
 use crate::domain::{
-    Account, AccountId, IdentityEvent, Password, PasswordHash, Session, SessionId, SessionToken,
-    SessionTokenHash, TeamCode, Username,
+    Account, AccountId, IdentityEvent, Password, PasswordHash, PasswordReset, Session, SessionId,
+    SessionToken, SessionTokenHash, TeamCode, Username,
 };
 
 /// Failure of the storage behind a port (database down, disk full...).
@@ -140,7 +140,9 @@ pub trait TeamCodeGenerator {
     fn generate(&self) -> Result<TeamCode, SecurityError>;
 }
 
-/// Creates the secret tokens of sessions and hashes them.
+/// Creates secret tokens and hashes them: those of sessions, and the
+/// one-time codes to reset a password (E1-6), which are the same kind of
+/// secret.
 pub trait SessionTokens {
     /// A new token, impossible to guess.
     fn generate(&self) -> Result<SessionToken, SecurityError>;
@@ -188,6 +190,26 @@ pub trait SessionRepository {
     fn save(
         &self,
         session: &Session,
+        events: &[IdentityEvent],
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+}
+
+/// Persistence of the one-time codes to reset a password (E1-6).
+pub trait PasswordResetRepository {
+    fn find_by_token_hash(
+        &self,
+        token_hash: &SessionTokenHash,
+    ) -> impl Future<Output = Result<Option<PasswordReset>, StorageError>> + Send;
+
+    /// Saves a new code, or the changes of one that already exists, together
+    /// with the events that change produced, in one transaction. Two codes
+    /// never share a token hash: trying it is an error and stores nothing.
+    ///
+    /// Using a code is final: once a used code is stored, saving it again
+    /// changes nothing and stores none of the events.
+    fn save(
+        &self,
+        reset: &PasswordReset,
         events: &[IdentityEvent],
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
 }

@@ -25,5 +25,8 @@ pub use log_in::{LogIn, LogInCommand, LogInError, LoggedIn};
 pub use log_out::{LogOut, LogOutError};
 
 pub use register_account::{RegisterAccount, RegisterAccountCommand, RegisterAccountError};
-pub use reset_password::{ResetPassword, ResetPasswordCommand, ResetPasswordError};
+pub use reset_password::{
+    CompletePasswordReset, CompletePasswordResetCommand, CompletePasswordResetError,
+    IssuePasswordReset, IssuePasswordResetError, IssuedPasswordReset,
+};
 pub use view_team_code::{ViewTeamCode, ViewTeamCodeError};

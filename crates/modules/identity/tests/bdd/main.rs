@@ -11,12 +11,14 @@ mod support;
 use std::collections::HashMap;
 
 use ceiba_identity::application::{
-    AccountSummary, ChangePasswordError, ListAccountsError, LogInError, LogOutError,
-    PasswordChanged, RegisterAccountError, ResetPasswordError, SessionSummary, ViewTeamCodeError,
+    AccountSummary, ChangePasswordError, CompletePasswordResetError, IssuePasswordResetError,
+    ListAccountsError, LogInError, LogOutError, PasswordChanged, RegisterAccountError,
+    SessionSummary, ViewTeamCodeError,
 };
 use ceiba_identity::domain::{SessionId, SessionPolicy};
 use ceiba_identity::testing::{
-    FakePasswordHasher, FakeSessionTokens, InMemoryAccountRepository, InMemorySessionRepository,
+    FakePasswordHasher, FakeSessionTokens, InMemoryAccountRepository,
+    InMemoryPasswordResetRepository, InMemorySessionRepository,
 };
 use cucumber::World;
 use support::{FixedClock, QueuedIdGenerator, QueuedTeamCodeGenerator, RecordingEventPublisher};
@@ -49,8 +51,12 @@ pub struct IdentityWorld {
     /// Result of the last attempt to change a password.
     pub password_change: Option<Result<PasswordChanged, ChangePasswordError>>,
     /// Results of the password changes attempted at the same time.
-    /// Result of the last attempt to reset a password (E1-6).
-    pub password_reset: Option<Result<(), ResetPasswordError>>,
+    pub password_resets: InMemoryPasswordResetRepository,
+    /// The last one-time code an admin issued, and when it expires (E1-6).
+    pub reset_code: Option<String>,
+    pub reset_expiry: Option<ceiba_kernel::Timestamp>,
+    pub code_issue: Option<Result<(), IssuePasswordResetError>>,
+    pub code_use: Option<Result<(), CompletePasswordResetError>>,
     /// Result of the last attempt to list the accounts (E1-5).
     pub account_list: Option<Result<Vec<AccountSummary>, ListAccountsError>>,
     pub simultaneous_changes: Vec<Result<PasswordChanged, ChangePasswordError>>,

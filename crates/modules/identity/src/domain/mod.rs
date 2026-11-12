@@ -6,6 +6,7 @@
 mod account;
 mod events;
 mod password;
+mod password_reset;
 mod session;
 mod team_code;
 
@@ -14,6 +15,7 @@ pub use account::{
 };
 pub use events::IdentityEvent;
 pub use password::{Password, PasswordHash, PasswordPolicyViolation};
+pub use password_reset::{PasswordReset, PasswordResetId};
 pub use session::{
     DeviceName, Session, SessionId, SessionPolicy, SessionRenewal, SessionStatus, SessionToken,
     SessionTokenHash,
