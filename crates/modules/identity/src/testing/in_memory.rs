@@ -91,6 +91,15 @@ impl InMemoryAccountRepository {
         self.state.lock().unwrap().events.clone()
     }
 
+    /// Stores an account as it is, with no event, no membership and none of
+    /// the rules of the port: a shortcut for tests that need an account of
+    /// no organization, or one in a state no use case reaches yet.
+    pub fn insert_account_directly(&self, account: &Account) {
+        let mut state = self.state.lock().unwrap();
+        state.accounts.retain(|stored| stored.id() != account.id());
+        state.accounts.push(account.clone());
+    }
+
     /// How many accounts are stored, active or not.
     pub fn account_count(&self) -> usize {
         self.state.lock().unwrap().accounts.len()
@@ -120,27 +129,28 @@ impl AccountRepository for InMemoryAccountRepository {
         yield_now().await;
         // Check and save under the same lock, with no await in between.
         let mut state = self.state.lock().unwrap();
-        match state.taken_by_another(account) {
-            Some(Taken::Username) => return Ok(SaveOutcome::UsernameTaken),
-            Some(Taken::Email) => return Ok(SaveOutcome::EmailTaken),
-            None => {}
-        }
-        // A copy read before a password change does not overwrite it.
-        let stale = state.accounts.iter().any(|stored| {
+        // Only an account already stored is updated, and a copy read before
+        // a password change does not overwrite it.
+        let Some(position) = state.accounts.iter().position(|stored| {
             let version = stored.credential_version();
             let same_password = version == account.credential_version()
                 && stored.password_hash() == account.password_hash();
             let next_password = version.checked_add(1) == Some(account.credential_version());
-            stored.id() == account.id() && !same_password && !next_password
-        });
-        if stale {
+            stored.id() == account.id() && (same_password || next_password)
+        }) else {
             return Ok(SaveOutcome::Stale);
+        };
+        if state.accounts[position].username() != account.username() {
+            return Err(StorageError {
+                message: "the username of an account does not change".to_owned(),
+            });
+        }
+        if state.taken_by_another(account) == Some(Taken::Email) {
+            return Ok(SaveOutcome::EmailTaken);
         }
         // Events first: if they cannot be stored, the account is not either.
         state.append(events)?;
-        // Same identifier: it is an update of the account already stored.
-        state.accounts.retain(|a| a.id() != account.id());
-        state.accounts.push(account.clone());
+        state.accounts[position] = account.clone();
         Ok(SaveOutcome::Saved)
     }
 

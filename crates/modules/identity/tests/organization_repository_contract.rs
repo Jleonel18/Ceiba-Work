@@ -123,6 +123,7 @@ fn founding_refuses_a_taken_username_or_email() {
     block_on(contract::founding_refuses_a_taken_username_or_email(
         &accounts.organizations(),
         &accounts,
+        async |account: &ceiba_identity::domain::Account| accounts.insert_account_directly(account),
         stored_event_ids(&accounts),
     ));
 }
@@ -153,6 +154,16 @@ fn register_member_refuses_a_taken_username_or_email() {
 fn an_event_that_cannot_be_stored_leaves_nothing() {
     let accounts = InMemoryAccountRepository::default();
     block_on(contract::an_event_that_cannot_be_stored_leaves_nothing(
+        &accounts.organizations(),
+        &accounts,
+        stored_event_ids(&accounts),
+    ));
+}
+
+#[test]
+fn a_membership_of_another_account_is_refused() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::a_membership_of_another_account_is_refused(
         &accounts.organizations(),
         &accounts,
         stored_event_ids(&accounts),

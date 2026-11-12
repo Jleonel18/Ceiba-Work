@@ -19,6 +19,7 @@ mod in_memory_sessions;
 pub mod organization_repository_contract;
 pub mod password_hasher_contract;
 pub mod password_reset_repository_contract;
+mod seed;
 pub mod session_repository_contract;
 
 pub use fake_password_hasher::FakePasswordHasher;

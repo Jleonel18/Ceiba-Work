@@ -90,6 +90,18 @@ impl OrganizationRole {
             Self::Member => matches!(action, ViewMembers),
         }
     }
+
+    /// Whether someone else may issue a password reset for a person who
+    /// has this role in any organization (D21). An Owner's password is
+    /// theirs alone: no admin of any organization may take it from them.
+    /// This is about the person receiving the code; whether the actor may
+    /// issue it at all is [`Self::allows`].
+    pub fn accepts_password_reset_by_others(self) -> bool {
+        match self {
+            Self::Owner => false,
+            Self::Admin | Self::Member => true,
+        }
+    }
 }
 
 /// The code given to join is not the team code of the organization.
@@ -312,6 +324,13 @@ mod tests {
             AccountId::new(new_id()),
             at("2026-11-12T10:00:00Z"),
         )
+    }
+
+    #[test]
+    fn nobody_else_may_reset_the_password_of_an_owner() {
+        assert!(!OrganizationRole::Owner.accepts_password_reset_by_others());
+        assert!(OrganizationRole::Admin.accepts_password_reset_by_others());
+        assert!(OrganizationRole::Member.accepts_password_reset_by_others());
     }
 
     #[test]

@@ -15,7 +15,7 @@ fn a_saved_session_is_found_by_token_hash_and_by_id() {
     let accounts = InMemoryAccountRepository::default();
     block_on(contract::a_saved_session_is_found_by_token_hash_and_by_id(
         &InMemorySessionRepository::default(),
-        &accounts,
+        &accounts.organizations(),
     ));
 }
 
@@ -24,7 +24,7 @@ fn an_unknown_session_is_not_found() {
     let accounts = InMemoryAccountRepository::default();
     block_on(contract::an_unknown_session_is_not_found(
         &InMemorySessionRepository::default(),
-        &accounts,
+        &accounts.organizations(),
     ));
 }
 
@@ -33,7 +33,7 @@ fn sessions_are_listed_by_account() {
     let accounts = InMemoryAccountRepository::default();
     block_on(contract::sessions_are_listed_by_account(
         &InMemorySessionRepository::default(),
-        &accounts,
+        &accounts.organizations(),
     ));
 }
 
@@ -42,7 +42,7 @@ fn saving_a_session_again_updates_it() {
     let accounts = InMemoryAccountRepository::default();
     block_on(contract::saving_a_session_again_updates_it(
         &InMemorySessionRepository::default(),
-        &accounts,
+        &accounts.organizations(),
     ));
 }
 
@@ -51,7 +51,7 @@ fn an_older_copy_never_lowers_the_credential_version() {
     let accounts = InMemoryAccountRepository::default();
     block_on(contract::an_older_copy_never_lowers_the_credential_version(
         &InMemorySessionRepository::default(),
-        &accounts,
+        &accounts.organizations(),
     ));
 }
 
@@ -60,7 +60,7 @@ fn two_sessions_never_share_a_token_hash() {
     let accounts = InMemoryAccountRepository::default();
     block_on(contract::two_sessions_never_share_a_token_hash(
         &InMemorySessionRepository::default(),
-        &accounts,
+        &accounts.organizations(),
     ));
 }
 
@@ -70,7 +70,7 @@ fn the_events_are_stored_with_the_session() {
     let accounts = InMemoryAccountRepository::default();
     block_on(contract::the_events_are_stored_with_the_session(
         &sessions,
-        &accounts,
+        &accounts.organizations(),
         stored_event_ids(&sessions),
     ));
 }
@@ -82,7 +82,7 @@ fn an_event_that_cannot_be_stored_leaves_the_session_as_it_was() {
     block_on(
         contract::an_event_that_cannot_be_stored_leaves_the_session_as_it_was(
             &sessions,
-            &accounts,
+            &accounts.organizations(),
             stored_event_ids(&sessions),
         ),
     );
@@ -95,7 +95,7 @@ fn a_revoked_session_is_never_overwritten_by_an_older_copy() {
     block_on(
         contract::a_revoked_session_is_never_overwritten_by_an_older_copy(
             &sessions,
-            &accounts,
+            &accounts.organizations(),
             stored_event_ids(&sessions),
         ),
     );

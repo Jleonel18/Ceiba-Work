@@ -24,17 +24,14 @@ pub struct StorageError {
     pub message: String,
 }
 
-/// What happened when trying to save an account.
+/// What happened when trying to save the changes of an account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveOutcome {
     Saved,
-    /// Another account already has that username, so nothing was saved.
-    UsernameTaken,
-    /// Another account already has that email, so nothing was saved. When
-    /// both are taken, the answer is [`Self::UsernameTaken`].
+    /// Another account already has that email, so nothing was saved.
     EmailTaken,
-    /// The stored account changed its password after this copy was read, so
-    /// nothing was saved.
+    /// The stored account changed its password after this copy was read, or
+    /// it is not stored at all, so nothing was saved.
     Stale,
 }
 
@@ -52,20 +49,19 @@ pub trait AccountRepository {
         username: &Username,
     ) -> impl Future<Output = Result<Option<Account>, StorageError>> + Send;
 
-    /// Saves a new account, or the changes of one that already exists,
-    /// together with the events that change produced.
+    /// Saves the changes of an account that is already stored, together with
+    /// the events that change produced. It never creates an account: one
+    /// that is not stored gets [`SaveOutcome::Stale`] and nothing is saved.
+    /// The username never changes here.
     ///
     /// Account and events are stored in one transaction: either all of them
     /// are saved or none is. A refused save stores no event.
     ///
-    /// An email belongs to one account only, too, with the same guarantee.
+    /// An email belongs to one account only: a change to an email that
+    /// another account has gets [`SaveOutcome::EmailTaken`].
     ///
-    /// A username belongs to one account only. The check and the save are
-    /// one atomic operation: when several accounts with the same username
-    /// are saved at the same time, exactly one gets [`SaveOutcome::Saved`].
-    ///
-    /// A copy read before a password change never overwrites it. An account
-    /// that already exists is only updated in two cases: the stored one has
+    /// A copy read before a password change never overwrites it. The stored
+    /// account is only updated in two cases: it has
     /// the credential version and the password hash of `account` (the
     /// password is not changing), or it is exactly one version behind
     /// (`account` is changing the password it was read with). Otherwise the

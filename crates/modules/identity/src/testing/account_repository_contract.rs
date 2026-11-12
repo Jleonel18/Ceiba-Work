@@ -11,12 +11,15 @@
 //! storage, the identifiers of every event stored so far.
 //!
 //! Accounts are born with their first membership through
-//! `OrganizationRepository`; here they are saved on their own, which the
-//! port allows, to test the account alone.
+//! `OrganizationRepository`, so the cases store the accounts they need
+//! there, with no event, and test here how their changes are saved. Whether
+//! a username or an email is taken when an account is born is part of the
+//! contract of that port.
 
 use ceiba_kernel::{Id, Timestamp};
 
-use crate::application::ports::{AccountRepository, SaveOutcome};
+use super::seed::store_account;
+use crate::application::ports::{AccountRepository, OrganizationRepository, SaveOutcome};
 use crate::domain::{Account, AccountId, Email, IdentityEvent, PasswordHash, SessionId, Username};
 
 /// An instant with milliseconds, to catch a storage that drops them.
@@ -24,7 +27,7 @@ fn now() -> Timestamp {
     Timestamp::parse_rfc3339("2026-11-10T15:00:00.123Z").unwrap()
 }
 
-/// A brand-new account, not saved yet, and the event of its registration.
+/// A brand-new account, not stored yet, and the event of its registration.
 fn registration(username: &str) -> (Account, IdentityEvent) {
     Account::register(
         AccountId::new(Id::new_v7(now())),
@@ -70,6 +73,28 @@ async fn stored_count<R: AccountRepository>(accounts: &R, ids: &[AccountId]) -> 
     accounts.find_by_ids(ids).await.unwrap().len()
 }
 
+/// A stored account, with a membership.
+async fn stored<O: OrganizationRepository>(organizations: &O, username: &str) -> Account {
+    let account = account(username);
+    store_account(organizations, &account).await;
+    account
+}
+
+/// The same account with another email: no use case changes it yet, but the
+/// port saves it.
+fn with_email(account: &Account, email: &str) -> Account {
+    Account::restore(
+        account.id(),
+        account.username().clone(),
+        Some(Email::new(email).unwrap()),
+        account.password_hash().clone(),
+        account.credential_version(),
+        account.is_active(),
+        account.created_at(),
+        later(),
+    )
+}
+
 pub async fn an_empty_repository_has_no_accounts<R: AccountRepository>(accounts: &R) {
     let found = accounts.find_by_username(&username("ana")).await.unwrap();
     assert!(found.is_none());
@@ -78,13 +103,15 @@ pub async fn an_empty_repository_has_no_accounts<R: AccountRepository>(accounts:
     assert!(accounts.find_by_ids(&[nobody]).await.unwrap().is_empty());
 }
 
-pub async fn a_saved_account_is_found_by_username_with_all_its_data<R: AccountRepository>(
+pub async fn a_saved_account_is_found_by_username_with_all_its_data<
+    O: OrganizationRepository,
+    R: AccountRepository,
+>(
+    organizations: &O,
     accounts: &R,
 ) {
-    let ana = account("ana");
-    let luis = account("luis");
-    assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Saved);
-    assert_eq!(accounts.save(&luis, &[]).await.unwrap(), SaveOutcome::Saved);
+    let ana = stored(organizations, "ana").await;
+    let luis = stored(organizations, "luis").await;
 
     for saved in [&ana, &luis] {
         let found = accounts
@@ -103,11 +130,12 @@ pub async fn a_saved_account_is_found_by_username_with_all_its_data<R: AccountRe
     }
 }
 
-pub async fn a_saved_account_is_found_by_id<R: AccountRepository>(accounts: &R) {
-    let ana = account("ana");
-    let luis = account("luis");
-    accounts.save(&ana, &[]).await.unwrap();
-    accounts.save(&luis, &[]).await.unwrap();
+pub async fn a_saved_account_is_found_by_id<O: OrganizationRepository, R: AccountRepository>(
+    organizations: &O,
+    accounts: &R,
+) {
+    stored(organizations, "ana").await;
+    let luis = stored(organizations, "luis").await;
 
     let found = accounts.find_by_id(luis.id()).await.unwrap();
     assert_eq!(found.map(|a| a.username().clone()), Some(username("luis")));
@@ -116,13 +144,13 @@ pub async fn a_saved_account_is_found_by_id<R: AccountRepository>(accounts: &R) 
     assert!(accounts.find_by_id(nobody).await.unwrap().is_none());
 }
 
-pub async fn accounts_are_found_by_their_ids<R: AccountRepository>(accounts: &R) {
-    let ana = account("ana");
-    let luis = account("luis");
-    let marta = account("marta");
-    for saved in [&ana, &luis, &marta] {
-        accounts.save(saved, &[]).await.unwrap();
-    }
+pub async fn accounts_are_found_by_their_ids<O: OrganizationRepository, R: AccountRepository>(
+    organizations: &O,
+    accounts: &R,
+) {
+    let ana = stored(organizations, "ana").await;
+    let luis = stored(organizations, "luis").await;
+    stored(organizations, "marta").await;
     let nobody = AccountId::new(Id::new_v7(now()));
 
     let found = accounts
@@ -149,86 +177,78 @@ pub async fn accounts_are_found_by_their_ids<R: AccountRepository>(accounts: &R)
     assert!(accounts.find_by_ids(&[]).await.unwrap().is_empty());
 }
 
-pub async fn save_refuses_a_username_taken_by_another_account<R: AccountRepository>(accounts: &R) {
-    let original = account("ana");
-    accounts.save(&original, &[]).await.unwrap();
-
-    let impostor = account("ana");
-    assert_eq!(
-        accounts.save(&impostor, &[]).await.unwrap(),
-        SaveOutcome::UsernameTaken
-    );
-
-    // The account that already had the username is untouched.
-    assert_eq!(stored_count(accounts, &[impostor.id()]).await, 0);
-    let found = accounts
-        .find_by_username(original.username())
+/// An account is born with its first membership, never here: saving one
+/// that is not stored saves nothing, not even its events.
+pub async fn save_never_creates_an_account<R: AccountRepository>(
+    accounts: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (ana, registered) = registration("ana");
+    let outcome = accounts
+        .save(&ana, std::slice::from_ref(&registered))
         .await
         .unwrap();
-    assert_eq!(found.map(|a| a.id()), Some(original.id()));
+    assert_eq!(outcome, SaveOutcome::Stale);
+    assert!(
+        accounts
+            .find_by_username(ana.username())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(stored_event_ids().await, []);
 }
 
-pub async fn save_refuses_an_email_taken_by_another_account<R: AccountRepository>(accounts: &R) {
-    let ana = account("ana");
-    assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Saved);
-
-    let (other, _) = Account::register(
-        AccountId::new(Id::new_v7(now())),
-        Id::new_v7(now()),
-        username("luis"),
-        Email::new("ANA@ejemplo.com").unwrap(),
-        PasswordHash::new("hash-of-luis"),
-        now(),
-    );
-    assert_eq!(
-        accounts.save(&other, &[]).await.unwrap(),
-        SaveOutcome::EmailTaken
-    );
-    assert_eq!(stored_count(accounts, &[ana.id(), other.id()]).await, 1);
-}
-
-pub async fn a_taken_username_is_reported_before_a_taken_email<R: AccountRepository>(accounts: &R) {
-    let ana = account("ana");
-    accounts.save(&ana, &[]).await.unwrap();
-    // Same username and same email as ana, another account.
-    let twin = account("ana");
-    assert_eq!(
-        accounts.save(&twin, &[]).await.unwrap(),
-        SaveOutcome::UsernameTaken
-    );
-}
-
-pub async fn simultaneous_saves_of_one_username_save_exactly_one<R: AccountRepository>(
+pub async fn save_refuses_an_email_taken_by_another_account<
+    O: OrganizationRepository,
+    R: AccountRepository,
+>(
+    organizations: &O,
     accounts: &R,
 ) {
-    let (one, one_registered) = registration("luis");
-    let (other, other_registered) = registration("luis");
-    assert_ne!(one.id(), other.id());
+    stored(organizations, "ana").await;
+    let luis = stored(organizations, "luis").await;
 
-    let (first, second) = futures::join!(
-        accounts.save(&one, std::slice::from_ref(&one_registered)),
-        accounts.save(&other, std::slice::from_ref(&other_registered)),
+    let changed = with_email(&luis, "ANA@ejemplo.com");
+    assert_eq!(
+        accounts.save(&changed, &[]).await.unwrap(),
+        SaveOutcome::EmailTaken
     );
+    let found = accounts.find_by_id(luis.id()).await.unwrap().unwrap();
+    assert_eq!(found.email(), luis.email());
 
-    let mut outcomes = [first.unwrap(), second.unwrap()];
-    outcomes.sort_by_key(|outcome| *outcome == SaveOutcome::UsernameTaken);
-    assert_eq!(outcomes, [SaveOutcome::Saved, SaveOutcome::UsernameTaken]);
-    assert_eq!(stored_count(accounts, &[one.id(), other.id()]).await, 1);
+    // An email nobody has is saved.
+    let changed = with_email(&luis, "luis@otro.com");
+    assert_eq!(
+        accounts.save(&changed, &[]).await.unwrap(),
+        SaveOutcome::Saved
+    );
+    let found = accounts.find_by_id(luis.id()).await.unwrap().unwrap();
+    assert_eq!(found.email(), changed.email());
 }
 
-pub async fn saving_the_same_account_again_updates_it<R: AccountRepository>(accounts: &R) {
-    let ana = account("ana");
+pub async fn saving_the_same_account_again_updates_it<
+    O: OrganizationRepository,
+    R: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &R,
+) {
+    let ana = stored(organizations, "ana").await;
     assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Saved);
     assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Saved);
     assert_eq!(stored_count(accounts, &[ana.id()]).await, 1);
 }
 
-pub async fn a_changed_password_is_stored_with_its_event<R: AccountRepository>(
+pub async fn a_changed_password_is_stored_with_its_event<
+    O: OrganizationRepository,
+    R: AccountRepository,
+>(
+    organizations: &O,
     accounts: &R,
     stored_event_ids: impl AsyncFn() -> Vec<Id>,
 ) {
-    let mut ana = account("ana");
-    assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Saved);
+    let mut ana = stored(organizations, "ana").await;
 
     let later = later();
     let changed = change_password(&mut ana, "another-hash");
@@ -246,12 +266,15 @@ pub async fn a_changed_password_is_stored_with_its_event<R: AccountRepository>(
     assert_eq!(stored_event_ids().await, [changed.id()]);
 }
 
-pub async fn a_copy_read_before_a_password_change_does_not_overwrite_it<R: AccountRepository>(
+pub async fn a_copy_read_before_a_password_change_does_not_overwrite_it<
+    O: OrganizationRepository,
+    R: AccountRepository,
+>(
+    organizations: &O,
     accounts: &R,
     stored_event_ids: impl AsyncFn() -> Vec<Id>,
 ) {
-    let ana = account("ana");
-    assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Saved);
+    let ana = stored(organizations, "ana").await;
 
     // Two copies of the same stored account, each with its own new password.
     let mut first = ana.clone();
@@ -286,12 +309,15 @@ pub async fn a_copy_read_before_a_password_change_does_not_overwrite_it<R: Accou
     );
 }
 
-pub async fn simultaneous_password_changes_save_exactly_one<R: AccountRepository>(
+pub async fn simultaneous_password_changes_save_exactly_one<
+    O: OrganizationRepository,
+    R: AccountRepository,
+>(
+    organizations: &O,
     accounts: &R,
     stored_event_ids: impl AsyncFn() -> Vec<Id>,
 ) {
-    let ana = account("ana");
-    assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Saved);
+    let ana = stored(organizations, "ana").await;
 
     let mut first = ana.clone();
     let mut second = ana.clone();
@@ -315,80 +341,110 @@ pub async fn simultaneous_password_changes_save_exactly_one<R: AccountRepository
     assert_eq!(stored_event_ids().await, [event.id()]);
 }
 
-pub async fn the_events_are_stored_with_the_account<R: AccountRepository>(
+pub async fn the_events_are_stored_with_the_account<
+    O: OrganizationRepository,
+    R: AccountRepository,
+>(
+    organizations: &O,
     accounts: &R,
     stored_event_ids: impl AsyncFn() -> Vec<Id>,
 ) {
+    let mut ana = stored(organizations, "ana").await;
+    let mut luis = stored(organizations, "luis").await;
     assert_eq!(stored_event_ids().await, []);
 
-    let (ana, ana_registered) = registration("ana");
+    let ana_changed = change_password(&mut ana, "ana-hash");
     let outcome = accounts
-        .save(&ana, std::slice::from_ref(&ana_registered))
+        .save(&ana, std::slice::from_ref(&ana_changed))
         .await
         .unwrap();
     assert_eq!(outcome, SaveOutcome::Saved);
-    assert_eq!(stored_event_ids().await, [ana_registered.id()]);
+    assert_eq!(stored_event_ids().await, [ana_changed.id()]);
 
-    let (luis, luis_registered) = registration("luis");
+    let luis_changed = change_password(&mut luis, "luis-hash");
     let outcome = accounts
-        .save(&luis, std::slice::from_ref(&luis_registered))
+        .save(&luis, std::slice::from_ref(&luis_changed))
         .await
         .unwrap();
     assert_eq!(outcome, SaveOutcome::Saved);
     assert_eq!(
         sorted(stored_event_ids().await),
-        sorted(vec![ana_registered.id(), luis_registered.id()])
+        sorted(vec![ana_changed.id(), luis_changed.id()])
     );
 }
 
-pub async fn a_refused_save_stores_no_event<R: AccountRepository>(
+pub async fn a_refused_save_stores_no_event<O: OrganizationRepository, R: AccountRepository>(
+    organizations: &O,
     accounts: &R,
     stored_event_ids: impl AsyncFn() -> Vec<Id>,
 ) {
-    let (ana, ana_registered) = registration("ana");
+    let ana = stored(organizations, "ana").await;
+    let mut first = ana.clone();
+    let first_changed = change_password(&mut first, "first-hash");
     accounts
-        .save(&ana, std::slice::from_ref(&ana_registered))
+        .save(&first, std::slice::from_ref(&first_changed))
         .await
         .unwrap();
 
-    // Username already taken.
-    let (impostor, impostor_registered) = registration("ana");
+    // A stale copy.
+    let mut stale = ana.clone();
+    let stale_changed = change_password(&mut stale, "stale-hash");
     let outcome = accounts
-        .save(&impostor, std::slice::from_ref(&impostor_registered))
+        .save(&stale, std::slice::from_ref(&stale_changed))
         .await
         .unwrap();
-    assert_eq!(outcome, SaveOutcome::UsernameTaken);
+    assert_eq!(outcome, SaveOutcome::Stale);
 
-    assert_eq!(stored_event_ids().await, [ana_registered.id()]);
+    // An email already taken.
+    let luis = stored(organizations, "luis").await;
+    let mut changed = with_email(&luis, "ana@ejemplo.com");
+    let changed_event = change_password(&mut changed, "luis-hash");
+    let outcome = accounts
+        .save(&changed, std::slice::from_ref(&changed_event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOutcome::EmailTaken);
+
+    assert_eq!(stored_event_ids().await, [first_changed.id()]);
 }
 
 /// The heart of the transaction: an event that cannot be stored (here, one
-/// whose identifier is repeated) takes the account down with it.
-pub async fn an_event_that_cannot_be_stored_leaves_no_account<R: AccountRepository>(
+/// whose identifier is repeated) takes the change of the account down with
+/// it.
+pub async fn an_event_that_cannot_be_stored_leaves_the_account_as_it_was<
+    O: OrganizationRepository,
+    R: AccountRepository,
+>(
+    organizations: &O,
     accounts: &R,
     stored_event_ids: impl AsyncFn() -> Vec<Id>,
 ) {
-    let (ana, ana_registered) = registration("ana");
-    let twice = [ana_registered.clone(), ana_registered.clone()];
-    assert!(accounts.save(&ana, &twice).await.is_err());
-    assert_eq!(stored_count(accounts, &[ana.id()]).await, 0);
+    let ana = stored(organizations, "ana").await;
+    let mut changed = ana.clone();
+    let event = change_password(&mut changed, "another-hash");
+    let twice = [event.clone(), event.clone()];
+    assert!(accounts.save(&changed, &twice).await.is_err());
+    let found = accounts.find_by_id(ana.id()).await.unwrap().unwrap();
+    assert_eq!(found.password_hash(), ana.password_hash());
+    assert_eq!(found.credential_version(), ana.credential_version());
     assert_eq!(stored_event_ids().await, []);
 
     accounts
-        .save(&ana, std::slice::from_ref(&ana_registered))
+        .save(&changed, std::slice::from_ref(&event))
         .await
         .unwrap();
 
-    // An event that is already stored, attached to another account.
-    let luis = account("luis");
+    // An event that is already stored, attached to another change.
+    let luis = stored(organizations, "luis").await;
+    let mut luis_changed = luis.clone();
+    change_password(&mut luis_changed, "luis-hash");
     assert!(
         accounts
-            .save(&luis, std::slice::from_ref(&ana_registered))
+            .save(&luis_changed, std::slice::from_ref(&event))
             .await
             .is_err()
     );
-    let found = accounts.find_by_username(luis.username()).await.unwrap();
-    assert!(found.is_none());
-    assert_eq!(stored_count(accounts, &[ana.id(), luis.id()]).await, 1);
-    assert_eq!(stored_event_ids().await, [ana_registered.id()]);
+    let found = accounts.find_by_id(luis.id()).await.unwrap().unwrap();
+    assert_eq!(found.password_hash(), luis.password_hash());
+    assert_eq!(stored_event_ids().await, [event.id()]);
 }

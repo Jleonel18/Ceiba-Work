@@ -16,7 +16,7 @@ use ceiba_kernel::{Id, Timestamp};
 
 use crate::application::ports::{
     AccountRepository, FoundingOutcome, OrganizationRepository, RegisterMemberOutcome,
-    SaveMemberOutcome, SaveOutcome,
+    SaveMemberOutcome,
 };
 use crate::domain::{
     Account, AccountId, Email, IdentityEvent, Organization, OrganizationId, OrganizationMember,
@@ -357,18 +357,23 @@ pub async fn simultaneous_foundings_with_one_username_save_exactly_one<
     assert!(found.is_some());
 }
 
+/// `store_account_alone` stores an account of no organization behind the
+/// ports' back: no port makes one, and with one organization per server an
+/// account with a membership means founding is refused for that first.
 pub async fn founding_refuses_a_taken_username_or_email<
     O: OrganizationRepository,
     A: AccountRepository,
 >(
     organizations: &O,
     accounts: &A,
+    store_account_alone: impl AsyncFn(&Account),
     stored_event_ids: impl AsyncFn() -> Vec<Id>,
 ) {
-    // An account of no organization: nothing makes one yet, but an account
-    // is global and its username and email are unique in the server.
+    // An account of no organization: nothing makes one yet (it will, when a
+    // member leaves their last one), but an account is global and its
+    // username and email are unique in the server.
     let (ana, _) = registration("ana");
-    assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Saved);
+    store_account_alone(&ana).await;
 
     let twin = founding("ana", "Ceiba", team_code());
     let outcome = organizations
@@ -407,6 +412,7 @@ pub async fn founding_refuses_a_taken_username_or_email<
             .unwrap()
             .is_none()
     );
+    assert!(accounts.find_by_id(luis.id()).await.unwrap().is_none());
     assert_eq!(stored_event_ids().await, []);
 }
 
@@ -498,6 +504,54 @@ pub async fn register_member_refuses_a_taken_username_or_email<
     assert_eq!(outcome, RegisterMemberOutcome::EmailTaken);
 
     assert!(accounts.find_by_id(luis.id()).await.unwrap().is_none());
+    let members = organizations
+        .list_members(ana.organization.id())
+        .await
+        .unwrap();
+    assert_eq!(members, std::slice::from_ref(&ana.owner));
+    assert_eq!(sorted(stored_event_ids().await), sorted(ids(&ana.events)));
+}
+
+/// A membership that is not the new account's, or a founding whose Owner
+/// belongs to another organization, is a mistake of the caller: it is an
+/// error and nothing is stored.
+pub async fn a_membership_of_another_account_is_refused<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    let bea = founding("bea", "Otra", another_team_code());
+    let result = organizations
+        .save_founding(&ana.account, &ana.organization, &bea.owner, &ana.events)
+        .await;
+    assert!(result.is_err(), "{result:?}");
+    assert!(
+        organizations
+            .find_by_id(ana.organization.id())
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    found(organizations, &ana).await;
+    let luis = joining(&ana.organization, "luis");
+    let marta = joining(&ana.organization, "marta");
+    let result = organizations
+        .register_member(&luis.account, &marta.member, &luis.events)
+        .await;
+    assert!(result.is_err(), "{result:?}");
+
+    assert!(
+        accounts
+            .find_by_id(luis.account.id())
+            .await
+            .unwrap()
+            .is_none()
+    );
     let members = organizations
         .list_members(ana.organization.id())
         .await

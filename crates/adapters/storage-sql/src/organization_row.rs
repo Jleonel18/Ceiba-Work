@@ -3,7 +3,7 @@
 
 use ceiba_identity::application::ports::StorageError;
 use ceiba_identity::domain::{
-    AccountId, Organization, OrganizationId, OrganizationMember, OrganizationName,
+    Account, AccountId, Organization, OrganizationId, OrganizationMember, OrganizationName,
     OrganizationRole, TeamCode,
 };
 use ceiba_kernel::Timestamp;
@@ -75,4 +75,21 @@ pub(crate) fn member_from_columns(
         created_at,
         updated_at,
     ))
+}
+
+/// A membership saved together with a new account must be that account's,
+/// in that organization (when one is given): anything else is a mistake of
+/// the caller, reported before touching the database.
+pub(crate) fn check_belongs(
+    account: &Account,
+    member: &OrganizationMember,
+    organization_id: Option<OrganizationId>,
+) -> Result<(), StorageError> {
+    let wrong_organization = organization_id.is_some_and(|id| id != member.organization_id());
+    if member.account_id() != account.id() || wrong_organization {
+        return Err(storage_error(
+            "the membership does not belong to the new account",
+        ));
+    }
+    Ok(())
 }

@@ -48,6 +48,32 @@ fn not_stored(what: &str) -> StorageError {
     }
 }
 
+/// A membership saved together with a new account must be that account's,
+/// in that organization: anything else is a mistake of the caller.
+fn check_belongs(
+    account: &Account,
+    member: &OrganizationMember,
+    organization_id: Option<OrganizationId>,
+) -> Result<(), StorageError> {
+    let wrong_organization = organization_id.is_some_and(|id| id != member.organization_id());
+    if member.account_id() != account.id() || wrong_organization {
+        return Err(StorageError {
+            message: "the membership does not belong to the new account".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// As the keys of a database would: an identifier is stored once.
+fn check_account_is_new(state: &State, account: &Account) -> Result<(), StorageError> {
+    if state.accounts.iter().any(|a| a.id() == account.id()) {
+        return Err(StorageError {
+            message: format!("account {} is already stored", account.id().as_id()),
+        });
+    }
+    Ok(())
+}
+
 impl OrganizationRepository for InMemoryOrganizationRepository {
     async fn save_founding(
         &self,
@@ -56,6 +82,7 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
         owner: &OrganizationMember,
         events: &[IdentityEvent],
     ) -> Result<FoundingOutcome, StorageError> {
+        check_belongs(account, owner, Some(organization.id()))?;
         yield_now().await;
         // Check and save under the same lock, with no await in between.
         let mut state = self.state();
@@ -67,6 +94,7 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
             Some(Taken::Email) => return Ok(FoundingOutcome::EmailTaken),
             None => {}
         }
+        check_account_is_new(&state, account)?;
         // Events first: if they cannot be stored, nothing else is either.
         state.append(events)?;
         state.accounts.push(account.clone());
@@ -81,6 +109,7 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
         member: &OrganizationMember,
         events: &[IdentityEvent],
     ) -> Result<RegisterMemberOutcome, StorageError> {
+        check_belongs(account, member, None)?;
         yield_now().await;
         let mut state = self.state();
         match state.taken_by_another(account) {
@@ -88,12 +117,7 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
             Some(Taken::Email) => return Ok(RegisterMemberOutcome::EmailTaken),
             None => {}
         }
-        // As the keys of a database would.
-        if state.accounts.iter().any(|a| a.id() == account.id()) {
-            return Err(StorageError {
-                message: format!("account {} is already stored", account.id().as_id()),
-            });
-        }
+        check_account_is_new(&state, account)?;
         let organization_id = member.organization_id();
         if !state
             .organizations

@@ -6,71 +6,78 @@ use ceiba_identity::testing::account_repository_contract as contract;
 use ceiba_kernel::Id;
 use futures::executor::block_on;
 
-fn repository() -> InMemoryAccountRepository {
-    InMemoryAccountRepository::default()
-}
-
 fn stored_event_ids(accounts: &InMemoryAccountRepository) -> impl AsyncFn() -> Vec<Id> {
     async || accounts.stored_events().iter().map(|e| e.id()).collect()
 }
 
 #[test]
 fn an_empty_repository_has_no_accounts() {
-    block_on(contract::an_empty_repository_has_no_accounts(&repository()));
+    block_on(contract::an_empty_repository_has_no_accounts(
+        &InMemoryAccountRepository::default(),
+    ));
+}
+
+#[test]
+fn save_never_creates_an_account() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::save_never_creates_an_account(
+        &accounts,
+        stored_event_ids(&accounts),
+    ));
 }
 
 #[test]
 fn a_saved_account_is_found_by_username_with_all_its_data() {
-    block_on(contract::a_saved_account_is_found_by_username_with_all_its_data(&repository()));
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::a_saved_account_is_found_by_username_with_all_its_data(
+            &accounts.organizations(),
+            &accounts,
+        ),
+    );
 }
 
 #[test]
 fn a_saved_account_is_found_by_id() {
-    block_on(contract::a_saved_account_is_found_by_id(&repository()));
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::a_saved_account_is_found_by_id(
+        &accounts.organizations(),
+        &accounts,
+    ));
 }
 
 #[test]
 fn accounts_are_found_by_their_ids() {
-    block_on(contract::accounts_are_found_by_their_ids(&repository()));
-}
-
-#[test]
-fn save_refuses_a_username_taken_by_another_account() {
-    block_on(contract::save_refuses_a_username_taken_by_another_account(
-        &repository(),
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::accounts_are_found_by_their_ids(
+        &accounts.organizations(),
+        &accounts,
     ));
 }
 
 #[test]
 fn save_refuses_an_email_taken_by_another_account() {
+    let accounts = InMemoryAccountRepository::default();
     block_on(contract::save_refuses_an_email_taken_by_another_account(
-        &repository(),
+        &accounts.organizations(),
+        &accounts,
     ));
-}
-
-#[test]
-fn a_taken_username_is_reported_before_a_taken_email() {
-    block_on(contract::a_taken_username_is_reported_before_a_taken_email(
-        &repository(),
-    ));
-}
-
-#[test]
-fn simultaneous_saves_of_one_username_save_exactly_one() {
-    block_on(contract::simultaneous_saves_of_one_username_save_exactly_one(&repository()));
 }
 
 #[test]
 fn saving_the_same_account_again_updates_it() {
+    let accounts = InMemoryAccountRepository::default();
     block_on(contract::saving_the_same_account_again_updates_it(
-        &repository(),
+        &accounts.organizations(),
+        &accounts,
     ));
 }
 
 #[test]
 fn a_changed_password_is_stored_with_its_event() {
-    let accounts = repository();
+    let accounts = InMemoryAccountRepository::default();
     block_on(contract::a_changed_password_is_stored_with_its_event(
+        &accounts.organizations(),
         &accounts,
         stored_event_ids(&accounts),
     ));
@@ -78,9 +85,10 @@ fn a_changed_password_is_stored_with_its_event() {
 
 #[test]
 fn a_copy_read_before_a_password_change_does_not_overwrite_it() {
-    let accounts = repository();
+    let accounts = InMemoryAccountRepository::default();
     block_on(
         contract::a_copy_read_before_a_password_change_does_not_overwrite_it(
+            &accounts.organizations(),
             &accounts,
             stored_event_ids(&accounts),
         ),
@@ -89,8 +97,9 @@ fn a_copy_read_before_a_password_change_does_not_overwrite_it() {
 
 #[test]
 fn simultaneous_password_changes_save_exactly_one() {
-    let accounts = repository();
+    let accounts = InMemoryAccountRepository::default();
     block_on(contract::simultaneous_password_changes_save_exactly_one(
+        &accounts.organizations(),
         &accounts,
         stored_event_ids(&accounts),
     ));
@@ -98,8 +107,9 @@ fn simultaneous_password_changes_save_exactly_one() {
 
 #[test]
 fn the_events_are_stored_with_the_account() {
-    let accounts = repository();
+    let accounts = InMemoryAccountRepository::default();
     block_on(contract::the_events_are_stored_with_the_account(
+        &accounts.organizations(),
         &accounts,
         stored_event_ids(&accounts),
     ));
@@ -107,18 +117,22 @@ fn the_events_are_stored_with_the_account() {
 
 #[test]
 fn a_refused_save_stores_no_event() {
-    let accounts = repository();
+    let accounts = InMemoryAccountRepository::default();
     block_on(contract::a_refused_save_stores_no_event(
+        &accounts.organizations(),
         &accounts,
         stored_event_ids(&accounts),
     ));
 }
 
 #[test]
-fn an_event_that_cannot_be_stored_leaves_no_account() {
-    let accounts = repository();
-    block_on(contract::an_event_that_cannot_be_stored_leaves_no_account(
-        &accounts,
-        stored_event_ids(&accounts),
-    ));
+fn an_event_that_cannot_be_stored_leaves_the_account_as_it_was() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::an_event_that_cannot_be_stored_leaves_the_account_as_it_was(
+            &accounts.organizations(),
+            &accounts,
+            stored_event_ids(&accounts),
+        ),
+    );
 }

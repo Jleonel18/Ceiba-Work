@@ -7,8 +7,8 @@ use super::ports::{
     SessionTokens, StorageError,
 };
 use crate::domain::{
-    Account, AccountId, IdentityEvent, OrganizationAction, OrganizationId, OrganizationRole,
-    Password, PasswordPolicyViolation, PasswordReset, PasswordResetId, SessionToken, Username,
+    Account, AccountId, IdentityEvent, OrganizationAction, OrganizationId, Password,
+    PasswordPolicyViolation, PasswordReset, PasswordResetId, SessionToken, Username,
 };
 
 /// A code that was just issued. The code is handed out only here: whoever
@@ -143,9 +143,9 @@ where
         {
             return Err(IssuePasswordResetError::AccountNotFound);
         }
-        if memberships
+        if !memberships
             .iter()
-            .any(|member| member.role() == OrganizationRole::Owner)
+            .all(|member| member.role().accepts_password_reset_by_others())
         {
             return Err(IssuePasswordResetError::TargetIsOwner);
         }
@@ -306,9 +306,9 @@ where
             // The password changed since the code was read: the code no
             // longer works, and this use of it did not happen.
             SaveOutcome::Stale => return Err(CompletePasswordResetError::InvalidCode),
-            // The username does not change here, so its own save cannot
-            // find it taken.
-            _ => {
+            // The email does not change here, so its own save cannot find
+            // it taken.
+            SaveOutcome::EmailTaken => {
                 return Err(CompletePasswordResetError::Storage(StorageError {
                     message: "the account could not be saved".to_owned(),
                 }));

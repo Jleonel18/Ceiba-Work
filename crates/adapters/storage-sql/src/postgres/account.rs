@@ -139,42 +139,33 @@ impl AccountRepository for PostgresAccountRepository {
         // Leaving this function before `commit` rolls everything back.
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
 
-        // One statement, so check and save are atomic. A conflict on the
-        // identifier is an update of that account; the other unique columns
-        // are the username and the email, so a unique violation means one of
-        // them is taken.
-        // When two accounts with one username arrive together, the second
-        // waits on the unique index until the first commits, then fails.
-        let query = sqlx::query(
-            "INSERT INTO account
-                 (id, username, email, password_hash, credential_version, active, created_at,
-                  updated_at)
-             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)
-             ON CONFLICT (id) DO UPDATE SET
-                 email = excluded.email,
-                 password_hash = excluded.password_hash,
-                 credential_version = excluded.credential_version,
-                 active = excluded.active,
-                 updated_at = excluded.updated_at
-             WHERE (account.credential_version = excluded.credential_version
-                    AND account.password_hash = excluded.password_hash)
-                OR account.credential_version = excluded.credential_version - 1",
-        );
-        match bind_account(query, account)
-            .execute(&mut *transaction)
-            .await
-        {
-            // The account exists but changed its password after this copy
-            // was read: the update did not apply.
+        // One statement, so check and save are atomic: only the stored
+        // account with the same password, or one version behind, is
+        // updated. An account that is not stored is never created here. The
+        // only other unique column it writes is the email.
+        let result = sqlx::query(
+            "UPDATE account
+             SET email = $2, password_hash = $3, credential_version = $4, active = $5,
+                 updated_at = $6
+             WHERE id = $1::uuid
+               AND ((credential_version = $4 AND password_hash = $3)
+                    OR credential_version = $4 - 1)",
+        )
+        .bind(account.id().as_id().to_string())
+        .bind(account.email().map(|email| email.as_str()))
+        .bind(account.password_hash().as_str())
+        .bind(i64::from(account.credential_version()))
+        .bind(account.is_active())
+        .bind(timestamp_to_sql(account.updated_at()))
+        .execute(&mut *transaction)
+        .await;
+        match result {
+            // The account changed its password after this copy was read, or
+            // it is not stored: nothing was updated.
             Ok(result) if result.rows_affected() == 0 => return Ok(SaveOutcome::Stale),
             Ok(_) => {}
             Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
-                drop(transaction);
-                return Ok(if username_is_taken(&self.pool, account).await? {
-                    SaveOutcome::UsernameTaken
-                } else {
-                    SaveOutcome::EmailTaken
-                });
+                return Ok(SaveOutcome::EmailTaken);
             }
             Err(error) => return Err(storage_error(error)),
         }

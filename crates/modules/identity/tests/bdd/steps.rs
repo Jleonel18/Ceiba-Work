@@ -391,8 +391,9 @@ async fn only_in_another_organization(world: &mut IdentityWorld, username: Strin
         PasswordHash::new("hash"),
         world.clock.now(),
     );
-    let outcome = world.accounts.save(&account, &[]).await.unwrap();
-    assert_eq!(outcome, SaveOutcome::Saved);
+    // An account is born in its first organization: here, the other one,
+    // which nothing can found yet (E18).
+    world.accounts.insert_account_directly(&account);
     let (other, owner) = other_organization(world, account.id());
     organizations(world).insert_directly(&other, &[owner]);
 }

@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 use ceiba_identity::application::ports::OrganizationRepository;
-use ceiba_identity::application::ports::{AccountRepository, SaveOutcome};
+use ceiba_identity::application::ports::{AccountRepository, FoundingOutcome};
 use ceiba_identity::domain::{
     Account, AccountId, Email, IdentityEvent, Organization, OrganizationId, OrganizationName,
     PasswordHash, TeamCode, Username,
@@ -30,6 +30,24 @@ fn ana() -> Account {
     ana_registers().0
 }
 
+/// Stores ana the way an account is born: founding her organization.
+async fn store_ana(storage: &SqliteStorage, ana: &Account) {
+    let (organization, owner, _) = Organization::found(
+        OrganizationId::new(Id::new_v7(now())),
+        Id::new_v7(now()),
+        OrganizationName::new("Ceiba").unwrap(),
+        TeamCode::parse("K7QM-2XRD-9TFA").unwrap(),
+        ana.id(),
+        now(),
+    );
+    let outcome = storage
+        .organizations()
+        .save_founding(ana, &organization, &owner, &[])
+        .await
+        .unwrap();
+    assert_eq!(outcome, FoundingOutcome::Saved);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn data_survives_closing_and_reopening_the_database() {
     let directory = tempfile::tempdir().unwrap();
@@ -37,10 +55,7 @@ async fn data_survives_closing_and_reopening_the_database() {
     let ana = ana();
 
     let storage = SqliteStorage::open(&path).await.unwrap();
-    assert_eq!(
-        storage.accounts().save(&ana, &[]).await.unwrap(),
-        SaveOutcome::Saved
-    );
+    store_ana(&storage, &ana).await;
     storage.close().await;
 
     // Reopening applies no migration twice and finds the account.
@@ -61,7 +76,7 @@ async fn the_database_file_is_private_to_its_owner() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
     let storage = SqliteStorage::open(&path).await.unwrap();
-    storage.accounts().save(&ana(), &[]).await.unwrap();
+    store_ana(&storage, &ana()).await;
 
     for entry in std::fs::read_dir(directory.path()).unwrap() {
         let entry = entry.unwrap();

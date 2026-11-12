@@ -10,7 +10,9 @@ use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 use super::account::{insert_account, insert_events, username_is_taken};
 use super::{timestamp_from_text, timestamp_to_text};
 use crate::error::storage_error;
-use crate::organization_row::{member_from_columns, organization_from_columns, role_to_text};
+use crate::organization_row::{
+    check_belongs, member_from_columns, organization_from_columns, role_to_text,
+};
 
 /// Organizations in the `organization` table of a SQLite database, their
 /// members in `organization_member` and their events in `change_event`. The
@@ -82,6 +84,7 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         owner: &OrganizationMember,
         events: &[IdentityEvent],
     ) -> Result<FoundingOutcome, StorageError> {
+        check_belongs(account, owner, Some(organization.id()))?;
         // Leaving this function before `commit` rolls everything back.
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
 
@@ -123,6 +126,7 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         member: &OrganizationMember,
         events: &[IdentityEvent],
     ) -> Result<RegisterMemberOutcome, StorageError> {
+        check_belongs(account, member, None)?;
         let transaction = self.pool.begin().await.map_err(storage_error)?;
         let mut transaction = match insert_new_account(&self.pool, transaction, account).await? {
             Ok(transaction) => transaction,
