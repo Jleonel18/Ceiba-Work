@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use ceiba_identity::application::ports::{AccountRepository, SessionRepository};
 use ceiba_identity::application::{
-    Authenticate, AuthenticateError, Authenticated, ListSessions, LogIn, LogInCommand, LogInError,
-    LogOut, LogOutError, RegisterAccount, RegisterAccountCommand, RegisterAccountError,
-    ViewTeamCode, ViewTeamCodeError,
+    Authenticate, AuthenticateError, Authenticated, ChangePassword, ChangePasswordCommand,
+    ChangePasswordError, ListSessions, LogIn, LogInCommand, LogInError, LogOut, LogOutError,
+    RegisterAccount, RegisterAccountCommand, RegisterAccountError, ViewTeamCode, ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
     Account, IdentityEvent, PasswordPolicyViolation, ServerRole, SessionPolicy, SessionStatus,
@@ -568,4 +568,122 @@ async fn sees_sessions(world: &mut IdentityWorld, step: &cucumber::gherkin::Step
         })
         .collect();
     assert_eq!(seen, expected);
+}
+
+// ---------------------------------------------------------------------------
+// Changing the password (E1-4)
+// ---------------------------------------------------------------------------
+
+async fn change_password(
+    world: &IdentityWorld,
+    username: &str,
+    device: &str,
+    current: &str,
+    new: &str,
+) -> Result<(), ChangePasswordError> {
+    // As the HTTP adapter will do: the token says who asks and from where.
+    let (token, _session_id) = device_session(world, device);
+    let authenticated = authenticate(world, &token).await.unwrap();
+    assert_eq!(
+        authenticated.account_id,
+        account_named(world, username).await.id()
+    );
+    ChangePassword::new(
+        &world.accounts,
+        &world.sessions,
+        &world.hasher,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(
+        authenticated.account_id,
+        authenticated.session_id,
+        ChangePasswordCommand {
+            current_password: current.to_owned(),
+            new_password: new.to_owned(),
+        },
+    )
+    .await
+}
+
+#[when(expr = "{string} cambia su contraseña desde {string} de {string} a {string}")]
+async fn changes_password(
+    world: &mut IdentityWorld,
+    username: String,
+    device: String,
+    current: String,
+    new: String,
+) {
+    change_password(world, &username, &device, &current, &new)
+        .await
+        .unwrap();
+}
+
+#[when(expr = "{string} intenta cambiar su contraseña desde {string} de {string} a {string}")]
+async fn tries_to_change_password(
+    world: &mut IdentityWorld,
+    username: String,
+    device: String,
+    current: String,
+    new: String,
+) {
+    world.password_change = Some(change_password(world, &username, &device, &current, &new).await);
+}
+
+#[then(expr = "{string} puede iniciar sesión con la contraseña {string}")]
+async fn can_log_in(world: &mut IdentityWorld, username: String, password: String) {
+    let result = log_in(world, &username, "otro dispositivo", &password).await;
+    assert!(result.is_ok(), "{:?}", result.err());
+}
+
+#[then(expr = "{string} no puede iniciar sesión con la contraseña {string}")]
+async fn cannot_log_in(world: &mut IdentityWorld, username: String, password: String) {
+    let result = log_in(world, &username, "otro dispositivo", &password).await;
+    assert_eq!(result.err(), Some(LogInError::InvalidCredentials));
+}
+
+#[then("el cambio se rechaza porque la contraseña actual no es correcta")]
+async fn change_has_wrong_current_password(world: &mut IdentityWorld) {
+    assert_eq!(
+        world.password_change,
+        Some(Err(ChangePasswordError::WrongCurrentPassword))
+    );
+}
+
+#[then(expr = "el cambio se rechaza porque la contraseña nueva {}")]
+async fn change_is_rejected_by_new_password(world: &mut IdentityWorld, reason: String) {
+    let violation = |violation| ChangePasswordError::Password(violation);
+    let expected = match reason.as_str() {
+        "tiene menos de 8 caracteres" => violation(PasswordPolicyViolation::TooShort),
+        "no tiene una letra mayúscula" => violation(PasswordPolicyViolation::MissingUppercase),
+        "no tiene una letra minúscula" => violation(PasswordPolicyViolation::MissingLowercase),
+        "no tiene un símbolo especial" => violation(PasswordPolicyViolation::MissingSymbol),
+        "es igual a la actual" => ChangePasswordError::SameAsCurrent,
+        other => panic!("unknown rejection reason {other:?}"),
+    };
+    assert_eq!(world.password_change, Some(Err(expected)));
+}
+
+#[then(expr = "se emiten {int} eventos {string} para la cuenta {string}")]
+async fn events_are_emitted(
+    world: &mut IdentityWorld,
+    expected: usize,
+    event_name: String,
+    username: String,
+) {
+    let account_id = account_named(world, &username).await.id();
+    let emitted = world
+        .events
+        .published()
+        .iter()
+        .filter(|event| event.name() == event_name && event.account_id() == account_id)
+        .count();
+    assert_eq!(emitted, expected);
+}
+
+#[then(expr = "no se emite el evento {string}")]
+async fn event_is_not_emitted(world: &mut IdentityWorld, event_name: String) {
+    let names: Vec<_> = world.events.published().iter().map(|e| e.name()).collect();
+    assert!(!names.contains(&event_name.as_str()), "{names:?}");
 }

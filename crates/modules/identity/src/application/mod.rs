@@ -5,6 +5,7 @@
 //! its role before touching the domain.
 
 mod authenticate;
+mod change_password;
 mod list_sessions;
 mod log_in;
 mod log_out;
@@ -13,6 +14,7 @@ mod register_account;
 mod view_team_code;
 
 pub use authenticate::{Authenticate, AuthenticateError, Authenticated};
+pub use change_password::{ChangePassword, ChangePasswordCommand, ChangePasswordError};
 pub use list_sessions::{ListSessions, SessionSummary};
 pub use log_in::{LogIn, LogInCommand, LogInError, LoggedIn};
 pub use log_out::{LogOut, LogOutError};

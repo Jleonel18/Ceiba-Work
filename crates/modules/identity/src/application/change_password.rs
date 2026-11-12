@@ -1,0 +1,155 @@
+use ceiba_kernel::{Clock, IdGenerator};
+
+use super::ports::{
+    AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SecurityError,
+    SessionRepository, StorageError,
+};
+use crate::domain::{Account, AccountId, Password, PasswordPolicyViolation, SessionId};
+
+/// Input of [`ChangePassword`]: raw data as typed by the person.
+pub struct ChangePasswordCommand {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+/// Why a password was not changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangePasswordError {
+    /// The account is gone or deactivated, or the session is not an active
+    /// one of that account: the client must log in again.
+    InvalidSession,
+    WrongCurrentPassword,
+    /// The new password is the current one.
+    SameAsCurrent,
+    Password(PasswordPolicyViolation),
+    Storage(StorageError),
+    Security(SecurityError),
+}
+
+impl From<PasswordPolicyViolation> for ChangePasswordError {
+    fn from(violation: PasswordPolicyViolation) -> Self {
+        Self::Password(violation)
+    }
+}
+
+impl From<StorageError> for ChangePasswordError {
+    fn from(error: StorageError) -> Self {
+        Self::Storage(error)
+    }
+}
+
+impl From<SecurityError> for ChangePasswordError {
+    fn from(error: SecurityError) -> Self {
+        Self::Security(error)
+    }
+}
+
+/// Use case: a person changes their own password (E1-4).
+///
+/// Their other sessions are closed, so whoever got in with the old password
+/// is left out; the session the change is made from keeps working.
+///
+/// Limiting failed attempts is up to the HTTP adapter.
+pub struct ChangePassword<'a, A, S, H, E, C, G> {
+    accounts: &'a A,
+    sessions: &'a S,
+    hasher: &'a H,
+    events: &'a E,
+    clock: &'a C,
+    ids: &'a G,
+}
+
+impl<'a, A, S, H, E, C, G> ChangePassword<'a, A, S, H, E, C, G>
+where
+    A: AccountRepository,
+    S: SessionRepository,
+    H: PasswordHasher,
+    E: EventPublisher,
+    C: Clock,
+    G: IdGenerator,
+{
+    pub fn new(
+        accounts: &'a A,
+        sessions: &'a S,
+        hasher: &'a H,
+        events: &'a E,
+        clock: &'a C,
+        ids: &'a G,
+    ) -> Self {
+        Self {
+            accounts,
+            sessions,
+            hasher,
+            events,
+            clock,
+            ids,
+        }
+    }
+
+    /// `actor` is the account that asks and `current_session` the session it
+    /// asks from, both as [`super::Authenticate`] returns them.
+    pub async fn execute(
+        &self,
+        actor: AccountId,
+        current_session: SessionId,
+        command: ChangePasswordCommand,
+    ) -> Result<(), ChangePasswordError> {
+        let now = self.clock.now();
+        let account = self.accounts.find_by_id(actor).await?;
+        let Some(mut account) = account.filter(Account::is_active) else {
+            return Err(ChangePasswordError::InvalidSession);
+        };
+        let sessions = self.sessions.list_by_account(actor).await?;
+        if !sessions
+            .iter()
+            .any(|session| session.id() == current_session && session.is_active(now))
+        {
+            return Err(ChangePasswordError::InvalidSession);
+        }
+
+        if !self
+            .hasher
+            .verify(&command.current_password, account.password_hash())?
+        {
+            return Err(ChangePasswordError::WrongCurrentPassword);
+        }
+        // The current password was just verified, so comparing the two texts
+        // is the same as comparing the new one with the stored hash.
+        if command.new_password == command.current_password {
+            return Err(ChangePasswordError::SameAsCurrent);
+        }
+        let new_hash = self.hasher.hash(&Password::new(&command.new_password)?)?;
+
+        // The other sessions are closed before the password is stored. If
+        // something fails halfway, the old password still works but nobody
+        // else stays logged in; the other order could leave them in.
+        for mut session in sessions {
+            if session.id() == current_session {
+                continue;
+            }
+            if let Some(event) = session.revoke(self.ids.generate(), now) {
+                self.sessions
+                    .save(&session, std::slice::from_ref(&event))
+                    .await?;
+                // Best effort: the event is already stored.
+                let _ = self.events.publish(event).await;
+            }
+        }
+
+        let event = account.change_password(self.ids.generate(), new_hash, now);
+        // Account and event are stored together or not at all.
+        let outcome = self
+            .accounts
+            .save(&account, std::slice::from_ref(&event))
+            .await?;
+        if outcome != SaveOutcome::Saved {
+            // The username of an account never changes, so its own save
+            // cannot find it taken.
+            return Err(ChangePasswordError::Storage(StorageError {
+                message: "the account could not be saved".to_owned(),
+            }));
+        }
+        let _ = self.events.publish(event).await;
+        Ok(())
+    }
+}
