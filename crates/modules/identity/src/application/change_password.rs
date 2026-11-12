@@ -25,8 +25,9 @@ pub enum PasswordChanged {
 }
 
 /// Why this request did not change the password. None of these stores the
-/// new password of this request; the password that works is the one the
-/// account had, except after [`Self::ChangedMeanwhile`].
+/// new password of this request, and that is all they say: another request
+/// may have changed the password at the same time. Only
+/// [`Self::ChangedMeanwhile`] says for sure that one did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangePasswordError {
     /// The account is gone or deactivated, or the session is not an active
