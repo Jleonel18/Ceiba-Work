@@ -4,7 +4,7 @@ use super::ports::{
     AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SecurityError,
     SessionRepository, StorageError,
 };
-use crate::domain::{Account, AccountId, Password, PasswordPolicyViolation, SessionId};
+use crate::domain::{Account, AccountId, Password, PasswordPolicyViolation, Session, SessionId};
 
 /// Input of [`ChangePassword`]: raw data as typed by the person.
 pub struct ChangePasswordCommand {
@@ -12,7 +12,20 @@ pub struct ChangePasswordCommand {
     pub new_password: String,
 }
 
-/// Why a password was not changed.
+/// A password that was changed, and whether the session it was changed from
+/// still works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasswordChanged {
+    /// The new password is stored and the current session keeps working.
+    CurrentSessionKept,
+    /// The new password is stored, but the current session does not work any
+    /// more: another change closed it at the same time, or keeping it failed.
+    /// The person logs in again with the new password.
+    LogInAgain,
+}
+
+/// Why a password was not changed. Any of these leaves the previous password
+/// as it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangePasswordError {
     /// The account is gone or deactivated, or the session is not an active
@@ -102,7 +115,7 @@ where
         actor: AccountId,
         current_session: SessionId,
         command: ChangePasswordCommand,
-    ) -> Result<(), ChangePasswordError> {
+    ) -> Result<PasswordChanged, ChangePasswordError> {
         let now = self.clock.now();
         let account = self.accounts.find_by_id(actor).await?;
         let Some(mut account) = account.filter(Account::is_active) else {
@@ -167,11 +180,28 @@ where
         }
         let _ = self.events.publish(event).await;
 
+        // The password is changed: from here on nothing is an error, so the
+        // caller never mistakes a changed password for an unchanged one.
         // Last, the session the change was made from follows the account.
-        // If this fails the password is changed all the same and the person
-        // logs in again with it.
         kept.keep_after_password_change(account.credential_version(), now);
-        self.sessions.save(&kept, &[]).await?;
-        Ok(())
+        Ok(self.keep(&kept, account.credential_version()).await)
+    }
+
+    /// Stores the session the change was made from and reads it back, since
+    /// a change running at the same time may have closed it. Anything short
+    /// of a working session asks the person to log in again.
+    async fn keep(&self, kept: &Session, credential_version: u32) -> PasswordChanged {
+        if self.sessions.save(kept, &[]).await.is_err() {
+            return PasswordChanged::LogInAgain;
+        }
+        let stored = self.sessions.find_by_id(kept.id()).await;
+        let works = matches!(stored, Ok(Some(session))
+            if session.is_active(self.clock.now())
+                && session.credential_version() == credential_version);
+        if works {
+            PasswordChanged::CurrentSessionKept
+        } else {
+            PasswordChanged::LogInAgain
+        }
     }
 }

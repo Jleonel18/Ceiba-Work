@@ -7,7 +7,8 @@ use ceiba_identity::application::ports::{AccountRepository, SessionRepository};
 use ceiba_identity::application::{
     Authenticate, AuthenticateError, Authenticated, ChangePassword, ChangePasswordCommand,
     ChangePasswordError, ListSessions, LogIn, LogInCommand, LogInError, LogOut, LogOutError,
-    RegisterAccount, RegisterAccountCommand, RegisterAccountError, ViewTeamCode, ViewTeamCodeError,
+    PasswordChanged, RegisterAccount, RegisterAccountCommand, RegisterAccountError, ViewTeamCode,
+    ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
     Account, IdentityEvent, PasswordPolicyViolation, ServerRole, SessionPolicy, SessionStatus,
@@ -591,7 +592,7 @@ async fn change_password(
     device: &str,
     current: &str,
     new: &str,
-) -> Result<(), ChangePasswordError> {
+) -> Result<PasswordChanged, ChangePasswordError> {
     let authenticated = authenticated_from(world, username, device).await;
     change_password_as(world, authenticated, current, new).await
 }
@@ -601,7 +602,7 @@ async fn change_password_as(
     authenticated: Authenticated,
     current: &str,
     new: &str,
-) -> Result<(), ChangePasswordError> {
+) -> Result<PasswordChanged, ChangePasswordError> {
     ChangePassword::new(
         &world.accounts,
         &world.sessions,
@@ -629,9 +630,8 @@ async fn changes_password(
     current: String,
     new: String,
 ) {
-    change_password(world, &username, &device, &current, &new)
-        .await
-        .unwrap();
+    world.password_change = Some(change_password(world, &username, &device, &current, &new).await);
+    assert!(world.password_change.as_ref().unwrap().is_ok());
 }
 
 #[when(expr = "{string} intenta cambiar su contraseña desde {string} de {string} a {string}")]
@@ -720,7 +720,7 @@ async fn changes_password_during_a_login(
         change_password_as(world, authenticated, &current, &new),
         log_in(world, &username, &other_device, &current),
     );
-    changed.unwrap();
+    assert_eq!(changed, Ok(PasswordChanged::CurrentSessionKept));
     let logged_in = logged_in.unwrap();
     // The race this scenario is about: the change did not close the session.
     let stored = world
@@ -794,4 +794,22 @@ async fn can_log_in_with_one_of(
         first.is_ok() != second.is_ok(),
         "exactly one of the two passwords must work"
     );
+}
+
+#[then("el cambio indica que la sesión actual sigue abierta")]
+async fn change_keeps_current_session(world: &mut IdentityWorld) {
+    assert_eq!(
+        world.password_change,
+        Some(Ok(PasswordChanged::CurrentSessionKept))
+    );
+}
+
+#[then("el cambio aceptado indica que hay que volver a iniciar sesión")]
+async fn accepted_change_asks_to_log_in_again(world: &mut IdentityWorld) {
+    let accepted: Vec<_> = world
+        .simultaneous_changes
+        .iter()
+        .filter(|result| result.is_ok())
+        .collect();
+    assert_eq!(accepted, [&Ok(PasswordChanged::LogInAgain)]);
 }

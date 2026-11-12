@@ -28,6 +28,7 @@ Característica: Cambiar la contraseña
     Entonces la sesión del "teléfono" ya no sirve
     Y la sesión del "navegador" ya no sirve
     Y con la sesión del "portátil" se reconoce a "ana"
+    Y el cambio indica que la sesión actual sigue abierta
     Y se emiten 2 eventos "SessionRevoked" para la cuenta "ana"
 
   Escenario: Cambiar la contraseña no toca las sesiones de otra persona
@@ -78,6 +79,7 @@ Característica: Cambiar la contraseña
     Cuando "ana" cambia su contraseña a la vez desde "portátil" a "Otra-Clave-Nueva" y desde "teléfono" a "Clave-Distinta-2"
     Entonces solo uno de los dos cambios se acepta
     Y el otro cambio se rechaza porque la contraseña cambió mientras tanto
+    Y el cambio aceptado indica que hay que volver a iniciar sesión
     Y se emite un solo evento "PasswordChanged" para la cuenta "ana"
     Y "ana" puede iniciar sesión con una sola de las contraseñas "Otra-Clave-Nueva" y "Clave-Distinta-2"
     Y "ana" no puede iniciar sesión con la contraseña "Clave-de-Prueba"

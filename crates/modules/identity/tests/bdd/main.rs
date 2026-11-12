@@ -11,8 +11,8 @@ mod support;
 use std::collections::HashMap;
 
 use ceiba_identity::application::{
-    ChangePasswordError, LogInError, LogOutError, RegisterAccountError, SessionSummary,
-    ViewTeamCodeError,
+    ChangePasswordError, LogInError, LogOutError, PasswordChanged, RegisterAccountError,
+    SessionSummary, ViewTeamCodeError,
 };
 use ceiba_identity::domain::{SessionId, SessionPolicy};
 use ceiba_identity::testing::{
@@ -47,9 +47,9 @@ pub struct IdentityWorld {
     pub logout: Option<Result<(), LogOutError>>,
     pub session_list: Option<Vec<SessionSummary>>,
     /// Result of the last attempt to change a password.
-    pub password_change: Option<Result<(), ChangePasswordError>>,
+    pub password_change: Option<Result<PasswordChanged, ChangePasswordError>>,
     /// Results of the password changes attempted at the same time.
-    pub simultaneous_changes: Vec<Result<(), ChangePasswordError>>,
+    pub simultaneous_changes: Vec<Result<PasswordChanged, ChangePasswordError>>,
 }
 
 fn main() {
