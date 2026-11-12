@@ -116,7 +116,8 @@ pub enum EmailViolation {
 pub struct Email(String);
 
 impl Email {
-    /// Maximum number of characters, the limit of an address in SMTP.
+    /// Maximum length in bytes (UTF-8), the limit of an address in SMTP.
+    /// An accented letter takes two.
     pub const MAX_LENGTH: usize = 254;
 
     pub fn new(text: &str) -> Result<Self, EmailViolation> {
@@ -124,7 +125,7 @@ impl Email {
         if value.is_empty() {
             return Err(EmailViolation::Missing);
         }
-        if value.chars().count() > Self::MAX_LENGTH {
+        if value.len() > Self::MAX_LENGTH {
             return Err(EmailViolation::TooLong);
         }
         let Some((local, domain)) = value.split_once('@') else {
@@ -142,11 +143,11 @@ impl Email {
 }
 
 /// The name before the `@`, in the unquoted form of SMTP (RFC 5321): at most
-/// 64 characters, dot-separated runs of letters, digits and the symbols an
+/// 64 bytes (UTF-8, so fewer characters when they are accented), dot-separated runs of letters, digits and the symbols an
 /// address may have, with no dot at either end or two in a row.
 fn is_local_part(local: &str) -> bool {
     const SYMBOLS: &str = "!#$%&'*+/=?^_`{|}~-";
-    local.chars().count() <= 64
+    local.len() <= 64
         && local.split('.').all(|run| {
             !run.is_empty()
                 && run
@@ -156,14 +157,13 @@ fn is_local_part(local: &str) -> bool {
 }
 
 /// The domain after the `@`: at least two dot-separated labels of letters,
-/// digits and hyphens, each of 1 to 63 characters and without a hyphen at
+/// digits and hyphens, each of 1 to 63 bytes (UTF-8) and without a hyphen at
 /// either end.
 fn is_domain(domain: &str) -> bool {
     let labels: Vec<&str> = domain.split('.').collect();
     labels.len() >= 2
         && labels.iter().all(|label| {
-            let length = label.chars().count();
-            (1..=63).contains(&length)
+            (1..=63).contains(&label.len())
                 && !label.starts_with('-')
                 && !label.ends_with('-')
                 && label.chars().all(|c| c.is_alphanumeric() || c == '-')
@@ -380,6 +380,33 @@ mod tests {
             assert_eq!(Email::new(text), Err(EmailViolation::Malformed), "{text}");
         }
         let long = format!("{}@ejemplo.com", "a".repeat(250));
+        assert_eq!(Email::new(&long), Err(EmailViolation::TooLong));
+    }
+
+    #[test]
+    fn the_limits_count_bytes_not_characters() {
+        // 32 accented letters are 64 bytes: the most a name can have.
+        let name = "é".repeat(32);
+        assert!(Email::new(&format!("{name}@ejemplo.com")).is_ok());
+        // 33 are 33 characters but 66 bytes.
+        let name = "é".repeat(33);
+        assert_eq!(
+            Email::new(&format!("{name}@ejemplo.com")),
+            Err(EmailViolation::Malformed)
+        );
+
+        let label = "ñ".repeat(31);
+        assert!(Email::new(&format!("ana@{label}.com")).is_ok());
+        let label = "ñ".repeat(32);
+        assert_eq!(
+            Email::new(&format!("ana@{label}.com")),
+            Err(EmailViolation::Malformed)
+        );
+
+        // 127 two-byte letters are 254 bytes before even adding the domain.
+        let domain = format!("{}.com", "ñ".repeat(60));
+        let long = format!("ana@{domain}.{}.es", "ñ".repeat(62));
+        assert!(long.chars().count() <= Email::MAX_LENGTH);
         assert_eq!(Email::new(&long), Err(EmailViolation::TooLong));
     }
 
