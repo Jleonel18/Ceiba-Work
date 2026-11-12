@@ -1,8 +1,8 @@
 # language: es
 @E1-6
-Característica: Restablecer la contraseña de un usuario
-  Como admin del servidor
-  quiero restablecer la contraseña de un usuario
+Característica: Restablecer la contraseña de un miembro
+  Como owner o admin de la organización
+  quiero restablecer la contraseña de un miembro
   para que pueda volver a entrar si la olvidó,
   sin que yo llegue a conocer su contraseña nueva.
 
@@ -13,12 +13,19 @@ Característica: Restablecer la contraseña de un usuario
     Y que "ana" ya creó la primera cuenta
     Y que "luis" ya se registró con el código del equipo "K7QM-2XRD-9TFA"
 
-  Escenario: Con el código del admin, la persona elige su contraseña nueva
+  Escenario: Con el código del owner, la persona elige su contraseña nueva
     Dado que "ana" generó un código para restablecer la contraseña de "luis"
     Cuando "luis" usa el código para elegir la contraseña "Clave-Nueva-1"
     Entonces "luis" puede iniciar sesión con la contraseña "Clave-Nueva-1"
     Pero "luis" no puede iniciar sesión con la contraseña "Clave-de-Prueba"
     Y la contraseña guardada de la cuenta "luis" no es "Clave-Nueva-1"
+
+  Escenario: Un admin de la organización también genera el código
+    Dado que "marta" ya se registró con el código del equipo "K7QM-2XRD-9TFA"
+    Y que "marta" es admin de la organización
+    Y que "marta" generó un código para restablecer la contraseña de "luis"
+    Cuando "luis" usa el código para elegir la contraseña "Clave-Nueva-1"
+    Entonces "luis" puede iniciar sesión con la contraseña "Clave-Nueva-1"
 
   Escenario: El código vence a las 24 horas
     Cuando "ana" genera un código para restablecer la contraseña de "luis"
@@ -93,20 +100,58 @@ Característica: Restablecer la contraseña de un usuario
       | CLAVE-DE-ANA | no tiene una letra minúscula |
       | ClaveDeAna   | no tiene un símbolo especial |
 
-  Escenario: Quien no es admin del servidor no puede generar códigos
+  Escenario: Un miembro no puede generar códigos
     Dado que "marta" ya se registró con el código del equipo "K7QM-2XRD-9TFA"
     Cuando "marta" intenta generar un código para restablecer la contraseña de "luis"
-    Entonces la generación del código se rechaza porque no es admin del servidor
+    Entonces la generación del código se rechaza porque no tiene permiso
     Y no se emite el evento "PasswordResetIssued"
 
-  Escenario: Un admin del servidor desactivado no puede generar códigos
-    Dado que la cuenta "ana" está desactivada
-    Cuando "ana" intenta generar un código para restablecer la contraseña de "luis"
-    Entonces la generación del código se rechaza porque no es admin del servidor
+  Escenario: Un admin con la cuenta desactivada no puede generar códigos
+    Dado que "marta" ya se registró con el código del equipo "K7QM-2XRD-9TFA"
+    Y que "marta" es admin de la organización
+    Y que la cuenta "marta" está desactivada
+    Cuando "marta" intenta generar un código para restablecer la contraseña de "luis"
+    Entonces la generación del código se rechaza porque no tiene permiso
+
+  Escenario: Quien no pertenece a la organización no puede generar códigos para sus miembros
+    Dado que "pedro" solo pertenece a otra organización
+    Cuando "pedro" intenta generar un código para restablecer la contraseña de "luis"
+    Entonces la generación del código se rechaza porque no tiene permiso
 
   Escenario: No se genera un código para una cuenta que no existe
     Cuando "ana" intenta generar un código para restablecer la contraseña de "nadie"
     Entonces la generación del código se rechaza porque la cuenta no existe
+
+  Escenario: No se genera un código para quien no pertenece a la organización, sin revelar que existe
+    Dado que "pedro" solo pertenece a otra organización
+    Cuando "ana" intenta generar un código para restablecer la contraseña de "pedro"
+    Entonces la generación del código se rechaza porque la cuenta no existe
+    Y no se emite el evento "PasswordResetIssued"
+
+  Escenario: No se genera un código para quien también pertenece a otra organización
+    Dado que "luis" también es miembro de otra organización
+    Cuando "ana" intenta generar un código para restablecer la contraseña de "luis"
+    Entonces la generación del código se rechaza porque pertenece a otra organización
+    Y no se emite el evento "PasswordResetIssued"
+
+  Escenario: No se genera un código para quien es owner de otra organización
+    Dado que "luis" también es owner de otra organización
+    Cuando "ana" intenta generar un código para restablecer la contraseña de "luis"
+    Entonces la generación del código se rechaza porque es owner de una organización
+
+  Escenario: Un admin no genera un código para el owner
+    Dado que "marta" ya se registró con el código del equipo "K7QM-2XRD-9TFA"
+    Y que "marta" es admin de la organización
+    Cuando "marta" intenta generar un código para restablecer la contraseña de "ana"
+    Entonces la generación del código se rechaza porque es owner de una organización
+    Y no se emite el evento "PasswordResetIssued"
+
+  Escenario: Un admin genera un código para otro admin
+    Dado que "marta" ya se registró con el código del equipo "K7QM-2XRD-9TFA"
+    Y que "marta" es admin de la organización
+    Y que "luis" es admin de la organización
+    Cuando "marta" genera un código para restablecer la contraseña de "luis"
+    Entonces se emite el evento "PasswordResetIssued" para la cuenta "luis"
 
   Escenario: No se genera un código para una cuenta desactivada
     Dado que la cuenta "luis" está desactivada
@@ -121,6 +166,6 @@ Característica: Restablecer la contraseña de un usuario
     Y el otro uso se rechaza porque el código no sirve
     Y se emite un solo evento "PasswordResetCompleted" para la cuenta "luis"
 
-  Escenario: El admin no genera un código para sí mismo, cambia su contraseña
+  Escenario: Nadie genera un código para sí mismo, cambia su contraseña
     Cuando "ana" intenta generar un código para restablecer la contraseña de "ana"
     Entonces la generación del código se rechaza porque es su propia cuenta
