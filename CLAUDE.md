@@ -22,7 +22,7 @@ Si un cambio contradice estos documentos, actualiza el documento en el mismo cam
 - **Un módulo no importa el dominio de otro.** Se comunican por eventos de dominio o por puertos de consulta de la capa de aplicación.
 - **El kernel no conoce conceptos de negocio** (tarea, sprint). Solo bus de eventos, registro de plugins, puntos de extensión y tipos compartidos.
 - **Los plugins usan casos de uso, nunca repositorios**, y pasan por los mismos permisos que un usuario.
-- **La autorización va en la capa de aplicación:** cada caso de uso recibe el actor y la organización, y comprueba el rol del actor en ella con `OrganizationRole::allows`; nunca compares roles sueltos.
+- **La autorización va en la capa de aplicación:** cada caso de uso que actúa sobre una organización existente recibe el actor y la organización, y comprueba el rol del actor en ella con `OrganizationRole::allows`; nunca compares roles sueltos (las demás reglas sobre roles son métodos de `OrganizationRole` en el dominio). Fundar una organización (E1-1) y registrarse con el código (E1-2) no tienen todavía actor ni organización, así que no pasan por esta comprobación.
 - **Toda persistencia pasa por un puerto** con dos motores: SQLite (modo local) y PostgreSQL (servidor, autoalojado o en la nube). Una función nueva debe funcionar en ambos; no uses SQL propio de un solo motor fuera del adaptador.
 - **Los invariantes viven en el dominio**, en constructores y métodos de los agregados, no en los adaptadores ni en la interfaz.
 - **Todo cambio de estado emite un evento de dominio**; historial, avisos, informes, tiempo real y automatización dependen de ello.

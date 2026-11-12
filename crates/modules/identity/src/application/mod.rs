@@ -1,9 +1,11 @@
 //! Application layer of the identity module: one use case per user story
 //! action (input ports) plus the output ports they need.
 //!
-//! Authorization happens here: every use case that acts on an organization
-//! receives the actor and the organization, and checks with
+//! Authorization happens here: every use case that acts on an existing
+//! organization receives the actor and the organization, and checks with
 //! `OrganizationRole::allows` that the actor's role there allows it.
+//! Founding an organization and registering with its team code have
+//! neither yet: there is no organization, or no signed-in actor.
 
 mod authenticate;
 mod authorization;
