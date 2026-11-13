@@ -3,7 +3,8 @@ use crate::domain::{AccountId, OrganizationAction, OrganizationId, OrganizationM
 
 /// The membership the actor acts with, if the actor may do `action` in the
 /// organization: its account exists and is active, it belongs to the
-/// organization, and its role there allows the action
+/// organization and is not expelled from it (E1-7), and its role there
+/// allows the action
 /// (`OrganizationRole::allows`). `None` otherwise, whatever the reason, so a
 /// refusal says nothing about which accounts or organizations exist.
 ///
@@ -27,5 +28,5 @@ where
         return Ok(None);
     }
     let member = organizations.find_member(organization, actor).await?;
-    Ok(member.filter(|member| member.role().allows(action)))
+    Ok(member.filter(|member| !member.is_expelled() && member.role().allows(action)))
 }

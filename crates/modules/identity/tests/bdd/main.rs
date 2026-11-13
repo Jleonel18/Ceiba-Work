@@ -68,6 +68,9 @@ pub struct IdentityWorld {
     pub simultaneous_code_uses: Vec<Result<(), CompletePasswordResetError>>,
     /// Result of the last attempt to list the members (E1-5).
     pub member_list: Option<Result<Vec<MemberSummary>, ListMembersError>>,
+    /// Result of the last attempt to expel or to readmit a member (E1-7).
+    pub expulsion: Option<Result<(), ceiba_identity::application::ExpelMemberError>>,
+    pub readmission: Option<Result<(), ceiba_identity::application::ReadmitMemberError>>,
     pub simultaneous_changes: Vec<Result<PasswordChanged, ChangePasswordError>>,
 }
 

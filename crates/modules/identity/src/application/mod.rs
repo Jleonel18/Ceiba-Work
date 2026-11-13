@@ -10,6 +10,7 @@
 mod authenticate;
 mod authorization;
 mod change_password;
+mod expel_member;
 mod found_organization;
 mod list_members;
 mod list_sessions;
@@ -24,6 +25,7 @@ pub use authenticate::{Authenticate, AuthenticateError, Authenticated};
 pub use change_password::{
     ChangePassword, ChangePasswordCommand, ChangePasswordError, PasswordChanged,
 };
+pub use expel_member::{ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemberError};
 pub use found_organization::{
     FoundOrganization, FoundOrganizationCommand, FoundOrganizationError, FoundedOrganization,
 };

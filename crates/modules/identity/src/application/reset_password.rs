@@ -136,7 +136,10 @@ where
         if account.id() == actor {
             return Err(IssuePasswordResetError::OwnAccount);
         }
-        let memberships = self.organizations.memberships_of(account.id()).await?;
+        // An organization that expelled the person no longer counts: it
+        // neither lets this one issue the code nor stops it (E1-7).
+        let mut memberships = self.organizations.memberships_of(account.id()).await?;
+        memberships.retain(|member| !member.is_expelled());
         if !memberships
             .iter()
             .any(|member| member.organization_id() == organization)
