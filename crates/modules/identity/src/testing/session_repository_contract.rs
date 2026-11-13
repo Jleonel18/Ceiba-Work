@@ -2,18 +2,19 @@
 //! its storage.
 //!
 //! Each function is one case and expects empty repositories. A session
-//! belongs to an account, so the cases first save the accounts they need in
-//! the account repository of the same storage.
+//! belongs to an account, so the cases first store the accounts they need, with
+//! a membership, through the organization repository of the same storage.
 //!
 //! The port has no way to read events back, so the cases about events take
 //! `stored_event_ids`, as in the account repository contract.
 
 use ceiba_kernel::{Id, Timestamp};
 
-use crate::application::ports::{AccountRepository, SaveSessionOutcome, SessionRepository};
+use super::seed::store_account;
+use crate::application::ports::{OrganizationRepository, SaveSessionOutcome, SessionRepository};
 use crate::domain::{
-    Account, AccountId, DeviceName, Email, IdentityEvent, PasswordHash, ServerRole, Session,
-    SessionId, SessionPolicy, SessionTokenHash, Username,
+    Account, AccountId, DeviceName, Email, IdentityEvent, PasswordHash, Session, SessionId,
+    SessionPolicy, SessionTokenHash, Username,
 };
 
 /// An instant with milliseconds, to catch a storage that drops them.
@@ -25,18 +26,17 @@ fn later(days: u64) -> Timestamp {
     now().saturating_add(std::time::Duration::from_secs(days * 24 * 60 * 60))
 }
 
-/// Saves a new account and returns its identifier.
-async fn account<A: AccountRepository>(accounts: &A, username: &str) -> AccountId {
+/// Stores a new account, with a membership, and returns its identifier.
+async fn account<O: OrganizationRepository>(organizations: &O, username: &str) -> AccountId {
     let (account, _event) = Account::register(
         AccountId::new(Id::new_v7(now())),
         Id::new_v7(now()),
         Username::new(username).unwrap(),
         Email::new(&format!("{username}@ejemplo.com")).unwrap(),
         PasswordHash::new(format!("hash-of-{username}")),
-        ServerRole::User,
         now(),
     );
-    accounts.save(&account, &[]).await.unwrap();
+    store_account(organizations, &account).await;
     account.id()
 }
 
@@ -75,12 +75,12 @@ fn sorted(mut ids: Vec<Id>) -> Vec<Id> {
     ids
 }
 
-pub async fn a_saved_session_is_found_by_token_hash_and_by_id<S, A>(sessions: &S, accounts: &A)
+pub async fn a_saved_session_is_found_by_token_hash_and_by_id<S, O>(sessions: &S, organizations: &O)
 where
     S: SessionRepository,
-    A: AccountRepository,
+    O: OrganizationRepository,
 {
-    let ana = account(accounts, "ana").await;
+    let ana = account(organizations, "ana").await;
     let (laptop, _) = start(ana, "hash-laptop", Some("portátil"));
     let (unnamed, _) = start(ana, "hash-unnamed", None);
     sessions.save(&laptop, &[]).await.unwrap();
@@ -97,10 +97,10 @@ where
     }
 }
 
-pub async fn an_unknown_session_is_not_found<S, A>(sessions: &S, _accounts: &A)
+pub async fn an_unknown_session_is_not_found<S, O>(sessions: &S, _organizations: &O)
 where
     S: SessionRepository,
-    A: AccountRepository,
+    O: OrganizationRepository,
 {
     let unknown_hash = SessionTokenHash::new("nobody-has-this-hash");
     assert!(
@@ -114,13 +114,13 @@ where
     assert!(sessions.find_by_id(unknown_id).await.unwrap().is_none());
 }
 
-pub async fn sessions_are_listed_by_account<S, A>(sessions: &S, accounts: &A)
+pub async fn sessions_are_listed_by_account<S, O>(sessions: &S, organizations: &O)
 where
     S: SessionRepository,
-    A: AccountRepository,
+    O: OrganizationRepository,
 {
-    let ana = account(accounts, "ana").await;
-    let luis = account(accounts, "luis").await;
+    let ana = account(organizations, "ana").await;
+    let luis = account(organizations, "luis").await;
     let (laptop, _) = start(ana, "hash-laptop", Some("portátil"));
     let (phone, _) = start(ana, "hash-phone", Some("teléfono"));
     let (luis_phone, _) = start(luis, "hash-luis", Some("teléfono"));
@@ -144,12 +144,12 @@ where
     assert!(sessions.list_by_account(nobody).await.unwrap().is_empty());
 }
 
-pub async fn saving_a_session_again_updates_it<S, A>(sessions: &S, accounts: &A)
+pub async fn saving_a_session_again_updates_it<S, O>(sessions: &S, organizations: &O)
 where
     S: SessionRepository,
-    A: AccountRepository,
+    O: OrganizationRepository,
 {
-    let ana = account(accounts, "ana").await;
+    let ana = account(organizations, "ana").await;
     let policy = SessionPolicy::renewed_on_use();
     let (mut session, _) = start(ana, "hash-laptop", Some("portátil"));
     sessions.save(&session, &[]).await.unwrap();
@@ -168,12 +168,14 @@ where
     assert_eq!(sessions.list_by_account(ana).await.unwrap().len(), 1);
 }
 
-pub async fn an_older_copy_never_lowers_the_credential_version<S, A>(sessions: &S, accounts: &A)
-where
+pub async fn an_older_copy_never_lowers_the_credential_version<S, O>(
+    sessions: &S,
+    organizations: &O,
+) where
     S: SessionRepository,
-    A: AccountRepository,
+    O: OrganizationRepository,
 {
-    let ana = account(accounts, "ana").await;
+    let ana = account(organizations, "ana").await;
     let policy = SessionPolicy::renewed_on_use();
     let (session, _) = start(ana, "hash-laptop", Some("portátil"));
     sessions.save(&session, &[]).await.unwrap();
@@ -193,12 +195,12 @@ where
     assert_eq!(found.expires_at(), later(35));
 }
 
-pub async fn two_sessions_never_share_a_token_hash<S, A>(sessions: &S, accounts: &A)
+pub async fn two_sessions_never_share_a_token_hash<S, O>(sessions: &S, organizations: &O)
 where
     S: SessionRepository,
-    A: AccountRepository,
+    O: OrganizationRepository,
 {
-    let ana = account(accounts, "ana").await;
+    let ana = account(organizations, "ana").await;
     let (first, _) = start(ana, "same-hash", Some("portátil"));
     let (second, _) = start(ana, "same-hash", Some("teléfono"));
     sessions.save(&first, &[]).await.unwrap();
@@ -212,15 +214,15 @@ where
     assert!(sessions.find_by_id(second.id()).await.unwrap().is_none());
 }
 
-pub async fn the_events_are_stored_with_the_session<S, A>(
+pub async fn the_events_are_stored_with_the_session<S, O>(
     sessions: &S,
-    accounts: &A,
+    organizations: &O,
     stored_event_ids: impl AsyncFn() -> Vec<Id>,
 ) where
     S: SessionRepository,
-    A: AccountRepository,
+    O: OrganizationRepository,
 {
-    let ana = account(accounts, "ana").await;
+    let ana = account(organizations, "ana").await;
     let before = stored_event_ids().await;
 
     let (mut session, started) = start(ana, "hash-laptop", Some("portátil"));
@@ -241,15 +243,15 @@ pub async fn the_events_are_stored_with_the_session<S, A>(
 
 /// The heart of the transaction: an event that cannot be stored takes the
 /// session down with it, and a change with it.
-pub async fn an_event_that_cannot_be_stored_leaves_the_session_as_it_was<S, A>(
+pub async fn an_event_that_cannot_be_stored_leaves_the_session_as_it_was<S, O>(
     sessions: &S,
-    accounts: &A,
+    organizations: &O,
     stored_event_ids: impl AsyncFn() -> Vec<Id>,
 ) where
     S: SessionRepository,
-    A: AccountRepository,
+    O: OrganizationRepository,
 {
-    let ana = account(accounts, "ana").await;
+    let ana = account(organizations, "ana").await;
     let before = stored_event_ids().await;
 
     let (mut session, started) = start(ana, "hash-laptop", Some("portátil"));
@@ -279,15 +281,15 @@ pub async fn an_event_that_cannot_be_stored_leaves_the_session_as_it_was<S, A>(
 /// closes it while the other, using it, renews its own older copy. Saving
 /// that older copy afterwards must not bring the session back, nor record
 /// a renewal that never took effect.
-pub async fn a_revoked_session_is_never_overwritten_by_an_older_copy<S, A>(
+pub async fn a_revoked_session_is_never_overwritten_by_an_older_copy<S, O>(
     sessions: &S,
-    accounts: &A,
+    organizations: &O,
     stored_event_ids: impl AsyncFn() -> Vec<Id>,
 ) where
     S: SessionRepository,
-    A: AccountRepository,
+    O: OrganizationRepository,
 {
-    let ana = account(accounts, "ana").await;
+    let ana = account(organizations, "ana").await;
     let (session, started) = start(ana, "hash-laptop", Some("portátil"));
     sessions
         .save(&session, std::slice::from_ref(&started))

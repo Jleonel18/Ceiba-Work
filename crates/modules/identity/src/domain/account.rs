@@ -19,13 +19,6 @@ impl AccountId {
     }
 }
 
-/// Role of an account at server (instance) level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ServerRole {
-    Admin,
-    User,
-}
-
 /// Reason why a text is not a valid [`Username`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UsernameViolation {
@@ -171,7 +164,9 @@ fn is_domain(domain: &str) -> bool {
         })
 }
 
-/// Identity of a person or service in a server.
+/// Identity of a person or service in a server. It is global: the same
+/// account belongs to any number of organizations, and has no role of its
+/// own; its role lives in each membership (D22).
 ///
 /// Fields are private: the only way to change an account is through methods
 /// that keep its invariants.
@@ -183,7 +178,6 @@ pub struct Account {
     email: Option<Email>,
     password_hash: PasswordHash,
     credential_version: u32,
-    server_role: ServerRole,
     active: bool,
     created_at: Timestamp,
     updated_at: Timestamp,
@@ -196,22 +190,21 @@ impl Account {
     /// Creates a new, active account and the event that announces it.
     ///
     /// `event_id` identifies the event, so it can be stored and delivered
-    /// exactly once.
-    #[allow(clippy::too_many_arguments)]
+    /// exactly once. An account is only registered together with its first
+    /// membership: see `Organization::found` and
+    /// `Organization::admit_with_code`.
     pub fn register(
         id: AccountId,
         event_id: Id,
         username: Username,
         email: Email,
         password_hash: PasswordHash,
-        server_role: ServerRole,
         now: Timestamp,
     ) -> (Self, IdentityEvent) {
         let event = IdentityEvent::AccountRegistered {
             event_id,
             account_id: id,
             username: username.clone(),
-            server_role,
             occurred_at: now,
         };
         let account = Self {
@@ -220,7 +213,6 @@ impl Account {
             email: Some(email),
             password_hash,
             credential_version: Self::FIRST_CREDENTIAL_VERSION,
-            server_role,
             active: true,
             created_at: now,
             updated_at: now,
@@ -237,7 +229,6 @@ impl Account {
         email: Option<Email>,
         password_hash: PasswordHash,
         credential_version: u32,
-        server_role: ServerRole,
         active: bool,
         created_at: Timestamp,
         updated_at: Timestamp,
@@ -248,7 +239,6 @@ impl Account {
             email,
             password_hash,
             credential_version,
-            server_role,
             active,
             created_at,
             updated_at,
@@ -282,8 +272,8 @@ impl Account {
         }
     }
 
-    /// The person sets a new password with a one-time code a server admin
-    /// issued (E1-6), and the event that announces it. Like
+    /// The person sets a new password with a one-time code an owner or an admin
+    /// of their organization issued (E1-6), and the event that announces it. Like
     /// [`Self::change_password`], it moves the credential version one
     /// forward, so no session of the account started before keeps working.
     ///
@@ -329,10 +319,6 @@ impl Account {
     /// late its session is stored.
     pub fn credential_version(&self) -> u32 {
         self.credential_version
-    }
-
-    pub fn server_role(&self) -> ServerRole {
-        self.server_role
     }
 
     pub fn is_active(&self) -> bool {
@@ -444,7 +430,6 @@ mod tests {
             Username::new("luis").unwrap(),
             Email::new("luis@ejemplo.com").unwrap(),
             PasswordHash::new("old-hash"),
-            ServerRole::User,
             registered_at,
         );
         let reset_id = PasswordResetId::new(Id::new_v7(registered_at));
@@ -477,7 +462,6 @@ mod tests {
             Username::new("ana").unwrap(),
             Email::new("ana@ejemplo.com").unwrap(),
             PasswordHash::new("old-hash"),
-            ServerRole::User,
             registered_at,
         );
         assert_eq!(account.credential_version(), 1);

@@ -1,0 +1,316 @@
+use ceiba_identity::application::ports::{
+    FoundingOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome, StorageError,
+};
+use ceiba_identity::domain::{
+    Account, AccountId, IdentityEvent, Organization, OrganizationId, OrganizationMember, TeamCode,
+};
+use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Postgres, Row, Transaction};
+use time::OffsetDateTime;
+
+use super::account::{insert_account, insert_events, username_is_taken};
+use super::{timestamp_from_sql, timestamp_to_sql};
+use crate::error::storage_error;
+use crate::organization_row::{
+    check_belongs, member_from_columns, organization_from_columns, role_to_text,
+};
+
+/// Organizations in the `organization` table of a PostgreSQL database, their
+/// members in `organization_member` and their events in `change_event`. The
+/// accounts born with a membership go to `account`, in the same transaction.
+#[derive(Debug, Clone)]
+pub struct PostgresOrganizationRepository {
+    pool: PgPool,
+}
+
+impl PostgresOrganizationRepository {
+    pub(super) fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+}
+
+/// Which unique value of a new account is taken, after a unique violation.
+enum Taken {
+    Username,
+    Email,
+}
+
+/// Inserts a brand-new account in the transaction. On a unique violation the
+/// transaction is dropped (rolled back) and the answer says what is taken.
+async fn insert_new_account<'c>(
+    pool: &PgPool,
+    mut transaction: Transaction<'c, Postgres>,
+    account: &Account,
+) -> Result<Result<Transaction<'c, Postgres>, Taken>, StorageError> {
+    match insert_account(&mut transaction, account).await {
+        Ok(()) => Ok(Ok(transaction)),
+        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+            drop(transaction);
+            Ok(Err(if username_is_taken(pool, account).await? {
+                Taken::Username
+            } else {
+                Taken::Email
+            }))
+        }
+        Err(error) => Err(storage_error(error)),
+    }
+}
+
+async fn insert_member(
+    transaction: &mut Transaction<'_, Postgres>,
+    member: &OrganizationMember,
+) -> Result<(), StorageError> {
+    sqlx::query(
+        "INSERT INTO organization_member
+             (organization_id, account_id, role, revision, created_at, updated_at)
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6)",
+    )
+    .bind(member.organization_id().as_id().to_string())
+    .bind(member.account_id().as_id().to_string())
+    .bind(role_to_text(member.role()))
+    .bind(i64::from(member.revision()))
+    .bind(timestamp_to_sql(member.created_at()))
+    .bind(timestamp_to_sql(member.updated_at()))
+    .execute(&mut **transaction)
+    .await
+    .map_err(storage_error)?;
+    Ok(())
+}
+
+impl OrganizationRepository for PostgresOrganizationRepository {
+    async fn save_founding(
+        &self,
+        account: &Account,
+        organization: &Organization,
+        owner: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<FoundingOutcome, StorageError> {
+        check_belongs(account, owner, Some(organization.id()))?;
+        // Leaving this function before `commit` rolls everything back.
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+
+        // PostgreSQL lets several transactions write at once, and each one
+        // would see the table empty. This lock makes every other founding
+        // wait until this transaction ends, so the emptiness check below
+        // cannot go stale. Readers are not blocked. It goes first, so a
+        // server that has an organization answers that before anything about
+        // the account.
+        sqlx::query("LOCK TABLE organization IN SHARE ROW EXCLUSIVE MODE")
+            .execute(&mut *transaction)
+            .await
+            .map_err(storage_error)?;
+        let result = sqlx::query(
+            "INSERT INTO organization (id, name, team_code, created_at, updated_at)
+             SELECT $1::uuid, $2, $3, $4, $5
+             WHERE NOT EXISTS (SELECT 1 FROM organization)",
+        )
+        .bind(organization.id().as_id().to_string())
+        .bind(organization.name().as_str())
+        .bind(organization.team_code().to_string())
+        .bind(timestamp_to_sql(organization.created_at()))
+        .bind(timestamp_to_sql(organization.updated_at()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        if result.rows_affected() == 0 {
+            return Ok(FoundingOutcome::NotFirst);
+        }
+
+        let mut transaction = match insert_new_account(&self.pool, transaction, account).await? {
+            Ok(transaction) => transaction,
+            Err(Taken::Username) => return Ok(FoundingOutcome::UsernameTaken),
+            Err(Taken::Email) => return Ok(FoundingOutcome::EmailTaken),
+        };
+        insert_member(&mut transaction, owner).await?;
+        insert_events(&mut transaction, events).await?;
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(FoundingOutcome::Saved)
+    }
+
+    async fn register_member(
+        &self,
+        account: &Account,
+        member: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<RegisterMemberOutcome, StorageError> {
+        check_belongs(account, member, None)?;
+        let transaction = self.pool.begin().await.map_err(storage_error)?;
+        let mut transaction = match insert_new_account(&self.pool, transaction, account).await? {
+            Ok(transaction) => transaction,
+            Err(Taken::Username) => return Ok(RegisterMemberOutcome::UsernameTaken),
+            Err(Taken::Email) => return Ok(RegisterMemberOutcome::EmailTaken),
+        };
+        insert_member(&mut transaction, member).await?;
+        insert_events(&mut transaction, events).await?;
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(RegisterMemberOutcome::Saved)
+    }
+
+    async fn find_by_id(&self, id: OrganizationId) -> Result<Option<Organization>, StorageError> {
+        let row = sqlx::query(
+            "SELECT id::text AS id, name, team_code, created_at, updated_at
+             FROM organization
+             WHERE id = $1::uuid",
+        )
+        .bind(id.as_id().to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(storage_error)?;
+        row.as_ref().map(organization_from_row).transpose()
+    }
+
+    async fn find_by_team_code(
+        &self,
+        team_code: &TeamCode,
+    ) -> Result<Option<Organization>, StorageError> {
+        // Stored as it is shown, the same way whatever the person typed.
+        let row = sqlx::query(
+            "SELECT id::text AS id, name, team_code, created_at, updated_at
+             FROM organization
+             WHERE team_code = $1",
+        )
+        .bind(team_code.to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(storage_error)?;
+        row.as_ref().map(organization_from_row).transpose()
+    }
+
+    async fn find_member(
+        &self,
+        organization_id: OrganizationId,
+        account_id: AccountId,
+    ) -> Result<Option<OrganizationMember>, StorageError> {
+        let row = sqlx::query(
+            "SELECT organization_id::text AS organization_id, account_id::text AS account_id,
+                    role, revision, created_at, updated_at
+             FROM organization_member
+             WHERE organization_id = $1::uuid AND account_id = $2::uuid",
+        )
+        .bind(organization_id.as_id().to_string())
+        .bind(account_id.as_id().to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(storage_error)?;
+        row.as_ref().map(member_from_row).transpose()
+    }
+
+    async fn list_members(
+        &self,
+        organization_id: OrganizationId,
+    ) -> Result<Vec<OrganizationMember>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT organization_id::text AS organization_id, account_id::text AS account_id,
+                    role, revision, created_at, updated_at
+             FROM organization_member
+             WHERE organization_id = $1::uuid",
+        )
+        .bind(organization_id.as_id().to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage_error)?;
+        rows.iter().map(member_from_row).collect()
+    }
+
+    async fn memberships_of(
+        &self,
+        account_id: AccountId,
+    ) -> Result<Vec<OrganizationMember>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT organization_id::text AS organization_id, account_id::text AS account_id,
+                    role, revision, created_at, updated_at
+             FROM organization_member
+             WHERE account_id = $1::uuid",
+        )
+        .bind(account_id.as_id().to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage_error)?;
+        rows.iter().map(member_from_row).collect()
+    }
+
+    async fn save_member(
+        &self,
+        member: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<SaveMemberOutcome, StorageError> {
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+
+        // One statement, so check and save are atomic: only the stored
+        // member one revision behind is updated. Of two updates of one
+        // member, the second waits for the first to commit and then finds
+        // the revision moved. A second Owner breaks the unique index and is
+        // an error.
+        let result = sqlx::query(
+            "UPDATE organization_member
+             SET role = $3, revision = $4, updated_at = $5
+             WHERE organization_id = $1::uuid AND account_id = $2::uuid AND revision = $4 - 1
+               AND (role <> 'owner' OR $3 = 'owner')",
+        )
+        .bind(member.organization_id().as_id().to_string())
+        .bind(member.account_id().as_id().to_string())
+        .bind(role_to_text(member.role()))
+        .bind(i64::from(member.revision()))
+        .bind(timestamp_to_sql(member.updated_at()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        if result.rows_affected() == 0 {
+            // Nothing updated: a stale copy, or the Owner saved with another
+            // role, which would leave the organization without one.
+            let owner: Option<bool> = sqlx::query_scalar(
+                "SELECT true FROM organization_member
+                 WHERE organization_id = $1::uuid AND account_id = $2::uuid AND revision = $3 - 1
+                   AND role = 'owner'",
+            )
+            .bind(member.organization_id().as_id().to_string())
+            .bind(member.account_id().as_id().to_string())
+            .bind(i64::from(member.revision()))
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(storage_error)?;
+            if owner.is_some() {
+                return Err(StorageError {
+                    message: "an organization never loses its owner".to_owned(),
+                });
+            }
+            return Ok(SaveMemberOutcome::Stale);
+        }
+
+        insert_events(&mut transaction, events).await?;
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(SaveMemberOutcome::Saved)
+    }
+}
+
+fn organization_from_row(row: &PgRow) -> Result<Organization, StorageError> {
+    let id: String = row.try_get("id").map_err(storage_error)?;
+    let name: String = row.try_get("name").map_err(storage_error)?;
+    let team_code: String = row.try_get("team_code").map_err(storage_error)?;
+    let created_at: OffsetDateTime = row.try_get("created_at").map_err(storage_error)?;
+    let updated_at: OffsetDateTime = row.try_get("updated_at").map_err(storage_error)?;
+    organization_from_columns(
+        &id,
+        &name,
+        &team_code,
+        timestamp_from_sql(created_at)?,
+        timestamp_from_sql(updated_at)?,
+    )
+}
+
+fn member_from_row(row: &PgRow) -> Result<OrganizationMember, StorageError> {
+    let organization_id: String = row.try_get("organization_id").map_err(storage_error)?;
+    let account_id: String = row.try_get("account_id").map_err(storage_error)?;
+    let role: String = row.try_get("role").map_err(storage_error)?;
+    let revision: i64 = row.try_get("revision").map_err(storage_error)?;
+    let created_at: OffsetDateTime = row.try_get("created_at").map_err(storage_error)?;
+    let updated_at: OffsetDateTime = row.try_get("updated_at").map_err(storage_error)?;
+    member_from_columns(
+        &organization_id,
+        &account_id,
+        &role,
+        revision,
+        timestamp_from_sql(created_at)?,
+        timestamp_from_sql(updated_at)?,
+    )
+}

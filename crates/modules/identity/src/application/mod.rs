@@ -1,17 +1,22 @@
 //! Application layer of the identity module: one use case per user story
 //! action (input ports) plus the output ports they need.
 //!
-//! Authorization happens here: every use case receives the actor and checks
-//! its role before touching the domain.
+//! Authorization happens here: every use case that acts on an existing
+//! organization receives the actor and the organization, and checks with
+//! `OrganizationRole::allows` that the actor's role there allows it.
+//! Founding an organization and registering with its team code have
+//! neither yet: there is no organization, or no signed-in actor.
 
 mod authenticate;
+mod authorization;
 mod change_password;
-mod list_accounts;
+mod found_organization;
+mod list_members;
 mod list_sessions;
 mod log_in;
 mod log_out;
 pub mod ports;
-mod register_account;
+mod register_with_team_code;
 mod reset_password;
 mod view_team_code;
 
@@ -19,12 +24,17 @@ pub use authenticate::{Authenticate, AuthenticateError, Authenticated};
 pub use change_password::{
     ChangePassword, ChangePasswordCommand, ChangePasswordError, PasswordChanged,
 };
-pub use list_accounts::{AccountSummary, ListAccounts, ListAccountsError};
+pub use found_organization::{
+    FoundOrganization, FoundOrganizationCommand, FoundOrganizationError, FoundedOrganization,
+};
+pub use list_members::{ListMembers, ListMembersError, MemberSummary};
 pub use list_sessions::{ListSessions, SessionSummary};
 pub use log_in::{LogIn, LogInCommand, LogInError, LoggedIn};
 pub use log_out::{LogOut, LogOutError};
 
-pub use register_account::{RegisterAccount, RegisterAccountCommand, RegisterAccountError};
+pub use register_with_team_code::{
+    RegisterWithTeamCode, RegisterWithTeamCodeCommand, RegisterWithTeamCodeError,
+};
 pub use reset_password::{
     CompletePasswordReset, CompletePasswordResetCommand, CompletePasswordResetError,
     IssuePasswordReset, IssuePasswordResetError, IssuedPasswordReset,

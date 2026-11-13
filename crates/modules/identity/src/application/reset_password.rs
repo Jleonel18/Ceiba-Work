@@ -1,16 +1,18 @@
 use ceiba_kernel::{Clock, IdGenerator, Timestamp};
 
+use super::authorization::member_allowed_to;
 use super::ports::{
-    AccountRepository, EventPublisher, PasswordHasher, PasswordResetRepository, SaveOutcome,
-    SaveSessionOutcome, SecurityError, SessionRepository, SessionTokens, StorageError,
+    AccountRepository, EventPublisher, OrganizationRepository, PasswordHasher,
+    PasswordResetRepository, SaveOutcome, SaveSessionOutcome, SecurityError, SessionRepository,
+    SessionTokens, StorageError,
 };
 use crate::domain::{
-    Account, AccountId, IdentityEvent, Password, PasswordPolicyViolation, PasswordReset,
-    PasswordResetId, ServerRole, SessionToken, Username,
+    Account, AccountId, IdentityEvent, OrganizationAction, OrganizationId, Password,
+    PasswordPolicyViolation, PasswordReset, PasswordResetId, SessionToken, Username,
 };
 
-/// A code that was just issued. The code is handed out only here: the admin
-/// passes it on to the person, who uses it with [`CompletePasswordReset`].
+/// A code that was just issued. The code is handed out only here: whoever
+/// issued it passes it on to the person, who uses it with [`CompletePasswordReset`].
 pub struct IssuedPasswordReset {
     pub code: SessionToken,
     pub expires_at: Timestamp,
@@ -19,13 +21,21 @@ pub struct IssuedPasswordReset {
 /// Why no code was issued.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IssuePasswordResetError {
-    /// Only an active server admin issues codes.
-    NotServerAdmin,
-    /// No account has that username.
+    /// Only an active Owner or Admin of the organization issues codes.
+    NotAllowed,
+    /// No member of the organization has that username. An account of
+    /// another organization gets this same answer, so nobody learns it
+    /// exists.
     AccountNotFound,
-    /// An admin changes their own password with `ChangePassword`, which asks
-    /// for the current one.
+    /// Nobody issues a code for themselves: they change their password with
+    /// `ChangePassword`, which asks for the current one.
     OwnAccount,
+    /// The account is the Owner of an organization (this one or another):
+    /// nobody may take its password away.
+    TargetIsOwner,
+    /// The account also belongs to another organization; its password holds
+    /// there too, so this organization alone may not reset it.
+    BelongsToAnotherOrganization,
     /// The account is deactivated: a code would not work for it.
     AccountDeactivated,
     Storage(StorageError),
@@ -44,14 +54,19 @@ impl From<SecurityError> for IssuePasswordResetError {
     }
 }
 
-/// Use case: a server admin issues a one-time code for a person who forgot
-/// their password, so they choose a new one themselves (E1-6). The admin
-/// never learns the new password.
+/// Use case: the Owner or an Admin of an organization issues a one-time code
+/// for a member who forgot their password, so they choose a new one
+/// themselves (E1-6). Whoever issues it never learns the new password.
+///
+/// The account is global and its password holds in every organization it
+/// belongs to, so a code is only issued for a member that belongs to no
+/// other organization and is the Owner of none (D22).
 ///
 /// Issuing a code changes nothing else: the current password and sessions
 /// keep working until the code is used.
-pub struct IssuePasswordReset<'a, A, R, T, E, C, G> {
+pub struct IssuePasswordReset<'a, A, O, R, T, E, C, G> {
     accounts: &'a A,
+    organizations: &'a O,
     resets: &'a R,
     tokens: &'a T,
     events: &'a E,
@@ -59,17 +74,20 @@ pub struct IssuePasswordReset<'a, A, R, T, E, C, G> {
     ids: &'a G,
 }
 
-impl<'a, A, R, T, E, C, G> IssuePasswordReset<'a, A, R, T, E, C, G>
+impl<'a, A, O, R, T, E, C, G> IssuePasswordReset<'a, A, O, R, T, E, C, G>
 where
     A: AccountRepository,
+    O: OrganizationRepository,
     R: PasswordResetRepository,
     T: SessionTokens,
     E: EventPublisher,
     C: Clock,
     G: IdGenerator,
 {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         accounts: &'a A,
+        organizations: &'a O,
         resets: &'a R,
         tokens: &'a T,
         events: &'a E,
@@ -78,6 +96,7 @@ where
     ) -> Self {
         Self {
             accounts,
+            organizations,
             resets,
             tokens,
             events,
@@ -86,20 +105,24 @@ where
         }
     }
 
-    /// `actor` is the admin that asks; `username`, the account the code is
-    /// for.
+    /// `actor` is the Owner or Admin that asks, acting in `organization`;
+    /// `username`, the member the code is for.
     pub async fn execute(
         &self,
         actor: AccountId,
+        organization: OrganizationId,
         username: &str,
     ) -> Result<IssuedPasswordReset, IssuePasswordResetError> {
-        let is_admin = self
-            .accounts
-            .find_by_id(actor)
-            .await?
-            .is_some_and(|admin| admin.is_active() && admin.server_role() == ServerRole::Admin);
-        if !is_admin {
-            return Err(IssuePasswordResetError::NotServerAdmin);
+        let allowed = member_allowed_to(
+            self.accounts,
+            self.organizations,
+            actor,
+            organization,
+            OrganizationAction::IssuePasswordReset,
+        )
+        .await?;
+        if allowed.is_none() {
+            return Err(IssuePasswordResetError::NotAllowed);
         }
 
         // A text that breaks the username rules cannot be anybody's.
@@ -113,6 +136,22 @@ where
         if account.id() == actor {
             return Err(IssuePasswordResetError::OwnAccount);
         }
+        let memberships = self.organizations.memberships_of(account.id()).await?;
+        if !memberships
+            .iter()
+            .any(|member| member.organization_id() == organization)
+        {
+            return Err(IssuePasswordResetError::AccountNotFound);
+        }
+        if !memberships
+            .iter()
+            .all(|member| member.role().accepts_password_reset_by_others())
+        {
+            return Err(IssuePasswordResetError::TargetIsOwner);
+        }
+        if memberships.len() > 1 {
+            return Err(IssuePasswordResetError::BelongsToAnotherOrganization);
+        }
         if !account.is_active() {
             return Err(IssuePasswordResetError::AccountDeactivated);
         }
@@ -124,6 +163,7 @@ where
             account.id(),
             self.tokens.hash(code.expose()),
             actor,
+            organization,
             account.credential_version(),
             self.clock.now(),
         );
@@ -150,7 +190,7 @@ pub struct CompletePasswordResetCommand {
 pub enum CompletePasswordResetError {
     /// Unknown, expired or used, the password changed since it was issued,
     /// or the account is deactivated: the same answer for all, so nobody
-    /// learns which codes exist. The person asks the admin for a new one.
+    /// learns which codes exist. The person asks for a new one.
     InvalidCode,
     Password(PasswordPolicyViolation),
     Storage(StorageError),
@@ -176,8 +216,9 @@ impl From<SecurityError> for CompletePasswordResetError {
 }
 
 /// Use case: a person who forgot their password chooses a new one with the
-/// code an admin issued (E1-6). Every session of the account is closed, as
-/// when changing the password; the person then logs in with the new one.
+/// code an Owner or an Admin of their organization issued (E1-6). Every
+/// session of the account is closed, as when changing the password; the
+/// person then logs in with the new one.
 pub struct CompletePasswordReset<'a, A, R, S, H, T, E, C, G> {
     accounts: &'a A,
     resets: &'a R,
@@ -265,9 +306,9 @@ where
             // The password changed since the code was read: the code no
             // longer works, and this use of it did not happen.
             SaveOutcome::Stale => return Err(CompletePasswordResetError::InvalidCode),
-            // The username does not change here, so its own save cannot
-            // find it taken.
-            _ => {
+            // The email does not change here, so its own save cannot find
+            // it taken.
+            SaveOutcome::EmailTaken => {
                 return Err(CompletePasswordResetError::Storage(StorageError {
                     message: "the account could not be saved".to_owned(),
                 }));

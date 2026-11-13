@@ -2,16 +2,18 @@
 //! whatever its storage.
 //!
 //! Each function is one case and expects empty repositories. A code belongs
-//! to an account and is issued by another, so the cases first save the
-//! accounts they need in the account repository of the same storage. The
+//! to an account and is issued by another, so the cases first store the
+//! accounts they need, with a membership, through the organization
+//! repository of the same storage. The
 //! cases about events take `stored_event_ids`, as in the other contracts.
 
 use ceiba_kernel::{Id, Timestamp};
 
-use crate::application::ports::{AccountRepository, PasswordResetRepository};
+use super::seed::store_account;
+use crate::application::ports::{OrganizationRepository, PasswordResetRepository};
 use crate::domain::{
-    Account, AccountId, Email, IdentityEvent, PasswordHash, PasswordReset, PasswordResetId,
-    ServerRole, SessionTokenHash, Username,
+    Account, AccountId, Email, IdentityEvent, OrganizationId, PasswordHash, PasswordReset,
+    PasswordResetId, SessionTokenHash, Username,
 };
 
 /// An instant with milliseconds, to catch a storage that drops them.
@@ -23,34 +25,34 @@ fn later() -> Timestamp {
     Timestamp::parse_rfc3339("2026-11-10T18:30:00.456Z").unwrap()
 }
 
-/// Saves a new account and returns its identifier.
-async fn account<A: AccountRepository>(accounts: &A, username: &str) -> AccountId {
+/// Stores a new account, with a membership, and returns its identifier.
+async fn account<O: OrganizationRepository>(organizations: &O, username: &str) -> AccountId {
     let (account, _event) = Account::register(
         AccountId::new(Id::new_v7(now())),
         Id::new_v7(now()),
         Username::new(username).unwrap(),
         Email::new(&format!("{username}@ejemplo.com")).unwrap(),
         PasswordHash::new(format!("hash-of-{username}")),
-        ServerRole::User,
         now(),
     );
-    accounts.save(&account, &[]).await.unwrap();
+    store_account(organizations, &account).await;
     account.id()
 }
 
 /// A code for luis issued by ana, not saved yet, and its event.
-async fn issue<A: AccountRepository>(
-    accounts: &A,
+async fn issue<O: OrganizationRepository>(
+    organizations: &O,
     token_hash: &str,
 ) -> (PasswordReset, IdentityEvent) {
-    let ana = account(accounts, "ana").await;
-    let luis = account(accounts, "luis").await;
+    let ana = account(organizations, "ana").await;
+    let luis = account(organizations, "luis").await;
     PasswordReset::issue(
         PasswordResetId::new(Id::new_v7(now())),
         Id::new_v7(now()),
         luis,
         SessionTokenHash::new(token_hash),
         ana,
+        OrganizationId::new(Id::new_v7(now())),
         3,
         now(),
     )
@@ -68,12 +70,14 @@ fn assert_same(found: &PasswordReset, saved: &PasswordReset) {
     assert_eq!(found.updated_at(), saved.updated_at());
 }
 
-pub async fn a_saved_code_is_found_by_token_hash_with_all_its_data<R, A>(resets: &R, accounts: &A)
-where
+pub async fn a_saved_code_is_found_by_token_hash_with_all_its_data<R, O>(
+    resets: &R,
+    organizations: &O,
+) where
     R: PasswordResetRepository,
-    A: AccountRepository,
+    O: OrganizationRepository,
 {
-    let (reset, _) = issue(accounts, "hash-1").await;
+    let (reset, _) = issue(organizations, "hash-1").await;
     resets.save(&reset, &[]).await.unwrap();
 
     let found = resets
@@ -89,15 +93,15 @@ where
     assert!(unknown.is_none());
 }
 
-pub async fn using_a_code_is_stored_and_final<R, A>(
+pub async fn using_a_code_is_stored_and_final<R, O>(
     resets: &R,
-    accounts: &A,
+    organizations: &O,
     stored_event_ids: impl AsyncFn() -> Vec<Id>,
 ) where
     R: PasswordResetRepository,
-    A: AccountRepository,
+    O: OrganizationRepository,
 {
-    let (reset, _) = issue(accounts, "hash-1").await;
+    let (reset, _) = issue(organizations, "hash-1").await;
     resets.save(&reset, &[]).await.unwrap();
 
     let mut used = reset.clone();
@@ -113,6 +117,7 @@ pub async fn using_a_code_is_stored_and_final<R, A>(
         reset.account_id(),
         SessionTokenHash::new("hash-other"),
         reset.issued_by(),
+        OrganizationId::new(Id::new_v7(now())),
         3,
         now(),
     );
@@ -131,15 +136,15 @@ pub async fn using_a_code_is_stored_and_final<R, A>(
     assert_eq!(found.used_at(), Some(later()));
 }
 
-pub async fn the_events_are_stored_with_the_code<R, A>(
+pub async fn the_events_are_stored_with_the_code<R, O>(
     resets: &R,
-    accounts: &A,
+    organizations: &O,
     stored_event_ids: impl AsyncFn() -> Vec<Id>,
 ) where
     R: PasswordResetRepository,
-    A: AccountRepository,
+    O: OrganizationRepository,
 {
-    let (reset, issued) = issue(accounts, "hash-1").await;
+    let (reset, issued) = issue(organizations, "hash-1").await;
     resets
         .save(&reset, std::slice::from_ref(&issued))
         .await
@@ -147,15 +152,15 @@ pub async fn the_events_are_stored_with_the_code<R, A>(
     assert_eq!(stored_event_ids().await, [issued.id()]);
 }
 
-pub async fn two_codes_never_share_a_token_hash<R, A>(
+pub async fn two_codes_never_share_a_token_hash<R, O>(
     resets: &R,
-    accounts: &A,
+    organizations: &O,
     stored_event_ids: impl AsyncFn() -> Vec<Id>,
 ) where
     R: PasswordResetRepository,
-    A: AccountRepository,
+    O: OrganizationRepository,
 {
-    let (first, _) = issue(accounts, "hash-1").await;
+    let (first, _) = issue(organizations, "hash-1").await;
     resets.save(&first, &[]).await.unwrap();
     let before = stored_event_ids().await;
     let (second, second_event) = PasswordReset::issue(
@@ -164,6 +169,7 @@ pub async fn two_codes_never_share_a_token_hash<R, A>(
         first.account_id(),
         SessionTokenHash::new("hash-1"),
         first.issued_by(),
+        OrganizationId::new(Id::new_v7(now())),
         3,
         now(),
     );

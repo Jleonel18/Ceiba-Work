@@ -28,6 +28,20 @@ erDiagram
   PROJECT ||--o{ AUTOMATION_RULE : automatiza
   PROJECT ||--o{ SAVED_FILTER : agrupa
   ACCOUNT ||--o{ SAVED_FILTER : guarda
+  ORGANIZATION ||--|{ ORGANIZATION_MEMBER : incluye
+  ACCOUNT ||--o{ ORGANIZATION_MEMBER : pertenece
+  ORGANIZATION ||--o{ PROJECT : contiene
+  ORGANIZATION {
+    uuid id PK
+    string name
+    string team_code UK
+  }
+  ORGANIZATION_MEMBER {
+    uuid organization_id PK, FK
+    uuid account_id PK, FK
+    string role "owner, admin o member"
+    int revision
+  }
   ACCOUNT {
     uuid id PK
     string username UK
@@ -36,7 +50,6 @@ erDiagram
     string password_hash
     int credential_version
     string kind "person o service"
-    string server_role "admin o user"
     bool active
   }
   SESSION {
@@ -65,6 +78,7 @@ erDiagram
   }
   PROJECT {
     uuid id PK
+    uuid organization_id FK
     string key UK
     string name
     text description
@@ -134,7 +148,7 @@ erDiagram
   }
 ```
 
-Además existe una fila única `INSTANCE_SETTINGS` con el código de equipo y el idioma por defecto. El código se guarda legible, porque el admin del servidor tiene que poder verlo para compartirlo; no es una contraseña personal, sino una invitación que se invalida al regenerarla.
+El código del equipo se guarda legible en `ORGANIZATION`, porque el owner y los admins tienen que poder verlo para compartirlo; es único en el servidor. No es una contraseña personal, sino una invitación que se invalida al regenerarla (D19). La fila única `INSTANCE_SETTINGS`, que guardaba el código cuando era de todo el servidor, desaparece con la migración `0008_organizations`; los ajustes del servidor que lleguen (registro abierto, idioma por defecto) tendrán su propia tabla.
 
 ## Tareas, eventos y plugins
 
@@ -265,6 +279,8 @@ Notas:
 - En `SESSION`, `created_at` es el momento en que empezó la sesión.
 - `PASSWORD_RESET` guarda los códigos de un solo uso para restablecer una contraseña (E1-6): solo el hash del código, quién lo generó y la versión de credencial de la cuenta en ese momento. `created_at` es cuando se generó; una vez usado (`used_at`), la fila no vuelve a cambiar.
 - `ACCOUNT.credential_version` empieza en 1 y sube en uno con cada cambio de contraseña. `SESSION.credential_version` es el valor que tenía la cuenta cuando se comprobó la contraseña al iniciar la sesión. La sesión desde la que se cambia la contraseña pasa a la versión nueva al final del cambio, y el valor guardado de una sesión nunca baja. La sesión solo sirve mientras los dos coinciden (D21).
+- `ORGANIZATION_MEMBER` tiene un índice único parcial sobre `organization_id` donde `role = 'owner'`: una organización nunca tiene dos Owner. `revision` empieza en 1 y sube con cada cambio del miembro; un guardado hecho con una copia vieja se rechaza. `created_at` es cuando la cuenta entró en la organización.
+- La migración `0008_organizations` convierte los datos anteriores a las organizaciones (D22): crea una organización con el código de `INSTANCE_SETTINGS`, el admin activo más antiguo como Owner, los demás admins como Admin y los usuarios como Member, y después borra `ACCOUNT.server_role` e `INSTANCE_SETTINGS`.
 - `CHANGE_EVENT` solo admite inserciones. Sirve al historial de la tarea, a la actividad del proyecto y a los informes. Además de las columnas del diagrama lleva `payload` (JSON), con el contenido de los eventos que no son cambios de un campo, como `AccountRegistered`. Como una fila nunca se edita, su `updated_at` coincide siempre con `created_at`.
 - `EXTERNAL_LINK` y `EXTERNAL_IDENTITY` son genéricas para cualquier plugin; los secretos de un plugin (tokens de GitHub, API key de IA) se guardan cifrados aparte, no en `settings`.
 - Índices previstos: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id, rank)`, `ISSUE(assignee_id)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`, `NOTIFICATION(recipient_id, read_at)`.
@@ -279,8 +295,8 @@ El modo local usa el mismo esquema en un único archivo SQLite por espacio de tr
   attachments/<blob_key>     contenido de los adjuntos
 ```
 
-Para no tener dos modelos distintos, el modo local no elimina las tablas de identidad: al crear el espacio de trabajo se inserta una única fila en `ACCOUNT` (el usuario local, admin) y se le da membresía de admin en cada proyecto que crea. No hay contraseñas, sesiones ni código de equipo.
+Para no tener dos modelos distintos, el modo local no elimina las tablas de identidad: al crear el espacio de trabajo se insertan una única fila en `ACCOUNT` (el usuario local) y su organización, de la que es Owner, y se le da membresía de admin en cada proyecto que crea. No hay contraseñas ni sesiones, y el código del equipo de la organización no se usa.
 
-Al subir un proyecto al servidor (E2-5) se exportan sus filas y adjuntos y se importan en PostgreSQL. Los UUID se conservan; las referencias al usuario local se sustituyen por la cuenta que lo sube, que queda como admin. Si la clave del proyecto ya existe en el servidor, se pide otra.
+Al subir un proyecto al servidor (E2-5) se exportan sus filas y adjuntos y se importan en PostgreSQL, dentro de la organización que elige quien lo sube. Los UUID se conservan; las referencias al usuario local se sustituyen por la cuenta que lo sube, que queda como admin del proyecto. Si la clave del proyecto ya existe, se pide otra.
 
 Las garantías de integridad y seguridad están en [arquitectura.md](arquitectura.md).

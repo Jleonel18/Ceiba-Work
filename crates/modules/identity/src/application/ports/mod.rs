@@ -13,8 +13,9 @@
 use std::future::Future;
 
 use crate::domain::{
-    Account, AccountId, IdentityEvent, Password, PasswordHash, PasswordReset, Session, SessionId,
-    SessionToken, SessionTokenHash, TeamCode, Username,
+    Account, AccountId, IdentityEvent, Organization, OrganizationId, OrganizationMember, Password,
+    PasswordHash, PasswordReset, Session, SessionId, SessionToken, SessionTokenHash, TeamCode,
+    Username,
 };
 
 /// Failure of the storage behind a port (database down, disk full...).
@@ -23,37 +24,21 @@ pub struct StorageError {
     pub message: String,
 }
 
-/// What happened when trying to save the first account of a server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SaveFirstOutcome {
-    Saved,
-    /// The server already had an account, so nothing was saved.
-    NotFirst,
-}
-
-/// What happened when trying to save an account.
+/// What happened when trying to save the changes of an account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveOutcome {
     Saved,
-    /// Another account already has that username, so nothing was saved.
-    UsernameTaken,
-    /// Another account already has that email, so nothing was saved. When
-    /// both are taken, the answer is [`Self::UsernameTaken`].
+    /// Another account already has that email, so nothing was saved.
     EmailTaken,
-    /// The stored account changed its password after this copy was read, so
-    /// nothing was saved.
+    /// The stored account changed its password after this copy was read, or
+    /// it is not stored at all, so nothing was saved.
     Stale,
 }
 
-/// Persistence of accounts, and of the team code that is created with the
-/// first of them.
+/// Persistence of accounts. An account is born together with its first
+/// membership, through [`OrganizationRepository`]; this port reads accounts
+/// and saves their changes.
 pub trait AccountRepository {
-    /// Number of accounts in the server, active or not.
-    ///
-    /// The answer can be stale by the time it is used: never decide on it
-    /// alone whether an account is the first one, use [`Self::save_first`].
-    fn count(&self) -> impl Future<Output = Result<u64, StorageError>> + Send;
-
     fn find_by_id(
         &self,
         id: AccountId,
@@ -64,20 +49,19 @@ pub trait AccountRepository {
         username: &Username,
     ) -> impl Future<Output = Result<Option<Account>, StorageError>> + Send;
 
-    /// Saves a new account, or the changes of one that already exists,
-    /// together with the events that change produced.
+    /// Saves the changes of an account that is already stored, together with
+    /// the events that change produced. It never creates an account: one
+    /// that is not stored gets [`SaveOutcome::Stale`] and nothing is saved.
+    /// The username never changes here.
     ///
     /// Account and events are stored in one transaction: either all of them
     /// are saved or none is. A refused save stores no event.
     ///
-    /// An email belongs to one account only, too, with the same guarantee.
+    /// An email belongs to one account only: a change to an email that
+    /// another account has gets [`SaveOutcome::EmailTaken`].
     ///
-    /// A username belongs to one account only. The check and the save are
-    /// one atomic operation: when several accounts with the same username
-    /// are saved at the same time, exactly one gets [`SaveOutcome::Saved`].
-    ///
-    /// A copy read before a password change never overwrites it. An account
-    /// that already exists is only updated in two cases: the stored one has
+    /// A copy read before a password change never overwrites it. The stored
+    /// account is only updated in two cases: it has
     /// the credential version and the password hash of `account` (the
     /// password is not changing), or it is exactly one version behind
     /// (`account` is changing the password it was read with). Otherwise the
@@ -91,25 +75,130 @@ pub trait AccountRepository {
         events: &[IdentityEvent],
     ) -> impl Future<Output = Result<SaveOutcome, StorageError>> + Send;
 
-    /// Saves the first account of the server, with its events and the team
-    /// code the rest of the team will register with, only if the server has
-    /// no account yet. All of it is stored in one transaction, as in
-    /// [`Self::save`].
+    /// The accounts with these identifiers that are stored, in no
+    /// particular order. Identifiers of no account are left out.
+    fn find_by_ids(
+        &self,
+        ids: &[AccountId],
+    ) -> impl Future<Output = Result<Vec<Account>, StorageError>> + Send;
+}
+
+/// What happened when trying to found the first organization of a server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoundingOutcome {
+    Saved,
+    /// The server already has an organization, so nothing was saved.
+    NotFirst,
+    /// Another account already has that username, so nothing was saved.
+    UsernameTaken,
+    /// Another account already has that email, so nothing was saved. When
+    /// both are taken, the answer is [`Self::UsernameTaken`].
+    EmailTaken,
+}
+
+/// What happened when trying to register an account as a member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegisterMemberOutcome {
+    Saved,
+    /// Another account already has that username, so nothing was saved.
+    UsernameTaken,
+    /// Another account already has that email, so nothing was saved. When
+    /// both are taken, the answer is [`Self::UsernameTaken`].
+    EmailTaken,
+}
+
+/// What happened when trying to save the changes of a member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveMemberOutcome {
+    Saved,
+    /// The stored member is not exactly one revision behind this copy: it
+    /// changed after this copy was read, or it is not stored at all. Nothing
+    /// was saved.
+    Stale,
+}
+
+/// Persistence of organizations and their members (D22).
+///
+/// An account and its first membership are born together, so the two
+/// operations that create a member also store its new account, in the same
+/// transaction: [`Self::save_founding`] and [`Self::register_member`].
+pub trait OrganizationRepository {
+    /// Saves the first organization of the server: the new account of its
+    /// founder, the organization with its team code, its Owner and the
+    /// events, in one transaction, and only if the server has no
+    /// organization yet. Either all of it is stored or nothing is.
     ///
     /// The check and the save are one atomic operation: when several run at
-    /// the same time, exactly one gets [`SaveFirstOutcome::Saved`].
-    fn save_first(
+    /// the same time, exactly one gets [`FoundingOutcome::Saved`].
+    fn save_founding(
         &self,
         account: &Account,
-        team_code: &TeamCode,
+        organization: &Organization,
+        owner: &OrganizationMember,
         events: &[IdentityEvent],
-    ) -> impl Future<Output = Result<SaveFirstOutcome, StorageError>> + Send;
+    ) -> impl Future<Output = Result<FoundingOutcome, StorageError>> + Send;
 
-    /// Every account of the server, active or not, in no particular order.
-    fn list(&self) -> impl Future<Output = Result<Vec<Account>, StorageError>> + Send;
+    /// Saves a new account together with its membership of an organization
+    /// that is already stored, and the events, in one transaction.
+    ///
+    /// A username and an email belong to one account only; when several
+    /// accounts with the same one are registered at the same time, exactly
+    /// one gets [`RegisterMemberOutcome::Saved`].
+    fn register_member(
+        &self,
+        account: &Account,
+        member: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> impl Future<Output = Result<RegisterMemberOutcome, StorageError>> + Send;
 
-    /// The team code of the server; none until the first account exists.
-    fn team_code(&self) -> impl Future<Output = Result<Option<TeamCode>, StorageError>> + Send;
+    fn find_by_id(
+        &self,
+        id: OrganizationId,
+    ) -> impl Future<Output = Result<Option<Organization>, StorageError>> + Send;
+
+    /// The organization whose team code is this one. Team codes are unique
+    /// in the server.
+    fn find_by_team_code(
+        &self,
+        team_code: &TeamCode,
+    ) -> impl Future<Output = Result<Option<Organization>, StorageError>> + Send;
+
+    /// The membership of the account in the organization, if it has one.
+    fn find_member(
+        &self,
+        organization_id: OrganizationId,
+        account_id: AccountId,
+    ) -> impl Future<Output = Result<Option<OrganizationMember>, StorageError>> + Send;
+
+    /// Every member of the organization, in no particular order.
+    fn list_members(
+        &self,
+        organization_id: OrganizationId,
+    ) -> impl Future<Output = Result<Vec<OrganizationMember>, StorageError>> + Send;
+
+    /// Every membership of the account, in any organization, in no
+    /// particular order.
+    fn memberships_of(
+        &self,
+        account_id: AccountId,
+    ) -> impl Future<Output = Result<Vec<OrganizationMember>, StorageError>> + Send;
+
+    /// Saves the changes of a member that is already stored, with the events
+    /// they produced, in one transaction.
+    ///
+    /// Optimistic locking: the member is only updated when the stored one is
+    /// exactly one revision behind `member`; otherwise the answer is
+    /// [`SaveMemberOutcome::Stale`] and nothing is stored. The check and the
+    /// save are one atomic operation: of two saves of the same revision at the
+    /// same time, exactly one gets [`SaveMemberOutcome::Saved`].
+    ///
+    /// An organization never has two Owners: a save that would make a second
+    /// one is an error and stores nothing.
+    fn save_member(
+        &self,
+        member: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> impl Future<Output = Result<SaveMemberOutcome, StorageError>> + Send;
 }
 
 /// Failure of a security adapter: the random source of the system failed,

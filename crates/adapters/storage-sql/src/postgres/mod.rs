@@ -1,6 +1,7 @@
 //! PostgreSQL: the storage of the server, self-hosted or in the cloud.
 
 mod account;
+mod organization;
 mod password_reset;
 mod session;
 
@@ -12,6 +13,7 @@ use sqlx::postgres::PgPoolOptions;
 use time::OffsetDateTime;
 
 pub use account::PostgresAccountRepository;
+pub use organization::PostgresOrganizationRepository;
 pub use password_reset::PostgresPasswordResetRepository;
 pub use session::PostgresSessionRepository;
 
@@ -41,6 +43,12 @@ impl PostgresStorage {
 
     pub fn accounts(&self) -> PostgresAccountRepository {
         PostgresAccountRepository::new(self.pool.clone())
+    }
+
+    /// The organizations and members of the same database as
+    /// [`Self::accounts`]: founding and registering store accounts too.
+    pub fn organizations(&self) -> PostgresOrganizationRepository {
+        PostgresOrganizationRepository::new(self.pool.clone())
     }
 
     pub fn password_resets(&self) -> PostgresPasswordResetRepository {

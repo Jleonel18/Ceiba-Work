@@ -3,23 +3,29 @@
 
 use std::time::Duration;
 
-use ceiba_identity::application::ports::{AccountRepository, SessionRepository};
+use ceiba_identity::application::ports::{
+    AccountRepository, OrganizationRepository, SaveMemberOutcome, SaveOutcome, SessionRepository,
+};
 use ceiba_identity::application::{
-    AccountSummary, Authenticate, AuthenticateError, Authenticated, ChangePassword,
-    ChangePasswordCommand, ChangePasswordError, CompletePasswordReset,
-    CompletePasswordResetCommand, CompletePasswordResetError, IssuePasswordReset,
-    IssuePasswordResetError, IssuedPasswordReset, ListAccounts, ListAccountsError, ListSessions,
-    LogIn, LogInCommand, LogInError, LogOut, LogOutError, PasswordChanged, RegisterAccount,
-    RegisterAccountCommand, RegisterAccountError, ViewTeamCode, ViewTeamCodeError,
+    Authenticate, AuthenticateError, Authenticated, ChangePassword, ChangePasswordCommand,
+    ChangePasswordError, CompletePasswordReset, CompletePasswordResetCommand,
+    CompletePasswordResetError, FoundOrganization, FoundOrganizationCommand,
+    FoundOrganizationError, IssuePasswordReset, IssuePasswordResetError, IssuedPasswordReset,
+    ListMembers, ListMembersError, ListSessions, LogIn, LogInCommand, LogInError, LogOut,
+    LogOutError, MemberSummary, PasswordChanged, RegisterWithTeamCode, RegisterWithTeamCodeCommand,
+    ViewTeamCode, ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
-    Account, EmailViolation, IdentityEvent, PasswordPolicyViolation, ServerRole, SessionPolicy,
-    SessionStatus, TeamCode, Username, UsernameViolation,
+    Account, AccountId, Email, EmailViolation, IdentityEvent, Organization, OrganizationId,
+    OrganizationMember, OrganizationName, OrganizationNameViolation, OrganizationRole,
+    PasswordHash, PasswordPolicyViolation, SessionPolicy, SessionStatus, TeamCode, Username,
+    UsernameViolation,
 };
-use ceiba_kernel::{Id, Timestamp};
+use ceiba_identity::testing::InMemoryOrganizationRepository;
+use ceiba_kernel::{Clock, Id, Timestamp};
 use cucumber::{given, then, when};
 
-use crate::IdentityWorld;
+use crate::{IdentityWorld, Rejection};
 
 async fn find_account(world: &IdentityWorld, username: &str) -> Option<Account> {
     // A text that is not a valid username cannot belong to any account.
@@ -33,16 +39,33 @@ async fn account_named(world: &IdentityWorld, username: &str) -> Account {
         .unwrap_or_else(|| panic!("no account with username {username:?}"))
 }
 
+/// The organizations of the scenario's storage, which also holds its
+/// accounts.
+fn organizations(world: &IdentityWorld) -> InMemoryOrganizationRepository {
+    world.accounts.organizations()
+}
+
+/// The organization the scenario is about: the one the first account
+/// founded.
+fn organization(world: &IdentityWorld) -> OrganizationId {
+    world.organization.expect("an organization was founded")
+}
+
 /// Reads an instant written as in the scenarios: `2026-11-10T15:00:00Z`.
 fn instant(text: &str) -> Timestamp {
     Timestamp::parse_rfc3339(text).unwrap()
 }
 
-/// The only `AccountRegistered` event of the scenario.
-fn registered_event(world: &IdentityWorld) -> IdentityEvent {
-    let published = world.events.published();
-    assert_eq!(published.len(), 1, "expected exactly one event");
-    published.into_iter().next().unwrap()
+/// The only published event with this name.
+fn only_event(world: &IdentityWorld, name: &str) -> IdentityEvent {
+    let matching: Vec<_> = world
+        .events
+        .published()
+        .into_iter()
+        .filter(|event| event.name() == name)
+        .collect();
+    assert_eq!(matching.len(), 1, "expected exactly one {name:?} event");
+    matching.into_iter().next().unwrap()
 }
 
 /// The email of a scenario that does not care about it: one per username.
@@ -50,48 +73,91 @@ fn default_email(username: &str) -> String {
     format!("{username}@ejemplo.com")
 }
 
-async fn register(
-    world: &IdentityWorld,
-    team_code: Option<&str>,
-    username: String,
-    password: String,
-) -> Result<(), RegisterAccountError> {
-    let email = default_email(&username);
-    register_with_email(world, team_code, username, email, password).await
+/// The password of the accounts the scenarios create in passing.
+const PASSWORD: &str = "Clave-de-Prueba";
+
+async fn found(
+    world: &mut IdentityWorld,
+    organization_name: &str,
+    username: &str,
+    email: &str,
+    password: &str,
+) -> Result<(), Rejection> {
+    let result = found_organization(world, organization_name, username, email, password).await;
+    if let Ok(founded) = &result {
+        world.organization = Some(founded.organization_id);
+    }
+    result.map(|_| ()).map_err(Rejection::from)
 }
 
-async fn register_with_email(
+async fn found_organization(
     world: &IdentityWorld,
-    team_code: Option<&str>,
-    username: String,
-    email: String,
-    password: String,
-) -> Result<(), RegisterAccountError> {
-    RegisterAccount::new(
-        &world.accounts,
+    organization_name: &str,
+    username: &str,
+    email: &str,
+    password: &str,
+) -> Result<ceiba_identity::application::FoundedOrganization, FoundOrganizationError> {
+    let organizations = organizations(world);
+    FoundOrganization::new(
+        &organizations,
         &world.hasher,
         &world.events,
         &world.clock,
         &world.ids,
         &world.team_codes,
     )
-    .execute(RegisterAccountCommand {
-        username,
-        email,
-        password,
-        team_code: team_code.map(str::to_owned),
+    .execute(FoundOrganizationCommand {
+        username: username.to_owned(),
+        email: email.to_owned(),
+        password: password.to_owned(),
+        organization_name: organization_name.to_owned(),
     })
     .await
 }
 
+async fn register(
+    world: &IdentityWorld,
+    team_code: &str,
+    username: &str,
+    email: &str,
+    password: &str,
+) -> Result<(), Rejection> {
+    let organizations = organizations(world);
+    RegisterWithTeamCode::new(
+        &organizations,
+        &world.hasher,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(RegisterWithTeamCodeCommand {
+        team_code: team_code.to_owned(),
+        username: username.to_owned(),
+        email: email.to_owned(),
+        password: password.to_owned(),
+    })
+    .await
+    .map(|_| ())
+    .map_err(Rejection::from)
+}
+
 #[given("un servidor nuevo sin cuentas")]
 async fn fresh_server(world: &mut IdentityWorld) {
-    assert_eq!(world.accounts.count().await.unwrap(), 0);
+    assert_eq!(world.accounts.account_count(), 0);
+    assert_eq!(organizations(world).organization_count(), 0);
 }
 
 #[given(expr = "que {string} ya creó la primera cuenta")]
 async fn first_account_already_created(world: &mut IdentityWorld, username: String) {
-    register(world, None, username, "Clave-de-Prueba".to_owned())
+    let email = default_email(&username);
+    found(world, "Ceiba", &username, &email, PASSWORD)
+        .await
+        .unwrap();
+}
+
+#[given(expr = "que {string} ya creó la primera cuenta con el correo {string}")]
+async fn first_account_with_email(world: &mut IdentityWorld, username: String, email: String) {
+    found(world, "Ceiba", &username, &email, PASSWORD)
         .await
         .unwrap();
 }
@@ -107,14 +173,24 @@ async fn already_registered_with_team_code(
     username: String,
     team_code: String,
 ) {
-    register(
-        world,
-        Some(&team_code),
-        username,
-        "Clave-de-Prueba".to_owned(),
-    )
-    .await
-    .unwrap();
+    let email = default_email(&username);
+    register(world, &team_code, &username, &email, PASSWORD)
+        .await
+        .unwrap();
+}
+
+#[given(
+    expr = "que {string} ya se registró con el código del equipo {string} y el correo {string}"
+)]
+async fn registered_with_email(
+    world: &mut IdentityWorld,
+    username: String,
+    team_code: String,
+    email: String,
+) {
+    register(world, &team_code, &username, &email, PASSWORD)
+        .await
+        .unwrap();
 }
 
 #[given(expr = "que el próximo identificador generado es {string}")]
@@ -128,10 +204,45 @@ async fn clock_shows(world: &mut IdentityWorld, now: String) {
 }
 
 #[when(
-    expr = "una persona se registra sin código del equipo con el nombre de usuario {string} y la contraseña {string}"
+    expr = "una persona funda la organización {string} con el nombre de usuario {string} y la contraseña {string}"
 )]
-async fn register_without_team_code(world: &mut IdentityWorld, username: String, password: String) {
-    world.registration = Some(register(world, None, username, password).await);
+async fn founds_organization(
+    world: &mut IdentityWorld,
+    organization_name: String,
+    username: String,
+    password: String,
+) {
+    let email = default_email(&username);
+    world.registration = Some(found(world, &organization_name, &username, &email, &password).await);
+}
+
+#[when(
+    expr = "una persona funda la organización {string} con el nombre de usuario {string}, el correo {string} y la contraseña {string}"
+)]
+async fn founds_organization_with_email(
+    world: &mut IdentityWorld,
+    organization_name: String,
+    username: String,
+    email: String,
+    password: String,
+) {
+    world.registration = Some(found(world, &organization_name, &username, &email, &password).await);
+}
+
+#[when(expr = "{string} y {string} fundan a la vez una organización")]
+async fn found_at_the_same_time(world: &mut IdentityWorld, first: String, second: String) {
+    let (first_email, second_email) = (default_email(&first), default_email(&second));
+    let (one, other) = futures::join!(
+        found_organization(world, "Ceiba", &first, &first_email, PASSWORD),
+        found_organization(world, "Otra", &second, &second_email, PASSWORD),
+    );
+    for founded in [&one, &other].into_iter().flatten() {
+        world.organization = Some(founded.organization_id);
+    }
+    world.simultaneous = [one, other]
+        .into_iter()
+        .map(|result| result.map(|_| ()).map_err(Rejection::from))
+        .collect();
 }
 
 #[when(
@@ -143,7 +254,21 @@ async fn register_with_team_code(
     username: String,
     password: String,
 ) {
-    world.registration = Some(register(world, Some(&team_code), username, password).await);
+    let email = default_email(&username);
+    world.registration = Some(register(world, &team_code, &username, &email, &password).await);
+}
+
+#[when(
+    expr = "una persona se registra con el código del equipo {string}, el nombre de usuario {string}, el correo {string} y la contraseña {string}"
+)]
+async fn register_with_email_and_team_code(
+    world: &mut IdentityWorld,
+    team_code: String,
+    username: String,
+    email: String,
+    password: String,
+) {
+    world.registration = Some(register(world, &team_code, &username, &email, &password).await);
 }
 
 #[when(
@@ -154,27 +279,155 @@ async fn two_register_with_one_username(
     team_code: String,
     username: String,
 ) {
+    let email = default_email(&username);
     let (first, second) = futures::join!(
-        register(
-            world,
-            Some(&team_code),
-            username.clone(),
-            "Clave-de-Prueba".to_owned()
-        ),
-        register(
-            world,
-            Some(&team_code),
-            username.clone(),
-            "Clave-de-Prueba".to_owned()
-        ),
+        register(world, &team_code, &username, &email, PASSWORD),
+        // Another email, so only the username clashes.
+        register(world, &team_code, &username, "otro@ejemplo.com", PASSWORD),
     );
     world.simultaneous = vec![first, second];
+}
+
+#[then(expr = "existe la organización {string}")]
+async fn organization_exists(world: &mut IdentityWorld, name: String) {
+    let found = organizations(world)
+        .find_by_id(organization(world))
+        .await
+        .unwrap()
+        .expect("the organization is stored");
+    assert_eq!(found.name().as_str(), name);
+}
+
+#[then("existe una sola organización")]
+async fn exactly_one_organization(world: &mut IdentityWorld) {
+    assert_eq!(organizations(world).organization_count(), 1);
+}
+
+fn role_named(text: &str) -> OrganizationRole {
+    match text {
+        "owner" => OrganizationRole::Owner,
+        "admin" => OrganizationRole::Admin,
+        "miembro" => OrganizationRole::Member,
+        other => panic!("unknown role {other:?}"),
+    }
+}
+
+fn role_text(role: OrganizationRole) -> &'static str {
+    match role {
+        OrganizationRole::Owner => "owner",
+        OrganizationRole::Admin => "admin",
+        OrganizationRole::Member => "miembro",
+    }
+}
+
+#[then(expr = "{string} es {word} de la organización")]
+async fn has_role(world: &mut IdentityWorld, username: String, role: String) {
+    let account_id = account_named(world, &username).await.id();
+    let member = organizations(world)
+        .find_member(organization(world), account_id)
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("{username:?} is not a member"));
+    assert_eq!(member.role(), role_named(&role));
+}
+
+#[then(expr = "la organización tiene {int} miembro(s)")]
+async fn member_count_is(world: &mut IdentityWorld, expected: usize) {
+    let members = organizations(world)
+        .list_members(organization(world))
+        .await
+        .unwrap();
+    assert_eq!(members.len(), expected);
+}
+
+/// Naming admins is a later story (E18-4), so the scenario stores the
+/// member's next revision with the new role directly.
+#[given(expr = "que {string} es admin de la organización")]
+async fn is_admin(world: &mut IdentityWorld, username: String) {
+    let account_id = account_named(world, &username).await.id();
+    let organizations = organizations(world);
+    let member = organizations
+        .find_member(organization(world), account_id)
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("{username:?} is not a member"));
+    let admin = OrganizationMember::restore(
+        member.organization_id(),
+        member.account_id(),
+        OrganizationRole::Admin,
+        member.revision() + 1,
+        member.created_at(),
+        world.clock.now(),
+    );
+    let outcome = organizations.save_member(&admin, &[]).await.unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+}
+
+/// An organization other than the scenario's, founded by `owner`. Nothing
+/// founds a second organization yet (E18-1), so the scenario stores it
+/// directly, with the members it is given.
+fn other_organization(
+    world: &IdentityWorld,
+    owner: AccountId,
+) -> (Organization, OrganizationMember) {
+    let (organization, owner, _) = Organization::found(
+        OrganizationId::new(Id::new_v7(world.clock.now())),
+        Id::new_v7(world.clock.now()),
+        OrganizationName::new("Otra").unwrap(),
+        TeamCode::parse("BBBB-CCCC-DDDD").unwrap(),
+        owner,
+        world.clock.now(),
+    );
+    (organization, owner)
+}
+
+#[given(expr = "que {string} solo pertenece a otra organización")]
+async fn only_in_another_organization(world: &mut IdentityWorld, username: String) {
+    let (account, _) = Account::register(
+        AccountId::new(Id::new_v7(world.clock.now())),
+        Id::new_v7(world.clock.now()),
+        Username::new(&username).unwrap(),
+        Email::new(&default_email(&username)).unwrap(),
+        PasswordHash::new("hash"),
+        world.clock.now(),
+    );
+    // An account is born in its first organization: here, the other one,
+    // which nothing can found yet (E18).
+    world.accounts.insert_account_directly(&account);
+    let (other, owner) = other_organization(world, account.id());
+    organizations(world).insert_directly(&other, &[owner]);
+}
+
+#[given(expr = "que {string} también es miembro de otra organización")]
+async fn also_member_of_another_organization(world: &mut IdentityWorld, username: String) {
+    let account_id = account_named(world, &username).await.id();
+    let someone_else = AccountId::new(Id::new_v7(world.clock.now()));
+    let (other, owner) = other_organization(world, someone_else);
+    let (member, _) = other
+        .admit_with_code(
+            other.team_code(),
+            account_id,
+            Id::new_v7(world.clock.now()),
+            world.clock.now(),
+        )
+        .unwrap();
+    organizations(world).insert_directly(&other, &[owner, member]);
+}
+
+#[given(expr = "que {string} también es owner de otra organización")]
+async fn also_owner_of_another_organization(world: &mut IdentityWorld, username: String) {
+    let account_id = account_named(world, &username).await.id();
+    let (other, owner) = other_organization(world, account_id);
+    organizations(world).insert_directly(&other, &[owner]);
 }
 
 #[when(expr = "{string} consulta el código del equipo")]
 async fn view_team_code(world: &mut IdentityWorld, username: String) {
     let actor = account_named(world, &username).await.id();
-    let result = ViewTeamCode::new(&world.accounts).execute(actor).await;
+    let organizations = organizations(world);
+    let result = ViewTeamCode::new(&world.accounts, &organizations)
+        .execute(actor, organization(world))
+        .await;
     world.team_code_view = Some(result.map(|team_code| team_code.to_string()));
 }
 
@@ -183,46 +436,49 @@ async fn team_code_is_shown(world: &mut IdentityWorld, team_code: String) {
     assert_eq!(world.team_code_view, Some(Ok(team_code)));
 }
 
-#[then("la consulta se rechaza porque no es admin del servidor")]
+#[then("la consulta se rechaza porque no tiene permiso")]
 async fn team_code_view_is_refused(world: &mut IdentityWorld) {
     assert_eq!(
         world.team_code_view,
-        Some(Err(ViewTeamCodeError::NotServerAdmin))
+        Some(Err(ViewTeamCodeError::NotAllowed))
     );
 }
 
-#[then(expr = "el código del equipo del servidor es {string}")]
-async fn server_team_code_is(world: &mut IdentityWorld, team_code: String) {
-    let stored = world.accounts.team_code().await.unwrap();
-    assert_eq!(stored.map(|code| code.to_string()), Some(team_code));
+#[then(expr = "el código del equipo de la organización es {string}")]
+async fn organization_team_code_is(world: &mut IdentityWorld, team_code: String) {
+    let found = organizations(world)
+        .find_by_id(organization(world))
+        .await
+        .unwrap()
+        .expect("the organization is stored");
+    assert_eq!(found.team_code().to_string(), team_code);
 }
 
 #[then("el registro se rechaza porque el código del equipo no es correcto")]
 async fn registration_has_wrong_team_code(world: &mut IdentityWorld) {
-    assert_eq!(
-        world.registration,
-        Some(Err(RegisterAccountError::InvalidTeamCode))
-    );
+    assert_eq!(world.registration, Some(Err(Rejection::InvalidTeamCode)));
+}
+
+#[then("el registro se rechaza porque está cerrado")]
+async fn registration_is_closed(world: &mut IdentityWorld) {
+    assert_eq!(world.registration, Some(Err(Rejection::Closed)));
+}
+
+#[then("el otro registro se rechaza porque está cerrado")]
+async fn the_other_is_closed(world: &mut IdentityWorld) {
+    let rejected: Vec<_> = world.simultaneous.iter().filter(|r| r.is_err()).collect();
+    assert_eq!(rejected, [&Err(Rejection::Closed)]);
 }
 
 #[then("el otro registro se rechaza porque el nombre de usuario ya está en uso")]
 async fn the_other_has_taken_username(world: &mut IdentityWorld) {
     let rejected: Vec<_> = world.simultaneous.iter().filter(|r| r.is_err()).collect();
-    assert_eq!(rejected, [&Err(RegisterAccountError::UsernameTaken)]);
+    assert_eq!(rejected, [&Err(Rejection::UsernameTaken)]);
 }
 
 #[then(expr = "existen {int} cuentas")]
-async fn account_count_is(world: &mut IdentityWorld, expected: u64) {
-    assert_eq!(world.accounts.count().await.unwrap(), expected);
-}
-
-#[when(expr = "{string} y {string} se registran a la vez sin código del equipo")]
-async fn register_at_the_same_time(world: &mut IdentityWorld, first: String, second: String) {
-    let (first, second) = futures::join!(
-        register(world, None, first, "Clave-de-Prueba".to_owned()),
-        register(world, None, second, "Clave-de-Prueba".to_owned()),
-    );
-    world.simultaneous = vec![first, second];
+async fn account_count_is(world: &mut IdentityWorld, expected: usize) {
+    assert_eq!(world.accounts.account_count(), expected);
 }
 
 #[then("solo uno de los dos registros se acepta")]
@@ -231,39 +487,19 @@ async fn only_one_is_accepted(world: &mut IdentityWorld) {
     assert_eq!(accepted, 1, "results: {:?}", world.simultaneous);
 }
 
-#[then("el otro registro se rechaza porque falta el código del equipo")]
-async fn the_other_needs_team_code(world: &mut IdentityWorld) {
-    let rejected: Vec<_> = world.simultaneous.iter().filter(|r| r.is_err()).collect();
-    assert_eq!(rejected, [&Err(RegisterAccountError::TeamCodeRequired)]);
-}
-
 #[then("existe una sola cuenta")]
 async fn exactly_one_account(world: &mut IdentityWorld) {
-    assert_eq!(world.accounts.count().await.unwrap(), 1);
+    assert_eq!(world.accounts.account_count(), 1);
 }
 
 #[then(expr = "se emite un solo evento {string}")]
 async fn exactly_one_event(world: &mut IdentityWorld, event_name: String) {
-    let names: Vec<_> = world.events.published().iter().map(|e| e.name()).collect();
-    assert_eq!(names, [event_name.as_str()]);
+    only_event(world, &event_name);
 }
 
 #[then(expr = "existe una cuenta activa con el nombre de usuario {string}")]
 async fn active_account_exists(world: &mut IdentityWorld, username: String) {
     assert!(account_named(world, &username).await.is_active());
-}
-
-#[then(expr = "la cuenta {string} tiene el rol de servidor {string}")]
-async fn account_has_server_role(world: &mut IdentityWorld, username: String, role: String) {
-    let expected = match role.as_str() {
-        "admin" => ServerRole::Admin,
-        "user" => ServerRole::User,
-        other => panic!("unknown server role {other:?}"),
-    };
-    assert_eq!(
-        account_named(world, &username).await.server_role(),
-        expected
-    );
 }
 
 #[then(expr = "se emite el evento {string} para la cuenta {string}")]
@@ -285,15 +521,13 @@ async fn account_has_id(world: &mut IdentityWorld, username: String, id: String)
 
 #[then(expr = "el evento {string} lleva el identificador {string}")]
 async fn event_carries_id(world: &mut IdentityWorld, event_name: String, id: String) {
-    let event = registered_event(world);
-    assert_eq!(event.name(), event_name);
+    let event = only_event(world, &event_name);
     assert_eq!(event.account_id().as_id(), id.parse::<Id>().unwrap());
 }
 
 #[then(expr = "el evento {string} lleva el momento {string}")]
 async fn event_carries_instant(world: &mut IdentityWorld, event_name: String, now: String) {
-    let event = registered_event(world);
-    assert_eq!(event.name(), event_name);
+    let event = only_event(world, &event_name);
     assert_eq!(event.occurred_at(), instant(&now));
 }
 
@@ -318,13 +552,13 @@ async fn registration_is_rejected(world: &mut IdentityWorld, reason: String) {
     };
     assert_eq!(
         world.registration,
-        Some(Err(RegisterAccountError::Password(violation)))
+        Some(Err(Rejection::Password(violation)))
     );
 }
 
 #[then(expr = "el registro se rechaza porque el nombre de usuario {}")]
 async fn registration_is_rejected_by_username(world: &mut IdentityWorld, reason: String) {
-    let violation = |violation| RegisterAccountError::Username(violation);
+    let violation = Rejection::Username;
     let expected = match reason.as_str() {
         "tiene menos de 3 caracteres" => violation(UsernameViolation::TooShort),
         "tiene más de 32 caracteres" => violation(UsernameViolation::TooLong),
@@ -334,17 +568,22 @@ async fn registration_is_rejected_by_username(world: &mut IdentityWorld, reason:
         "tiene caracteres especiales seguidos" => {
             violation(UsernameViolation::ConsecutiveSeparators)
         }
-        "ya está en uso" => RegisterAccountError::UsernameTaken,
+        "ya está en uso" => Rejection::UsernameTaken,
         other => panic!("unknown rejection reason {other:?}"),
     };
     assert_eq!(world.registration, Some(Err(expected)));
 }
 
-#[then("el registro se rechaza porque falta el código del equipo")]
-async fn registration_needs_team_code(world: &mut IdentityWorld) {
+#[then(expr = "el registro se rechaza porque el nombre de la organización {}")]
+async fn registration_is_rejected_by_organization_name(world: &mut IdentityWorld, reason: String) {
+    let violation = match reason.as_str() {
+        "falta" => OrganizationNameViolation::Missing,
+        "tiene más de 80 caracteres" => OrganizationNameViolation::TooLong,
+        other => panic!("unknown rejection reason {other:?}"),
+    };
     assert_eq!(
         world.registration,
-        Some(Err(RegisterAccountError::TeamCodeRequired))
+        Some(Err(Rejection::OrganizationName(violation)))
     );
 }
 
@@ -355,7 +594,7 @@ async fn account_does_not_exist(world: &mut IdentityWorld, username: String) {
 
 #[then("no existe ninguna cuenta")]
 async fn no_account_exists(world: &mut IdentityWorld) {
-    assert_eq!(world.accounts.count().await.unwrap(), 0);
+    assert_eq!(world.accounts.account_count(), 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -834,61 +1073,8 @@ async fn accepted_change_asks_to_log_in_again(world: &mut IdentityWorld) {
 }
 
 // ---------------------------------------------------------------------------
-// Required email (D8) and seeing who has an account (E1-5)
+// Required email (D8) and seeing who belongs to the organization (E1-5)
 // ---------------------------------------------------------------------------
-
-#[given(expr = "que {string} ya creó la primera cuenta con el correo {string}")]
-async fn first_account_with_email(world: &mut IdentityWorld, username: String, email: String) {
-    register_with_email(world, None, username, email, "Clave-de-Prueba".to_owned())
-        .await
-        .unwrap();
-}
-
-#[given(
-    expr = "que {string} ya se registró con el código del equipo {string} y el correo {string}"
-)]
-async fn registered_with_email(
-    world: &mut IdentityWorld,
-    username: String,
-    team_code: String,
-    email: String,
-) {
-    register_with_email(
-        world,
-        Some(&team_code),
-        username,
-        email,
-        "Clave-de-Prueba".to_owned(),
-    )
-    .await
-    .unwrap();
-}
-
-#[when(
-    expr = "una persona se registra sin código del equipo con el nombre de usuario {string}, el correo {string} y la contraseña {string}"
-)]
-async fn register_with_email_without_team_code(
-    world: &mut IdentityWorld,
-    username: String,
-    email: String,
-    password: String,
-) {
-    world.registration = Some(register_with_email(world, None, username, email, password).await);
-}
-
-#[when(
-    expr = "una persona se registra con el código del equipo {string}, el nombre de usuario {string}, el correo {string} y la contraseña {string}"
-)]
-async fn register_with_email_and_team_code(
-    world: &mut IdentityWorld,
-    team_code: String,
-    username: String,
-    email: String,
-    password: String,
-) {
-    world.registration =
-        Some(register_with_email(world, Some(&team_code), username, email, password).await);
-}
 
 #[then(expr = "la cuenta {string} tiene el correo {string}")]
 async fn account_has_email(world: &mut IdentityWorld, username: String, email: String) {
@@ -899,61 +1085,68 @@ async fn account_has_email(world: &mut IdentityWorld, username: String, email: S
 #[then(expr = "el registro se rechaza porque el correo {}")]
 async fn registration_is_rejected_by_email(world: &mut IdentityWorld, reason: String) {
     let expected = match reason.as_str() {
-        "falta" => RegisterAccountError::Email(EmailViolation::Missing),
-        "no tiene un formato válido" => RegisterAccountError::Email(EmailViolation::Malformed),
-        "ya está en uso" => RegisterAccountError::EmailTaken,
+        "falta" => Rejection::Email(EmailViolation::Missing),
+        "no tiene un formato válido" => Rejection::Email(EmailViolation::Malformed),
+        "ya está en uso" => Rejection::EmailTaken,
         other => panic!("unknown rejection reason {other:?}"),
     };
     assert_eq!(world.registration, Some(Err(expected)));
 }
 
-#[when(expr = "{string} consulta quién tiene cuenta")]
-async fn lists_accounts(world: &mut IdentityWorld, username: String) {
+async fn list_members(
+    world: &IdentityWorld,
+    actor: AccountId,
+) -> Result<Vec<MemberSummary>, ListMembersError> {
+    let organizations = organizations(world);
+    ListMembers::new(&world.accounts, &organizations)
+        .execute(actor, organization(world))
+        .await
+}
+
+#[when(expr = "{string} consulta quién pertenece a la organización")]
+async fn lists_members(world: &mut IdentityWorld, username: String) {
     let actor = account_named(world, &username).await.id();
-    world.account_list = Some(ListAccounts::new(&world.accounts).execute(actor).await);
+    world.member_list = Some(list_members(world, actor).await);
 }
 
-#[when("alguien sin cuenta consulta quién tiene cuenta")]
-async fn nobody_lists_accounts(world: &mut IdentityWorld) {
-    let nobody = ceiba_identity::domain::AccountId::new(Id::new_v7(Timestamp::UNIX_EPOCH));
-    world.account_list = Some(ListAccounts::new(&world.accounts).execute(nobody).await);
+#[when("alguien sin cuenta consulta quién pertenece a la organización")]
+async fn nobody_lists_members(world: &mut IdentityWorld) {
+    let nobody = AccountId::new(Id::new_v7(Timestamp::UNIX_EPOCH));
+    world.member_list = Some(list_members(world, nobody).await);
 }
 
-#[then("ve estas cuentas:")]
-async fn sees_accounts(world: &mut IdentityWorld, step: &cucumber::gherkin::Step) {
-    let table = step.table.as_ref().expect("a table of accounts");
+#[then("ve estos miembros:")]
+async fn sees_members(world: &mut IdentityWorld, step: &cucumber::gherkin::Step) {
+    let table = step.table.as_ref().expect("a table of members");
     let expected: Vec<Vec<String>> = table.rows.iter().skip(1).cloned().collect();
-    let listed: &Vec<AccountSummary> = world
-        .account_list
+    let listed: &Vec<MemberSummary> = world
+        .member_list
         .as_ref()
-        .expect("the accounts were listed")
+        .expect("the members were listed")
         .as_ref()
-        .expect("the accounts were listed without error");
+        .expect("the members were listed without error");
     let seen: Vec<Vec<String>> = listed
         .iter()
-        .map(|account| {
+        .map(|member| {
             vec![
-                account.username.clone(),
-                match account.server_role {
-                    ServerRole::Admin => "admin".to_owned(),
-                    ServerRole::User => "user".to_owned(),
-                },
-                if account.active {
+                member.username.clone(),
+                role_text(member.role).to_owned(),
+                if member.active {
                     "activa"
                 } else {
                     "desactivada"
                 }
                 .to_owned(),
-                account.email.clone().unwrap_or_default(),
+                member.email.clone().unwrap_or_default(),
             ]
         })
         .collect();
     assert_eq!(seen, expected);
 }
 
-#[then("la consulta de cuentas se rechaza")]
-async fn account_list_is_refused(world: &mut IdentityWorld) {
-    assert_eq!(world.account_list, Some(Err(ListAccountsError::NotAllowed)));
+#[then("la consulta de miembros se rechaza")]
+async fn member_list_is_refused(world: &mut IdentityWorld) {
+    assert_eq!(world.member_list, Some(Err(ListMembersError::NotAllowed)));
 }
 
 // ---------------------------------------------------------------------------
@@ -966,15 +1159,17 @@ async fn issue_code(
     username: &str,
 ) -> Result<IssuedPasswordReset, IssuePasswordResetError> {
     let actor = account_named(world, admin).await.id();
+    let organizations = organizations(world);
     IssuePasswordReset::new(
         &world.accounts,
+        &organizations,
         &world.password_resets,
         &world.tokens,
         &world.events,
         &world.clock,
         &world.ids,
     )
-    .execute(actor, username)
+    .execute(actor, organization(world), username)
     .await
 }
 
@@ -1001,7 +1196,7 @@ async fn use_code(
 }
 
 fn issued_code(world: &IdentityWorld) -> String {
-    world.reset_code.clone().expect("an admin issued a code")
+    world.reset_code.clone().expect("someone issued a code")
 }
 
 async fn remember_code(world: &mut IdentityWorld, admin: &str, username: &str) {
@@ -1089,7 +1284,9 @@ async fn code_use_is_rejected(world: &mut IdentityWorld, reason: String) {
 #[then(expr = "la generación del código se rechaza porque {}")]
 async fn code_issue_is_rejected(world: &mut IdentityWorld, reason: String) {
     let expected = match reason.as_str() {
-        "no es admin del servidor" => IssuePasswordResetError::NotServerAdmin,
+        "no tiene permiso" => IssuePasswordResetError::NotAllowed,
+        "pertenece a otra organización" => IssuePasswordResetError::BelongsToAnotherOrganization,
+        "es owner de una organización" => IssuePasswordResetError::TargetIsOwner,
         "la cuenta no existe" => IssuePasswordResetError::AccountNotFound,
         "es su propia cuenta" => IssuePasswordResetError::OwnAccount,
         "la cuenta está desactivada" => IssuePasswordResetError::AccountDeactivated,
@@ -1098,8 +1295,8 @@ async fn code_issue_is_rejected(world: &mut IdentityWorld, reason: String) {
     assert_eq!(world.code_issue, Some(Err(expected)));
 }
 
-/// There is no use case to deactivate an account until E1-7, so the scenario
-/// stores the account as a deactivated one directly.
+/// A person deactivates their own account in E1-10, which is not built yet,
+/// so the scenario stores the account as a deactivated one directly.
 #[given(expr = "que la cuenta {string} está desactivada")]
 async fn account_is_deactivated(world: &mut IdentityWorld, username: String) {
     let account = account_named(world, &username).await;
@@ -1109,16 +1306,12 @@ async fn account_is_deactivated(world: &mut IdentityWorld, username: String) {
         account.email().cloned(),
         account.password_hash().clone(),
         account.credential_version(),
-        account.server_role(),
         false,
         account.created_at(),
         account.updated_at(),
     );
     let outcome = world.accounts.save(&deactivated, &[]).await.unwrap();
-    assert_eq!(
-        outcome,
-        ceiba_identity::application::ports::SaveOutcome::Saved
-    );
+    assert_eq!(outcome, SaveOutcome::Saved);
 }
 
 #[when(expr = "{string} usa el código dos veces a la vez, para elegir {string} y {string}")]

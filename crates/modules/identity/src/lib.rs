@@ -1,4 +1,5 @@
-//! Identity module: accounts, sessions, team code and API tokens (epic E1).
+//! Identity module: accounts, organizations, sessions, team code and API
+//! tokens (epics E1 and E18).
 //!
 //! Hexagonal layout, dependencies pointing inwards:
 //!

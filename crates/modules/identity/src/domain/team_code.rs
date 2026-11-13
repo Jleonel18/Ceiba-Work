@@ -8,11 +8,13 @@ const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InvalidTeamCode;
 
-/// Registration code of a server: the team shares it so that only people who
-/// have it can create an account.
+/// Registration code of an organization: its team shares it so that only
+/// people who have it can create an account and join it (D19). It is unique
+/// in the server and only works there.
 ///
-/// It is an invitation, not a personal password: the server admin can always
-/// read it to pass it on, and regenerating it cancels the previous one.
+/// It is an invitation, not a personal password: the Owner and the Admins can
+/// always read it to pass it on, and regenerating it cancels the previous
+/// one.
 #[derive(Clone, PartialEq, Eq)]
 pub struct TeamCode {
     /// The symbols alone, in upper case and without separators.

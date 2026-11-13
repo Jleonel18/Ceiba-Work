@@ -11,11 +11,14 @@ mod support;
 use std::collections::HashMap;
 
 use ceiba_identity::application::{
-    AccountSummary, ChangePasswordError, CompletePasswordResetError, IssuePasswordResetError,
-    ListAccountsError, LogInError, LogOutError, PasswordChanged, RegisterAccountError,
-    SessionSummary, ViewTeamCodeError,
+    ChangePasswordError, CompletePasswordResetError, FoundOrganizationError,
+    IssuePasswordResetError, ListMembersError, LogInError, LogOutError, MemberSummary,
+    PasswordChanged, RegisterWithTeamCodeError, SessionSummary, ViewTeamCodeError,
 };
-use ceiba_identity::domain::{SessionId, SessionPolicy};
+use ceiba_identity::domain::{
+    EmailViolation, OrganizationId, OrganizationNameViolation, PasswordPolicyViolation, SessionId,
+    SessionPolicy, UsernameViolation,
+};
 use ceiba_identity::testing::{
     FakePasswordHasher, FakeSessionTokens, InMemoryAccountRepository,
     InMemoryPasswordResetRepository, InMemorySessionRepository,
@@ -33,10 +36,14 @@ pub struct IdentityWorld {
     pub clock: FixedClock,
     pub ids: QueuedIdGenerator,
     pub team_codes: QueuedTeamCodeGenerator,
-    /// Result of the last registration attempt.
-    pub registration: Option<Result<(), RegisterAccountError>>,
-    /// Results of the registrations attempted at the same time.
-    pub simultaneous: Vec<Result<(), RegisterAccountError>>,
+    /// The organization the scenario is about: the one its first account
+    /// founded.
+    pub organization: Option<OrganizationId>,
+    /// Result of the last attempt to found an organization or to register
+    /// with a team code.
+    pub registration: Option<Result<(), Rejection>>,
+    /// Results of the attempts made at the same time.
+    pub simultaneous: Vec<Result<(), Rejection>>,
     /// Result of the last attempt to view the team code, as text.
     pub team_code_view: Option<Result<String, ViewTeamCodeError>>,
     pub sessions: InMemorySessionRepository,
@@ -52,16 +59,64 @@ pub struct IdentityWorld {
     pub password_change: Option<Result<PasswordChanged, ChangePasswordError>>,
     /// Results of the password changes attempted at the same time.
     pub password_resets: InMemoryPasswordResetRepository,
-    /// The last one-time code an admin issued, and when it expires (E1-6).
+    /// The last one-time code issued, and when it expires (E1-6).
     pub reset_code: Option<String>,
     pub reset_expiry: Option<ceiba_kernel::Timestamp>,
     pub code_issue: Option<Result<(), IssuePasswordResetError>>,
     pub code_use: Option<Result<(), CompletePasswordResetError>>,
     /// Results of two uses of one code at the same time.
     pub simultaneous_code_uses: Vec<Result<(), CompletePasswordResetError>>,
-    /// Result of the last attempt to list the accounts (E1-5).
-    pub account_list: Option<Result<Vec<AccountSummary>, ListAccountsError>>,
+    /// Result of the last attempt to list the members (E1-5).
+    pub member_list: Option<Result<Vec<MemberSummary>, ListMembersError>>,
     pub simultaneous_changes: Vec<Result<PasswordChanged, ChangePasswordError>>,
+}
+
+/// Why founding an organization (E1-1) or registering with a team code
+/// (E1-2) was rejected: the reasons of both use cases in one type, so the
+/// steps about a rejected registration serve both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rejection {
+    Closed,
+    InvalidTeamCode,
+    Username(UsernameViolation),
+    UsernameTaken,
+    Password(PasswordPolicyViolation),
+    Email(EmailViolation),
+    EmailTaken,
+    OrganizationName(OrganizationNameViolation),
+    /// A storage or security failure, which no scenario expects.
+    Failure(String),
+}
+
+impl From<FoundOrganizationError> for Rejection {
+    fn from(error: FoundOrganizationError) -> Self {
+        match error {
+            FoundOrganizationError::RegistrationClosed => Self::Closed,
+            FoundOrganizationError::Username(violation) => Self::Username(violation),
+            FoundOrganizationError::UsernameTaken => Self::UsernameTaken,
+            FoundOrganizationError::Password(violation) => Self::Password(violation),
+            FoundOrganizationError::Email(violation) => Self::Email(violation),
+            FoundOrganizationError::EmailTaken => Self::EmailTaken,
+            FoundOrganizationError::OrganizationName(violation) => {
+                Self::OrganizationName(violation)
+            }
+            other => Self::Failure(format!("{other:?}")),
+        }
+    }
+}
+
+impl From<RegisterWithTeamCodeError> for Rejection {
+    fn from(error: RegisterWithTeamCodeError) -> Self {
+        match error {
+            RegisterWithTeamCodeError::InvalidTeamCode => Self::InvalidTeamCode,
+            RegisterWithTeamCodeError::Username(violation) => Self::Username(violation),
+            RegisterWithTeamCodeError::UsernameTaken => Self::UsernameTaken,
+            RegisterWithTeamCodeError::Password(violation) => Self::Password(violation),
+            RegisterWithTeamCodeError::Email(violation) => Self::Email(violation),
+            RegisterWithTeamCodeError::EmailTaken => Self::EmailTaken,
+            other => Self::Failure(format!("{other:?}")),
+        }
+    }
 }
 
 fn main() {

@@ -1,9 +1,12 @@
 use std::future::poll_fn;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
-use crate::application::ports::{AccountRepository, SaveFirstOutcome, SaveOutcome, StorageError};
-use crate::domain::{Account, AccountId, IdentityEvent, TeamCode, Username};
+use super::in_memory_organizations::InMemoryOrganizationRepository;
+use crate::application::ports::{AccountRepository, SaveOutcome, StorageError};
+use crate::domain::{
+    Account, AccountId, IdentityEvent, Organization, OrganizationMember, Username,
+};
 
 /// Hands control to the other tasks once, as a real database call would.
 /// Without it two registrations "at the same time" would run one after the
@@ -21,16 +24,39 @@ pub(super) async fn yield_now() {
     .await;
 }
 
+/// Which unique value of a new account another account already has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Taken {
+    Username,
+    Email,
+}
+
+/// Everything the identity module stores, in one place, so that accounts,
+/// organizations, members and events change together, as in one database.
 #[derive(Debug, Default)]
-struct State {
-    accounts: Vec<Account>,
-    events: Vec<IdentityEvent>,
-    team_code: Option<TeamCode>,
+pub(super) struct State {
+    pub(super) accounts: Vec<Account>,
+    pub(super) events: Vec<IdentityEvent>,
+    pub(super) organizations: Vec<Organization>,
+    pub(super) members: Vec<OrganizationMember>,
 }
 
 impl State {
+    /// Whether another account already has the username or the email of
+    /// `account`. The username is reported first.
+    pub(super) fn taken_by_another(&self, account: &Account) -> Option<Taken> {
+        let others = || self.accounts.iter().filter(|a| a.id() != account.id());
+        if others().any(|a| a.username() == account.username()) {
+            return Some(Taken::Username);
+        }
+        let email = account.email()?;
+        others()
+            .any(|a| a.email() == Some(email))
+            .then_some(Taken::Email)
+    }
+
     /// Stores the events, or none of them if any identifier is repeated.
-    fn append(&mut self, events: &[IdentityEvent]) -> Result<(), StorageError> {
+    pub(super) fn append(&mut self, events: &[IdentityEvent]) -> Result<(), StorageError> {
         let mut stored = self.events.clone();
         for event in events {
             if stored.iter().any(|other| other.id() == event.id()) {
@@ -48,24 +74,39 @@ impl State {
 /// Keeps accounts and their events in memory instead of a database.
 #[derive(Debug, Default)]
 pub struct InMemoryAccountRepository {
-    // One lock for both, so an account and its events change together.
-    state: Mutex<State>,
+    // One lock for everything, so an account and its events change together.
+    // Shared with the organizations of the same storage.
+    state: Arc<Mutex<State>>,
 }
 
 impl InMemoryAccountRepository {
+    /// The organizations of the same storage: what one stores, the other
+    /// sees, as two repositories of one database.
+    pub fn organizations(&self) -> InMemoryOrganizationRepository {
+        InMemoryOrganizationRepository::new(Arc::clone(&self.state))
+    }
+
     /// Every event stored so far, in order.
     pub fn stored_events(&self) -> Vec<IdentityEvent> {
         self.state.lock().unwrap().events.clone()
     }
+
+    /// Stores an account as it is, with no event, no membership and none of
+    /// the rules of the port: a shortcut for tests that need an account of
+    /// no organization, or one in a state no use case reaches yet.
+    pub fn insert_account_directly(&self, account: &Account) {
+        let mut state = self.state.lock().unwrap();
+        state.accounts.retain(|stored| stored.id() != account.id());
+        state.accounts.push(account.clone());
+    }
+
+    /// How many accounts are stored, active or not.
+    pub fn account_count(&self) -> usize {
+        self.state.lock().unwrap().accounts.len()
+    }
 }
 
 impl AccountRepository for InMemoryAccountRepository {
-    async fn count(&self) -> Result<u64, StorageError> {
-        let count = self.state.lock().unwrap().accounts.len() as u64;
-        yield_now().await;
-        Ok(count)
-    }
-
     async fn find_by_id(&self, id: AccountId) -> Result<Option<Account>, StorageError> {
         let state = self.state.lock().unwrap();
         Ok(state.accounts.iter().find(|a| a.id() == id).cloned())
@@ -88,64 +129,38 @@ impl AccountRepository for InMemoryAccountRepository {
         yield_now().await;
         // Check and save under the same lock, with no await in between.
         let mut state = self.state.lock().unwrap();
-        let taken = state
-            .accounts
-            .iter()
-            .any(|a| a.username() == account.username() && a.id() != account.id());
-        if taken {
-            return Ok(SaveOutcome::UsernameTaken);
-        }
-        let email_taken = account.email().is_some_and(|email| {
-            state
-                .accounts
-                .iter()
-                .any(|a| a.email() == Some(email) && a.id() != account.id())
-        });
-        if email_taken {
-            return Ok(SaveOutcome::EmailTaken);
-        }
-        // A copy read before a password change does not overwrite it.
-        let stale = state.accounts.iter().any(|stored| {
+        // Only an account already stored is updated, and a copy read before
+        // a password change does not overwrite it.
+        let Some(position) = state.accounts.iter().position(|stored| {
             let version = stored.credential_version();
             let same_password = version == account.credential_version()
                 && stored.password_hash() == account.password_hash();
             let next_password = version.checked_add(1) == Some(account.credential_version());
-            stored.id() == account.id() && !same_password && !next_password
-        });
-        if stale {
+            stored.id() == account.id() && (same_password || next_password)
+        }) else {
             return Ok(SaveOutcome::Stale);
+        };
+        if state.accounts[position].username() != account.username() {
+            return Err(StorageError {
+                message: "the username of an account does not change".to_owned(),
+            });
+        }
+        if state.taken_by_another(account) == Some(Taken::Email) {
+            return Ok(SaveOutcome::EmailTaken);
         }
         // Events first: if they cannot be stored, the account is not either.
         state.append(events)?;
-        // Same identifier: it is an update of the account already stored.
-        state.accounts.retain(|a| a.id() != account.id());
-        state.accounts.push(account.clone());
+        state.accounts[position] = account.clone();
         Ok(SaveOutcome::Saved)
     }
 
-    async fn save_first(
-        &self,
-        account: &Account,
-        team_code: &TeamCode,
-        events: &[IdentityEvent],
-    ) -> Result<SaveFirstOutcome, StorageError> {
-        yield_now().await;
-        // Check and save under the same lock, with no await in between.
-        let mut state = self.state.lock().unwrap();
-        if !state.accounts.is_empty() {
-            return Ok(SaveFirstOutcome::NotFirst);
-        }
-        state.append(events)?;
-        state.accounts.push(account.clone());
-        state.team_code = Some(team_code.clone());
-        Ok(SaveFirstOutcome::Saved)
-    }
-
-    async fn list(&self) -> Result<Vec<Account>, StorageError> {
-        Ok(self.state.lock().unwrap().accounts.clone())
-    }
-
-    async fn team_code(&self) -> Result<Option<TeamCode>, StorageError> {
-        Ok(self.state.lock().unwrap().team_code.clone())
+    async fn find_by_ids(&self, ids: &[AccountId]) -> Result<Vec<Account>, StorageError> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .accounts
+            .iter()
+            .filter(|a| ids.contains(&a.id()))
+            .cloned()
+            .collect())
     }
 }

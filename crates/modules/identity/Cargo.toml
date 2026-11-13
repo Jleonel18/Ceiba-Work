@@ -1,6 +1,6 @@
 [package]
 name = "ceiba-identity"
-description = "Identity module: accounts, sessions, team code and API tokens."
+description = "Identity module: accounts, organizations, sessions, team code and API tokens."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
