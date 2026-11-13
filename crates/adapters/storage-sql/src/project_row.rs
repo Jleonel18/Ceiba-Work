@@ -1,0 +1,136 @@
+//! How projects and their memberships are written to and read from rows,
+//! shared by both engines.
+
+use ceiba_kernel::{Id, Timestamp};
+use ceiba_projects::application::ports::StorageError;
+use ceiba_projects::domain::{
+    AccountId, Membership, OrganizationId, Project, ProjectId, ProjectKey, ProjectName,
+    ProjectTemplate, Role,
+};
+
+use crate::error::project_storage_error;
+
+pub(crate) fn template_to_text(template: ProjectTemplate) -> &'static str {
+    match template {
+        ProjectTemplate::Scrum => "scrum",
+    }
+}
+
+fn template_from_text(text: &str) -> Result<ProjectTemplate, StorageError> {
+    match text {
+        "scrum" => Ok(ProjectTemplate::Scrum),
+        other => Err(project_storage_error(format!(
+            "unknown project template {other:?}"
+        ))),
+    }
+}
+
+pub(crate) fn role_to_text(role: Role) -> &'static str {
+    match role {
+        Role::Admin => "admin",
+        Role::Member => "member",
+        Role::ReadOnly => "read_only",
+    }
+}
+
+fn role_from_text(text: &str) -> Result<Role, StorageError> {
+    match text {
+        "admin" => Ok(Role::Admin),
+        "member" => Ok(Role::Member),
+        "read_only" => Ok(Role::ReadOnly),
+        other => Err(project_storage_error(format!(
+            "unknown project role {other:?}"
+        ))),
+    }
+}
+
+fn id_from_text(id: &str, what: &str) -> Result<Id, StorageError> {
+    id.parse()
+        .map_err(|_| project_storage_error(format!("stored {what} id {id:?} is not a UUID")))
+}
+
+fn positive_from_column(value: i64, what: &str) -> Result<u32, StorageError> {
+    u32::try_from(value)
+        .ok()
+        .filter(|value| *value >= 1)
+        .ok_or_else(|| project_storage_error(format!("stored {what} {value} is not valid")))
+}
+
+/// The values of a `project` row, as both engines read them.
+pub(crate) struct ProjectColumns<'a> {
+    pub id: &'a str,
+    pub organization_id: &'a str,
+    pub key: &'a str,
+    pub name: &'a str,
+    pub template: &'a str,
+    pub next_issue_number: i64,
+    pub revision: i64,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+/// Rebuilds a project from the values of its row. Stored data that the
+/// domain would not accept is reported as a storage error, never ignored.
+pub(crate) fn project_from_columns(columns: ProjectColumns<'_>) -> Result<Project, StorageError> {
+    let key = ProjectKey::new(columns.key).map_err(|_| {
+        project_storage_error(format!("stored project key {:?} is not valid", columns.key))
+    })?;
+    // A valid key is stored exactly as the domain writes it.
+    if key.as_str() != columns.key {
+        return Err(project_storage_error(format!(
+            "stored project key {:?} is not valid",
+            columns.key
+        )));
+    }
+    let name = ProjectName::new(columns.name).map_err(|_| {
+        project_storage_error(format!(
+            "stored project name {:?} is not valid",
+            columns.name
+        ))
+    })?;
+    Ok(Project::restore(
+        ProjectId::new(id_from_text(columns.id, "project")?),
+        OrganizationId::new(id_from_text(columns.organization_id, "organization")?),
+        key,
+        name,
+        template_from_text(columns.template)?,
+        positive_from_column(columns.next_issue_number, "next issue number")?,
+        positive_from_column(columns.revision, "revision")?,
+        columns.created_at,
+        columns.updated_at,
+    ))
+}
+
+/// Rebuilds a membership from the values of its row.
+pub(crate) fn membership_from_columns(
+    project_id: &str,
+    account_id: &str,
+    role: &str,
+    revision: i64,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+) -> Result<Membership, StorageError> {
+    Ok(Membership::restore(
+        ProjectId::new(id_from_text(project_id, "project")?),
+        AccountId::new(id_from_text(account_id, "account")?),
+        role_from_text(role)?,
+        positive_from_column(revision, "revision")?,
+        created_at,
+        updated_at,
+    ))
+}
+
+/// The membership saved with a new project must be of that project:
+/// anything else is a mistake of the caller, reported before touching the
+/// database.
+pub(crate) fn check_membership_of(
+    project: &Project,
+    membership: &Membership,
+) -> Result<(), StorageError> {
+    if membership.project_id() != project.id() {
+        return Err(project_storage_error(
+            "the membership belongs to another project",
+        ));
+    }
+    Ok(())
+}

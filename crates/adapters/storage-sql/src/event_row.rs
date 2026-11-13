@@ -3,7 +3,10 @@
 
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_kernel::Timestamp;
+use ceiba_projects::domain::ProjectEvent;
 use serde_json::json;
+
+use crate::project_row::template_to_text;
 
 /// The values of one row of `change_event`.
 pub(crate) struct EventRow {
@@ -140,6 +143,35 @@ pub(crate) fn event_row(event: &IdentityEvent) -> EventRow {
             occurred_at: _,
         } => json!({
             "session_id": session_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+        }),
+    };
+    EventRow {
+        id: event.id().to_string(),
+        kind: event.name(),
+        payload: payload.to_string(),
+        occurred_at: event.occurred_at(),
+    }
+}
+
+pub(crate) fn project_event_row(event: &ProjectEvent) -> EventRow {
+    let payload = match event {
+        ProjectEvent::ProjectCreated {
+            project_id,
+            organization_id,
+            key,
+            name,
+            template,
+            account_id,
+            // In their own columns.
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "project_id": project_id.as_id().to_string(),
+            "organization_id": organization_id.as_id().to_string(),
+            "key": key.as_str(),
+            "name": name.as_str(),
+            "template": template_to_text(*template),
             "account_id": account_id.as_id().to_string(),
         }),
     };

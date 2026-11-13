@@ -6,10 +6,15 @@
 //! `OrganizationRole::allows` that the actor's role there allows it.
 //! Founding an organization and registering with its team code have
 //! neither yet: there is no organization, or no signed-in actor.
+//!
+//! Other modules never import this module's domain. When they need to know
+//! what an account may do in an organization, they ask
+//! [`CheckOrganizationPermission`] through a port of their own (D24).
 
 mod authenticate;
 mod authorization;
 mod change_password;
+mod check_organization_permission;
 mod expel_member;
 mod found_organization;
 mod list_members;
@@ -26,6 +31,7 @@ pub use authenticate::{Authenticate, AuthenticateError, Authenticated};
 pub use change_password::{
     ChangePassword, ChangePasswordCommand, ChangePasswordError, PasswordChanged,
 };
+pub use check_organization_permission::CheckOrganizationPermission;
 pub use expel_member::{ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemberError};
 pub use found_organization::{
     FoundOrganization, FoundOrganizationCommand, FoundOrganizationError, FoundedOrganization,

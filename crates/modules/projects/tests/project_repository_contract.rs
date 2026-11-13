@@ -1,0 +1,89 @@
+//! The in-memory project repository honours the contract of its port. The
+//! SQL adapters run the same cases in their own crate.
+
+use ceiba_kernel::{Id, Timestamp};
+use ceiba_projects::domain::{AccountId, OrganizationId};
+use ceiba_projects::testing::InMemoryProjectRepository;
+use ceiba_projects::testing::project_repository_contract as contract;
+use futures::executor::block_on;
+
+/// In memory nothing refers to organizations or accounts: new identifiers
+/// are enough.
+async fn organization_with_member() -> (OrganizationId, AccountId) {
+    let now = Timestamp::UNIX_EPOCH;
+    (
+        OrganizationId::new(Id::new_v7(now)),
+        AccountId::new(Id::new_v7(now)),
+    )
+}
+
+fn stored_event_ids(repository: &InMemoryProjectRepository) -> impl AsyncFn() -> Vec<Id> {
+    async || repository.stored_event_ids()
+}
+
+#[test]
+fn an_empty_repository_has_no_projects() {
+    block_on(contract::an_empty_repository_has_no_projects(
+        &InMemoryProjectRepository::default(),
+    ));
+}
+
+#[test]
+fn a_new_project_is_read_back_with_its_admin() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(contract::a_new_project_is_read_back_with_its_admin(
+        &repository,
+        organization_with_member,
+    ));
+}
+
+#[test]
+fn another_organization_may_have_the_same_key() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(contract::another_organization_may_have_the_same_key(
+        &repository,
+        organization_with_member,
+    ));
+}
+
+#[test]
+fn a_new_project_is_stored_with_its_events() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(contract::a_new_project_is_stored_with_its_events(
+        &repository,
+        organization_with_member,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn a_key_taken_in_the_organization_stores_nothing() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(contract::a_key_taken_in_the_organization_stores_nothing(
+        &repository,
+        organization_with_member,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn of_two_projects_saved_at_once_with_one_key_only_one_is_saved() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(
+        contract::of_two_projects_saved_at_once_with_one_key_only_one_is_saved(
+            &repository,
+            organization_with_member,
+            stored_event_ids(&repository),
+        ),
+    );
+}
+
+#[test]
+fn a_membership_of_another_project_is_an_error() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(contract::a_membership_of_another_project_is_an_error(
+        &repository,
+        organization_with_member,
+        stored_event_ids(&repository),
+    ));
+}

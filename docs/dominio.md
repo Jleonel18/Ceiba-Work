@@ -10,7 +10,7 @@ Modelo de dominio derivado de las historias de usuario (Notion, página «Histor
 | `Organization`                            | organización                            | Donde vive el trabajo: nombre, código del equipo y exactamente un `Owner`.                                                           |
 | `OrganizationMember` / `OrganizationRole` | miembro de la organización              | Vínculo cuenta-organización con rol `Owner`, `Admin` o `Member`.                                                                     |
 | `TeamCode`                                | código del equipo                       | Invitación de una organización para registrarse y entrar en ella.                                                                    |
-| `Project`                                 | proyecto                                | Contenedor de tareas con clave única (`APP`).                                                                                        |
+| `Project`                                 | proyecto                                | Contenedor de tareas de una organización, con clave única en ella (`APP`).                                                           |
 | `Membership` / `Role`                     | miembro, papel                          | Vínculo cuenta-proyecto con rol `Admin`, `Member` o `ReadOnly`.                                                                      |
 | `Issue`                                   | tarea, incidencia                       | Unidad de trabajo. Su clave es `APP-12`.                                                                                             |
 | `IssueType`                               | épica, historia, tarea, error, subtarea | Tipo de la tarea.                                                                                                                    |
@@ -67,7 +67,7 @@ Cada organización tiene exactamente un `Owner`, que no se puede expulsar ni per
 | Gestionar miembros, plugins del proyecto, repositorios         | sí    | no                     | no            |
 | Renombrar o borrar el proyecto                                 | sí    | no                     | no            |
 
-Quien crea un proyecto queda como su `Admin`. En modo local hay un único usuario, Owner de su única organización, con todos los permisos.
+Quien crea un proyecto queda como su `Admin`. Crear proyectos es un permiso de la organización, no del proyecto: lo tiene cualquier miembro activo de ella (D24). En modo local hay un único usuario, Owner de su única organización, con todos los permisos.
 
 ## Agregados e invariantes
 
@@ -85,9 +85,9 @@ Quien crea un proyecto queda como su `Admin`. En modo local hay un único usuari
 
 ### projects
 
-- **`Project`** — pertenece a una organización. `key` única en la instancia, en mayúsculas. Al cambiarla, la anterior queda como alias permanente y no puede reutilizarla otro proyecto. Lleva el contador de numeración de tareas; los números nunca se reutilizan.
-- **`Membership`** — una por cuenta y proyecto. Siempre queda al menos un `Admin` en el proyecto.
-- **`ProjectTemplate`** — Scrum, Kanban o seguimiento de errores. Solo define la configuración inicial (tipos, estados, columnas, modo de tablero); después el proyecto se edita libremente.
+- **`Project`** — pertenece a una organización. Lo crea con `Project::create` cualquier miembro activo de ella (`OrganizationAction::CreateProjects`), que queda como su `Admin`: un proyecto nunca nace sin admin (E2-1). Tiene un nombre (de 1 a 80 caracteres, sin espacios a los lados) y una `key` (`ProjectKey`) única **dentro de su organización** (D24): de 2 a 10 caracteres, letras `A`–`Z` sin acentos y cifras, empezando por una letra, guardada en mayúsculas. Al cambiarla, la anterior queda como alias permanente y no puede reutilizarla otro proyecto de la organización. Guarda la plantilla con la que se creó. Lleva el contador de numeración de tareas, que empieza en 1 (`APP-1`); los números nunca se reutilizan. Cada cambio sube en uno su revisión.
+- **`Membership`** — una por cuenta y proyecto, con `Role` `Admin`, `Member` o `ReadOnly`. Nace con el proyecto para quien lo crea, como `Admin`; `restore` solo sirve para leerla de la base. Siempre queda al menos un `Admin` en el proyecto. Cada cambio sube en uno su revisión.
+- **`ProjectTemplate`** — Scrum, Kanban o seguimiento de errores; en el MVP solo Scrum (D23). Solo define la configuración inicial (tipos, estados, columnas, modo de tablero); después el proyecto se edita libremente. El proyecto guarda la plantilla y `ProjectCreated` la lleva, y cada módulo prepara su parte a partir de ella (D24). Scrum trae los estados «Por hacer» (por hacer), «En curso» (en curso) y «Hecho» (hecho, el estado hecho por defecto), un tablero por sprints con una columna por estado y los tipos épica, historia, tarea, error y subtarea.
 - **`ProjectRules`** — ajustes que decide el admin del proyecto:
 
 | Regla                                | Por defecto                                               | Alternativa            |
@@ -339,11 +339,10 @@ classDiagram
 
 `AccountRegistered`, `OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordChanged`, `PasswordResetIssued`, `PasswordResetCompleted`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `ProjectCreated`, `ProjectKeyChanged`, `MemberAdded`, `MemberRoleChanged`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `WorklogAdded`, `AttachmentAdded`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
 
-Los eventos de proyecto llevan actor, proyecto, momento y, si aplica, la tarea. Los eventos de identidad se refieren a una cuenta: llevan `account_id` y momento, y no llevan proyecto; los que ocurren dentro de una organización (`OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordResetIssued`) llevan además `organization_id`. Ninguno lleva el código del equipo, ni el anterior ni el nuevo. En `TeamCodeRegenerated`, `account_id` es quien lo regeneró. Los consumen notificaciones, actividad e informes, automatización, tiempo real y los plugins.
+Los eventos de proyecto llevan actor, proyecto, momento y, si aplica, la tarea. `ProjectCreated` lleva además la organización, la clave, el nombre y la plantilla; su actor (`account_id`) es quien lo creó y queda como admin. Los eventos de identidad se refieren a una cuenta: llevan `account_id` y momento, y no llevan proyecto; los que ocurren dentro de una organización (`OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordResetIssued`) llevan además `organization_id`. Ninguno lleva el código del equipo, ni el anterior ni el nuevo. En `TeamCodeRegenerated`, `account_id` es quien lo regeneró. Los consumen notificaciones, actividad e informes, automatización, tiempo real y los plugins.
 
 ## Pendiente de definir
 
 - Detalle de la gramática JQL y sus palabras clave en español.
 - Alcances concretos de los tokens de API.
-- Si la clave de un proyecto es única en el servidor o solo en su organización (se decide con E2-1).
 - Contrato de la API pública y de los webhooks salientes para la suite Ceiba y terceros (E16-2, E16-3).

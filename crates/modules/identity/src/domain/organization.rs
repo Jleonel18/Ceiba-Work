@@ -78,6 +78,9 @@ pub enum OrganizationAction {
     /// Replace the team code with a new one, so the previous one no longer
     /// admits anybody (E1-8).
     RegenerateTeamCode,
+    /// Create a project in the organization and become its admin (E2-1).
+    /// The projects module asks through `CheckOrganizationPermission` (D24).
+    CreateProjects,
 }
 
 impl OrganizationRole {
@@ -86,8 +89,8 @@ impl OrganizationRole {
     /// every role but the Owner until its row says otherwise.
     pub fn allows(self, action: OrganizationAction) -> bool {
         use OrganizationAction::{
-            ExpelMembers, IssuePasswordReset, RegenerateTeamCode, ViewMemberEmails, ViewMembers,
-            ViewTeamCode,
+            CreateProjects, ExpelMembers, IssuePasswordReset, RegenerateTeamCode, ViewMemberEmails,
+            ViewMembers, ViewTeamCode,
         };
         match self {
             Self::Owner => true,
@@ -99,8 +102,9 @@ impl OrganizationRole {
                     | RegenerateTeamCode
                     | IssuePasswordReset
                     | ExpelMembers
+                    | CreateProjects
             ),
-            Self::Member => matches!(action, ViewMembers),
+            Self::Member => matches!(action, ViewMembers | CreateProjects),
         }
     }
 
@@ -618,9 +622,9 @@ mod tests {
         use OrganizationAction::*;
         use OrganizationRole::*;
         let rows = [
-            (Owner, [true, true, true, true, true, true]),
-            (Admin, [true, true, true, true, true, true]),
-            (Member, [true, false, false, false, false, false]),
+            (Owner, [true, true, true, true, true, true, true]),
+            (Admin, [true, true, true, true, true, true, true]),
+            (Member, [true, false, false, false, false, false, true]),
         ];
         let actions = [
             ViewMembers,
@@ -629,6 +633,7 @@ mod tests {
             RegenerateTeamCode,
             IssuePasswordReset,
             ExpelMembers,
+            CreateProjects,
         ];
         for (role, allowed) in rows {
             for (action, expected) in actions.into_iter().zip(allowed) {

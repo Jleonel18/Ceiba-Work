@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/kernel",
     "crates/modules/identity",
+    "crates/modules/projects",
     "crates/adapters/security",
     "crates/adapters/storage-sql",
 ]
@@ -25,6 +26,7 @@ argon2 = "0.6"
 blake2 = "0.11"
 ceiba-identity = { path = "crates/modules/identity" }
 ceiba-kernel = { path = "crates/kernel" }
+ceiba-projects = { path = "crates/modules/projects" }
 serde_json = "1"
 # No default features: only the engines, runtime and pieces actually used.
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "migrate", "macros"] }

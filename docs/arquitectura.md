@@ -61,7 +61,7 @@ dominio  <-  aplicación (casos de uso + puertos)  <-  adaptadores  <-  apps
 
 - `domain` no depende de nada externo: ni `sqlx`, ni `axum`, ni `tokio`, ni `serde_json` para lógica. Solo tipos del kernel compartido.
 - `application` define los puertos de entrada (casos de uso) y de salida (repositorios, reloj, almacén de blobs, publicador de eventos).
-- Un módulo nunca importa el dominio de otro. Se comunican por **eventos de dominio** o por **puertos de consulta** que el otro módulo expone en su capa de aplicación.
+- Un módulo nunca importa el dominio de otro. Se comunican por **eventos de dominio** o por **puertos de consulta** que el otro módulo expone en su capa de aplicación. El módulo que pregunta declara su propio puerto con lo que necesita, y la raíz de composición lo implementa con el caso de uso de consulta del otro. Por ejemplo, `projects` pregunta si alguien puede crear proyectos en una organización por su puerto `OrganizationAccess`, que se implementa con `CheckOrganizationPermission` de `identity` (D24).
 - Los plugins solo ven la API pública del kernel y los casos de uso; nunca los repositorios.
 
 ## Estructura del workspace (prevista)

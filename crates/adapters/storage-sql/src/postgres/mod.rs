@@ -3,6 +3,7 @@
 mod account;
 mod organization;
 mod password_reset;
+mod project;
 mod session;
 
 use ceiba_identity::application::ports::StorageError;
@@ -15,6 +16,7 @@ use time::OffsetDateTime;
 pub use account::PostgresAccountRepository;
 pub use organization::PostgresOrganizationRepository;
 pub use password_reset::PostgresPasswordResetRepository;
+pub use project::PostgresProjectRepository;
 pub use session::PostgresSessionRepository;
 
 use crate::error::storage_error;
@@ -53,6 +55,13 @@ impl PostgresStorage {
 
     pub fn password_resets(&self) -> PostgresPasswordResetRepository {
         PostgresPasswordResetRepository::new(self.pool.clone())
+    }
+
+    /// The projects and memberships of the same database as
+    /// [`Self::organizations`], whose organizations and accounts they refer
+    /// to.
+    pub fn projects(&self) -> PostgresProjectRepository {
+        PostgresProjectRepository::new(self.pool.clone())
     }
 
     pub fn sessions(&self) -> PostgresSessionRepository {

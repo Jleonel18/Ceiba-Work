@@ -16,14 +16,14 @@ use ceiba_identity::application::{
     ViewTeamCode, ViewTeamCodeError,
 };
 use ceiba_identity::application::{
-    ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemberError, RegenerateTeamCode,
-    RegenerateTeamCodeError,
+    CheckOrganizationPermission, ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemberError,
+    RegenerateTeamCode, RegenerateTeamCodeError,
 };
 use ceiba_identity::domain::{
-    Account, AccountId, Email, EmailViolation, IdentityEvent, Organization, OrganizationId,
-    OrganizationMember, OrganizationName, OrganizationNameViolation, OrganizationRole,
-    PasswordHash, PasswordPolicyViolation, SessionPolicy, SessionStatus, TeamCode, Username,
-    UsernameViolation,
+    Account, AccountId, Email, EmailViolation, IdentityEvent, Organization, OrganizationAction,
+    OrganizationId, OrganizationMember, OrganizationName, OrganizationNameViolation,
+    OrganizationRole, PasswordHash, PasswordPolicyViolation, SessionPolicy, SessionStatus,
+    TeamCode, Username, UsernameViolation,
 };
 use ceiba_identity::testing::InMemoryOrganizationRepository;
 use ceiba_kernel::{Clock, Id, Timestamp};
@@ -1640,4 +1640,27 @@ async fn deactivated_during_a_regeneration(
         regenerate_team_code(world, &regenerator),
     );
     world.team_code_regeneration = Some(regeneration);
+}
+
+async fn may_create_projects(world: &IdentityWorld, username: &str) -> bool {
+    let actor = account_named(world, username).await.id();
+    let organizations = organizations(world);
+    CheckOrganizationPermission::new(&world.accounts, &organizations)
+        .execute(
+            actor,
+            organization(world),
+            OrganizationAction::CreateProjects,
+        )
+        .await
+        .unwrap()
+}
+
+#[then(expr = "{string} puede crear proyectos en la organización")]
+async fn can_create_projects(world: &mut IdentityWorld, username: String) {
+    assert!(may_create_projects(world, &username).await);
+}
+
+#[then(expr = "{string} no puede crear proyectos en la organización")]
+async fn cannot_create_projects(world: &mut IdentityWorld, username: String) {
+    assert!(!may_create_projects(world, &username).await);
 }
