@@ -18,8 +18,8 @@ El MVP es el recorrido completo de un equipo en el servidor desde el navegador: 
 | S1     | Cuentas y organización | E1-1 a E1-7 (hechas)               | —                                                                                                                                                                                                   |
 | S2     | Proyectos y permisos   | E1-8, E2-1, E2-2, E3-1, E3-2, E3-3 | Módulo `projects`. En E2-1, solo la plantilla Scrum, con sus estados por defecto. Kanban y seguimiento de errores llegan después del MVP.                                                           |
 | S3     | Servidor y web base    | E13-3 (inicio), E13-5              | Adaptador HTTP y servidor con PostgreSQL. Antes de abrir la API, elegir la biblioteca de interfaz y resolver la autorización en la misma transacción. Pantallas de E1 y E2, en español y en inglés. |
-| S4     | Tareas y estados       | E5-1, E4-1, E4-2, E4-3, E4-8       | Módulos `issues` y `workflow`, con sus pantallas.                                                                                                                                                   |
-| S5     | Colaboración y sprints | E4-4, E4-7, E6-1, E6-2, E6-3       | Módulo `planning`. En E4-4 entran los comentarios con formato. Las menciones llegan con los avisos (E9).                                                                                            |
+| S4     | Tareas y estados       | E5-1, E4-1, E4-2, E4-3, E4-8       | Módulos `issues` y `workflow`, con sus pantallas. En E4-2 se editan todos los campos menos el sprint, que llega en S5, y la versión, que queda fuera del MVP.                                       |
+| S5     | Colaboración y sprints | E4-4, E4-7, E6-1, E6-2, E6-3       | Módulo `planning`, con el campo sprint de E4-2. En E4-4 entran los comentarios con formato. Las menciones llegan con los avisos (E9).                                                               |
 | S6     | Tablero y backlog      | E5-4, E6-4, E13-3 (cierre)         | En E6-4 entra ordenar el backlog. El panel de épicas llega después del MVP. Al cerrar este sprint, el MVP del servidor está completo.                                                               |
 | S7     | Modo local             | E13-1                              | Escritorio con Tauri 2 sobre SQLite, con las mismas pantallas.                                                                                                                                      |
 
@@ -69,7 +69,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | ID   | Sprint       | Historia                                                                                                                          | Hecha |
 | ---- | ------------ | --------------------------------------------------------------------------------------------------------------------------------- | ----- |
 | E4-1 | S4           | Como **miembro**, quiero crear épicas, historias, tareas, errores y subtareas.                                                    |       |
-| E4-2 | S4           | Como **miembro**, quiero editar los campos de una tarea: asignado, prioridad, puntos, sprint, épica, versión, etiquetas y fechas. |       |
+| E4-2 | S4 · parcial | Como **miembro**, quiero editar los campos de una tarea: asignado, prioridad, puntos, sprint, épica, versión, etiquetas y fechas. |       |
 | E4-3 | S4           | Como **miembro**, quiero cambiar el estado de una tarea.                                                                          |       |
 | E4-4 | S5 · parcial | Como **miembro**, quiero comentar con formato y mencionar con @nombre.                                                            |       |
 | E4-5 | —            | Como **miembro**, quiero registrar tiempo trabajado.                                                                              |       |
