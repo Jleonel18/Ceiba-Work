@@ -239,3 +239,15 @@ fn a_registration_with_a_replaced_team_code_is_refused() {
         ),
     );
 }
+
+#[test]
+fn an_organization_change_by_a_deactivated_actor_is_refused() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::an_organization_change_by_a_deactivated_actor_is_refused(
+            &accounts.organizations(),
+            &accounts,
+            stored_event_ids(&accounts),
+        ),
+    );
+}

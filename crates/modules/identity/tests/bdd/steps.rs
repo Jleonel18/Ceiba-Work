@@ -1308,7 +1308,13 @@ async fn code_issue_is_rejected(world: &mut IdentityWorld, reason: String) {
 /// so the scenario stores the account as a deactivated one directly.
 #[given(expr = "que la cuenta {string} está desactivada")]
 async fn account_is_deactivated(world: &mut IdentityWorld, username: String) {
-    let account = account_named(world, &username).await;
+    deactivate(world, &username).await;
+}
+
+/// Deactivating an account is a later story (E1-10), so the scenario stores
+/// the account inactive directly.
+async fn deactivate(world: &IdentityWorld, username: &str) {
+    let account = account_named(world, username).await;
     let deactivated = Account::restore(
         account.id(),
         account.username().clone(),
@@ -1619,4 +1625,19 @@ async fn regenerates_during_a_registration(
     );
     world.team_code_regeneration = Some(regeneration);
     world.registration = Some(registration);
+}
+
+#[when(expr = "la cuenta {string} se desactiva mientras {string} regenera el código del equipo")]
+async fn deactivated_during_a_regeneration(
+    world: &mut IdentityWorld,
+    deactivated: String,
+    regenerator: String,
+) {
+    // The deactivation is polled first: it reaches its save before the
+    // regeneration, which has already authorized its actor, saves its own.
+    let ((), regeneration) = futures::join!(
+        deactivate(world, &deactivated),
+        regenerate_team_code(world, &regenerator),
+    );
+    world.team_code_regeneration = Some(regeneration);
 }

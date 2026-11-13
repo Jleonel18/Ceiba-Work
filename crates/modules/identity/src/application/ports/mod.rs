@@ -128,8 +128,9 @@ pub enum SaveOrganizationOutcome {
     Saved,
     /// The stored organization is not exactly one revision behind this
     /// copy: it changed after this copy was read, or it is not stored at
-    /// all. Or the membership the actor was authorized with changed in the
-    /// meantime (expelled, or any other change). Nothing was saved.
+    /// all. Or the actor's authority changed in the meantime: its
+    /// membership (expelled, or any other change) or its account
+    /// (deactivated). Nothing was saved.
     Stale,
 }
 
@@ -191,11 +192,11 @@ pub trait OrganizationRepository {
     ///
     /// `actor` is the membership the change was authorized with. It is
     /// checked in the same transaction too: the stored membership must still
-    /// be at that revision and not expelled, or the answer is
-    /// [`SaveOrganizationOutcome::Stale`]. Whoever is expelled, or changes
-    /// role, while acting never gets the change saved with the authority
-    /// they no longer have. A membership of another organization is an
-    /// error.
+    /// be at that revision and not expelled, and its account active, or the
+    /// answer is [`SaveOrganizationOutcome::Stale`]. Whoever is expelled,
+    /// changes role or is deactivated while acting never gets the change
+    /// saved with the authority they no longer have. A membership of
+    /// another organization is an error.
     ///
     /// Team codes are unique in the server: a team code that another
     /// organization has is an error and stores nothing.

@@ -98,3 +98,10 @@ Característica: Regenerar el código del equipo
     Y el registro se rechaza porque el código del equipo no es correcto
     Y no existe la cuenta "pedro"
     Y la organización tiene 3 miembros
+
+  Escenario: A quien le desactivan la cuenta mientras regenera el código no se le guarda el código nuevo
+    Dado que "marta" es admin de la organización
+    Cuando la cuenta "marta" se desactiva mientras "marta" regenera el código del equipo
+    Entonces la regeneración se rechaza porque el código cambió mientras tanto
+    Y el código del equipo de la organización es "K7QM-2XRD-9TFA"
+    Y no se emite el evento "TeamCodeRegenerated"

@@ -881,3 +881,17 @@ async fn organization_a_registration_with_a_replaced_team_code_is_refused() {
     .await;
     database.drop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_an_organization_change_by_a_deactivated_actor_is_refused() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    organization_contract::an_organization_change_by_a_deactivated_actor_is_refused(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}

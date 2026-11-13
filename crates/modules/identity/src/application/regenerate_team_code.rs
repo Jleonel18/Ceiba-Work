@@ -15,7 +15,8 @@ pub enum RegenerateTeamCodeError {
     NotAllowed,
     /// The organization, or the actor's own membership, changed while this
     /// was being done: someone else regenerated the code at the same time,
-    /// or the actor was expelled or changed role. Nothing was saved; ask
+    /// or the actor was expelled, changed role or was deactivated. Nothing
+    /// was saved; ask
     /// again, and the authorization is checked anew.
     Changed,
     Storage(StorageError),

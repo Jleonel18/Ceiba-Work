@@ -16,7 +16,7 @@ use ceiba_kernel::{Id, Timestamp};
 
 use crate::application::ports::{
     AccountRepository, FoundingOutcome, OrganizationRepository, RegisterMemberOutcome,
-    SaveMemberOutcome, SaveOrganizationOutcome,
+    SaveMemberOutcome, SaveOrganizationOutcome, SaveOutcome,
 };
 use crate::domain::{
     Account, AccountId, Email, IdentityEvent, Organization, OrganizationId, OrganizationMember,
@@ -1273,4 +1273,46 @@ pub async fn a_registration_with_a_replaced_team_code_is_refused<
         .await
         .unwrap();
     assert_eq!(outcome, RegisterMemberOutcome::Saved);
+}
+
+/// The account of the actor must still be active when the change is saved:
+/// whoever is deactivated while acting never gets it saved.
+pub async fn an_organization_change_by_a_deactivated_actor_is_refused<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let deactivated = Account::restore(
+        ana.account.id(),
+        ana.account.username().clone(),
+        ana.account.email().cloned(),
+        ana.account.password_hash().clone(),
+        ana.account.credential_version(),
+        false,
+        ana.account.created_at(),
+        later(),
+    );
+    let outcome = accounts.save(&deactivated, &[]).await.unwrap();
+    assert_eq!(outcome, SaveOutcome::Saved);
+    let before = stored_event_ids().await;
+
+    let (change, event) = regenerated(&ana.organization, another_team_code());
+    let outcome = organizations
+        .save_organization(&change, &ana.owner, std::slice::from_ref(&event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOrganizationOutcome::Stale);
+
+    let stored = organizations
+        .find_by_id(ana.organization.id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored_fields(&stored), stored_fields(&ana.organization));
+    assert_eq!(stored_event_ids().await, before);
 }

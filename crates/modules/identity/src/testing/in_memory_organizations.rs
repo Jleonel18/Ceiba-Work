@@ -162,7 +162,10 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
                 && m.account_id() == actor.account_id()
                 && m.revision() == actor.revision()
                 && !m.is_expelled()
-        });
+        }) && state
+            .accounts
+            .iter()
+            .any(|a| a.id() == actor.account_id() && a.is_active());
         if !actor_unchanged {
             return Ok(SaveOrganizationOutcome::Stale);
         }

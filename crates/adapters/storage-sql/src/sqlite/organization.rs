@@ -195,7 +195,8 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
         // One statement, so check and save are atomic: only the stored
         // organization one revision behind is updated, and only while the
-        // actor's membership is the one it was authorized with. A team code
+        // actor's membership is the one it was authorized with and its
+        // account is active. A team code
         // another organization has breaks the unique constraint and is an
         // error.
         let result = sqlx::query(
@@ -204,8 +205,12 @@ impl OrganizationRepository for SqliteOrganizationRepository {
              WHERE id = ?1 AND revision = ?4 - 1
                AND EXISTS (
                    SELECT 1 FROM organization_member
-                   WHERE organization_id = ?1 AND account_id = ?6 AND revision = ?7
-                     AND expelled_at IS NULL
+                   JOIN account ON account.id = organization_member.account_id
+                   WHERE organization_member.organization_id = ?1
+                     AND organization_member.account_id = ?6
+                     AND organization_member.revision = ?7
+                     AND organization_member.expelled_at IS NULL
+                     AND account.active = 1
                )",
         )
         .bind(organization.id().as_id().to_string())

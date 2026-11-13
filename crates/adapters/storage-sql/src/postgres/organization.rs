@@ -203,13 +203,17 @@ impl OrganizationRepository for PostgresOrganizationRepository {
             ));
         }
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
-        // The actor's membership, locked for share until the end: an
-        // expulsion or a change of role waits for this save, and one that
-        // committed first moved the revision.
+        // The actor's membership and account, both rows locked for share
+        // until the end: an expulsion, a change of role or a deactivation
+        // waits for this save, and one that committed first fails the check.
         let actor_unchanged: Option<bool> = sqlx::query_scalar(
             "SELECT true FROM organization_member
-             WHERE organization_id = $1::uuid AND account_id = $2::uuid AND revision = $3
-               AND expelled_at IS NULL
+             JOIN account ON account.id = organization_member.account_id
+             WHERE organization_member.organization_id = $1::uuid
+               AND organization_member.account_id = $2::uuid
+               AND organization_member.revision = $3
+               AND organization_member.expelled_at IS NULL
+               AND account.active
              FOR SHARE",
         )
         .bind(actor.organization_id().as_id().to_string())
