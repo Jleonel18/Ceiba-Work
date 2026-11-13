@@ -211,6 +211,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ceiba-projects"
+version = "0.1.0"
+dependencies = [
+ "ceiba-kernel",
+ "ceiba-projects",
+ "cucumber",
+ "futures",
+]
+
+[[package]]
 name = "ceiba-security"
 version = "0.1.0"
 dependencies = [
@@ -226,6 +236,7 @@ version = "0.1.0"
 dependencies = [
  "ceiba-identity",
  "ceiba-kernel",
+ "ceiba-projects",
  "ceiba-storage-sql",
  "serde_json",
  "sqlx",

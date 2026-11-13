@@ -1,0 +1,346 @@
+//! Step definitions: the glue between the Gherkin sentences (Spanish) and
+//! the use cases of the projects module.
+
+use ceiba_kernel::{Id, Timestamp};
+use ceiba_projects::application::ports::ProjectRepository;
+use ceiba_projects::application::{CreateProject, CreateProjectCommand, CreateProjectError};
+use ceiba_projects::domain::{
+    AccountId, OrganizationId, Project, ProjectEvent, ProjectKey, ProjectKeyViolation,
+    ProjectNameViolation, ProjectTemplate, Role,
+};
+use cucumber::{given, then, when};
+
+use crate::ProjectsWorld;
+
+/// Reads an instant written as in the scenarios: `2026-11-10T15:00:00Z`.
+fn instant(text: &str) -> Timestamp {
+    Timestamp::parse_rfc3339(text).unwrap()
+}
+
+/// The account of `username`, made up the first time it is named: accounts
+/// belong to the identity module, and here only their identifier matters.
+fn account(world: &mut ProjectsWorld, username: &str) -> AccountId {
+    *world
+        .accounts
+        .entry(username.to_owned())
+        .or_insert_with(|| AccountId::new(Id::new_v7(Timestamp::UNIX_EPOCH)))
+}
+
+fn organization(world: &ProjectsWorld, name: &str) -> OrganizationId {
+    *world
+        .organizations
+        .get(name)
+        .unwrap_or_else(|| panic!("no organization named {name:?}"))
+}
+
+async fn find_project(world: &ProjectsWorld, organization: OrganizationId, key: &str) -> Project {
+    let key = ProjectKey::new(key).unwrap();
+    world
+        .projects
+        .find_by_key(organization, &key)
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("no project with key {key:?}"))
+}
+
+/// The only project with this key in any organization of the scenario.
+async fn project_with_key(world: &ProjectsWorld, key: &str) -> Project {
+    let mut found = Vec::new();
+    for organization in world.organizations.values() {
+        let key = ProjectKey::new(key).unwrap();
+        if let Some(project) = world
+            .projects
+            .find_by_key(*organization, &key)
+            .await
+            .unwrap()
+        {
+            found.push(project);
+        }
+    }
+    assert_eq!(found.len(), 1, "expected exactly one project {key:?}");
+    found.remove(0)
+}
+
+fn events_named(world: &ProjectsWorld, name: &str) -> Vec<ProjectEvent> {
+    world
+        .events
+        .published()
+        .into_iter()
+        .filter(|event| event.name() == name)
+        .collect()
+}
+
+/// The only published event with this name.
+fn only_event(world: &ProjectsWorld, name: &str) -> ProjectEvent {
+    let mut matching = events_named(world, name);
+    assert_eq!(matching.len(), 1, "expected exactly one {name:?} event");
+    matching.remove(0)
+}
+
+async fn create(
+    world: &mut ProjectsWorld,
+    username: &str,
+    organization_name: &str,
+    name: &str,
+    key: &str,
+) -> Result<(), CreateProjectError> {
+    let actor = account(world, username);
+    let organization = organization(world, organization_name);
+    create_as(world, actor, organization, name, key).await
+}
+
+async fn create_as(
+    world: &ProjectsWorld,
+    actor: AccountId,
+    organization: OrganizationId,
+    name: &str,
+    key: &str,
+) -> Result<(), CreateProjectError> {
+    CreateProject::new(
+        &world.projects,
+        &world.organization_access,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(
+        actor,
+        organization,
+        CreateProjectCommand {
+            name: name.to_owned(),
+            key: key.to_owned(),
+            template: ProjectTemplate::Scrum,
+        },
+    )
+    .await
+    .map(|_| ())
+}
+
+#[given(expr = "la organización {string}")]
+async fn an_organization(world: &mut ProjectsWorld, name: String) {
+    let id = OrganizationId::new(Id::new_v7(Timestamp::UNIX_EPOCH));
+    world.organizations.insert(name, id);
+}
+
+#[given(expr = "que {string} puede crear proyectos en {string}")]
+async fn may_create_projects(
+    world: &mut ProjectsWorld,
+    username: String,
+    organization_name: String,
+) {
+    let actor = account(world, &username);
+    let organization = organization(world, &organization_name);
+    world
+        .organization_access
+        .allow_creating_projects(actor, organization);
+}
+
+#[given(expr = "que el próximo identificador generado es {string}")]
+async fn next_id(world: &mut ProjectsWorld, id: String) {
+    world.ids.queue(id.parse().unwrap());
+}
+
+#[given(expr = "que el reloj marca {string}")]
+async fn clock_at(world: &mut ProjectsWorld, now: String) {
+    world.clock.set(instant(&now));
+}
+
+#[given(expr = "que {string} creó en {string} el proyecto {string} con la clave {string}")]
+async fn created_project(
+    world: &mut ProjectsWorld,
+    username: String,
+    organization_name: String,
+    name: String,
+    key: String,
+) {
+    create(world, &username, &organization_name, &name, &key)
+        .await
+        .unwrap();
+}
+
+#[when(
+    expr = "{string} crea en {string} el proyecto {string} con la clave {string} y la plantilla Scrum"
+)]
+async fn creates_project(
+    world: &mut ProjectsWorld,
+    username: String,
+    organization_name: String,
+    name: String,
+    key: String,
+) {
+    let result = create(world, &username, &organization_name, &name, &key).await;
+    world.creation = Some(result);
+}
+
+#[when(expr = "{string} y {string} crean a la vez en {string} un proyecto con la clave {string}")]
+async fn create_at_once(
+    world: &mut ProjectsWorld,
+    one: String,
+    other: String,
+    organization_name: String,
+    key: String,
+) {
+    let one = account(world, &one);
+    let other = account(world, &other);
+    let organization = organization(world, &organization_name);
+    let (first, second) = futures::join!(
+        create_as(world, one, organization, "Una", &key),
+        create_as(world, other, organization, "Otra", &key),
+    );
+    world.simultaneous_creations = vec![first, second];
+}
+
+#[then(expr = "existe en {string} el proyecto {string} con el nombre {string}")]
+async fn project_exists(
+    world: &mut ProjectsWorld,
+    organization_name: String,
+    key: String,
+    name: String,
+) {
+    let organization = organization(world, &organization_name);
+    let project = find_project(world, organization, &key).await;
+    assert_eq!(project.key().as_str(), key);
+    assert_eq!(project.name().as_str(), name);
+    assert_eq!(project.organization_id(), organization);
+}
+
+#[then(expr = "el proyecto {string} usa la plantilla Scrum")]
+async fn uses_scrum(world: &mut ProjectsWorld, key: String) {
+    let project = project_with_key(world, &key).await;
+    assert_eq!(project.template(), ProjectTemplate::Scrum);
+}
+
+async fn assert_admin(world: &ProjectsWorld, username: &str, project: &Project) {
+    let account = world.accounts[username];
+    let membership = world
+        .projects
+        .find_membership(project.id(), account)
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("{username:?} is not a member"));
+    assert_eq!(membership.role(), Role::Admin);
+}
+
+#[then(expr = "{string} es admin del proyecto {string}")]
+async fn is_admin(world: &mut ProjectsWorld, username: String, key: String) {
+    let project = project_with_key(world, &key).await;
+    assert_admin(world, &username, &project).await;
+}
+
+#[then(expr = "{string} es admin del proyecto {string} de {string}")]
+async fn is_admin_in(
+    world: &mut ProjectsWorld,
+    username: String,
+    key: String,
+    organization_name: String,
+) {
+    let organization = organization(world, &organization_name);
+    let project = find_project(world, organization, &key).await;
+    assert_admin(world, &username, &project).await;
+}
+
+#[then(expr = "el proyecto {string} tiene {int} miembro(s)")]
+async fn member_count(world: &mut ProjectsWorld, key: String, count: usize) {
+    let project = project_with_key(world, &key).await;
+    let memberships = world.projects.find_memberships(project.id()).await.unwrap();
+    assert_eq!(memberships.len(), count);
+}
+
+#[then(expr = "se emite el evento {string} del proyecto {string} por {string}")]
+async fn event_emitted(world: &mut ProjectsWorld, name: String, key: String, username: String) {
+    let project = project_with_key(world, &key).await;
+    let creator = world.accounts[&username];
+    let event = only_event(world, &name);
+    assert_eq!(event.project_id(), project.id());
+    let ProjectEvent::ProjectCreated {
+        account_id,
+        organization_id,
+        key: event_key,
+        name: event_name,
+        template,
+        ..
+    } = event;
+    assert_eq!(account_id, creator);
+    assert_eq!(organization_id, project.organization_id());
+    assert_eq!(&event_key, project.key());
+    assert_eq!(&event_name, project.name());
+    assert_eq!(template, project.template());
+}
+
+#[then(expr = "la próxima tarea del proyecto {string} será {string}")]
+async fn next_issue(world: &mut ProjectsWorld, key: String, issue_key: String) {
+    let project = project_with_key(world, &key).await;
+    let next = format!("{}-{}", project.key().as_str(), project.next_issue_number());
+    assert_eq!(next, issue_key);
+}
+
+#[then(expr = "el proyecto {string} tiene el identificador {string}")]
+async fn project_id(world: &mut ProjectsWorld, key: String, id: String) {
+    let project = project_with_key(world, &key).await;
+    assert_eq!(project.id().as_id(), id.parse::<Id>().unwrap());
+}
+
+#[then(expr = "el evento {string} lleva el momento {string}")]
+async fn event_instant(world: &mut ProjectsWorld, name: String, at: String) {
+    assert_eq!(only_event(world, &name).occurred_at(), instant(&at));
+}
+
+fn rejection(reason: &str) -> CreateProjectError {
+    match reason {
+        "no tiene permiso" => CreateProjectError::NotAllowed,
+        "la clave ya existe en la organización" => CreateProjectError::KeyTaken,
+        "la clave es demasiado corta" => CreateProjectError::Key(ProjectKeyViolation::TooShort),
+        "la clave es demasiado larga" => CreateProjectError::Key(ProjectKeyViolation::TooLong),
+        "la clave no empieza por una letra" => {
+            CreateProjectError::Key(ProjectKeyViolation::StartsWithDigit)
+        }
+        "la clave tiene caracteres no permitidos" => {
+            CreateProjectError::Key(ProjectKeyViolation::InvalidCharacter)
+        }
+        "el nombre falta" => CreateProjectError::Name(ProjectNameViolation::Missing),
+        "el nombre es demasiado largo" => CreateProjectError::Name(ProjectNameViolation::TooLong),
+        other => panic!("unknown reason {other:?}"),
+    }
+}
+
+#[then(expr = "la creación se rechaza porque {}")]
+async fn creation_rejected(world: &mut ProjectsWorld, reason: String) {
+    let result = world.creation.clone().expect("a creation was attempted");
+    assert_eq!(result, Err(rejection(&reason)));
+}
+
+#[then(expr = "{string} no tiene ningún proyecto")]
+async fn no_projects(world: &mut ProjectsWorld, organization_name: String) {
+    let organization = organization(world, &organization_name);
+    assert_eq!(world.projects.project_count(organization), 0);
+}
+
+#[then(expr = "no se emite el evento {string}")]
+async fn no_event(world: &mut ProjectsWorld, name: String) {
+    assert_eq!(events_named(world, &name), vec![]);
+}
+
+#[then(expr = "se emite un solo evento {string}")]
+async fn one_event(world: &mut ProjectsWorld, name: String) {
+    only_event(world, &name);
+}
+
+#[then("solo una de las dos creaciones se acepta")]
+async fn only_one_accepted(world: &mut ProjectsWorld) {
+    let accepted = world
+        .simultaneous_creations
+        .iter()
+        .filter(|result| result.is_ok())
+        .count();
+    assert_eq!(accepted, 1, "{:?}", world.simultaneous_creations);
+}
+
+#[then(expr = "la otra creación se rechaza porque {}")]
+async fn other_rejected(world: &mut ProjectsWorld, reason: String) {
+    let rejected: Vec<_> = world
+        .simultaneous_creations
+        .iter()
+        .filter_map(|result| result.clone().err())
+        .collect();
+    assert_eq!(rejected, vec![rejection(&reason)]);
+}
