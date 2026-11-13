@@ -121,5 +121,5 @@ Las decisiones de [docs/decisiones.md](docs/decisiones.md) no son intocables, pe
 
 ## Pendiente de acordar
 
-- Reparto de las historias por sprint.
+- Duración de los sprints (el reparto está en la decisión D23).
 - Integración continua y protección de las ramas `main` y `develop`.

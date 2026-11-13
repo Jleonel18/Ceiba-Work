@@ -40,7 +40,7 @@ Si un cambio contradice estos documentos, actualiza el documento en el mismo cam
 
 - El trabajo se organiza en sprints a partir de las historias de usuario ([docs/historias-de-usuario.md](docs/historias-de-usuario.md)). Al terminar una historia, márcala como hecha en ese archivo.
 - **Metodología: BDD** (decisión D16). Por cada historia: primero los escenarios Gherkin en español (`crates/modules/<módulo>/tests/features/<ID>-<descripcion>.feature`, etiquetados con el ID), después las definiciones de pasos que fallan y por último el código que los hace pasar. Iteraciones pequeñas, revisadas antes de seguir. Una historia no está terminada mientras falle alguno de sus escenarios.
-- **Pendiente de decidir:** el reparto de historias por sprint.
+- **Sprints:** el MVP y el reparto de historias por sprint están en la decisión D23 y en la columna «Sprint» de `docs/historias-de-usuario.md`. Falta decidir la duración de los sprints.
 - Ramas: `main` es lo publicado, `develop` integra el sprint. Una rama por historia o tarea técnica, siempre desde `develop` y de vuelta a `develop` por pull request: `feature/E4-1-crear-tareas`, `fix/...`, `docs/...`, `chore/...`. Detalle en [CONTRIBUTING.md](CONTRIBUTING.md).
 - Commits pequeños con el ID de la historia: `feat(issues): create issue aggregate (E4-1)`.
 - No hacer commit ni push sin que se pida.

@@ -157,9 +157,19 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Descartado:** los roles de servidor (`Admin`, `User`); una estructura por rol; reutilizar el identificador del admin más antiguo para la organización convertida; convertir los datos en Rust entre dos migraciones.
 - **Entregas:** la primera rehace E1-1, E1-2, E1-5 y E1-6 con una sola organización por servidor. Después llegan expulsar (E1-7), desactivar la propia cuenta (E1-10) y la épica E18.
 
+## D23 · MVP y reparto de las historias por sprint
+
+- **Decisión:** el MVP es el recorrido completo de un equipo en el servidor desde el navegador: entrar, crear un proyecto, crear tareas y moverlas por un tablero dentro de un sprint. Después llega el modo local. Se reparte en siete sprints, cada uno con su objetivo: S1 cuentas y organización (hecho), S2 proyectos y permisos, S3 servidor y web base, S4 tareas y estados, S5 colaboración y sprints, S6 tablero y backlog, y S7 modo local. El detalle está en la columna «Sprint» de [historias-de-usuario.md](historias-de-usuario.md).
+- **Entran:** E1-1 a E1-8, E2-1 (solo con la plantilla Scrum), E2-2, E3-1 a E3-3, E4-1, E4-2 (sin la versión; el campo sprint llega en S5), E4-3, E4-4 (sin menciones), E4-7, E4-8, E5-1, E5-4, E6-1 a E6-3, E6-4 (solo ordenar el backlog), E13-1, E13-3 y E13-5.
+- **Por qué:** el núcleo de las historias es todo lo que no es un plug-in, no lo mínimo. Con este corte un equipo ya puede trabajar, y cada sprint deja algo que se puede probar. El servidor va antes que el modo local porque es como trabajará un equipo, y porque el adaptador de SQLite ya existe y pasa la misma batería de contrato (D18). El historial (E4-7) sale barato porque todo cambio ya emite su evento (D12). Los dos idiomas (E13-5) se preparan desde la primera pantalla, porque añadirlos después obliga a revisar todos los textos.
+- **Fuera del MVP:** las historias marcadas «—», las demás plantillas, el panel de épicas, las menciones y la épica E19 (registros y errores). Las épicas de plug-ins tampoco entran, pero el kernel mantiene el contrato de plugin para no cerrarles la puerta (E16-1).
+- **Antes del S3:** elegir la biblioteca de interfaz y resolver la autorización en la misma transacción. Las dos están en «Sin decidir».
+- **Pendiente:** la duración de los sprints.
+
 ## Sin decidir
 
-- Reparto de las historias por sprint.
+- Duración de los sprints (D23).
+- Biblioteca de registros para E19 (`tracing` es la propuesta; hay que medir su peso frente al presupuesto de la arquitectura).
 - Biblioteca de interfaz (Leptos es la propuesta).
 - Gramática del JQL y sus palabras clave en español.
 - Alcances de los tokens de API y contrato de la API pública.
