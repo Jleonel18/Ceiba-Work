@@ -163,6 +163,37 @@ impl ProjectRepository for SqliteProjectRepository {
         .map_err(project_storage_error)?;
         rows.iter().map(membership_from_row).collect()
     }
+
+    async fn find_projects_of_member(
+        &self,
+        organization: OrganizationId,
+        account: AccountId,
+    ) -> Result<Vec<(Project, Membership)>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT project.id, project.organization_id, project.key, project.name, project.template, project.next_issue_number, project.revision, project.created_at, project.updated_at, membership.project_id, membership.account_id, membership.role, membership.revision AS membership_revision, membership.created_at AS membership_created_at, membership.updated_at AS membership_updated_at
+             FROM project
+             JOIN membership ON membership.project_id = project.id
+             WHERE project.organization_id = ?1 AND membership.account_id = ?2",
+        )
+        .bind(organization.as_id().to_string())
+        .bind(account.as_id().to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(project_storage_error)?;
+        rows.iter()
+            .map(|row| {
+                let membership = membership_from_columns(
+                    &text(row, "project_id")?,
+                    &text(row, "account_id")?,
+                    &text(row, "role")?,
+                    integer(row, "membership_revision")?,
+                    instant(row, "membership_created_at")?,
+                    instant(row, "membership_updated_at")?,
+                )?;
+                Ok((project_from_row(row)?, membership))
+            })
+            .collect()
+    }
 }
 
 fn text(row: &SqliteRow, column: &str) -> Result<String, StorageError> {
