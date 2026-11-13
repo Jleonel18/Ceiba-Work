@@ -1178,8 +1178,10 @@ async fn use_code(
     code: &str,
     new: &str,
 ) -> Result<(), CompletePasswordResetError> {
+    let organizations = organizations(world);
     CompletePasswordReset::new(
         &world.accounts,
+        &organizations,
         &world.password_resets,
         &world.sessions,
         &world.hasher,

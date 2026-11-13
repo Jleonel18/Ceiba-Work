@@ -76,6 +76,13 @@ Característica: Restablecer la contraseña de un miembro
     Entonces el código se rechaza porque no sirve
     Y "luis" puede iniciar sesión con la contraseña "Otra-Clave-1"
 
+  Escenario: Si la persona pasa a ser owner antes de usar el código, el código deja de servir
+    Dado que "ana" generó un código para restablecer la contraseña de "luis"
+    Y que "luis" también es owner de otra organización
+    Cuando "luis" intenta usar el código para elegir la contraseña "Clave-Nueva-1"
+    Entonces el código se rechaza porque no sirve
+    Y "luis" puede iniciar sesión con la contraseña "Clave-de-Prueba"
+
   Escenario: Un código inventado no sirve
     Cuando alguien intenta usar el código "codigo-inventado" para elegir la contraseña "Clave-Nueva-1"
     Entonces el código se rechaza porque no sirve
