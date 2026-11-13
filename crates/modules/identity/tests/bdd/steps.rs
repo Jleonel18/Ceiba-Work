@@ -1534,6 +1534,7 @@ async fn new_team_code_is_shown(world: &mut IdentityWorld, team_code: String) {
 async fn regeneration_is_refused(world: &mut IdentityWorld, reason: String) {
     let expected = match reason.as_str() {
         "no tiene permiso" => RegenerateTeamCodeError::NotAllowed,
+        "el código cambió mientras tanto" => RegenerateTeamCodeError::Changed,
         other => panic!("unknown rejection reason {other:?}"),
     };
     assert_eq!(world.team_code_regeneration, Some(Err(expected)));
@@ -1581,4 +1582,41 @@ async fn team_code_is_the_accepted_one(world: &mut IdentityWorld) {
         .find_map(|result| result.clone().ok())
         .expect("one regeneration was accepted");
     organization_team_code_is(world, accepted).await;
+}
+
+#[when(expr = "{string} expulsa a {string} mientras {string} regenera el código del equipo")]
+async fn expels_during_a_regeneration(
+    world: &mut IdentityWorld,
+    actor: String,
+    expelled: String,
+    regenerator: String,
+) {
+    // The expulsion is polled first: it reaches its save before the
+    // regeneration, which has already authorized its actor, saves its own.
+    let (expulsion, regeneration) = futures::join!(
+        expel(world, &actor, &expelled),
+        regenerate_team_code(world, &regenerator),
+    );
+    expulsion.unwrap();
+    world.team_code_regeneration = Some(regeneration);
+}
+
+#[when(
+    expr = "{string} regenera el código del equipo mientras una persona se registra con el código del equipo {string} y el nombre de usuario {string}"
+)]
+async fn regenerates_during_a_registration(
+    world: &mut IdentityWorld,
+    actor: String,
+    team_code: String,
+    username: String,
+) {
+    // The regeneration is polled first: the registration validates the
+    // previous code before the new one is saved, and saves afterwards.
+    let email = default_email(&username);
+    let (regeneration, registration) = futures::join!(
+        regenerate_team_code(world, &actor),
+        register(world, &team_code, &username, &email, PASSWORD),
+    );
+    world.team_code_regeneration = Some(regeneration);
+    world.registration = Some(registration);
 }

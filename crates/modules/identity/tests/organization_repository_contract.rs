@@ -216,3 +216,26 @@ fn simultaneous_saves_of_one_organization_save_exactly_one() {
         ),
     );
 }
+
+#[test]
+fn an_organization_change_by_an_actor_that_changed_is_refused() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::an_organization_change_by_an_actor_that_changed_is_refused(
+            &accounts.organizations(),
+            stored_event_ids(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn a_registration_with_a_replaced_team_code_is_refused() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::a_registration_with_a_replaced_team_code_is_refused(
+            &accounts.organizations(),
+            &accounts,
+            stored_event_ids(&accounts),
+        ),
+    );
+}

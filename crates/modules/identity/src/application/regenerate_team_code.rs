@@ -13,8 +13,10 @@ pub enum RegenerateTeamCodeError {
     /// Only an active Owner or Admin of the organization regenerates its
     /// code.
     NotAllowed,
-    /// The organization changed while this was being done (someone else
-    /// regenerated the code at the same time). Nothing was saved; ask again.
+    /// The organization, or the actor's own membership, changed while this
+    /// was being done: someone else regenerated the code at the same time,
+    /// or the actor was expelled or changed role. Nothing was saved; ask
+    /// again, and the authorization is checked anew.
     Changed,
     Storage(StorageError),
     Security(SecurityError),
@@ -87,9 +89,9 @@ where
             OrganizationAction::RegenerateTeamCode,
         )
         .await?;
-        if allowed.is_none() {
+        let Some(acting) = allowed else {
             return Err(RegenerateTeamCodeError::NotAllowed);
-        }
+        };
 
         // The actor is a member, so the organization exists.
         let found = self.organizations.find_by_id(organization).await?;
@@ -107,7 +109,7 @@ where
         );
         let outcome = self
             .organizations
-            .save_organization(&organization, std::slice::from_ref(&event))
+            .save_organization(&organization, &acting, std::slice::from_ref(&event))
             .await?;
         if outcome == SaveOrganizationOutcome::Stale {
             return Err(RegenerateTeamCodeError::Changed);

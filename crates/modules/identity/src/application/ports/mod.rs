@@ -105,6 +105,11 @@ pub enum RegisterMemberOutcome {
     /// Another account already has that email, so nothing was saved. When
     /// both are taken, the answer is [`Self::UsernameTaken`].
     EmailTaken,
+    /// The organization no longer has the team code the account was
+    /// admitted with: it was regenerated in between (E1-8). Nothing was
+    /// saved. It is checked first, so the answer says nothing about the
+    /// username or the email.
+    TeamCodeReplaced,
 }
 
 /// What happened when trying to save the changes of a member.
@@ -123,7 +128,8 @@ pub enum SaveOrganizationOutcome {
     Saved,
     /// The stored organization is not exactly one revision behind this
     /// copy: it changed after this copy was read, or it is not stored at
-    /// all. Nothing was saved.
+    /// all. Or the membership the actor was authorized with changed in the
+    /// meantime (expelled, or any other change). Nothing was saved.
     Stale,
 }
 
@@ -151,6 +157,12 @@ pub trait OrganizationRepository {
     /// Saves a new account together with its membership of an organization
     /// that is already stored, and the events, in one transaction.
     ///
+    /// `team_code` is the code the account was admitted with. It is checked
+    /// in the same transaction: if the organization no longer has it, the
+    /// answer is [`RegisterMemberOutcome::TeamCodeReplaced`] and nothing is
+    /// stored. A registration that read the code before it was regenerated
+    /// is never saved after the regeneration (E1-8).
+    ///
     /// A username and an email belong to one account only; when several
     /// accounts with the same one are registered at the same time, exactly
     /// one gets [`RegisterMemberOutcome::Saved`].
@@ -158,6 +170,7 @@ pub trait OrganizationRepository {
         &self,
         account: &Account,
         member: &OrganizationMember,
+        team_code: &TeamCode,
         events: &[IdentityEvent],
     ) -> impl Future<Output = Result<RegisterMemberOutcome, StorageError>> + Send;
 
@@ -176,11 +189,20 @@ pub trait OrganizationRepository {
     /// [`SaveOrganizationOutcome::Stale`] and nothing is stored. The check
     /// and the save are one atomic operation.
     ///
+    /// `actor` is the membership the change was authorized with. It is
+    /// checked in the same transaction too: the stored membership must still
+    /// be at that revision and not expelled, or the answer is
+    /// [`SaveOrganizationOutcome::Stale`]. Whoever is expelled, or changes
+    /// role, while acting never gets the change saved with the authority
+    /// they no longer have. A membership of another organization is an
+    /// error.
+    ///
     /// Team codes are unique in the server: a team code that another
     /// organization has is an error and stores nothing.
     fn save_organization(
         &self,
         organization: &Organization,
+        actor: &OrganizationMember,
         events: &[IdentityEvent],
     ) -> impl Future<Output = Result<SaveOrganizationOutcome, StorageError>> + Send;
 

@@ -78,6 +78,26 @@ async fn insert_member(
     Ok(())
 }
 
+/// Whether the organization still has the team code the account was
+/// admitted with. The row is locked for share until the transaction ends:
+/// a regeneration waits for the member to be saved, and a registration
+/// that waited for a regeneration finds the new code.
+async fn still_has_team_code(
+    transaction: &mut Transaction<'_, Postgres>,
+    organization_id: OrganizationId,
+    team_code: &TeamCode,
+) -> Result<bool, StorageError> {
+    let found: Option<bool> = sqlx::query_scalar(
+        "SELECT true FROM organization WHERE id = $1::uuid AND team_code = $2 FOR SHARE",
+    )
+    .bind(organization_id.as_id().to_string())
+    .bind(team_code.to_string())
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(storage_error)?;
+    Ok(found.is_some())
+}
+
 impl OrganizationRepository for PostgresOrganizationRepository {
     async fn save_founding(
         &self,
@@ -133,10 +153,20 @@ impl OrganizationRepository for PostgresOrganizationRepository {
         &self,
         account: &Account,
         member: &OrganizationMember,
+        team_code: &TeamCode,
         events: &[IdentityEvent],
     ) -> Result<RegisterMemberOutcome, StorageError> {
         check_belongs(account, member, None)?;
-        let transaction = self.pool.begin().await.map_err(storage_error)?;
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+        // The team code goes first, so nothing else is revealed without it.
+        if !still_has_team_code(&mut transaction, member.organization_id(), team_code).await? {
+            drop(transaction);
+            return if self.find_by_id(member.organization_id()).await?.is_some() {
+                Ok(RegisterMemberOutcome::TeamCodeReplaced)
+            } else {
+                Err(storage_error("the organization is not stored"))
+            };
+        }
         let mut transaction = match insert_new_account(&self.pool, transaction, account).await? {
             Ok(transaction) => transaction,
             Err(Taken::Username) => return Ok(RegisterMemberOutcome::UsernameTaken),
@@ -164,9 +194,33 @@ impl OrganizationRepository for PostgresOrganizationRepository {
     async fn save_organization(
         &self,
         organization: &Organization,
+        actor: &OrganizationMember,
         events: &[IdentityEvent],
     ) -> Result<SaveOrganizationOutcome, StorageError> {
+        if actor.organization_id() != organization.id() {
+            return Err(storage_error(
+                "the actor is a member of another organization",
+            ));
+        }
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+        // The actor's membership, locked for share until the end: an
+        // expulsion or a change of role waits for this save, and one that
+        // committed first moved the revision.
+        let actor_unchanged: Option<bool> = sqlx::query_scalar(
+            "SELECT true FROM organization_member
+             WHERE organization_id = $1::uuid AND account_id = $2::uuid AND revision = $3
+               AND expelled_at IS NULL
+             FOR SHARE",
+        )
+        .bind(actor.organization_id().as_id().to_string())
+        .bind(actor.account_id().as_id().to_string())
+        .bind(i64::from(actor.revision()))
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        if actor_unchanged.is_none() {
+            return Ok(SaveOrganizationOutcome::Stale);
+        }
         // One statement, so check and save are atomic: only the stored
         // organization one revision behind is updated. Of two updates of
         // one organization, the second waits for the first to commit and

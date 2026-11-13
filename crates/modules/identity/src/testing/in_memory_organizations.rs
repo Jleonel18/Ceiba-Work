@@ -108,25 +108,30 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
         &self,
         account: &Account,
         member: &OrganizationMember,
+        team_code: &TeamCode,
         events: &[IdentityEvent],
     ) -> Result<RegisterMemberOutcome, StorageError> {
         check_belongs(account, member, None)?;
         yield_now().await;
+        // Check and save under the same lock, with no await in between. The
+        // team code goes first, so nothing else is revealed without it.
         let mut state = self.state();
+        let Some(organization) = state
+            .organizations
+            .iter()
+            .find(|o| o.id() == member.organization_id())
+        else {
+            return Err(not_stored("the organization"));
+        };
+        if !organization.team_code().matches(team_code) {
+            return Ok(RegisterMemberOutcome::TeamCodeReplaced);
+        }
         match state.taken_by_another(account) {
             Some(Taken::Username) => return Ok(RegisterMemberOutcome::UsernameTaken),
             Some(Taken::Email) => return Ok(RegisterMemberOutcome::EmailTaken),
             None => {}
         }
         check_account_is_new(&state, account)?;
-        let organization_id = member.organization_id();
-        if !state
-            .organizations
-            .iter()
-            .any(|o| o.id() == organization_id)
-        {
-            return Err(not_stored("the organization"));
-        }
         state.append(events)?;
         state.accounts.push(account.clone());
         state.members.push(member.clone());
@@ -141,11 +146,26 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
     async fn save_organization(
         &self,
         organization: &Organization,
+        actor: &OrganizationMember,
         events: &[IdentityEvent],
     ) -> Result<SaveOrganizationOutcome, StorageError> {
+        if actor.organization_id() != organization.id() {
+            return Err(StorageError {
+                message: "the actor is a member of another organization".to_owned(),
+            });
+        }
         yield_now().await;
         // Check and save under the same lock, with no await in between.
         let mut state = self.state();
+        let actor_unchanged = state.members.iter().any(|m| {
+            m.organization_id() == actor.organization_id()
+                && m.account_id() == actor.account_id()
+                && m.revision() == actor.revision()
+                && !m.is_expelled()
+        });
+        if !actor_unchanged {
+            return Ok(SaveOrganizationOutcome::Stale);
+        }
         let next = state
             .organizations
             .iter()

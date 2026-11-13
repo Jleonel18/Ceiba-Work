@@ -83,3 +83,18 @@ Característica: Regenerar el código del equipo
     Y la otra regeneración se rechaza porque el código cambió mientras tanto
     Y el código del equipo de la organización es el de la regeneración aceptada
     Y se emite un solo evento "TeamCodeRegenerated"
+
+  Escenario: A quien expulsan mientras regenera el código no se le guarda el código nuevo
+    Dado que "marta" es admin de la organización
+    Cuando "ana" expulsa a "marta" mientras "marta" regenera el código del equipo
+    Entonces la regeneración se rechaza porque el código cambió mientras tanto
+    Y "marta" está expulsada de la organización
+    Y el código del equipo de la organización es "K7QM-2XRD-9TFA"
+    Y no se emite el evento "TeamCodeRegenerated"
+
+  Escenario: Un registro con el código anterior que termina después de regenerarlo se rechaza
+    Cuando "ana" regenera el código del equipo mientras una persona se registra con el código del equipo "K7QM-2XRD-9TFA" y el nombre de usuario "pedro"
+    Entonces obtiene el código del equipo nuevo "P3HW-8NCE-4JUB"
+    Y el registro se rechaza porque el código del equipo no es correcto
+    Y no existe la cuenta "pedro"
+    Y la organización tiene 3 miembros

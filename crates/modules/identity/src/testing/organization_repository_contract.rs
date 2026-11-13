@@ -122,7 +122,12 @@ fn joining(organization: &Organization, username: &str) -> Joining {
 
 async fn join<O: OrganizationRepository>(organizations: &O, joining: &Joining) {
     let outcome = organizations
-        .register_member(&joining.account, &joining.member, &joining.events)
+        .register_member(
+            &joining.account,
+            &joining.member,
+            &team_code(),
+            &joining.events,
+        )
         .await
         .unwrap();
     assert_eq!(outcome, RegisterMemberOutcome::Saved);
@@ -481,7 +486,12 @@ pub async fn register_member_refuses_a_taken_username_or_email<
 
     let impostor = joining(&ana.organization, "ana");
     let outcome = organizations
-        .register_member(&impostor.account, &impostor.member, &impostor.events)
+        .register_member(
+            &impostor.account,
+            &impostor.member,
+            &team_code(),
+            &impostor.events,
+        )
         .await
         .unwrap();
     assert_eq!(outcome, RegisterMemberOutcome::UsernameTaken);
@@ -499,7 +509,7 @@ pub async fn register_member_refuses_a_taken_username_or_email<
         .admit_with_code(&team_code(), luis.id(), new_id(), later())
         .unwrap();
     let outcome = organizations
-        .register_member(&luis, &member, &[registered, joined])
+        .register_member(&luis, &member, &team_code(), &[registered, joined])
         .await
         .unwrap();
     assert_eq!(outcome, RegisterMemberOutcome::EmailTaken);
@@ -542,7 +552,7 @@ pub async fn a_membership_of_another_account_is_refused<
     let luis = joining(&ana.organization, "luis");
     let marta = joining(&ana.organization, "marta");
     let result = organizations
-        .register_member(&luis.account, &marta.member, &luis.events)
+        .register_member(&luis.account, &marta.member, &team_code(), &luis.events)
         .await;
     assert!(result.is_err(), "{result:?}");
 
@@ -571,9 +581,10 @@ pub async fn simultaneous_registrations_of_one_username_save_exactly_one<
 
     let one = joining(&ana.organization, "luis");
     let other = joining(&ana.organization, "luis");
+    let code = team_code();
     let (first, second) = futures::join!(
-        organizations.register_member(&one.account, &one.member, &one.events),
-        organizations.register_member(&other.account, &other.member, &other.events),
+        organizations.register_member(&one.account, &one.member, &code, &one.events),
+        organizations.register_member(&other.account, &other.member, &code, &other.events),
     );
     let mut outcomes = [first.unwrap(), second.unwrap()];
     outcomes.sort_by_key(|outcome| *outcome != RegisterMemberOutcome::Saved);
@@ -917,7 +928,7 @@ pub async fn an_event_that_cannot_be_stored_leaves_nothing<
     // An event that is already stored, attached to a new member.
     let luis = joining(&ana.organization, "luis");
     let saved = organizations
-        .register_member(&luis.account, &luis.member, &ana.events[..1])
+        .register_member(&luis.account, &luis.member, &team_code(), &ana.events[..1])
         .await;
     assert!(saved.is_err());
     assert!(
@@ -982,7 +993,7 @@ pub async fn an_organization_one_revision_ahead_is_saved_with_its_events<
 
     let (changed, event) = regenerated(&ana.organization, another_team_code());
     let outcome = organizations
-        .save_organization(&changed, std::slice::from_ref(&event))
+        .save_organization(&changed, &ana.owner, std::slice::from_ref(&event))
         .await
         .unwrap();
     assert_eq!(outcome, SaveOrganizationOutcome::Saved);
@@ -1025,7 +1036,10 @@ pub async fn an_organization_one_revision_ahead_is_saved_with_its_events<
 
     // The copy that is up to date can change again.
     let (again, _) = regenerated(&stored, team_code());
-    let outcome = organizations.save_organization(&again, &[]).await.unwrap();
+    let outcome = organizations
+        .save_organization(&again, &ana.owner, &[])
+        .await
+        .unwrap();
     assert_eq!(outcome, SaveOrganizationOutcome::Saved);
 }
 
@@ -1043,32 +1057,35 @@ pub async fn a_stale_copy_of_an_organization_is_refused<O: OrganizationRepositor
         &ana.organization,
         TeamCode::parse("P3HW-8NCE-4JUB").unwrap(),
     );
-    let outcome = organizations.save_organization(&first, &[]).await.unwrap();
+    let outcome = organizations
+        .save_organization(&first, &ana.owner, &[])
+        .await
+        .unwrap();
     assert_eq!(outcome, SaveOrganizationOutcome::Saved);
     let outcome = organizations
-        .save_organization(&second, std::slice::from_ref(&event))
+        .save_organization(&second, &ana.owner, std::slice::from_ref(&event))
         .await
         .unwrap();
     assert_eq!(outcome, SaveOrganizationOutcome::Stale);
 
     // Nor the copy from before any change, nor one that skips a revision.
     let outcome = organizations
-        .save_organization(&ana.organization, &[])
+        .save_organization(&ana.organization, &ana.owner, &[])
         .await
         .unwrap();
     assert_eq!(outcome, SaveOrganizationOutcome::Stale);
     let (skipping, _) = regenerated(&regenerated(&first, team_code()).0, team_code());
     let outcome = organizations
-        .save_organization(&skipping, &[])
+        .save_organization(&skipping, &ana.owner, &[])
         .await
         .unwrap();
     assert_eq!(outcome, SaveOrganizationOutcome::Stale);
 
     // Nor an organization that is not stored.
-    let stranger = founding("pedro", "Otra", TeamCode::parse("Q5RT-6YZG-7VKM").unwrap());
-    let (stranger, _) = regenerated(&stranger.organization, team_code());
+    let pedro = founding("pedro", "Otra", TeamCode::parse("Q5RT-6YZG-7VKM").unwrap());
+    let (stranger, _) = regenerated(&pedro.organization, team_code());
     let outcome = organizations
-        .save_organization(&stranger, &[])
+        .save_organization(&stranger, &pedro.owner, &[])
         .await
         .unwrap();
     assert_eq!(outcome, SaveOrganizationOutcome::Stale);
@@ -1096,8 +1113,8 @@ pub async fn simultaneous_saves_of_one_organization_save_exactly_one<O: Organiza
         TeamCode::parse("P3HW-8NCE-4JUB").unwrap(),
     );
     let (first, second) = futures::join!(
-        organizations.save_organization(&one, std::slice::from_ref(&one_event)),
-        organizations.save_organization(&other, std::slice::from_ref(&other_event)),
+        organizations.save_organization(&one, &ana.owner, std::slice::from_ref(&one_event)),
+        organizations.save_organization(&other, &ana.owner, std::slice::from_ref(&other_event)),
     );
     let (winner, event) = match [first.unwrap(), second.unwrap()] {
         [
@@ -1120,4 +1137,140 @@ pub async fn simultaneous_saves_of_one_organization_save_exactly_one<O: Organiza
         sorted(stored_event_ids().await),
         sorted([before, vec![event.id()]].concat())
     );
+}
+
+/// The membership the change was authorized with must still be the stored
+/// one, at the same revision and not expelled: whoever loses the authority
+/// while acting never gets the change saved.
+pub async fn an_organization_change_by_an_actor_that_changed_is_refused<
+    O: OrganizationRepository,
+>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joining(&ana.organization, "luis");
+    join(organizations, &luis).await;
+    let admin = changed(&luis.member, OrganizationRole::Admin);
+    let outcome = organizations.save_member(&admin, &[]).await.unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+
+    // Authorized as an Admin, expelled before the save.
+    let mut expelled = admin.clone();
+    expelled.expel(new_id(), ana.account.id(), later()).unwrap();
+    let outcome = organizations.save_member(&expelled, &[]).await.unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+    let before = stored_event_ids().await;
+
+    let (change, event) = regenerated(&ana.organization, another_team_code());
+    let outcome = organizations
+        .save_organization(&change, &admin, std::slice::from_ref(&event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOrganizationOutcome::Stale);
+
+    // Nor with the up-to-date copy, which is expelled.
+    let outcome = organizations
+        .save_organization(&change, &expelled, std::slice::from_ref(&event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOrganizationOutcome::Stale);
+
+    // Nor with a membership that is not stored.
+    let stranger = joining(&ana.organization, "pedro");
+    let outcome = organizations
+        .save_organization(&change, &stranger.member, std::slice::from_ref(&event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOrganizationOutcome::Stale);
+
+    let stored = organizations
+        .find_by_id(ana.organization.id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored_fields(&stored), stored_fields(&ana.organization));
+    assert_eq!(stored_event_ids().await, before);
+
+    // A membership of another organization is a mistake of the caller.
+    let bea = founding("bea", "Otra", TeamCode::parse("Q5RT-6YZG-7VKM").unwrap());
+    let result = organizations
+        .save_organization(&change, &bea.owner, &[])
+        .await;
+    assert!(result.is_err(), "{result:?}");
+
+    // The Owner, whose membership did not change, saves it.
+    let outcome = organizations
+        .save_organization(&change, &ana.owner, std::slice::from_ref(&event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOrganizationOutcome::Saved);
+}
+
+/// A registration admitted with a team code that was regenerated before it
+/// is saved stores nothing, whatever else is wrong with it.
+pub async fn a_registration_with_a_replaced_team_code_is_refused<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    // Admitted with the code it had, then the code changes.
+    let luis = joining(&ana.organization, "luis");
+    let impostor = joining(&ana.organization, "ana");
+    let (change, _) = regenerated(&ana.organization, another_team_code());
+    let outcome = organizations
+        .save_organization(&change, &ana.owner, &[])
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOrganizationOutcome::Saved);
+    let before = stored_event_ids().await;
+
+    let outcome = organizations
+        .register_member(&luis.account, &luis.member, &team_code(), &luis.events)
+        .await
+        .unwrap();
+    assert_eq!(outcome, RegisterMemberOutcome::TeamCodeReplaced);
+    // The code goes first: a taken username is not revealed.
+    let outcome = organizations
+        .register_member(
+            &impostor.account,
+            &impostor.member,
+            &team_code(),
+            &impostor.events,
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome, RegisterMemberOutcome::TeamCodeReplaced);
+
+    assert!(
+        accounts
+            .find_by_id(luis.account.id())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let members = organizations
+        .list_members(ana.organization.id())
+        .await
+        .unwrap();
+    assert_eq!(members, std::slice::from_ref(&ana.owner));
+    assert_eq!(stored_event_ids().await, before);
+
+    // With the code the organization has now, it is saved.
+    let outcome = organizations
+        .register_member(
+            &luis.account,
+            &luis.member,
+            &another_team_code(),
+            &luis.events,
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome, RegisterMemberOutcome::Saved);
 }

@@ -77,6 +77,25 @@ async fn insert_member(
     Ok(())
 }
 
+/// Whether the organization still has the team code the account was
+/// admitted with. A no-op write, so it takes SQLite's single write lock
+/// first: a regeneration cannot commit between this check and the save of
+/// the member.
+async fn still_has_team_code(
+    transaction: &mut Transaction<'_, Sqlite>,
+    organization_id: OrganizationId,
+    team_code: &TeamCode,
+) -> Result<bool, StorageError> {
+    let result =
+        sqlx::query("UPDATE organization SET revision = revision WHERE id = ?1 AND team_code = ?2")
+            .bind(organization_id.as_id().to_string())
+            .bind(team_code.to_string())
+            .execute(&mut **transaction)
+            .await
+            .map_err(storage_error)?;
+    Ok(result.rows_affected() == 1)
+}
+
 impl OrganizationRepository for SqliteOrganizationRepository {
     async fn save_founding(
         &self,
@@ -126,10 +145,20 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         &self,
         account: &Account,
         member: &OrganizationMember,
+        team_code: &TeamCode,
         events: &[IdentityEvent],
     ) -> Result<RegisterMemberOutcome, StorageError> {
         check_belongs(account, member, None)?;
-        let transaction = self.pool.begin().await.map_err(storage_error)?;
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+        // The team code goes first, so nothing else is revealed without it.
+        if !still_has_team_code(&mut transaction, member.organization_id(), team_code).await? {
+            drop(transaction);
+            return if self.find_by_id(member.organization_id()).await?.is_some() {
+                Ok(RegisterMemberOutcome::TeamCodeReplaced)
+            } else {
+                Err(storage_error("the organization is not stored"))
+            };
+        }
         let mut transaction = match insert_new_account(&self.pool, transaction, account).await? {
             Ok(transaction) => transaction,
             Err(Taken::Username) => return Ok(RegisterMemberOutcome::UsernameTaken),
@@ -155,22 +184,37 @@ impl OrganizationRepository for SqliteOrganizationRepository {
     async fn save_organization(
         &self,
         organization: &Organization,
+        actor: &OrganizationMember,
         events: &[IdentityEvent],
     ) -> Result<SaveOrganizationOutcome, StorageError> {
+        if actor.organization_id() != organization.id() {
+            return Err(storage_error(
+                "the actor is a member of another organization",
+            ));
+        }
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
         // One statement, so check and save are atomic: only the stored
-        // organization one revision behind is updated. A team code another
-        // organization has breaks the unique constraint and is an error.
+        // organization one revision behind is updated, and only while the
+        // actor's membership is the one it was authorized with. A team code
+        // another organization has breaks the unique constraint and is an
+        // error.
         let result = sqlx::query(
             "UPDATE organization
              SET name = ?2, team_code = ?3, revision = ?4, updated_at = ?5
-             WHERE id = ?1 AND revision = ?4 - 1",
+             WHERE id = ?1 AND revision = ?4 - 1
+               AND EXISTS (
+                   SELECT 1 FROM organization_member
+                   WHERE organization_id = ?1 AND account_id = ?6 AND revision = ?7
+                     AND expelled_at IS NULL
+               )",
         )
         .bind(organization.id().as_id().to_string())
         .bind(organization.name().as_str())
         .bind(organization.team_code().to_string())
         .bind(i64::from(organization.revision()))
         .bind(timestamp_to_text(organization.updated_at()))
+        .bind(actor.account_id().as_id().to_string())
+        .bind(i64::from(actor.revision()))
         .execute(&mut *transaction)
         .await
         .map_err(storage_error)?;
