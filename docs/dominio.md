@@ -44,6 +44,7 @@ Tres niveles independientes:
 | Ver quién pertenece a la organización                       | sí    | sí                 | sí           |
 | Ver el correo de los miembros                               | sí    | sí                 | solo el suyo |
 | Crear proyectos                                             | sí    | sí                 | sí           |
+| Ver y abrir los proyectos de los que es miembro             | sí    | sí                 | sí           |
 | Ver y regenerar el código del equipo                        | sí    | sí                 | no           |
 | Generar un código para restablecer la contraseña de alguien | sí    | sí                 | no           |
 | Expulsar y readmitir miembros                               | sí    | sí, menos al Owner | no           |
