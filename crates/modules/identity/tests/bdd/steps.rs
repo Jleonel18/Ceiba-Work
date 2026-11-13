@@ -16,7 +16,8 @@ use ceiba_identity::application::{
     ViewTeamCode, ViewTeamCodeError,
 };
 use ceiba_identity::application::{
-    ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemberError,
+    ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemberError, RegenerateTeamCode,
+    RegenerateTeamCodeError,
 };
 use ceiba_identity::domain::{
     Account, AccountId, Email, EmailViolation, IdentityEvent, Organization, OrganizationId,
@@ -1492,4 +1493,92 @@ async fn cannot_expel(world: &mut IdentityWorld, actor: String, username: String
         expel(world, &actor, &username).await,
         Err(ExpelMemberError::NotAllowed)
     );
+}
+
+async fn regenerate_team_code(
+    world: &IdentityWorld,
+    username: &str,
+) -> Result<String, RegenerateTeamCodeError> {
+    let actor = account_named(world, username).await.id();
+    let organizations = organizations(world);
+    RegenerateTeamCode::new(
+        &world.accounts,
+        &organizations,
+        &world.events,
+        &world.clock,
+        &world.ids,
+        &world.team_codes,
+    )
+    .execute(actor, organization(world))
+    .await
+    .map(|team_code| team_code.to_string())
+}
+
+#[given(expr = "que {string} regeneró el código del equipo")]
+async fn regenerated_team_code(world: &mut IdentityWorld, username: String) {
+    regenerate_team_code(world, &username).await.unwrap();
+}
+
+#[when(expr = "{string} regenera el código del equipo")]
+#[when(expr = "{string} intenta regenerar el código del equipo")]
+async fn regenerates_team_code(world: &mut IdentityWorld, username: String) {
+    world.team_code_regeneration = Some(regenerate_team_code(world, &username).await);
+}
+
+#[then(expr = "obtiene el código del equipo nuevo {string}")]
+async fn new_team_code_is_shown(world: &mut IdentityWorld, team_code: String) {
+    assert_eq!(world.team_code_regeneration, Some(Ok(team_code)));
+}
+
+#[then(expr = "la regeneración se rechaza porque {}")]
+async fn regeneration_is_refused(world: &mut IdentityWorld, reason: String) {
+    let expected = match reason.as_str() {
+        "no tiene permiso" => RegenerateTeamCodeError::NotAllowed,
+        other => panic!("unknown rejection reason {other:?}"),
+    };
+    assert_eq!(world.team_code_regeneration, Some(Err(expected)));
+}
+
+#[when(expr = "{string} y {string} regeneran a la vez el código del equipo")]
+async fn regenerate_at_once(world: &mut IdentityWorld, first: String, second: String) {
+    // Both read the organization before either saves it.
+    let (first, second) = futures::join!(
+        regenerate_team_code(world, &first),
+        regenerate_team_code(world, &second),
+    );
+    world.simultaneous_regenerations = vec![first, second];
+}
+
+#[then("solo una de las dos regeneraciones se acepta")]
+async fn only_one_regeneration_is_accepted(world: &mut IdentityWorld) {
+    let accepted = world
+        .simultaneous_regenerations
+        .iter()
+        .filter(|result| result.is_ok())
+        .count();
+    assert_eq!(
+        accepted, 1,
+        "results: {:?}",
+        world.simultaneous_regenerations
+    );
+}
+
+#[then("la otra regeneración se rechaza porque el código cambió mientras tanto")]
+async fn the_other_regeneration_is_stale(world: &mut IdentityWorld) {
+    let rejected: Vec<_> = world
+        .simultaneous_regenerations
+        .iter()
+        .filter(|result| result.is_err())
+        .collect();
+    assert_eq!(rejected, [&Err(RegenerateTeamCodeError::Changed)]);
+}
+
+#[then("el código del equipo de la organización es el de la regeneración aceptada")]
+async fn team_code_is_the_accepted_one(world: &mut IdentityWorld) {
+    let accepted = world
+        .simultaneous_regenerations
+        .iter()
+        .find_map(|result| result.clone().ok())
+        .expect("one regeneration was accepted");
+    organization_team_code_is(world, accepted).await;
 }

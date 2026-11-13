@@ -2,7 +2,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::in_memory::{State, Taken, yield_now};
 use crate::application::ports::{
-    FoundingOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome, StorageError,
+    FoundingOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome,
+    SaveOrganizationOutcome, StorageError,
 };
 use crate::domain::{
     Account, AccountId, IdentityEvent, Organization, OrganizationId, OrganizationMember,
@@ -135,6 +136,36 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
     async fn find_by_id(&self, id: OrganizationId) -> Result<Option<Organization>, StorageError> {
         let state = self.state();
         Ok(state.organizations.iter().find(|o| o.id() == id).cloned())
+    }
+
+    async fn save_organization(
+        &self,
+        organization: &Organization,
+        events: &[IdentityEvent],
+    ) -> Result<SaveOrganizationOutcome, StorageError> {
+        yield_now().await;
+        // Check and save under the same lock, with no await in between.
+        let mut state = self.state();
+        let next = state
+            .organizations
+            .iter()
+            .find(|o| o.id() == organization.id())
+            .and_then(|stored| stored.revision().checked_add(1));
+        if next != Some(organization.revision()) {
+            return Ok(SaveOrganizationOutcome::Stale);
+        }
+        let code_taken = state.organizations.iter().any(|o| {
+            o.id() != organization.id() && o.team_code().matches(organization.team_code())
+        });
+        if code_taken {
+            return Err(StorageError {
+                message: "another organization has that team code".to_owned(),
+            });
+        }
+        state.append(events)?;
+        state.organizations.retain(|o| o.id() != organization.id());
+        state.organizations.push(organization.clone());
+        Ok(SaveOrganizationOutcome::Saved)
     }
 
     async fn find_by_team_code(

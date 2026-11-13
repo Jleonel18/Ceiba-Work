@@ -34,12 +34,20 @@ fn id_from_text(id: &str, what: &str) -> Result<ceiba_kernel::Id, StorageError> 
         .map_err(|_| storage_error(format!("stored {what} id {id:?} is not a UUID")))
 }
 
+fn revision_from_column(revision: i64) -> Result<u32, StorageError> {
+    u32::try_from(revision)
+        .ok()
+        .filter(|revision| *revision >= 1)
+        .ok_or_else(|| storage_error(format!("stored revision {revision} is not valid")))
+}
+
 /// Rebuilds an organization from the values of its row. Stored data that the
 /// domain would not accept is reported as a storage error, never ignored.
 pub(crate) fn organization_from_columns(
     id: &str,
     name: &str,
     team_code: &str,
+    revision: i64,
     created_at: Timestamp,
     updated_at: Timestamp,
 ) -> Result<Organization, StorageError> {
@@ -51,6 +59,7 @@ pub(crate) fn organization_from_columns(
         OrganizationId::new(id_from_text(id, "organization")?),
         name,
         team_code,
+        revision_from_column(revision)?,
         created_at,
         updated_at,
     ))
@@ -66,14 +75,12 @@ pub(crate) fn member_from_columns(
     created_at: Timestamp,
     updated_at: Timestamp,
 ) -> Result<OrganizationMember, StorageError> {
-    let revision = u32::try_from(revision)
-        .map_err(|_| storage_error(format!("stored revision {revision} is not valid")))?;
     Ok(OrganizationMember::restore(
         OrganizationId::new(id_from_text(organization_id, "organization")?),
         AccountId::new(id_from_text(account_id, "account")?),
         role_from_text(role)?,
         expelled_at,
-        revision,
+        revision_from_column(revision)?,
         created_at,
         updated_at,
     ))

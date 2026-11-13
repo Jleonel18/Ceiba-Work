@@ -815,3 +815,42 @@ async fn organization_a_membership_of_another_account_is_refused() {
     .await;
     database.drop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_an_organization_one_revision_ahead_is_saved_with_its_events() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    organization_contract::an_organization_one_revision_ahead_is_saved_with_its_events(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_a_stale_copy_of_an_organization_is_refused() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    organization_contract::a_stale_copy_of_an_organization_is_refused(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_simultaneous_saves_of_one_organization_save_exactly_one() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    organization_contract::simultaneous_saves_of_one_organization_save_exactly_one(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}

@@ -117,6 +117,16 @@ pub enum SaveMemberOutcome {
     Stale,
 }
 
+/// What happened when trying to save the changes of an organization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveOrganizationOutcome {
+    Saved,
+    /// The stored organization is not exactly one revision behind this
+    /// copy: it changed after this copy was read, or it is not stored at
+    /// all. Nothing was saved.
+    Stale,
+}
+
 /// Persistence of organizations and their members (D22).
 ///
 /// An account and its first membership are born together, so the two
@@ -155,6 +165,24 @@ pub trait OrganizationRepository {
         &self,
         id: OrganizationId,
     ) -> impl Future<Output = Result<Option<Organization>, StorageError>> + Send;
+
+    /// Saves the changes of an organization that is already stored, with
+    /// the events they produced, in one transaction. Its members are not
+    /// touched.
+    ///
+    /// Optimistic locking, as with members: the organization is only
+    /// updated when the stored one is exactly one revision behind
+    /// `organization`; otherwise the answer is
+    /// [`SaveOrganizationOutcome::Stale`] and nothing is stored. The check
+    /// and the save are one atomic operation.
+    ///
+    /// Team codes are unique in the server: a team code that another
+    /// organization has is an error and stores nothing.
+    fn save_organization(
+        &self,
+        organization: &Organization,
+        events: &[IdentityEvent],
+    ) -> impl Future<Output = Result<SaveOrganizationOutcome, StorageError>> + Send;
 
     /// The organization whose team code is this one. Team codes are unique
     /// in the server.

@@ -38,6 +38,16 @@ pub(crate) fn event_row(event: &IdentityEvent) -> EventRow {
             "name": name.as_str(),
             "account_id": account_id.as_id().to_string(),
         }),
+        // Never the team code, neither the old nor the new one.
+        IdentityEvent::TeamCodeRegenerated {
+            organization_id,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+        }),
         IdentityEvent::MemberJoinedOrganization {
             organization_id,
             account_id,

@@ -16,7 +16,7 @@ use ceiba_kernel::{Id, Timestamp};
 
 use crate::application::ports::{
     AccountRepository, FoundingOutcome, OrganizationRepository, RegisterMemberOutcome,
-    SaveMemberOutcome,
+    SaveMemberOutcome, SaveOrganizationOutcome,
 };
 use crate::domain::{
     Account, AccountId, Email, IdentityEvent, Organization, OrganizationId, OrganizationMember,
@@ -946,4 +946,178 @@ pub async fn an_event_that_cannot_be_stored_leaves_nothing<
     assert_eq!(stored, Some(ana.owner.clone()));
 
     assert_eq!(sorted(stored_event_ids().await), sorted(ids(&ana.events)));
+}
+
+/// A copy of the organization with the team code regenerated, and the event
+/// of that change, as E1-8 makes them.
+fn regenerated(organization: &Organization, team_code: TeamCode) -> (Organization, IdentityEvent) {
+    let mut organization = organization.clone();
+    let event =
+        organization.regenerate_team_code(team_code, new_id(), AccountId::new(new_id()), later());
+    (organization, event)
+}
+
+/// What a storage keeps of an organization, to compare two of them.
+fn stored_fields(organization: &Organization) -> (OrganizationId, String, String, u32, Timestamp) {
+    (
+        organization.id(),
+        organization.name().as_str().to_owned(),
+        organization.team_code().to_string(),
+        organization.revision(),
+        organization.updated_at(),
+    )
+}
+
+pub async fn an_organization_one_revision_ahead_is_saved_with_its_events<
+    O: OrganizationRepository,
+>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joining(&ana.organization, "luis");
+    join(organizations, &luis).await;
+    let before = stored_event_ids().await;
+
+    let (changed, event) = regenerated(&ana.organization, another_team_code());
+    let outcome = organizations
+        .save_organization(&changed, std::slice::from_ref(&event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOrganizationOutcome::Saved);
+
+    let stored = organizations
+        .find_by_id(ana.organization.id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored_fields(&stored), stored_fields(&changed));
+    assert_eq!(stored.revision(), 2);
+    assert_eq!(stored.created_at(), now());
+    assert_eq!(stored.updated_at(), later());
+    assert_eq!(
+        sorted(stored_event_ids().await),
+        sorted([before, vec![event.id()]].concat())
+    );
+
+    // Only the new code finds it; the members are untouched.
+    let by_new = organizations
+        .find_by_team_code(&another_team_code())
+        .await
+        .unwrap()
+        .map(|o| o.id());
+    assert_eq!(by_new, Some(ana.organization.id()));
+    let by_old = organizations.find_by_team_code(&team_code()).await.unwrap();
+    assert!(by_old.is_none());
+    let mut members: Vec<_> = organizations
+        .list_members(ana.organization.id())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|m| m.account_id().as_id())
+        .collect();
+    members.sort();
+    assert_eq!(
+        members,
+        sorted(vec![ana.account.id().as_id(), luis.account.id().as_id()])
+    );
+
+    // The copy that is up to date can change again.
+    let (again, _) = regenerated(&stored, team_code());
+    let outcome = organizations.save_organization(&again, &[]).await.unwrap();
+    assert_eq!(outcome, SaveOrganizationOutcome::Saved);
+}
+
+pub async fn a_stale_copy_of_an_organization_is_refused<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let before = stored_event_ids().await;
+
+    // Two changes made on the same copy: the second one read it stale.
+    let (first, _) = regenerated(&ana.organization, another_team_code());
+    let (second, event) = regenerated(
+        &ana.organization,
+        TeamCode::parse("P3HW-8NCE-4JUB").unwrap(),
+    );
+    let outcome = organizations.save_organization(&first, &[]).await.unwrap();
+    assert_eq!(outcome, SaveOrganizationOutcome::Saved);
+    let outcome = organizations
+        .save_organization(&second, std::slice::from_ref(&event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOrganizationOutcome::Stale);
+
+    // Nor the copy from before any change, nor one that skips a revision.
+    let outcome = organizations
+        .save_organization(&ana.organization, &[])
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOrganizationOutcome::Stale);
+    let (skipping, _) = regenerated(&regenerated(&first, team_code()).0, team_code());
+    let outcome = organizations
+        .save_organization(&skipping, &[])
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOrganizationOutcome::Stale);
+
+    // Nor an organization that is not stored.
+    let stranger = founding("pedro", "Otra", TeamCode::parse("Q5RT-6YZG-7VKM").unwrap());
+    let (stranger, _) = regenerated(&stranger.organization, team_code());
+    let outcome = organizations
+        .save_organization(&stranger, &[])
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOrganizationOutcome::Stale);
+
+    let stored = organizations
+        .find_by_id(ana.organization.id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored_fields(&stored), stored_fields(&first));
+    assert_eq!(stored_event_ids().await, before);
+}
+
+pub async fn simultaneous_saves_of_one_organization_save_exactly_one<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let before = stored_event_ids().await;
+
+    let (one, one_event) = regenerated(&ana.organization, another_team_code());
+    let (other, other_event) = regenerated(
+        &ana.organization,
+        TeamCode::parse("P3HW-8NCE-4JUB").unwrap(),
+    );
+    let (first, second) = futures::join!(
+        organizations.save_organization(&one, std::slice::from_ref(&one_event)),
+        organizations.save_organization(&other, std::slice::from_ref(&other_event)),
+    );
+    let (winner, event) = match [first.unwrap(), second.unwrap()] {
+        [
+            SaveOrganizationOutcome::Saved,
+            SaveOrganizationOutcome::Stale,
+        ] => (one, one_event),
+        [
+            SaveOrganizationOutcome::Stale,
+            SaveOrganizationOutcome::Saved,
+        ] => (other, other_event),
+        other => panic!("expected one saved and one stale, got {other:?}"),
+    };
+    let stored = organizations
+        .find_by_id(ana.organization.id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored_fields(&stored), stored_fields(&winner));
+    assert_eq!(
+        sorted(stored_event_ids().await),
+        sorted([before, vec![event.id()]].concat())
+    );
 }

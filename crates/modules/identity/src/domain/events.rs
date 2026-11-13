@@ -24,6 +24,16 @@ pub enum IdentityEvent {
         account_id: AccountId,
         occurred_at: Timestamp,
     },
+    /// The Owner or an Admin replaced the team code of the organization
+    /// (E1-8). Carries no team code, neither the old nor the new one: an
+    /// event is kept forever and read by many.
+    TeamCodeRegenerated {
+        event_id: Id,
+        organization_id: OrganizationId,
+        /// The Owner or the Admin who regenerated it.
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
     /// An account joined an organization with its team code, as a Member.
     MemberJoinedOrganization {
         event_id: Id,
@@ -108,6 +118,7 @@ impl IdentityEvent {
         match self {
             Self::AccountRegistered { .. } => "AccountRegistered",
             Self::OrganizationFounded { .. } => "OrganizationFounded",
+            Self::TeamCodeRegenerated { .. } => "TeamCodeRegenerated",
             Self::MemberJoinedOrganization { .. } => "MemberJoinedOrganization",
             Self::MemberExpelled { .. } => "MemberExpelled",
             Self::MemberReadmitted { .. } => "MemberReadmitted",
@@ -125,6 +136,7 @@ impl IdentityEvent {
         match self {
             Self::AccountRegistered { event_id, .. }
             | Self::OrganizationFounded { event_id, .. }
+            | Self::TeamCodeRegenerated { event_id, .. }
             | Self::MemberJoinedOrganization { event_id, .. }
             | Self::MemberExpelled { event_id, .. }
             | Self::MemberReadmitted { event_id, .. }
@@ -142,6 +154,7 @@ impl IdentityEvent {
         match self {
             Self::AccountRegistered { account_id, .. }
             | Self::OrganizationFounded { account_id, .. }
+            | Self::TeamCodeRegenerated { account_id, .. }
             | Self::MemberJoinedOrganization { account_id, .. }
             | Self::MemberExpelled { account_id, .. }
             | Self::MemberReadmitted { account_id, .. }
@@ -158,6 +171,7 @@ impl IdentityEvent {
         match self {
             Self::AccountRegistered { occurred_at, .. }
             | Self::OrganizationFounded { occurred_at, .. }
+            | Self::TeamCodeRegenerated { occurred_at, .. }
             | Self::MemberJoinedOrganization { occurred_at, .. }
             | Self::MemberExpelled { occurred_at, .. }
             | Self::MemberReadmitted { occurred_at, .. }
@@ -174,6 +188,9 @@ impl IdentityEvent {
     pub fn organization_id(&self) -> Option<OrganizationId> {
         match self {
             Self::OrganizationFounded {
+                organization_id, ..
+            }
+            | Self::TeamCodeRegenerated {
                 organization_id, ..
             }
             | Self::MemberJoinedOrganization {

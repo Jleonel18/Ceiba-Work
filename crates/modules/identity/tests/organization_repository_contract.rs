@@ -185,3 +185,34 @@ fn a_membership_of_another_account_is_refused() {
         stored_event_ids(&accounts),
     ));
 }
+
+#[test]
+fn an_organization_one_revision_ahead_is_saved_with_its_events() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::an_organization_one_revision_ahead_is_saved_with_its_events(
+            &accounts.organizations(),
+            stored_event_ids(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn a_stale_copy_of_an_organization_is_refused() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::a_stale_copy_of_an_organization_is_refused(
+        &accounts.organizations(),
+        stored_event_ids(&accounts),
+    ));
+}
+
+#[test]
+fn simultaneous_saves_of_one_organization_save_exactly_one() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::simultaneous_saves_of_one_organization_save_exactly_one(
+            &accounts.organizations(),
+            stored_event_ids(&accounts),
+        ),
+    );
+}
