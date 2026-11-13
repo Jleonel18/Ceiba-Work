@@ -52,6 +52,8 @@ pub enum ReadmitMemberError {
     NotAllowed,
     /// No member of the organization, expelled or not, has that username.
     AccountNotFound,
+    /// Nobody readmits themselves.
+    OwnAccount,
     NotExpelled,
     /// The member changed while this was being done. Nothing was saved; ask
     /// again.
@@ -68,6 +70,7 @@ impl From<StorageError> for ReadmitMemberError {
 impl From<ReadmitViolation> for ReadmitMemberError {
     fn from(violation: ReadmitViolation) -> Self {
         match violation {
+            ReadmitViolation::OwnAccount => Self::OwnAccount,
             ReadmitViolation::NotExpelled => Self::NotExpelled,
         }
     }

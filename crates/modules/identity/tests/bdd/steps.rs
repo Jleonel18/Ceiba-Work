@@ -1443,6 +1443,7 @@ async fn readmission_is_refused(world: &mut IdentityWorld, reason: String) {
     let expected = match reason.as_str() {
         "no tiene permiso" => ReadmitMemberError::NotAllowed,
         "la cuenta no existe" => ReadmitMemberError::AccountNotFound,
+        "es su propia cuenta" => ReadmitMemberError::OwnAccount,
         "no está expulsado" | "no está expulsada" => ReadmitMemberError::NotExpelled,
         other => panic!("unknown rejection reason {other:?}"),
     };

@@ -131,6 +131,9 @@ pub enum ExpelViolation {
 /// Why a member was not readmitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadmitViolation {
+    /// Nobody readmits themselves: an expulsion is undone only by someone
+    /// who still holds the authority to do it.
+    OwnAccount,
     NotExpelled,
 }
 
@@ -359,12 +362,19 @@ impl OrganizationMember {
 
     /// Readmits an expelled member (E1-7), always as a Member: whoever was
     /// an Admin is named one again only if someone decides so (E18-4).
+    ///
+    /// Nobody readmits themselves. Authorization is checked before the
+    /// member is read, so an Admin expelled in between could otherwise undo
+    /// their own expulsion with the authority they had a moment before.
     pub fn readmit(
         &mut self,
         event_id: Id,
         readmitted_by: AccountId,
         now: Timestamp,
     ) -> Result<IdentityEvent, ReadmitViolation> {
+        if readmitted_by == self.account_id {
+            return Err(ReadmitViolation::OwnAccount);
+        }
         if !self.is_expelled() {
             return Err(ReadmitViolation::NotExpelled);
         }
@@ -720,6 +730,19 @@ mod tests {
                 occurred_at: now,
             }
         );
+    }
+
+    #[test]
+    fn nobody_readmits_themselves_even_when_expelled() {
+        let (organization, owner, _) = founded();
+        let mut member = joined(&organization, at("2026-11-12T10:00:00Z"));
+        member
+            .expel(new_id(), owner.account_id(), at("2026-11-13T10:00:00Z"))
+            .unwrap();
+        let before = member.clone();
+        let refused = member.readmit(new_id(), member.account_id(), at("2026-11-14T10:00:00Z"));
+        assert_eq!(refused, Err(ReadmitViolation::OwnAccount));
+        assert_eq!(member, before);
     }
 
     #[test]

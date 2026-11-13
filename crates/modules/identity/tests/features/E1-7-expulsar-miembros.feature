@@ -128,6 +128,12 @@ Característica: Expulsar y readmitir a un miembro
     Entonces la readmisión se rechaza porque no está expulsado
     Y no se emite el evento "MemberReadmitted"
 
+  Escenario: Nadie se readmite a sí mismo
+    Dado que "marta" es admin de la organización
+    Cuando "marta" intenta readmitir a "marta"
+    Entonces la readmisión se rechaza porque es su propia cuenta
+    Y no se emite el evento "MemberReadmitted"
+
   Escenario: Un miembro no puede readmitir
     Dado que "ana" expulsó a "luis"
     Cuando "marta" intenta readmitir a "luis"
