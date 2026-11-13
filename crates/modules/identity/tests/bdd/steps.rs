@@ -1642,25 +1642,31 @@ async fn deactivated_during_a_regeneration(
     world.team_code_regeneration = Some(regeneration);
 }
 
-async fn may_create_projects(world: &IdentityWorld, username: &str) -> bool {
+async fn allowed_to(world: &IdentityWorld, username: &str, action: OrganizationAction) -> bool {
     let actor = account_named(world, username).await.id();
     let organizations = organizations(world);
     CheckOrganizationPermission::new(&world.accounts, &organizations)
-        .execute(
-            actor,
-            organization(world),
-            OrganizationAction::CreateProjects,
-        )
+        .execute(actor, organization(world), action)
         .await
         .unwrap()
 }
 
 #[then(expr = "{string} puede crear proyectos en la organización")]
 async fn can_create_projects(world: &mut IdentityWorld, username: String) {
-    assert!(may_create_projects(world, &username).await);
+    assert!(allowed_to(world, &username, OrganizationAction::CreateProjects).await);
 }
 
 #[then(expr = "{string} no puede crear proyectos en la organización")]
 async fn cannot_create_projects(world: &mut IdentityWorld, username: String) {
-    assert!(!may_create_projects(world, &username).await);
+    assert!(!allowed_to(world, &username, OrganizationAction::CreateProjects).await);
+}
+
+#[then(expr = "{string} puede trabajar en los proyectos de la organización")]
+async fn can_use_projects(world: &mut IdentityWorld, username: String) {
+    assert!(allowed_to(world, &username, OrganizationAction::UseProjects).await);
+}
+
+#[then(expr = "{string} no puede trabajar en los proyectos de la organización")]
+async fn cannot_use_projects(world: &mut IdentityWorld, username: String) {
+    assert!(!allowed_to(world, &username, OrganizationAction::UseProjects).await);
 }

@@ -3,7 +3,10 @@
 
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::application::ports::ProjectRepository;
-use ceiba_projects::application::{CreateProject, CreateProjectCommand, CreateProjectError};
+use ceiba_projects::application::{
+    CreateProject, CreateProjectCommand, CreateProjectError, ListMyProjects, ListMyProjectsError,
+    OpenProject, OpenProjectError,
+};
 use ceiba_projects::domain::{
     AccountId, OrganizationId, Project, ProjectEvent, ProjectKey, ProjectKeyViolation,
     ProjectNameViolation, ProjectTemplate, Role,
@@ -130,9 +133,7 @@ async fn may_create_projects(
 ) {
     let actor = account(world, &username);
     let organization = organization(world, &organization_name);
-    world
-        .organization_access
-        .allow_creating_projects(actor, organization);
+    world.organization_access.admit(actor, organization);
 }
 
 #[given(expr = "que el próximo identificador generado es {string}")]
@@ -343,4 +344,115 @@ async fn other_rejected(world: &mut ProjectsWorld, reason: String) {
         .filter_map(|result| result.clone().err())
         .collect();
     assert_eq!(rejected, vec![rejection(&reason)]);
+}
+
+fn role_from_text(text: &str) -> Role {
+    match text {
+        "admin" => Role::Admin,
+        "miembro" => Role::Member,
+        "solo lectura" => Role::ReadOnly,
+        other => panic!("unknown role {other:?}"),
+    }
+}
+
+#[given(expr = "que {string} ya no puede trabajar en {string}")]
+async fn no_longer_member(world: &mut ProjectsWorld, username: String, organization_name: String) {
+    let actor = account(world, &username);
+    let organization = organization(world, &organization_name);
+    world.organization_access.revoke(actor, organization);
+}
+
+#[when(expr = "{string} consulta sus proyectos en {string}")]
+async fn lists_projects(world: &mut ProjectsWorld, username: String, organization_name: String) {
+    let actor = account(world, &username);
+    let organization = organization(world, &organization_name);
+    let result = ListMyProjects::new(&world.projects, &world.organization_access)
+        .execute(actor, organization)
+        .await;
+    world.project_list = Some(result);
+}
+
+#[then("ve estos proyectos:")]
+async fn sees_projects(world: &mut ProjectsWorld, step: &cucumber::gherkin::Step) {
+    let listed = world
+        .project_list
+        .clone()
+        .expect("the projects were listed")
+        .unwrap();
+    let table = step.table.as_ref().expect("a table of projects");
+    let expected: Vec<(String, String, Role)> = table
+        .rows
+        .iter()
+        .skip(1)
+        .map(|row| (row[0].clone(), row[1].clone(), role_from_text(&row[2])))
+        .collect();
+    let seen: Vec<(String, String, Role)> = listed
+        .iter()
+        .map(|summary| {
+            (
+                summary.key.as_str().to_owned(),
+                summary.name.as_str().to_owned(),
+                summary.role,
+            )
+        })
+        .collect();
+    assert_eq!(seen, expected);
+}
+
+#[then("no ve ningún proyecto")]
+async fn sees_no_projects(world: &mut ProjectsWorld) {
+    let listed = world
+        .project_list
+        .clone()
+        .expect("the projects were listed");
+    assert_eq!(listed, Ok(vec![]));
+}
+
+#[then("la consulta se rechaza porque no tiene permiso")]
+async fn list_not_allowed(world: &mut ProjectsWorld) {
+    let listed = world
+        .project_list
+        .clone()
+        .expect("the projects were listed");
+    assert_eq!(listed, Err(ListMyProjectsError::NotAllowed));
+}
+
+#[when(expr = "{string} abre en {string} el proyecto {string}")]
+async fn opens_project(
+    world: &mut ProjectsWorld,
+    username: String,
+    organization_name: String,
+    key: String,
+) {
+    let actor = account(world, &username);
+    let organization = organization(world, &organization_name);
+    let result = OpenProject::new(&world.projects, &world.organization_access)
+        .execute(actor, organization, &key)
+        .await;
+    world.opened = Some(result);
+}
+
+#[then(expr = "abre el proyecto {string} con el nombre {string}")]
+async fn opened_project(world: &mut ProjectsWorld, key: String, name: String) {
+    let opened = world.opened.clone().expect("a project was opened").unwrap();
+    assert_eq!(opened.project.key().as_str(), key);
+    assert_eq!(opened.project.name().as_str(), name);
+}
+
+// `{}`, not `{word}`: a role may have several words («solo lectura»).
+#[then(expr = "su papel en el proyecto es {}")]
+async fn opened_role(world: &mut ProjectsWorld, role: String) {
+    let opened = world.opened.clone().expect("a project was opened").unwrap();
+    assert_eq!(opened.role, role_from_text(&role));
+}
+
+#[then(expr = "la apertura se rechaza porque {}")]
+async fn open_rejected(world: &mut ProjectsWorld, reason: String) {
+    let expected = match reason.as_str() {
+        "no tiene permiso" => OpenProjectError::NotAllowed,
+        "el proyecto no se encuentra" => OpenProjectError::NotFound,
+        other => panic!("unknown reason {other:?}"),
+    };
+    let opened = world.opened.clone().expect("a project was opened");
+    assert_eq!(opened.map(|_| ()), Err(expected));
 }

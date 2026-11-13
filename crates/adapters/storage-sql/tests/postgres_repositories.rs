@@ -1039,3 +1039,16 @@ async fn project_a_membership_of_another_project_is_an_error() {
     .await;
     database.drop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_the_projects_of_a_member_are_found_with_its_membership() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::the_projects_of_a_member_are_found_with_its_membership(
+        &database.storage.projects(),
+        database.organization_with_member(),
+    )
+    .await;
+    database.drop().await;
+}
