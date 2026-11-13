@@ -233,3 +233,4 @@ El chat integrado (E14-4) consulta el proyecto con los permisos del usuario que 
 | 8   | IA con API key propia hoy; servicio gestionado de Ceiba como adaptador futuro.                                                 |
 | 9   | Inicio de sesión por nombre de usuario; el correo es obligatorio.                                                              |
 | 10  | Cuentas globales en el servidor y organizaciones con Owner, Admin y Member; el servidor no tiene roles en la aplicación (D22). |
+| 11  | MVP en el servidor desde el navegador, repartido en siete sprints; el modo local va después (D23).                             |
