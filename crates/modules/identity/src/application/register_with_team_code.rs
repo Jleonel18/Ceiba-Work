@@ -128,7 +128,7 @@ where
 
         let outcome = self
             .organizations
-            .register_member(&account, &member, &events)
+            .register_member(&account, &member, &team_code, &events)
             .await?;
         match outcome {
             RegisterMemberOutcome::Saved => {}
@@ -137,6 +137,10 @@ where
             }
             RegisterMemberOutcome::EmailTaken => {
                 return Err(RegisterWithTeamCodeError::EmailTaken);
+            }
+            // Regenerated after it was read: the code no longer admits.
+            RegisterMemberOutcome::TeamCodeReplaced => {
+                return Err(RegisterWithTeamCodeError::InvalidTeamCode);
             }
         }
         // Best effort: the events are already stored.

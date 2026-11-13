@@ -2,7 +2,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::in_memory::{State, Taken, yield_now};
 use crate::application::ports::{
-    FoundingOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome, StorageError,
+    FoundingOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome,
+    SaveOrganizationOutcome, StorageError,
 };
 use crate::domain::{
     Account, AccountId, IdentityEvent, Organization, OrganizationId, OrganizationMember,
@@ -107,25 +108,30 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
         &self,
         account: &Account,
         member: &OrganizationMember,
+        team_code: &TeamCode,
         events: &[IdentityEvent],
     ) -> Result<RegisterMemberOutcome, StorageError> {
         check_belongs(account, member, None)?;
         yield_now().await;
+        // Check and save under the same lock, with no await in between. The
+        // team code goes first, so nothing else is revealed without it.
         let mut state = self.state();
+        let Some(organization) = state
+            .organizations
+            .iter()
+            .find(|o| o.id() == member.organization_id())
+        else {
+            return Err(not_stored("the organization"));
+        };
+        if !organization.team_code().matches(team_code) {
+            return Ok(RegisterMemberOutcome::TeamCodeReplaced);
+        }
         match state.taken_by_another(account) {
             Some(Taken::Username) => return Ok(RegisterMemberOutcome::UsernameTaken),
             Some(Taken::Email) => return Ok(RegisterMemberOutcome::EmailTaken),
             None => {}
         }
         check_account_is_new(&state, account)?;
-        let organization_id = member.organization_id();
-        if !state
-            .organizations
-            .iter()
-            .any(|o| o.id() == organization_id)
-        {
-            return Err(not_stored("the organization"));
-        }
         state.append(events)?;
         state.accounts.push(account.clone());
         state.members.push(member.clone());
@@ -135,6 +141,54 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
     async fn find_by_id(&self, id: OrganizationId) -> Result<Option<Organization>, StorageError> {
         let state = self.state();
         Ok(state.organizations.iter().find(|o| o.id() == id).cloned())
+    }
+
+    async fn save_organization(
+        &self,
+        organization: &Organization,
+        actor: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<SaveOrganizationOutcome, StorageError> {
+        if actor.organization_id() != organization.id() {
+            return Err(StorageError {
+                message: "the actor is a member of another organization".to_owned(),
+            });
+        }
+        yield_now().await;
+        // Check and save under the same lock, with no await in between.
+        let mut state = self.state();
+        let actor_unchanged = state.members.iter().any(|m| {
+            m.organization_id() == actor.organization_id()
+                && m.account_id() == actor.account_id()
+                && m.revision() == actor.revision()
+                && !m.is_expelled()
+        }) && state
+            .accounts
+            .iter()
+            .any(|a| a.id() == actor.account_id() && a.is_active());
+        if !actor_unchanged {
+            return Ok(SaveOrganizationOutcome::Stale);
+        }
+        let next = state
+            .organizations
+            .iter()
+            .find(|o| o.id() == organization.id())
+            .and_then(|stored| stored.revision().checked_add(1));
+        if next != Some(organization.revision()) {
+            return Ok(SaveOrganizationOutcome::Stale);
+        }
+        let code_taken = state.organizations.iter().any(|o| {
+            o.id() != organization.id() && o.team_code().matches(organization.team_code())
+        });
+        if code_taken {
+            return Err(StorageError {
+                message: "another organization has that team code".to_owned(),
+            });
+        }
+        state.append(events)?;
+        state.organizations.retain(|o| o.id() != organization.id());
+        state.organizations.push(organization.clone());
+        Ok(SaveOrganizationOutcome::Saved)
     }
 
     async fn find_by_team_code(

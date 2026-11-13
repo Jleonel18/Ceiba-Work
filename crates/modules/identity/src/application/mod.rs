@@ -17,6 +17,7 @@ mod list_sessions;
 mod log_in;
 mod log_out;
 pub mod ports;
+mod regenerate_team_code;
 mod register_with_team_code;
 mod reset_password;
 mod view_team_code;
@@ -34,6 +35,7 @@ pub use list_sessions::{ListSessions, SessionSummary};
 pub use log_in::{LogIn, LogInCommand, LogInError, LoggedIn};
 pub use log_out::{LogOut, LogOutError};
 
+pub use regenerate_team_code::{RegenerateTeamCode, RegenerateTeamCodeError};
 pub use register_with_team_code::{
     RegisterWithTeamCode, RegisterWithTeamCodeCommand, RegisterWithTeamCodeError,
 };

@@ -1,5 +1,6 @@
 use ceiba_identity::application::ports::{
-    FoundingOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome, StorageError,
+    FoundingOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome,
+    SaveOrganizationOutcome, StorageError,
 };
 use ceiba_identity::domain::{
     Account, AccountId, IdentityEvent, Organization, OrganizationId, OrganizationMember, TeamCode,
@@ -77,6 +78,26 @@ async fn insert_member(
     Ok(())
 }
 
+/// Whether the organization still has the team code the account was
+/// admitted with. The row is locked for share until the transaction ends:
+/// a regeneration waits for the member to be saved, and a registration
+/// that waited for a regeneration finds the new code.
+async fn still_has_team_code(
+    transaction: &mut Transaction<'_, Postgres>,
+    organization_id: OrganizationId,
+    team_code: &TeamCode,
+) -> Result<bool, StorageError> {
+    let found: Option<bool> = sqlx::query_scalar(
+        "SELECT true FROM organization WHERE id = $1::uuid AND team_code = $2 FOR SHARE",
+    )
+    .bind(organization_id.as_id().to_string())
+    .bind(team_code.to_string())
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(storage_error)?;
+    Ok(found.is_some())
+}
+
 impl OrganizationRepository for PostgresOrganizationRepository {
     async fn save_founding(
         &self,
@@ -100,8 +121,8 @@ impl OrganizationRepository for PostgresOrganizationRepository {
             .await
             .map_err(storage_error)?;
         let result = sqlx::query(
-            "INSERT INTO organization (id, name, team_code, created_at, updated_at)
-             SELECT $1::uuid, $2, $3, $4, $5
+            "INSERT INTO organization (id, name, team_code, revision, created_at, updated_at)
+             SELECT $1::uuid, $2, $3, $6, $4, $5
              WHERE NOT EXISTS (SELECT 1 FROM organization)",
         )
         .bind(organization.id().as_id().to_string())
@@ -109,6 +130,7 @@ impl OrganizationRepository for PostgresOrganizationRepository {
         .bind(organization.team_code().to_string())
         .bind(timestamp_to_sql(organization.created_at()))
         .bind(timestamp_to_sql(organization.updated_at()))
+        .bind(i64::from(organization.revision()))
         .execute(&mut *transaction)
         .await
         .map_err(storage_error)?;
@@ -131,10 +153,20 @@ impl OrganizationRepository for PostgresOrganizationRepository {
         &self,
         account: &Account,
         member: &OrganizationMember,
+        team_code: &TeamCode,
         events: &[IdentityEvent],
     ) -> Result<RegisterMemberOutcome, StorageError> {
         check_belongs(account, member, None)?;
-        let transaction = self.pool.begin().await.map_err(storage_error)?;
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+        // The team code goes first, so nothing else is revealed without it.
+        if !still_has_team_code(&mut transaction, member.organization_id(), team_code).await? {
+            drop(transaction);
+            return if self.find_by_id(member.organization_id()).await?.is_some() {
+                Ok(RegisterMemberOutcome::TeamCodeReplaced)
+            } else {
+                Err(storage_error("the organization is not stored"))
+            };
+        }
         let mut transaction = match insert_new_account(&self.pool, transaction, account).await? {
             Ok(transaction) => transaction,
             Err(Taken::Username) => return Ok(RegisterMemberOutcome::UsernameTaken),
@@ -148,7 +180,7 @@ impl OrganizationRepository for PostgresOrganizationRepository {
 
     async fn find_by_id(&self, id: OrganizationId) -> Result<Option<Organization>, StorageError> {
         let row = sqlx::query(
-            "SELECT id::text AS id, name, team_code, created_at, updated_at
+            "SELECT id::text AS id, name, team_code, revision, created_at, updated_at
              FROM organization
              WHERE id = $1::uuid",
         )
@@ -159,13 +191,73 @@ impl OrganizationRepository for PostgresOrganizationRepository {
         row.as_ref().map(organization_from_row).transpose()
     }
 
+    async fn save_organization(
+        &self,
+        organization: &Organization,
+        actor: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<SaveOrganizationOutcome, StorageError> {
+        if actor.organization_id() != organization.id() {
+            return Err(storage_error(
+                "the actor is a member of another organization",
+            ));
+        }
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+        // The actor's membership and account, both rows locked for share
+        // until the end: an expulsion, a change of role or a deactivation
+        // waits for this save, and one that committed first fails the check.
+        let actor_unchanged: Option<bool> = sqlx::query_scalar(
+            "SELECT true FROM organization_member
+             JOIN account ON account.id = organization_member.account_id
+             WHERE organization_member.organization_id = $1::uuid
+               AND organization_member.account_id = $2::uuid
+               AND organization_member.revision = $3
+               AND organization_member.expelled_at IS NULL
+               AND account.active
+             FOR SHARE",
+        )
+        .bind(actor.organization_id().as_id().to_string())
+        .bind(actor.account_id().as_id().to_string())
+        .bind(i64::from(actor.revision()))
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        if actor_unchanged.is_none() {
+            return Ok(SaveOrganizationOutcome::Stale);
+        }
+        // One statement, so check and save are atomic: only the stored
+        // organization one revision behind is updated. Of two updates of
+        // one organization, the second waits for the first to commit and
+        // then finds the revision moved. A team code another organization
+        // has breaks the unique constraint and is an error.
+        let result = sqlx::query(
+            "UPDATE organization
+             SET name = $2, team_code = $3, revision = $4, updated_at = $5
+             WHERE id = $1::uuid AND revision = $4 - 1",
+        )
+        .bind(organization.id().as_id().to_string())
+        .bind(organization.name().as_str())
+        .bind(organization.team_code().to_string())
+        .bind(i64::from(organization.revision()))
+        .bind(timestamp_to_sql(organization.updated_at()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        if result.rows_affected() == 0 {
+            return Ok(SaveOrganizationOutcome::Stale);
+        }
+        insert_events(&mut transaction, events).await?;
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(SaveOrganizationOutcome::Saved)
+    }
+
     async fn find_by_team_code(
         &self,
         team_code: &TeamCode,
     ) -> Result<Option<Organization>, StorageError> {
         // Stored as it is shown, the same way whatever the person typed.
         let row = sqlx::query(
-            "SELECT id::text AS id, name, team_code, created_at, updated_at
+            "SELECT id::text AS id, name, team_code, revision, created_at, updated_at
              FROM organization
              WHERE team_code = $1",
         )
@@ -288,12 +380,14 @@ fn organization_from_row(row: &PgRow) -> Result<Organization, StorageError> {
     let id: String = row.try_get("id").map_err(storage_error)?;
     let name: String = row.try_get("name").map_err(storage_error)?;
     let team_code: String = row.try_get("team_code").map_err(storage_error)?;
+    let revision: i64 = row.try_get("revision").map_err(storage_error)?;
     let created_at: OffsetDateTime = row.try_get("created_at").map_err(storage_error)?;
     let updated_at: OffsetDateTime = row.try_get("updated_at").map_err(storage_error)?;
     organization_from_columns(
         &id,
         &name,
         &team_code,
+        revision,
         timestamp_from_sql(created_at)?,
         timestamp_from_sql(updated_at)?,
     )

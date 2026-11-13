@@ -25,7 +25,7 @@ pub async fn store_account<O: OrganizationRepository>(organizations: &O, account
             .admit_with_code(&seed_team_code(), account.id(), Id::new_v7(now), now)
             .unwrap();
         let outcome = organizations
-            .register_member(account, &member, &[])
+            .register_member(account, &member, &seed_team_code(), &[])
             .await
             .unwrap();
         assert_eq!(outcome, RegisterMemberOutcome::Saved);

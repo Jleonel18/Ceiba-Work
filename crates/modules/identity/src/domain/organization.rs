@@ -75,6 +75,9 @@ pub enum OrganizationAction {
     IssuePasswordReset,
     /// Expel a member and readmit them, and see who is expelled (E1-7).
     ExpelMembers,
+    /// Replace the team code with a new one, so the previous one no longer
+    /// admits anybody (E1-8).
+    RegenerateTeamCode,
 }
 
 impl OrganizationRole {
@@ -83,13 +86,19 @@ impl OrganizationRole {
     /// every role but the Owner until its row says otherwise.
     pub fn allows(self, action: OrganizationAction) -> bool {
         use OrganizationAction::{
-            ExpelMembers, IssuePasswordReset, ViewMemberEmails, ViewMembers, ViewTeamCode,
+            ExpelMembers, IssuePasswordReset, RegenerateTeamCode, ViewMemberEmails, ViewMembers,
+            ViewTeamCode,
         };
         match self {
             Self::Owner => true,
             Self::Admin => matches!(
                 action,
-                ViewMembers | ViewMemberEmails | ViewTeamCode | IssuePasswordReset | ExpelMembers
+                ViewMembers
+                    | ViewMemberEmails
+                    | ViewTeamCode
+                    | RegenerateTeamCode
+                    | IssuePasswordReset
+                    | ExpelMembers
             ),
             Self::Member => matches!(action, ViewMembers),
         }
@@ -150,11 +159,15 @@ pub struct Organization {
     id: OrganizationId,
     name: OrganizationName,
     team_code: TeamCode,
+    revision: u32,
     created_at: Timestamp,
     updated_at: Timestamp,
 }
 
 impl Organization {
+    /// The revision of an organization that never changed.
+    pub const FIRST_REVISION: u32 = 1;
+
     /// Founds an organization: the organization, its founder as its Owner
     /// and the event that announces it. There is no other way to create an
     /// organization, so none is ever without an Owner.
@@ -177,6 +190,7 @@ impl Organization {
             id,
             name,
             team_code,
+            revision: Self::FIRST_REVISION,
             created_at: now,
             updated_at: now,
         };
@@ -207,11 +221,34 @@ impl Organization {
         Ok((member, event))
     }
 
+    /// Replaces the team code with a new one (E1-8): from then on only the
+    /// new code admits people, and those who already joined stay.
+    /// `regenerated_by` is the Owner or the Admin who does it; whether they
+    /// may is the use case's to check. The event does not carry the code.
+    pub fn regenerate_team_code(
+        &mut self,
+        team_code: TeamCode,
+        event_id: Id,
+        regenerated_by: AccountId,
+        now: Timestamp,
+    ) -> IdentityEvent {
+        self.team_code = team_code;
+        self.revision = self.revision.saturating_add(1);
+        self.updated_at = now;
+        IdentityEvent::TeamCodeRegenerated {
+            event_id,
+            organization_id: self.id,
+            account_id: regenerated_by,
+            occurred_at: now,
+        }
+    }
+
     /// Rebuilds an organization from stored data. It emits no event.
     pub fn restore(
         id: OrganizationId,
         name: OrganizationName,
         team_code: TeamCode,
+        revision: u32,
         created_at: Timestamp,
         updated_at: Timestamp,
     ) -> Self {
@@ -219,6 +256,7 @@ impl Organization {
             id,
             name,
             team_code,
+            revision,
             created_at,
             updated_at,
         }
@@ -235,6 +273,12 @@ impl Organization {
     /// Readable on purpose: the Owner and the Admins share it (D19).
     pub fn team_code(&self) -> &TeamCode {
         &self.team_code
+    }
+
+    /// Grows by one with every change of the organization. A copy read
+    /// before a change cannot be saved over it.
+    pub fn revision(&self) -> u32 {
+        self.revision
     }
 
     pub fn created_at(&self) -> Timestamp {
@@ -498,6 +542,7 @@ mod tests {
         assert_eq!(organization.id(), organization_id);
         assert_eq!(organization.name().as_str(), "Ceiba");
         assert!(organization.team_code().matches(&code()));
+        assert_eq!(organization.revision(), Organization::FIRST_REVISION);
         assert_eq!(organization.created_at(), now);
         assert_eq!(organization.updated_at(), now);
 
@@ -573,15 +618,17 @@ mod tests {
         use OrganizationAction::*;
         use OrganizationRole::*;
         let rows = [
-            (Owner, [true, true, true, true]),
-            (Admin, [true, true, true, true]),
-            (Member, [true, false, false, false]),
+            (Owner, [true, true, true, true, true, true]),
+            (Admin, [true, true, true, true, true, true]),
+            (Member, [true, false, false, false, false, false]),
         ];
         let actions = [
             ViewMembers,
             ViewMemberEmails,
             ViewTeamCode,
+            RegenerateTeamCode,
             IssuePasswordReset,
+            ExpelMembers,
         ];
         for (role, allowed) in rows {
             for (action, expected) in actions.into_iter().zip(allowed) {
@@ -618,14 +665,67 @@ mod tests {
             organization_id,
             OrganizationName::new("Ceiba").unwrap(),
             code(),
+            2,
             joined,
             changed,
         );
         assert_eq!(organization.id(), organization_id);
         assert_eq!(organization.name().as_str(), "Ceiba");
         assert!(organization.team_code().matches(&code()));
+        assert_eq!(organization.revision(), 2);
         assert_eq!(organization.created_at(), joined);
         assert_eq!(organization.updated_at(), changed);
+    }
+
+    #[test]
+    fn regenerating_the_team_code_replaces_it_and_announces_it() {
+        let (mut organization, owner, _) = founded();
+        let created_at = organization.created_at();
+        let new_code = TeamCode::parse("P3HW-8NCE-4JUB").unwrap();
+        let event_id = new_id();
+        let now = at("2026-11-14T10:00:00Z");
+
+        let event =
+            organization.regenerate_team_code(new_code.clone(), event_id, owner.account_id(), now);
+
+        assert!(organization.team_code().matches(&new_code));
+        assert!(!organization.team_code().matches(&code()));
+        assert_eq!(organization.revision(), Organization::FIRST_REVISION + 1);
+        assert_eq!(organization.created_at(), created_at);
+        assert_eq!(organization.updated_at(), now);
+        assert_eq!(
+            event,
+            IdentityEvent::TeamCodeRegenerated {
+                event_id,
+                organization_id: organization.id(),
+                account_id: owner.account_id(),
+                occurred_at: now,
+            }
+        );
+        assert_eq!(event.name(), "TeamCodeRegenerated");
+        assert_eq!(event.account_id(), owner.account_id());
+        assert_eq!(event.organization_id(), Some(organization.id()));
+    }
+
+    #[test]
+    fn the_previous_team_code_admits_nobody_after_regenerating() {
+        let (mut organization, owner, _) = founded();
+        let new_code = TeamCode::parse("P3HW-8NCE-4JUB").unwrap();
+        organization.regenerate_team_code(
+            new_code.clone(),
+            new_id(),
+            owner.account_id(),
+            at("2026-11-14T10:00:00Z"),
+        );
+        let now = at("2026-11-14T11:00:00Z");
+
+        let with_previous =
+            organization.admit_with_code(&code(), AccountId::new(new_id()), new_id(), now);
+        let with_new =
+            organization.admit_with_code(&new_code, AccountId::new(new_id()), new_id(), now);
+
+        assert_eq!(with_previous, Err(WrongTeamCode));
+        assert!(with_new.is_ok());
     }
 
     fn joined(organization: &Organization, now: Timestamp) -> OrganizationMember {

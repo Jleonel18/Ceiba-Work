@@ -16,7 +16,8 @@ use ceiba_identity::application::{
     ViewTeamCode, ViewTeamCodeError,
 };
 use ceiba_identity::application::{
-    ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemberError,
+    ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemberError, RegenerateTeamCode,
+    RegenerateTeamCodeError,
 };
 use ceiba_identity::domain::{
     Account, AccountId, Email, EmailViolation, IdentityEvent, Organization, OrganizationId,
@@ -1307,7 +1308,13 @@ async fn code_issue_is_rejected(world: &mut IdentityWorld, reason: String) {
 /// so the scenario stores the account as a deactivated one directly.
 #[given(expr = "que la cuenta {string} está desactivada")]
 async fn account_is_deactivated(world: &mut IdentityWorld, username: String) {
-    let account = account_named(world, &username).await;
+    deactivate(world, &username).await;
+}
+
+/// Deactivating an account is a later story (E1-10), so the scenario stores
+/// the account inactive directly.
+async fn deactivate(world: &IdentityWorld, username: &str) {
+    let account = account_named(world, username).await;
     let deactivated = Account::restore(
         account.id(),
         account.username().clone(),
@@ -1492,4 +1499,145 @@ async fn cannot_expel(world: &mut IdentityWorld, actor: String, username: String
         expel(world, &actor, &username).await,
         Err(ExpelMemberError::NotAllowed)
     );
+}
+
+async fn regenerate_team_code(
+    world: &IdentityWorld,
+    username: &str,
+) -> Result<String, RegenerateTeamCodeError> {
+    let actor = account_named(world, username).await.id();
+    let organizations = organizations(world);
+    RegenerateTeamCode::new(
+        &world.accounts,
+        &organizations,
+        &world.events,
+        &world.clock,
+        &world.ids,
+        &world.team_codes,
+    )
+    .execute(actor, organization(world))
+    .await
+    .map(|team_code| team_code.to_string())
+}
+
+#[given(expr = "que {string} regeneró el código del equipo")]
+async fn regenerated_team_code(world: &mut IdentityWorld, username: String) {
+    regenerate_team_code(world, &username).await.unwrap();
+}
+
+#[when(expr = "{string} regenera el código del equipo")]
+#[when(expr = "{string} intenta regenerar el código del equipo")]
+async fn regenerates_team_code(world: &mut IdentityWorld, username: String) {
+    world.team_code_regeneration = Some(regenerate_team_code(world, &username).await);
+}
+
+#[then(expr = "obtiene el código del equipo nuevo {string}")]
+async fn new_team_code_is_shown(world: &mut IdentityWorld, team_code: String) {
+    assert_eq!(world.team_code_regeneration, Some(Ok(team_code)));
+}
+
+#[then(expr = "la regeneración se rechaza porque {}")]
+async fn regeneration_is_refused(world: &mut IdentityWorld, reason: String) {
+    let expected = match reason.as_str() {
+        "no tiene permiso" => RegenerateTeamCodeError::NotAllowed,
+        "el código cambió mientras tanto" => RegenerateTeamCodeError::Changed,
+        other => panic!("unknown rejection reason {other:?}"),
+    };
+    assert_eq!(world.team_code_regeneration, Some(Err(expected)));
+}
+
+#[when(expr = "{string} y {string} regeneran a la vez el código del equipo")]
+async fn regenerate_at_once(world: &mut IdentityWorld, first: String, second: String) {
+    // Both read the organization before either saves it.
+    let (first, second) = futures::join!(
+        regenerate_team_code(world, &first),
+        regenerate_team_code(world, &second),
+    );
+    world.simultaneous_regenerations = vec![first, second];
+}
+
+#[then("solo una de las dos regeneraciones se acepta")]
+async fn only_one_regeneration_is_accepted(world: &mut IdentityWorld) {
+    let accepted = world
+        .simultaneous_regenerations
+        .iter()
+        .filter(|result| result.is_ok())
+        .count();
+    assert_eq!(
+        accepted, 1,
+        "results: {:?}",
+        world.simultaneous_regenerations
+    );
+}
+
+#[then("la otra regeneración se rechaza porque el código cambió mientras tanto")]
+async fn the_other_regeneration_is_stale(world: &mut IdentityWorld) {
+    let rejected: Vec<_> = world
+        .simultaneous_regenerations
+        .iter()
+        .filter(|result| result.is_err())
+        .collect();
+    assert_eq!(rejected, [&Err(RegenerateTeamCodeError::Changed)]);
+}
+
+#[then("el código del equipo de la organización es el de la regeneración aceptada")]
+async fn team_code_is_the_accepted_one(world: &mut IdentityWorld) {
+    let accepted = world
+        .simultaneous_regenerations
+        .iter()
+        .find_map(|result| result.clone().ok())
+        .expect("one regeneration was accepted");
+    organization_team_code_is(world, accepted).await;
+}
+
+#[when(expr = "{string} expulsa a {string} mientras {string} regenera el código del equipo")]
+async fn expels_during_a_regeneration(
+    world: &mut IdentityWorld,
+    actor: String,
+    expelled: String,
+    regenerator: String,
+) {
+    // The expulsion is polled first: it reaches its save before the
+    // regeneration, which has already authorized its actor, saves its own.
+    let (expulsion, regeneration) = futures::join!(
+        expel(world, &actor, &expelled),
+        regenerate_team_code(world, &regenerator),
+    );
+    expulsion.unwrap();
+    world.team_code_regeneration = Some(regeneration);
+}
+
+#[when(
+    expr = "{string} regenera el código del equipo mientras una persona se registra con el código del equipo {string} y el nombre de usuario {string}"
+)]
+async fn regenerates_during_a_registration(
+    world: &mut IdentityWorld,
+    actor: String,
+    team_code: String,
+    username: String,
+) {
+    // The regeneration is polled first: the registration validates the
+    // previous code before the new one is saved, and saves afterwards.
+    let email = default_email(&username);
+    let (regeneration, registration) = futures::join!(
+        regenerate_team_code(world, &actor),
+        register(world, &team_code, &username, &email, PASSWORD),
+    );
+    world.team_code_regeneration = Some(regeneration);
+    world.registration = Some(registration);
+}
+
+#[when(expr = "la cuenta {string} se desactiva mientras {string} regenera el código del equipo")]
+async fn deactivated_during_a_regeneration(
+    world: &mut IdentityWorld,
+    deactivated: String,
+    regenerator: String,
+) {
+    // The deactivation is polled first: it reaches its save before the
+    // regeneration, which has already authorized its actor, saves its own.
+    let ((), regeneration) = futures::join!(
+        deactivate(world, &deactivated),
+        regenerate_team_code(world, &regenerator),
+    );
+    world.team_code_regeneration = Some(regeneration);
 }

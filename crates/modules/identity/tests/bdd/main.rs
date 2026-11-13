@@ -13,7 +13,8 @@ use std::collections::HashMap;
 use ceiba_identity::application::{
     ChangePasswordError, CompletePasswordResetError, FoundOrganizationError,
     IssuePasswordResetError, ListMembersError, LogInError, LogOutError, MemberSummary,
-    PasswordChanged, RegisterWithTeamCodeError, SessionSummary, ViewTeamCodeError,
+    PasswordChanged, RegenerateTeamCodeError, RegisterWithTeamCodeError, SessionSummary,
+    ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
     EmailViolation, OrganizationId, OrganizationNameViolation, PasswordPolicyViolation, SessionId,
@@ -72,6 +73,11 @@ pub struct IdentityWorld {
     pub expulsion: Option<Result<(), ceiba_identity::application::ExpelMemberError>>,
     pub readmission: Option<Result<(), ceiba_identity::application::ReadmitMemberError>>,
     pub simultaneous_changes: Vec<Result<PasswordChanged, ChangePasswordError>>,
+    /// Result of the last attempt to regenerate the team code (E1-8), as
+    /// the new code in text.
+    pub team_code_regeneration: Option<Result<String, RegenerateTeamCodeError>>,
+    /// Results of the regenerations attempted at the same time.
+    pub simultaneous_regenerations: Vec<Result<String, RegenerateTeamCodeError>>,
 }
 
 /// Why founding an organization (E1-1) or registering with a team code

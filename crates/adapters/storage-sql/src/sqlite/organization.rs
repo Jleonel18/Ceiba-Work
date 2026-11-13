@@ -1,5 +1,6 @@
 use ceiba_identity::application::ports::{
-    FoundingOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome, StorageError,
+    FoundingOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome,
+    SaveOrganizationOutcome, StorageError,
 };
 use ceiba_identity::domain::{
     Account, AccountId, IdentityEvent, Organization, OrganizationId, OrganizationMember, TeamCode,
@@ -76,6 +77,25 @@ async fn insert_member(
     Ok(())
 }
 
+/// Whether the organization still has the team code the account was
+/// admitted with. A no-op write, so it takes SQLite's single write lock
+/// first: a regeneration cannot commit between this check and the save of
+/// the member.
+async fn still_has_team_code(
+    transaction: &mut Transaction<'_, Sqlite>,
+    organization_id: OrganizationId,
+    team_code: &TeamCode,
+) -> Result<bool, StorageError> {
+    let result =
+        sqlx::query("UPDATE organization SET revision = revision WHERE id = ?1 AND team_code = ?2")
+            .bind(organization_id.as_id().to_string())
+            .bind(team_code.to_string())
+            .execute(&mut **transaction)
+            .await
+            .map_err(storage_error)?;
+    Ok(result.rows_affected() == 1)
+}
+
 impl OrganizationRepository for SqliteOrganizationRepository {
     async fn save_founding(
         &self,
@@ -93,8 +113,8 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         // It goes first, so a server that has an organization answers that
         // before anything about the account.
         let result = sqlx::query(
-            "INSERT INTO organization (id, name, team_code, created_at, updated_at)
-             SELECT ?1, ?2, ?3, ?4, ?5
+            "INSERT INTO organization (id, name, team_code, revision, created_at, updated_at)
+             SELECT ?1, ?2, ?3, ?6, ?4, ?5
              WHERE NOT EXISTS (SELECT 1 FROM organization)",
         )
         .bind(organization.id().as_id().to_string())
@@ -102,6 +122,7 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         .bind(organization.team_code().to_string())
         .bind(timestamp_to_text(organization.created_at()))
         .bind(timestamp_to_text(organization.updated_at()))
+        .bind(i64::from(organization.revision()))
         .execute(&mut *transaction)
         .await
         .map_err(storage_error)?;
@@ -124,10 +145,20 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         &self,
         account: &Account,
         member: &OrganizationMember,
+        team_code: &TeamCode,
         events: &[IdentityEvent],
     ) -> Result<RegisterMemberOutcome, StorageError> {
         check_belongs(account, member, None)?;
-        let transaction = self.pool.begin().await.map_err(storage_error)?;
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+        // The team code goes first, so nothing else is revealed without it.
+        if !still_has_team_code(&mut transaction, member.organization_id(), team_code).await? {
+            drop(transaction);
+            return if self.find_by_id(member.organization_id()).await?.is_some() {
+                Ok(RegisterMemberOutcome::TeamCodeReplaced)
+            } else {
+                Err(storage_error("the organization is not stored"))
+            };
+        }
         let mut transaction = match insert_new_account(&self.pool, transaction, account).await? {
             Ok(transaction) => transaction,
             Err(Taken::Username) => return Ok(RegisterMemberOutcome::UsernameTaken),
@@ -141,7 +172,7 @@ impl OrganizationRepository for SqliteOrganizationRepository {
 
     async fn find_by_id(&self, id: OrganizationId) -> Result<Option<Organization>, StorageError> {
         let row = sqlx::query(
-            "SELECT id, name, team_code, created_at, updated_at FROM organization WHERE id = ?1",
+            "SELECT id, name, team_code, revision, created_at, updated_at FROM organization WHERE id = ?1",
         )
         .bind(id.as_id().to_string())
         .fetch_optional(&self.pool)
@@ -150,13 +181,63 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         row.as_ref().map(organization_from_row).transpose()
     }
 
+    async fn save_organization(
+        &self,
+        organization: &Organization,
+        actor: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<SaveOrganizationOutcome, StorageError> {
+        if actor.organization_id() != organization.id() {
+            return Err(storage_error(
+                "the actor is a member of another organization",
+            ));
+        }
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+        // One statement, so check and save are atomic: only the stored
+        // organization one revision behind is updated, and only while the
+        // actor's membership is the one it was authorized with and its
+        // account is active. A team code
+        // another organization has breaks the unique constraint and is an
+        // error.
+        let result = sqlx::query(
+            "UPDATE organization
+             SET name = ?2, team_code = ?3, revision = ?4, updated_at = ?5
+             WHERE id = ?1 AND revision = ?4 - 1
+               AND EXISTS (
+                   SELECT 1 FROM organization_member
+                   JOIN account ON account.id = organization_member.account_id
+                   WHERE organization_member.organization_id = ?1
+                     AND organization_member.account_id = ?6
+                     AND organization_member.revision = ?7
+                     AND organization_member.expelled_at IS NULL
+                     AND account.active = 1
+               )",
+        )
+        .bind(organization.id().as_id().to_string())
+        .bind(organization.name().as_str())
+        .bind(organization.team_code().to_string())
+        .bind(i64::from(organization.revision()))
+        .bind(timestamp_to_text(organization.updated_at()))
+        .bind(actor.account_id().as_id().to_string())
+        .bind(i64::from(actor.revision()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        if result.rows_affected() == 0 {
+            return Ok(SaveOrganizationOutcome::Stale);
+        }
+        insert_events(&mut transaction, events).await?;
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(SaveOrganizationOutcome::Saved)
+    }
+
     async fn find_by_team_code(
         &self,
         team_code: &TeamCode,
     ) -> Result<Option<Organization>, StorageError> {
         // Stored as it is shown, the same way whatever the person typed.
         let row = sqlx::query(
-            "SELECT id, name, team_code, created_at, updated_at
+            "SELECT id, name, team_code, revision, created_at, updated_at
              FROM organization
              WHERE team_code = ?1",
         )
@@ -274,12 +355,14 @@ fn organization_from_row(row: &SqliteRow) -> Result<Organization, StorageError> 
     let id: String = row.try_get("id").map_err(storage_error)?;
     let name: String = row.try_get("name").map_err(storage_error)?;
     let team_code: String = row.try_get("team_code").map_err(storage_error)?;
+    let revision: i64 = row.try_get("revision").map_err(storage_error)?;
     let created_at: String = row.try_get("created_at").map_err(storage_error)?;
     let updated_at: String = row.try_get("updated_at").map_err(storage_error)?;
     organization_from_columns(
         &id,
         &name,
         &team_code,
+        revision,
         timestamp_from_text(&created_at)?,
         timestamp_from_text(&updated_at)?,
     )
