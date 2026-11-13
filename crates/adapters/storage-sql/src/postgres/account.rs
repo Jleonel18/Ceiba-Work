@@ -7,7 +7,7 @@ use time::OffsetDateTime;
 use super::{timestamp_from_sql, timestamp_to_sql};
 use crate::account_row::account_from_columns;
 use crate::error::storage_error;
-use crate::event_row::event_row;
+use crate::event_row::{EventRow, event_row};
 
 type Query<'q> = sqlx::query::Query<'q, Postgres, PgArguments>;
 
@@ -84,21 +84,30 @@ pub(super) async fn insert_events(
     events: &[IdentityEvent],
 ) -> Result<(), StorageError> {
     for event in events {
-        let row = event_row(event);
-        // An event is written once and never changes, so the three instants
-        // are the same.
-        sqlx::query(
-            "INSERT INTO change_event (id, kind, payload, occurred_at, created_at, updated_at)
-             VALUES ($1::uuid, $2, $3::jsonb, $4, $4, $4)",
-        )
-        .bind(row.id)
-        .bind(row.kind)
-        .bind(row.payload)
-        .bind(timestamp_to_sql(row.occurred_at))
-        .execute(&mut **transaction)
-        .await
-        .map_err(storage_error)?;
+        insert_event_row(transaction, event_row(event))
+            .await
+            .map_err(storage_error)?;
     }
+    Ok(())
+}
+
+/// Appends one event to `change_event`, whatever module it comes from.
+pub(super) async fn insert_event_row(
+    transaction: &mut Transaction<'_, Postgres>,
+    row: EventRow,
+) -> Result<(), sqlx::Error> {
+    // An event is written once and never changes, so the three instants
+    // are the same.
+    sqlx::query(
+        "INSERT INTO change_event (id, kind, payload, occurred_at, created_at, updated_at)
+         VALUES ($1::uuid, $2, $3::jsonb, $4, $4, $4)",
+    )
+    .bind(row.id)
+    .bind(row.kind)
+    .bind(row.payload)
+    .bind(timestamp_to_sql(row.occurred_at))
+    .execute(&mut **transaction)
+    .await?;
     Ok(())
 }
 

@@ -3,6 +3,7 @@
 mod account;
 mod organization;
 mod password_reset;
+mod project;
 mod session;
 
 use std::path::Path;
@@ -16,6 +17,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 pub use account::SqliteAccountRepository;
 pub use organization::SqliteOrganizationRepository;
 pub use password_reset::SqlitePasswordResetRepository;
+pub use project::SqliteProjectRepository;
 pub use session::SqliteSessionRepository;
 
 use crate::error::storage_error;
@@ -64,6 +66,13 @@ impl SqliteStorage {
 
     pub fn password_resets(&self) -> SqlitePasswordResetRepository {
         SqlitePasswordResetRepository::new(self.pool.clone())
+    }
+
+    /// The projects and memberships of the same database as
+    /// [`Self::organizations`], whose organizations and accounts they refer
+    /// to.
+    pub fn projects(&self) -> SqliteProjectRepository {
+        SqliteProjectRepository::new(self.pool.clone())
     }
 
     pub fn sessions(&self) -> SqliteSessionRepository {

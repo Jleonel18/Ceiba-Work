@@ -19,6 +19,8 @@ use ceiba_identity::testing::organization_repository_contract as organization_co
 use ceiba_identity::testing::password_reset_repository_contract as reset_contract;
 use ceiba_identity::testing::session_repository_contract as session_contract;
 use ceiba_kernel::{Id, Timestamp};
+use ceiba_projects::domain as projects;
+use ceiba_projects::testing::project_repository_contract as project_contract;
 use ceiba_storage_sql::postgres::PostgresStorage;
 use sqlx::{AssertSqlSafe, PgPool};
 
@@ -86,6 +88,57 @@ impl TestDatabase {
             .await
             .unwrap();
             pool.close().await;
+        }
+    }
+
+    /// Stores an organization with one member with a connection of its own,
+    /// behind the adapter's back: projects refer to both, and no port founds
+    /// a second organization yet (E18). Returns their identifiers.
+    fn organization_with_member(
+        &self,
+    ) -> impl AsyncFn() -> (projects::OrganizationId, projects::AccountId) {
+        async || {
+            let organization = Id::new_v7(Timestamp::UNIX_EPOCH);
+            let account = Id::new_v7(Timestamp::UNIX_EPOCH);
+            let now = "2026-11-13T10:00:00.000Z";
+            let pool = PgPool::connect(&self.url).await.unwrap();
+            // The identifiers double as the unique username, email and code.
+            sqlx::query(
+                "INSERT INTO account
+                     (id, username, email, password_hash, credential_version, active,
+                      created_at, updated_at)
+                 VALUES ($1::uuid, $1, $1, 'hash', 1, true, $2::timestamptz, $2::timestamptz)",
+            )
+            .bind(account.to_string())
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO organization (id, name, team_code, revision, created_at, updated_at)
+                 VALUES ($1::uuid, 'Organización', $1, 1, $2::timestamptz, $2::timestamptz)",
+            )
+            .bind(organization.to_string())
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO organization_member
+                     (organization_id, account_id, role, revision, created_at, updated_at)
+                 VALUES ($1::uuid, $2::uuid, 'owner', 1, $3::timestamptz, $3::timestamptz)",
+            )
+            .bind(organization.to_string())
+            .bind(account.to_string())
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            pool.close().await;
+            (
+                projects::OrganizationId::new(organization),
+                projects::AccountId::new(account),
+            )
         }
     }
 
@@ -890,6 +943,97 @@ async fn organization_an_organization_change_by_a_deactivated_actor_is_refused()
     organization_contract::an_organization_change_by_a_deactivated_actor_is_refused(
         &database.storage.organizations(),
         &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_an_empty_repository_has_no_projects() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::an_empty_repository_has_no_projects(&database.storage.projects()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_new_project_is_read_back_with_its_admin() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_new_project_is_read_back_with_its_admin(
+        &database.storage.projects(),
+        database.organization_with_member(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_another_organization_may_have_the_same_key() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::another_organization_may_have_the_same_key(
+        &database.storage.projects(),
+        database.organization_with_member(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_new_project_is_stored_with_its_events() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_new_project_is_stored_with_its_events(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_key_taken_in_the_organization_stores_nothing() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_key_taken_in_the_organization_stores_nothing(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_of_two_projects_saved_at_once_with_one_key_only_one_is_saved() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::of_two_projects_saved_at_once_with_one_key_only_one_is_saved(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_membership_of_another_project_is_an_error() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_membership_of_another_project_is_an_error(
+        &database.storage.projects(),
+        database.organization_with_member(),
         database.stored_event_ids(),
     )
     .await;

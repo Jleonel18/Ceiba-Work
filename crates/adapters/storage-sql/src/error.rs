@@ -3,9 +3,26 @@ use std::fmt::Display;
 use ceiba_identity::application::ports::StorageError;
 
 /// Turns a failure of the database, or of data read from it, into the error
-/// of the ports.
+/// of the identity ports.
 pub(crate) fn storage_error(error: impl Display) -> StorageError {
     StorageError {
         message: error.to_string(),
     }
+}
+
+/// The same, for the ports of the projects module.
+pub(crate) fn project_storage_error(
+    error: impl Display,
+) -> ceiba_projects::application::ports::StorageError {
+    ceiba_projects::application::ports::StorageError {
+        message: error.to_string(),
+    }
+}
+
+/// An error of the shared helpers, which speak the identity ports, for the
+/// ports of the projects module.
+pub(crate) fn into_project_error(
+    error: StorageError,
+) -> ceiba_projects::application::ports::StorageError {
+    project_storage_error(error.message)
 }
