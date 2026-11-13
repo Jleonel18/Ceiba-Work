@@ -286,6 +286,16 @@ async fn organization_an_organization_never_loses_its_owner() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn organization_an_expelled_member_is_stored_as_expelled() {
+    let database = TestDatabase::create().await;
+    organization_contract::an_expelled_member_is_stored_as_expelled(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn organization_simultaneous_foundings_with_one_username_save_exactly_one() {
     let database = TestDatabase::create().await;
     organization_contract::simultaneous_foundings_with_one_username_save_exactly_one(

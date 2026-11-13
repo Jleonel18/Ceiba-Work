@@ -183,7 +183,7 @@ impl OrganizationRepository for PostgresOrganizationRepository {
     ) -> Result<Option<OrganizationMember>, StorageError> {
         let row = sqlx::query(
             "SELECT organization_id::text AS organization_id, account_id::text AS account_id,
-                    role, revision, created_at, updated_at
+                    role, expelled_at, revision, created_at, updated_at
              FROM organization_member
              WHERE organization_id = $1::uuid AND account_id = $2::uuid",
         )
@@ -201,7 +201,7 @@ impl OrganizationRepository for PostgresOrganizationRepository {
     ) -> Result<Vec<OrganizationMember>, StorageError> {
         let rows = sqlx::query(
             "SELECT organization_id::text AS organization_id, account_id::text AS account_id,
-                    role, revision, created_at, updated_at
+                    role, expelled_at, revision, created_at, updated_at
              FROM organization_member
              WHERE organization_id = $1::uuid",
         )
@@ -218,7 +218,7 @@ impl OrganizationRepository for PostgresOrganizationRepository {
     ) -> Result<Vec<OrganizationMember>, StorageError> {
         let rows = sqlx::query(
             "SELECT organization_id::text AS organization_id, account_id::text AS account_id,
-                    role, revision, created_at, updated_at
+                    role, expelled_at, revision, created_at, updated_at
              FROM organization_member
              WHERE account_id = $1::uuid",
         )
@@ -243,7 +243,7 @@ impl OrganizationRepository for PostgresOrganizationRepository {
         // an error.
         let result = sqlx::query(
             "UPDATE organization_member
-             SET role = $3, revision = $4, updated_at = $5
+             SET role = $3, revision = $4, updated_at = $5, expelled_at = $6
              WHERE organization_id = $1::uuid AND account_id = $2::uuid AND revision = $4 - 1
                AND (role <> 'owner' OR $3 = 'owner')",
         )
@@ -252,6 +252,7 @@ impl OrganizationRepository for PostgresOrganizationRepository {
         .bind(role_to_text(member.role()))
         .bind(i64::from(member.revision()))
         .bind(timestamp_to_sql(member.updated_at()))
+        .bind(member.expelled_at().map(timestamp_to_sql))
         .execute(&mut *transaction)
         .await
         .map_err(storage_error)?;
@@ -302,6 +303,7 @@ fn member_from_row(row: &PgRow) -> Result<OrganizationMember, StorageError> {
     let organization_id: String = row.try_get("organization_id").map_err(storage_error)?;
     let account_id: String = row.try_get("account_id").map_err(storage_error)?;
     let role: String = row.try_get("role").map_err(storage_error)?;
+    let expelled_at: Option<OffsetDateTime> = row.try_get("expelled_at").map_err(storage_error)?;
     let revision: i64 = row.try_get("revision").map_err(storage_error)?;
     let created_at: OffsetDateTime = row.try_get("created_at").map_err(storage_error)?;
     let updated_at: OffsetDateTime = row.try_get("updated_at").map_err(storage_error)?;
@@ -309,6 +311,7 @@ fn member_from_row(row: &PgRow) -> Result<OrganizationMember, StorageError> {
         &organization_id,
         &account_id,
         &role,
+        expelled_at.map(timestamp_from_sql).transpose()?,
         revision,
         timestamp_from_sql(created_at)?,
         timestamp_from_sql(updated_at)?,

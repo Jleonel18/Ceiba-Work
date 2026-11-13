@@ -14,6 +14,10 @@ pub struct MemberSummary {
     /// Whether the account is active; deactivating is the person's own
     /// decision and holds in the whole server.
     pub active: bool,
+    /// Whether the member is expelled from the organization (E1-7). Only
+    /// those whose role allows [`OrganizationAction::ExpelMembers`] see the
+    /// expelled members, to readmit them.
+    pub expelled: bool,
     /// Shown only to the person it belongs to and to those whose role allows
     /// [`OrganizationAction::ViewMemberEmails`].
     pub email: Option<String>,
@@ -52,7 +56,8 @@ where
     }
 
     /// `actor` is the account that asks, about `organization`. Every member
-    /// is listed, active or not, in alphabetical order of username.
+    /// is listed, active or not, in alphabetical order of username; the
+    /// expelled ones only to those who may readmit them.
     pub async fn execute(
         &self,
         actor: AccountId,
@@ -72,8 +77,10 @@ where
         let sees_every_email = actor_member
             .role()
             .allows(OrganizationAction::ViewMemberEmails);
+        let sees_expelled = actor_member.role().allows(OrganizationAction::ExpelMembers);
 
-        let members = self.organizations.list_members(organization).await?;
+        let mut members = self.organizations.list_members(organization).await?;
+        members.retain(|member| sees_expelled || !member.is_expelled());
         let ids: Vec<_> = members.iter().map(|m| m.account_id()).collect();
         let accounts: HashMap<_, _> = self
             .accounts
@@ -96,6 +103,7 @@ where
                 username: account.username().as_str().to_owned(),
                 role: member.role(),
                 active: account.is_active(),
+                expelled: member.is_expelled(),
                 email: account
                     .email()
                     .filter(|_| shows_email)

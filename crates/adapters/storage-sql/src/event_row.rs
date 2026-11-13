@@ -47,6 +47,28 @@ pub(crate) fn event_row(event: &IdentityEvent) -> EventRow {
             "organization_id": organization_id.as_id().to_string(),
             "account_id": account_id.as_id().to_string(),
         }),
+        IdentityEvent::MemberExpelled {
+            organization_id,
+            account_id,
+            expelled_by,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+            "expelled_by": expelled_by.as_id().to_string(),
+        }),
+        IdentityEvent::MemberReadmitted {
+            organization_id,
+            account_id,
+            readmitted_by,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+            "readmitted_by": readmitted_by.as_id().to_string(),
+        }),
         // Never the password nor its hash.
         IdentityEvent::PasswordChanged {
             account_id,

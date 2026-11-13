@@ -73,6 +73,8 @@ pub enum OrganizationAction {
     ViewTeamCode,
     /// Issue a one-time code for a member to reset their password (E1-6).
     IssuePasswordReset,
+    /// Expel a member and readmit them, and see who is expelled (E1-7).
+    ExpelMembers,
 }
 
 impl OrganizationRole {
@@ -80,12 +82,14 @@ impl OrganizationRole {
     /// A new role is a new variant and its row; a new action is denied to
     /// every role but the Owner until its row says otherwise.
     pub fn allows(self, action: OrganizationAction) -> bool {
-        use OrganizationAction::{IssuePasswordReset, ViewMemberEmails, ViewMembers, ViewTeamCode};
+        use OrganizationAction::{
+            ExpelMembers, IssuePasswordReset, ViewMemberEmails, ViewMembers, ViewTeamCode,
+        };
         match self {
             Self::Owner => true,
             Self::Admin => matches!(
                 action,
-                ViewMembers | ViewMemberEmails | ViewTeamCode | IssuePasswordReset
+                ViewMembers | ViewMemberEmails | ViewTeamCode | IssuePasswordReset | ExpelMembers
             ),
             Self::Member => matches!(action, ViewMembers),
         }
@@ -102,6 +106,35 @@ impl OrganizationRole {
             Self::Admin | Self::Member => true,
         }
     }
+
+    /// Whether a member with this role may be expelled (E1-7). The Owner
+    /// never is: an organization always keeps its Owner, who only stops
+    /// being one by transferring the ownership (E18-5).
+    pub fn can_be_expelled(self) -> bool {
+        match self {
+            Self::Owner => false,
+            Self::Admin | Self::Member => true,
+        }
+    }
+}
+
+/// Why a member was not expelled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExpelViolation {
+    /// The Owner is never expelled.
+    IsOwner,
+    /// Nobody expels themselves.
+    OwnAccount,
+    AlreadyExpelled,
+}
+
+/// Why a member was not readmitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadmitViolation {
+    /// Nobody readmits themselves: an expulsion is undone only by someone
+    /// who still holds the authority to do it.
+    OwnAccount,
+    NotExpelled,
 }
 
 /// The code given to join is not the team code of the organization.
@@ -219,11 +252,15 @@ impl Organization {
 /// It is only born inside an organization: as its Owner when it is founded,
 /// or as a Member when someone joins with the team code. Admin and Owner are
 /// reached later, by a change of role or a transfer.
+///
+/// An expelled member is kept, with its history, but may do nothing in the
+/// organization until it is readmitted (E1-7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrganizationMember {
     organization_id: OrganizationId,
     account_id: AccountId,
     role: OrganizationRole,
+    expelled_at: Option<Timestamp>,
     revision: u32,
     created_at: Timestamp,
     updated_at: Timestamp,
@@ -244,6 +281,7 @@ impl OrganizationMember {
             organization_id,
             account_id,
             role,
+            expelled_at: None,
             revision: Self::FIRST_REVISION,
             created_at: now,
             updated_at: now,
@@ -255,6 +293,7 @@ impl OrganizationMember {
         organization_id: OrganizationId,
         account_id: AccountId,
         role: OrganizationRole,
+        expelled_at: Option<Timestamp>,
         revision: u32,
         created_at: Timestamp,
         updated_at: Timestamp,
@@ -263,6 +302,7 @@ impl OrganizationMember {
             organization_id,
             account_id,
             role,
+            expelled_at,
             revision,
             created_at,
             updated_at,
@@ -279,6 +319,82 @@ impl OrganizationMember {
 
     pub fn role(&self) -> OrganizationRole {
         self.role
+    }
+
+    /// When the member was expelled, if they are expelled now.
+    pub fn expelled_at(&self) -> Option<Timestamp> {
+        self.expelled_at
+    }
+
+    pub fn is_expelled(&self) -> bool {
+        self.expelled_at.is_some()
+    }
+
+    /// Expels the member (E1-7): it is kept, with its history, but may do
+    /// nothing in the organization until it is readmitted. `expelled_by` is
+    /// the Owner or the Admin who expels; whether they may is the use case's
+    /// to check.
+    pub fn expel(
+        &mut self,
+        event_id: Id,
+        expelled_by: AccountId,
+        now: Timestamp,
+    ) -> Result<IdentityEvent, ExpelViolation> {
+        if !self.role.can_be_expelled() {
+            return Err(ExpelViolation::IsOwner);
+        }
+        if expelled_by == self.account_id {
+            return Err(ExpelViolation::OwnAccount);
+        }
+        if self.is_expelled() {
+            return Err(ExpelViolation::AlreadyExpelled);
+        }
+        self.expelled_at = Some(now);
+        self.changed(now);
+        Ok(IdentityEvent::MemberExpelled {
+            event_id,
+            organization_id: self.organization_id,
+            account_id: self.account_id,
+            expelled_by,
+            occurred_at: now,
+        })
+    }
+
+    /// Readmits an expelled member (E1-7), always as a Member: whoever was
+    /// an Admin is named one again only if someone decides so (E18-4).
+    ///
+    /// Nobody readmits themselves. Authorization is checked before the
+    /// member is read, so an Admin expelled in between could otherwise undo
+    /// their own expulsion with the authority they had a moment before.
+    pub fn readmit(
+        &mut self,
+        event_id: Id,
+        readmitted_by: AccountId,
+        now: Timestamp,
+    ) -> Result<IdentityEvent, ReadmitViolation> {
+        if readmitted_by == self.account_id {
+            return Err(ReadmitViolation::OwnAccount);
+        }
+        if !self.is_expelled() {
+            return Err(ReadmitViolation::NotExpelled);
+        }
+        self.expelled_at = None;
+        self.role = OrganizationRole::Member;
+        self.changed(now);
+        Ok(IdentityEvent::MemberReadmitted {
+            event_id,
+            organization_id: self.organization_id,
+            account_id: self.account_id,
+            readmitted_by,
+            occurred_at: now,
+        })
+    }
+
+    /// Every change moves the revision, so a copy read before it cannot be
+    /// saved over it.
+    fn changed(&mut self, now: Timestamp) {
+        self.revision = self.revision.saturating_add(1);
+        self.updated_at = now;
     }
 
     /// Grows by one with every change of the member. A copy read before a
@@ -485,6 +601,7 @@ mod tests {
             organization_id,
             account_id,
             OrganizationRole::Admin,
+            Some(changed),
             3,
             joined,
             changed,
@@ -492,6 +609,7 @@ mod tests {
         assert_eq!(member.organization_id(), organization_id);
         assert_eq!(member.account_id(), account_id);
         assert_eq!(member.role(), OrganizationRole::Admin);
+        assert_eq!(member.expelled_at(), Some(changed));
         assert_eq!(member.revision(), 3);
         assert_eq!(member.created_at(), joined);
         assert_eq!(member.updated_at(), changed);
@@ -508,5 +626,132 @@ mod tests {
         assert!(organization.team_code().matches(&code()));
         assert_eq!(organization.created_at(), joined);
         assert_eq!(organization.updated_at(), changed);
+    }
+
+    fn joined(organization: &Organization, now: Timestamp) -> OrganizationMember {
+        let (member, _) = organization
+            .admit_with_code(&code(), AccountId::new(new_id()), new_id(), now)
+            .unwrap();
+        member
+    }
+
+    #[test]
+    fn expelling_keeps_the_member_and_announces_it() {
+        let (organization, owner, _) = founded();
+        let now = at("2026-11-13T10:00:00Z");
+        let mut member = joined(&organization, at("2026-11-12T10:00:00Z"));
+        let event_id = new_id();
+
+        let event = member.expel(event_id, owner.account_id(), now).unwrap();
+
+        assert!(member.is_expelled());
+        assert_eq!(member.expelled_at(), Some(now));
+        assert_eq!(member.role(), OrganizationRole::Member);
+        assert_eq!(member.revision(), OrganizationMember::FIRST_REVISION + 1);
+        assert_eq!(member.updated_at(), now);
+        assert_eq!(
+            event,
+            IdentityEvent::MemberExpelled {
+                event_id,
+                organization_id: organization.id(),
+                account_id: member.account_id(),
+                expelled_by: owner.account_id(),
+                occurred_at: now,
+            }
+        );
+    }
+
+    #[test]
+    fn the_owner_is_never_expelled() {
+        let (organization, mut owner, _) = founded();
+        let admin = joined(&organization, at("2026-11-12T10:00:00Z"));
+        let before = owner.clone();
+        let refused = owner.expel(new_id(), admin.account_id(), at("2026-11-13T10:00:00Z"));
+        assert_eq!(refused, Err(ExpelViolation::IsOwner));
+        assert_eq!(owner, before);
+        assert!(!OrganizationRole::Owner.can_be_expelled());
+        assert!(OrganizationRole::Admin.can_be_expelled());
+        assert!(OrganizationRole::Member.can_be_expelled());
+    }
+
+    #[test]
+    fn nobody_expels_themselves() {
+        let (organization, _, _) = founded();
+        let mut member = joined(&organization, at("2026-11-12T10:00:00Z"));
+        let refused = member.expel(new_id(), member.account_id(), at("2026-11-13T10:00:00Z"));
+        assert_eq!(refused, Err(ExpelViolation::OwnAccount));
+        assert!(!member.is_expelled());
+    }
+
+    #[test]
+    fn an_expelled_member_is_not_expelled_again() {
+        let (organization, owner, _) = founded();
+        let mut member = joined(&organization, at("2026-11-12T10:00:00Z"));
+        member
+            .expel(new_id(), owner.account_id(), at("2026-11-13T10:00:00Z"))
+            .unwrap();
+        let before = member.clone();
+        let refused = member.expel(new_id(), owner.account_id(), at("2026-11-14T10:00:00Z"));
+        assert_eq!(refused, Err(ExpelViolation::AlreadyExpelled));
+        assert_eq!(member, before);
+    }
+
+    #[test]
+    fn readmitting_brings_the_member_back_as_a_member() {
+        let (organization, owner, _) = founded();
+        let joined_at = at("2026-11-12T10:00:00Z");
+        let admin = OrganizationMember::restore(
+            organization.id(),
+            AccountId::new(new_id()),
+            OrganizationRole::Admin,
+            Some(at("2026-11-13T10:00:00Z")),
+            4,
+            joined_at,
+            at("2026-11-13T10:00:00Z"),
+        );
+        let mut member = admin;
+        let now = at("2026-11-14T10:00:00Z");
+        let event_id = new_id();
+
+        let event = member.readmit(event_id, owner.account_id(), now).unwrap();
+
+        assert!(!member.is_expelled());
+        assert_eq!(member.role(), OrganizationRole::Member);
+        assert_eq!(member.revision(), 5);
+        assert_eq!(member.created_at(), joined_at);
+        assert_eq!(member.updated_at(), now);
+        assert_eq!(
+            event,
+            IdentityEvent::MemberReadmitted {
+                event_id,
+                organization_id: organization.id(),
+                account_id: member.account_id(),
+                readmitted_by: owner.account_id(),
+                occurred_at: now,
+            }
+        );
+    }
+
+    #[test]
+    fn nobody_readmits_themselves_even_when_expelled() {
+        let (organization, owner, _) = founded();
+        let mut member = joined(&organization, at("2026-11-12T10:00:00Z"));
+        member
+            .expel(new_id(), owner.account_id(), at("2026-11-13T10:00:00Z"))
+            .unwrap();
+        let before = member.clone();
+        let refused = member.readmit(new_id(), member.account_id(), at("2026-11-14T10:00:00Z"));
+        assert_eq!(refused, Err(ReadmitViolation::OwnAccount));
+        assert_eq!(member, before);
+    }
+
+    #[test]
+    fn only_an_expelled_member_is_readmitted() {
+        let (organization, owner, _) = founded();
+        let mut member = joined(&organization, at("2026-11-12T10:00:00Z"));
+        let before = member.clone();
+        let refused = member.readmit(new_id(), owner.account_id(), at("2026-11-13T10:00:00Z"));
+        assert_eq!(refused, Err(ReadmitViolation::NotExpelled));
+        assert_eq!(member, before);
     }
 }

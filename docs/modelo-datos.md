@@ -40,6 +40,7 @@ erDiagram
     uuid organization_id PK, FK
     uuid account_id PK, FK
     string role "owner, admin o member"
+    datetime expelled_at "null si no está expulsado"
     int revision
   }
   ACCOUNT {
@@ -279,7 +280,7 @@ Notas:
 - En `SESSION`, `created_at` es el momento en que empezó la sesión.
 - `PASSWORD_RESET` guarda los códigos de un solo uso para restablecer una contraseña (E1-6): solo el hash del código, quién lo generó y la versión de credencial de la cuenta en ese momento. `created_at` es cuando se generó; una vez usado (`used_at`), la fila no vuelve a cambiar.
 - `ACCOUNT.credential_version` empieza en 1 y sube en uno con cada cambio de contraseña. `SESSION.credential_version` es el valor que tenía la cuenta cuando se comprobó la contraseña al iniciar la sesión. La sesión desde la que se cambia la contraseña pasa a la versión nueva al final del cambio, y el valor guardado de una sesión nunca baja. La sesión solo sirve mientras los dos coinciden (D21).
-- `ORGANIZATION_MEMBER` tiene un índice único parcial sobre `organization_id` donde `role = 'owner'`: una organización nunca tiene dos Owner. `revision` empieza en 1 y sube con cada cambio del miembro; un guardado hecho con una copia vieja se rechaza. `created_at` es cuando la cuenta entró en la organización.
+- `ORGANIZATION_MEMBER` tiene un índice único parcial sobre `organization_id` donde `role = 'owner'`: una organización nunca tiene dos Owner. `revision` empieza en 1 y sube con cada cambio del miembro; un guardado hecho con una copia vieja se rechaza. `created_at` es cuando la cuenta entró en la organización. `expelled_at` dice desde cuándo está expulsado (E1-7, migración `0009_member_expulsion`); vuelve a `NULL` al readmitirlo.
 - La migración `0008_organizations` convierte los datos anteriores a las organizaciones (D22): crea una organización con el código de `INSTANCE_SETTINGS`, el admin activo más antiguo como Owner, los demás admins como Admin y los usuarios como Member, y después borra `ACCOUNT.server_role` e `INSTANCE_SETTINGS`.
 - `CHANGE_EVENT` solo admite inserciones. Sirve al historial de la tarea, a la actividad del proyecto y a los informes. Además de las columnas del diagrama lleva `payload` (JSON), con el contenido de los eventos que no son cambios de un campo, como `AccountRegistered`. Como una fila nunca se edita, su `updated_at` coincide siempre con `created_at`.
 - `EXTERNAL_LINK` y `EXTERNAL_IDENTITY` son genéricas para cualquier plugin; los secretos de un plugin (tokens de GitHub, API key de IA) se guardan cifrados aparte, no en `settings`.

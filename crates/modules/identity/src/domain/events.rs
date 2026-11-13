@@ -31,6 +31,24 @@ pub enum IdentityEvent {
         account_id: AccountId,
         occurred_at: Timestamp,
     },
+    /// The Owner or an Admin expelled a member (E1-7). The membership and
+    /// its history are kept.
+    MemberExpelled {
+        event_id: Id,
+        organization_id: OrganizationId,
+        account_id: AccountId,
+        expelled_by: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// The Owner or an Admin readmitted an expelled member, as a Member
+    /// (E1-7).
+    MemberReadmitted {
+        event_id: Id,
+        organization_id: OrganizationId,
+        account_id: AccountId,
+        readmitted_by: AccountId,
+        occurred_at: Timestamp,
+    },
     /// Carries neither the password nor its hash: an event is kept forever
     /// and read by many.
     PasswordChanged {
@@ -91,6 +109,8 @@ impl IdentityEvent {
             Self::AccountRegistered { .. } => "AccountRegistered",
             Self::OrganizationFounded { .. } => "OrganizationFounded",
             Self::MemberJoinedOrganization { .. } => "MemberJoinedOrganization",
+            Self::MemberExpelled { .. } => "MemberExpelled",
+            Self::MemberReadmitted { .. } => "MemberReadmitted",
             Self::PasswordChanged { .. } => "PasswordChanged",
             Self::PasswordResetIssued { .. } => "PasswordResetIssued",
             Self::PasswordResetCompleted { .. } => "PasswordResetCompleted",
@@ -106,6 +126,8 @@ impl IdentityEvent {
             Self::AccountRegistered { event_id, .. }
             | Self::OrganizationFounded { event_id, .. }
             | Self::MemberJoinedOrganization { event_id, .. }
+            | Self::MemberExpelled { event_id, .. }
+            | Self::MemberReadmitted { event_id, .. }
             | Self::PasswordChanged { event_id, .. }
             | Self::PasswordResetIssued { event_id, .. }
             | Self::PasswordResetCompleted { event_id, .. }
@@ -121,6 +143,8 @@ impl IdentityEvent {
             Self::AccountRegistered { account_id, .. }
             | Self::OrganizationFounded { account_id, .. }
             | Self::MemberJoinedOrganization { account_id, .. }
+            | Self::MemberExpelled { account_id, .. }
+            | Self::MemberReadmitted { account_id, .. }
             | Self::PasswordChanged { account_id, .. }
             | Self::PasswordResetIssued { account_id, .. }
             | Self::PasswordResetCompleted { account_id, .. }
@@ -135,6 +159,8 @@ impl IdentityEvent {
             Self::AccountRegistered { occurred_at, .. }
             | Self::OrganizationFounded { occurred_at, .. }
             | Self::MemberJoinedOrganization { occurred_at, .. }
+            | Self::MemberExpelled { occurred_at, .. }
+            | Self::MemberReadmitted { occurred_at, .. }
             | Self::PasswordChanged { occurred_at, .. }
             | Self::PasswordResetIssued { occurred_at, .. }
             | Self::PasswordResetCompleted { occurred_at, .. }
@@ -151,6 +177,12 @@ impl IdentityEvent {
                 organization_id, ..
             }
             | Self::MemberJoinedOrganization {
+                organization_id, ..
+            }
+            | Self::MemberExpelled {
+                organization_id, ..
+            }
+            | Self::MemberReadmitted {
                 organization_id, ..
             }
             | Self::PasswordResetIssued {

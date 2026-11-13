@@ -135,6 +135,7 @@ fn changed(member: &OrganizationMember, role: OrganizationRole) -> OrganizationM
         member.organization_id(),
         member.account_id(),
         role,
+        member.expelled_at(),
         member.revision() + 1,
         member.created_at(),
         later(),
@@ -700,6 +701,7 @@ pub async fn a_stale_copy_of_a_member_is_refused<O: OrganizationRepository>(
         ana.organization.id(),
         AccountId::new(new_id()),
         OrganizationRole::Member,
+        None,
         2,
         now(),
         later(),
@@ -730,6 +732,7 @@ pub async fn simultaneous_saves_of_one_member_save_exactly_one<O: OrganizationRe
         luis.member.organization_id(),
         luis.member.account_id(),
         OrganizationRole::Member,
+        None,
         2,
         luis.member.created_at(),
         later(),
@@ -783,6 +786,63 @@ pub async fn an_organization_never_has_two_owners<O: OrganizationRepository>(
     let owner = changed(&ana.owner, OrganizationRole::Owner);
     let outcome = organizations.save_member(&owner, &[]).await.unwrap();
     assert_eq!(outcome, SaveMemberOutcome::Saved);
+}
+
+/// Expelling and readmitting are changes of the member like any other: the
+/// expulsion is stored and read back in every way a member is found.
+pub async fn an_expelled_member_is_stored_as_expelled<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joining(&ana.organization, "luis");
+    join(organizations, &luis).await;
+    let before = stored_event_ids().await;
+
+    let mut expelled = luis.member.clone();
+    let expelled_event = expelled.expel(new_id(), ana.account.id(), later()).unwrap();
+    let outcome = organizations
+        .save_member(&expelled, std::slice::from_ref(&expelled_event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+
+    let found = organizations
+        .find_member(ana.organization.id(), luis.account.id())
+        .await
+        .unwrap();
+    assert_eq!(found.as_ref(), Some(&expelled));
+    assert_eq!(found.unwrap().expelled_at(), Some(later()));
+    let listed = organizations
+        .list_members(ana.organization.id())
+        .await
+        .unwrap();
+    assert!(listed.contains(&expelled));
+    let memberships = organizations
+        .memberships_of(luis.account.id())
+        .await
+        .unwrap();
+    assert_eq!(memberships, std::slice::from_ref(&expelled));
+
+    let mut readmitted = expelled.clone();
+    let readmitted_event = readmitted
+        .readmit(new_id(), ana.account.id(), later())
+        .unwrap();
+    let outcome = organizations
+        .save_member(&readmitted, std::slice::from_ref(&readmitted_event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+    let found = organizations
+        .find_member(ana.organization.id(), luis.account.id())
+        .await
+        .unwrap();
+    assert_eq!(found, Some(readmitted));
+
+    let mut expected = before;
+    expected.extend([expelled_event.id(), readmitted_event.id()]);
+    assert_eq!(sorted(stored_event_ids().await), sorted(expected));
 }
 
 /// The Owner keeps its role: saving it with another role would leave the

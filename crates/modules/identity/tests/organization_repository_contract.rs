@@ -81,6 +81,14 @@ fn an_organization_never_loses_its_owner() {
         stored_event_ids(&accounts),
     ));
 }
+#[test]
+fn an_expelled_member_is_stored_as_expelled() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::an_expelled_member_is_stored_as_expelled(
+        &accounts.organizations(),
+        stored_event_ids(&accounts),
+    ));
+}
 
 #[test]
 fn simultaneous_foundings_with_one_username_save_exactly_one() {

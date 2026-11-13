@@ -14,8 +14,8 @@ mod team_code;
 pub use account::{Account, AccountId, Email, EmailViolation, Username, UsernameViolation};
 pub use events::IdentityEvent;
 pub use organization::{
-    Organization, OrganizationAction, OrganizationId, OrganizationMember, OrganizationName,
-    OrganizationNameViolation, OrganizationRole, WrongTeamCode,
+    ExpelViolation, Organization, OrganizationAction, OrganizationId, OrganizationMember,
+    OrganizationName, OrganizationNameViolation, OrganizationRole, ReadmitViolation, WrongTeamCode,
 };
 pub use password::{Password, PasswordHash, PasswordPolicyViolation};
 pub use password_reset::{PasswordReset, PasswordResetId};

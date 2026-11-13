@@ -15,6 +15,9 @@ use ceiba_identity::application::{
     LogOutError, MemberSummary, PasswordChanged, RegisterWithTeamCode, RegisterWithTeamCodeCommand,
     ViewTeamCode, ViewTeamCodeError,
 };
+use ceiba_identity::application::{
+    ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemberError,
+};
 use ceiba_identity::domain::{
     Account, AccountId, Email, EmailViolation, IdentityEvent, Organization, OrganizationId,
     OrganizationMember, OrganizationName, OrganizationNameViolation, OrganizationRole,
@@ -355,6 +358,7 @@ async fn is_admin(world: &mut IdentityWorld, username: String) {
         member.organization_id(),
         member.account_id(),
         OrganizationRole::Admin,
+        member.expelled_at(),
         member.revision() + 1,
         member.created_at(),
         world.clock.now(),
@@ -1131,7 +1135,9 @@ async fn sees_members(world: &mut IdentityWorld, step: &cucumber::gherkin::Step)
             vec![
                 member.username.clone(),
                 role_text(member.role).to_owned(),
-                if member.active {
+                if member.expelled {
+                    "expulsada"
+                } else if member.active {
                     "activa"
                 } else {
                     "desactivada"
@@ -1359,4 +1365,131 @@ async fn closes_session_twice_at_once(world: &mut IdentityWorld, username: Strin
     );
     first.unwrap();
     second.unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// Expelling and readmitting a member (E1-7)
+// ---------------------------------------------------------------------------
+
+async fn expel(world: &IdentityWorld, actor: &str, username: &str) -> Result<(), ExpelMemberError> {
+    let actor = account_named(world, actor).await.id();
+    let organizations = organizations(world);
+    ExpelMember::new(
+        &world.accounts,
+        &organizations,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(actor, organization(world), username)
+    .await
+}
+
+async fn readmit(
+    world: &IdentityWorld,
+    actor: &str,
+    username: &str,
+) -> Result<(), ReadmitMemberError> {
+    let actor = account_named(world, actor).await.id();
+    let organizations = organizations(world);
+    ReadmitMember::new(
+        &world.accounts,
+        &organizations,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(actor, organization(world), username)
+    .await
+}
+
+#[given(expr = "que {string} expulsó a {string}")]
+#[when(expr = "{string} expulsa a {string}")]
+async fn expels(world: &mut IdentityWorld, actor: String, username: String) {
+    expel(world, &actor, &username).await.unwrap();
+}
+
+#[when(expr = "{string} intenta expulsar a {string}")]
+async fn tries_to_expel(world: &mut IdentityWorld, actor: String, username: String) {
+    world.expulsion = Some(expel(world, &actor, &username).await);
+}
+
+#[then(expr = "la expulsión se rechaza porque {}")]
+async fn expulsion_is_refused(world: &mut IdentityWorld, reason: String) {
+    let expected = match reason.as_str() {
+        "no tiene permiso" => ExpelMemberError::NotAllowed,
+        "es el owner" => ExpelMemberError::TargetIsOwner,
+        "es su propia cuenta" => ExpelMemberError::OwnAccount,
+        "la cuenta no existe" => ExpelMemberError::AccountNotFound,
+        "ya está expulsado" | "ya está expulsada" => ExpelMemberError::AlreadyExpelled,
+        other => panic!("unknown rejection reason {other:?}"),
+    };
+    assert_eq!(world.expulsion, Some(Err(expected)));
+}
+
+#[given(expr = "que {string} readmitió a {string}")]
+#[when(expr = "{string} readmite a {string}")]
+async fn readmits(world: &mut IdentityWorld, actor: String, username: String) {
+    readmit(world, &actor, &username).await.unwrap();
+}
+
+#[when(expr = "{string} intenta readmitir a {string}")]
+async fn tries_to_readmit(world: &mut IdentityWorld, actor: String, username: String) {
+    world.readmission = Some(readmit(world, &actor, &username).await);
+}
+
+#[then(expr = "la readmisión se rechaza porque {}")]
+async fn readmission_is_refused(world: &mut IdentityWorld, reason: String) {
+    let expected = match reason.as_str() {
+        "no tiene permiso" => ReadmitMemberError::NotAllowed,
+        "la cuenta no existe" => ReadmitMemberError::AccountNotFound,
+        "es su propia cuenta" => ReadmitMemberError::OwnAccount,
+        "no está expulsado" | "no está expulsada" => ReadmitMemberError::NotExpelled,
+        other => panic!("unknown rejection reason {other:?}"),
+    };
+    assert_eq!(world.readmission, Some(Err(expected)));
+}
+
+async fn is_expelled(world: &IdentityWorld, username: &str) -> bool {
+    let account_id = account_named(world, username).await.id();
+    organizations(world)
+        .find_member(organization(world), account_id)
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("{username:?} is not a member"))
+        .is_expelled()
+}
+
+#[then(expr = "{string} está expulsado/expulsada de la organización")]
+async fn expelled(world: &mut IdentityWorld, username: String) {
+    assert!(
+        is_expelled(world, &username).await,
+        "{username:?} is not expelled"
+    );
+}
+
+#[then(expr = "{string} no está expulsado/expulsada de la organización")]
+async fn not_expelled(world: &mut IdentityWorld, username: String) {
+    assert!(
+        !is_expelled(world, &username).await,
+        "{username:?} is expelled"
+    );
+}
+
+#[then(expr = "{string} no puede consultar el código del equipo")]
+async fn cannot_view_team_code(world: &mut IdentityWorld, username: String) {
+    let actor = account_named(world, &username).await.id();
+    let organizations = organizations(world);
+    let result = ViewTeamCode::new(&world.accounts, &organizations)
+        .execute(actor, organization(world))
+        .await;
+    assert_eq!(result.map(|_| ()), Err(ViewTeamCodeError::NotAllowed));
+}
+
+#[then(expr = "{string} no puede expulsar a {string}")]
+async fn cannot_expel(world: &mut IdentityWorld, actor: String, username: String) {
+    assert_eq!(
+        expel(world, &actor, &username).await,
+        Err(ExpelMemberError::NotAllowed)
+    );
 }
