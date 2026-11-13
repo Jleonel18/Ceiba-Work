@@ -10,7 +10,9 @@ mod support;
 
 use std::collections::HashMap;
 
-use ceiba_projects::application::CreateProjectError;
+use ceiba_projects::application::{
+    CreateProjectError, ListMyProjectsError, OpenProjectError, OpenedProject, ProjectSummary,
+};
 use ceiba_projects::domain::{AccountId, OrganizationId};
 use ceiba_projects::testing::InMemoryProjectRepository;
 use cucumber::World;
@@ -33,6 +35,10 @@ pub struct ProjectsWorld {
     pub creation: Option<Result<(), CreateProjectError>>,
     /// Results of the creations attempted at the same time.
     pub simultaneous_creations: Vec<Result<(), CreateProjectError>>,
+    /// Result of the last attempt to list one's projects (E2-2).
+    pub project_list: Option<Result<Vec<ProjectSummary>, ListMyProjectsError>>,
+    /// Result of the last attempt to open a project (E2-2).
+    pub opened: Option<Result<OpenedProject, OpenProjectError>>,
 }
 
 fn main() {

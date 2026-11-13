@@ -28,17 +28,29 @@ impl EventPublisher for RecordingEventPublisher {
 }
 
 /// Answers what the identity module would: an account may create projects
-/// only in the organizations the scenario says. Who that is (an active,
-/// not expelled member) is the identity module's business, and its own
-/// scenarios check it.
+/// and work in them only in the organizations the scenario says, as an
+/// active member. Who that is (not expelled, account active) is the
+/// identity module's business, and its own scenarios check it.
 #[derive(Debug, Default)]
 pub struct FakeOrganizationAccess {
-    creators: Mutex<HashSet<(AccountId, OrganizationId)>>,
+    members: Mutex<HashSet<(AccountId, OrganizationId)>>,
 }
 
 impl FakeOrganizationAccess {
-    pub fn allow_creating_projects(&self, actor: AccountId, organization: OrganizationId) {
-        self.creators.lock().unwrap().insert((actor, organization));
+    pub fn admit(&self, actor: AccountId, organization: OrganizationId) {
+        self.members.lock().unwrap().insert((actor, organization));
+    }
+
+    /// Expelled, deactivated: the identity module now answers no.
+    pub fn revoke(&self, actor: AccountId, organization: OrganizationId) {
+        self.members.lock().unwrap().remove(&(actor, organization));
+    }
+
+    fn is_member(&self, actor: AccountId, organization: OrganizationId) -> bool {
+        self.members
+            .lock()
+            .unwrap()
+            .contains(&(actor, organization))
     }
 }
 
@@ -48,11 +60,15 @@ impl OrganizationAccess for FakeOrganizationAccess {
         actor: AccountId,
         organization: OrganizationId,
     ) -> Result<bool, StorageError> {
-        Ok(self
-            .creators
-            .lock()
-            .unwrap()
-            .contains(&(actor, organization)))
+        Ok(self.is_member(actor, organization))
+    }
+
+    async fn may_use_projects(
+        &self,
+        actor: AccountId,
+        organization: OrganizationId,
+    ) -> Result<bool, StorageError> {
+        Ok(self.is_member(actor, organization))
     }
 }
 

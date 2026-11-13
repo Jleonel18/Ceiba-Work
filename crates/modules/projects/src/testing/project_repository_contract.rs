@@ -242,3 +242,46 @@ pub async fn a_membership_of_another_project_is_an_error<R: ProjectRepository>(
     assert_eq!(repository.find_by_id(one.project.id()).await.unwrap(), None);
     assert_eq!(stored_event_ids().await, vec![]);
 }
+
+/// The projects found for a member, sorted by key, with the membership.
+async fn projects_of<R: ProjectRepository>(
+    repository: &R,
+    organization: OrganizationId,
+    account: AccountId,
+) -> Vec<(Project, Membership)> {
+    let mut found = repository
+        .find_projects_of_member(organization, account)
+        .await
+        .unwrap();
+    found.sort_by(|(one, _), (other, _)| one.key().as_str().cmp(other.key().as_str()));
+    found
+}
+
+pub async fn the_projects_of_a_member_are_found_with_its_membership<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+) {
+    let (acme, ana) = organization_with_member().await;
+    let (globex, luis) = organization_with_member().await;
+    let web = creation(acme, ana, "WEB", "Web corporativa");
+    let app = creation(acme, ana, "APP", "Aplicación móvil");
+    let api = creation(acme, luis, "API", "API pública");
+    let in_globex = creation(globex, ana, "GLX", "Proyecto de Globex");
+    for created in [&web, &app, &api, &in_globex] {
+        assert_eq!(save(repository, created).await, CreateProjectOutcome::Saved);
+    }
+
+    assert_eq!(
+        projects_of(repository, acme, ana).await,
+        vec![(app.project, app.admin), (web.project, web.admin),]
+    );
+    assert_eq!(
+        projects_of(repository, acme, luis).await,
+        vec![(api.project, api.admin)]
+    );
+    assert_eq!(
+        projects_of(repository, globex, ana).await,
+        vec![(in_globex.project, in_globex.admin)]
+    );
+    assert_eq!(projects_of(repository, globex, luis).await, vec![]);
+}

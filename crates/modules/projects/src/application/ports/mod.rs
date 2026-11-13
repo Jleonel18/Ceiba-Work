@@ -78,6 +78,16 @@ pub trait ProjectRepository {
         &self,
         project: ProjectId,
     ) -> impl Future<Output = Result<Vec<Membership>, StorageError>> + Send;
+
+    /// The projects of the organization the account is a member of, each
+    /// with the account's membership, in no particular order (E2-2).
+    /// Projects of other organizations, and those the account is not a
+    /// member of, are left out.
+    fn find_projects_of_member(
+        &self,
+        organization: OrganizationId,
+        account: AccountId,
+    ) -> impl Future<Output = Result<Vec<(Project, Membership)>, StorageError>> + Send;
 }
 
 /// What an account may do in an organization. Organizations belong to the
@@ -91,6 +101,16 @@ pub trait OrganizationAccess {
     /// Whether `actor` may create projects in `organization` (E2-1):
     /// `OrganizationAction::CreateProjects` in the identity module.
     fn may_create_projects(
+        &self,
+        actor: AccountId,
+        organization: OrganizationId,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+
+    /// Whether `actor` may see, open and work in the projects of
+    /// `organization` it is a member of (E2-2): `OrganizationAction::
+    /// UseProjects` in the identity module. An expelled member keeps its
+    /// project memberships, but this says no.
+    fn may_use_projects(
         &self,
         actor: AccountId,
         organization: OrganizationId,

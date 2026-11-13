@@ -87,3 +87,14 @@ fn a_membership_of_another_project_is_an_error() {
         stored_event_ids(&repository),
     ));
 }
+
+#[test]
+fn the_projects_of_a_member_are_found_with_its_membership() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(
+        contract::the_projects_of_a_member_are_found_with_its_membership(
+            &repository,
+            organization_with_member,
+        ),
+    );
+}
