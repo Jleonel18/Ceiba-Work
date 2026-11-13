@@ -189,8 +189,9 @@ pub struct CompletePasswordResetCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompletePasswordResetError {
     /// Unknown, expired or used, the password changed since it was issued,
-    /// or the account is deactivated: the same answer for all, so nobody
-    /// learns which codes exist. The person asks for a new one.
+    /// the account is deactivated, or it is now the Owner of an organization
+    /// (whose password nobody else may reset, D22): the same answer for all,
+    /// so nobody learns which codes exist. The person asks for a new one.
     InvalidCode,
     Password(PasswordPolicyViolation),
     Storage(StorageError),
@@ -219,8 +220,13 @@ impl From<SecurityError> for CompletePasswordResetError {
 /// code an Owner or an Admin of their organization issued (E1-6). Every
 /// session of the account is closed, as when changing the password; the
 /// person then logs in with the new one.
-pub struct CompletePasswordReset<'a, A, R, S, H, T, E, C, G> {
+///
+/// The code is checked again against who the person is now: one issued
+/// before they became the Owner of an organization (for example, by an
+/// Admin before the server was converted to organizations) no longer works.
+pub struct CompletePasswordReset<'a, A, O, R, S, H, T, E, C, G> {
     accounts: &'a A,
+    organizations: &'a O,
     resets: &'a R,
     sessions: &'a S,
     hasher: &'a H,
@@ -230,9 +236,10 @@ pub struct CompletePasswordReset<'a, A, R, S, H, T, E, C, G> {
     ids: &'a G,
 }
 
-impl<'a, A, R, S, H, T, E, C, G> CompletePasswordReset<'a, A, R, S, H, T, E, C, G>
+impl<'a, A, O, R, S, H, T, E, C, G> CompletePasswordReset<'a, A, O, R, S, H, T, E, C, G>
 where
     A: AccountRepository,
+    O: OrganizationRepository,
     R: PasswordResetRepository,
     S: SessionRepository,
     H: PasswordHasher,
@@ -244,6 +251,7 @@ where
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         accounts: &'a A,
+        organizations: &'a O,
         resets: &'a R,
         sessions: &'a S,
         hasher: &'a H,
@@ -254,6 +262,7 @@ where
     ) -> Self {
         Self {
             accounts,
+            organizations,
             resets,
             sessions,
             hasher,
@@ -339,14 +348,22 @@ where
             return Err(CompletePasswordResetError::InvalidCode);
         };
         let account = self.accounts.find_by_id(reset.account_id()).await?;
-        match account {
-            Some(account)
-                if account.is_active() && reset.works(account.credential_version(), now) =>
-            {
-                Ok((reset, account))
-            }
-            _ => Err(CompletePasswordResetError::InvalidCode),
+        let Some(account) = account else {
+            return Err(CompletePasswordResetError::InvalidCode);
+        };
+        if !account.is_active() || !reset.works(account.credential_version(), now) {
+            return Err(CompletePasswordResetError::InvalidCode);
         }
+        let accepts = self
+            .organizations
+            .memberships_of(account.id())
+            .await?
+            .iter()
+            .all(|member| member.role().accepts_password_reset_by_others());
+        if !accepts {
+            return Err(CompletePasswordResetError::InvalidCode);
+        }
+        Ok((reset, account))
     }
 
     /// Best effort: the event is already stored.
