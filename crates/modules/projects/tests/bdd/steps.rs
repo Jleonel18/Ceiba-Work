@@ -439,7 +439,8 @@ async fn opened_project(world: &mut ProjectsWorld, key: String, name: String) {
     assert_eq!(opened.project.name().as_str(), name);
 }
 
-#[then(expr = "su papel en el proyecto es {word}")]
+// `{}`, not `{word}`: a role may have several words («solo lectura»).
+#[then(expr = "su papel en el proyecto es {}")]
 async fn opened_role(world: &mut ProjectsWorld, role: String) {
     let opened = world.opened.clone().expect("a project was opened").unwrap();
     assert_eq!(opened.role, role_from_text(&role));
