@@ -81,6 +81,10 @@ pub enum OrganizationAction {
     /// Create a project in the organization and become its admin (E2-1).
     /// The projects module asks through `CheckOrganizationPermission` (D24).
     CreateProjects,
+    /// See and open the projects of the organization the account is a
+    /// member of, and work in them as its project role allows (E2-2). The
+    /// projects module asks through `CheckOrganizationPermission` (D24).
+    UseProjects,
 }
 
 impl OrganizationRole {
@@ -89,8 +93,8 @@ impl OrganizationRole {
     /// every role but the Owner until its row says otherwise.
     pub fn allows(self, action: OrganizationAction) -> bool {
         use OrganizationAction::{
-            CreateProjects, ExpelMembers, IssuePasswordReset, RegenerateTeamCode, ViewMemberEmails,
-            ViewMembers, ViewTeamCode,
+            CreateProjects, ExpelMembers, IssuePasswordReset, RegenerateTeamCode, UseProjects,
+            ViewMemberEmails, ViewMembers, ViewTeamCode,
         };
         match self {
             Self::Owner => true,
@@ -103,8 +107,9 @@ impl OrganizationRole {
                     | IssuePasswordReset
                     | ExpelMembers
                     | CreateProjects
+                    | UseProjects
             ),
-            Self::Member => matches!(action, ViewMembers | CreateProjects),
+            Self::Member => matches!(action, ViewMembers | CreateProjects | UseProjects),
         }
     }
 
@@ -622,9 +627,12 @@ mod tests {
         use OrganizationAction::*;
         use OrganizationRole::*;
         let rows = [
-            (Owner, [true, true, true, true, true, true, true]),
-            (Admin, [true, true, true, true, true, true, true]),
-            (Member, [true, false, false, false, false, false, true]),
+            (Owner, [true, true, true, true, true, true, true, true]),
+            (Admin, [true, true, true, true, true, true, true, true]),
+            (
+                Member,
+                [true, false, false, false, false, false, true, true],
+            ),
         ];
         let actions = [
             ViewMembers,
@@ -634,6 +642,7 @@ mod tests {
             IssuePasswordReset,
             ExpelMembers,
             CreateProjects,
+            UseProjects,
         ];
         for (role, allowed) in rows {
             for (action, expected) in actions.into_iter().zip(allowed) {
