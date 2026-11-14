@@ -14,7 +14,8 @@
 use std::future::Future;
 
 use crate::domain::{
-    AccountId, Membership, OrganizationId, Project, ProjectEvent, ProjectId, ProjectKey,
+    AccountId, Membership, MembershipChange, OrganizationId, Project, ProjectEvent, ProjectId,
+    ProjectKey,
 };
 
 /// Failure of the storage behind a port (database down, disk full...).
@@ -30,6 +31,15 @@ pub enum CreateProjectOutcome {
     /// Another project of the organization already has that key, so
     /// nothing was saved.
     KeyTaken,
+}
+
+/// What happened when trying to save a change of the members of a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveMembersOutcome {
+    Saved,
+    /// The members changed since the project was read, so nothing was
+    /// saved: read them again and decide again.
+    Stale,
 }
 
 /// Persistence of projects and their memberships.
@@ -88,6 +98,27 @@ pub trait ProjectRepository {
         organization: OrganizationId,
         account: AccountId,
     ) -> impl Future<Output = Result<Vec<(Project, Membership)>, StorageError>> + Send;
+
+    /// Saves a change of the members of a project that is already stored
+    /// (E3-1, D25): the memberships to add, change or delete, the project's
+    /// new members revision and update instant, and the events, in one
+    /// transaction.
+    ///
+    /// Optimistic locking: it is only saved when the stored project is
+    /// exactly one members revision behind `project`; otherwise the answer
+    /// is [`SaveMembersOutcome::Stale`] and nothing is stored. The check and
+    /// the save are one atomic operation: of two saves of the same members
+    /// revision at the same time, exactly one gets
+    /// [`SaveMembersOutcome::Saved`]. Nothing else of the project is saved.
+    ///
+    /// A change of a membership of another project is an error and stores
+    /// nothing.
+    fn save_members(
+        &self,
+        project: &Project,
+        changes: &[MembershipChange],
+        events: &[ProjectEvent],
+    ) -> impl Future<Output = Result<SaveMembersOutcome, StorageError>> + Send;
 }
 
 /// What an account may do in an organization. Organizations belong to the
@@ -108,13 +139,22 @@ pub trait OrganizationAccess {
 
     /// Whether `actor` may see, open and work in the projects of
     /// `organization` it is a member of (E2-2): `OrganizationAction::
-    /// UseProjects` in the identity module. An expelled member keeps its
-    /// project memberships, but this says no.
+    /// UseProjects` in the identity module. Also whether someone may be
+    /// added to a project (E3-1). An expelled member leaves its projects
+    /// (D25), and until then this says no.
     fn may_use_projects(
         &self,
         actor: AccountId,
         organization: OrganizationId,
     ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+
+    /// The Owner of `organization`, who becomes the admin of a project
+    /// whose only admin was expelled (D25): identity's
+    /// `FindOrganizationOwner`. `None` when the organization does not exist.
+    fn owner_of(
+        &self,
+        organization: OrganizationId,
+    ) -> impl Future<Output = Result<Option<AccountId>, StorageError>> + Send;
 }
 
 /// Tells the rest of the system about a stored event: other modules,

@@ -11,7 +11,8 @@ mod support;
 use std::collections::HashMap;
 
 use ceiba_projects::application::{
-    CreateProjectError, ListMyProjectsError, OpenProjectError, OpenedProject, ProjectSummary,
+    AddProjectMemberError, CreateProjectError, ListMyProjectsError, OpenProjectError,
+    OpenedProject, ProjectSummary, RemoveProjectMemberError,
 };
 use ceiba_projects::domain::{AccountId, OrganizationId};
 use ceiba_projects::testing::InMemoryProjectRepository;
@@ -39,6 +40,49 @@ pub struct ProjectsWorld {
     pub project_list: Option<Result<Vec<ProjectSummary>, ListMyProjectsError>>,
     /// Result of the last attempt to open a project (E2-2).
     pub opened: Option<Result<OpenedProject, OpenProjectError>>,
+    /// Result of the last attempt to add or remove a member (E3-1).
+    pub member_operation: Option<Result<(), MemberRejection>>,
+    /// Results of the member operations attempted at the same time.
+    pub simultaneous_member_operations: Vec<Result<(), MemberRejection>>,
+}
+
+/// Why adding or removing a member was refused, whichever of the two it
+/// was: the scenarios say «la operación se rechaza porque…» for both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemberRejection {
+    NotAllowed,
+    NotFound,
+    NotInOrganization,
+    AlreadyMember,
+    NotMember,
+    LastAdmin,
+    Changed,
+}
+
+impl From<AddProjectMemberError> for MemberRejection {
+    fn from(error: AddProjectMemberError) -> Self {
+        match error {
+            AddProjectMemberError::NotAllowed => Self::NotAllowed,
+            AddProjectMemberError::NotFound => Self::NotFound,
+            AddProjectMemberError::NotInOrganization => Self::NotInOrganization,
+            AddProjectMemberError::AlreadyMember => Self::AlreadyMember,
+            AddProjectMemberError::Changed => Self::Changed,
+            AddProjectMemberError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<RemoveProjectMemberError> for MemberRejection {
+    fn from(error: RemoveProjectMemberError) -> Self {
+        match error {
+            RemoveProjectMemberError::NotAllowed => Self::NotAllowed,
+            RemoveProjectMemberError::NotFound => Self::NotFound,
+            RemoveProjectMemberError::NotMember => Self::NotMember,
+            RemoveProjectMemberError::LastAdmin => Self::LastAdmin,
+            RemoveProjectMemberError::Changed => Self::Changed,
+            RemoveProjectMemberError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
 }
 
 fn main() {

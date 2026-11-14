@@ -4,8 +4,9 @@
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::application::ports::ProjectRepository;
 use ceiba_projects::application::{
-    CreateProject, CreateProjectCommand, CreateProjectError, ListMyProjects, ListMyProjectsError,
-    OpenProject, OpenProjectError,
+    AddProjectMember, CreateProject, CreateProjectCommand, CreateProjectError, ListMyProjects,
+    ListMyProjectsError, OpenProject, OpenProjectError, RemoveFromOrganizationProjects,
+    RemoveProjectMember,
 };
 use ceiba_projects::domain::{
     AccountId, OrganizationId, Project, ProjectEvent, ProjectKey, ProjectKeyViolation,
@@ -13,7 +14,7 @@ use ceiba_projects::domain::{
 };
 use cucumber::{given, then, when};
 
-use crate::ProjectsWorld;
+use crate::{MemberRejection, ProjectsWorld};
 
 /// Reads an instant written as in the scenarios: `2026-11-10T15:00:00Z`.
 fn instant(text: &str) -> Timestamp {
@@ -222,10 +223,18 @@ async fn assert_admin(world: &ProjectsWorld, username: &str, project: &Project) 
     assert_eq!(membership.role(), Role::Admin);
 }
 
-#[then(expr = "{string} es admin del proyecto {string}")]
-async fn is_admin(world: &mut ProjectsWorld, username: String, key: String) {
+// `{}`, not `{word}`: a role may have several words («solo lectura»).
+#[then(expr = "{string} es {} del proyecto {string}")]
+async fn has_role(world: &mut ProjectsWorld, username: String, role: String, key: String) {
     let project = project_with_key(world, &key).await;
-    assert_admin(world, &username, &project).await;
+    let account = world.accounts[&username];
+    let membership = world
+        .projects
+        .find_membership(project.id(), account)
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("{username:?} is not a member"));
+    assert_eq!(membership.role(), role_from_text(&role));
 }
 
 #[then(expr = "{string} es admin del proyecto {string} de {string}")]
@@ -260,7 +269,10 @@ async fn event_emitted(world: &mut ProjectsWorld, name: String, key: String, use
         name: event_name,
         template,
         ..
-    } = event;
+    } = event
+    else {
+        panic!("expected a project creation: {event:?}");
+    };
     assert_eq!(account_id, creator);
     assert_eq!(organization_id, project.organization_id());
     assert_eq!(&event_key, project.key());
@@ -455,4 +467,349 @@ async fn open_rejected(world: &mut ProjectsWorld, reason: String) {
     };
     let opened = world.opened.clone().expect("a project was opened");
     assert_eq!(opened.map(|_| ()), Err(expected));
+}
+
+// E3-1: adding and removing members.
+
+async fn add_member(
+    world: &mut ProjectsWorld,
+    actor: &str,
+    username: &str,
+    key: &str,
+    role: &str,
+) -> Result<(), MemberRejection> {
+    let actor = account(world, actor);
+    let account = account(world, username);
+    let project = project_with_key(world, key).await;
+    AddProjectMember::new(
+        &world.projects,
+        &world.organization_access,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(
+        actor,
+        project.organization_id(),
+        project.id(),
+        account,
+        role_from_text(role),
+    )
+    .await
+    .map(|_| ())
+    .map_err(MemberRejection::from)
+}
+
+async fn remove_member_as(
+    world: &ProjectsWorld,
+    actor: AccountId,
+    account: AccountId,
+    project: &Project,
+) -> Result<(), MemberRejection> {
+    RemoveProjectMember::new(
+        &world.projects,
+        &world.organization_access,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(actor, project.organization_id(), project.id(), account)
+    .await
+    .map_err(MemberRejection::from)
+}
+
+async fn remove_member(
+    world: &mut ProjectsWorld,
+    actor: &str,
+    username: &str,
+    key: &str,
+) -> Result<(), MemberRejection> {
+    let actor = account(world, actor);
+    let account = account(world, username);
+    let project = project_with_key(world, key).await;
+    remove_member_as(world, actor, account, &project).await
+}
+
+/// What the composition root does when identity's `MemberExpelled`
+/// arrives: here the expulsion itself is the fake organization saying no.
+async fn react_to_expulsion(
+    world: &ProjectsWorld,
+    expelled: AccountId,
+    organization: OrganizationId,
+    expelled_by: AccountId,
+) {
+    RemoveFromOrganizationProjects::new(
+        &world.projects,
+        &world.organization_access,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(expelled, organization, expelled_by)
+    .await
+    .unwrap();
+}
+
+async fn expel(world: &mut ProjectsWorld, actor: &str, username: &str, organization_name: &str) {
+    let actor = account(world, actor);
+    let expelled = account(world, username);
+    let organization = organization(world, organization_name);
+    world.organization_access.revoke(expelled, organization);
+    react_to_expulsion(world, expelled, organization, actor).await;
+}
+
+#[given(expr = "que {string} es el owner de {string}")]
+async fn is_owner(world: &mut ProjectsWorld, username: String, organization_name: String) {
+    let owner = account(world, &username);
+    let organization = organization(world, &organization_name);
+    world.organization_access.found(owner, organization);
+}
+
+#[given(expr = "que {string} pertenece a {string}")]
+async fn belongs_to(world: &mut ProjectsWorld, username: String, organization_name: String) {
+    let member = account(world, &username);
+    let organization = organization(world, &organization_name);
+    world.organization_access.admit(member, organization);
+}
+
+#[given(expr = "que {string} añadió a {string} al proyecto {string} como {}")]
+async fn added_member(
+    world: &mut ProjectsWorld,
+    actor: String,
+    username: String,
+    key: String,
+    role: String,
+) {
+    add_member(world, &actor, &username, &key, &role)
+        .await
+        .unwrap();
+}
+
+#[given(expr = "que {string} quitó a {string} del proyecto {string}")]
+async fn removed_member(world: &mut ProjectsWorld, actor: String, username: String, key: String) {
+    remove_member(world, &actor, &username, &key).await.unwrap();
+}
+
+#[given(expr = "que {string} expulsó a {string} de {string}")]
+async fn expelled(
+    world: &mut ProjectsWorld,
+    actor: String,
+    username: String,
+    organization: String,
+) {
+    expel(world, &actor, &username, &organization).await;
+}
+
+#[given(expr = "que {string} readmitió a {string} en {string}")]
+async fn readmitted(
+    world: &mut ProjectsWorld,
+    _actor: String,
+    username: String,
+    organization: String,
+) {
+    belongs_to(world, username, organization).await;
+}
+
+#[when(expr = "{string} añade a {string} al proyecto {string} como {}")]
+async fn adds_member(
+    world: &mut ProjectsWorld,
+    actor: String,
+    username: String,
+    key: String,
+    role: String,
+) {
+    let result = add_member(world, &actor, &username, &key, &role).await;
+    world.member_operation = Some(result);
+}
+
+#[when(expr = "{string} quita a {string} del proyecto {string}")]
+async fn removes_member(world: &mut ProjectsWorld, actor: String, username: String, key: String) {
+    let result = remove_member(world, &actor, &username, &key).await;
+    world.member_operation = Some(result);
+}
+
+#[when(expr = "{string} y {string} se quitan a la vez el uno al otro del proyecto {string}")]
+async fn remove_each_other(world: &mut ProjectsWorld, one: String, other: String, key: String) {
+    let one = account(world, &one);
+    let other = account(world, &other);
+    let project = project_with_key(world, &key).await;
+    // Both read the members before either saves.
+    let (first, second) = futures::join!(
+        remove_member_as(world, one, other, &project),
+        remove_member_as(world, other, one, &project),
+    );
+    world.simultaneous_member_operations = vec![first, second];
+}
+
+#[when(expr = "{string} expulsa a {string} de {string}")]
+async fn expels(world: &mut ProjectsWorld, actor: String, username: String, organization: String) {
+    expel(world, &actor, &username, &organization).await;
+}
+
+#[when(expr = "el aviso de que {string} expulsó a {string} de {string} llega dos veces")]
+async fn expulsion_arrives_twice(
+    world: &mut ProjectsWorld,
+    actor: String,
+    username: String,
+    organization_name: String,
+) {
+    let actor = account(world, &actor);
+    let expelled = account(world, &username);
+    let organization = organization(world, &organization_name);
+    world.organization_access.revoke(expelled, organization);
+    // Both deliveries at the same time: the slower one finds it gone.
+    futures::join!(
+        react_to_expulsion(world, expelled, organization, actor),
+        react_to_expulsion(world, expelled, organization, actor),
+    );
+}
+
+#[then(expr = "{string} no es miembro del proyecto {string}")]
+async fn is_not_member(world: &mut ProjectsWorld, username: String, key: String) {
+    let project = project_with_key(world, &key).await;
+    let account = account(world, &username);
+    let membership = world
+        .projects
+        .find_membership(project.id(), account)
+        .await
+        .unwrap();
+    assert_eq!(membership, None);
+}
+
+#[then(expr = "el proyecto {string} tiene {int} admin(s)")]
+async fn admin_count(world: &mut ProjectsWorld, key: String, count: usize) {
+    let project = project_with_key(world, &key).await;
+    let admins = world
+        .projects
+        .find_memberships(project.id())
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|membership| membership.role() == Role::Admin)
+        .count();
+    assert_eq!(admins, count);
+}
+
+/// The member events of the project with this name, as (actor, member,
+/// role) — no role for a removal.
+async fn member_events(
+    world: &ProjectsWorld,
+    name: &str,
+    key: &str,
+) -> Vec<(AccountId, AccountId, Option<Role>)> {
+    let project = project_with_key(world, key).await;
+    events_named(world, name)
+        .into_iter()
+        .filter(|event| event.project_id() == project.id())
+        .map(|event| match event {
+            ProjectEvent::MemberAdded {
+                account_id,
+                role,
+                added_by,
+                ..
+            } => (added_by, account_id, Some(role)),
+            ProjectEvent::MemberRoleChanged {
+                account_id,
+                role,
+                changed_by,
+                ..
+            } => (changed_by, account_id, Some(role)),
+            ProjectEvent::MemberRemoved {
+                account_id,
+                removed_by,
+                ..
+            } => (removed_by, account_id, None),
+            other => panic!("not a member event: {other:?}"),
+        })
+        .collect()
+}
+
+#[then(expr = "se emite el evento {string} del proyecto {string} por {string} para {string}")]
+async fn member_event_emitted(
+    world: &mut ProjectsWorld,
+    name: String,
+    key: String,
+    actor: String,
+    username: String,
+) {
+    let expected = (world.accounts[&actor], world.accounts[&username], None);
+    let found = member_events(world, &name, &key).await;
+    assert!(found.contains(&expected), "{name} events: {found:?}");
+}
+
+#[then(
+    expr = "se emite el evento {string} del proyecto {string} por {string} para {string} como {}"
+)]
+async fn member_event_with_role_emitted(
+    world: &mut ProjectsWorld,
+    name: String,
+    key: String,
+    actor: String,
+    username: String,
+    role: String,
+) {
+    let expected = (
+        world.accounts[&actor],
+        world.accounts[&username],
+        Some(role_from_text(&role)),
+    );
+    let found = member_events(world, &name, &key).await;
+    assert!(found.contains(&expected), "{name} events: {found:?}");
+}
+
+#[then(expr = "no se emite el evento {string} para {string}")]
+async fn no_event_for(world: &mut ProjectsWorld, name: String, username: String) {
+    let account = account(world, &username);
+    let about: Vec<_> = events_named(world, &name)
+        .into_iter()
+        .filter(|event| match event {
+            ProjectEvent::MemberAdded { account_id, .. }
+            | ProjectEvent::MemberRoleChanged { account_id, .. }
+            | ProjectEvent::MemberRemoved { account_id, .. }
+            | ProjectEvent::ProjectCreated { account_id, .. } => *account_id == account,
+        })
+        .collect();
+    assert_eq!(about, vec![]);
+}
+
+fn member_rejection(reason: &str) -> MemberRejection {
+    match reason {
+        "no tiene permiso" => MemberRejection::NotAllowed,
+        "el proyecto no se encuentra" => MemberRejection::NotFound,
+        "la cuenta no pertenece a la organización" => MemberRejection::NotInOrganization,
+        "ya es miembro del proyecto" => MemberRejection::AlreadyMember,
+        "no es miembro del proyecto" => MemberRejection::NotMember,
+        "es el último admin del proyecto" => MemberRejection::LastAdmin,
+        "el proyecto cambió mientras tanto" => MemberRejection::Changed,
+        other => panic!("unknown reason {other:?}"),
+    }
+}
+
+#[then(expr = "la operación se rechaza porque {}")]
+async fn member_operation_rejected(world: &mut ProjectsWorld, reason: String) {
+    let result = world
+        .member_operation
+        .clone()
+        .expect("a member operation was attempted");
+    assert_eq!(result, Err(member_rejection(&reason)));
+}
+
+#[then("solo una de las dos operaciones se acepta")]
+async fn only_one_operation_accepted(world: &mut ProjectsWorld) {
+    let accepted = world
+        .simultaneous_member_operations
+        .iter()
+        .filter(|result| result.is_ok())
+        .count();
+    assert_eq!(accepted, 1, "{:?}", world.simultaneous_member_operations);
+}
+
+#[then(expr = "la otra operación se rechaza porque {}")]
+async fn other_operation_rejected(world: &mut ProjectsWorld, reason: String) {
+    let rejected: Vec<_> = world
+        .simultaneous_member_operations
+        .iter()
+        .filter_map(|result| result.clone().err())
+        .collect();
+    assert_eq!(rejected, vec![member_rejection(&reason)]);
 }

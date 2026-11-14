@@ -4,9 +4,12 @@ use std::task::Poll;
 
 use ceiba_kernel::Id;
 
-use crate::application::ports::{CreateProjectOutcome, ProjectRepository, StorageError};
+use crate::application::ports::{
+    CreateProjectOutcome, ProjectRepository, SaveMembersOutcome, StorageError,
+};
 use crate::domain::{
-    AccountId, Membership, OrganizationId, Project, ProjectEvent, ProjectId, ProjectKey,
+    AccountId, Membership, MembershipChange, OrganizationId, Project, ProjectEvent, ProjectId,
+    ProjectKey,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -169,5 +172,61 @@ impl ProjectRepository for InMemoryProjectRepository {
                     .map(|membership| (project.clone(), membership.clone()))
             })
             .collect())
+    }
+
+    async fn save_members(
+        &self,
+        project: &Project,
+        changes: &[MembershipChange],
+        events: &[ProjectEvent],
+    ) -> Result<SaveMembersOutcome, StorageError> {
+        if changes
+            .iter()
+            .any(|change| change.membership().project_id() != project.id())
+        {
+            return Err(StorageError {
+                message: "a membership belongs to another project".to_owned(),
+            });
+        }
+        yield_now().await;
+        // Check and save under one lock: atomic, as the port requires.
+        let mut state = self.state();
+        let Some(index) = state
+            .projects
+            .iter()
+            .position(|stored| stored.id() == project.id())
+        else {
+            return Ok(SaveMembersOutcome::Stale);
+        };
+        let stored = &state.projects[index];
+        if stored.members_revision().checked_add(1) != Some(project.members_revision()) {
+            return Ok(SaveMembersOutcome::Stale);
+        }
+        // Only the members revision and the update instant of the project.
+        state.projects[index] = Project::restore(
+            stored.id(),
+            stored.organization_id(),
+            stored.key().clone(),
+            stored.name().clone(),
+            stored.template(),
+            stored.next_issue_number(),
+            stored.revision(),
+            project.members_revision(),
+            stored.created_at(),
+            project.updated_at(),
+        );
+        for change in changes {
+            let membership = change.membership();
+            let same = |stored: &Membership| {
+                stored.project_id() == membership.project_id()
+                    && stored.account_id() == membership.account_id()
+            };
+            state.memberships.retain(|stored| !same(stored));
+            if !matches!(change, MembershipChange::Removed(_)) {
+                state.memberships.push(membership.clone());
+            }
+        }
+        state.events.extend_from_slice(events);
+        Ok(SaveMembersOutcome::Saved)
     }
 }

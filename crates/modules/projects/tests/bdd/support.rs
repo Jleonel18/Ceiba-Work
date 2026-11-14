@@ -1,7 +1,7 @@
 //! Test doubles of the ports the scenarios need to control or observe. The
 //! in-memory project repository lives in `ceiba_projects::testing`.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
@@ -29,14 +29,22 @@ impl EventPublisher for RecordingEventPublisher {
 
 /// Answers what the identity module would: an account may create projects
 /// and work in them only in the organizations the scenario says, as an
-/// active member. Who that is (not expelled, account active) is the
-/// identity module's business, and its own scenarios check it.
+/// active member, and an organization's Owner is the one the scenario
+/// says. Who that is (not expelled, account active) is the identity
+/// module's business, and its own scenarios check it.
 #[derive(Debug, Default)]
 pub struct FakeOrganizationAccess {
     members: Mutex<HashSet<(AccountId, OrganizationId)>>,
+    owners: Mutex<HashMap<OrganizationId, AccountId>>,
 }
 
 impl FakeOrganizationAccess {
+    /// `owner` founded `organization`, so it is also an active member.
+    pub fn found(&self, owner: AccountId, organization: OrganizationId) {
+        self.admit(owner, organization);
+        self.owners.lock().unwrap().insert(organization, owner);
+    }
+
     pub fn admit(&self, actor: AccountId, organization: OrganizationId) {
         self.members.lock().unwrap().insert((actor, organization));
     }
@@ -69,6 +77,13 @@ impl OrganizationAccess for FakeOrganizationAccess {
         organization: OrganizationId,
     ) -> Result<bool, StorageError> {
         Ok(self.is_member(actor, organization))
+    }
+
+    async fn owner_of(
+        &self,
+        organization: OrganizationId,
+    ) -> Result<Option<AccountId>, StorageError> {
+        Ok(self.owners.lock().unwrap().get(&organization).copied())
     }
 }
 
