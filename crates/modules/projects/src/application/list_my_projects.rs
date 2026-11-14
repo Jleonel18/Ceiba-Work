@@ -52,11 +52,8 @@ where
         actor: AccountId,
         organization: OrganizationId,
     ) -> Result<Vec<ProjectSummary>, ListMyProjectsError> {
-        if !self
-            .organizations
-            .may_use_projects(actor, organization)
-            .await?
-        {
+        let standing = self.organizations.standing(actor, organization).await?;
+        if !standing.may_work() {
             return Err(ListMyProjectsError::NotAllowed);
         }
         let mut summaries: Vec<ProjectSummary> = self
@@ -64,6 +61,9 @@ where
             .find_projects_of_member(organization, actor)
             .await?
             .into_iter()
+            // A membership granted before its current admission no longer
+            // counts, even before it is removed (D25).
+            .filter(|(_, membership)| membership.is_valid_under(&standing))
             .map(|(project, membership)| ProjectSummary {
                 id: project.id(),
                 key: project.key().clone(),

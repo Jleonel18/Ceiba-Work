@@ -637,11 +637,16 @@ async fn expelled(
 #[given(expr = "que {string} readmitió a {string} en {string}")]
 async fn readmitted(
     world: &mut ProjectsWorld,
-    _actor: String,
+    actor: String,
     username: String,
-    organization: String,
+    organization_name: String,
 ) {
-    belongs_to(world, username, organization).await;
+    let actor = account(world, &actor);
+    let readmitted = account(world, &username);
+    let organization = organization(world, &organization_name);
+    // As the composition root does with `MemberReadmitted`.
+    world.organization_access.admit(readmitted, organization);
+    react_to_expulsion(world, readmitted, organization, actor).await;
 }
 
 #[when(expr = "{string} añade a {string} al proyecto {string} como {}")]
@@ -888,4 +893,49 @@ async fn late_expulsion_notice(
     let expelled = account(world, &username);
     let organization = organization(world, &organization_name);
     react_to_expulsion(world, expelled, organization, actor).await;
+}
+
+#[given(expr = "que {string} expulsó a {string} de {string} sin que llegue todavía el aviso")]
+async fn expelled_without_notice(
+    world: &mut ProjectsWorld,
+    _actor: String,
+    username: String,
+    organization_name: String,
+) {
+    let expelled = account(world, &username);
+    let organization = organization(world, &organization_name);
+    world.organization_access.revoke(expelled, organization);
+}
+
+#[given(expr = "que {string} readmitió a {string} en {string} sin que llegue todavía el aviso")]
+async fn readmitted_without_notice(
+    world: &mut ProjectsWorld,
+    _actor: String,
+    username: String,
+    organization_name: String,
+) {
+    let readmitted = account(world, &username);
+    let organization = organization(world, &organization_name);
+    world.organization_access.admit(readmitted, organization);
+}
+
+// `expulsó a … de` and `readmitió a … en`: whichever event of the identity
+// module, the composition root calls the same reaction.
+#[when(expr = "llega el aviso de que {string} {word} a {string} {word} {string}")]
+async fn notice_arrives(
+    world: &mut ProjectsWorld,
+    actor: String,
+    what: String,
+    username: String,
+    _preposition: String,
+    organization_name: String,
+) {
+    assert!(
+        what == "expulsó" || what == "readmitió",
+        "unknown notice {what:?}"
+    );
+    let actor = account(world, &actor);
+    let account = account(world, &username);
+    let organization = organization(world, &organization_name);
+    react_to_expulsion(world, account, organization, actor).await;
 }

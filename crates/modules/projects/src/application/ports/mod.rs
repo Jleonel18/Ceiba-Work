@@ -31,22 +31,27 @@ pub enum CreateProjectOutcome {
     /// Another project of the organization already has that key, so
     /// nothing was saved.
     KeyTaken,
+    /// The creator's membership does not count under this module's copy of
+    /// the organization ([`OrganizationStanding`]): it may not work there,
+    /// or not within the admission it was granted in. Nothing was saved.
+    NotInOrganization,
 }
 
 /// What happened when trying to save a change of the members of a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveMembersOutcome {
     Saved,
-    /// The members changed since the project was read, so nothing was
-    /// saved: read them again and decide again.
+    /// The members changed since the project was read, or the admission of
+    /// someone [`MembershipChange::Added`] changed, so nothing was saved:
+    /// read them again and decide again.
     Stale,
     /// Someone [`MembershipChange::Added`] may not work in the project's
     /// organization, as this module's copy says, so nothing was saved.
     NotInOrganization,
-    /// Someone [`MembershipChange::Expelled`] may work in the project's
-    /// organization again, as this module's copy says (readmitted), so
-    /// nothing was saved.
-    StillInOrganization,
+    /// Someone [`MembershipChange::Revoked`] still counts under this
+    /// module's copy (it may work in the organization within the admission
+    /// it was granted in), so nothing was saved.
+    StillValid,
 }
 
 /// Persistence of projects and their memberships.
@@ -62,6 +67,10 @@ pub trait ProjectRepository {
     /// atomic operation: when several projects with the same key are saved
     /// at the same time in one organization, exactly one gets
     /// [`CreateProjectOutcome::Saved`].
+    ///
+    /// In the same atomic operation it checks that the creator's membership
+    /// counts under this module's copy of the organization, or the answer
+    /// is [`CreateProjectOutcome::NotInOrganization`] and nothing is stored.
     ///
     /// A membership of another project is an error and stores nothing.
     fn save_new(
@@ -119,12 +128,14 @@ pub trait ProjectRepository {
     /// [`SaveMembersOutcome::Saved`]. Nothing else of the project is saved.
     ///
     /// In the same atomic operation it checks this module's copy of who may
-    /// work in the project's organization ([`OrganizationStanding`]):
-    /// whoever is [`MembershipChange::Added`] must be able to, or the answer
-    /// is [`SaveMembersOutcome::NotInOrganization`]; whoever is
-    /// [`MembershipChange::Expelled`] must still be unable to, or the answer
-    /// is [`SaveMembersOutcome::StillInOrganization`]. Either way nothing is
-    /// stored. Saving a standing ([`Self::save_standing`]) and saving
+    /// work in the project's organization ([`OrganizationStanding`]): every
+    /// [`MembershipChange::Added`] membership must count under it
+    /// ([`Membership::is_valid_under`]), or the answer is
+    /// [`SaveMembersOutcome::NotInOrganization`] when the account may not
+    /// work there and [`SaveMembersOutcome::Stale`] when its admission
+    /// changed; every [`MembershipChange::Revoked`] one must not count, or
+    /// the answer is [`SaveMembersOutcome::StillValid`]. Either way nothing
+    /// is stored. Saving a standing ([`Self::save_standing`]) and saving
     /// members never overlap: one sees the other whole or not at all (D25).
     ///
     /// A change of a membership of another project is an error and stores
@@ -166,16 +177,6 @@ pub trait OrganizationAccess {
     /// Whether `actor` may create projects in `organization` (E2-1):
     /// `OrganizationAction::CreateProjects` in the identity module.
     fn may_create_projects(
-        &self,
-        actor: AccountId,
-        organization: OrganizationId,
-    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
-
-    /// Whether `actor` may see, open and work in the projects of
-    /// `organization` it is a member of (E2-2): `OrganizationAction::
-    /// UseProjects` in the identity module. An expelled member leaves its
-    /// projects (D25), and until then this says no.
-    fn may_use_projects(
         &self,
         actor: AccountId,
         organization: OrganizationId,

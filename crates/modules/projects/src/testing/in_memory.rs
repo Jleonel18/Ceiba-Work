@@ -96,6 +96,13 @@ impl ProjectRepository for InMemoryProjectRepository {
                 message: "a project with that identifier is already stored".to_owned(),
             });
         }
+        let counts = state
+            .standings
+            .get(&(project.organization_id(), admin.account_id()))
+            .is_some_and(|standing| admin.is_valid_under(standing));
+        if !counts {
+            return Ok(CreateProjectOutcome::NotInOrganization);
+        }
         state.projects.push(project.clone());
         state.memberships.push(admin.clone());
         state.events.extend_from_slice(events);
@@ -206,20 +213,26 @@ impl ProjectRepository for InMemoryProjectRepository {
             return Ok(SaveMembersOutcome::Stale);
         }
         let organization = stored.organization_id();
-        let may_work = |account: AccountId| {
-            state
-                .standings
-                .get(&(organization, account))
-                .is_some_and(OrganizationStanding::may_work)
-        };
+        // Each change is checked against this module's copy of the
+        // organization, under the same lock (D25).
         for change in changes {
-            let account = change.membership().account_id();
+            let membership = change.membership();
+            let standing = state
+                .standings
+                .get(&(organization, membership.account_id()))
+                .copied()
+                .unwrap_or_else(|| {
+                    OrganizationStanding::outsider(organization, membership.account_id())
+                });
             match change {
-                MembershipChange::Added(_) if !may_work(account) => {
+                MembershipChange::Added(_) if !standing.may_work() => {
                     return Ok(SaveMembersOutcome::NotInOrganization);
                 }
-                MembershipChange::Expelled(_) if may_work(account) => {
-                    return Ok(SaveMembersOutcome::StillInOrganization);
+                MembershipChange::Added(_) if !membership.is_valid_under(&standing) => {
+                    return Ok(SaveMembersOutcome::Stale);
+                }
+                MembershipChange::Revoked(_) if membership.is_valid_under(&standing) => {
+                    return Ok(SaveMembersOutcome::StillValid);
                 }
                 _ => {}
             }

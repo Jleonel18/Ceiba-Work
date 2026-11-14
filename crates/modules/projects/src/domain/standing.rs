@@ -10,13 +10,17 @@ use super::references::{AccountId, OrganizationId};
 /// The version is the revision of the membership in the identity module:
 /// of two standings of one account and organization, the one with the
 /// greater version is the newer, so an answer that arrives late never
-/// overwrites a newer one.
+/// overwrites a newer one. The admission is the revision at which the
+/// current period of the account in the organization began (when it
+/// joined, or when it was last readmitted): a project membership granted
+/// within another admission no longer counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrganizationStanding {
     organization_id: OrganizationId,
     account_id: AccountId,
     may_work: bool,
     version: u32,
+    admission: u32,
 }
 
 impl OrganizationStanding {
@@ -25,19 +29,21 @@ impl OrganizationStanding {
         account_id: AccountId,
         may_work: bool,
         version: u32,
+        admission: u32,
     ) -> Self {
         Self {
             organization_id,
             account_id,
             may_work,
             version,
+            admission,
         }
     }
 
     /// An account that is not a member of the organization: it may not
     /// work in it, and any standing from a membership is newer.
     pub fn outsider(organization_id: OrganizationId, account_id: AccountId) -> Self {
-        Self::new(organization_id, account_id, false, 0)
+        Self::new(organization_id, account_id, false, 0, 0)
     }
 
     pub fn organization_id(&self) -> OrganizationId {
@@ -55,6 +61,12 @@ impl OrganizationStanding {
 
     pub fn version(&self) -> u32 {
         self.version
+    }
+
+    /// The revision at which the current period of the account in the
+    /// organization began.
+    pub fn admission(&self) -> u32 {
+        self.admission
     }
 
     /// Whether this standing replaces `stored`: the same account and
@@ -82,8 +94,8 @@ mod tests {
     #[test]
     fn only_a_greater_version_of_the_same_account_supersedes() {
         let (organization, account) = ids();
-        let member = OrganizationStanding::new(organization, account, true, 1);
-        let expelled = OrganizationStanding::new(organization, account, false, 2);
+        let member = OrganizationStanding::new(organization, account, true, 1, 1);
+        let expelled = OrganizationStanding::new(organization, account, false, 2, 1);
 
         assert!(expelled.supersedes(&member));
         assert!(!member.supersedes(&expelled));
@@ -99,6 +111,6 @@ mod tests {
         let outsider = OrganizationStanding::outsider(organization, account);
 
         assert!(!outsider.may_work());
-        assert!(OrganizationStanding::new(organization, account, true, 1).supersedes(&outsider));
+        assert!(OrganizationStanding::new(organization, account, true, 1, 1).supersedes(&outsider));
     }
 }

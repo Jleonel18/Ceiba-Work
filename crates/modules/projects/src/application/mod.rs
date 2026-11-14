@@ -4,14 +4,18 @@
 //! Authorization happens here. Organizations belong to the identity
 //! module, so whether an actor may do something in one is asked through
 //! the [`ports::OrganizationAccess`] port, which the composition root
-//! implements with identity's `CheckOrganizationPermission` (D24). What a
-//! role may do in a project is asked to `Role::allows`.
+//! implements with identity's `CheckOrganizationPermission` and
+//! `FindMemberStanding` (D24, D25). A project membership only counts while
+//! its account may work in the organization within the admission it was
+//! granted in (`Membership::is_valid_under`); what its role may do there is
+//! asked to `Role::allows`.
 
 mod create_project;
 mod list_my_projects;
 mod manage_members;
 mod open_project;
 pub mod ports;
+mod standing;
 
 pub use create_project::{CreateProject, CreateProjectCommand, CreateProjectError};
 pub use list_my_projects::{ListMyProjects, ListMyProjectsError, ProjectSummary};

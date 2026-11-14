@@ -124,10 +124,11 @@ pub struct Project {
 
 impl Project {
     /// A member of `organization_id` creates a project from `template`
-    /// (E2-1) and becomes its admin. Returns the project, the creator's
-    /// membership and the event. Whether the creator may create projects
-    /// there, and whether the key is free in the organization, is checked
-    /// by the use case and the storage.
+    /// (E2-1) and becomes its admin, within its current admission in the
+    /// organization (`creator_admission`, D25). Returns the project, the
+    /// creator's membership and the event. Whether the creator may create
+    /// projects there, and whether the key is free in the organization, is
+    /// checked by the use case and the storage.
     #[allow(clippy::too_many_arguments)]
     pub fn create(
         id: ProjectId,
@@ -137,6 +138,7 @@ impl Project {
         name: ProjectName,
         template: ProjectTemplate,
         creator: AccountId,
+        creator_admission: u32,
         now: Timestamp,
     ) -> (Self, Membership, ProjectEvent) {
         let project = Self {
@@ -151,7 +153,7 @@ impl Project {
             created_at: now,
             updated_at: now,
         };
-        let admin = Membership::new(id, creator, Role::Admin, now);
+        let admin = Membership::new(id, creator, Role::Admin, creator_admission, now);
         let event = ProjectEvent::ProjectCreated {
             event_id,
             project_id: id,
@@ -323,6 +325,7 @@ mod tests {
             ProjectName::new("Aplicación").unwrap(),
             ProjectTemplate::Scrum,
             creator,
+            3,
             now(),
         );
 
@@ -337,6 +340,7 @@ mod tests {
         assert_eq!(admin.project_id(), id);
         assert_eq!(admin.account_id(), creator);
         assert_eq!(admin.role(), Role::Admin);
+        assert_eq!(admin.admission(), 3);
         assert_eq!(admin.revision(), 1);
 
         assert_eq!(event.id(), event_id);

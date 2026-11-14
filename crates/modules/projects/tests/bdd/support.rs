@@ -39,6 +39,9 @@ pub struct FakeOrganizationAccess {
     /// The revision of each membership, which grows with every change of
     /// it, as in the identity module.
     revisions: Mutex<HashMap<(AccountId, OrganizationId), u32>>,
+    /// The revision at which the current admission of each member began:
+    /// when it joined, or when it was last readmitted.
+    admissions: Mutex<HashMap<(AccountId, OrganizationId), u32>>,
 }
 
 impl FakeOrganizationAccess {
@@ -48,9 +51,15 @@ impl FakeOrganizationAccess {
         self.owners.lock().unwrap().insert(organization, owner);
     }
 
+    /// `actor` joins `organization`, or is readmitted: a new admission
+    /// begins with the new revision.
     pub fn admit(&self, actor: AccountId, organization: OrganizationId) {
         self.members.lock().unwrap().insert((actor, organization));
-        self.next_revision(actor, organization);
+        let revision = self.next_revision(actor, organization);
+        self.admissions
+            .lock()
+            .unwrap()
+            .insert((actor, organization), revision);
     }
 
     /// Expelled, deactivated: the identity module now answers no.
@@ -59,13 +68,11 @@ impl FakeOrganizationAccess {
         self.next_revision(actor, organization);
     }
 
-    fn next_revision(&self, actor: AccountId, organization: OrganizationId) {
-        *self
-            .revisions
-            .lock()
-            .unwrap()
-            .entry((actor, organization))
-            .or_default() += 1;
+    fn next_revision(&self, actor: AccountId, organization: OrganizationId) -> u32 {
+        let mut revisions = self.revisions.lock().unwrap();
+        let revision = revisions.entry((actor, organization)).or_default();
+        *revision += 1;
+        *revision
     }
 
     fn is_member(&self, actor: AccountId, organization: OrganizationId) -> bool {
@@ -85,14 +92,6 @@ impl OrganizationAccess for FakeOrganizationAccess {
         Ok(self.is_member(actor, organization))
     }
 
-    async fn may_use_projects(
-        &self,
-        actor: AccountId,
-        organization: OrganizationId,
-    ) -> Result<bool, StorageError> {
-        Ok(self.is_member(actor, organization))
-    }
-
     async fn standing(
         &self,
         account: AccountId,
@@ -104,12 +103,20 @@ impl OrganizationAccess for FakeOrganizationAccess {
             .unwrap()
             .get(&(account, organization))
             .copied();
+        let admission = self
+            .admissions
+            .lock()
+            .unwrap()
+            .get(&(account, organization))
+            .copied()
+            .unwrap_or_default();
         Ok(match revision {
             Some(revision) => OrganizationStanding::new(
                 organization,
                 account,
                 self.is_member(account, organization),
                 revision,
+                admission,
             ),
             None => OrganizationStanding::outsider(organization, account),
         })

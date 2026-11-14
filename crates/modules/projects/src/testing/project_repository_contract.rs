@@ -46,6 +46,11 @@ struct Creation {
     event: ProjectEvent,
 }
 
+/// The admission of every account the cases admit in an organization, and
+/// the version of their first standing.
+const FIRST: u32 = 1;
+
+/// A project created by `creator`, admin within its first admission.
 fn creation(organization: OrganizationId, creator: AccountId, key: &str, name: &str) -> Creation {
     let (project, admin, event) = Project::create(
         ProjectId::new(new_id()),
@@ -55,6 +60,7 @@ fn creation(organization: OrganizationId, creator: AccountId, key: &str, name: &
         ProjectName::new(name).unwrap(),
         ProjectTemplate::Scrum,
         creator,
+        FIRST,
         now(),
     );
     Creation {
@@ -64,7 +70,40 @@ fn creation(organization: OrganizationId, creator: AccountId, key: &str, name: &
     }
 }
 
+/// Stores, as this module's copy, that `account` may work in
+/// `organization` (`true`) or may not, since `version` and within the
+/// admission that began at `admission`.
+async fn standing<R: ProjectRepository>(
+    repository: &R,
+    organization: OrganizationId,
+    account: AccountId,
+    may_work: bool,
+    version: u32,
+    admission: u32,
+) -> OrganizationStanding {
+    let standing = OrganizationStanding::new(organization, account, may_work, version, admission);
+    repository.save_standing(&standing).await.unwrap();
+    standing
+}
+
+/// Stores that `account` may work in `organization` within its first
+/// admission, as when it joins.
+async fn admitted<R: ProjectRepository>(
+    repository: &R,
+    organization: OrganizationId,
+    account: AccountId,
+) -> OrganizationStanding {
+    standing(repository, organization, account, true, FIRST, FIRST).await
+}
+
+/// Saves the creation, with the creator admitted in the organization.
 async fn save<R: ProjectRepository>(repository: &R, creation: &Creation) -> CreateProjectOutcome {
+    admitted(
+        repository,
+        creation.project.organization_id(),
+        creation.admin.account_id(),
+    )
+    .await;
     repository
         .save_new(
             &creation.project,
@@ -307,38 +346,18 @@ fn sorted_ids(mut ids: Vec<Id>) -> Vec<Id> {
     ids
 }
 
-/// Stores, as this module's copy, that `account` may work in
-/// `organization` (`true`) or may not, since `version`.
-async fn standing<R: ProjectRepository>(
-    repository: &R,
-    organization: OrganizationId,
-    account: AccountId,
-    may_work: bool,
-    version: u32,
-) {
-    repository
-        .save_standing(&OrganizationStanding::new(
-            organization,
-            account,
-            may_work,
-            version,
-        ))
-        .await
-        .unwrap();
-}
-
-/// The project, one members revision later, and what adding `account`
-/// with `role` leaves to save.
+/// The project, one members revision later, and what adding the account of
+/// `standing` with `role` leaves to save.
 fn adding(
     project: &Project,
     members: &[Membership],
-    account: AccountId,
+    standing: &OrganizationStanding,
     role: Role,
 ) -> (Project, MembersUpdate) {
     let mut changed = project.clone();
     let admin = members[0].account_id();
     let update = changed
-        .add_member(members, account, role, admin, new_id(), later())
+        .add_member(members, standing, role, admin, new_id(), later())
         .unwrap();
     (changed, update)
 }
@@ -362,19 +381,53 @@ async fn members_of<R: ProjectRepository>(repository: &R, project: ProjectId) ->
 }
 
 /// A new project of a new organization, stored, whose creator may work in
-/// the organization; and another account that may work in it too.
+/// the organization; and the standing of another account that may work in
+/// it too.
 async fn project_with_member<R: ProjectRepository>(
     repository: &R,
     organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
     member_of: &impl AsyncFn(OrganizationId) -> AccountId,
-) -> (Creation, AccountId) {
+) -> (Creation, OrganizationStanding) {
     let (organization, creator) = organization_with_member().await;
-    standing(repository, organization, creator, true, 1).await;
     let member = member_of(organization).await;
-    standing(repository, organization, member, true, 1).await;
+    let member = admitted(repository, organization, member).await;
     let created = creation(organization, creator, "APP", "Aplicación móvil");
     save(repository, &created).await;
     (created, member)
+}
+
+pub async fn a_creator_whose_membership_would_not_count_creates_nothing<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (organization, creator) = organization_with_member().await;
+    let created = creation(organization, creator, "APP", "Aplicación móvil");
+    let save_new = async || {
+        repository
+            .save_new(
+                &created.project,
+                &created.admin,
+                std::slice::from_ref(&created.event),
+            )
+            .await
+            .unwrap()
+    };
+
+    // Unknown to this module's copy.
+    assert_eq!(save_new().await, CreateProjectOutcome::NotInOrganization);
+    // Expelled.
+    standing(repository, organization, creator, false, 2, FIRST).await;
+    assert_eq!(save_new().await, CreateProjectOutcome::NotInOrganization);
+    // Readmitted, so the admission it was granted in is over.
+    standing(repository, organization, creator, true, 3, 3).await;
+    assert_eq!(save_new().await, CreateProjectOutcome::NotInOrganization);
+
+    assert_eq!(
+        repository.find_by_id(created.project.id()).await.unwrap(),
+        None
+    );
+    assert_eq!(sorted(&stored_event_ids).await, vec![]);
 }
 
 pub async fn a_standing_is_kept_only_when_newer<R: ProjectRepository>(
@@ -388,15 +441,15 @@ pub async fn a_standing_is_kept_only_when_newer<R: ProjectRepository>(
         None
     );
 
-    standing(repository, organization, luis, true, 1).await;
-    standing(repository, organization, luis, false, 2).await;
+    standing(repository, organization, luis, true, 1, 1).await;
+    standing(repository, organization, luis, false, 2, 1).await;
     // Late answers: an older version, or the same one again.
-    standing(repository, organization, luis, true, 1).await;
-    standing(repository, organization, luis, true, 2).await;
+    standing(repository, organization, luis, true, 1, 1).await;
+    standing(repository, organization, luis, true, 2, 2).await;
 
     assert_eq!(
         repository.find_standing(organization, luis).await.unwrap(),
-        Some(OrganizationStanding::new(organization, luis, false, 2))
+        Some(OrganizationStanding::new(organization, luis, false, 2, 1))
     );
     // Other accounts and organizations are apart.
     assert_eq!(
@@ -406,10 +459,10 @@ pub async fn a_standing_is_kept_only_when_newer<R: ProjectRepository>(
             .unwrap(),
         None
     );
-    standing(repository, organization, pedro, true, 1).await;
+    standing(repository, organization, pedro, true, 3, 3).await;
     assert_eq!(
         repository.find_standing(organization, pedro).await.unwrap(),
-        Some(OrganizationStanding::new(organization, pedro, true, 1))
+        Some(OrganizationStanding::new(organization, pedro, true, 3, 3))
     );
 }
 
@@ -427,7 +480,7 @@ pub async fn a_change_of_the_members_is_read_back<R: ProjectRepository>(
     let (project, update) = adding(
         &created.project,
         std::slice::from_ref(&created.admin),
-        luis,
+        &luis,
         Role::ReadOnly,
     );
     assert_eq!(
@@ -435,6 +488,7 @@ pub async fn a_change_of_the_members_is_read_back<R: ProjectRepository>(
         SaveMembersOutcome::Saved
     );
     let added = update.changes[0].membership().clone();
+    assert_eq!(added.admission(), FIRST);
     let stored = repository.find_by_id(project.id()).await.unwrap().unwrap();
     assert_eq!(stored, project);
     assert_eq!(stored.members_revision(), 2);
@@ -442,32 +496,41 @@ pub async fn a_change_of_the_members_is_read_back<R: ProjectRepository>(
     assert_eq!(stored.updated_at(), later());
     assert_eq!(
         repository
-            .find_membership(project.id(), luis)
+            .find_membership(project.id(), luis.account_id())
             .await
             .unwrap(),
         Some(added.clone())
     );
 
     // The only admin is expelled from the organization and the other member
-    // becomes admin: someone removed and someone with another role, in one
+    // becomes admin: someone revoked and someone with another role, in one
     // save.
-    standing(repository, organization, marta, false, 2).await;
+    let expelled = standing(repository, organization, marta, false, 2, FIRST).await;
     let members = vec![created.admin.clone(), added.clone()];
     let mut succeeded = stored.clone();
     let update = succeeded
-        .remove_expelled_member(&members, marta, luis, luis, new_id(), new_id(), later())
+        .revoke_member(
+            &members,
+            &expelled,
+            &luis,
+            luis.account_id(),
+            new_id(),
+            new_id(),
+            later(),
+        )
         .unwrap();
     assert_eq!(
         save_members(repository, &succeeded, &update).await,
         SaveMembersOutcome::Saved
     );
     let promoted = repository
-        .find_membership(project.id(), luis)
+        .find_membership(project.id(), luis.account_id())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(promoted.role(), Role::Admin);
     assert_eq!(promoted.revision(), 2);
+    assert_eq!(promoted.admission(), FIRST);
     assert_eq!(promoted.created_at(), added.created_at());
     assert_eq!(
         repository
@@ -493,7 +556,7 @@ pub async fn a_change_of_the_members_is_stored_with_its_events<R: ProjectReposit
     let (project, update) = adding(
         &created.project,
         std::slice::from_ref(&created.admin),
-        luis,
+        &luis,
         Role::Member,
     );
 
@@ -515,11 +578,11 @@ pub async fn a_change_of_the_members_read_before_another_stores_nothing<R: Proje
         project_with_member(repository, organization_with_member, &member_of).await;
     let organization = created.project.organization_id();
     let sara = member_of(organization).await;
-    standing(repository, organization, sara, true, 1).await;
+    let sara = admitted(repository, organization, sara).await;
     let members = std::slice::from_ref(&created.admin);
     // Both read the project at members revision 1.
-    let (first, first_update) = adding(&created.project, members, luis, Role::Member);
-    let (second, second_update) = adding(&created.project, members, sara, Role::Member);
+    let (first, first_update) = adding(&created.project, members, &luis, Role::Member);
+    let (second, second_update) = adding(&created.project, members, &sara, Role::Member);
 
     assert_eq!(
         save_members(repository, &first, &first_update).await,
@@ -532,7 +595,7 @@ pub async fn a_change_of_the_members_read_before_another_stores_nothing<R: Proje
 
     assert_eq!(
         repository
-            .find_membership(created.project.id(), sara)
+            .find_membership(created.project.id(), sara.account_id())
             .await
             .unwrap(),
         None
@@ -559,10 +622,10 @@ pub async fn of_two_changes_of_the_members_at_once_only_one_is_saved<R: ProjectR
         project_with_member(repository, organization_with_member, &member_of).await;
     let organization = created.project.organization_id();
     let sara = member_of(organization).await;
-    standing(repository, organization, sara, true, 1).await;
+    let sara = admitted(repository, organization, sara).await;
     let members = std::slice::from_ref(&created.admin);
-    let (first, first_update) = adding(&created.project, members, luis, Role::Member);
-    let (second, second_update) = adding(&created.project, members, sara, Role::Member);
+    let (first, first_update) = adding(&created.project, members, &luis, Role::Member);
+    let (second, second_update) = adding(&created.project, members, &sara, Role::Member);
 
     let (one, other) = futures::join!(
         save_members(repository, &first, &first_update),
@@ -601,13 +664,13 @@ pub async fn a_change_of_a_membership_of_another_project_is_an_error<R: ProjectR
     let (_, update) = adding(
         &other.project,
         std::slice::from_ref(&other.admin),
-        luis,
+        &luis,
         Role::Member,
     );
     let (changed, _) = adding(
         &one.project,
         std::slice::from_ref(&one.admin),
-        luis,
+        &luis,
         Role::Member,
     );
 
@@ -618,7 +681,7 @@ pub async fn a_change_of_a_membership_of_another_project_is_an_error<R: ProjectR
     assert!(result.is_err());
     assert_eq!(
         repository
-            .find_membership(other.project.id(), luis)
+            .find_membership(other.project.id(), luis.account_id())
             .await
             .unwrap(),
         None
@@ -635,7 +698,7 @@ pub async fn a_change_of_a_membership_of_another_project_is_an_error<R: ProjectR
     );
 }
 
-pub async fn someone_who_may_not_work_in_the_organization_is_not_added<R: ProjectRepository>(
+pub async fn someone_whose_membership_would_not_count_is_not_added<R: ProjectRepository>(
     repository: &R,
     organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
     member_of: impl AsyncFn(OrganizationId) -> AccountId,
@@ -644,25 +707,36 @@ pub async fn someone_who_may_not_work_in_the_organization_is_not_added<R: Projec
     let (created, luis) =
         project_with_member(repository, &organization_with_member, &member_of).await;
     let organization = created.project.organization_id();
-    // Expelled after the use case read it, before the save.
-    standing(repository, organization, luis, false, 2).await;
-    // Of the organization, but this module's copy does not know it yet.
+    let members = std::slice::from_ref(&created.admin);
+    // The use case read its standing; then, before the save:
+    let (expelled_project, expelled_update) =
+        adding(&created.project, members, &luis, Role::Member);
     let sara = member_of(organization).await;
-    // Of another organization.
+    let sara = admitted(repository, organization, sara).await;
+    let (readmitted_project, readmitted_update) =
+        adding(&created.project, members, &sara, Role::Member);
+    // ...one was expelled...
+    standing(repository, organization, luis.account_id(), false, 2, FIRST).await;
+    // ...and the other expelled and readmitted.
+    standing(repository, organization, sara.account_id(), true, 3, 3).await;
+    // Someone of another organization, unknown to its copy.
     let (_, pedro) = organization_with_member().await;
+    let outsider = OrganizationStanding::new(organization, pedro, true, FIRST, FIRST);
+    let (outsider_project, outsider_update) =
+        adding(&created.project, members, &outsider, Role::Member);
 
-    for account in [luis, sara, pedro] {
-        let (project, update) = adding(
-            &created.project,
-            std::slice::from_ref(&created.admin),
-            account,
-            Role::Member,
-        );
-        assert_eq!(
-            save_members(repository, &project, &update).await,
-            SaveMembersOutcome::NotInOrganization
-        );
-    }
+    assert_eq!(
+        save_members(repository, &expelled_project, &expelled_update).await,
+        SaveMembersOutcome::NotInOrganization
+    );
+    assert_eq!(
+        save_members(repository, &readmitted_project, &readmitted_update).await,
+        SaveMembersOutcome::Stale
+    );
+    assert_eq!(
+        save_members(repository, &outsider_project, &outsider_update).await,
+        SaveMembersOutcome::NotInOrganization
+    );
 
     assert_eq!(
         members_of(repository, created.project.id()).await,
@@ -677,9 +751,7 @@ pub async fn someone_who_may_not_work_in_the_organization_is_not_added<R: Projec
     assert_eq!(sorted(&stored_event_ids).await, vec![created.event.id()]);
 }
 
-pub async fn someone_who_may_work_in_the_organization_again_is_not_removed_for_an_expulsion<
-    R: ProjectRepository,
->(
+pub async fn a_membership_is_revoked_only_while_it_does_not_count<R: ProjectRepository>(
     repository: &R,
     organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
     member_of: impl AsyncFn(OrganizationId) -> AccountId,
@@ -688,49 +760,82 @@ pub async fn someone_who_may_work_in_the_organization_again_is_not_removed_for_a
     let (created, luis) =
         project_with_member(repository, organization_with_member, &member_of).await;
     let organization = created.project.organization_id();
-    let marta = created.admin.account_id();
+    let marta = admitted(repository, organization, created.admin.account_id()).await;
     let (project, update) = adding(
         &created.project,
         std::slice::from_ref(&created.admin),
-        luis,
+        &luis,
         Role::Member,
     );
     save_members(repository, &project, &update).await;
+
+    // Expelled, then readmitted: what it had before no longer counts, and is
+    // revoked even though it may work again.
+    let expelled = standing(repository, organization, luis.account_id(), false, 2, FIRST).await;
+    let readmitted = standing(repository, organization, luis.account_id(), true, 3, 3).await;
     let members = members_of(repository, project.id()).await;
-
-    // Expelled, and the reaction decides to remove it...
-    standing(repository, organization, luis, false, 2).await;
-    let mut late = project.clone();
-    let removal = late
-        .remove_expelled_member(&members, luis, marta, marta, new_id(), new_id(), later())
+    let mut revoked = project.clone();
+    let revocation = revoked
+        .revoke_member(
+            &members,
+            &readmitted,
+            &marta,
+            marta.account_id(),
+            new_id(),
+            new_id(),
+            later(),
+        )
         .unwrap();
-    // ...but it was readmitted before the reaction saved.
-    standing(repository, organization, luis, true, 3).await;
     assert_eq!(
-        save_members(repository, &late, &removal).await,
-        SaveMembersOutcome::StillInOrganization
-    );
-    assert_eq!(members_of(repository, project.id()).await, members);
-
-    // Expelled again: the same removal is saved.
-    standing(repository, organization, luis, false, 4).await;
-    assert_eq!(
-        save_members(repository, &late, &removal).await,
+        save_members(repository, &revoked, &revocation).await,
         SaveMembersOutcome::Saved
     );
     assert_eq!(
         repository
-            .find_membership(project.id(), luis)
+            .find_membership(project.id(), luis.account_id())
             .await
             .unwrap(),
         None
     );
+
+    // Added again, within the new admission.
+    let (regranted, regrant) = adding(
+        &revoked,
+        std::slice::from_ref(&created.admin),
+        &readmitted,
+        Role::ReadOnly,
+    );
+    assert_eq!(
+        save_members(repository, &regranted, &regrant).await,
+        SaveMembersOutcome::Saved
+    );
+    // A late reaction, decided with the expulsion in view, would revoke the
+    // new membership: it counts, so nothing is saved.
+    let members = members_of(repository, project.id()).await;
+    let mut late = regranted.clone();
+    let late_revocation = late
+        .revoke_member(
+            &members,
+            &expelled,
+            &marta,
+            marta.account_id(),
+            new_id(),
+            new_id(),
+            later(),
+        )
+        .unwrap();
+    assert_eq!(
+        save_members(repository, &late, &late_revocation).await,
+        SaveMembersOutcome::StillValid
+    );
+    assert_eq!(members_of(repository, project.id()).await, members);
     assert_eq!(
         sorted(&stored_event_ids).await,
         sorted_ids(vec![
             created.event.id(),
             update.events[0].id(),
-            removal.events[0].id(),
+            revocation.events[0].id(),
+            regrant.events[0].id(),
         ])
     );
 }

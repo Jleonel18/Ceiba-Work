@@ -164,10 +164,10 @@ fn a_change_of_a_membership_of_another_project_is_an_error() {
 }
 
 #[test]
-fn someone_who_may_not_work_in_the_organization_is_not_added() {
+fn someone_whose_membership_would_not_count_is_not_added() {
     let repository = InMemoryProjectRepository::default();
     block_on(
-        contract::someone_who_may_not_work_in_the_organization_is_not_added(
+        contract::someone_whose_membership_would_not_count_is_not_added(
             &repository,
             organization_with_member,
             member_of,
@@ -177,10 +177,10 @@ fn someone_who_may_not_work_in_the_organization_is_not_added() {
 }
 
 #[test]
-fn someone_who_may_work_in_the_organization_again_is_not_removed_for_an_expulsion() {
+fn a_membership_is_revoked_only_while_it_does_not_count() {
     let repository = InMemoryProjectRepository::default();
     block_on(
-        contract::someone_who_may_work_in_the_organization_again_is_not_removed_for_an_expulsion(
+        contract::a_membership_is_revoked_only_while_it_does_not_count(
             &repository,
             organization_with_member,
             member_of,
@@ -196,4 +196,16 @@ fn a_standing_is_kept_only_when_newer() {
         &repository,
         organization_with_member,
     ));
+}
+
+#[test]
+fn a_creator_whose_membership_would_not_count_creates_nothing() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(
+        contract::a_creator_whose_membership_would_not_count_creates_nothing(
+            &repository,
+            organization_with_member,
+            stored_event_ids(&repository),
+        ),
+    );
 }
