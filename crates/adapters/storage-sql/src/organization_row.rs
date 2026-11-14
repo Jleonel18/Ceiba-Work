@@ -66,12 +66,14 @@ pub(crate) fn organization_from_columns(
 }
 
 /// Rebuilds a member from the values of its row.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn member_from_columns(
     organization_id: &str,
     account_id: &str,
     role: &str,
     expelled_at: Option<Timestamp>,
     revision: i64,
+    admission_revision: i64,
     created_at: Timestamp,
     updated_at: Timestamp,
 ) -> Result<OrganizationMember, StorageError> {
@@ -81,6 +83,7 @@ pub(crate) fn member_from_columns(
         role_from_text(role)?,
         expelled_at,
         revision_from_column(revision)?,
+        revision_from_column(admission_revision)?,
         created_at,
         updated_at,
     ))

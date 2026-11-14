@@ -33,19 +33,22 @@ impl SqliteProjectRepository {
 const PROJECT_COLUMNS: &str = "id, organization_id, key, name, template, next_issue_number, \
                                revision, members_revision, created_at, updated_at";
 
-const MEMBERSHIP_COLUMNS: &str = "project_id, account_id, role, revision, created_at, updated_at";
+const MEMBERSHIP_COLUMNS: &str =
+    "project_id, account_id, role, admission, revision, created_at, updated_at";
 
 async fn insert_membership(
     transaction: &mut Transaction<'_, Sqlite>,
     membership: &Membership,
 ) -> Result<(), StorageError> {
     sqlx::query(
-        "INSERT INTO membership (project_id, account_id, role, revision, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO membership
+             (project_id, account_id, role, admission, revision, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )
     .bind(membership.project_id().as_id().to_string())
     .bind(membership.account_id().as_id().to_string())
     .bind(role_to_text(membership.role()))
+    .bind(i64::from(membership.admission()))
     .bind(i64::from(membership.revision()))
     .bind(timestamp_to_text(membership.created_at()))
     .bind(timestamp_to_text(membership.updated_at()))
@@ -97,18 +100,20 @@ async fn delete_membership(
     Ok(())
 }
 
-/// Whether `account` may work in `organization`, as this module's copy
-/// (`organization_standing`) says; no copy means it may not.
+/// This module's copy of whether `account` may work in `organization`
+/// (`organization_standing`), or [`OrganizationStanding::outsider`] when it
+/// has none.
 /// It runs inside a transaction that already writes, and SQLite lets a
 /// single writer in at a time: no standing can be saved between this check
 /// and the commit (D25).
-async fn may_work_in(
+async fn stored_standing(
     transaction: &mut Transaction<'_, Sqlite>,
     organization: OrganizationId,
     account: AccountId,
-) -> Result<bool, StorageError> {
-    let may_work: Option<bool> = sqlx::query_scalar(
-        "SELECT may_work FROM organization_standing
+) -> Result<OrganizationStanding, StorageError> {
+    let row = sqlx::query(
+        "SELECT organization_id, account_id, may_work, version, admission
+         FROM organization_standing
          WHERE organization_id = ?1 AND account_id = ?2",
     )
     .bind(organization.as_id().to_string())
@@ -116,7 +121,10 @@ async fn may_work_in(
     .fetch_optional(&mut **transaction)
     .await
     .map_err(project_storage_error)?;
-    Ok(may_work == Some(true))
+    match row {
+        Some(row) => standing_from_row(&row),
+        None => Ok(OrganizationStanding::outsider(organization, account)),
+    }
 }
 
 impl ProjectRepository for SqliteProjectRepository {
@@ -168,6 +176,17 @@ impl ProjectRepository for SqliteProjectRepository {
             Err(error) => return Err(project_storage_error(error)),
         }
 
+        // The creator's membership must count under this module's copy of
+        // the organization, in the same transaction (D25).
+        let standing = stored_standing(
+            &mut transaction,
+            project.organization_id(),
+            admin.account_id(),
+        )
+        .await?;
+        if !admin.is_valid_under(&standing) {
+            return Ok(CreateProjectOutcome::NotInOrganization);
+        }
         insert_membership(&mut transaction, admin).await?;
         for event in events {
             insert_event_row(&mut transaction, project_event_row(event))
@@ -238,7 +257,7 @@ impl ProjectRepository for SqliteProjectRepository {
         account: AccountId,
     ) -> Result<Vec<(Project, Membership)>, StorageError> {
         let rows = sqlx::query(
-            "SELECT project.id, project.organization_id, project.key, project.name, project.template, project.next_issue_number, project.revision, project.members_revision, project.created_at, project.updated_at, membership.project_id, membership.account_id, membership.role, membership.revision AS membership_revision, membership.created_at AS membership_created_at, membership.updated_at AS membership_updated_at
+            "SELECT project.id, project.organization_id, project.key, project.name, project.template, project.next_issue_number, project.revision, project.members_revision, project.created_at, project.updated_at, membership.project_id, membership.account_id, membership.role, membership.admission AS membership_admission, membership.revision AS membership_revision, membership.created_at AS membership_created_at, membership.updated_at AS membership_updated_at
              FROM project
              JOIN membership ON membership.project_id = project.id
              WHERE project.organization_id = ?1 AND membership.account_id = ?2",
@@ -254,6 +273,7 @@ impl ProjectRepository for SqliteProjectRepository {
                     &text(row, "project_id")?,
                     &text(row, "account_id")?,
                     &text(row, "role")?,
+                    integer(row, "membership_admission")?,
                     integer(row, "membership_revision")?,
                     instant(row, "membership_created_at")?,
                     instant(row, "membership_updated_at")?,
@@ -289,23 +309,25 @@ impl ProjectRepository for SqliteProjectRepository {
             return Ok(SaveMembersOutcome::Stale);
         }
 
-        // Whoever is added must be able to work in the organization, and
-        // whoever leaves for an expulsion must still be unable to, as this
-        // module's copy says.
+        // Each change is checked against this module's copy of the
+        // organization, in the same transaction (D25).
         for change in changes {
-            let account = change.membership().account_id();
+            let membership = change.membership();
+            let standing = stored_standing(
+                &mut transaction,
+                project.organization_id(),
+                membership.account_id(),
+            )
+            .await?;
             match change {
-                MembershipChange::Added(_)
-                    if !may_work_in(&mut transaction, project.organization_id(), account)
-                        .await? =>
-                {
+                MembershipChange::Added(_) if !standing.may_work() => {
                     return Ok(SaveMembersOutcome::NotInOrganization);
                 }
-                MembershipChange::Expelled(_)
-                    if may_work_in(&mut transaction, project.organization_id(), account)
-                        .await? =>
-                {
-                    return Ok(SaveMembersOutcome::StillInOrganization);
+                MembershipChange::Added(_) if !membership.is_valid_under(&standing) => {
+                    return Ok(SaveMembersOutcome::Stale);
+                }
+                MembershipChange::Revoked(_) if membership.is_valid_under(&standing) => {
+                    return Ok(SaveMembersOutcome::StillValid);
                 }
                 _ => {}
             }
@@ -319,7 +341,7 @@ impl ProjectRepository for SqliteProjectRepository {
                 MembershipChange::RoleChanged(membership) => {
                     update_membership(&mut transaction, membership).await?;
                 }
-                MembershipChange::Removed(membership) | MembershipChange::Expelled(membership) => {
+                MembershipChange::Removed(membership) | MembershipChange::Revoked(membership) => {
                     delete_membership(&mut transaction, membership).await?;
                 }
             }
@@ -336,16 +358,19 @@ impl ProjectRepository for SqliteProjectRepository {
         // One statement, so check and save are atomic: a stored standing is
         // only replaced by a greater version.
         sqlx::query(
-            "INSERT INTO organization_standing (organization_id, account_id, may_work, version)
-             VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO organization_standing
+                 (organization_id, account_id, may_work, version, admission)
+             VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT (organization_id, account_id) DO UPDATE
-             SET may_work = excluded.may_work, version = excluded.version
+             SET may_work = excluded.may_work, version = excluded.version,
+                 admission = excluded.admission
              WHERE organization_standing.version < excluded.version",
         )
         .bind(standing.organization_id().as_id().to_string())
         .bind(standing.account_id().as_id().to_string())
         .bind(standing.may_work())
         .bind(i64::from(standing.version()))
+        .bind(i64::from(standing.admission()))
         .execute(&self.pool)
         .await
         .map_err(project_storage_error)?;
@@ -358,7 +383,7 @@ impl ProjectRepository for SqliteProjectRepository {
         account: AccountId,
     ) -> Result<Option<OrganizationStanding>, StorageError> {
         let row = sqlx::query(
-            "SELECT organization_id, account_id, may_work, version
+            "SELECT organization_id, account_id, may_work, version, admission
              FROM organization_standing
              WHERE organization_id = ?1 AND account_id = ?2",
         )
@@ -367,15 +392,7 @@ impl ProjectRepository for SqliteProjectRepository {
         .fetch_optional(&self.pool)
         .await
         .map_err(project_storage_error)?;
-        row.map(|row| {
-            standing_from_columns(
-                &text(&row, "organization_id")?,
-                &text(&row, "account_id")?,
-                row.try_get("may_work").map_err(project_storage_error)?,
-                integer(&row, "version")?,
-            )
-        })
-        .transpose()
+        row.as_ref().map(standing_from_row).transpose()
     }
 }
 
@@ -411,8 +428,19 @@ fn membership_from_row(row: &SqliteRow) -> Result<Membership, StorageError> {
         &text(row, "project_id")?,
         &text(row, "account_id")?,
         &text(row, "role")?,
+        integer(row, "admission")?,
         integer(row, "revision")?,
         instant(row, "created_at")?,
         instant(row, "updated_at")?,
+    )
+}
+
+fn standing_from_row(row: &SqliteRow) -> Result<OrganizationStanding, StorageError> {
+    standing_from_columns(
+        &text(row, "organization_id")?,
+        &text(row, "account_id")?,
+        row.try_get("may_work").map_err(project_storage_error)?,
+        integer(row, "version")?,
+        integer(row, "admission")?,
     )
 }

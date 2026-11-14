@@ -104,10 +104,12 @@ pub(crate) fn project_from_columns(columns: ProjectColumns<'_>) -> Result<Projec
 }
 
 /// Rebuilds a membership from the values of its row.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn membership_from_columns(
     project_id: &str,
     account_id: &str,
     role: &str,
+    admission: i64,
     revision: i64,
     created_at: Timestamp,
     updated_at: Timestamp,
@@ -116,6 +118,7 @@ pub(crate) fn membership_from_columns(
         ProjectId::new(id_from_text(project_id, "project")?),
         AccountId::new(id_from_text(account_id, "account")?),
         role_from_text(role)?,
+        admission_from_column(admission)?,
         positive_from_column(revision, "revision")?,
         created_at,
         updated_at,
@@ -162,6 +165,7 @@ pub(crate) fn standing_from_columns(
     account_id: &str,
     may_work: bool,
     version: i64,
+    admission: i64,
 ) -> Result<OrganizationStanding, StorageError> {
     let version = u32::try_from(version).map_err(|_| {
         project_storage_error(format!("stored standing version {version} is not valid"))
@@ -171,5 +175,13 @@ pub(crate) fn standing_from_columns(
         AccountId::new(id_from_text(account_id, "account")?),
         may_work,
         version,
+        admission_from_column(admission)?,
     ))
+}
+
+/// An admission as stored: 0 for a membership whose account had no
+/// admission in the organization when it was filled in.
+fn admission_from_column(admission: i64) -> Result<u32, StorageError> {
+    u32::try_from(admission)
+        .map_err(|_| project_storage_error(format!("stored admission {admission} is not valid")))
 }

@@ -1163,11 +1163,11 @@ async fn project_a_change_of_a_membership_of_another_project_is_an_error() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn project_someone_who_may_not_work_in_the_organization_is_not_added() {
+async fn project_someone_whose_membership_would_not_count_is_not_added() {
     let Some(database) = TestDatabase::create().await else {
         return;
     };
-    project_contract::someone_who_may_not_work_in_the_organization_is_not_added(
+    project_contract::someone_whose_membership_would_not_count_is_not_added(
         &database.storage.projects(),
         database.organization_with_member(),
         database.member_of(),
@@ -1178,11 +1178,11 @@ async fn project_someone_who_may_not_work_in_the_organization_is_not_added() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn project_someone_who_may_work_in_the_organization_again_is_not_removed_for_an_expulsion() {
+async fn project_a_membership_is_revoked_only_while_it_does_not_count() {
     let Some(database) = TestDatabase::create().await else {
         return;
     };
-    project_contract::someone_who_may_work_in_the_organization_again_is_not_removed_for_an_expulsion(
+    project_contract::a_membership_is_revoked_only_while_it_does_not_count(
         &database.storage.projects(),
         database.organization_with_member(),
         database.member_of(),
@@ -1200,6 +1200,20 @@ async fn project_a_standing_is_kept_only_when_newer() {
     project_contract::a_standing_is_kept_only_when_newer(
         &database.storage.projects(),
         database.organization_with_member(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_creator_whose_membership_would_not_count_creates_nothing() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_creator_whose_membership_would_not_count_creates_nothing(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.stored_event_ids(),
     )
     .await;
     database.drop().await;
