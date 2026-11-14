@@ -59,7 +59,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 
 | ID   | Sprint | Historia                                                                                                                                                                             | Hecha |
 | ---- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- |
-| E3-1 | S2     | Como **admin del proyecto**, quiero añadir y quitar miembros del proyecto.                                                                                                           | | ✅     |
+| E3-1 | S2     | Como **admin del proyecto**, quiero añadir y quitar miembros del proyecto.                                                                                                           | ✅     |
 | E3-2 | S2     | Como **admin del proyecto**, quiero dar a cada persona un papel (admin, miembro o solo lectura).                                                                                     |       |
 | E3-3 | S2     | Como **sistema**, quiero rechazar las acciones que el rol de alguien no permite, y que siempre quede al menos un admin en cada proyecto y exactamente un owner en cada organización. |       |
 | E3-4 | —      | Como **owner o admin de la organización**, quiero poder administrar cualquier proyecto de mi organización para rescatar los que se queden sin admin.                                 |       |
