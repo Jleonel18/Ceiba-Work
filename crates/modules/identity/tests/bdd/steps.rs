@@ -16,8 +16,8 @@ use ceiba_identity::application::{
     ViewTeamCode, ViewTeamCodeError,
 };
 use ceiba_identity::application::{
-    CheckOrganizationPermission, ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemberError,
-    RegenerateTeamCode, RegenerateTeamCodeError,
+    CheckOrganizationPermission, ExpelMember, ExpelMemberError, FindOrganizationOwner,
+    ReadmitMember, ReadmitMemberError, RegenerateTeamCode, RegenerateTeamCodeError,
 };
 use ceiba_identity::domain::{
     Account, AccountId, Email, EmailViolation, IdentityEvent, Organization, OrganizationAction,
@@ -1669,4 +1669,26 @@ async fn can_use_projects(world: &mut IdentityWorld, username: String) {
 #[then(expr = "{string} no puede trabajar en los proyectos de la organización")]
 async fn cannot_use_projects(world: &mut IdentityWorld, username: String) {
     assert!(!allowed_to(world, &username, OrganizationAction::UseProjects).await);
+}
+
+#[then(expr = "el owner de la organización es {string}")]
+async fn owner_is(world: &mut IdentityWorld, username: String) {
+    let expected = account_named(world, &username).await.id();
+    let organizations = organizations(world);
+    let owner = FindOrganizationOwner::new(&organizations)
+        .execute(organization(world))
+        .await
+        .unwrap();
+    assert_eq!(owner, Some(expected));
+}
+
+#[then("una organización que no existe no tiene owner")]
+async fn unknown_organization_has_no_owner(world: &mut IdentityWorld) {
+    let organizations = organizations(world);
+    let unknown = OrganizationId::new(Id::new_v7(Timestamp::UNIX_EPOCH));
+    let owner = FindOrganizationOwner::new(&organizations)
+        .execute(unknown)
+        .await
+        .unwrap();
+    assert_eq!(owner, None);
 }
