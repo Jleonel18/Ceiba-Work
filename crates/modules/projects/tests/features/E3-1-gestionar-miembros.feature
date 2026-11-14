@@ -11,7 +11,9 @@ Característica: Añadir y quitar miembros del proyecto
   organización sale de todos sus proyectos en ella, y si era el único admin
   de alguno, el owner de la organización queda como admin (D25). Al
   readmitirlo no los recupera: un admin de cada proyecto tiene que volver a
-  añadirlo.
+  añadirlo. Un acceso concedido antes de la última admisión en la
+  organización ya no vale, aunque la limpieza todavía no lo haya quitado
+  (D25).
 
   Antecedentes:
     Dado la organización "Acme"
@@ -225,6 +227,36 @@ Característica: Añadir y quitar miembros del proyecto
     Cuando llega tarde otra vez el aviso de que "ana" expulsó a "luis" de "Acme"
     Entonces "luis" es solo lectura del proyecto "APP"
     Y se emite un solo evento "MemberRemoved"
+
+  Escenario: Si lo readmiten antes de que llegue su expulsión, el acceso de antes ya no vale
+    Dado que "marta" añadió a "luis" al proyecto "APP" como admin
+    Y que "ana" expulsó a "luis" de "Acme" sin que llegue todavía el aviso
+    Y que "ana" readmitió a "luis" en "Acme" sin que llegue todavía el aviso
+    Cuando "luis" consulta sus proyectos en "Acme"
+    Entonces no ve ningún proyecto
+    Cuando "luis" añade a "sara" al proyecto "APP" como miembro
+    Entonces la operación se rechaza porque el proyecto no se encuentra
+    Cuando llega el aviso de que "ana" readmitió a "luis" en "Acme"
+    Entonces "luis" no es miembro del proyecto "APP"
+    Y "marta" es admin del proyecto "APP"
+
+  Escenario: La limpieza quita los accesos de antes y conserva los que se dieron después de la readmisión
+    Dado que "marta" creó en "Acme" el proyecto "Web corporativa" con la clave "WEB"
+    Y que "marta" añadió a "luis" al proyecto "APP" como admin
+    Y que "ana" expulsó a "luis" de "Acme" sin que llegue todavía el aviso
+    Y que "ana" readmitió a "luis" en "Acme" sin que llegue todavía el aviso
+    Y que "marta" añadió a "luis" al proyecto "WEB" como solo lectura
+    Cuando llega el aviso de que "ana" expulsó a "luis" de "Acme"
+    Entonces "luis" no es miembro del proyecto "APP"
+    Y "luis" es solo lectura del proyecto "WEB"
+
+  Escenario: Se puede volver a añadir a quien conserva un acceso de antes de la readmisión
+    Dado que "marta" añadió a "luis" al proyecto "APP" como admin
+    Y que "ana" expulsó a "luis" de "Acme" sin que llegue todavía el aviso
+    Y que "ana" readmitió a "luis" en "Acme" sin que llegue todavía el aviso
+    Cuando "marta" añade a "luis" al proyecto "APP" como miembro
+    Entonces "luis" es miembro del proyecto "APP"
+    Y el proyecto "APP" tiene 2 miembros
 
   Escenario: Al readmitirlo en la organización no recupera sus proyectos
     Dado que "marta" añadió a "luis" al proyecto "APP" como admin
