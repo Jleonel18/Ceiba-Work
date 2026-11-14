@@ -293,8 +293,12 @@ impl ProjectRepository for PostgresProjectRepository {
         project: &Project,
         changes: &[MembershipChange],
         events: &[ProjectEvent],
+        authority: Option<&Membership>,
     ) -> Result<SaveMembersOutcome, StorageError> {
         check_changes_of(project, changes)?;
+        if let Some(authority) = authority {
+            check_membership_of(project, authority)?;
+        }
         // Leaving this function before `commit` rolls everything back.
         let mut transaction = self.pool.begin().await.map_err(project_storage_error)?;
 
@@ -313,6 +317,21 @@ impl ProjectRepository for PostgresProjectRepository {
         .map_err(project_storage_error)?;
         if result.rows_affected() == 0 {
             return Ok(SaveMembersOutcome::Stale);
+        }
+
+        // The actor's membership must still count under this module's copy
+        // of the organization, in the same transaction (D25): whoever loses
+        // access while the change is in flight cannot complete it.
+        if let Some(authority) = authority {
+            let standing = stored_standing(
+                &mut transaction,
+                project.organization_id(),
+                authority.account_id(),
+            )
+            .await?;
+            if !authority.is_valid_under(&standing) {
+                return Ok(SaveMembersOutcome::AuthorityLost);
+            }
         }
 
         // Each change is checked against this module's copy of the
