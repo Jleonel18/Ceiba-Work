@@ -12,8 +12,9 @@ Característica: Añadir y quitar miembros del proyecto
   de alguno, el owner de la organización queda como admin (D25). Al
   readmitirlo no los recupera: un admin de cada proyecto tiene que volver a
   añadirlo. Un acceso concedido antes de la última admisión en la
-  organización ya no vale, aunque la limpieza todavía no lo haya quitado
-  (D25).
+  organización ya no vale, aunque la limpieza todavía no lo haya quitado,
+  ni cuenta como admin del proyecto. Quien actúa necesita seguir pudiendo
+  hacerlo cuando se guarda el cambio, no solo cuando empieza (D25).
 
   Antecedentes:
     Dado la organización "Acme"
@@ -257,6 +258,27 @@ Característica: Añadir y quitar miembros del proyecto
     Cuando "marta" añade a "luis" al proyecto "APP" como miembro
     Entonces "luis" es miembro del proyecto "APP"
     Y el proyecto "APP" tiene 2 miembros
+
+  Escenario: No se quita al último admin que vale aunque quede un admin de antes de una readmisión
+    Dado que "marta" añadió a "luis" al proyecto "APP" como admin
+    Y que "ana" expulsó a "luis" de "Acme" sin que llegue todavía el aviso
+    Y que "ana" readmitió a "luis" en "Acme" sin que llegue todavía el aviso
+    Cuando "marta" quita a "marta" del proyecto "APP"
+    Entonces la operación se rechaza porque es el último admin del proyecto
+    Y "marta" es admin del proyecto "APP"
+
+  Escenario: Si expulsan al único admin que vale, el owner entra aunque quede un admin de antes de una readmisión
+    Dado que "marta" añadió a "luis" al proyecto "APP" como admin
+    Y que "ana" expulsó a "luis" de "Acme" sin que llegue todavía el aviso
+    Y que "ana" readmitió a "luis" en "Acme" sin que llegue todavía el aviso
+    Cuando "ana" expulsa a "marta" de "Acme"
+    Entonces "ana" es admin del proyecto "APP"
+
+  Escenario: Si expulsan al admin mientras añade a alguien, el alta no se guarda
+    Cuando "ana" expulsa a "marta" de "Acme" justo después de que "marta" empiece a añadir a "luis" al proyecto "APP" como admin
+    Entonces la operación se rechaza porque no tiene permiso
+    Y "luis" no es miembro del proyecto "APP"
+    Y no se emite el evento "MemberAdded" para "luis"
 
   Escenario: Al readmitirlo en la organización no recupera sus proyectos
     Dado que "marta" añadió a "luis" al proyecto "APP" como admin
