@@ -16,8 +16,9 @@ use ceiba_identity::application::{
     ViewTeamCode, ViewTeamCodeError,
 };
 use ceiba_identity::application::{
-    CheckOrganizationPermission, ExpelMember, ExpelMemberError, FindOrganizationOwner,
-    ReadmitMember, ReadmitMemberError, RegenerateTeamCode, RegenerateTeamCodeError,
+    CheckOrganizationPermission, ExpelMember, ExpelMemberError, FindMemberStanding,
+    FindOrganizationOwner, MemberStanding, ReadmitMember, ReadmitMemberError, RegenerateTeamCode,
+    RegenerateTeamCodeError,
 };
 use ceiba_identity::domain::{
     Account, AccountId, Email, EmailViolation, IdentityEvent, Organization, OrganizationAction,
@@ -1691,4 +1692,42 @@ async fn unknown_organization_has_no_owner(world: &mut IdentityWorld) {
         .await
         .unwrap();
     assert_eq!(owner, None);
+}
+
+async fn standing_of(world: &IdentityWorld, username: &str) -> Option<MemberStanding> {
+    let account = account_named(world, username).await.id();
+    let organizations = organizations(world);
+    FindMemberStanding::new(&world.accounts, &organizations)
+        .execute(account, organization(world))
+        .await
+        .unwrap()
+}
+
+#[then(expr = "{string} puede trabajar en la organización, con la revisión {int}")]
+async fn may_work_with_revision(world: &mut IdentityWorld, username: String, revision: u32) {
+    let standing = standing_of(world, &username).await;
+    assert_eq!(
+        standing,
+        Some(MemberStanding {
+            may_use_projects: true,
+            revision
+        })
+    );
+}
+
+#[then(expr = "{string} no puede trabajar en la organización, con la revisión {int}")]
+async fn may_not_work_with_revision(world: &mut IdentityWorld, username: String, revision: u32) {
+    let standing = standing_of(world, &username).await;
+    assert_eq!(
+        standing,
+        Some(MemberStanding {
+            may_use_projects: false,
+            revision
+        })
+    );
+}
+
+#[then(expr = "{string} no tiene situación en la organización")]
+async fn has_no_standing(world: &mut IdentityWorld, username: String) {
+    assert_eq!(standing_of(world, &username).await, None);
 }

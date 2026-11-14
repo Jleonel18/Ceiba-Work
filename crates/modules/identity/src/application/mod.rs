@@ -10,13 +10,15 @@
 //! Other modules never import this module's domain. When they need to know
 //! what an account may do in an organization, they ask
 //! [`CheckOrganizationPermission`] through a port of their own (D24); to
-//! know who its Owner is, [`FindOrganizationOwner`] (D25).
+//! know who its Owner is, [`FindOrganizationOwner`], and whether a member
+//! may work in it and since which revision, [`FindMemberStanding`] (D25).
 
 mod authenticate;
 mod authorization;
 mod change_password;
 mod check_organization_permission;
 mod expel_member;
+mod find_member_standing;
 mod find_organization_owner;
 mod found_organization;
 mod list_members;
@@ -35,6 +37,7 @@ pub use change_password::{
 };
 pub use check_organization_permission::CheckOrganizationPermission;
 pub use expel_member::{ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemberError};
+pub use find_member_standing::{FindMemberStanding, MemberStanding};
 pub use find_organization_owner::FindOrganizationOwner;
 pub use found_organization::{
     FoundOrganization, FoundOrganizationCommand, FoundOrganizationError, FoundedOrganization,
