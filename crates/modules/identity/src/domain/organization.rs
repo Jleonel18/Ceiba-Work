@@ -315,6 +315,7 @@ pub struct OrganizationMember {
     role: OrganizationRole,
     expelled_at: Option<Timestamp>,
     revision: u32,
+    admission_revision: u32,
     created_at: Timestamp,
     updated_at: Timestamp,
 }
@@ -336,18 +337,21 @@ impl OrganizationMember {
             role,
             expelled_at: None,
             revision: Self::FIRST_REVISION,
+            admission_revision: Self::FIRST_REVISION,
             created_at: now,
             updated_at: now,
         }
     }
 
     /// Rebuilds a member from stored data. It emits no event.
+    #[allow(clippy::too_many_arguments)]
     pub fn restore(
         organization_id: OrganizationId,
         account_id: AccountId,
         role: OrganizationRole,
         expelled_at: Option<Timestamp>,
         revision: u32,
+        admission_revision: u32,
         created_at: Timestamp,
         updated_at: Timestamp,
     ) -> Self {
@@ -357,6 +361,7 @@ impl OrganizationMember {
             role,
             expelled_at,
             revision,
+            admission_revision,
             created_at,
             updated_at,
         }
@@ -434,6 +439,9 @@ impl OrganizationMember {
         self.expelled_at = None;
         self.role = OrganizationRole::Member;
         self.changed(now);
+        // A new period in the organization: whatever was granted before it,
+        // in this module or another, no longer counts (D25).
+        self.admission_revision = self.revision;
         Ok(IdentityEvent::MemberReadmitted {
             event_id,
             organization_id: self.organization_id,
@@ -454,6 +462,15 @@ impl OrganizationMember {
     /// change cannot be saved over it.
     pub fn revision(&self) -> u32 {
         self.revision
+    }
+
+    /// The revision at which the current period of the member in the
+    /// organization began: when it joined, or when it was last readmitted.
+    /// Other modules keep it with what they grant the member (access to a
+    /// project, D25), so that anything granted before a readmission no
+    /// longer counts; changing its role does not change it.
+    pub fn admission_revision(&self) -> u32 {
+        self.admission_revision
     }
 
     /// When the account joined the organization.
@@ -664,6 +681,7 @@ mod tests {
             OrganizationRole::Admin,
             Some(changed),
             3,
+            2,
             joined,
             changed,
         );
@@ -672,6 +690,7 @@ mod tests {
         assert_eq!(member.role(), OrganizationRole::Admin);
         assert_eq!(member.expelled_at(), Some(changed));
         assert_eq!(member.revision(), 3);
+        assert_eq!(member.admission_revision(), 2);
         assert_eq!(member.created_at(), joined);
         assert_eq!(member.updated_at(), changed);
 
@@ -820,6 +839,7 @@ mod tests {
             OrganizationRole::Admin,
             Some(at("2026-11-13T10:00:00Z")),
             4,
+            1,
             joined_at,
             at("2026-11-13T10:00:00Z"),
         );
@@ -832,6 +852,8 @@ mod tests {
         assert!(!member.is_expelled());
         assert_eq!(member.role(), OrganizationRole::Member);
         assert_eq!(member.revision(), 5);
+        // A new period in the organization begins with the readmission.
+        assert_eq!(member.admission_revision(), 5);
         assert_eq!(member.created_at(), joined_at);
         assert_eq!(member.updated_at(), now);
         assert_eq!(

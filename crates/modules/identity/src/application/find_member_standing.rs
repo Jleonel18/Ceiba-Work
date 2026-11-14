@@ -12,6 +12,10 @@ pub struct MemberStanding {
     /// (expelled, readmitted, another role), so of two answers the one with
     /// the greater revision is the newer.
     pub revision: u32,
+    /// The revision at which the current period of the member began: when
+    /// it joined, or when it was last readmitted. Whatever the projects
+    /// module granted before it no longer counts.
+    pub admission_revision: u32,
 }
 
 /// Query use case for the other modules (D25): the standing of an account
@@ -72,6 +76,7 @@ where
         Ok(Some(MemberStanding {
             may_use_projects: allowed,
             revision: member.revision(),
+            admission_revision: member.admission_revision(),
         }))
     }
 }

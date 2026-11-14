@@ -362,6 +362,7 @@ async fn is_admin(world: &mut IdentityWorld, username: String) {
         OrganizationRole::Admin,
         member.expelled_at(),
         member.revision() + 1,
+        member.admission_revision(),
         member.created_at(),
         world.clock.now(),
     );
@@ -1703,26 +1704,42 @@ async fn standing_of(world: &IdentityWorld, username: &str) -> Option<MemberStan
         .unwrap()
 }
 
-#[then(expr = "{string} puede trabajar en la organización, con la revisión {int}")]
-async fn may_work_with_revision(world: &mut IdentityWorld, username: String, revision: u32) {
+#[then(
+    expr = "{string} puede trabajar en la organización, con la revisión {int} y admitido desde la revisión {int}"
+)]
+async fn may_work_with_revision(
+    world: &mut IdentityWorld,
+    username: String,
+    revision: u32,
+    admission_revision: u32,
+) {
     let standing = standing_of(world, &username).await;
     assert_eq!(
         standing,
         Some(MemberStanding {
             may_use_projects: true,
-            revision
+            revision,
+            admission_revision,
         })
     );
 }
 
-#[then(expr = "{string} no puede trabajar en la organización, con la revisión {int}")]
-async fn may_not_work_with_revision(world: &mut IdentityWorld, username: String, revision: u32) {
+#[then(
+    expr = "{string} no puede trabajar en la organización, con la revisión {int} y admitido desde la revisión {int}"
+)]
+async fn may_not_work_with_revision(
+    world: &mut IdentityWorld,
+    username: String,
+    revision: u32,
+    admission_revision: u32,
+) {
     let standing = standing_of(world, &username).await;
     assert_eq!(
         standing,
         Some(MemberStanding {
             may_use_projects: false,
-            revision
+            revision,
+            admission_revision,
         })
     );
 }
