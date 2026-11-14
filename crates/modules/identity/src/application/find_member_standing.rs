@@ -1,4 +1,3 @@
-use super::authorization::member_allowed_to;
 use super::ports::{AccountRepository, OrganizationRepository, StorageError};
 use crate::domain::{AccountId, OrganizationAction, OrganizationId};
 
@@ -58,16 +57,20 @@ where
         else {
             return Ok(None);
         };
-        let allowed = member_allowed_to(
-            self.accounts,
-            self.organizations,
-            account,
-            organization,
-            OrganizationAction::UseProjects,
-        )
-        .await?;
+        // The answer and its revision come from this one reading of the
+        // membership: reading it again could mix a readmission with the
+        // revision of the expulsion, which the projects module would then
+        // discard as not newer. Same rule as `member_allowed_to`.
+        let active = self
+            .accounts
+            .find_by_id(account)
+            .await?
+            .is_some_and(|account| account.is_active());
+        let allowed = active
+            && !member.is_expelled()
+            && member.role().allows(OrganizationAction::UseProjects);
         Ok(Some(MemberStanding {
-            may_use_projects: allowed.is_some(),
+            may_use_projects: allowed,
             revision: member.revision(),
         }))
     }
