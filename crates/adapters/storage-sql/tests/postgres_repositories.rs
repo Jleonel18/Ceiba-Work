@@ -1052,3 +1052,72 @@ async fn project_the_projects_of_a_member_are_found_with_its_membership() {
     .await;
     database.drop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_change_of_the_members_is_read_back() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_change_of_the_members_is_read_back(
+        &database.storage.projects(),
+        database.organization_with_member(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_change_of_the_members_is_stored_with_its_events() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_change_of_the_members_is_stored_with_its_events(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_change_of_the_members_read_before_another_stores_nothing() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_change_of_the_members_read_before_another_stores_nothing(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_of_two_changes_of_the_members_at_once_only_one_is_saved() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::of_two_changes_of_the_members_at_once_only_one_is_saved(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_change_of_a_membership_of_another_project_is_an_error() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_change_of_a_membership_of_another_project_is_an_error(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}

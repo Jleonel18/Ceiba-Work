@@ -1,6 +1,9 @@
-use ceiba_projects::application::ports::{CreateProjectOutcome, ProjectRepository, StorageError};
+use ceiba_projects::application::ports::{
+    CreateProjectOutcome, ProjectRepository, SaveMembersOutcome, StorageError,
+};
 use ceiba_projects::domain::{
-    AccountId, Membership, OrganizationId, Project, ProjectEvent, ProjectId, ProjectKey,
+    AccountId, Membership, MembershipChange, OrganizationId, Project, ProjectEvent, ProjectId,
+    ProjectKey,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
@@ -10,8 +13,8 @@ use super::{timestamp_from_text, timestamp_to_text};
 use crate::error::{into_project_error, project_storage_error};
 use crate::event_row::project_event_row;
 use crate::project_row::{
-    ProjectColumns, check_membership_of, membership_from_columns, project_from_columns,
-    role_to_text, template_to_text,
+    ProjectColumns, check_changes_of, check_membership_of, membership_from_columns,
+    project_from_columns, role_to_text, template_to_text,
 };
 
 /// Projects in the `project` table of a SQLite database, their memberships
@@ -28,7 +31,7 @@ impl SqliteProjectRepository {
 }
 
 const PROJECT_COLUMNS: &str = "id, organization_id, key, name, template, next_issue_number, \
-                               revision, created_at, updated_at";
+                               revision, members_revision, created_at, updated_at";
 
 const MEMBERSHIP_COLUMNS: &str = "project_id, account_id, role, revision, created_at, updated_at";
 
@@ -52,6 +55,48 @@ async fn insert_membership(
     Ok(())
 }
 
+async fn update_membership(
+    transaction: &mut Transaction<'_, Sqlite>,
+    membership: &Membership,
+) -> Result<(), StorageError> {
+    let result = sqlx::query(
+        "UPDATE membership SET role = ?3, revision = ?4, updated_at = ?5
+         WHERE project_id = ?1 AND account_id = ?2",
+    )
+    .bind(membership.project_id().as_id().to_string())
+    .bind(membership.account_id().as_id().to_string())
+    .bind(role_to_text(membership.role()))
+    .bind(i64::from(membership.revision()))
+    .bind(timestamp_to_text(membership.updated_at()))
+    .execute(&mut **transaction)
+    .await
+    .map_err(project_storage_error)?;
+    if result.rows_affected() == 0 {
+        return Err(project_storage_error(
+            "the membership to change is not stored",
+        ));
+    }
+    Ok(())
+}
+
+async fn delete_membership(
+    transaction: &mut Transaction<'_, Sqlite>,
+    membership: &Membership,
+) -> Result<(), StorageError> {
+    let result = sqlx::query("DELETE FROM membership WHERE project_id = ?1 AND account_id = ?2")
+        .bind(membership.project_id().as_id().to_string())
+        .bind(membership.account_id().as_id().to_string())
+        .execute(&mut **transaction)
+        .await
+        .map_err(project_storage_error)?;
+    if result.rows_affected() == 0 {
+        return Err(project_storage_error(
+            "the membership to delete is not stored",
+        ));
+    }
+    Ok(())
+}
+
 impl ProjectRepository for SqliteProjectRepository {
     async fn save_new(
         &self,
@@ -69,8 +114,8 @@ impl ProjectRepository for SqliteProjectRepository {
         let inserted = sqlx::query(
             "INSERT INTO project
                  (id, organization_id, key, name, template, next_issue_number, revision,
-                  created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                  members_revision, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         )
         .bind(project.id().as_id().to_string())
         .bind(project.organization_id().as_id().to_string())
@@ -79,6 +124,7 @@ impl ProjectRepository for SqliteProjectRepository {
         .bind(template_to_text(project.template()))
         .bind(i64::from(project.next_issue_number()))
         .bind(i64::from(project.revision()))
+        .bind(i64::from(project.members_revision()))
         .bind(timestamp_to_text(project.created_at()))
         .bind(timestamp_to_text(project.updated_at()))
         .execute(&mut *transaction)
@@ -170,7 +216,7 @@ impl ProjectRepository for SqliteProjectRepository {
         account: AccountId,
     ) -> Result<Vec<(Project, Membership)>, StorageError> {
         let rows = sqlx::query(
-            "SELECT project.id, project.organization_id, project.key, project.name, project.template, project.next_issue_number, project.revision, project.created_at, project.updated_at, membership.project_id, membership.account_id, membership.role, membership.revision AS membership_revision, membership.created_at AS membership_created_at, membership.updated_at AS membership_updated_at
+            "SELECT project.id, project.organization_id, project.key, project.name, project.template, project.next_issue_number, project.revision, project.members_revision, project.created_at, project.updated_at, membership.project_id, membership.account_id, membership.role, membership.revision AS membership_revision, membership.created_at AS membership_created_at, membership.updated_at AS membership_updated_at
              FROM project
              JOIN membership ON membership.project_id = project.id
              WHERE project.organization_id = ?1 AND membership.account_id = ?2",
@@ -193,6 +239,54 @@ impl ProjectRepository for SqliteProjectRepository {
                 Ok((project_from_row(row)?, membership))
             })
             .collect()
+    }
+    async fn save_members(
+        &self,
+        project: &Project,
+        changes: &[MembershipChange],
+        events: &[ProjectEvent],
+    ) -> Result<SaveMembersOutcome, StorageError> {
+        check_changes_of(project, changes)?;
+        // Leaving this function before `commit` rolls everything back.
+        let mut transaction = self.pool.begin().await.map_err(project_storage_error)?;
+
+        // One statement, so check and save are atomic: SQLite lets a single
+        // writer in at a time, and the second one finds no row one members
+        // revision behind.
+        let result = sqlx::query(
+            "UPDATE project SET members_revision = ?2, updated_at = ?3
+             WHERE id = ?1 AND members_revision = ?2 - 1",
+        )
+        .bind(project.id().as_id().to_string())
+        .bind(i64::from(project.members_revision()))
+        .bind(timestamp_to_text(project.updated_at()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(project_storage_error)?;
+        if result.rows_affected() == 0 {
+            return Ok(SaveMembersOutcome::Stale);
+        }
+
+        for change in changes {
+            match change {
+                MembershipChange::Added(membership) => {
+                    insert_membership(&mut transaction, membership).await?;
+                }
+                MembershipChange::RoleChanged(membership) => {
+                    update_membership(&mut transaction, membership).await?;
+                }
+                MembershipChange::Removed(membership) => {
+                    delete_membership(&mut transaction, membership).await?;
+                }
+            }
+        }
+        for event in events {
+            insert_event_row(&mut transaction, project_event_row(event))
+                .await
+                .map_err(project_storage_error)?;
+        }
+        transaction.commit().await.map_err(project_storage_error)?;
+        Ok(SaveMembersOutcome::Saved)
     }
 }
 
@@ -217,6 +311,7 @@ fn project_from_row(row: &SqliteRow) -> Result<Project, StorageError> {
         template: &text(row, "template")?,
         next_issue_number: integer(row, "next_issue_number")?,
         revision: integer(row, "revision")?,
+        members_revision: integer(row, "members_revision")?,
         created_at: instant(row, "created_at")?,
         updated_at: instant(row, "updated_at")?,
     })

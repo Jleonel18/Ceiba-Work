@@ -4,8 +4,8 @@
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::application::ports::StorageError;
 use ceiba_projects::domain::{
-    AccountId, Membership, OrganizationId, Project, ProjectId, ProjectKey, ProjectName,
-    ProjectTemplate, Role,
+    AccountId, Membership, MembershipChange, OrganizationId, Project, ProjectId, ProjectKey,
+    ProjectName, ProjectTemplate, Role,
 };
 
 use crate::error::project_storage_error;
@@ -65,6 +65,7 @@ pub(crate) struct ProjectColumns<'a> {
     pub template: &'a str,
     pub next_issue_number: i64,
     pub revision: i64,
+    pub members_revision: i64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -96,6 +97,7 @@ pub(crate) fn project_from_columns(columns: ProjectColumns<'_>) -> Result<Projec
         template_from_text(columns.template)?,
         positive_from_column(columns.next_issue_number, "next issue number")?,
         positive_from_column(columns.revision, "revision")?,
+        positive_from_column(columns.members_revision, "members revision")?,
         columns.created_at,
         columns.updated_at,
     ))
@@ -130,6 +132,24 @@ pub(crate) fn check_membership_of(
     if membership.project_id() != project.id() {
         return Err(project_storage_error(
             "the membership belongs to another project",
+        ));
+    }
+    Ok(())
+}
+
+/// The memberships changed with the members of a project must be of that
+/// project: anything else is a mistake of the caller, reported before
+/// touching the database.
+pub(crate) fn check_changes_of(
+    project: &Project,
+    changes: &[MembershipChange],
+) -> Result<(), StorageError> {
+    if changes
+        .iter()
+        .any(|change| change.membership().project_id() != project.id())
+    {
+        return Err(project_storage_error(
+            "a membership belongs to another project",
         ));
     }
     Ok(())

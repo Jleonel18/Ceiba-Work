@@ -6,7 +6,7 @@ use ceiba_kernel::Timestamp;
 use ceiba_projects::domain::ProjectEvent;
 use serde_json::json;
 
-use crate::project_row::template_to_text;
+use crate::project_row::{role_to_text, template_to_text};
 
 /// The values of one row of `change_event`.
 pub(crate) struct EventRow {
@@ -173,6 +173,43 @@ pub(crate) fn project_event_row(event: &ProjectEvent) -> EventRow {
             "name": name.as_str(),
             "template": template_to_text(*template),
             "account_id": account_id.as_id().to_string(),
+        }),
+        ProjectEvent::MemberAdded {
+            project_id,
+            account_id,
+            role,
+            added_by,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "project_id": project_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+            "role": role_to_text(*role),
+            "added_by": added_by.as_id().to_string(),
+        }),
+        ProjectEvent::MemberRoleChanged {
+            project_id,
+            account_id,
+            role,
+            changed_by,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "project_id": project_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+            "role": role_to_text(*role),
+            "changed_by": changed_by.as_id().to_string(),
+        }),
+        ProjectEvent::MemberRemoved {
+            project_id,
+            account_id,
+            removed_by,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "project_id": project_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+            "removed_by": removed_by.as_id().to_string(),
         }),
     };
     EventRow {
