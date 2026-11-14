@@ -5,8 +5,8 @@ use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::application::ports::ProjectRepository;
 use ceiba_projects::application::{
     AddProjectMember, CreateProject, CreateProjectCommand, CreateProjectError, ListMyProjects,
-    ListMyProjectsError, OpenProject, OpenProjectError, RemoveFromOrganizationProjects,
-    RemoveProjectMember,
+    ListMyProjectsError, OpenProject, OpenProjectError, RefreshOrganizationStanding,
+    RemoveFromOrganizationProjects, RemoveProjectMember,
 };
 use ceiba_projects::domain::{
     AccountId, OrganizationId, Project, ProjectEvent, ProjectKey, ProjectKeyViolation,
@@ -120,6 +120,29 @@ async fn create_as(
     .map(|_| ())
 }
 
+/// `account` may work in `organization` from now on. The identity module
+/// answers yes, and tells this module, which refreshes its own copy (D25),
+/// as the composition root will do with `MemberJoinedOrganization` and
+/// `MemberReadmitted`.
+async fn admit(world: &ProjectsWorld, account: AccountId, organization: OrganizationId) {
+    world.organization_access.admit(account, organization);
+    refresh_standing(world, account, organization).await;
+}
+
+/// `account` may no longer work in `organization`: deactivated, or
+/// expelled with the reaction to it still to arrive.
+async fn revoke(world: &ProjectsWorld, account: AccountId, organization: OrganizationId) {
+    world.organization_access.revoke(account, organization);
+    refresh_standing(world, account, organization).await;
+}
+
+async fn refresh_standing(world: &ProjectsWorld, account: AccountId, organization: OrganizationId) {
+    RefreshOrganizationStanding::new(&world.projects, &world.organization_access)
+        .execute(account, organization)
+        .await
+        .unwrap();
+}
+
 #[given(expr = "la organización {string}")]
 async fn an_organization(world: &mut ProjectsWorld, name: String) {
     let id = OrganizationId::new(Id::new_v7(Timestamp::UNIX_EPOCH));
@@ -134,7 +157,7 @@ async fn may_create_projects(
 ) {
     let actor = account(world, &username);
     let organization = organization(world, &organization_name);
-    world.organization_access.admit(actor, organization);
+    admit(world, actor, organization).await;
 }
 
 #[given(expr = "que el próximo identificador generado es {string}")]
@@ -371,7 +394,7 @@ fn role_from_text(text: &str) -> Role {
 async fn no_longer_member(world: &mut ProjectsWorld, username: String, organization_name: String) {
     let actor = account(world, &username);
     let organization = organization(world, &organization_name);
-    world.organization_access.revoke(actor, organization);
+    revoke(world, actor, organization).await;
 }
 
 #[when(expr = "{string} consulta sus proyectos en {string}")]
@@ -481,6 +504,16 @@ async fn add_member(
     let actor = account(world, actor);
     let account = account(world, username);
     let project = project_with_key(world, key).await;
+    add_member_as(world, actor, account, &project, role_from_text(role)).await
+}
+
+async fn add_member_as(
+    world: &ProjectsWorld,
+    actor: AccountId,
+    account: AccountId,
+    project: &Project,
+    role: Role,
+) -> Result<(), MemberRejection> {
     AddProjectMember::new(
         &world.projects,
         &world.organization_access,
@@ -493,7 +526,7 @@ async fn add_member(
         project.organization_id(),
         project.id(),
         account,
-        role_from_text(role),
+        role,
     )
     .await
     .map(|_| ())
@@ -563,13 +596,14 @@ async fn is_owner(world: &mut ProjectsWorld, username: String, organization_name
     let owner = account(world, &username);
     let organization = organization(world, &organization_name);
     world.organization_access.found(owner, organization);
+    refresh_standing(world, owner, organization).await;
 }
 
 #[given(expr = "que {string} pertenece a {string}")]
 async fn belongs_to(world: &mut ProjectsWorld, username: String, organization_name: String) {
     let member = account(world, &username);
     let organization = organization(world, &organization_name);
-    world.organization_access.admit(member, organization);
+    admit(world, member, organization).await;
 }
 
 #[given(expr = "que {string} añadió a {string} al proyecto {string} como {}")]
@@ -812,4 +846,46 @@ async fn other_operation_rejected(world: &mut ProjectsWorld, reason: String) {
         .filter_map(|result| result.clone().err())
         .collect();
     assert_eq!(rejected, vec![member_rejection(&reason)]);
+}
+
+#[when(
+    expr = "{string} expulsa a {string} de {string} mientras {string} lo añade al proyecto {string} como {}"
+)]
+async fn expelled_while_added(
+    world: &mut ProjectsWorld,
+    expelled_by: String,
+    username: String,
+    organization_name: String,
+    actor: String,
+    key: String,
+    role: String,
+) {
+    let expelled_by = account(world, &expelled_by);
+    let expelled = account(world, &username);
+    let actor = account(world, &actor);
+    let organization = organization(world, &organization_name);
+    let project = project_with_key(world, &key).await;
+    // Both run at the same time, interleaved at every storage call; in
+    // whichever order, it must not stay in the project.
+    let world: &ProjectsWorld = world;
+    let _ = futures::join!(
+        add_member_as(world, actor, expelled, &project, role_from_text(&role)),
+        async {
+            world.organization_access.revoke(expelled, organization);
+            react_to_expulsion(world, expelled, organization, expelled_by).await;
+        },
+    );
+}
+
+#[when(expr = "llega tarde otra vez el aviso de que {string} expulsó a {string} de {string}")]
+async fn late_expulsion_notice(
+    world: &mut ProjectsWorld,
+    actor: String,
+    username: String,
+    organization_name: String,
+) {
+    let actor = account(world, &actor);
+    let expelled = account(world, &username);
+    let organization = organization(world, &organization_name);
+    react_to_expulsion(world, expelled, organization, actor).await;
 }

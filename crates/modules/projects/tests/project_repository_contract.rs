@@ -17,6 +17,10 @@ async fn organization_with_member() -> (OrganizationId, AccountId) {
     )
 }
 
+async fn member_of(_organization: OrganizationId) -> AccountId {
+    AccountId::new(Id::new_v7(Timestamp::UNIX_EPOCH))
+}
+
 fn stored_event_ids(repository: &InMemoryProjectRepository) -> impl AsyncFn() -> Vec<Id> {
     async || repository.stored_event_ids()
 }
@@ -105,6 +109,7 @@ fn a_change_of_the_members_is_read_back() {
     block_on(contract::a_change_of_the_members_is_read_back(
         &repository,
         organization_with_member,
+        member_of,
     ));
 }
 
@@ -114,6 +119,7 @@ fn a_change_of_the_members_is_stored_with_its_events() {
     block_on(contract::a_change_of_the_members_is_stored_with_its_events(
         &repository,
         organization_with_member,
+        member_of,
         stored_event_ids(&repository),
     ));
 }
@@ -125,6 +131,7 @@ fn a_change_of_the_members_read_before_another_stores_nothing() {
         contract::a_change_of_the_members_read_before_another_stores_nothing(
             &repository,
             organization_with_member,
+            member_of,
             stored_event_ids(&repository),
         ),
     );
@@ -137,6 +144,7 @@ fn of_two_changes_of_the_members_at_once_only_one_is_saved() {
         contract::of_two_changes_of_the_members_at_once_only_one_is_saved(
             &repository,
             organization_with_member,
+            member_of,
             stored_event_ids(&repository),
         ),
     );
@@ -149,7 +157,43 @@ fn a_change_of_a_membership_of_another_project_is_an_error() {
         contract::a_change_of_a_membership_of_another_project_is_an_error(
             &repository,
             organization_with_member,
+            member_of,
             stored_event_ids(&repository),
         ),
     );
+}
+
+#[test]
+fn someone_who_may_not_work_in_the_organization_is_not_added() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(
+        contract::someone_who_may_not_work_in_the_organization_is_not_added(
+            &repository,
+            organization_with_member,
+            member_of,
+            stored_event_ids(&repository),
+        ),
+    );
+}
+
+#[test]
+fn someone_who_may_work_in_the_organization_again_is_not_removed_for_an_expulsion() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(
+        contract::someone_who_may_work_in_the_organization_again_is_not_removed_for_an_expulsion(
+            &repository,
+            organization_with_member,
+            member_of,
+            stored_event_ids(&repository),
+        ),
+    );
+}
+
+#[test]
+fn a_standing_is_kept_only_when_newer() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(contract::a_standing_is_kept_only_when_newer(
+        &repository,
+        organization_with_member,
+    ));
 }

@@ -22,20 +22,29 @@ pub enum MembersViolation {
 }
 
 /// One membership to store, change or delete.
+///
+/// The storage saves some of them only while the organization still says
+/// what the decision was based on (D25), checked in the same transaction:
+/// someone [`Self::Added`] must still be able to work in the organization,
+/// and someone [`Self::Expelled`] must still be unable to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MembershipChange {
     Added(Membership),
     RoleChanged(Membership),
-    /// The membership as it was before being deleted.
+    /// The membership as it was before an admin removed it.
     Removed(Membership),
+    /// The membership as it was before its account, expelled from the
+    /// organization, left the project.
+    Expelled(Membership),
 }
 
 impl MembershipChange {
     pub fn membership(&self) -> &Membership {
         match self {
-            Self::Added(membership) | Self::RoleChanged(membership) | Self::Removed(membership) => {
-                membership
-            }
+            Self::Added(membership)
+            | Self::RoleChanged(membership)
+            | Self::Removed(membership)
+            | Self::Expelled(membership) => membership,
         }
     }
 }
@@ -134,7 +143,7 @@ impl Project {
             return Err(MembersViolation::LastAdmin);
         }
         self.touch_members(now);
-        let mut changes = vec![MembershipChange::Removed(removed.clone())];
+        let mut changes = vec![MembershipChange::Expelled(removed.clone())];
         let mut events = vec![Self::removal_event(
             &removed,
             expelled_by,
@@ -387,7 +396,7 @@ mod tests {
 
         assert_eq!(project.members_revision(), 3);
         let [
-            MembershipChange::Removed(removed),
+            MembershipChange::Expelled(removed),
             MembershipChange::Added(added),
         ] = &update.changes[..]
         else {
@@ -425,7 +434,7 @@ mod tests {
             .unwrap();
 
         let [
-            MembershipChange::Removed(_),
+            MembershipChange::Expelled(_),
             MembershipChange::RoleChanged(promoted),
         ] = &update.changes[..]
         else {

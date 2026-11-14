@@ -14,8 +14,8 @@
 use std::future::Future;
 
 use crate::domain::{
-    AccountId, Membership, MembershipChange, OrganizationId, Project, ProjectEvent, ProjectId,
-    ProjectKey,
+    AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
+    ProjectEvent, ProjectId, ProjectKey,
 };
 
 /// Failure of the storage behind a port (database down, disk full...).
@@ -40,6 +40,13 @@ pub enum SaveMembersOutcome {
     /// The members changed since the project was read, so nothing was
     /// saved: read them again and decide again.
     Stale,
+    /// Someone [`MembershipChange::Added`] may not work in the project's
+    /// organization, as this module's copy says, so nothing was saved.
+    NotInOrganization,
+    /// Someone [`MembershipChange::Expelled`] may work in the project's
+    /// organization again, as this module's copy says (readmitted), so
+    /// nothing was saved.
+    StillInOrganization,
 }
 
 /// Persistence of projects and their memberships.
@@ -111,6 +118,15 @@ pub trait ProjectRepository {
     /// revision at the same time, exactly one gets
     /// [`SaveMembersOutcome::Saved`]. Nothing else of the project is saved.
     ///
+    /// In the same atomic operation it checks this module's copy of who may
+    /// work in the project's organization ([`OrganizationStanding`]):
+    /// whoever is [`MembershipChange::Added`] must be able to, or the answer
+    /// is [`SaveMembersOutcome::NotInOrganization`]; whoever is
+    /// [`MembershipChange::Expelled`] must still be unable to, or the answer
+    /// is [`SaveMembersOutcome::StillInOrganization`]. Either way nothing is
+    /// stored. Saving a standing ([`Self::save_standing`]) and saving
+    /// members never overlap: one sees the other whole or not at all (D25).
+    ///
     /// A change of a membership of another project is an error and stores
     /// nothing.
     fn save_members(
@@ -119,6 +135,24 @@ pub trait ProjectRepository {
         changes: &[MembershipChange],
         events: &[ProjectEvent],
     ) -> impl Future<Output = Result<SaveMembersOutcome, StorageError>> + Send;
+
+    /// Stores this module's copy of whether an account may work in an
+    /// organization (D25), only if it [supersedes](OrganizationStanding::supersedes)
+    /// the stored one, or none is stored: an answer that arrives late never
+    /// overwrites a newer one. The check and the save are one atomic
+    /// operation, and they never overlap a [`Self::save_members`].
+    fn save_standing(
+        &self,
+        standing: &OrganizationStanding,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// The stored copy of whether `account` may work in `organization`, if
+    /// any.
+    fn find_standing(
+        &self,
+        organization: OrganizationId,
+        account: AccountId,
+    ) -> impl Future<Output = Result<Option<OrganizationStanding>, StorageError>> + Send;
 }
 
 /// What an account may do in an organization. Organizations belong to the
@@ -139,14 +173,25 @@ pub trait OrganizationAccess {
 
     /// Whether `actor` may see, open and work in the projects of
     /// `organization` it is a member of (E2-2): `OrganizationAction::
-    /// UseProjects` in the identity module. Also whether someone may be
-    /// added to a project (E3-1). An expelled member leaves its projects
-    /// (D25), and until then this says no.
+    /// UseProjects` in the identity module. An expelled member leaves its
+    /// projects (D25), and until then this says no.
     fn may_use_projects(
         &self,
         actor: AccountId,
         organization: OrganizationId,
     ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+
+    /// The standing of `account` in `organization` as the identity module
+    /// stores it now: whether it may work there and the revision of its
+    /// membership (identity's `FindMemberStanding`), or
+    /// [`OrganizationStanding::outsider`] when it is not a member. This
+    /// module keeps the answer as its own copy (D25). It reflects what is
+    /// already stored: after an expulsion is saved, the next answer sees it.
+    fn standing(
+        &self,
+        account: AccountId,
+        organization: OrganizationId,
+    ) -> impl Future<Output = Result<OrganizationStanding, StorageError>> + Send;
 
     /// The Owner of `organization`, who becomes the admin of a project
     /// whose only admin was expelled (D25): identity's

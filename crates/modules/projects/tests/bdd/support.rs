@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
 use ceiba_projects::application::ports::{EventPublisher, OrganizationAccess, StorageError};
-use ceiba_projects::domain::{AccountId, OrganizationId, ProjectEvent};
+use ceiba_projects::domain::{AccountId, OrganizationId, OrganizationStanding, ProjectEvent};
 
 /// Remembers every published event so the steps can assert on them.
 #[derive(Debug, Default)]
@@ -36,6 +36,9 @@ impl EventPublisher for RecordingEventPublisher {
 pub struct FakeOrganizationAccess {
     members: Mutex<HashSet<(AccountId, OrganizationId)>>,
     owners: Mutex<HashMap<OrganizationId, AccountId>>,
+    /// The revision of each membership, which grows with every change of
+    /// it, as in the identity module.
+    revisions: Mutex<HashMap<(AccountId, OrganizationId), u32>>,
 }
 
 impl FakeOrganizationAccess {
@@ -47,11 +50,22 @@ impl FakeOrganizationAccess {
 
     pub fn admit(&self, actor: AccountId, organization: OrganizationId) {
         self.members.lock().unwrap().insert((actor, organization));
+        self.next_revision(actor, organization);
     }
 
     /// Expelled, deactivated: the identity module now answers no.
     pub fn revoke(&self, actor: AccountId, organization: OrganizationId) {
         self.members.lock().unwrap().remove(&(actor, organization));
+        self.next_revision(actor, organization);
+    }
+
+    fn next_revision(&self, actor: AccountId, organization: OrganizationId) {
+        *self
+            .revisions
+            .lock()
+            .unwrap()
+            .entry((actor, organization))
+            .or_default() += 1;
     }
 
     fn is_member(&self, actor: AccountId, organization: OrganizationId) -> bool {
@@ -77,6 +91,28 @@ impl OrganizationAccess for FakeOrganizationAccess {
         organization: OrganizationId,
     ) -> Result<bool, StorageError> {
         Ok(self.is_member(actor, organization))
+    }
+
+    async fn standing(
+        &self,
+        account: AccountId,
+        organization: OrganizationId,
+    ) -> Result<OrganizationStanding, StorageError> {
+        let revision = self
+            .revisions
+            .lock()
+            .unwrap()
+            .get(&(account, organization))
+            .copied();
+        Ok(match revision {
+            Some(revision) => OrganizationStanding::new(
+                organization,
+                account,
+                self.is_member(account, organization),
+                revision,
+            ),
+            None => OrganizationStanding::outsider(organization, account),
+        })
     }
 
     async fn owner_of(

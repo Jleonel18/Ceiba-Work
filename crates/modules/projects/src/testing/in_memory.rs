@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::future::poll_fn;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Poll;
@@ -8,8 +9,8 @@ use crate::application::ports::{
     CreateProjectOutcome, ProjectRepository, SaveMembersOutcome, StorageError,
 };
 use crate::domain::{
-    AccountId, Membership, MembershipChange, OrganizationId, Project, ProjectEvent, ProjectId,
-    ProjectKey,
+    AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
+    ProjectEvent, ProjectId, ProjectKey,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -33,6 +34,8 @@ struct State {
     projects: Vec<Project>,
     memberships: Vec<Membership>,
     events: Vec<ProjectEvent>,
+    /// This module's copy of who may work in each organization (D25).
+    standings: HashMap<(OrganizationId, AccountId), OrganizationStanding>,
 }
 
 /// Keeps projects, memberships and events in memory instead of a database.
@@ -202,6 +205,26 @@ impl ProjectRepository for InMemoryProjectRepository {
         if stored.members_revision().checked_add(1) != Some(project.members_revision()) {
             return Ok(SaveMembersOutcome::Stale);
         }
+        let organization = stored.organization_id();
+        let may_work = |account: AccountId| {
+            state
+                .standings
+                .get(&(organization, account))
+                .is_some_and(OrganizationStanding::may_work)
+        };
+        for change in changes {
+            let account = change.membership().account_id();
+            match change {
+                MembershipChange::Added(_) if !may_work(account) => {
+                    return Ok(SaveMembersOutcome::NotInOrganization);
+                }
+                MembershipChange::Expelled(_) if may_work(account) => {
+                    return Ok(SaveMembersOutcome::StillInOrganization);
+                }
+                _ => {}
+            }
+        }
+        let stored = &state.projects[index];
         // Only the members revision and the update instant of the project.
         state.projects[index] = Project::restore(
             stored.id(),
@@ -222,11 +245,42 @@ impl ProjectRepository for InMemoryProjectRepository {
                     && stored.account_id() == membership.account_id()
             };
             state.memberships.retain(|stored| !same(stored));
-            if !matches!(change, MembershipChange::Removed(_)) {
+            if matches!(
+                change,
+                MembershipChange::Added(_) | MembershipChange::RoleChanged(_)
+            ) {
                 state.memberships.push(membership.clone());
             }
         }
         state.events.extend_from_slice(events);
         Ok(SaveMembersOutcome::Saved)
+    }
+
+    async fn save_standing(&self, standing: &OrganizationStanding) -> Result<(), StorageError> {
+        yield_now().await;
+        // Check and save under one lock: atomic, as the port requires.
+        let mut state = self.state();
+        let key = (standing.organization_id(), standing.account_id());
+        let newer = state
+            .standings
+            .get(&key)
+            .is_none_or(|stored| standing.supersedes(stored));
+        if newer {
+            state.standings.insert(key, *standing);
+        }
+        Ok(())
+    }
+
+    async fn find_standing(
+        &self,
+        organization: OrganizationId,
+        account: AccountId,
+    ) -> Result<Option<OrganizationStanding>, StorageError> {
+        yield_now().await;
+        Ok(self
+            .state()
+            .standings
+            .get(&(organization, account))
+            .copied())
     }
 }

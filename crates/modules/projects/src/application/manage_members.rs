@@ -4,8 +4,8 @@ use super::ports::{
     EventPublisher, OrganizationAccess, ProjectRepository, SaveMembersOutcome, StorageError,
 };
 use crate::domain::{
-    AccountId, MembersUpdate, MembersViolation, Membership, OrganizationId, Project, ProjectAction,
-    ProjectId, Role,
+    AccountId, MembersUpdate, MembersViolation, Membership, OrganizationId, OrganizationStanding,
+    Project, ProjectAction, ProjectId, Role,
 };
 
 /// Why an actor may not act on the members of a project.
@@ -47,14 +47,13 @@ where
     Ok(Ok(found))
 }
 
-/// Saves the update and publishes its events. `Ok(false)` when the members
-/// changed in the meantime and nothing was saved.
+/// Saves the update and publishes its events once stored.
 async fn save_and_publish<P, E>(
     projects: &P,
     events: &E,
     project: &Project,
     update: MembersUpdate,
-) -> Result<bool, StorageError>
+) -> Result<SaveMembersOutcome, StorageError>
 where
     P: ProjectRepository,
     E: EventPublisher,
@@ -62,14 +61,70 @@ where
     let outcome = projects
         .save_members(project, &update.changes, &update.events)
         .await?;
-    if outcome == SaveMembersOutcome::Stale {
-        return Ok(false);
+    if outcome == SaveMembersOutcome::Saved {
+        for event in update.events {
+            // Best effort: the event is already stored.
+            let _ = events.publish(event).await;
+        }
     }
-    for event in update.events {
-        // Best effort: the event is already stored.
-        let _ = events.publish(event).await;
+    Ok(outcome)
+}
+
+/// Refreshes this module's copy of whether `account` may work in
+/// `organization` with what the identity module stores now (D25), and
+/// returns the copy as it is stored afterwards: the newer of the two.
+async fn refresh_standing<P, O>(
+    projects: &P,
+    organizations: &O,
+    account: AccountId,
+    organization: OrganizationId,
+) -> Result<OrganizationStanding, StorageError>
+where
+    P: ProjectRepository,
+    O: OrganizationAccess,
+{
+    let current = organizations.standing(account, organization).await?;
+    projects.save_standing(&current).await?;
+    Ok(projects
+        .find_standing(organization, account)
+        .await?
+        .unwrap_or(current))
+}
+
+/// Use case: reaction to the identity module telling that a membership of
+/// an organization changed: an organization founded, someone joined or was
+/// readmitted (D25). It refreshes this module's copy of whether the account
+/// may work in the organization, which every change of the members of a
+/// project checks atomically. The composition root calls it when the event
+/// arrives; an expulsion goes to [`RemoveFromOrganizationProjects`], which
+/// refreshes it too. It can arrive late, twice or out of order: the copy
+/// keeps the newest answer.
+pub struct RefreshOrganizationStanding<'a, P, O> {
+    projects: &'a P,
+    organizations: &'a O,
+}
+
+impl<'a, P, O> RefreshOrganizationStanding<'a, P, O>
+where
+    P: ProjectRepository,
+    O: OrganizationAccess,
+{
+    pub fn new(projects: &'a P, organizations: &'a O) -> Self {
+        Self {
+            projects,
+            organizations,
+        }
     }
-    Ok(true)
+
+    /// The membership of `account` in `organization` changed.
+    pub async fn execute(
+        &self,
+        account: AccountId,
+        organization: OrganizationId,
+    ) -> Result<(), StorageError> {
+        refresh_standing(self.projects, self.organizations, account, organization).await?;
+        Ok(())
+    }
 }
 
 /// Why nobody was added to the project.
@@ -158,13 +213,9 @@ where
             project,
         )
         .await??;
-        if !self
-            .organizations
-            .may_use_projects(account, organization)
-            .await?
-        {
-            return Err(AddProjectMemberError::NotInOrganization);
-        }
+        // The freshest answer of the identity module, kept in this module's
+        // copy; the save checks the copy atomically (D25).
+        refresh_standing(self.projects, self.organizations, account, organization).await?;
         let members = self.projects.find_memberships(project.id()).await?;
         let update = project
             .add_member(
@@ -183,10 +234,14 @@ where
                 }
             })?;
         let added = update.changes[0].membership().clone();
-        if !save_and_publish(self.projects, self.events, &project, update).await? {
-            return Err(AddProjectMemberError::Changed);
+        match save_and_publish(self.projects, self.events, &project, update).await? {
+            SaveMembersOutcome::Saved => Ok(added),
+            SaveMembersOutcome::NotInOrganization => Err(AddProjectMemberError::NotInOrganization),
+            // Adding someone expels nobody, so only the members changed.
+            SaveMembersOutcome::Stale | SaveMembersOutcome::StillInOrganization => {
+                Err(AddProjectMemberError::Changed)
+            }
         }
-        Ok(added)
     }
 }
 
@@ -291,10 +346,14 @@ where
                 // Removing someone never adds anybody.
                 MembersViolation::AlreadyMember => RemoveProjectMemberError::Changed,
             })?;
-        if !save_and_publish(self.projects, self.events, &project, update).await? {
-            return Err(RemoveProjectMemberError::Changed);
+        match save_and_publish(self.projects, self.events, &project, update).await? {
+            SaveMembersOutcome::Saved => Ok(()),
+            // Removing someone adds and expels nobody, so only the members
+            // changed.
+            SaveMembersOutcome::Stale
+            | SaveMembersOutcome::NotInOrganization
+            | SaveMembersOutcome::StillInOrganization => Err(RemoveProjectMemberError::Changed),
         }
-        Ok(())
     }
 }
 
@@ -324,9 +383,12 @@ impl From<StorageError> for RemoveFromOrganizationProjectsError {
 /// arrives; it has no actor of its own, and its events carry as actor who
 /// expelled.
 ///
-/// It may arrive more than once, or late: it only removes someone who
-/// still may not work in the organization, so a delivery after a
-/// readmission changes nothing.
+/// First it refreshes this module's copy of whether the account may work
+/// in the organization, and from then on no addition of it is saved. Then
+/// it removes it from each project, and each removal is saved only while
+/// the copy still says it is expelled. So an addition saved before the
+/// copy changed is found and removed, and a reaction that arrives late,
+/// twice or after a readmission removes nothing it should not.
 pub struct RemoveFromOrganizationProjects<'a, P, O, E, C, G> {
     projects: &'a P,
     organizations: &'a O,
@@ -370,11 +432,9 @@ where
         organization: OrganizationId,
         expelled_by: AccountId,
     ) -> Result<(), RemoveFromOrganizationProjectsError> {
-        if self
-            .organizations
-            .may_use_projects(account, organization)
-            .await?
-        {
+        let standing =
+            refresh_standing(self.projects, self.organizations, account, organization).await?;
+        if standing.may_work() {
             // Readmitted before the reaction arrived: it keeps its projects.
             return Ok(());
         }
@@ -383,6 +443,8 @@ where
             .owner_of(organization)
             .await?
             .ok_or(RemoveFromOrganizationProjectsError::NoOwner)?;
+        // The Owner may take over a project: make sure the copy knows it.
+        refresh_standing(self.projects, self.organizations, owner, organization).await?;
         let projects = self
             .projects
             .find_projects_of_member(organization, account)
@@ -425,8 +487,16 @@ where
                     return Err(RemoveFromOrganizationProjectsError::NoOwner);
                 }
             };
-            if save_and_publish(self.projects, self.events, &current, update).await? {
-                return Ok(());
+            match save_and_publish(self.projects, self.events, &current, update).await? {
+                SaveMembersOutcome::Saved => return Ok(()),
+                // The members changed in the meantime: read them again.
+                SaveMembersOutcome::Stale => {}
+                // Readmitted in the meantime: it keeps this project.
+                SaveMembersOutcome::StillInOrganization => return Ok(()),
+                // Only the Owner is ever added here, and the copy knows it.
+                SaveMembersOutcome::NotInOrganization => {
+                    return Err(RemoveFromOrganizationProjectsError::NoOwner);
+                }
             }
         }
         Err(RemoveFromOrganizationProjectsError::Changed)

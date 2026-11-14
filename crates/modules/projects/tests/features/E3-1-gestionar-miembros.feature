@@ -9,7 +9,9 @@ Característica: Añadir y quitar miembros del proyecto
   responde sí o no (D24). Al quitar a alguien se borra su membresía; su
   historial queda en los eventos (D25). Quien es expulsado de la
   organización sale de todos sus proyectos en ella, y si era el único admin
-  de alguno, el owner de la organización queda como admin (D25).
+  de alguno, el owner de la organización queda como admin (D25). Al
+  readmitirlo no los recupera: un admin de cada proyecto tiene que volver a
+  añadirlo.
 
   Antecedentes:
     Dado la organización "Acme"
@@ -209,6 +211,19 @@ Característica: Añadir y quitar miembros del proyecto
     Dado que "marta" añadió a "luis" al proyecto "APP" como miembro
     Cuando el aviso de que "ana" expulsó a "luis" de "Acme" llega dos veces
     Entonces "luis" no es miembro del proyecto "APP"
+    Y se emite un solo evento "MemberRemoved"
+
+  Escenario: Si lo expulsan mientras lo añaden, no queda en el proyecto
+    Cuando "ana" expulsa a "luis" de "Acme" mientras "marta" lo añade al proyecto "APP" como miembro
+    Entonces "luis" no es miembro del proyecto "APP"
+
+  Escenario: Un aviso de expulsión que llega tarde no quita el acceso que se dio después
+    Dado que "marta" añadió a "luis" al proyecto "APP" como miembro
+    Y que "ana" expulsó a "luis" de "Acme"
+    Y que "ana" readmitió a "luis" en "Acme"
+    Y que "marta" añadió a "luis" al proyecto "APP" como solo lectura
+    Cuando llega tarde otra vez el aviso de que "ana" expulsó a "luis" de "Acme"
+    Entonces "luis" es solo lectura del proyecto "APP"
     Y se emite un solo evento "MemberRemoved"
 
   Escenario: Al readmitirlo en la organización no recupera sus proyectos
