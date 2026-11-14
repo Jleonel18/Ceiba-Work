@@ -2,8 +2,8 @@ use ceiba_projects::application::ports::{
     CreateProjectOutcome, ProjectRepository, SaveMembersOutcome, StorageError,
 };
 use ceiba_projects::domain::{
-    AccountId, Membership, MembershipChange, OrganizationId, Project, ProjectEvent, ProjectId,
-    ProjectKey,
+    AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
+    ProjectEvent, ProjectId, ProjectKey,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -15,7 +15,7 @@ use crate::error::{into_project_error, project_storage_error};
 use crate::event_row::project_event_row;
 use crate::project_row::{
     ProjectColumns, check_changes_of, check_membership_of, membership_from_columns,
-    project_from_columns, role_to_text, template_to_text,
+    project_from_columns, role_to_text, standing_from_columns, template_to_text,
 };
 
 /// Projects in the `project` table of a PostgreSQL database, their memberships
@@ -99,6 +99,30 @@ async fn delete_membership(
         ));
     }
     Ok(())
+}
+
+/// Whether `account` may work in `organization`, as this module's copy
+/// (`organization_standing`) says; no copy means it may not.
+/// The row read stays locked until the transaction ends, so saving a
+/// standing waits for it, or it waits for the standing and reads it: the
+/// two never overlap (D25). A missing row locks nothing, but a standing
+/// saved for it afterwards cannot change a decision already refused.
+async fn may_work_in(
+    transaction: &mut Transaction<'_, Postgres>,
+    organization: OrganizationId,
+    account: AccountId,
+) -> Result<bool, StorageError> {
+    let may_work: Option<bool> = sqlx::query_scalar(
+        "SELECT may_work FROM organization_standing
+         WHERE organization_id = $1::uuid AND account_id = $2::uuid
+         FOR SHARE",
+    )
+    .bind(organization.as_id().to_string())
+    .bind(account.as_id().to_string())
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(project_storage_error)?;
+    Ok(may_work == Some(true))
 }
 
 impl ProjectRepository for PostgresProjectRepository {
@@ -271,6 +295,28 @@ impl ProjectRepository for PostgresProjectRepository {
             return Ok(SaveMembersOutcome::Stale);
         }
 
+        // Whoever is added must be able to work in the organization, and
+        // whoever leaves for an expulsion must still be unable to, as this
+        // module's copy says.
+        for change in changes {
+            let account = change.membership().account_id();
+            match change {
+                MembershipChange::Added(_)
+                    if !may_work_in(&mut transaction, project.organization_id(), account)
+                        .await? =>
+                {
+                    return Ok(SaveMembersOutcome::NotInOrganization);
+                }
+                MembershipChange::Expelled(_)
+                    if may_work_in(&mut transaction, project.organization_id(), account)
+                        .await? =>
+                {
+                    return Ok(SaveMembersOutcome::StillInOrganization);
+                }
+                _ => {}
+            }
+        }
+
         for change in changes {
             match change {
                 MembershipChange::Added(membership) => {
@@ -279,7 +325,7 @@ impl ProjectRepository for PostgresProjectRepository {
                 MembershipChange::RoleChanged(membership) => {
                     update_membership(&mut transaction, membership).await?;
                 }
-                MembershipChange::Removed(membership) => {
+                MembershipChange::Removed(membership) | MembershipChange::Expelled(membership) => {
                     delete_membership(&mut transaction, membership).await?;
                 }
             }
@@ -291,6 +337,52 @@ impl ProjectRepository for PostgresProjectRepository {
         }
         transaction.commit().await.map_err(project_storage_error)?;
         Ok(SaveMembersOutcome::Saved)
+    }
+    async fn save_standing(&self, standing: &OrganizationStanding) -> Result<(), StorageError> {
+        // One statement, so check and save are atomic: a stored standing is
+        // only replaced by a greater version.
+        sqlx::query(
+            "INSERT INTO organization_standing (organization_id, account_id, may_work, version)
+             VALUES ($1::uuid, $2::uuid, $3, $4)
+             ON CONFLICT (organization_id, account_id) DO UPDATE
+             SET may_work = excluded.may_work, version = excluded.version
+             WHERE organization_standing.version < excluded.version",
+        )
+        .bind(standing.organization_id().as_id().to_string())
+        .bind(standing.account_id().as_id().to_string())
+        .bind(standing.may_work())
+        .bind(i64::from(standing.version()))
+        .execute(&self.pool)
+        .await
+        .map_err(project_storage_error)?;
+        Ok(())
+    }
+
+    async fn find_standing(
+        &self,
+        organization: OrganizationId,
+        account: AccountId,
+    ) -> Result<Option<OrganizationStanding>, StorageError> {
+        let row = sqlx::query(
+            "SELECT organization_id::text AS organization_id, account_id::text AS account_id,
+                    may_work, version
+             FROM organization_standing
+             WHERE organization_id = $1::uuid AND account_id = $2::uuid",
+        )
+        .bind(organization.as_id().to_string())
+        .bind(account.as_id().to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(project_storage_error)?;
+        row.map(|row| {
+            standing_from_columns(
+                &text(&row, "organization_id")?,
+                &text(&row, "account_id")?,
+                row.try_get("may_work").map_err(project_storage_error)?,
+                integer(&row, "version")?,
+            )
+        })
+        .transpose()
     }
 }
 

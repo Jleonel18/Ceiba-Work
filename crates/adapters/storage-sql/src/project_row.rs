@@ -4,8 +4,8 @@
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::application::ports::StorageError;
 use ceiba_projects::domain::{
-    AccountId, Membership, MembershipChange, OrganizationId, Project, ProjectId, ProjectKey,
-    ProjectName, ProjectTemplate, Role,
+    AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
+    ProjectId, ProjectKey, ProjectName, ProjectTemplate, Role,
 };
 
 use crate::error::project_storage_error;
@@ -153,4 +153,23 @@ pub(crate) fn check_changes_of(
         ));
     }
     Ok(())
+}
+
+/// Rebuilds this module's copy of whether an account may work in an
+/// organization from the values of its row.
+pub(crate) fn standing_from_columns(
+    organization_id: &str,
+    account_id: &str,
+    may_work: bool,
+    version: i64,
+) -> Result<OrganizationStanding, StorageError> {
+    let version = u32::try_from(version).map_err(|_| {
+        project_storage_error(format!("stored standing version {version} is not valid"))
+    })?;
+    Ok(OrganizationStanding::new(
+        OrganizationId::new(id_from_text(organization_id, "organization")?),
+        AccountId::new(id_from_text(account_id, "account")?),
+        may_work,
+        version,
+    ))
 }

@@ -142,6 +142,41 @@ impl TestDatabase {
         }
     }
 
+    /// Stores a new account as a member of `organization` with a
+    /// connection of its own, behind the adapter's back, as the identity
+    /// module would. Returns its identifier.
+    fn member_of(&self) -> impl AsyncFn(projects::OrganizationId) -> projects::AccountId {
+        async |organization: projects::OrganizationId| {
+            let account = Id::new_v7(Timestamp::UNIX_EPOCH);
+            let now = "2026-11-13T10:00:00.000Z";
+            let pool = PgPool::connect(&self.url).await.unwrap();
+            sqlx::query(
+                "INSERT INTO account
+                     (id, username, email, password_hash, credential_version, active,
+                      created_at, updated_at)
+                 VALUES ($1::uuid, $1, $1, 'hash', 1, true, $2::timestamptz, $2::timestamptz)",
+            )
+            .bind(account.to_string())
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO organization_member
+                     (organization_id, account_id, role, revision, created_at, updated_at)
+                 VALUES ($1::uuid, $2::uuid, 'member', 1, $3::timestamptz, $3::timestamptz)",
+            )
+            .bind(organization.as_id().to_string())
+            .bind(account.to_string())
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            pool.close().await;
+            projects::AccountId::new(account)
+        }
+    }
+
     /// Reads the stored events with a connection of its own, behind the
     /// adapter's back.
     fn stored_event_ids(&self) -> impl AsyncFn() -> Vec<Id> {
@@ -1061,6 +1096,7 @@ async fn project_a_change_of_the_members_is_read_back() {
     project_contract::a_change_of_the_members_is_read_back(
         &database.storage.projects(),
         database.organization_with_member(),
+        database.member_of(),
     )
     .await;
     database.drop().await;
@@ -1074,6 +1110,7 @@ async fn project_a_change_of_the_members_is_stored_with_its_events() {
     project_contract::a_change_of_the_members_is_stored_with_its_events(
         &database.storage.projects(),
         database.organization_with_member(),
+        database.member_of(),
         database.stored_event_ids(),
     )
     .await;
@@ -1088,6 +1125,7 @@ async fn project_a_change_of_the_members_read_before_another_stores_nothing() {
     project_contract::a_change_of_the_members_read_before_another_stores_nothing(
         &database.storage.projects(),
         database.organization_with_member(),
+        database.member_of(),
         database.stored_event_ids(),
     )
     .await;
@@ -1102,6 +1140,7 @@ async fn project_of_two_changes_of_the_members_at_once_only_one_is_saved() {
     project_contract::of_two_changes_of_the_members_at_once_only_one_is_saved(
         &database.storage.projects(),
         database.organization_with_member(),
+        database.member_of(),
         database.stored_event_ids(),
     )
     .await;
@@ -1116,7 +1155,51 @@ async fn project_a_change_of_a_membership_of_another_project_is_an_error() {
     project_contract::a_change_of_a_membership_of_another_project_is_an_error(
         &database.storage.projects(),
         database.organization_with_member(),
+        database.member_of(),
         database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_someone_who_may_not_work_in_the_organization_is_not_added() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::someone_who_may_not_work_in_the_organization_is_not_added(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_someone_who_may_work_in_the_organization_again_is_not_removed_for_an_expulsion() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::someone_who_may_work_in_the_organization_again_is_not_removed_for_an_expulsion(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_standing_is_kept_only_when_newer() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_standing_is_kept_only_when_newer(
+        &database.storage.projects(),
+        database.organization_with_member(),
     )
     .await;
     database.drop().await;
