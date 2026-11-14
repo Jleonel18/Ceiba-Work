@@ -209,3 +209,16 @@ fn a_creator_whose_membership_would_not_count_creates_nothing() {
         ),
     );
 }
+
+#[test]
+fn a_change_by_an_actor_whose_membership_no_longer_counts_stores_nothing() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(
+        contract::a_change_by_an_actor_whose_membership_no_longer_counts_stores_nothing(
+            &repository,
+            organization_with_member,
+            member_of,
+            stored_event_ids(&repository),
+        ),
+    );
+}

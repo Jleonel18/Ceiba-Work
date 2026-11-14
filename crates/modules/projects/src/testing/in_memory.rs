@@ -56,6 +56,22 @@ impl InMemoryProjectRepository {
         self.state().events.iter().map(ProjectEvent::id).collect()
     }
 
+    /// Stores `standing` at once, as [`ProjectRepository::save_standing`]
+    /// would: only if it is newer than the stored one. For tests that need
+    /// the copy to change at an exact moment, between two calls of a use
+    /// case.
+    pub fn put_standing(&self, standing: OrganizationStanding) {
+        let mut state = self.state();
+        let key = (standing.organization_id(), standing.account_id());
+        let newer = state
+            .standings
+            .get(&key)
+            .is_none_or(|stored| standing.supersedes(stored));
+        if newer {
+            state.standings.insert(key, standing);
+        }
+    }
+
     /// How many projects of the organization are stored.
     pub fn project_count(&self, organization: OrganizationId) -> usize {
         self.state()
@@ -189,10 +205,13 @@ impl ProjectRepository for InMemoryProjectRepository {
         project: &Project,
         changes: &[MembershipChange],
         events: &[ProjectEvent],
+        authority: Option<&Membership>,
     ) -> Result<SaveMembersOutcome, StorageError> {
         if changes
             .iter()
-            .any(|change| change.membership().project_id() != project.id())
+            .map(MembershipChange::membership)
+            .chain(authority)
+            .any(|membership| membership.project_id() != project.id())
         {
             return Err(StorageError {
                 message: "a membership belongs to another project".to_owned(),
@@ -213,8 +232,17 @@ impl ProjectRepository for InMemoryProjectRepository {
             return Ok(SaveMembersOutcome::Stale);
         }
         let organization = stored.organization_id();
-        // Each change is checked against this module's copy of the
-        // organization, under the same lock (D25).
+        // The actor's membership, then each change, is checked against this
+        // module's copy of the organization, under the same lock (D25).
+        if let Some(authority) = authority {
+            let counts = state
+                .standings
+                .get(&(organization, authority.account_id()))
+                .is_some_and(|standing| authority.is_valid_under(standing));
+            if !counts {
+                return Ok(SaveMembersOutcome::AuthorityLost);
+            }
+        }
         for change in changes {
             let membership = change.membership();
             let standing = state

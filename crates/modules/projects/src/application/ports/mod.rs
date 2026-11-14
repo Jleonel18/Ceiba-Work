@@ -52,6 +52,10 @@ pub enum SaveMembersOutcome {
     /// module's copy (it may work in the organization within the admission
     /// it was granted in), so nothing was saved.
     StillValid,
+    /// The membership the actor was authorized with no longer counts under
+    /// this module's copy: it was expelled, or readmitted, after the use
+    /// case checked it. Nothing was saved.
+    AuthorityLost,
 }
 
 /// Persistence of projects and their memberships.
@@ -138,6 +142,15 @@ pub trait ProjectRepository {
     /// is stored. Saving a standing ([`Self::save_standing`]) and saving
     /// members never overlap: one sees the other whole or not at all (D25).
     ///
+    /// `authority` is the membership of the project the actor was
+    /// authorized with, if a person acts (a reaction to an event has none).
+    /// In the same atomic operation it must still count under the copy, or
+    /// the answer is [`SaveMembersOutcome::AuthorityLost`] and nothing is
+    /// stored: whoever loses access to the organization while a change is
+    /// in flight cannot complete it. The members revision already ensures it
+    /// was not changed since it was read. A membership of another project
+    /// is an error.
+    ///
     /// A change of a membership of another project is an error and stores
     /// nothing.
     fn save_members(
@@ -145,6 +158,7 @@ pub trait ProjectRepository {
         project: &Project,
         changes: &[MembershipChange],
         events: &[ProjectEvent],
+        authority: Option<&Membership>,
     ) -> impl Future<Output = Result<SaveMembersOutcome, StorageError>> + Send;
 
     /// Stores this module's copy of whether an account may work in an

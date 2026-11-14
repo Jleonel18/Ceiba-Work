@@ -118,11 +118,16 @@ impl Project {
     }
 
     /// An admin of the project removes `account` from it (E3-1), maybe
-    /// themselves; never the last admin. Whether the admin may is checked
-    /// by the use case.
+    /// themselves; never the last admin that counts. `standings` are the
+    /// standings of the admins of the project in its organization: an
+    /// admin whose membership does not count under its standing, or that
+    /// has none here, is no admin (D25). Whether the actor may is checked by
+    /// the use case.
+    #[allow(clippy::too_many_arguments)]
     pub fn remove_member(
         &mut self,
         members: &[Membership],
+        standings: &[OrganizationStanding],
         account: AccountId,
         removed_by: AccountId,
         event_id: Id,
@@ -132,7 +137,7 @@ impl Project {
             .membership_in(members, account)
             .ok_or(MembersViolation::NotMember)?
             .clone();
-        if self.is_last_admin(members, &removed) {
+        if self.is_last_admin(members, standings, &removed) {
             return Err(MembersViolation::LastAdmin);
         }
         self.touch_members(now);
@@ -147,7 +152,8 @@ impl Project {
     /// longer counts under it (D25): the account was expelled from the
     /// organization, or readmitted since the membership was granted. A
     /// membership that still counts is left alone ([`MembersViolation::
-    /// StillValid`]). If it was the only admin, the Owner of the
+    /// StillValid`]). If it was an admin and no other admin counts under
+    /// `standings` (those of the admins of the project), the Owner of the
     /// organization (`owner`) becomes the admin: added within its own
     /// admission, or given the role if already a member. The events carry
     /// `revoked_by` as their actor, who expelled or readmitted;
@@ -156,6 +162,7 @@ impl Project {
     pub fn revoke_member(
         &mut self,
         members: &[Membership],
+        standings: &[OrganizationStanding],
         standing: &OrganizationStanding,
         owner: &OrganizationStanding,
         revoked_by: AccountId,
@@ -171,7 +178,7 @@ impl Project {
         if removed.is_valid_under(standing) {
             return Err(MembersViolation::StillValid);
         }
-        let needs_successor = self.is_last_admin(members, &removed);
+        let needs_successor = self.is_last_admin(members, standings, &removed);
         // The Owner cannot be expelled, so it never succeeds itself.
         if needs_successor && owner.account_id() == account {
             return Err(MembersViolation::LastAdmin);
@@ -233,13 +240,24 @@ impl Project {
         })
     }
 
-    /// Whether `membership` is the only admin among `members`.
-    fn is_last_admin(&self, members: &[Membership], membership: &Membership) -> bool {
+    /// Whether `membership` is an admin and no other admin among `members`
+    /// counts under `standings`: removing it would leave no admin who can
+    /// act. An admin whose membership was granted before its current
+    /// admission, or that has no standing here, does not count.
+    fn is_last_admin(
+        &self,
+        members: &[Membership],
+        standings: &[OrganizationStanding],
+        membership: &Membership,
+    ) -> bool {
         membership.role() == Role::Admin
             && !members.iter().any(|other| {
                 other.project_id() == self.id()
                     && other.account_id() != membership.account_id()
                     && other.role() == Role::Admin
+                    && standings
+                        .iter()
+                        .any(|standing| other.is_valid_under(standing))
             })
     }
 
@@ -484,8 +502,10 @@ mod tests {
         let (mut project, mut members) = project_of(&acme, &marta);
         add(&mut project, &mut members, &luis, Role::Member);
 
+        let standings = [marta, luis];
         let removal = project.remove_member(
             &members,
+            &standings,
             marta.account_id(),
             marta.account_id(),
             new_id(),
@@ -497,6 +517,7 @@ mod tests {
         let update = project
             .remove_member(
                 &members,
+                &standings,
                 luis.account_id(),
                 marta.account_id(),
                 new_id(),
@@ -523,9 +544,11 @@ mod tests {
         let (mut project, mut members) = project_of(&acme, &marta);
         add(&mut project, &mut members, &luis, Role::Admin);
 
+        let standings = [marta, luis];
         let update = project
             .remove_member(
                 &members,
+                &standings,
                 marta.account_id(),
                 marta.account_id(),
                 new_id(),
@@ -542,8 +565,10 @@ mod tests {
         let marta = acme.member();
         let (mut project, members) = project_of(&acme, &marta);
 
+        let standings = [marta];
         let removal = project.remove_member(
             &members,
+            &standings,
             AccountId::new(new_id()),
             marta.account_id(),
             new_id(),
@@ -562,9 +587,11 @@ mod tests {
         let (mut project, mut members) = project_of(&acme, &marta);
         add(&mut project, &mut members, &luis, Role::Member);
 
+        let standings = [expelled(&marta), luis, owner];
         let update = project
             .revoke_member(
                 &members,
+                &standings,
                 &expelled(&marta),
                 &owner,
                 owner.account_id(),
@@ -606,9 +633,11 @@ mod tests {
         let (mut project, mut members) = project_of(&acme, &marta);
         add(&mut project, &mut members, &owner, Role::ReadOnly);
 
+        let standings = [expelled(&marta), owner];
         let update = project
             .revoke_member(
                 &members,
+                &standings,
                 &expelled(&marta),
                 &owner,
                 owner.account_id(),
@@ -640,9 +669,11 @@ mod tests {
         let (mut project, mut members) = project_of(&acme, &marta);
         add(&mut project, &mut members, &luis, Role::Admin);
 
+        let standings = [expelled(&marta), luis, owner];
         let update = project
             .revoke_member(
                 &members,
+                &standings,
                 &expelled(&marta),
                 &owner,
                 owner.account_id(),
@@ -667,9 +698,11 @@ mod tests {
 
         // Granted before: revoked, even though it may work again.
         let mut revoked = project.clone();
+        let standings = [marta, again];
         let update = revoked
             .revoke_member(
                 &members,
+                &standings,
                 &again,
                 &marta,
                 marta.account_id(),
@@ -696,6 +729,7 @@ mod tests {
         ];
         let kept = project.revoke_member(
             &regranted,
+            &standings,
             &again,
             &marta,
             marta.account_id(),
@@ -712,8 +746,10 @@ mod tests {
         let marta = acme.member();
         let (mut project, members) = project_of(&acme, &marta);
 
+        let standings = [marta];
         let removal = project.revoke_member(
             &members,
+            &standings,
             &expelled(&acme.member()),
             &marta,
             marta.account_id(),
@@ -724,5 +760,47 @@ mod tests {
 
         assert_eq!(removal, Err(MembersViolation::NotMember));
         assert_eq!(project.members_revision(), 1);
+    }
+
+    #[test]
+    fn an_admin_whose_membership_no_longer_counts_is_no_admin() {
+        let acme = Organization::new();
+        let marta = acme.member();
+        let luis = acme.member();
+        let owner = acme.member();
+        let (mut project, mut members) = project_of(&acme, &marta);
+        add(&mut project, &mut members, &luis, Role::Admin);
+        // Readmitted: its admin membership, granted before, no longer counts.
+        let standings = [marta, readmitted(&luis), owner];
+
+        let removal = project.remove_member(
+            &members,
+            &standings,
+            marta.account_id(),
+            marta.account_id(),
+            new_id(),
+            later(),
+        );
+        assert_eq!(removal, Err(MembersViolation::LastAdmin));
+
+        // Nor does it stop the Owner from taking over the only admin's place.
+        let standings = [expelled(&marta), readmitted(&luis), owner];
+        let update = project
+            .revoke_member(
+                &members,
+                &standings,
+                &expelled(&marta),
+                &owner,
+                owner.account_id(),
+                new_id(),
+                new_id(),
+                later(),
+            )
+            .unwrap();
+        assert!(matches!(
+            &update.changes[..],
+            [MembershipChange::Revoked(_), MembershipChange::Added(added)]
+                if added.account_id() == owner.account_id() && added.role() == Role::Admin
+        ));
     }
 }

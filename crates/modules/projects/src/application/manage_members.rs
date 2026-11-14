@@ -3,7 +3,7 @@ use ceiba_kernel::{Clock, IdGenerator};
 use super::ports::{
     EventPublisher, OrganizationAccess, ProjectRepository, SaveMembersOutcome, StorageError,
 };
-use super::standing::refresh_standing;
+use super::standing::{admin_standings, refresh_standing};
 use crate::domain::{
     AccountId, MembersUpdate, MembersViolation, Membership, MembershipChange, OrganizationId,
     OrganizationStanding, Project, ProjectAction, ProjectId, Role,
@@ -15,7 +15,8 @@ enum Refusal {
     NotFound,
 }
 
-/// The project `actor` manages the members of, if it may (D24, D25): it
+/// The project `actor` manages the members of, with the membership it is
+/// authorized with, if it may (D24, D25): it
 /// may work in the organization, as the identity module says now; its
 /// membership of the project counts (otherwise «not found», so nobody
 /// learns which projects exist); and its role allows managing members.
@@ -25,7 +26,7 @@ async fn project_managed_by<P, O>(
     actor: AccountId,
     organization: OrganizationId,
     project: ProjectId,
-) -> Result<Result<Project, Refusal>, StorageError>
+) -> Result<Result<(Project, Membership), Refusal>, StorageError>
 where
     P: ProjectRepository,
     O: OrganizationAccess,
@@ -52,22 +53,25 @@ where
     if !membership.role().allows(ProjectAction::ManageMembers) {
         return Ok(Err(Refusal::NotAllowed));
     }
-    Ok(Ok(found))
+    Ok(Ok((found, membership)))
 }
 
-/// Saves the update and publishes its events once stored.
+/// Saves the update and publishes its events once stored. `authority` is
+/// the membership the actor was authorized with, which the storage checks
+/// again in the same atomic save (D25); a reaction has none.
 async fn save_and_publish<P, E>(
     projects: &P,
     events: &E,
     project: &Project,
     update: MembersUpdate,
+    authority: Option<&Membership>,
 ) -> Result<SaveMembersOutcome, StorageError>
 where
     P: ProjectRepository,
     E: EventPublisher,
 {
     let outcome = projects
-        .save_members(project, &update.changes, &update.events)
+        .save_members(project, &update.changes, &update.events, authority)
         .await?;
     if outcome == SaveMembersOutcome::Saved {
         for event in update.events {
@@ -191,7 +195,7 @@ where
         account: AccountId,
         role: Role,
     ) -> Result<Membership, AddProjectMemberError> {
-        let mut project = project_managed_by(
+        let (mut project, authority) = project_managed_by(
             self.projects,
             self.organizations,
             actor,
@@ -230,8 +234,18 @@ where
                 _ => None,
             })
             .ok_or(AddProjectMemberError::Changed)?;
-        match save_and_publish(self.projects, self.events, &project, update).await? {
+        match save_and_publish(
+            self.projects,
+            self.events,
+            &project,
+            update,
+            Some(&authority),
+        )
+        .await?
+        {
             SaveMembersOutcome::Saved => Ok(added),
+            // Expelled, or readmitted, while the change was in flight.
+            SaveMembersOutcome::AuthorityLost => Err(AddProjectMemberError::NotAllowed),
             SaveMembersOutcome::NotInOrganization => Err(AddProjectMemberError::NotInOrganization),
             // Adding someone revokes nothing, so the members or the
             // admission changed.
@@ -320,7 +334,7 @@ where
         project: ProjectId,
         account: AccountId,
     ) -> Result<(), RemoveProjectMemberError> {
-        let mut project = project_managed_by(
+        let (mut project, authority) = project_managed_by(
             self.projects,
             self.organizations,
             actor,
@@ -329,9 +343,12 @@ where
         )
         .await??;
         let members = self.projects.find_memberships(project.id()).await?;
+        let standings =
+            admin_standings(self.projects, self.organizations, &members, organization).await?;
         let update = project
             .remove_member(
                 &members,
+                &standings,
                 account,
                 actor,
                 self.ids.generate(),
@@ -345,8 +362,18 @@ where
                 | MembersViolation::NotInOrganization
                 | MembersViolation::StillValid => RemoveProjectMemberError::Changed,
             })?;
-        match save_and_publish(self.projects, self.events, &project, update).await? {
+        match save_and_publish(
+            self.projects,
+            self.events,
+            &project,
+            update,
+            Some(&authority),
+        )
+        .await?
+        {
             SaveMembersOutcome::Saved => Ok(()),
+            // Expelled, or readmitted, while the change was in flight.
+            SaveMembersOutcome::AuthorityLost => Err(RemoveProjectMemberError::NotAllowed),
             // Removing someone adds and expels nobody, so only the members
             // changed.
             SaveMembersOutcome::Stale
@@ -473,8 +500,11 @@ where
                 .find_standing(organization, account)
                 .await?
                 .unwrap_or_else(|| OrganizationStanding::outsider(organization, account));
+            let standings =
+                admin_standings(self.projects, self.organizations, &members, organization).await?;
             let update = match current.revoke_member(
                 &members,
+                &standings,
                 &standing,
                 owner,
                 actor,
@@ -497,10 +527,13 @@ where
                     return Err(RemoveFromOrganizationProjectsError::NoOwner);
                 }
             };
-            match save_and_publish(self.projects, self.events, &current, update).await? {
+            // A reaction has no actor of its own to authorize.
+            match save_and_publish(self.projects, self.events, &current, update, None).await? {
                 SaveMembersOutcome::Saved => return Ok(()),
                 // The members or the copy changed in the meantime: read again.
-                SaveMembersOutcome::Stale | SaveMembersOutcome::StillValid => {}
+                SaveMembersOutcome::Stale
+                | SaveMembersOutcome::StillValid
+                | SaveMembersOutcome::AuthorityLost => {}
                 // Only the Owner is ever added here, and the copy knows it.
                 SaveMembersOutcome::NotInOrganization => {
                     return Err(RemoveFromOrganizationProjectsError::NoOwner);

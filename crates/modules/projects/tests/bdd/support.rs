@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
 use ceiba_projects::application::ports::{EventPublisher, OrganizationAccess, StorageError};
 use ceiba_projects::domain::{AccountId, OrganizationId, OrganizationStanding, ProjectEvent};
+use ceiba_projects::testing::InMemoryProjectRepository;
 
 /// Remembers every published event so the steps can assert on them.
 #[derive(Debug, Default)]
@@ -42,6 +43,18 @@ pub struct FakeOrganizationAccess {
     /// The revision at which the current admission of each member began:
     /// when it joined, or when it was last readmitted.
     admissions: Mutex<HashMap<(AccountId, OrganizationId), u32>>,
+    /// An expulsion to happen right after the next time the standing of an
+    /// account is asked and it may work: in the middle of a use case.
+    expulsion: Mutex<Option<Expulsion>>,
+}
+
+/// An expulsion that happens in the identity module, and whose reaction
+/// refreshes this module's copy, between two steps of a use case.
+#[derive(Debug)]
+struct Expulsion {
+    account: AccountId,
+    organization: OrganizationId,
+    projects: InMemoryProjectRepository,
 }
 
 impl FakeOrganizationAccess {
@@ -60,6 +73,22 @@ impl FakeOrganizationAccess {
             .lock()
             .unwrap()
             .insert((actor, organization), revision);
+    }
+
+    /// `account` is expelled from `organization` right after the next time
+    /// its standing is asked and it may work, and the copy in `projects` is
+    /// refreshed at once, as the reaction to the expulsion would.
+    pub fn expel_after_standing_check(
+        &self,
+        account: AccountId,
+        organization: OrganizationId,
+        projects: &InMemoryProjectRepository,
+    ) {
+        *self.expulsion.lock().unwrap() = Some(Expulsion {
+            account,
+            organization,
+            projects: projects.clone(),
+        });
     }
 
     /// Expelled, deactivated: the identity module now answers no.
@@ -97,6 +126,41 @@ impl OrganizationAccess for FakeOrganizationAccess {
         account: AccountId,
         organization: OrganizationId,
     ) -> Result<OrganizationStanding, StorageError> {
+        let answer = self.current_standing(account, organization);
+        let due = answer.may_work()
+            && self
+                .expulsion
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|expulsion| {
+                    (expulsion.account, expulsion.organization) == (account, organization)
+                });
+        if due && let Some(expulsion) = self.expulsion.lock().unwrap().take() {
+            self.revoke(account, organization);
+            expulsion
+                .projects
+                .put_standing(self.current_standing(account, organization));
+        }
+        Ok(answer)
+    }
+
+    async fn owner_of(
+        &self,
+        organization: OrganizationId,
+    ) -> Result<Option<AccountId>, StorageError> {
+        Ok(self.owners.lock().unwrap().get(&organization).copied())
+    }
+}
+
+impl FakeOrganizationAccess {
+    /// What the identity module stores now about `account` in
+    /// `organization`.
+    fn current_standing(
+        &self,
+        account: AccountId,
+        organization: OrganizationId,
+    ) -> OrganizationStanding {
         let revision = self
             .revisions
             .lock()
@@ -110,7 +174,7 @@ impl OrganizationAccess for FakeOrganizationAccess {
             .get(&(account, organization))
             .copied()
             .unwrap_or_default();
-        Ok(match revision {
+        match revision {
             Some(revision) => OrganizationStanding::new(
                 organization,
                 account,
@@ -119,14 +183,7 @@ impl OrganizationAccess for FakeOrganizationAccess {
                 admission,
             ),
             None => OrganizationStanding::outsider(organization, account),
-        })
-    }
-
-    async fn owner_of(
-        &self,
-        organization: OrganizationId,
-    ) -> Result<Option<AccountId>, StorageError> {
-        Ok(self.owners.lock().unwrap().get(&organization).copied())
+        }
     }
 }
 

@@ -939,3 +939,28 @@ async fn notice_arrives(
     let organization = organization(world, &organization_name);
     react_to_expulsion(world, account, organization, actor).await;
 }
+
+#[when(
+    expr = "{string} expulsa a {string} de {string} justo después de que {string} empiece a añadir a {string} al proyecto {string} como {}"
+)]
+// One argument per value of the sentence: cucumber passes them this way.
+#[allow(clippy::too_many_arguments)]
+async fn expelled_right_after_authorization(
+    world: &mut ProjectsWorld,
+    _expelled_by: String,
+    expelled: String,
+    organization_name: String,
+    actor: String,
+    username: String,
+    key: String,
+    role: String,
+) {
+    let expelled = account(world, &expelled);
+    let organization = organization(world, &organization_name);
+    // Right after the use case checks the actor's standing, before it saves.
+    world
+        .organization_access
+        .expel_after_standing_check(expelled, organization, &world.projects);
+    let result = add_member(world, &actor, &username, &key, &role).await;
+    world.member_operation = Some(result);
+}

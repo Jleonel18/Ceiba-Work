@@ -362,13 +362,24 @@ fn adding(
     (changed, update)
 }
 
+/// Saves the update as a reaction does, with no actor to authorize.
 async fn save_members<R: ProjectRepository>(
     repository: &R,
     project: &Project,
     update: &MembersUpdate,
 ) -> SaveMembersOutcome {
+    save_members_by(repository, project, update, None).await
+}
+
+/// Saves the update as a person does, authorized with `authority`.
+async fn save_members_by<R: ProjectRepository>(
+    repository: &R,
+    project: &Project,
+    update: &MembersUpdate,
+    authority: Option<&Membership>,
+) -> SaveMembersOutcome {
     repository
-        .save_members(project, &update.changes, &update.events)
+        .save_members(project, &update.changes, &update.events, authority)
         .await
         .unwrap()
 }
@@ -476,7 +487,7 @@ pub async fn a_change_of_the_members_is_read_back<R: ProjectRepository>(
     let organization = created.project.organization_id();
     let marta = created.admin.account_id();
 
-    // Someone added.
+    // Someone added, by the admin, whose membership counts.
     let (project, update) = adding(
         &created.project,
         std::slice::from_ref(&created.admin),
@@ -484,7 +495,7 @@ pub async fn a_change_of_the_members_is_read_back<R: ProjectRepository>(
         Role::ReadOnly,
     );
     assert_eq!(
-        save_members(repository, &project, &update).await,
+        save_members_by(repository, &project, &update, Some(&created.admin)).await,
         SaveMembersOutcome::Saved
     );
     let added = update.changes[0].membership().clone();
@@ -511,6 +522,7 @@ pub async fn a_change_of_the_members_is_read_back<R: ProjectRepository>(
     let update = succeeded
         .revoke_member(
             &members,
+            &[expelled, luis],
             &expelled,
             &luis,
             luis.account_id(),
@@ -675,7 +687,7 @@ pub async fn a_change_of_a_membership_of_another_project_is_an_error<R: ProjectR
     );
 
     let result = repository
-        .save_members(&changed, &update.changes, &update.events)
+        .save_members(&changed, &update.changes, &update.events, None)
         .await;
 
     assert!(result.is_err());
@@ -778,6 +790,7 @@ pub async fn a_membership_is_revoked_only_while_it_does_not_count<R: ProjectRepo
     let revocation = revoked
         .revoke_member(
             &members,
+            &[marta, readmitted],
             &readmitted,
             &marta,
             marta.account_id(),
@@ -816,6 +829,7 @@ pub async fn a_membership_is_revoked_only_while_it_does_not_count<R: ProjectRepo
     let late_revocation = late
         .revoke_member(
             &members,
+            &[marta, expelled],
             &expelled,
             &marta,
             marta.account_id(),
@@ -838,4 +852,60 @@ pub async fn a_membership_is_revoked_only_while_it_does_not_count<R: ProjectRepo
             regrant.events[0].id(),
         ])
     );
+}
+
+pub async fn a_change_by_an_actor_whose_membership_no_longer_counts_stores_nothing<
+    R: ProjectRepository,
+>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    member_of: impl AsyncFn(OrganizationId) -> AccountId,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (created, luis) =
+        project_with_member(repository, organization_with_member, &member_of).await;
+    let organization = created.project.organization_id();
+    let marta = created.admin.account_id();
+    let (project, update) = adding(
+        &created.project,
+        std::slice::from_ref(&created.admin),
+        &luis,
+        Role::Admin,
+    );
+
+    // The admin was expelled after the use case authorized it...
+    standing(repository, organization, marta, false, 2, FIRST).await;
+    assert_eq!(
+        save_members_by(repository, &project, &update, Some(&created.admin)).await,
+        SaveMembersOutcome::AuthorityLost
+    );
+    // ...and readmitted: what it was authorized with no longer counts.
+    standing(repository, organization, marta, true, 3, 3).await;
+    assert_eq!(
+        save_members_by(repository, &project, &update, Some(&created.admin)).await,
+        SaveMembersOutcome::AuthorityLost
+    );
+    // An authority of another project is a mistake of the caller.
+    let other = creation(organization, marta, "OTRA", "Otra");
+    let result = repository
+        .save_members(
+            &project,
+            &update.changes,
+            &update.events,
+            Some(&other.admin),
+        )
+        .await;
+    assert!(result.is_err());
+
+    assert_eq!(
+        members_of(repository, created.project.id()).await,
+        vec![created.admin.clone()]
+    );
+    let stored = repository
+        .find_by_id(created.project.id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.members_revision(), 1);
+    assert_eq!(sorted(&stored_event_ids).await, vec![created.event.id()]);
 }
