@@ -144,3 +144,39 @@ Característica: Expulsar y readmitir a un miembro
     Dado que "pedro" solo pertenece a otra organización
     Cuando "ana" intenta readmitir a "pedro"
     Entonces la readmisión se rechaza porque la cuenta no existe
+
+  # Mientras tanto: el permiso de quien actúa se vuelve a comprobar al guardar,
+  # en la misma operación atómica.
+
+  Escenario: A quien expulsan mientras expulsa a alguien no se le guarda la expulsión
+    Dado que "marta" es admin de la organización
+    Cuando "ana" expulsa a "marta" justo después de que "marta" empiece a expulsar a "luis"
+    Entonces la expulsión se rechaza porque algo cambió mientras tanto
+    Y "marta" está expulsada de la organización
+    Y "luis" no está expulsado de la organización
+    Y no se emite el evento "MemberExpelled" para la cuenta "luis"
+
+  Escenario: A quien le desactivan la cuenta mientras expulsa a alguien no se le guarda la expulsión
+    Dado que "marta" es admin de la organización
+    Cuando la cuenta "marta" se desactiva justo después de que "marta" empiece a expulsar a "luis"
+    Entonces la expulsión se rechaza porque algo cambió mientras tanto
+    Y "luis" no está expulsado de la organización
+    Y no se emite el evento "MemberExpelled"
+
+  Escenario: A quien expulsan mientras readmite a alguien no se le guarda la readmisión
+    Dado que "marta" es admin de la organización
+    Y que "ana" expulsó a "luis"
+    Cuando "ana" expulsa a "marta" justo después de que "marta" empiece a readmitir a "luis"
+    Entonces la readmisión se rechaza porque algo cambió mientras tanto
+    Y "marta" está expulsada de la organización
+    Y "luis" está expulsado de la organización
+    Y no se emite el evento "MemberReadmitted"
+
+  Escenario: Dos admins se expulsan a la vez el uno al otro y solo una expulsión se guarda
+    Dado que "marta" es admin de la organización
+    Y que "luis" es admin de la organización
+    Cuando "marta" y "luis" se expulsan a la vez el uno al otro
+    Entonces solo una de las dos expulsiones se acepta
+    Y la otra expulsión se rechaza porque algo cambió mientras tanto
+    Y solo uno de "marta" y "luis" está expulsado de la organización
+    Y se emite un solo evento "MemberExpelled"
