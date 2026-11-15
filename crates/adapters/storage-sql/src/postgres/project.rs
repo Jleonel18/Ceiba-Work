@@ -14,8 +14,9 @@ use super::{timestamp_from_sql, timestamp_to_sql};
 use crate::error::{into_project_error, project_storage_error};
 use crate::event_row::project_event_row;
 use crate::project_row::{
-    ProjectColumns, check_changes_of, check_membership_of, membership_from_columns,
-    project_from_columns, role_to_text, standing_from_columns, template_to_text,
+    ProjectColumns, check_changes_of, check_creator_of, check_membership_of,
+    membership_from_columns, project_from_columns, role_to_text, standing_from_columns,
+    template_to_text,
 };
 
 /// Projects in the `project` table of a PostgreSQL database, their memberships
@@ -140,7 +141,7 @@ impl ProjectRepository for PostgresProjectRepository {
         admin: &Membership,
         events: &[ProjectEvent],
     ) -> Result<CreateProjectOutcome, StorageError> {
-        check_membership_of(project, admin)?;
+        check_creator_of(project, admin)?;
         // Leaving this function before `commit` rolls everything back.
         let mut transaction = self.pool.begin().await.map_err(project_storage_error)?;
 

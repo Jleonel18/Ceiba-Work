@@ -291,6 +291,57 @@ pub async fn a_membership_of_another_project_is_an_error<R: ProjectRepository>(
     assert_eq!(stored_event_ids().await, vec![]);
 }
 
+/// A project is never born without an admin (E3-3): a creator's membership
+/// with another role is an error and stores nothing.
+pub async fn a_project_whose_creator_is_no_admin_is_an_error<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (organization, creator) = organization_with_member().await;
+    let created = creation(organization, creator, "APP", "Aplicación móvil");
+    admitted(repository, organization, creator).await;
+
+    for role in [Role::Member, Role::ReadOnly] {
+        let admin = &created.admin;
+        let not_admin = Membership::restore(
+            admin.project_id(),
+            admin.account_id(),
+            role,
+            admin.admission(),
+            admin.revision(),
+            admin.created_at(),
+            admin.updated_at(),
+        );
+        let result = repository
+            .save_new(
+                &created.project,
+                &not_admin,
+                std::slice::from_ref(&created.event),
+            )
+            .await;
+        assert!(result.is_err(), "{role:?}: {result:?}");
+    }
+
+    assert_eq!(
+        repository.find_by_id(created.project.id()).await.unwrap(),
+        None
+    );
+    assert_eq!(
+        repository
+            .find_membership(created.project.id(), creator)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(stored_event_ids().await, vec![]);
+    // With its admin, it is saved.
+    assert_eq!(
+        save(repository, &created).await,
+        CreateProjectOutcome::Saved
+    );
+}
+
 /// The projects found for a member, sorted by key, with the membership.
 async fn projects_of<R: ProjectRepository>(
     repository: &R,
@@ -544,8 +595,7 @@ pub async fn a_change_of_the_members_is_read_back<R: ProjectRepository>(
             &expelled,
             &luis,
             luis.account_id(),
-            new_id(),
-            new_id(),
+            new_id,
             later(),
         )
         .unwrap();
@@ -868,8 +918,7 @@ pub async fn a_membership_is_revoked_only_while_it_does_not_count<R: ProjectRepo
             &readmitted,
             &marta,
             marta.account_id(),
-            new_id(),
-            new_id(),
+            new_id,
             later(),
         )
         .unwrap();
@@ -907,8 +956,7 @@ pub async fn a_membership_is_revoked_only_while_it_does_not_count<R: ProjectRepo
             &expelled,
             &marta,
             marta.account_id(),
-            new_id(),
-            new_id(),
+            new_id,
             later(),
         )
         .unwrap();
@@ -1220,4 +1268,65 @@ pub async fn a_role_change_of_a_membership_that_no_longer_counts_stores_nothing<
         sorted(&stored_event_ids).await,
         sorted_ids(vec![created.event.id(), addition.events[0].id()])
     );
+}
+
+/// When the only admin is revoked and the Owner's own membership no longer
+/// counts (after a transfer of ownership, E18-5, it could be granted within
+/// an admission that is over), one save revokes the admin, removes the
+/// Owner's old membership and adds a new one as admin (E3-3): the account
+/// ends with the new row only.
+pub async fn the_owner_whose_membership_no_longer_counts_takes_over_with_a_new_one<
+    R: ProjectRepository,
+>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    member_of: impl AsyncFn(OrganizationId) -> AccountId,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (created, owner) =
+        project_with_member(repository, organization_with_member, &member_of).await;
+    let organization = created.project.organization_id();
+    let marta = created.admin.account_id();
+    let (project, addition) = adding(
+        &created.project,
+        std::slice::from_ref(&created.admin),
+        &owner,
+        Role::ReadOnly,
+    );
+    assert_eq!(
+        save_members(repository, &project, &addition).await,
+        SaveMembersOutcome::Saved
+    );
+
+    // The Owner is now within another admission, and marta was expelled.
+    let owner_now = standing(repository, organization, owner.account_id(), true, 3, 3).await;
+    let marta_now = standing(repository, organization, marta, false, 2, FIRST).await;
+    let members = members_of(repository, project.id()).await;
+    let mut revoked = project.clone();
+    let revocation = revoked
+        .revoke_member(
+            &members,
+            &[marta_now, owner_now],
+            &marta_now,
+            &owner_now,
+            owner.account_id(),
+            new_id,
+            later(),
+        )
+        .unwrap();
+    assert_eq!(revocation.changes.len(), 3, "{revocation:?}");
+
+    assert_eq!(
+        save_members(repository, &revoked, &revocation).await,
+        SaveMembersOutcome::Saved
+    );
+    let stored = members_of(repository, project.id()).await;
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    assert_eq!(stored[0].account_id(), owner.account_id());
+    assert_eq!(stored[0].role(), Role::Admin);
+    assert_eq!(stored[0].admission(), owner_now.admission());
+    assert!(stored[0].is_valid_under(&owner_now));
+    let mut expected = vec![created.event.id(), addition.events[0].id()];
+    expected.extend(revocation.events.iter().map(ProjectEvent::id));
+    assert_eq!(sorted(&stored_event_ids).await, sorted_ids(expected));
 }

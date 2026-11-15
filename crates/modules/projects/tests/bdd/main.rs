@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use ceiba_projects::application::{
     AddProjectMemberError, ChangeProjectMemberRoleError, CreateProjectError, ListMyProjectsError,
-    OpenProjectError, OpenedProject, ProjectSummary, RemoveProjectMemberError,
+    OpenProjectError, OpenedProject, ProjectPermission, ProjectSummary, RemoveProjectMemberError,
 };
 use ceiba_projects::domain::{AccountId, OrganizationId};
 use ceiba_projects::testing::InMemoryProjectRepository;
@@ -45,6 +45,8 @@ pub struct ProjectsWorld {
     pub member_operation: Option<Result<(), MemberRejection>>,
     /// Results of the member operations attempted at the same time.
     pub simultaneous_member_operations: Vec<Result<(), MemberRejection>>,
+    /// The last answer of `CheckProjectPermission` (E3-3).
+    pub permission: Option<ProjectPermission>,
 }
 
 /// Why adding, removing or changing the role of a member was refused,

@@ -1,3 +1,4 @@
+use super::authorization::may_view;
 use super::ports::{OrganizationAccess, ProjectRepository, StorageError};
 use crate::domain::{AccountId, OrganizationId, ProjectId, ProjectKey, ProjectName, Role};
 
@@ -62,8 +63,9 @@ where
             .await?
             .into_iter()
             // A membership granted before its current admission no longer
-            // counts, even before it is removed (D25).
-            .filter(|(_, membership)| membership.is_valid_under(&standing))
+            // counts, even before it is removed (D25); nor one whose role
+            // may not view the project (D26).
+            .filter(|(_, membership)| may_view(membership, &standing))
             .map(|(project, membership)| ProjectSummary {
                 id: project.id(),
                 key: project.key().clone(),

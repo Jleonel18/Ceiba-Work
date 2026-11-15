@@ -140,6 +140,20 @@ pub(crate) fn check_membership_of(
     Ok(())
 }
 
+/// The membership a project is saved with is its creator's: of that project
+/// and its admin, since a project is never born without one (E3-3).
+/// Anything else is a mistake of the caller, reported before touching the
+/// database.
+pub(crate) fn check_creator_of(project: &Project, admin: &Membership) -> Result<(), StorageError> {
+    check_membership_of(project, admin)?;
+    if admin.role() != Role::Admin {
+        return Err(project_storage_error(
+            "the creator of a project must be its admin",
+        ));
+    }
+    Ok(())
+}
+
 /// The memberships changed with the members of a project must be of that
 /// project: anything else is a mistake of the caller, reported before
 /// touching the database.

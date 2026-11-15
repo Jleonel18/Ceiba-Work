@@ -10,7 +10,7 @@ use crate::application::ports::{
 };
 use crate::domain::{
     AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
-    ProjectEvent, ProjectId, ProjectKey, keeps_an_admin,
+    ProjectEvent, ProjectId, ProjectKey, Role, keeps_an_admin,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -92,6 +92,12 @@ impl ProjectRepository for InMemoryProjectRepository {
         if admin.project_id() != project.id() {
             return Err(StorageError {
                 message: "the membership belongs to another project".to_owned(),
+            });
+        }
+        // A project is never born without an admin (E3-3).
+        if admin.role() != Role::Admin {
+            return Err(StorageError {
+                message: "the creator of a project must be its admin".to_owned(),
             });
         }
         yield_now().await;

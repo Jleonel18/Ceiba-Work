@@ -14,20 +14,64 @@ pub enum Role {
     ReadOnly,
 }
 
-/// What a role may do in a project, as the use cases ask it (D7). The table
-/// of `docs/dominio.md` grows here, one action per story that needs it.
+/// What a role may do in a project, as the use cases ask it (D7, D26): one
+/// kind of action per row of the project table of `docs/dominio.md`. Use
+/// cases ask [`Role::allows`] instead of comparing roles; the other modules
+/// (issues, workflow, planning) ask through `CheckProjectPermission`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProjectAction {
+    /// See the project, its issues and reports, and search in it.
+    ViewProject,
+    /// Create, edit, move and comment on issues, attach files to them and
+    /// log time.
+    WriteIssues,
+    /// Delete issues, and change many at once.
+    DeleteIssues,
+    /// Manage the sprints and the versions.
+    ManagePlanning,
+    /// Export the project's data (CSV).
+    ExportData,
+    /// Import data (CSV). Creating the statuses that are missing also
+    /// needs [`Self::ConfigureProject`].
+    ImportData,
+    /// Configure the project: workflow, board, rules and automation.
+    ConfigureProject,
     /// Add and remove members of the project (E3-1), and change their
     /// roles (E3-2).
     ManageMembers,
+    /// Manage the project's integrations: its plugins and repositories.
+    ManageIntegrations,
+    /// Rename or delete the project.
+    AdministerProject,
 }
 
 impl Role {
-    /// Whether this role may do `action` in its project.
+    /// The only place that says what each role may do in its project (D26):
+    /// one row per action, with a column per role. Both matches are
+    /// exhaustive, so a new action or a new role does not compile until its
+    /// row, or its column, is decided.
     pub fn allows(self, action: ProjectAction) -> bool {
-        match action {
-            ProjectAction::ManageMembers => self == Self::Admin,
+        use ProjectAction::{
+            AdministerProject, ConfigureProject, DeleteIssues, ExportData, ImportData,
+            ManageIntegrations, ManageMembers, ManagePlanning, ViewProject, WriteIssues,
+        };
+        // One row per action: (admin, member, read only).
+        let (admin, member, read_only) = match action {
+            ViewProject => (true, true, true),
+            WriteIssues => (true, true, false),
+            DeleteIssues => (true, true, false),
+            ManagePlanning => (true, true, false),
+            ExportData => (true, true, true),
+            ImportData => (true, true, false),
+            ConfigureProject => (true, false, false),
+            ManageMembers => (true, false, false),
+            ManageIntegrations => (true, false, false),
+            AdministerProject => (true, false, false),
+        };
+        match self {
+            Self::Admin => admin,
+            Self::Member => member,
+            Self::ReadOnly => read_only,
         }
     }
 }

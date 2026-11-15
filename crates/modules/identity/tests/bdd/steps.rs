@@ -1756,3 +1756,46 @@ async fn may_not_work_with_revision(
 async fn has_no_standing(world: &mut IdentityWorld, username: String) {
     assert_eq!(standing_of(world, &username).await, None);
 }
+
+// E3-3: the table of each role, and exactly one Owner.
+
+fn organization_action_from_text(text: &str) -> OrganizationAction {
+    match text {
+        "ver quién pertenece" => OrganizationAction::ViewMembers,
+        "ver los correos de los miembros" => OrganizationAction::ViewMemberEmails,
+        "ver el código del equipo" => OrganizationAction::ViewTeamCode,
+        "regenerar el código del equipo" => OrganizationAction::RegenerateTeamCode,
+        "generar códigos de restablecimiento" => OrganizationAction::IssuePasswordReset,
+        "expulsar y readmitir miembros" => OrganizationAction::ExpelMembers,
+        "crear proyectos" => OrganizationAction::CreateProjects,
+        "trabajar en sus proyectos" => OrganizationAction::UseProjects,
+        other => panic!("unknown action {other:?}"),
+    }
+}
+
+// A regular expression: «puede» or «no puede», and an action of several
+// words, sit in the middle of the sentence.
+#[then(regex = r#"^el sistema responde que "([^"]*)" (puede|no puede) (.+) en la organización$"#)]
+async fn system_answers(
+    world: &mut IdentityWorld,
+    username: String,
+    answer: String,
+    action: String,
+) {
+    let action = organization_action_from_text(&action);
+    let allowed = allowed_to(world, &username, action).await;
+    assert_eq!(allowed, answer == "puede", "{username:?} {action:?}");
+}
+
+#[then("la organización tiene exactamente un owner")]
+async fn exactly_one_owner(world: &mut IdentityWorld) {
+    // Every member as stored, expelled ones too.
+    let owners = organizations(world)
+        .list_members(organization(world))
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|member| member.role() == OrganizationRole::Owner)
+        .count();
+    assert_eq!(owners, 1);
+}

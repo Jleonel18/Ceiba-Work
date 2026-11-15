@@ -8,8 +8,12 @@
 //! `FindMemberStanding` (D24, D25). A project membership only counts while
 //! its account may work in the organization within the admission it was
 //! granted in (`Membership::is_valid_under`); what its role may do there is
-//! asked to `Role::allows`.
+//! asked to `Role::allows`. Every use case that acts on a project
+//! authorizes through one function (`authorization::authorize`), and the
+//! other modules ask the same through [`CheckProjectPermission`] (D26).
 
+mod authorization;
+mod check_project_permission;
 mod create_project;
 mod list_my_projects;
 mod manage_members;
@@ -17,6 +21,7 @@ mod open_project;
 pub mod ports;
 mod standing;
 
+pub use check_project_permission::{CheckProjectPermission, ProjectPermission};
 pub use create_project::{CreateProject, CreateProjectCommand, CreateProjectError};
 pub use list_my_projects::{ListMyProjects, ListMyProjectsError, ProjectSummary};
 pub use manage_members::{
