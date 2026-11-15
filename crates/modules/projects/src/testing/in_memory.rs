@@ -10,7 +10,7 @@ use crate::application::ports::{
 };
 use crate::domain::{
     AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
-    ProjectEvent, ProjectId, ProjectKey,
+    ProjectEvent, ProjectId, ProjectKey, keeps_an_admin,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -242,6 +242,22 @@ impl ProjectRepository for InMemoryProjectRepository {
             if !counts {
                 return Ok(SaveMembersOutcome::AuthorityLost);
             }
+        }
+        // Never leave the project without an admin who counts (D25).
+        let current: Vec<Membership> = state
+            .memberships
+            .iter()
+            .filter(|membership| membership.project_id() == project.id())
+            .cloned()
+            .collect();
+        let counts = |membership: &Membership| {
+            state
+                .standings
+                .get(&(organization, membership.account_id()))
+                .is_some_and(|standing| membership.is_valid_under(standing))
+        };
+        if !keeps_an_admin(&current, changes, counts) {
+            return Ok(SaveMembersOutcome::LastAdmin);
         }
         for change in changes {
             let membership = change.membership();

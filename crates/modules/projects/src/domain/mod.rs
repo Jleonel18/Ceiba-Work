@@ -12,7 +12,10 @@ mod standing;
 mod template;
 
 pub use events::ProjectEvent;
-pub use members::{MembersUpdate, MembersViolation, MembershipChange};
+pub use members::{
+    MembersUpdate, MembersViolation, MembershipChange, keeps_an_admin, members_after,
+    removes_an_admin,
+};
 pub use membership::{Membership, ProjectAction, Role};
 pub use project::{
     Project, ProjectId, ProjectKey, ProjectKeyViolation, ProjectName, ProjectNameViolation,

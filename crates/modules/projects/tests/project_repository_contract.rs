@@ -222,3 +222,16 @@ fn a_change_by_an_actor_whose_membership_no_longer_counts_stores_nothing() {
         ),
     );
 }
+
+#[test]
+fn taking_away_the_last_admin_that_counts_stores_nothing() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(
+        contract::taking_away_the_last_admin_that_counts_stores_nothing(
+            &repository,
+            organization_with_member,
+            member_of,
+            stored_event_ids(&repository),
+        ),
+    );
+}

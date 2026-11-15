@@ -909,3 +909,86 @@ pub async fn a_change_by_an_actor_whose_membership_no_longer_counts_stores_nothi
     assert_eq!(stored.members_revision(), 1);
     assert_eq!(sorted(&stored_event_ids).await, vec![created.event.id()]);
 }
+
+pub async fn taking_away_the_last_admin_that_counts_stores_nothing<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    member_of: impl AsyncFn(OrganizationId) -> AccountId,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (created, luis) =
+        project_with_member(repository, organization_with_member, &member_of).await;
+    let organization = created.project.organization_id();
+    let marta = admitted(repository, organization, created.admin.account_id()).await;
+    let (project, update) = adding(
+        &created.project,
+        std::slice::from_ref(&created.admin),
+        &luis,
+        Role::Admin,
+    );
+    save_members(repository, &project, &update).await;
+    let members = members_of(repository, project.id()).await;
+
+    // Marta leaves, decided while luis counted as admin...
+    let mut leaving = project.clone();
+    let removal = leaving
+        .remove_member(
+            &members,
+            &[marta, luis],
+            marta.account_id(),
+            marta.account_id(),
+            new_id(),
+            later(),
+        )
+        .unwrap();
+    // ...but luis was expelled before the save.
+    standing(repository, organization, luis.account_id(), false, 2, FIRST).await;
+    assert_eq!(
+        save_members_by(repository, &leaving, &removal, Some(&created.admin)).await,
+        SaveMembersOutcome::LastAdmin
+    );
+    assert_eq!(members_of(repository, project.id()).await, members);
+
+    // With luis counting again (readmitted and added back), she may leave.
+    let readmitted = standing(repository, organization, luis.account_id(), true, 3, 3).await;
+    let mut regranted = project.clone();
+    let regrant = regranted
+        .add_member(
+            &members,
+            &readmitted,
+            Role::Admin,
+            marta.account_id(),
+            new_id(),
+            later(),
+        )
+        .unwrap();
+    assert_eq!(
+        save_members(repository, &regranted, &regrant).await,
+        SaveMembersOutcome::Saved
+    );
+    let members = members_of(repository, project.id()).await;
+    let mut leaving = regranted.clone();
+    let removal = leaving
+        .remove_member(
+            &members,
+            &[marta, readmitted],
+            marta.account_id(),
+            marta.account_id(),
+            new_id(),
+            later(),
+        )
+        .unwrap();
+    assert_eq!(
+        save_members_by(repository, &leaving, &removal, Some(&created.admin)).await,
+        SaveMembersOutcome::Saved
+    );
+    assert_eq!(
+        sorted(&stored_event_ids).await,
+        sorted_ids(vec![
+            created.event.id(),
+            update.events[0].id(),
+            regrant.events[0].id(),
+            removal.events[0].id(),
+        ])
+    );
+}

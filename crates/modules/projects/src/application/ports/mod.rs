@@ -56,6 +56,10 @@ pub enum SaveMembersOutcome {
     /// this module's copy: it was expelled, or readmitted, after the use
     /// case checked it. Nothing was saved.
     AuthorityLost,
+    /// The changes take away an admin and no admin left counts under this
+    /// module's copy ([`crate::domain::keeps_an_admin`]): another admin was
+    /// expelled or readmitted after the decision. Nothing was saved.
+    LastAdmin,
 }
 
 /// Persistence of projects and their memberships.
@@ -141,6 +145,12 @@ pub trait ProjectRepository {
     /// the answer is [`SaveMembersOutcome::StillValid`]. Either way nothing
     /// is stored. Saving a standing ([`Self::save_standing`]) and saving
     /// members never overlap: one sees the other whole or not at all (D25).
+    ///
+    /// In the same atomic operation it also applies
+    /// [`crate::domain::keeps_an_admin`] to the stored memberships and the
+    /// stored copy: changes that take away an admin are only saved if an
+    /// admin who counts is left, or the answer is
+    /// [`SaveMembersOutcome::LastAdmin`].
     ///
     /// `authority` is the membership of the project the actor was
     /// authorized with, if a person acts (a reaction to an event has none).

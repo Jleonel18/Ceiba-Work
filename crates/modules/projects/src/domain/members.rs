@@ -68,6 +68,59 @@ pub struct MembersUpdate {
     pub events: Vec<ProjectEvent>,
 }
 
+/// The members of a project once `changes` are applied to `current`.
+pub fn members_after(current: &[Membership], changes: &[MembershipChange]) -> Vec<Membership> {
+    let mut members = current.to_vec();
+    for change in changes {
+        let changed = change.membership();
+        members.retain(|member| {
+            member.project_id() != changed.project_id()
+                || member.account_id() != changed.account_id()
+        });
+        if matches!(
+            change,
+            MembershipChange::Added(_) | MembershipChange::RoleChanged(_)
+        ) {
+            members.push(changed.clone());
+        }
+    }
+    members
+}
+
+/// Whether `changes` take away an admin of the project: one removed or
+/// revoked, or given another role.
+pub fn removes_an_admin(current: &[Membership], changes: &[MembershipChange]) -> bool {
+    changes.iter().any(|change| match change {
+        MembershipChange::Removed(membership) | MembershipChange::Revoked(membership) => {
+            membership.role() == Role::Admin
+        }
+        MembershipChange::RoleChanged(membership) => {
+            membership.role() != Role::Admin
+                && current.iter().any(|member| {
+                    member.account_id() == membership.account_id() && member.role() == Role::Admin
+                })
+        }
+        MembershipChange::Added(_) => false,
+    })
+}
+
+/// Whether the project keeps an admin who can act once `changes` are
+/// applied to `current` (D25): changes that take away an admin are only
+/// saved if some admin left still counts (`counts`, under the stored
+/// standing of its account). The storage applies it in the same atomic
+/// save, so a decision taken with standings that changed meanwhile cannot
+/// leave the project without an admin.
+pub fn keeps_an_admin(
+    current: &[Membership],
+    changes: &[MembershipChange],
+    counts: impl Fn(&Membership) -> bool,
+) -> bool {
+    !removes_an_admin(current, changes)
+        || members_after(current, changes)
+            .iter()
+            .any(|member| member.role() == Role::Admin && counts(member))
+}
+
 impl Project {
     /// An admin of the project adds the account of `standing` with `role`
     /// (E3-1), within its current admission in the organization. A
@@ -802,5 +855,52 @@ mod tests {
             [MembershipChange::Revoked(_), MembershipChange::Added(added)]
                 if added.account_id() == owner.account_id() && added.role() == Role::Admin
         ));
+    }
+
+    #[test]
+    fn taking_away_an_admin_needs_another_admin_who_counts() {
+        let acme = Organization::new();
+        let marta = acme.member();
+        let luis = acme.member();
+        let (mut project, mut members) = project_of(&acme, &marta);
+        add(&mut project, &mut members, &luis, Role::Admin);
+        // Decided while luis counted; since then, luis was expelled.
+        let update = project
+            .remove_member(
+                &members,
+                &[marta, luis],
+                marta.account_id(),
+                marta.account_id(),
+                new_id(),
+                later(),
+            )
+            .unwrap();
+        let expelled_luis = expelled(&luis);
+        let counts_now = |member: &Membership| {
+            [marta, expelled_luis]
+                .iter()
+                .any(|standing| member.is_valid_under(standing))
+        };
+
+        assert!(removes_an_admin(&members, &update.changes));
+        assert!(!keeps_an_admin(&members, &update.changes, counts_now));
+        // With luis still counting, it is kept.
+        let counts_before =
+            |member: &Membership| [marta, luis].iter().any(|s| member.is_valid_under(s));
+        assert!(keeps_an_admin(&members, &update.changes, counts_before));
+        // Adding someone takes no admin away.
+        let sara = acme.member();
+        let mut other = project.clone();
+        let addition = other
+            .add_member(
+                &members,
+                &sara,
+                Role::Member,
+                marta.account_id(),
+                new_id(),
+                later(),
+            )
+            .unwrap();
+        assert!(keeps_an_admin(&members, &addition.changes, |_| false));
     }
 }

@@ -246,6 +246,9 @@ where
             SaveMembersOutcome::Saved => Ok(added),
             // Expelled, or readmitted, while the change was in flight.
             SaveMembersOutcome::AuthorityLost => Err(AddProjectMemberError::NotAllowed),
+            // Replacing an old admin membership while the only admin who
+            // counts lost it: the members changed.
+            SaveMembersOutcome::LastAdmin => Err(AddProjectMemberError::Changed),
             SaveMembersOutcome::NotInOrganization => Err(AddProjectMemberError::NotInOrganization),
             // Adding someone revokes nothing, so the members or the
             // admission changed.
@@ -374,6 +377,8 @@ where
             SaveMembersOutcome::Saved => Ok(()),
             // Expelled, or readmitted, while the change was in flight.
             SaveMembersOutcome::AuthorityLost => Err(RemoveProjectMemberError::NotAllowed),
+            // Another admin stopped counting after the decision.
+            SaveMembersOutcome::LastAdmin => Err(RemoveProjectMemberError::LastAdmin),
             // Removing someone adds and expels nobody, so only the members
             // changed.
             SaveMembersOutcome::Stale
@@ -533,7 +538,8 @@ where
                 // The members or the copy changed in the meantime: read again.
                 SaveMembersOutcome::Stale
                 | SaveMembersOutcome::StillValid
-                | SaveMembersOutcome::AuthorityLost => {}
+                | SaveMembersOutcome::AuthorityLost
+                | SaveMembersOutcome::LastAdmin => {}
                 // Only the Owner is ever added here, and the copy knows it.
                 SaveMembersOutcome::NotInOrganization => {
                     return Err(RemoveFromOrganizationProjectsError::NoOwner);

@@ -773,7 +773,9 @@ async fn member_event_emitted(
 ) {
     let expected = (world.accounts[&actor], world.accounts[&username], None);
     let found = member_events(world, &name, &key).await;
-    assert!(found.contains(&expected), "{name} events: {found:?}");
+    // Exactly once: an event published twice must not pass unnoticed.
+    let matching = found.iter().filter(|event| **event == expected).count();
+    assert_eq!(matching, 1, "{name} events: {found:?}");
 }
 
 #[then(
@@ -793,7 +795,9 @@ async fn member_event_with_role_emitted(
         Some(role_from_text(&role)),
     );
     let found = member_events(world, &name, &key).await;
-    assert!(found.contains(&expected), "{name} events: {found:?}");
+    // Exactly once: an event published twice must not pass unnoticed.
+    let matching = found.iter().filter(|event| **event == expected).count();
+    assert_eq!(matching, 1, "{name} events: {found:?}");
 }
 
 #[then(expr = "no se emite el evento {string} para {string}")]
