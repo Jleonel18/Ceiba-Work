@@ -64,6 +64,16 @@ fn a_code_issued_by_someone_who_changed_is_not_stored() {
 }
 
 #[test]
+fn a_code_is_issued_only_once() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::a_code_is_issued_only_once(
+        &accounts.password_resets(),
+        &accounts.organizations(),
+        stored_event_ids(&accounts),
+    ));
+}
+
+#[test]
 fn a_code_issued_by_a_deactivated_account_is_not_stored() {
     let accounts = InMemoryAccountRepository::default();
     block_on(

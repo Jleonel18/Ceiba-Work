@@ -1016,6 +1016,17 @@ async fn reset_a_code_issued_by_someone_who_changed_is_not_stored() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn reset_a_code_is_issued_only_once() {
+    let database = TestDatabase::create().await;
+    reset_contract::a_code_is_issued_only_once(
+        &database.storage.password_resets(),
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn reset_a_code_issued_by_a_deactivated_account_is_not_stored() {
     let database = TestDatabase::create().await;
     reset_contract::a_code_issued_by_a_deactivated_account_is_not_stored(

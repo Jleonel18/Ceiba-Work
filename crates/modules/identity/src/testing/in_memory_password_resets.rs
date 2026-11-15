@@ -95,6 +95,12 @@ impl PasswordResetRepository for InMemoryPasswordResetRepository {
         if !state.actor_unchanged(actor) {
             return Ok(SaveIssuedResetOutcome::Stale);
         }
+        // A code is issued once: its identifier belongs to no stored code.
+        if state.resets.iter().any(|r| r.id() == reset.id()) {
+            return Err(error(
+                "a code with that identifier is already stored".to_owned(),
+            ));
+        }
         store(&mut state, reset, events)?;
         Ok(SaveIssuedResetOutcome::Saved)
     }

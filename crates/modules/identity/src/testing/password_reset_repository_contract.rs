@@ -306,6 +306,53 @@ pub async fn a_code_issued_by_someone_who_changed_is_not_stored<R, O>(
     assert_eq!(stored_event_ids().await, expected);
 }
 
+/// A code is issued once: issuing another with the identifier of a stored
+/// one is an error, and the stored code and its events stay as they were.
+pub async fn a_code_is_issued_only_once<R, O>(
+    resets: &R,
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) where
+    R: PasswordResetRepository,
+    O: OrganizationRepository,
+{
+    let ana = account(organizations, "ana").await;
+    let luis = account(organizations, "luis").await;
+    let owner = membership(organizations, ana).await;
+    let (reset, event) = issued_by(&owner, luis, "hash-1");
+    let outcome = resets
+        .save_issued(&reset, &owner, std::slice::from_ref(&event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveIssuedResetOutcome::Saved);
+    let before = stored_event_ids().await;
+
+    // Another code with the same identifier, another token and its event.
+    let (twin, twin_event) = PasswordReset::issue(
+        reset.id(),
+        Id::new_v7(now()),
+        luis,
+        SessionTokenHash::new("hash-2"),
+        owner.account_id(),
+        owner.organization_id(),
+        3,
+        now(),
+    );
+    let result = resets
+        .save_issued(&twin, &owner, std::slice::from_ref(&twin_event))
+        .await;
+    assert!(result.is_err(), "{result:?}");
+
+    assert!(!is_stored(resets, "hash-2").await);
+    let found = resets
+        .find_by_token_hash(reset.token_hash())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_same(&found, &reset);
+    assert_eq!(stored_event_ids().await, before);
+}
+
 /// The account of whoever issues a code must still be active when it is
 /// stored.
 pub async fn a_code_issued_by_a_deactivated_account_is_not_stored<R, O, A>(
