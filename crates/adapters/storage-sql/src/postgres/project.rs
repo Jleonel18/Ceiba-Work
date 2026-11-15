@@ -396,6 +396,11 @@ impl ProjectRepository for PostgresProjectRepository {
                 MembershipChange::Revoked(_) if membership.is_valid_under(&standing) => {
                     return Ok(SaveMembersOutcome::StillValid);
                 }
+                // Expelled, or readmitted, after the decision: it has to be
+                // added again, never given a role (D25).
+                MembershipChange::RoleChanged(_) if !membership.is_valid_under(&standing) => {
+                    return Ok(SaveMembersOutcome::Stale);
+                }
                 _ => {}
             }
         }

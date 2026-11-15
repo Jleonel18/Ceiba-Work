@@ -4,9 +4,9 @@
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::application::ports::ProjectRepository;
 use ceiba_projects::application::{
-    AddProjectMember, CreateProject, CreateProjectCommand, CreateProjectError, ListMyProjects,
-    ListMyProjectsError, OpenProject, OpenProjectError, RefreshOrganizationStanding,
-    RemoveFromOrganizationProjects, RemoveProjectMember,
+    AddProjectMember, ChangeProjectMemberRole, CreateProject, CreateProjectCommand,
+    CreateProjectError, ListMyProjects, ListMyProjectsError, OpenProject, OpenProjectError,
+    RefreshOrganizationStanding, RemoveFromOrganizationProjects, RemoveProjectMember,
 };
 use ceiba_projects::domain::{
     AccountId, OrganizationId, Project, ProjectEvent, ProjectKey, ProjectKeyViolation,
@@ -822,6 +822,7 @@ fn member_rejection(reason: &str) -> MemberRejection {
         "la cuenta no pertenece a la organización" => MemberRejection::NotInOrganization,
         "ya es miembro del proyecto" => MemberRejection::AlreadyMember,
         "no es miembro del proyecto" => MemberRejection::NotMember,
+        "ya tiene ese papel" => MemberRejection::SameRole,
         "es el último admin del proyecto" => MemberRejection::LastAdmin,
         "el proyecto cambió mientras tanto" => MemberRejection::Changed,
         other => panic!("unknown reason {other:?}"),
@@ -967,4 +968,192 @@ async fn expelled_right_after_authorization(
         .expel_after_standing_check(expelled, organization, &world.projects);
     let result = add_member(world, &actor, &username, &key, &role).await;
     world.member_operation = Some(result);
+}
+
+// E3-2: changing roles.
+
+async fn change_role_as(
+    world: &ProjectsWorld,
+    actor: AccountId,
+    account: AccountId,
+    project: &Project,
+    role: Role,
+) -> Result<(), MemberRejection> {
+    ChangeProjectMemberRole::new(
+        &world.projects,
+        &world.organization_access,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(
+        actor,
+        project.organization_id(),
+        project.id(),
+        account,
+        role,
+    )
+    .await
+    .map(|changed| {
+        // What is returned is what was saved.
+        assert_eq!(changed.account_id(), account);
+        assert_eq!(changed.role(), role);
+    })
+    .map_err(MemberRejection::from)
+}
+
+async fn change_role(
+    world: &mut ProjectsWorld,
+    actor: &str,
+    username: &str,
+    key: &str,
+    role: &str,
+) -> Result<(), MemberRejection> {
+    let actor = account(world, actor);
+    let account = account(world, username);
+    let project = project_with_key(world, key).await;
+    change_role_as(world, actor, account, &project, role_from_text(role)).await
+}
+
+// `{}`, not `{word}`: a role may have several words («solo lectura»).
+#[when(expr = "{string} cambia el papel de {string} en el proyecto {string} a {}")]
+async fn changes_role(
+    world: &mut ProjectsWorld,
+    actor: String,
+    username: String,
+    key: String,
+    role: String,
+) {
+    let result = change_role(world, &actor, &username, &key, &role).await;
+    world.member_operation = Some(result);
+}
+
+#[given(expr = "que {string} cambió el papel de {string} en el proyecto {string} a {}")]
+async fn changed_role(
+    world: &mut ProjectsWorld,
+    actor: String,
+    username: String,
+    key: String,
+    role: String,
+) {
+    change_role(world, &actor, &username, &key, &role)
+        .await
+        .unwrap();
+}
+
+#[when(
+    expr = "{string} y {string} se bajan a la vez el uno al otro a miembro en el proyecto {string}"
+)]
+async fn demote_each_other(world: &mut ProjectsWorld, one: String, other: String, key: String) {
+    let one = account(world, &one);
+    let other = account(world, &other);
+    let project = project_with_key(world, &key).await;
+    // Both read the members before either saves.
+    let (first, second) = futures::join!(
+        change_role_as(world, one, other, &project, Role::Member),
+        change_role_as(world, other, one, &project, Role::Member),
+    );
+    world.simultaneous_member_operations = vec![first, second];
+}
+
+#[when(
+    expr = "{string} baja a {string} a miembro a la vez que {string} quita a {string} del proyecto {string}"
+)]
+async fn demoted_while_removing(
+    world: &mut ProjectsWorld,
+    demoter: String,
+    demoted: String,
+    remover: String,
+    removed: String,
+    key: String,
+) {
+    let demoter = account(world, &demoter);
+    let demoted = account(world, &demoted);
+    let remover = account(world, &remover);
+    let removed = account(world, &removed);
+    let project = project_with_key(world, &key).await;
+    let (first, second) = futures::join!(
+        change_role_as(world, demoter, demoted, &project, Role::Member),
+        remove_member_as(world, remover, removed, &project),
+    );
+    world.simultaneous_member_operations = vec![first, second];
+}
+
+// A regular expression: two roles of one or two words («solo lectura») in
+// the middle of the sentence would make `{}` ambiguous.
+#[when(
+    regex = r#"^"([^"]*)" da a "([^"]*)" el papel (admin|miembro|solo lectura) a la vez que "([^"]*)" le da el papel (admin|miembro|solo lectura) en el proyecto "([^"]*)"$"#
+)]
+async fn roles_given_at_once(
+    world: &mut ProjectsWorld,
+    one: String,
+    username: String,
+    one_role: String,
+    other: String,
+    other_role: String,
+    key: String,
+) {
+    let one = account(world, &one);
+    let other = account(world, &other);
+    let account = account(world, &username);
+    let project = project_with_key(world, &key).await;
+    let (first, second) = futures::join!(
+        change_role_as(world, one, account, &project, role_from_text(&one_role)),
+        change_role_as(world, other, account, &project, role_from_text(&other_role)),
+    );
+    world.simultaneous_member_operations = vec![first, second];
+}
+
+#[when(
+    expr = "{string} expulsa a {string} de {string} justo después de que {string} empiece a cambiar el papel de {string} en el proyecto {string} a {}"
+)]
+// One argument per value of the sentence: cucumber passes them this way.
+#[allow(clippy::too_many_arguments)]
+async fn expelled_right_after_authorizing_a_role_change(
+    world: &mut ProjectsWorld,
+    _expelled_by: String,
+    expelled: String,
+    organization_name: String,
+    actor: String,
+    username: String,
+    key: String,
+    role: String,
+) {
+    let expelled = account(world, &expelled);
+    let organization = organization(world, &organization_name);
+    // Right after the use case checks the actor's standing, before it saves.
+    world
+        .organization_access
+        .expel_after_standing_check(expelled, organization, &world.projects);
+    let result = change_role(world, &actor, &username, &key, &role).await;
+    world.member_operation = Some(result);
+}
+
+#[when(
+    expr = "{string} expulsa a {string} de {string} mientras {string} le cambia el papel en el proyecto {string} a {}"
+)]
+async fn expelled_while_role_changed(
+    world: &mut ProjectsWorld,
+    expelled_by: String,
+    username: String,
+    organization_name: String,
+    actor: String,
+    key: String,
+    role: String,
+) {
+    let expelled_by = account(world, &expelled_by);
+    let expelled = account(world, &username);
+    let actor = account(world, &actor);
+    let organization = organization(world, &organization_name);
+    let project = project_with_key(world, &key).await;
+    // Both run at the same time, interleaved at every storage call; in
+    // whichever order, it must not stay in the project.
+    let world: &ProjectsWorld = world;
+    let _ = futures::join!(
+        change_role_as(world, actor, expelled, &project, role_from_text(&role)),
+        async {
+            world.organization_access.revoke(expelled, organization);
+            react_to_expulsion(world, expelled, organization, expelled_by).await;
+        },
+    );
 }

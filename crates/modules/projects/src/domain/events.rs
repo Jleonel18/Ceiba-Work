@@ -38,9 +38,9 @@ pub enum ProjectEvent {
         added_by: AccountId,
         occurred_at: Timestamp,
     },
-    /// A member of the project got another role: the Owner of the
-    /// organization became admin because the only admin was expelled from
-    /// the organization (D25). Admins changing roles arrives with E3-2.
+    /// A member of the project got another role: an admin of the project
+    /// changed it (E3-2), or the Owner of the organization became admin
+    /// because the only admin was expelled from the organization (D25).
     MemberRoleChanged {
         event_id: Id,
         project_id: ProjectId,
@@ -48,6 +48,7 @@ pub enum ProjectEvent {
         account_id: AccountId,
         /// The new role.
         role: Role,
+        /// The admin who changed it, or who expelled the only admin.
         changed_by: AccountId,
         occurred_at: Timestamp,
     },
