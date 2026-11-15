@@ -881,3 +881,15 @@ async fn project_a_change_by_an_actor_whose_membership_no_longer_counts_stores_n
     )
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_taking_away_the_last_admin_that_counts_stores_nothing() {
+    let database = TestDatabase::create().await;
+    project_contract::taking_away_the_last_admin_that_counts_stores_nothing(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+}

@@ -3,7 +3,7 @@ use ceiba_projects::application::ports::{
 };
 use ceiba_projects::domain::{
     AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
-    ProjectEvent, ProjectId, ProjectKey,
+    ProjectEvent, ProjectId, ProjectKey, Role, members_after, removes_an_admin,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -331,6 +331,48 @@ impl ProjectRepository for PostgresProjectRepository {
             .await?;
             if !authority.is_valid_under(&standing) {
                 return Ok(SaveMembersOutcome::AuthorityLost);
+            }
+        }
+
+        // Never leave the project without an admin who counts (D25). The
+        // memberships cannot change meanwhile: every change of them takes the
+        // project row, which this transaction already holds.
+        if removes_an_admin(&[], changes)
+            || changes
+                .iter()
+                .any(|change| matches!(change, MembershipChange::RoleChanged(_)))
+        {
+            let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "SELECT {MEMBERSHIP_COLUMNS} FROM membership WHERE project_id = $1::uuid"
+            )))
+            .bind(project.id().as_id().to_string())
+            .fetch_all(&mut *transaction)
+            .await
+            .map_err(project_storage_error)?;
+            let current = rows
+                .iter()
+                .map(membership_from_row)
+                .collect::<Result<Vec<_>, _>>()?;
+            if removes_an_admin(&current, changes) {
+                let mut keeps = false;
+                for admin in members_after(&current, changes)
+                    .iter()
+                    .filter(|member| member.role() == Role::Admin)
+                {
+                    let standing = stored_standing(
+                        &mut transaction,
+                        project.organization_id(),
+                        admin.account_id(),
+                    )
+                    .await?;
+                    if admin.is_valid_under(&standing) {
+                        keeps = true;
+                        break;
+                    }
+                }
+                if !keeps {
+                    return Ok(SaveMembersOutcome::LastAdmin);
+                }
             }
         }
 
