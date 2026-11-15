@@ -224,7 +224,8 @@ where
                 // nor revokes anything.
                 MembersViolation::NotMember
                 | MembersViolation::LastAdmin
-                | MembersViolation::StillValid => AddProjectMemberError::Changed,
+                | MembersViolation::StillValid
+                | MembersViolation::SameRole => AddProjectMemberError::Changed,
             })?;
         let added = update
             .changes
@@ -360,10 +361,12 @@ where
             .map_err(|violation| match violation {
                 MembersViolation::NotMember => RemoveProjectMemberError::NotMember,
                 MembersViolation::LastAdmin => RemoveProjectMemberError::LastAdmin,
-                // Removing someone neither adds nor revokes anybody.
+                // Removing someone neither adds, revokes nor gives a role to
+                // anybody.
                 MembersViolation::AlreadyMember
                 | MembersViolation::NotInOrganization
-                | MembersViolation::StillValid => RemoveProjectMemberError::Changed,
+                | MembersViolation::StillValid
+                | MembersViolation::SameRole => RemoveProjectMemberError::Changed,
             })?;
         match save_and_publish(
             self.projects,
@@ -384,6 +387,158 @@ where
             SaveMembersOutcome::Stale
             | SaveMembersOutcome::NotInOrganization
             | SaveMembersOutcome::StillValid => Err(RemoveProjectMemberError::Changed),
+        }
+    }
+}
+
+/// Why the role of a member of the project did not change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeProjectMemberRoleError {
+    /// The actor may not work in the organization's projects, or it is not
+    /// an admin of the project.
+    NotAllowed,
+    /// No project of the organization has that identifier, or the actor is
+    /// not a member of it: the same answer, so nobody learns which projects
+    /// exist.
+    NotFound,
+    /// The account is not a member of the project, or its membership no
+    /// longer counts: it was expelled from the organization, or readmitted
+    /// since it was granted, and has to be added again (D25).
+    NotMember,
+    /// The member already has that role: nothing changed.
+    SameRole,
+    /// It is the only admin of the project that counts, which always keeps
+    /// one.
+    LastAdmin,
+    /// The members of the project changed in the meantime; nothing was
+    /// saved.
+    Changed,
+    Storage(StorageError),
+}
+
+impl From<StorageError> for ChangeProjectMemberRoleError {
+    fn from(error: StorageError) -> Self {
+        Self::Storage(error)
+    }
+}
+
+impl From<Refusal> for ChangeProjectMemberRoleError {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::NotAllowed => Self::NotAllowed,
+            Refusal::NotFound => Self::NotFound,
+        }
+    }
+}
+
+/// Use case: an admin of the project gives a member another role (E3-2),
+/// maybe themselves, but never takes the admin role from the last admin
+/// that counts. The membership keeps the admission it was granted in.
+pub struct ChangeProjectMemberRole<'a, P, O, E, C, G> {
+    projects: &'a P,
+    organizations: &'a O,
+    events: &'a E,
+    clock: &'a C,
+    ids: &'a G,
+}
+
+impl<'a, P, O, E, C, G> ChangeProjectMemberRole<'a, P, O, E, C, G>
+where
+    P: ProjectRepository,
+    O: OrganizationAccess,
+    E: EventPublisher,
+    C: Clock,
+    G: IdGenerator,
+{
+    pub fn new(
+        projects: &'a P,
+        organizations: &'a O,
+        events: &'a E,
+        clock: &'a C,
+        ids: &'a G,
+    ) -> Self {
+        Self {
+            projects,
+            organizations,
+            events,
+            clock,
+            ids,
+        }
+    }
+
+    /// `actor` gives `account` `role` in `project` of `organization`, and
+    /// gets the membership as saved.
+    pub async fn execute(
+        &self,
+        actor: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+        account: AccountId,
+        role: Role,
+    ) -> Result<Membership, ChangeProjectMemberRoleError> {
+        let (mut project, authority) = project_managed_by(
+            self.projects,
+            self.organizations,
+            actor,
+            organization,
+            project,
+        )
+        .await??;
+        let members = self.projects.find_memberships(project.id()).await?;
+        let standings =
+            admin_standings(self.projects, self.organizations, &members, organization).await?;
+        // The freshest answer of the identity module, kept in this module's
+        // copy; the save checks the copy atomically (D25).
+        let standing =
+            refresh_standing(self.projects, self.organizations, account, organization).await?;
+        let update = project
+            .change_member_role(
+                &members,
+                &standings,
+                &standing,
+                role,
+                actor,
+                self.ids.generate(),
+                self.clock.now(),
+            )
+            .map_err(|violation| match violation {
+                MembersViolation::NotMember => ChangeProjectMemberRoleError::NotMember,
+                MembersViolation::SameRole => ChangeProjectMemberRoleError::SameRole,
+                MembersViolation::LastAdmin => ChangeProjectMemberRoleError::LastAdmin,
+                // Changing a role neither adds, nor checks the organization,
+                // nor revokes anybody.
+                MembersViolation::AlreadyMember
+                | MembersViolation::NotInOrganization
+                | MembersViolation::StillValid => ChangeProjectMemberRoleError::Changed,
+            })?;
+        let changed = update
+            .changes
+            .iter()
+            .find_map(|change| match change {
+                MembershipChange::RoleChanged(membership) => Some(membership.clone()),
+                _ => None,
+            })
+            .ok_or(ChangeProjectMemberRoleError::Changed)?;
+        match save_and_publish(
+            self.projects,
+            self.events,
+            &project,
+            update,
+            Some(&authority),
+        )
+        .await?
+        {
+            SaveMembersOutcome::Saved => Ok(changed),
+            // Expelled, or readmitted, while the change was in flight.
+            SaveMembersOutcome::AuthorityLost => Err(ChangeProjectMemberRoleError::NotAllowed),
+            // Another admin stopped counting after the decision.
+            SaveMembersOutcome::LastAdmin => Err(ChangeProjectMemberRoleError::LastAdmin),
+            // The members changed, or the member stopped counting after the
+            // decision (reading again gives «not a member»). Changing a role
+            // adds and revokes nobody.
+            SaveMembersOutcome::Stale
+            | SaveMembersOutcome::NotInOrganization
+            | SaveMembersOutcome::StillValid => Err(ChangeProjectMemberRoleError::Changed),
         }
     }
 }
@@ -523,11 +678,14 @@ where
                 Err(MembersViolation::NotMember | MembersViolation::StillValid) => {
                     return Ok(());
                 }
-                // The Owner cannot be expelled; nothing sensible to do.
+                // The Owner cannot be expelled; nothing sensible to do. A
+                // revocation adds nobody, and only gives the Owner the admin
+                // role when it is not one already.
                 Err(
                     MembersViolation::LastAdmin
                     | MembersViolation::AlreadyMember
-                    | MembersViolation::NotInOrganization,
+                    | MembersViolation::NotInOrganization
+                    | MembersViolation::SameRole,
                 ) => {
                     return Err(RemoveFromOrganizationProjectsError::NoOwner);
                 }

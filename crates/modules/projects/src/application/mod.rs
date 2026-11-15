@@ -20,8 +20,8 @@ mod standing;
 pub use create_project::{CreateProject, CreateProjectCommand, CreateProjectError};
 pub use list_my_projects::{ListMyProjects, ListMyProjectsError, ProjectSummary};
 pub use manage_members::{
-    AddProjectMember, AddProjectMemberError, RefreshOrganizationStanding,
-    RemoveFromOrganizationProjects, RemoveFromOrganizationProjectsError, RemoveProjectMember,
-    RemoveProjectMemberError,
+    AddProjectMember, AddProjectMemberError, ChangeProjectMemberRole, ChangeProjectMemberRoleError,
+    RefreshOrganizationStanding, RemoveFromOrganizationProjects,
+    RemoveFromOrganizationProjectsError, RemoveProjectMember, RemoveProjectMemberError,
 };
 pub use open_project::{OpenProject, OpenProjectError, OpenedProject};

@@ -1,4 +1,4 @@
-//! Changes of the members of a project (E3-1, D25). They go through the
+//! Changes of the members of a project (E3-1, E3-2, D25). They go through the
 //! [`Project`] aggregate, which keeps its invariants: one membership per
 //! account and project, always at least one admin, and nobody granted
 //! access who may not work in the organization. Each change moves the
@@ -27,6 +27,8 @@ pub enum MembersViolation {
     /// The membership still counts: its account may work in the
     /// organization within the admission it was granted in.
     StillValid,
+    /// The member already has that role: nothing changes.
+    SameRole,
 }
 
 /// One membership to store, change or delete.
@@ -34,8 +36,8 @@ pub enum MembersViolation {
 /// The storage saves some of them only while this module's copy of the
 /// organization ([`OrganizationStanding`]) still says what the decision was
 /// based on, checked in the same atomic operation (D25): an
-/// [`Self::Added`] membership must count under it, and a [`Self::Revoked`]
-/// one must not.
+/// [`Self::Added`] or [`Self::RoleChanged`] membership must count under it,
+/// and a [`Self::Revoked`] one must not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MembershipChange {
     Added(Membership),
@@ -280,6 +282,52 @@ impl Project {
             }
         }
         Ok(MembersUpdate { changes, events })
+    }
+
+    /// An admin of the project gives the account of `standing` another
+    /// `role` (E3-2), maybe themselves; never takes the admin role from the
+    /// last admin that counts. `standings` are those of the admins of the
+    /// project, as in [`Self::remove_member`]. Only a membership that
+    /// counts under `standing` changes: one that no longer counts (expelled,
+    /// or readmitted since it was granted) has to be added again, never
+    /// repaired (D25). The membership keeps its admission, so a role change
+    /// never makes an old access count again. Whether the actor may is
+    /// checked by the use case.
+    #[allow(clippy::too_many_arguments)]
+    pub fn change_member_role(
+        &mut self,
+        members: &[Membership],
+        standings: &[OrganizationStanding],
+        standing: &OrganizationStanding,
+        role: Role,
+        changed_by: AccountId,
+        event_id: Id,
+        now: Timestamp,
+    ) -> Result<MembersUpdate, MembersViolation> {
+        let account = standing.account_id();
+        let current = self
+            .membership_in(members, account)
+            .filter(|current| current.is_valid_under(standing))
+            .ok_or(MembersViolation::NotMember)?;
+        if current.role() == role {
+            return Err(MembersViolation::SameRole);
+        }
+        if role != Role::Admin && self.is_last_admin(members, standings, current) {
+            return Err(MembersViolation::LastAdmin);
+        }
+        self.touch_members(now);
+        let event = ProjectEvent::MemberRoleChanged {
+            event_id,
+            project_id: self.id(),
+            account_id: account,
+            role,
+            changed_by,
+            occurred_at: now,
+        };
+        Ok(MembersUpdate {
+            changes: vec![MembershipChange::RoleChanged(current.with_role(role, now))],
+            events: vec![event],
+        })
     }
 
     /// The membership of `account` among `members` of this project.
@@ -902,5 +950,178 @@ mod tests {
             )
             .unwrap();
         assert!(keeps_an_admin(&members, &addition.changes, |_| false));
+    }
+
+    /// The admin (the first member) gives the account of `standing` `role`.
+    fn change_role(
+        project: &mut Project,
+        members: &[Membership],
+        standings: &[OrganizationStanding],
+        standing: &OrganizationStanding,
+        role: Role,
+    ) -> Result<MembersUpdate, MembersViolation> {
+        let admin = members[0].account_id();
+        project.change_member_role(members, standings, standing, role, admin, new_id(), later())
+    }
+
+    #[test]
+    fn changing_a_role_keeps_the_admission_and_moves_the_revisions_on() {
+        let acme = Organization::new();
+        let marta = acme.member();
+        let luis = acme.member();
+        let (mut project, mut members) = project_of(&acme, &marta);
+        add(&mut project, &mut members, &luis, Role::Member);
+        let before = members[1].clone();
+
+        let update = change_role(&mut project, &members, &[marta], &luis, Role::ReadOnly).unwrap();
+
+        assert_eq!(project.members_revision(), 3);
+        assert_eq!(project.updated_at(), later());
+        let [MembershipChange::RoleChanged(changed)] = &update.changes[..] else {
+            panic!("expected a role change: {update:?}");
+        };
+        assert_eq!(changed.account_id(), luis.account_id());
+        assert_eq!(changed.role(), Role::ReadOnly);
+        assert_eq!(changed.revision(), before.revision() + 1);
+        assert_eq!(changed.admission(), before.admission());
+        assert_eq!(changed.created_at(), before.created_at());
+        assert_eq!(changed.updated_at(), later());
+        assert!(matches!(
+            update.events[..],
+            [ProjectEvent::MemberRoleChanged { account_id, role: Role::ReadOnly, changed_by, occurred_at, .. }]
+                if account_id == luis.account_id()
+                    && changed_by == marta.account_id()
+                    && occurred_at == later()
+        ));
+    }
+
+    #[test]
+    fn promoting_someone_never_changes_their_admission() {
+        let acme = Organization::new();
+        let marta = acme.member();
+        let luis = acme.member();
+        let (mut project, mut members) = project_of(&acme, &marta);
+        add(&mut project, &mut members, &luis, Role::ReadOnly);
+
+        let update = change_role(&mut project, &members, &[marta], &luis, Role::Admin).unwrap();
+
+        let promoted = update.changes[0].membership();
+        assert_eq!(promoted.role(), Role::Admin);
+        assert_eq!(promoted.admission(), members[1].admission());
+        assert!(promoted.is_valid_under(&luis));
+        // Promoting takes no admin away.
+        assert!(!removes_an_admin(&members, &update.changes));
+        assert!(keeps_an_admin(&members, &update.changes, |_| false));
+    }
+
+    #[test]
+    fn only_the_role_of_a_member_changes() {
+        let acme = Organization::new();
+        let marta = acme.member();
+        let luis = acme.member();
+        let (mut project, members) = project_of(&acme, &marta);
+
+        let result = change_role(&mut project, &members, &[marta], &luis, Role::Admin);
+
+        assert_eq!(result, Err(MembersViolation::NotMember));
+        assert_eq!(project.members_revision(), 1);
+    }
+
+    #[test]
+    fn the_role_of_a_membership_that_no_longer_counts_does_not_change() {
+        let acme = Organization::new();
+        let marta = acme.member();
+        let luis = acme.member();
+        let (mut project, mut members) = project_of(&acme, &marta);
+        add(&mut project, &mut members, &luis, Role::Member);
+
+        // Expelled, or readmitted since it was granted: it has to be added
+        // again, never repaired by a role change.
+        for standing in [expelled(&luis), readmitted(&luis)] {
+            let result = change_role(&mut project, &members, &[marta], &standing, Role::Admin);
+            assert_eq!(result, Err(MembersViolation::NotMember));
+            assert_eq!(project.members_revision(), 2);
+        }
+    }
+
+    #[test]
+    fn giving_the_role_it_already_has_changes_nothing() {
+        let acme = Organization::new();
+        let marta = acme.member();
+        let luis = acme.member();
+        let (mut project, mut members) = project_of(&acme, &marta);
+        add(&mut project, &mut members, &luis, Role::Member);
+
+        let result = change_role(&mut project, &members, &[marta], &luis, Role::Member);
+        assert_eq!(result, Err(MembersViolation::SameRole));
+        // Also for the last admin: it is not being demoted.
+        let result = change_role(&mut project, &members, &[marta], &marta, Role::Admin);
+        assert_eq!(result, Err(MembersViolation::SameRole));
+        assert_eq!(project.members_revision(), 2);
+    }
+
+    #[test]
+    fn the_last_admin_is_not_demoted_not_even_by_itself() {
+        let acme = Organization::new();
+        let marta = acme.member();
+        let luis = acme.member();
+        let (mut project, mut members) = project_of(&acme, &marta);
+        add(&mut project, &mut members, &luis, Role::Member);
+
+        for role in [Role::Member, Role::ReadOnly] {
+            let result = change_role(&mut project, &members, &[marta], &marta, role);
+            assert_eq!(result, Err(MembersViolation::LastAdmin));
+            assert_eq!(project.members_revision(), 2);
+        }
+    }
+
+    #[test]
+    fn an_admin_is_demoted_while_another_admin_counts() {
+        let acme = Organization::new();
+        let marta = acme.member();
+        let luis = acme.member();
+        let (mut project, mut members) = project_of(&acme, &marta);
+        add(&mut project, &mut members, &luis, Role::Admin);
+
+        // Marta demotes herself: luis is still an admin who counts.
+        let update =
+            change_role(&mut project, &members, &[marta, luis], &marta, Role::Member).unwrap();
+
+        assert_eq!(update.changes[0].membership().role(), Role::Member);
+        assert!(removes_an_admin(&members, &update.changes));
+        let counts = |member: &Membership| [marta, luis].iter().any(|s| member.is_valid_under(s));
+        assert!(keeps_an_admin(&members, &update.changes, counts));
+        // Had luis stopped counting before the save, it would not be kept.
+        let expelled_luis = expelled(&luis);
+        let counts_now = |member: &Membership| {
+            [marta, expelled_luis]
+                .iter()
+                .any(|standing| member.is_valid_under(standing))
+        };
+        assert!(!keeps_an_admin(&members, &update.changes, counts_now));
+    }
+
+    #[test]
+    fn an_admin_is_not_demoted_when_the_other_admin_no_longer_counts() {
+        let acme = Organization::new();
+        let marta = acme.member();
+        let luis = acme.member();
+        let (mut project, mut members) = project_of(&acme, &marta);
+        add(&mut project, &mut members, &luis, Role::Admin);
+
+        for other in [expelled(&luis), readmitted(&luis)] {
+            let result = change_role(
+                &mut project,
+                &members,
+                &[marta, other],
+                &marta,
+                Role::ReadOnly,
+            );
+            assert_eq!(result, Err(MembersViolation::LastAdmin));
+            assert_eq!(project.members_revision(), 2);
+        }
+        // Nor without its standing.
+        let result = change_role(&mut project, &members, &[marta], &marta, Role::Member);
+        assert_eq!(result, Err(MembersViolation::LastAdmin));
     }
 }

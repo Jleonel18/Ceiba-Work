@@ -11,8 +11,8 @@ mod support;
 use std::collections::HashMap;
 
 use ceiba_projects::application::{
-    AddProjectMemberError, CreateProjectError, ListMyProjectsError, OpenProjectError,
-    OpenedProject, ProjectSummary, RemoveProjectMemberError,
+    AddProjectMemberError, ChangeProjectMemberRoleError, CreateProjectError, ListMyProjectsError,
+    OpenProjectError, OpenedProject, ProjectSummary, RemoveProjectMemberError,
 };
 use ceiba_projects::domain::{AccountId, OrganizationId};
 use ceiba_projects::testing::InMemoryProjectRepository;
@@ -40,14 +40,16 @@ pub struct ProjectsWorld {
     pub project_list: Option<Result<Vec<ProjectSummary>, ListMyProjectsError>>,
     /// Result of the last attempt to open a project (E2-2).
     pub opened: Option<Result<OpenedProject, OpenProjectError>>,
-    /// Result of the last attempt to add or remove a member (E3-1).
+    /// Result of the last attempt to add or remove a member (E3-1), or to
+    /// change its role (E3-2).
     pub member_operation: Option<Result<(), MemberRejection>>,
     /// Results of the member operations attempted at the same time.
     pub simultaneous_member_operations: Vec<Result<(), MemberRejection>>,
 }
 
-/// Why adding or removing a member was refused, whichever of the two it
-/// was: the scenarios say «la operación se rechaza porque…» for both.
+/// Why adding, removing or changing the role of a member was refused,
+/// whichever it was: the scenarios say «la operación se rechaza porque…»
+/// for all of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MemberRejection {
     NotAllowed,
@@ -55,6 +57,7 @@ pub enum MemberRejection {
     NotInOrganization,
     AlreadyMember,
     NotMember,
+    SameRole,
     LastAdmin,
     Changed,
 }
@@ -81,6 +84,20 @@ impl From<RemoveProjectMemberError> for MemberRejection {
             RemoveProjectMemberError::LastAdmin => Self::LastAdmin,
             RemoveProjectMemberError::Changed => Self::Changed,
             RemoveProjectMemberError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<ChangeProjectMemberRoleError> for MemberRejection {
+    fn from(error: ChangeProjectMemberRoleError) -> Self {
+        match error {
+            ChangeProjectMemberRoleError::NotAllowed => Self::NotAllowed,
+            ChangeProjectMemberRoleError::NotFound => Self::NotFound,
+            ChangeProjectMemberRoleError::NotMember => Self::NotMember,
+            ChangeProjectMemberRoleError::SameRole => Self::SameRole,
+            ChangeProjectMemberRoleError::LastAdmin => Self::LastAdmin,
+            ChangeProjectMemberRoleError::Changed => Self::Changed,
+            ChangeProjectMemberRoleError::Storage(error) => panic!("storage failed: {error:?}"),
         }
     }
 }

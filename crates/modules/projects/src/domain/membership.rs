@@ -18,7 +18,8 @@ pub enum Role {
 /// of `docs/dominio.md` grows here, one action per story that needs it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProjectAction {
-    /// Add and remove members of the project (E3-1).
+    /// Add and remove members of the project (E3-1), and change their
+    /// roles (E3-2).
     ManageMembers,
 }
 
@@ -36,7 +37,9 @@ impl Role {
 /// It is born with [`crate::domain::Project::create`], for the creator as
 /// [`Role::Admin`], or when an admin adds someone to the project
 /// ([`crate::domain::Project::add_member`]); [`Self::restore`] only reads one
-/// back from storage. Removing someone deletes the membership: its history
+/// back from storage. An admin may give it another role
+/// ([`crate::domain::Project::change_member_role`], E3-2), which keeps its
+/// admission. Removing someone deletes the membership: its history
 /// is in the events (D25).
 ///
 /// It keeps the admission of its account in the organization when it was

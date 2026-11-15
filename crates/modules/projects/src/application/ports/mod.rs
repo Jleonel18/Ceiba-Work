@@ -41,9 +41,11 @@ pub enum CreateProjectOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveMembersOutcome {
     Saved,
-    /// The members changed since the project was read, or the admission of
-    /// someone [`MembershipChange::Added`] changed, so nothing was saved:
-    /// read them again and decide again.
+    /// The members changed since the project was read, the admission of
+    /// someone [`MembershipChange::Added`] changed, or someone
+    /// [`MembershipChange::RoleChanged`] no longer counts under this
+    /// module's copy (expelled, or readmitted, after the decision), so
+    /// nothing was saved: read them again and decide again.
     Stale,
     /// Someone [`MembershipChange::Added`] may not work in the project's
     /// organization, as this module's copy says, so nothing was saved.
@@ -124,7 +126,7 @@ pub trait ProjectRepository {
     ) -> impl Future<Output = Result<Vec<(Project, Membership)>, StorageError>> + Send;
 
     /// Saves a change of the members of a project that is already stored
-    /// (E3-1, D25): the memberships to add, change or delete, the project's
+    /// (E3-1, E3-2, D25): the memberships to add, change or delete, the project's
     /// new members revision and update instant, and the events, in one
     /// transaction.
     ///
@@ -142,8 +144,11 @@ pub trait ProjectRepository {
     /// [`SaveMembersOutcome::NotInOrganization`] when the account may not
     /// work there and [`SaveMembersOutcome::Stale`] when its admission
     /// changed; every [`MembershipChange::Revoked`] one must not count, or
-    /// the answer is [`SaveMembersOutcome::StillValid`]. Either way nothing
-    /// is stored. Saving a standing ([`Self::save_standing`]) and saving
+    /// the answer is [`SaveMembersOutcome::StillValid`]; and every
+    /// [`MembershipChange::RoleChanged`] one must still count, or the answer
+    /// is [`SaveMembersOutcome::Stale`] (E3-2): a membership that stopped
+    /// counting after the decision has to be added again, never given a
+    /// role. Either way nothing is stored. Saving a standing ([`Self::save_standing`]) and saving
     /// members never overlap: one sees the other whole or not at all (D25).
     ///
     /// In the same atomic operation it also applies
