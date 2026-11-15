@@ -1,7 +1,7 @@
 use ceiba_kernel::{Id, Timestamp};
 
 use super::events::ProjectEvent;
-use super::membership::Membership;
+use super::membership::{Membership, Role};
 use super::references::{AccountId, OrganizationId};
 use super::template::ProjectTemplate;
 
@@ -117,16 +117,18 @@ pub struct Project {
     template: ProjectTemplate,
     next_issue_number: u32,
     revision: u32,
+    members_revision: u32,
     created_at: Timestamp,
     updated_at: Timestamp,
 }
 
 impl Project {
     /// A member of `organization_id` creates a project from `template`
-    /// (E2-1) and becomes its admin. Returns the project, the creator's
-    /// membership and the event. Whether the creator may create projects
-    /// there, and whether the key is free in the organization, is checked
-    /// by the use case and the storage.
+    /// (E2-1) and becomes its admin, within its current admission in the
+    /// organization (`creator_admission`, D25). Returns the project, the
+    /// creator's membership and the event. Whether the creator may create
+    /// projects there, and whether the key is free in the organization, is
+    /// checked by the use case and the storage.
     #[allow(clippy::too_many_arguments)]
     pub fn create(
         id: ProjectId,
@@ -136,6 +138,7 @@ impl Project {
         name: ProjectName,
         template: ProjectTemplate,
         creator: AccountId,
+        creator_admission: u32,
         now: Timestamp,
     ) -> (Self, Membership, ProjectEvent) {
         let project = Self {
@@ -146,10 +149,11 @@ impl Project {
             template,
             next_issue_number: 1,
             revision: 1,
+            members_revision: 1,
             created_at: now,
             updated_at: now,
         };
-        let admin = Membership::admin_of_new_project(id, creator, now);
+        let admin = Membership::new(id, creator, Role::Admin, creator_admission, now);
         let event = ProjectEvent::ProjectCreated {
             event_id,
             project_id: id,
@@ -173,6 +177,7 @@ impl Project {
         template: ProjectTemplate,
         next_issue_number: u32,
         revision: u32,
+        members_revision: u32,
         created_at: Timestamp,
         updated_at: Timestamp,
     ) -> Self {
@@ -184,6 +189,7 @@ impl Project {
             template,
             next_issue_number,
             revision,
+            members_revision,
             created_at,
             updated_at,
         }
@@ -221,6 +227,22 @@ impl Project {
         self.revision
     }
 
+    /// Starts at 1 and grows by one with every change of the members:
+    /// someone added, removed or given another role (D25). It is checked
+    /// when saving, so two changes of the members at the same time cannot
+    /// both be saved and leave the project without an admin. It is apart
+    /// from [`Self::revision`] so that creating issues, which moves the
+    /// numbering on, does not clash with changes of the members.
+    pub fn members_revision(&self) -> u32 {
+        self.members_revision
+    }
+
+    /// Records a change of the members: one revision of them later.
+    pub(super) fn touch_members(&mut self, now: Timestamp) {
+        self.members_revision = self.members_revision.saturating_add(1);
+        self.updated_at = now;
+    }
+
     pub fn created_at(&self) -> Timestamp {
         self.created_at
     }
@@ -235,7 +257,6 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::domain::Role;
 
     fn now() -> Timestamp {
         Timestamp::parse_rfc3339("2026-11-13T10:00:00Z").unwrap()
@@ -304,6 +325,7 @@ mod tests {
             ProjectName::new("Aplicación").unwrap(),
             ProjectTemplate::Scrum,
             creator,
+            3,
             now(),
         );
 
@@ -312,11 +334,13 @@ mod tests {
         assert_eq!(project.template(), ProjectTemplate::Scrum);
         assert_eq!(project.next_issue_number(), 1);
         assert_eq!(project.revision(), 1);
+        assert_eq!(project.members_revision(), 1);
         assert_eq!(project.created_at(), now());
 
         assert_eq!(admin.project_id(), id);
         assert_eq!(admin.account_id(), creator);
         assert_eq!(admin.role(), Role::Admin);
+        assert_eq!(admin.admission(), 3);
         assert_eq!(admin.revision(), 1);
 
         assert_eq!(event.id(), event_id);

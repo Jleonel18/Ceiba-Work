@@ -114,6 +114,44 @@ impl TestDatabase {
         }
     }
 
+    /// Stores a new account as a member of `organization` straight
+    /// in the file, behind the adapter's back, as the identity module
+    /// would. Returns its identifier.
+    fn member_of(&self) -> impl AsyncFn(projects::OrganizationId) -> projects::AccountId {
+        let path = self.directory.path().join("ceiba.db");
+        async move |organization: projects::OrganizationId| {
+            let account = Id::new_v7(ceiba_kernel::Timestamp::UNIX_EPOCH);
+            let now = "2026-11-13T10:00:00.000Z";
+            let pool = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&path))
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO account
+                     (id, username, email, password_hash, credential_version, active,
+                      created_at, updated_at)
+                 VALUES (?1, ?1, ?1, 'hash', 1, 1, ?2, ?2)",
+            )
+            .bind(account.to_string())
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO organization_member
+                     (organization_id, account_id, role, revision, created_at, updated_at)
+                 VALUES (?1, ?2, 'member', 1, ?3, ?3)",
+            )
+            .bind(organization.as_id().to_string())
+            .bind(account.to_string())
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            pool.close().await;
+            projects::AccountId::new(account)
+        }
+    }
+
     /// Reads the stored events straight from the file, behind the adapter's
     /// back.
     fn stored_event_ids(&self) -> impl AsyncFn() -> Vec<Id> {
@@ -724,6 +762,134 @@ async fn project_the_projects_of_a_member_are_found_with_its_membership() {
     project_contract::the_projects_of_a_member_are_found_with_its_membership(
         &database.storage.projects(),
         database.organization_with_member(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_change_of_the_members_is_read_back() {
+    let database = TestDatabase::create().await;
+    project_contract::a_change_of_the_members_is_read_back(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_change_of_the_members_is_stored_with_its_events() {
+    let database = TestDatabase::create().await;
+    project_contract::a_change_of_the_members_is_stored_with_its_events(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_change_of_the_members_read_before_another_stores_nothing() {
+    let database = TestDatabase::create().await;
+    project_contract::a_change_of_the_members_read_before_another_stores_nothing(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_of_two_changes_of_the_members_at_once_only_one_is_saved() {
+    let database = TestDatabase::create().await;
+    project_contract::of_two_changes_of_the_members_at_once_only_one_is_saved(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_change_of_a_membership_of_another_project_is_an_error() {
+    let database = TestDatabase::create().await;
+    project_contract::a_change_of_a_membership_of_another_project_is_an_error(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_someone_whose_membership_would_not_count_is_not_added() {
+    let database = TestDatabase::create().await;
+    project_contract::someone_whose_membership_would_not_count_is_not_added(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_membership_is_revoked_only_while_it_does_not_count() {
+    let database = TestDatabase::create().await;
+    project_contract::a_membership_is_revoked_only_while_it_does_not_count(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_standing_is_kept_only_when_newer() {
+    let database = TestDatabase::create().await;
+    project_contract::a_standing_is_kept_only_when_newer(
+        &database.storage.projects(),
+        database.organization_with_member(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_creator_whose_membership_would_not_count_creates_nothing() {
+    let database = TestDatabase::create().await;
+    project_contract::a_creator_whose_membership_would_not_count_creates_nothing(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_change_by_an_actor_whose_membership_no_longer_counts_stores_nothing() {
+    let database = TestDatabase::create().await;
+    project_contract::a_change_by_an_actor_whose_membership_no_longer_counts_stores_nothing(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_taking_away_the_last_admin_that_counts_stores_nothing() {
+    let database = TestDatabase::create().await;
+    project_contract::taking_away_the_last_admin_that_counts_stores_nothing(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
     )
     .await;
 }

@@ -142,6 +142,7 @@ fn changed(member: &OrganizationMember, role: OrganizationRole) -> OrganizationM
         role,
         member.expelled_at(),
         member.revision() + 1,
+        member.admission_revision(),
         member.created_at(),
         later(),
     )
@@ -714,6 +715,7 @@ pub async fn a_stale_copy_of_a_member_is_refused<O: OrganizationRepository>(
         OrganizationRole::Member,
         None,
         2,
+        1,
         now(),
         later(),
     );
@@ -745,6 +747,7 @@ pub async fn simultaneous_saves_of_one_member_save_exactly_one<O: OrganizationRe
         OrganizationRole::Member,
         None,
         2,
+        luis.member.admission_revision(),
         luis.member.created_at(),
         later(),
     );

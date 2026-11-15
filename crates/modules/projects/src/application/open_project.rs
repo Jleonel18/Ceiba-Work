@@ -53,11 +53,8 @@ where
         organization: OrganizationId,
         key: &str,
     ) -> Result<OpenedProject, OpenProjectError> {
-        if !self
-            .organizations
-            .may_use_projects(actor, organization)
-            .await?
-        {
+        let standing = self.organizations.standing(actor, organization).await?;
+        if !standing.may_work() {
             return Err(OpenProjectError::NotAllowed);
         }
         // A text that is not a valid key belongs to no project.
@@ -71,6 +68,9 @@ where
             .projects
             .find_membership(project.id(), actor)
             .await?
+            // A membership granted before its current admission no longer
+            // counts, even before it is removed (D25).
+            .filter(|membership| membership.is_valid_under(&standing))
             .ok_or(OpenProjectError::NotFound)?;
         Ok(OpenedProject {
             role: membership.role(),

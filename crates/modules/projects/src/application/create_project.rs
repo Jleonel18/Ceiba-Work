@@ -3,6 +3,7 @@ use ceiba_kernel::{Clock, IdGenerator};
 use super::ports::{
     CreateProjectOutcome, EventPublisher, OrganizationAccess, ProjectRepository, StorageError,
 };
+use super::standing::refresh_standing;
 use crate::domain::{
     AccountId, OrganizationId, Project, ProjectId, ProjectKey, ProjectKeyViolation, ProjectName,
     ProjectNameViolation, ProjectTemplate,
@@ -86,6 +87,11 @@ where
         }
         let name = ProjectName::new(&command.name).map_err(CreateProjectError::Name)?;
         let key = ProjectKey::new(&command.key).map_err(CreateProjectError::Key)?;
+        // The creator's admin membership is granted within its current
+        // admission in the organization, and the save checks it against
+        // this module's copy (D25).
+        let standing =
+            refresh_standing(self.projects, self.organizations, actor, organization).await?;
 
         let (project, admin, event) = Project::create(
             ProjectId::new(self.ids.generate()),
@@ -95,14 +101,18 @@ where
             name,
             command.template,
             actor,
+            standing.admission(),
             self.clock.now(),
         );
         let outcome = self
             .projects
             .save_new(&project, &admin, std::slice::from_ref(&event))
             .await?;
-        if outcome == CreateProjectOutcome::KeyTaken {
-            return Err(CreateProjectError::KeyTaken);
+        match outcome {
+            CreateProjectOutcome::Saved => {}
+            CreateProjectOutcome::KeyTaken => return Err(CreateProjectError::KeyTaken),
+            // Expelled, or readmitted, since its permission was checked.
+            CreateProjectOutcome::NotInOrganization => return Err(CreateProjectError::NotAllowed),
         }
         // Best effort: the event is already stored.
         let _ = self.events.publish(event).await;

@@ -1,12 +1,13 @@
 //! Test doubles of the ports the scenarios need to control or observe. The
 //! in-memory project repository lives in `ceiba_projects::testing`.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
 use ceiba_projects::application::ports::{EventPublisher, OrganizationAccess, StorageError};
-use ceiba_projects::domain::{AccountId, OrganizationId, ProjectEvent};
+use ceiba_projects::domain::{AccountId, OrganizationId, OrganizationStanding, ProjectEvent};
+use ceiba_projects::testing::InMemoryProjectRepository;
 
 /// Remembers every published event so the steps can assert on them.
 #[derive(Debug, Default)]
@@ -29,21 +30,78 @@ impl EventPublisher for RecordingEventPublisher {
 
 /// Answers what the identity module would: an account may create projects
 /// and work in them only in the organizations the scenario says, as an
-/// active member. Who that is (not expelled, account active) is the
-/// identity module's business, and its own scenarios check it.
+/// active member, and an organization's Owner is the one the scenario
+/// says. Who that is (not expelled, account active) is the identity
+/// module's business, and its own scenarios check it.
 #[derive(Debug, Default)]
 pub struct FakeOrganizationAccess {
     members: Mutex<HashSet<(AccountId, OrganizationId)>>,
+    owners: Mutex<HashMap<OrganizationId, AccountId>>,
+    /// The revision of each membership, which grows with every change of
+    /// it, as in the identity module.
+    revisions: Mutex<HashMap<(AccountId, OrganizationId), u32>>,
+    /// The revision at which the current admission of each member began:
+    /// when it joined, or when it was last readmitted.
+    admissions: Mutex<HashMap<(AccountId, OrganizationId), u32>>,
+    /// An expulsion to happen right after the next time the standing of an
+    /// account is asked and it may work: in the middle of a use case.
+    expulsion: Mutex<Option<Expulsion>>,
+}
+
+/// An expulsion that happens in the identity module, and whose reaction
+/// refreshes this module's copy, between two steps of a use case.
+#[derive(Debug)]
+struct Expulsion {
+    account: AccountId,
+    organization: OrganizationId,
+    projects: InMemoryProjectRepository,
 }
 
 impl FakeOrganizationAccess {
+    /// `owner` founded `organization`, so it is also an active member.
+    pub fn found(&self, owner: AccountId, organization: OrganizationId) {
+        self.admit(owner, organization);
+        self.owners.lock().unwrap().insert(organization, owner);
+    }
+
+    /// `actor` joins `organization`, or is readmitted: a new admission
+    /// begins with the new revision.
     pub fn admit(&self, actor: AccountId, organization: OrganizationId) {
         self.members.lock().unwrap().insert((actor, organization));
+        let revision = self.next_revision(actor, organization);
+        self.admissions
+            .lock()
+            .unwrap()
+            .insert((actor, organization), revision);
+    }
+
+    /// `account` is expelled from `organization` right after the next time
+    /// its standing is asked and it may work, and the copy in `projects` is
+    /// refreshed at once, as the reaction to the expulsion would.
+    pub fn expel_after_standing_check(
+        &self,
+        account: AccountId,
+        organization: OrganizationId,
+        projects: &InMemoryProjectRepository,
+    ) {
+        *self.expulsion.lock().unwrap() = Some(Expulsion {
+            account,
+            organization,
+            projects: projects.clone(),
+        });
     }
 
     /// Expelled, deactivated: the identity module now answers no.
     pub fn revoke(&self, actor: AccountId, organization: OrganizationId) {
         self.members.lock().unwrap().remove(&(actor, organization));
+        self.next_revision(actor, organization);
+    }
+
+    fn next_revision(&self, actor: AccountId, organization: OrganizationId) -> u32 {
+        let mut revisions = self.revisions.lock().unwrap();
+        let revision = revisions.entry((actor, organization)).or_default();
+        *revision += 1;
+        *revision
     }
 
     fn is_member(&self, actor: AccountId, organization: OrganizationId) -> bool {
@@ -63,12 +121,69 @@ impl OrganizationAccess for FakeOrganizationAccess {
         Ok(self.is_member(actor, organization))
     }
 
-    async fn may_use_projects(
+    async fn standing(
         &self,
-        actor: AccountId,
+        account: AccountId,
         organization: OrganizationId,
-    ) -> Result<bool, StorageError> {
-        Ok(self.is_member(actor, organization))
+    ) -> Result<OrganizationStanding, StorageError> {
+        let answer = self.current_standing(account, organization);
+        let due = answer.may_work()
+            && self
+                .expulsion
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|expulsion| {
+                    (expulsion.account, expulsion.organization) == (account, organization)
+                });
+        if due && let Some(expulsion) = self.expulsion.lock().unwrap().take() {
+            self.revoke(account, organization);
+            expulsion
+                .projects
+                .put_standing(self.current_standing(account, organization));
+        }
+        Ok(answer)
+    }
+
+    async fn owner_of(
+        &self,
+        organization: OrganizationId,
+    ) -> Result<Option<AccountId>, StorageError> {
+        Ok(self.owners.lock().unwrap().get(&organization).copied())
+    }
+}
+
+impl FakeOrganizationAccess {
+    /// What the identity module stores now about `account` in
+    /// `organization`.
+    fn current_standing(
+        &self,
+        account: AccountId,
+        organization: OrganizationId,
+    ) -> OrganizationStanding {
+        let revision = self
+            .revisions
+            .lock()
+            .unwrap()
+            .get(&(account, organization))
+            .copied();
+        let admission = self
+            .admissions
+            .lock()
+            .unwrap()
+            .get(&(account, organization))
+            .copied()
+            .unwrap_or_default();
+        match revision {
+            Some(revision) => OrganizationStanding::new(
+                organization,
+                account,
+                self.is_member(account, organization),
+                revision,
+                admission,
+            ),
+            None => OrganizationStanding::outsider(organization, account),
+        }
     }
 }
 

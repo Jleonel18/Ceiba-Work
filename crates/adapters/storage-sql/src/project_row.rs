@@ -4,8 +4,8 @@
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::application::ports::StorageError;
 use ceiba_projects::domain::{
-    AccountId, Membership, OrganizationId, Project, ProjectId, ProjectKey, ProjectName,
-    ProjectTemplate, Role,
+    AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
+    ProjectId, ProjectKey, ProjectName, ProjectTemplate, Role,
 };
 
 use crate::error::project_storage_error;
@@ -65,6 +65,7 @@ pub(crate) struct ProjectColumns<'a> {
     pub template: &'a str,
     pub next_issue_number: i64,
     pub revision: i64,
+    pub members_revision: i64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -96,16 +97,19 @@ pub(crate) fn project_from_columns(columns: ProjectColumns<'_>) -> Result<Projec
         template_from_text(columns.template)?,
         positive_from_column(columns.next_issue_number, "next issue number")?,
         positive_from_column(columns.revision, "revision")?,
+        positive_from_column(columns.members_revision, "members revision")?,
         columns.created_at,
         columns.updated_at,
     ))
 }
 
 /// Rebuilds a membership from the values of its row.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn membership_from_columns(
     project_id: &str,
     account_id: &str,
     role: &str,
+    admission: i64,
     revision: i64,
     created_at: Timestamp,
     updated_at: Timestamp,
@@ -114,6 +118,7 @@ pub(crate) fn membership_from_columns(
         ProjectId::new(id_from_text(project_id, "project")?),
         AccountId::new(id_from_text(account_id, "account")?),
         role_from_text(role)?,
+        admission_from_column(admission)?,
         positive_from_column(revision, "revision")?,
         created_at,
         updated_at,
@@ -133,4 +138,50 @@ pub(crate) fn check_membership_of(
         ));
     }
     Ok(())
+}
+
+/// The memberships changed with the members of a project must be of that
+/// project: anything else is a mistake of the caller, reported before
+/// touching the database.
+pub(crate) fn check_changes_of(
+    project: &Project,
+    changes: &[MembershipChange],
+) -> Result<(), StorageError> {
+    if changes
+        .iter()
+        .any(|change| change.membership().project_id() != project.id())
+    {
+        return Err(project_storage_error(
+            "a membership belongs to another project",
+        ));
+    }
+    Ok(())
+}
+
+/// Rebuilds this module's copy of whether an account may work in an
+/// organization from the values of its row.
+pub(crate) fn standing_from_columns(
+    organization_id: &str,
+    account_id: &str,
+    may_work: bool,
+    version: i64,
+    admission: i64,
+) -> Result<OrganizationStanding, StorageError> {
+    let version = u32::try_from(version).map_err(|_| {
+        project_storage_error(format!("stored standing version {version} is not valid"))
+    })?;
+    Ok(OrganizationStanding::new(
+        OrganizationId::new(id_from_text(organization_id, "organization")?),
+        AccountId::new(id_from_text(account_id, "account")?),
+        may_work,
+        version,
+        admission_from_column(admission)?,
+    ))
+}
+
+/// An admission as stored: 0 for a membership whose account had no
+/// admission in the organization when it was filled in.
+fn admission_from_column(admission: i64) -> Result<u32, StorageError> {
+    u32::try_from(admission)
+        .map_err(|_| project_storage_error(format!("stored admission {admission} is not valid")))
 }

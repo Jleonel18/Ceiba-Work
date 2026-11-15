@@ -14,7 +14,8 @@
 use std::future::Future;
 
 use crate::domain::{
-    AccountId, Membership, OrganizationId, Project, ProjectEvent, ProjectId, ProjectKey,
+    AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
+    ProjectEvent, ProjectId, ProjectKey,
 };
 
 /// Failure of the storage behind a port (database down, disk full...).
@@ -30,6 +31,35 @@ pub enum CreateProjectOutcome {
     /// Another project of the organization already has that key, so
     /// nothing was saved.
     KeyTaken,
+    /// The creator's membership does not count under this module's copy of
+    /// the organization ([`OrganizationStanding`]): it may not work there,
+    /// or not within the admission it was granted in. Nothing was saved.
+    NotInOrganization,
+}
+
+/// What happened when trying to save a change of the members of a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveMembersOutcome {
+    Saved,
+    /// The members changed since the project was read, or the admission of
+    /// someone [`MembershipChange::Added`] changed, so nothing was saved:
+    /// read them again and decide again.
+    Stale,
+    /// Someone [`MembershipChange::Added`] may not work in the project's
+    /// organization, as this module's copy says, so nothing was saved.
+    NotInOrganization,
+    /// Someone [`MembershipChange::Revoked`] still counts under this
+    /// module's copy (it may work in the organization within the admission
+    /// it was granted in), so nothing was saved.
+    StillValid,
+    /// The membership the actor was authorized with no longer counts under
+    /// this module's copy: it was expelled, or readmitted, after the use
+    /// case checked it. Nothing was saved.
+    AuthorityLost,
+    /// The changes take away an admin and no admin left counts under this
+    /// module's copy ([`crate::domain::keeps_an_admin`]): another admin was
+    /// expelled or readmitted after the decision. Nothing was saved.
+    LastAdmin,
 }
 
 /// Persistence of projects and their memberships.
@@ -45,6 +75,10 @@ pub trait ProjectRepository {
     /// atomic operation: when several projects with the same key are saved
     /// at the same time in one organization, exactly one gets
     /// [`CreateProjectOutcome::Saved`].
+    ///
+    /// In the same atomic operation it checks that the creator's membership
+    /// counts under this module's copy of the organization, or the answer
+    /// is [`CreateProjectOutcome::NotInOrganization`] and nothing is stored.
     ///
     /// A membership of another project is an error and stores nothing.
     fn save_new(
@@ -88,6 +122,72 @@ pub trait ProjectRepository {
         organization: OrganizationId,
         account: AccountId,
     ) -> impl Future<Output = Result<Vec<(Project, Membership)>, StorageError>> + Send;
+
+    /// Saves a change of the members of a project that is already stored
+    /// (E3-1, D25): the memberships to add, change or delete, the project's
+    /// new members revision and update instant, and the events, in one
+    /// transaction.
+    ///
+    /// Optimistic locking: it is only saved when the stored project is
+    /// exactly one members revision behind `project`; otherwise the answer
+    /// is [`SaveMembersOutcome::Stale`] and nothing is stored. The check and
+    /// the save are one atomic operation: of two saves of the same members
+    /// revision at the same time, exactly one gets
+    /// [`SaveMembersOutcome::Saved`]. Nothing else of the project is saved.
+    ///
+    /// In the same atomic operation it checks this module's copy of who may
+    /// work in the project's organization ([`OrganizationStanding`]): every
+    /// [`MembershipChange::Added`] membership must count under it
+    /// ([`Membership::is_valid_under`]), or the answer is
+    /// [`SaveMembersOutcome::NotInOrganization`] when the account may not
+    /// work there and [`SaveMembersOutcome::Stale`] when its admission
+    /// changed; every [`MembershipChange::Revoked`] one must not count, or
+    /// the answer is [`SaveMembersOutcome::StillValid`]. Either way nothing
+    /// is stored. Saving a standing ([`Self::save_standing`]) and saving
+    /// members never overlap: one sees the other whole or not at all (D25).
+    ///
+    /// In the same atomic operation it also applies
+    /// [`crate::domain::keeps_an_admin`] to the stored memberships and the
+    /// stored copy: changes that take away an admin are only saved if an
+    /// admin who counts is left, or the answer is
+    /// [`SaveMembersOutcome::LastAdmin`].
+    ///
+    /// `authority` is the membership of the project the actor was
+    /// authorized with, if a person acts (a reaction to an event has none).
+    /// In the same atomic operation it must still count under the copy, or
+    /// the answer is [`SaveMembersOutcome::AuthorityLost`] and nothing is
+    /// stored: whoever loses access to the organization while a change is
+    /// in flight cannot complete it. The members revision already ensures it
+    /// was not changed since it was read. A membership of another project
+    /// is an error.
+    ///
+    /// A change of a membership of another project is an error and stores
+    /// nothing.
+    fn save_members(
+        &self,
+        project: &Project,
+        changes: &[MembershipChange],
+        events: &[ProjectEvent],
+        authority: Option<&Membership>,
+    ) -> impl Future<Output = Result<SaveMembersOutcome, StorageError>> + Send;
+
+    /// Stores this module's copy of whether an account may work in an
+    /// organization (D25), only if it [supersedes](OrganizationStanding::supersedes)
+    /// the stored one, or none is stored: an answer that arrives late never
+    /// overwrites a newer one. The check and the save are one atomic
+    /// operation, and they never overlap a [`Self::save_members`].
+    fn save_standing(
+        &self,
+        standing: &OrganizationStanding,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// The stored copy of whether `account` may work in `organization`, if
+    /// any.
+    fn find_standing(
+        &self,
+        organization: OrganizationId,
+        account: AccountId,
+    ) -> impl Future<Output = Result<Option<OrganizationStanding>, StorageError>> + Send;
 }
 
 /// What an account may do in an organization. Organizations belong to the
@@ -106,15 +206,25 @@ pub trait OrganizationAccess {
         organization: OrganizationId,
     ) -> impl Future<Output = Result<bool, StorageError>> + Send;
 
-    /// Whether `actor` may see, open and work in the projects of
-    /// `organization` it is a member of (E2-2): `OrganizationAction::
-    /// UseProjects` in the identity module. An expelled member keeps its
-    /// project memberships, but this says no.
-    fn may_use_projects(
+    /// The standing of `account` in `organization` as the identity module
+    /// stores it now: whether it may work there and the revision of its
+    /// membership (identity's `FindMemberStanding`), or
+    /// [`OrganizationStanding::outsider`] when it is not a member. This
+    /// module keeps the answer as its own copy (D25). It reflects what is
+    /// already stored: after an expulsion is saved, the next answer sees it.
+    fn standing(
         &self,
-        actor: AccountId,
+        account: AccountId,
         organization: OrganizationId,
-    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+    ) -> impl Future<Output = Result<OrganizationStanding, StorageError>> + Send;
+
+    /// The Owner of `organization`, who becomes the admin of a project
+    /// whose only admin was expelled (D25): identity's
+    /// `FindOrganizationOwner`. `None` when the organization does not exist.
+    fn owner_of(
+        &self,
+        organization: OrganizationId,
+    ) -> impl Future<Output = Result<Option<AccountId>, StorageError>> + Send;
 }
 
 /// Tells the rest of the system about a stored event: other modules,

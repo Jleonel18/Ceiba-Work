@@ -1,5 +1,6 @@
 use ceiba_kernel::{Id, Timestamp};
 
+use super::membership::Role;
 use super::project::{ProjectId, ProjectKey, ProjectName};
 use super::references::{AccountId, OrganizationId};
 use super::template::ProjectTemplate;
@@ -24,12 +25,54 @@ pub enum ProjectEvent {
         account_id: AccountId,
         occurred_at: Timestamp,
     },
+    /// Someone joined the project with a role (E3-1): an admin added them,
+    /// or the Owner of the organization became its admin because the only
+    /// admin was expelled from the organization (D25).
+    MemberAdded {
+        event_id: Id,
+        project_id: ProjectId,
+        /// Who joined.
+        account_id: AccountId,
+        role: Role,
+        /// The admin who added them, or who expelled the only admin.
+        added_by: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// A member of the project got another role: the Owner of the
+    /// organization became admin because the only admin was expelled from
+    /// the organization (D25). Admins changing roles arrives with E3-2.
+    MemberRoleChanged {
+        event_id: Id,
+        project_id: ProjectId,
+        /// Whose role changed.
+        account_id: AccountId,
+        /// The new role.
+        role: Role,
+        changed_by: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// Someone left the project (E3-1): an admin removed them, or they were
+    /// expelled from the organization (D25). Their membership is deleted;
+    /// this event and the earlier ones keep the history.
+    MemberRemoved {
+        event_id: Id,
+        project_id: ProjectId,
+        /// Who left.
+        account_id: AccountId,
+        /// The admin who removed them, or who expelled them from the
+        /// organization.
+        removed_by: AccountId,
+        occurred_at: Timestamp,
+    },
 }
 
 impl ProjectEvent {
     pub fn id(&self) -> Id {
         match self {
-            Self::ProjectCreated { event_id, .. } => *event_id,
+            Self::ProjectCreated { event_id, .. }
+            | Self::MemberAdded { event_id, .. }
+            | Self::MemberRoleChanged { event_id, .. }
+            | Self::MemberRemoved { event_id, .. } => *event_id,
         }
     }
 
@@ -37,19 +80,38 @@ impl ProjectEvent {
     pub fn name(&self) -> &'static str {
         match self {
             Self::ProjectCreated { .. } => "ProjectCreated",
+            Self::MemberAdded { .. } => "MemberAdded",
+            Self::MemberRoleChanged { .. } => "MemberRoleChanged",
+            Self::MemberRemoved { .. } => "MemberRemoved",
         }
     }
 
     pub fn occurred_at(&self) -> Timestamp {
         match self {
-            Self::ProjectCreated { occurred_at, .. } => *occurred_at,
+            Self::ProjectCreated { occurred_at, .. }
+            | Self::MemberAdded { occurred_at, .. }
+            | Self::MemberRoleChanged { occurred_at, .. }
+            | Self::MemberRemoved { occurred_at, .. } => *occurred_at,
         }
     }
 
     /// The project the event is about.
     pub fn project_id(&self) -> ProjectId {
         match self {
-            Self::ProjectCreated { project_id, .. } => *project_id,
+            Self::ProjectCreated { project_id, .. }
+            | Self::MemberAdded { project_id, .. }
+            | Self::MemberRoleChanged { project_id, .. }
+            | Self::MemberRemoved { project_id, .. } => *project_id,
+        }
+    }
+
+    /// Who did it.
+    pub fn actor(&self) -> AccountId {
+        match self {
+            Self::ProjectCreated { account_id, .. } => *account_id,
+            Self::MemberAdded { added_by, .. } => *added_by,
+            Self::MemberRoleChanged { changed_by, .. } => *changed_by,
+            Self::MemberRemoved { removed_by, .. } => *removed_by,
         }
     }
 }

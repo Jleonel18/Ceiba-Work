@@ -16,8 +16,9 @@ use ceiba_identity::application::{
     ViewTeamCode, ViewTeamCodeError,
 };
 use ceiba_identity::application::{
-    CheckOrganizationPermission, ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemberError,
-    RegenerateTeamCode, RegenerateTeamCodeError,
+    CheckOrganizationPermission, ExpelMember, ExpelMemberError, FindMemberStanding,
+    FindOrganizationOwner, MemberStanding, ReadmitMember, ReadmitMemberError, RegenerateTeamCode,
+    RegenerateTeamCodeError,
 };
 use ceiba_identity::domain::{
     Account, AccountId, Email, EmailViolation, IdentityEvent, Organization, OrganizationAction,
@@ -361,6 +362,7 @@ async fn is_admin(world: &mut IdentityWorld, username: String) {
         OrganizationRole::Admin,
         member.expelled_at(),
         member.revision() + 1,
+        member.admission_revision(),
         member.created_at(),
         world.clock.now(),
     );
@@ -1327,6 +1329,14 @@ async fn deactivate(world: &IdentityWorld, username: &str) {
     );
     let outcome = world.accounts.save(&deactivated, &[]).await.unwrap();
     assert_eq!(outcome, SaveOutcome::Saved);
+    // As E1-10 must: every membership of the account takes a new revision,
+    // so the copies other modules keep see the change (D25).
+    let organizations = organizations(world);
+    for mut member in organizations.memberships_of(account.id()).await.unwrap() {
+        member.account_activation_changed(account.updated_at());
+        let outcome = organizations.save_member(&member, &[]).await.unwrap();
+        assert_eq!(outcome, SaveMemberOutcome::Saved);
+    }
 }
 
 #[when(expr = "{string} usa el código dos veces a la vez, para elegir {string} y {string}")]
@@ -1669,4 +1679,80 @@ async fn can_use_projects(world: &mut IdentityWorld, username: String) {
 #[then(expr = "{string} no puede trabajar en los proyectos de la organización")]
 async fn cannot_use_projects(world: &mut IdentityWorld, username: String) {
     assert!(!allowed_to(world, &username, OrganizationAction::UseProjects).await);
+}
+
+#[then(expr = "el owner de la organización es {string}")]
+async fn owner_is(world: &mut IdentityWorld, username: String) {
+    let expected = account_named(world, &username).await.id();
+    let organizations = organizations(world);
+    let owner = FindOrganizationOwner::new(&organizations)
+        .execute(organization(world))
+        .await
+        .unwrap();
+    assert_eq!(owner, Some(expected));
+}
+
+#[then("una organización que no existe no tiene owner")]
+async fn unknown_organization_has_no_owner(world: &mut IdentityWorld) {
+    let organizations = organizations(world);
+    let unknown = OrganizationId::new(Id::new_v7(Timestamp::UNIX_EPOCH));
+    let owner = FindOrganizationOwner::new(&organizations)
+        .execute(unknown)
+        .await
+        .unwrap();
+    assert_eq!(owner, None);
+}
+
+async fn standing_of(world: &IdentityWorld, username: &str) -> Option<MemberStanding> {
+    let account = account_named(world, username).await.id();
+    let organizations = organizations(world);
+    FindMemberStanding::new(&world.accounts, &organizations)
+        .execute(account, organization(world))
+        .await
+        .unwrap()
+}
+
+#[then(
+    expr = "{string} puede trabajar en la organización, con la revisión {int} y admitido desde la revisión {int}"
+)]
+async fn may_work_with_revision(
+    world: &mut IdentityWorld,
+    username: String,
+    revision: u32,
+    admission_revision: u32,
+) {
+    let standing = standing_of(world, &username).await;
+    assert_eq!(
+        standing,
+        Some(MemberStanding {
+            may_use_projects: true,
+            revision,
+            admission_revision,
+        })
+    );
+}
+
+#[then(
+    expr = "{string} no puede trabajar en la organización, con la revisión {int} y admitido desde la revisión {int}"
+)]
+async fn may_not_work_with_revision(
+    world: &mut IdentityWorld,
+    username: String,
+    revision: u32,
+    admission_revision: u32,
+) {
+    let standing = standing_of(world, &username).await;
+    assert_eq!(
+        standing,
+        Some(MemberStanding {
+            may_use_projects: false,
+            revision,
+            admission_revision,
+        })
+    );
+}
+
+#[then(expr = "{string} no tiene situación en la organización")]
+async fn has_no_standing(world: &mut IdentityWorld, username: String) {
+    assert_eq!(standing_of(world, &username).await, None);
 }

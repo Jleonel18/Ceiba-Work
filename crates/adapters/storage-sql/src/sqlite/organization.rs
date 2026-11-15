@@ -62,13 +62,15 @@ async fn insert_member(
 ) -> Result<(), StorageError> {
     sqlx::query(
         "INSERT INTO organization_member
-             (organization_id, account_id, role, revision, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+             (organization_id, account_id, role, revision, admission_revision, created_at,
+              updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )
     .bind(member.organization_id().as_id().to_string())
     .bind(member.account_id().as_id().to_string())
     .bind(role_to_text(member.role()))
     .bind(i64::from(member.revision()))
+    .bind(i64::from(member.admission_revision()))
     .bind(timestamp_to_text(member.created_at()))
     .bind(timestamp_to_text(member.updated_at()))
     .execute(&mut **transaction)
@@ -254,7 +256,7 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         account_id: AccountId,
     ) -> Result<Option<OrganizationMember>, StorageError> {
         let row = sqlx::query(
-            "SELECT organization_id, account_id, role, expelled_at, revision, created_at, updated_at
+            "SELECT organization_id, account_id, role, expelled_at, revision, admission_revision, created_at, updated_at
              FROM organization_member
              WHERE organization_id = ?1 AND account_id = ?2",
         )
@@ -271,7 +273,7 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         organization_id: OrganizationId,
     ) -> Result<Vec<OrganizationMember>, StorageError> {
         let rows = sqlx::query(
-            "SELECT organization_id, account_id, role, expelled_at, revision, created_at, updated_at
+            "SELECT organization_id, account_id, role, expelled_at, revision, admission_revision, created_at, updated_at
              FROM organization_member
              WHERE organization_id = ?1",
         )
@@ -287,7 +289,7 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         account_id: AccountId,
     ) -> Result<Vec<OrganizationMember>, StorageError> {
         let rows = sqlx::query(
-            "SELECT organization_id, account_id, role, expelled_at, revision, created_at, updated_at
+            "SELECT organization_id, account_id, role, expelled_at, revision, admission_revision, created_at, updated_at
              FROM organization_member
              WHERE account_id = ?1",
         )
@@ -310,7 +312,7 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         // unique index and is an error.
         let result = sqlx::query(
             "UPDATE organization_member
-             SET role = ?3, revision = ?4, updated_at = ?5, expelled_at = ?6
+             SET role = ?3, revision = ?4, updated_at = ?5, expelled_at = ?6, admission_revision = ?7
              WHERE organization_id = ?1 AND account_id = ?2 AND revision = ?4 - 1
                AND (role <> 'owner' OR ?3 = 'owner')",
         )
@@ -320,6 +322,7 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         .bind(i64::from(member.revision()))
         .bind(timestamp_to_text(member.updated_at()))
         .bind(member.expelled_at().map(timestamp_to_text))
+        .bind(i64::from(member.admission_revision()))
         .execute(&mut *transaction)
         .await
         .map_err(storage_error)?;
@@ -374,6 +377,7 @@ fn member_from_row(row: &SqliteRow) -> Result<OrganizationMember, StorageError> 
     let role: String = row.try_get("role").map_err(storage_error)?;
     let expelled_at: Option<String> = row.try_get("expelled_at").map_err(storage_error)?;
     let revision: i64 = row.try_get("revision").map_err(storage_error)?;
+    let admission_revision: i64 = row.try_get("admission_revision").map_err(storage_error)?;
     let created_at: String = row.try_get("created_at").map_err(storage_error)?;
     let updated_at: String = row.try_get("updated_at").map_err(storage_error)?;
     member_from_columns(
@@ -385,6 +389,7 @@ fn member_from_row(row: &SqliteRow) -> Result<OrganizationMember, StorageError> 
             .map(timestamp_from_text)
             .transpose()?,
         revision,
+        admission_revision,
         timestamp_from_text(&created_at)?,
         timestamp_from_text(&updated_at)?,
     )

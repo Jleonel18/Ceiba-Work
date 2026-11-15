@@ -4,15 +4,22 @@
 //! No I/O in this layer: no database, HTTP, filesystem or async runtime.
 
 mod events;
+mod members;
 mod membership;
 mod project;
 mod references;
+mod standing;
 mod template;
 
 pub use events::ProjectEvent;
-pub use membership::{Membership, Role};
+pub use members::{
+    MembersUpdate, MembersViolation, MembershipChange, keeps_an_admin, members_after,
+    removes_an_admin,
+};
+pub use membership::{Membership, ProjectAction, Role};
 pub use project::{
     Project, ProjectId, ProjectKey, ProjectKeyViolation, ProjectName, ProjectNameViolation,
 };
 pub use references::{AccountId, OrganizationId};
+pub use standing::OrganizationStanding;
 pub use template::ProjectTemplate;
