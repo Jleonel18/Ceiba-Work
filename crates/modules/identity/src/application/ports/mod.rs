@@ -243,8 +243,10 @@ pub trait OrganizationRepository {
     /// save are one atomic operation: of two saves of the same revision at the
     /// same time, exactly one gets [`SaveMemberOutcome::Saved`].
     ///
-    /// An organization never has two Owners: a save that would make a second
-    /// one is an error and stores nothing.
+    /// An organization has exactly one Owner (E3-3): a save that would make
+    /// a second one, or that gives the Owner another role and so would leave
+    /// the organization without one, is an error and stores nothing. The
+    /// check is part of the same atomic operation.
     fn save_member(
         &self,
         member: &OrganizationMember,
