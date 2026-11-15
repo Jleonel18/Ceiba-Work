@@ -235,3 +235,40 @@ fn taking_away_the_last_admin_that_counts_stores_nothing() {
         ),
     );
 }
+
+#[test]
+fn a_role_change_is_read_back() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(contract::a_role_change_is_read_back(
+        &repository,
+        organization_with_member,
+        member_of,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn demoting_the_last_admin_that_counts_stores_nothing() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(
+        contract::demoting_the_last_admin_that_counts_stores_nothing(
+            &repository,
+            organization_with_member,
+            member_of,
+            stored_event_ids(&repository),
+        ),
+    );
+}
+
+#[test]
+fn a_role_change_of_a_membership_that_no_longer_counts_stores_nothing() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(
+        contract::a_role_change_of_a_membership_that_no_longer_counts_stores_nothing(
+            &repository,
+            organization_with_member,
+            member_of,
+            stored_event_ids(&repository),
+        ),
+    );
+}
