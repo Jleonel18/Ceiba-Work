@@ -1293,3 +1293,32 @@ async fn project_a_role_change_of_a_membership_that_no_longer_counts_stores_noth
     .await;
     database.drop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_project_whose_creator_is_no_admin_is_an_error() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_project_whose_creator_is_no_admin_is_an_error(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_the_owner_whose_membership_no_longer_counts_takes_over_with_a_new_one() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::the_owner_whose_membership_no_longer_counts_takes_over_with_a_new_one(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}

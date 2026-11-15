@@ -272,3 +272,26 @@ fn a_role_change_of_a_membership_that_no_longer_counts_stores_nothing() {
         ),
     );
 }
+
+#[test]
+fn a_project_whose_creator_is_no_admin_is_an_error() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(contract::a_project_whose_creator_is_no_admin_is_an_error(
+        &repository,
+        organization_with_member,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn the_owner_whose_membership_no_longer_counts_takes_over_with_a_new_one() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(
+        contract::the_owner_whose_membership_no_longer_counts_takes_over_with_a_new_one(
+            &repository,
+            organization_with_member,
+            member_of,
+            stored_event_ids(&repository),
+        ),
+    );
+}
