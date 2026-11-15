@@ -209,10 +209,15 @@ impl Project {
     /// membership that still counts is left alone ([`MembersViolation::
     /// StillValid`]). If it was an admin and no other admin counts under
     /// `standings` (those of the admins of the project), the Owner of the
-    /// organization (`owner`) becomes the admin: added within its own
-    /// admission, or given the role if already a member. The events carry
-    /// `revoked_by` as their actor, who expelled or readmitted;
-    /// `succession_event_id` is only used when the Owner takes over.
+    /// organization (`owner`, its standing) becomes the admin: given the
+    /// role if it is already a member whose membership counts under
+    /// `owner`; otherwise added within its own admission, replacing the
+    /// membership it may have that no longer counts (never given a role:
+    /// the storage refuses that, E3-2). An Owner who may not work in the
+    /// organization cannot take over ([`MembersViolation::NotInOrganization`]).
+    /// The events carry `revoked_by` as their actor, who expelled or
+    /// readmitted; `next_event_id` gives the identifier of each event, one
+    /// to three.
     #[allow(clippy::too_many_arguments)]
     pub fn revoke_member(
         &mut self,
@@ -221,8 +226,7 @@ impl Project {
         standing: &OrganizationStanding,
         owner: &OrganizationStanding,
         revoked_by: AccountId,
-        removal_event_id: Id,
-        succession_event_id: Id,
+        mut next_event_id: impl FnMut() -> Id,
         now: Timestamp,
     ) -> Result<MembersUpdate, MembersViolation> {
         let account = standing.account_id();
@@ -238,23 +242,26 @@ impl Project {
         if needs_successor && owner.account_id() == account {
             return Err(MembersViolation::LastAdmin);
         }
+        if needs_successor && !owner.may_work() {
+            return Err(MembersViolation::NotInOrganization);
+        }
         self.touch_members(now);
         let mut changes = vec![MembershipChange::Revoked(removed.clone())];
         let mut events = vec![Self::removal_event(
             &removed,
             revoked_by,
-            removal_event_id,
+            next_event_id(),
             now,
         )];
         if needs_successor {
             let owner_account = owner.account_id();
             match self.membership_in(members, owner_account) {
-                Some(current) => {
+                Some(current) if current.is_valid_under(owner) => {
                     changes.push(MembershipChange::RoleChanged(
                         current.with_role(Role::Admin, now),
                     ));
                     events.push(ProjectEvent::MemberRoleChanged {
-                        event_id: succession_event_id,
+                        event_id: next_event_id(),
                         project_id: self.id(),
                         account_id: owner_account,
                         role: Role::Admin,
@@ -262,7 +269,13 @@ impl Project {
                         occurred_at: now,
                     });
                 }
-                None => {
+                stale => {
+                    // A membership of the Owner that no longer counts is
+                    // replaced, as adding someone readmitted does.
+                    if let Some(stale) = stale {
+                        changes.push(MembershipChange::Removed(stale.clone()));
+                        events.push(Self::removal_event(stale, revoked_by, next_event_id(), now));
+                    }
                     changes.push(MembershipChange::Added(Membership::new(
                         self.id(),
                         owner_account,
@@ -271,7 +284,7 @@ impl Project {
                         now,
                     )));
                     events.push(ProjectEvent::MemberAdded {
-                        event_id: succession_event_id,
+                        event_id: next_event_id(),
                         project_id: self.id(),
                         account_id: owner_account,
                         role: Role::Admin,
@@ -472,10 +485,40 @@ mod tests {
     }
 
     #[test]
-    fn only_an_admin_may_manage_members() {
-        assert!(Role::Admin.allows(ProjectAction::ManageMembers));
-        assert!(!Role::Member.allows(ProjectAction::ManageMembers));
-        assert!(!Role::ReadOnly.allows(ProjectAction::ManageMembers));
+    fn each_role_allows_its_row_of_actions() {
+        use ProjectAction::*;
+        let actions = [
+            ViewProject,
+            WriteIssues,
+            DeleteIssues,
+            ManagePlanning,
+            ExportData,
+            ImportData,
+            ConfigureProject,
+            ManageMembers,
+            ManageIntegrations,
+            AdministerProject,
+        ];
+        let rows = [
+            (Role::Admin, [true; 10]),
+            (
+                Role::Member,
+                [
+                    true, true, true, true, true, true, false, false, false, false,
+                ],
+            ),
+            (
+                Role::ReadOnly,
+                [
+                    true, false, false, false, true, false, false, false, false, false,
+                ],
+            ),
+        ];
+        for (role, allowed) in rows {
+            for (action, expected) in actions.into_iter().zip(allowed) {
+                assert_eq!(role.allows(action), expected, "{role:?} {action:?}");
+            }
+        }
     }
 
     #[test]
@@ -696,8 +739,7 @@ mod tests {
                 &expelled(&marta),
                 &owner,
                 owner.account_id(),
-                new_id(),
-                new_id(),
+                new_id,
                 later(),
             )
             .unwrap();
@@ -742,8 +784,7 @@ mod tests {
                 &expelled(&marta),
                 &owner,
                 owner.account_id(),
-                new_id(),
-                new_id(),
+                new_id,
                 later(),
             )
             .unwrap();
@@ -759,6 +800,87 @@ mod tests {
         assert_eq!(promoted.role(), Role::Admin);
         assert_eq!(promoted.revision(), 2);
         assert_eq!(update.events[1].name(), "MemberRoleChanged");
+    }
+
+    #[test]
+    fn the_owner_whose_membership_no_longer_counts_gets_a_new_one_as_admin() {
+        let acme = Organization::new();
+        let marta = acme.member();
+        let owner = acme.member();
+        let (mut project, mut members) = project_of(&acme, &marta);
+        add(&mut project, &mut members, &owner, Role::ReadOnly);
+        let before = members[1].clone();
+        // The Owner's membership was granted within an admission that is
+        // over (after a transfer of ownership, E18-5, it could be).
+        let owner_now = readmitted(&owner);
+
+        let standings = [expelled(&marta), owner_now];
+        let update = project
+            .revoke_member(
+                &members,
+                &standings,
+                &expelled(&marta),
+                &owner_now,
+                owner.account_id(),
+                new_id,
+                later(),
+            )
+            .unwrap();
+
+        // Never a role change of a membership that does not count: the
+        // storage would refuse it (E3-2).
+        let [
+            MembershipChange::Revoked(revoked),
+            MembershipChange::Removed(replaced),
+            MembershipChange::Added(added),
+        ] = &update.changes[..]
+        else {
+            panic!("expected a revocation, a removal and an addition: {update:?}");
+        };
+        assert_eq!(revoked.account_id(), marta.account_id());
+        assert_eq!(replaced, &before);
+        assert_eq!(added.account_id(), owner.account_id());
+        assert_eq!(added.role(), Role::Admin);
+        assert_eq!(added.admission(), owner_now.admission());
+        assert!(added.is_valid_under(&owner_now));
+        let revoked_by = owner.account_id();
+        assert!(matches!(
+            update.events[..],
+            [
+                ProjectEvent::MemberRemoved { account_id: first, removed_by: by_first, .. },
+                ProjectEvent::MemberRemoved { account_id: second, removed_by: by_second, .. },
+                ProjectEvent::MemberAdded { account_id: third, role: Role::Admin, added_by, .. },
+            ] if first == marta.account_id()
+                && second == owner.account_id()
+                && third == owner.account_id()
+                && [by_first, by_second, added_by] == [revoked_by; 3]
+        ));
+        let ids: Vec<Id> = update.events.iter().map(ProjectEvent::id).collect();
+        assert!(ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2]);
+        assert!(keeps_an_admin(&members, &update.changes, |member| {
+            standings.iter().any(|s| member.is_valid_under(s))
+        }));
+    }
+
+    #[test]
+    fn an_owner_who_may_not_work_does_not_take_over() {
+        let acme = Organization::new();
+        let marta = acme.member();
+        let owner = expelled(&acme.member());
+        let (mut project, members) = project_of(&acme, &marta);
+
+        let result = project.revoke_member(
+            &members,
+            &[expelled(&marta)],
+            &expelled(&marta),
+            &owner,
+            owner.account_id(),
+            new_id,
+            later(),
+        );
+
+        assert_eq!(result, Err(MembersViolation::NotInOrganization));
+        assert_eq!(project.members_revision(), 1);
     }
 
     #[test]
@@ -778,8 +900,7 @@ mod tests {
                 &expelled(&marta),
                 &owner,
                 owner.account_id(),
-                new_id(),
-                new_id(),
+                new_id,
                 later(),
             )
             .unwrap();
@@ -807,8 +928,7 @@ mod tests {
                 &again,
                 &marta,
                 marta.account_id(),
-                new_id(),
-                new_id(),
+                new_id,
                 later(),
             )
             .unwrap();
@@ -834,8 +954,7 @@ mod tests {
             &again,
             &marta,
             marta.account_id(),
-            new_id(),
-            new_id(),
+            new_id,
             later(),
         );
         assert_eq!(kept, Err(MembersViolation::StillValid));
@@ -854,8 +973,7 @@ mod tests {
             &expelled(&acme.member()),
             &marta,
             marta.account_id(),
-            new_id(),
-            new_id(),
+            new_id,
             later(),
         );
 
@@ -893,8 +1011,7 @@ mod tests {
                 &expelled(&marta),
                 &owner,
                 owner.account_id(),
-                new_id(),
-                new_id(),
+                new_id,
                 later(),
             )
             .unwrap();

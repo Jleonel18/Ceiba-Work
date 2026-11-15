@@ -1,5 +1,6 @@
 use ceiba_kernel::{Clock, IdGenerator};
 
+use super::authorization::{Refusal, authorize};
 use super::ports::{
     EventPublisher, OrganizationAccess, ProjectRepository, SaveMembersOutcome, StorageError,
 };
@@ -8,53 +9,6 @@ use crate::domain::{
     AccountId, MembersUpdate, MembersViolation, Membership, MembershipChange, OrganizationId,
     OrganizationStanding, Project, ProjectAction, ProjectId, Role,
 };
-
-/// Why an actor may not act on the members of a project.
-enum Refusal {
-    NotAllowed,
-    NotFound,
-}
-
-/// The project `actor` manages the members of, with the membership it is
-/// authorized with, if it may (D24, D25): it
-/// may work in the organization, as the identity module says now; its
-/// membership of the project counts (otherwise «not found», so nobody
-/// learns which projects exist); and its role allows managing members.
-async fn project_managed_by<P, O>(
-    projects: &P,
-    organizations: &O,
-    actor: AccountId,
-    organization: OrganizationId,
-    project: ProjectId,
-) -> Result<Result<(Project, Membership), Refusal>, StorageError>
-where
-    P: ProjectRepository,
-    O: OrganizationAccess,
-{
-    let standing = organizations.standing(actor, organization).await?;
-    if !standing.may_work() {
-        return Ok(Err(Refusal::NotAllowed));
-    }
-    let Some(found) = projects.find_by_id(project).await? else {
-        return Ok(Err(Refusal::NotFound));
-    };
-    if found.organization_id() != organization {
-        return Ok(Err(Refusal::NotFound));
-    }
-    // A membership granted before the actor's current admission no longer
-    // counts, even before it is removed (D25).
-    let Some(membership) = projects
-        .find_membership(project, actor)
-        .await?
-        .filter(|membership| membership.is_valid_under(&standing))
-    else {
-        return Ok(Err(Refusal::NotFound));
-    };
-    if !membership.role().allows(ProjectAction::ManageMembers) {
-        return Ok(Err(Refusal::NotAllowed));
-    }
-    Ok(Ok((found, membership)))
-}
 
 /// Saves the update and publishes its events once stored. `authority` is
 /// the membership the actor was authorized with, which the storage checks
@@ -195,12 +149,13 @@ where
         account: AccountId,
         role: Role,
     ) -> Result<Membership, AddProjectMemberError> {
-        let (mut project, authority) = project_managed_by(
+        let (mut project, authority) = authorize(
             self.projects,
             self.organizations,
             actor,
             organization,
             project,
+            ProjectAction::ManageMembers,
         )
         .await??;
         // The freshest answer of the identity module, kept in this module's
@@ -338,12 +293,13 @@ where
         project: ProjectId,
         account: AccountId,
     ) -> Result<(), RemoveProjectMemberError> {
-        let (mut project, authority) = project_managed_by(
+        let (mut project, authority) = authorize(
             self.projects,
             self.organizations,
             actor,
             organization,
             project,
+            ProjectAction::ManageMembers,
         )
         .await??;
         let members = self.projects.find_memberships(project.id()).await?;
@@ -476,12 +432,13 @@ where
         account: AccountId,
         role: Role,
     ) -> Result<Membership, ChangeProjectMemberRoleError> {
-        let (mut project, authority) = project_managed_by(
+        let (mut project, authority) = authorize(
             self.projects,
             self.organizations,
             actor,
             organization,
             project,
+            ProjectAction::ManageMembers,
         )
         .await??;
         let members = self.projects.find_memberships(project.id()).await?;
@@ -668,8 +625,7 @@ where
                 &standing,
                 owner,
                 actor,
-                self.ids.generate(),
-                self.ids.generate(),
+                || self.ids.generate(),
                 self.clock.now(),
             ) {
                 Ok(update) => update,

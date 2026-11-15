@@ -82,7 +82,9 @@ pub trait ProjectRepository {
     /// counts under this module's copy of the organization, or the answer
     /// is [`CreateProjectOutcome::NotInOrganization`] and nothing is stored.
     ///
-    /// A membership of another project is an error and stores nothing.
+    /// A membership of another project, or one whose role is not
+    /// [`crate::domain::Role::Admin`], is an error and stores nothing: a project is never
+    /// born without an admin (E3-3).
     fn save_new(
         &self,
         project: &Project,

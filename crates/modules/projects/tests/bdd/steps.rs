@@ -2,15 +2,16 @@
 //! the use cases of the projects module.
 
 use ceiba_kernel::{Id, Timestamp};
-use ceiba_projects::application::ports::ProjectRepository;
+use ceiba_projects::application::ports::{OrganizationAccess, ProjectRepository};
 use ceiba_projects::application::{
-    AddProjectMember, ChangeProjectMemberRole, CreateProject, CreateProjectCommand,
-    CreateProjectError, ListMyProjects, ListMyProjectsError, OpenProject, OpenProjectError,
-    RefreshOrganizationStanding, RemoveFromOrganizationProjects, RemoveProjectMember,
+    AddProjectMember, ChangeProjectMemberRole, CheckProjectPermission, CreateProject,
+    CreateProjectCommand, CreateProjectError, ListMyProjects, ListMyProjectsError, OpenProject,
+    OpenProjectError, ProjectPermission, RefreshOrganizationStanding,
+    RemoveFromOrganizationProjects, RemoveProjectMember,
 };
 use ceiba_projects::domain::{
-    AccountId, OrganizationId, Project, ProjectEvent, ProjectKey, ProjectKeyViolation,
-    ProjectNameViolation, ProjectTemplate, Role,
+    AccountId, OrganizationId, Project, ProjectAction, ProjectEvent, ProjectId, ProjectKey,
+    ProjectKeyViolation, ProjectNameViolation, ProjectTemplate, Role,
 };
 use cucumber::{given, then, when};
 
@@ -1156,4 +1157,176 @@ async fn expelled_while_role_changed(
             react_to_expulsion(world, expelled, organization, expelled_by).await;
         },
     );
+}
+
+// E3-3: what each role may do, and always an admin.
+
+fn action_from_text(text: &str) -> ProjectAction {
+    match text {
+        "ver el proyecto" => ProjectAction::ViewProject,
+        "trabajar con las tareas" => ProjectAction::WriteIssues,
+        "borrar tareas" => ProjectAction::DeleteIssues,
+        "gestionar sprints y versiones" => ProjectAction::ManagePlanning,
+        "exportar datos" => ProjectAction::ExportData,
+        "importar datos" => ProjectAction::ImportData,
+        "configurar el proyecto" => ProjectAction::ConfigureProject,
+        "gestionar los miembros" => ProjectAction::ManageMembers,
+        "gestionar las integraciones" => ProjectAction::ManageIntegrations,
+        "renombrar o borrar el proyecto" => ProjectAction::AdministerProject,
+        other => panic!("unknown action {other:?}"),
+    }
+}
+
+/// What another module, or the HTTP adapter, would ask.
+async fn check_permission(
+    world: &mut ProjectsWorld,
+    actor: AccountId,
+    organization: OrganizationId,
+    project: ProjectId,
+    action: &str,
+) {
+    let answer = CheckProjectPermission::new(&world.projects, &world.organization_access)
+        .execute(actor, organization, project, action_from_text(action))
+        .await
+        .unwrap();
+    world.permission = Some(answer);
+}
+
+// Regular expressions: the action has several words and sits in the middle
+// of the sentence, next to «en el proyecto».
+#[when(regex = r#"^el sistema pregunta si "([^"]*)" puede (.+?) en el proyecto "([^"]*)"$"#)]
+async fn asks_permission(world: &mut ProjectsWorld, username: String, action: String, key: String) {
+    let actor = account(world, &username);
+    let project = project_with_key(world, &key).await;
+    check_permission(
+        world,
+        actor,
+        project.organization_id(),
+        project.id(),
+        &action,
+    )
+    .await;
+}
+
+#[when(
+    regex = r#"^el sistema pregunta si "([^"]*)" puede (.+?) en un proyecto que no existe de "([^"]*)"$"#
+)]
+async fn asks_permission_in_a_missing_project(
+    world: &mut ProjectsWorld,
+    username: String,
+    action: String,
+    organization_name: String,
+) {
+    let actor = account(world, &username);
+    let organization = organization(world, &organization_name);
+    let missing = ProjectId::new(Id::new_v7(Timestamp::UNIX_EPOCH));
+    check_permission(world, actor, organization, missing, &action).await;
+}
+
+#[when(
+    regex = r#"^el sistema pregunta en "([^"]*)" si "([^"]*)" puede (.+?) en el proyecto "([^"]*)" de "([^"]*)"$"#
+)]
+async fn asks_permission_in_another_organization(
+    world: &mut ProjectsWorld,
+    asked_in: String,
+    username: String,
+    action: String,
+    key: String,
+    organization_name: String,
+) {
+    let actor = account(world, &username);
+    let asked_in = organization(world, &asked_in);
+    let owner = organization(world, &organization_name);
+    let project = find_project(world, owner, &key).await;
+    check_permission(world, actor, asked_in, project.id(), &action).await;
+}
+
+#[then(expr = "la respuesta es que {}")]
+async fn permission_answer(world: &mut ProjectsWorld, answer: String) {
+    let permission = world.permission.expect("the permission was asked");
+    match answer.as_str() {
+        "puede" => assert!(
+            matches!(permission, ProjectPermission::Allowed { .. }),
+            "{permission:?}"
+        ),
+        "no tiene permiso" => assert_eq!(permission, ProjectPermission::NotAllowed),
+        "el proyecto no se encuentra" => assert_eq!(permission, ProjectPermission::NotFound),
+        other => panic!("unknown answer {other:?}"),
+    }
+}
+
+// `{}`, not `{word}`: a role may have several words («solo lectura»).
+#[then(expr = "la respuesta dice que su papel es {}")]
+async fn permission_role(world: &mut ProjectsWorld, role: String) {
+    let permission = world.permission.expect("the permission was asked");
+    assert_eq!(
+        permission,
+        ProjectPermission::Allowed {
+            role: role_from_text(&role)
+        }
+    );
+}
+
+#[when(expr = "{string} se quita del proyecto {string} a la vez que {string} se baja a miembro")]
+async fn leaves_while_other_demotes_itself(
+    world: &mut ProjectsWorld,
+    leaving: String,
+    key: String,
+    demoted: String,
+) {
+    let leaving = account(world, &leaving);
+    let demoted = account(world, &demoted);
+    let project = project_with_key(world, &key).await;
+    // Both read the members before either saves.
+    let (first, second) = futures::join!(
+        remove_member_as(world, leaving, leaving, &project),
+        change_role_as(world, demoted, demoted, &project, Role::Member),
+    );
+    world.simultaneous_member_operations = vec![first, second];
+}
+
+#[when(
+    expr = "{string} expulsa a {string} de {string} mientras {string} se baja a miembro en el proyecto {string}"
+)]
+async fn expelled_while_other_demotes_itself(
+    world: &mut ProjectsWorld,
+    expelled_by: String,
+    username: String,
+    organization_name: String,
+    demoted: String,
+    key: String,
+) {
+    let expelled_by = account(world, &expelled_by);
+    let expelled = account(world, &username);
+    let demoted = account(world, &demoted);
+    let organization = organization(world, &organization_name);
+    let project = project_with_key(world, &key).await;
+    // Both run at the same time, interleaved at every storage call; in
+    // whichever order, an admin who counts must be left.
+    let world: &ProjectsWorld = world;
+    let _ = futures::join!(
+        change_role_as(world, demoted, demoted, &project, Role::Member),
+        async {
+            world.organization_access.revoke(expelled, organization);
+            react_to_expulsion(world, expelled, organization, expelled_by).await;
+        },
+    );
+}
+
+#[then(expr = "el proyecto {string} tiene al menos un admin que cuenta")]
+async fn has_an_admin_that_counts(world: &mut ProjectsWorld, key: String) {
+    let project = project_with_key(world, &key).await;
+    let mut counting = Vec::new();
+    for membership in world.projects.find_memberships(project.id()).await.unwrap() {
+        // What the identity module says now, once every reaction has run.
+        let standing = world
+            .organization_access
+            .standing(membership.account_id(), project.organization_id())
+            .await
+            .unwrap();
+        if membership.role() == Role::Admin && membership.is_valid_under(&standing) {
+            counting.push(membership.account_id());
+        }
+    }
+    assert!(!counting.is_empty(), "no admin of {key:?} counts");
 }
