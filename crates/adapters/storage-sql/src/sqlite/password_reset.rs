@@ -1,5 +1,7 @@
-use ceiba_identity::application::ports::{PasswordResetRepository, StorageError};
-use ceiba_identity::domain::{IdentityEvent, PasswordReset, SessionTokenHash};
+use ceiba_identity::application::ports::{
+    PasswordResetRepository, SaveIssuedResetOutcome, StorageError,
+};
+use ceiba_identity::domain::{IdentityEvent, OrganizationMember, PasswordReset, SessionTokenHash};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
 
@@ -37,6 +39,60 @@ impl PasswordResetRepository for SqlitePasswordResetRepository {
         .await
         .map_err(storage_error)?;
         row.as_ref().map(password_reset_from_row).transpose()
+    }
+
+    async fn save_issued(
+        &self,
+        reset: &PasswordReset,
+        actor: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<SaveIssuedResetOutcome, StorageError> {
+        if actor.account_id() != reset.issued_by() {
+            return Err(storage_error("the actor is not who issued the code"));
+        }
+        // Leaving this function before `commit` rolls everything back.
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+
+        // One statement, so check and save are atomic: the code is only
+        // stored while the issuer's membership is the one it was authorized
+        // with and its account is active. A repeated identifier or token
+        // hash breaks a unique constraint and is an error.
+        let result = sqlx::query(
+            "INSERT INTO password_reset
+                 (id, account_id, token_hash, issued_by, credential_version, expires_at,
+                  used_at, created_at, updated_at)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+             WHERE EXISTS (
+                 SELECT 1 FROM organization_member
+                 JOIN account ON account.id = organization_member.account_id
+                 WHERE organization_member.organization_id = ?10
+                   AND organization_member.account_id = ?4
+                   AND organization_member.revision = ?11
+                   AND organization_member.expelled_at IS NULL
+                   AND account.active = 1
+             )",
+        )
+        .bind(reset.id().as_id().to_string())
+        .bind(reset.account_id().as_id().to_string())
+        .bind(reset.token_hash().as_str())
+        .bind(reset.issued_by().as_id().to_string())
+        .bind(i64::from(reset.credential_version()))
+        .bind(timestamp_to_text(reset.expires_at()))
+        .bind(reset.used_at().map(timestamp_to_text))
+        .bind(timestamp_to_text(reset.issued_at()))
+        .bind(timestamp_to_text(reset.updated_at()))
+        .bind(actor.organization_id().as_id().to_string())
+        .bind(i64::from(actor.revision()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        if result.rows_affected() == 0 {
+            return Ok(SaveIssuedResetOutcome::Stale);
+        }
+
+        insert_events(&mut transaction, events).await?;
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(SaveIssuedResetOutcome::Saved)
     }
 
     async fn save(

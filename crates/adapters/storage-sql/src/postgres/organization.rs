@@ -100,6 +100,66 @@ async fn still_has_team_code(
     Ok(found.is_some())
 }
 
+/// Whether `actor`, the membership a change was authorized with, is still
+/// the stored one: at the same revision, not expelled, and with its account
+/// active. Both rows stay locked for share until the transaction ends: an
+/// expulsion, a change of role or a deactivation waits for the change, and
+/// one that committed first fails the check.
+///
+/// Lock order. Every path that locks rows of `organization_member` and of
+/// `account` takes them in this order: the member rows first, ordered by
+/// account id when there are several ([`lock_members`]); then the account
+/// rows; then the `organization` row. A path that waits for a row never
+/// holds one that comes later in the order, so no two of them wait for each
+/// other.
+pub(super) async fn actor_unchanged(
+    transaction: &mut Transaction<'_, Postgres>,
+    actor: &OrganizationMember,
+) -> Result<bool, StorageError> {
+    let found: Option<bool> = sqlx::query_scalar(
+        "SELECT true FROM organization_member
+         JOIN account ON account.id = organization_member.account_id
+         WHERE organization_member.organization_id = $1::uuid
+           AND organization_member.account_id = $2::uuid
+           AND organization_member.revision = $3
+           AND organization_member.expelled_at IS NULL
+           AND account.active
+         FOR SHARE",
+    )
+    .bind(actor.organization_id().as_id().to_string())
+    .bind(actor.account_id().as_id().to_string())
+    .bind(i64::from(actor.revision()))
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(storage_error)?;
+    Ok(found.is_some())
+}
+
+/// Locks, for update, the rows of these members of the organization, in
+/// the order of their account ids, whatever the order given: two changes
+/// that each touch the other's actor (two Admins expelling each other) take
+/// the same rows in the same order, so one waits for the other instead of
+/// both waiting forever. PostgreSQL locks the rows after sorting them.
+async fn lock_members(
+    transaction: &mut Transaction<'_, Postgres>,
+    organization_id: OrganizationId,
+    accounts: &[AccountId],
+) -> Result<(), StorageError> {
+    let accounts: Vec<String> = accounts.iter().map(|id| id.as_id().to_string()).collect();
+    sqlx::query(
+        "SELECT 1 FROM organization_member
+         WHERE organization_id = $1::uuid AND account_id = ANY($2::uuid[])
+         ORDER BY account_id
+         FOR UPDATE",
+    )
+    .bind(organization_id.as_id().to_string())
+    .bind(accounts)
+    .fetch_all(&mut **transaction)
+    .await
+    .map_err(storage_error)?;
+    Ok(())
+}
+
 impl OrganizationRepository for PostgresOrganizationRepository {
     async fn save_founding(
         &self,
@@ -205,26 +265,9 @@ impl OrganizationRepository for PostgresOrganizationRepository {
             ));
         }
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
-        // The actor's membership and account, both rows locked for share
-        // until the end: an expulsion, a change of role or a deactivation
-        // waits for this save, and one that committed first fails the check.
-        let actor_unchanged: Option<bool> = sqlx::query_scalar(
-            "SELECT true FROM organization_member
-             JOIN account ON account.id = organization_member.account_id
-             WHERE organization_member.organization_id = $1::uuid
-               AND organization_member.account_id = $2::uuid
-               AND organization_member.revision = $3
-               AND organization_member.expelled_at IS NULL
-               AND account.active
-             FOR SHARE",
-        )
-        .bind(actor.organization_id().as_id().to_string())
-        .bind(actor.account_id().as_id().to_string())
-        .bind(i64::from(actor.revision()))
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(storage_error)?;
-        if actor_unchanged.is_none() {
+        // The actor's membership and account first, then the organization:
+        // the lock order of `actor_unchanged`.
+        if !actor_unchanged(&mut transaction, actor).await? {
             return Ok(SaveOrganizationOutcome::Stale);
         }
         // One statement, so check and save are atomic: only the stored
@@ -326,9 +369,33 @@ impl OrganizationRepository for PostgresOrganizationRepository {
     async fn save_member(
         &self,
         member: &OrganizationMember,
+        actor: Option<&OrganizationMember>,
         events: &[IdentityEvent],
     ) -> Result<SaveMemberOutcome, StorageError> {
+        if actor.is_some_and(|actor| actor.organization_id() != member.organization_id()) {
+            return Err(storage_error(
+                "the actor is a member of another organization",
+            ));
+        }
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+
+        if let Some(actor) = actor {
+            // The member's row and the actor's, locked for update in the
+            // order of their account ids, and then the actor's account (the
+            // lock order of `actor_unchanged`). Once they are locked nothing
+            // changes them until the end, so the check below holds for the
+            // update. The actor is checked as it is before this change, also
+            // when it is the member itself.
+            lock_members(
+                &mut transaction,
+                member.organization_id(),
+                &[member.account_id(), actor.account_id()],
+            )
+            .await?;
+            if !actor_unchanged(&mut transaction, actor).await? {
+                return Ok(SaveMemberOutcome::Stale);
+            }
+        }
 
         // One statement, so check and save are atomic: only the stored
         // member one revision behind is updated. Of two updates of one
@@ -357,11 +424,12 @@ impl OrganizationRepository for PostgresOrganizationRepository {
             let owner: Option<bool> = sqlx::query_scalar(
                 "SELECT true FROM organization_member
                  WHERE organization_id = $1::uuid AND account_id = $2::uuid AND revision = $3 - 1
-                   AND role = 'owner'",
+                   AND role = 'owner' AND $4 <> 'owner'",
             )
             .bind(member.organization_id().as_id().to_string())
             .bind(member.account_id().as_id().to_string())
             .bind(i64::from(member.revision()))
+            .bind(role_to_text(member.role()))
             .fetch_optional(&mut *transaction)
             .await
             .map_err(storage_error)?;
