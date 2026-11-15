@@ -1329,6 +1329,14 @@ async fn deactivate(world: &IdentityWorld, username: &str) {
     );
     let outcome = world.accounts.save(&deactivated, &[]).await.unwrap();
     assert_eq!(outcome, SaveOutcome::Saved);
+    // As E1-10 must: every membership of the account takes a new revision,
+    // so the copies other modules keep see the change (D25).
+    let organizations = organizations(world);
+    for mut member in organizations.memberships_of(account.id()).await.unwrap() {
+        member.account_activation_changed(account.updated_at());
+        let outcome = organizations.save_member(&member, &[]).await.unwrap();
+        assert_eq!(outcome, SaveMemberOutcome::Saved);
+    }
 }
 
 #[when(expr = "{string} usa el código dos veces a la vez, para elegir {string} y {string}")]

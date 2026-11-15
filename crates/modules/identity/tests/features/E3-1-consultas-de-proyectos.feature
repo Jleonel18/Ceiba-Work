@@ -46,6 +46,10 @@ Característica: Lo que el módulo de proyectos pregunta a la organización
     Dado que "luis" es admin de la organización
     Entonces "luis" puede trabajar en la organización, con la revisión 2 y admitido desde la revisión 1
 
+  Escenario: Al desactivar su cuenta ya no puede, y su revisión sube
+    Dado que la cuenta "luis" está desactivada
+    Entonces "luis" no puede trabajar en la organización, con la revisión 2 y admitido desde la revisión 1
+
   Escenario: Quien no pertenece a la organización no tiene situación en ella
     Dado que "pedro" solo pertenece a otra organización
     Entonces "pedro" no tiene situación en la organización

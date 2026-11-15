@@ -451,6 +451,16 @@ impl OrganizationMember {
         })
     }
 
+    /// The account of this member was deactivated or reactivated (E1-10).
+    /// Whether it may work in the organization changed, so its membership
+    /// takes a new revision: other modules keep copies of that answer
+    /// ordered by revision (D25), and without it they would ignore the
+    /// change. Deactivating or reactivating an account must call it for
+    /// every membership of the account. Its admission does not change.
+    pub fn account_activation_changed(&mut self, now: Timestamp) {
+        self.changed(now);
+    }
+
     /// Every change moves the revision, so a copy read before it cannot be
     /// saved over it.
     fn changed(&mut self, now: Timestamp) {
@@ -866,6 +876,21 @@ mod tests {
                 occurred_at: now,
             }
         );
+    }
+
+    #[test]
+    fn a_change_of_the_account_activation_moves_the_revision_on() {
+        let (organization, _, _) = founded();
+        let mut member = joined(&organization, at("2026-11-12T10:00:00Z"));
+        let before = member.clone();
+        let now = at("2026-11-14T10:00:00Z");
+
+        member.account_activation_changed(now);
+
+        assert_eq!(member.revision(), before.revision() + 1);
+        assert_eq!(member.admission_revision(), before.admission_revision());
+        assert_eq!(member.role(), before.role());
+        assert_eq!(member.updated_at(), now);
     }
 
     #[test]
