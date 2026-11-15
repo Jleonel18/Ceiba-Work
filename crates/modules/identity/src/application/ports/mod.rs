@@ -243,6 +243,19 @@ pub trait OrganizationRepository {
     /// save are one atomic operation: of two saves of the same revision at the
     /// same time, exactly one gets [`SaveMemberOutcome::Saved`].
     ///
+    /// `actor` is the membership the change was authorized with, as in
+    /// [`Self::save_organization`], and it is checked in the same atomic
+    /// operation: the stored membership must still be at that revision and
+    /// not expelled, and its account active, or the answer is
+    /// [`SaveMemberOutcome::Stale`] and nothing is stored. The check reads
+    /// the stored rows as they are before this change, so an actor that
+    /// changes its own membership passes it with the copy it read. When two
+    /// changes are saved at the same time and each one's actor is the
+    /// other's member (two Admins expelling each other), exactly one gets
+    /// [`SaveMemberOutcome::Saved`]; neither waits for the other forever. A
+    /// membership of another organization is an error. `None` is only for
+    /// a change that no member makes (none exists yet outside tests).
+    ///
     /// An organization has exactly one Owner (E3-3): a save that would make
     /// a second one, or that gives the Owner another role and so would leave
     /// the organization without one, is an error and stores nothing. The
@@ -250,6 +263,7 @@ pub trait OrganizationRepository {
     fn save_member(
         &self,
         member: &OrganizationMember,
+        actor: Option<&OrganizationMember>,
         events: &[IdentityEvent],
     ) -> impl Future<Output = Result<SaveMemberOutcome, StorageError>> + Send;
 }
@@ -347,16 +361,50 @@ pub trait SessionRepository {
     ) -> impl Future<Output = Result<SaveSessionOutcome, StorageError>> + Send;
 }
 
+/// What happened when trying to store a code that was just issued.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveIssuedResetOutcome {
+    Saved,
+    /// The authority of whoever issued it changed in the meantime: its
+    /// membership (expelled, or any other change) or its account
+    /// (deactivated). Nothing was saved.
+    Stale,
+}
+
 /// Persistence of the one-time codes to reset a password (E1-6).
+///
+/// It belongs to the same storage as [`OrganizationRepository`]: issuing a
+/// code checks, in the same transaction, the membership of whoever issues
+/// it.
 pub trait PasswordResetRepository {
     fn find_by_token_hash(
         &self,
         token_hash: &SessionTokenHash,
     ) -> impl Future<Output = Result<Option<PasswordReset>, StorageError>> + Send;
 
-    /// Saves a new code, or the changes of one that already exists, together
-    /// with the events that change produced, in one transaction. Two codes
-    /// never share a token hash: trying it is an error and stores nothing.
+    /// Stores a code that was just issued, together with its events, in
+    /// one transaction. Two codes never share a token hash, nor an
+    /// identifier: trying it is an error and stores nothing.
+    ///
+    /// `actor` is the membership of whoever issued it (`issued_by`), as it
+    /// was when it was authorized. It is checked in the same atomic
+    /// operation, as in [`OrganizationRepository::save_organization`]: the
+    /// stored membership must still be at that revision and not expelled,
+    /// and its account active, or the answer is
+    /// [`SaveIssuedResetOutcome::Stale`] and nothing is stored. A
+    /// membership of another account than the issuer is an error.
+    fn save_issued(
+        &self,
+        reset: &PasswordReset,
+        actor: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> impl Future<Output = Result<SaveIssuedResetOutcome, StorageError>> + Send;
+
+    /// Saves the changes of a code, together with the events that change
+    /// produced, in one transaction. Two codes never share a token hash:
+    /// trying it is an error and stores nothing. A code that is not stored
+    /// yet is stored as it is, with no check of who issued it: issuing goes
+    /// through [`Self::save_issued`].
     ///
     /// Using a code is final: once a used code is stored, saving it again
     /// changes nothing and stores none of the events.

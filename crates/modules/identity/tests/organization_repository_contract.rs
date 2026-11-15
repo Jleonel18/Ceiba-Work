@@ -251,3 +251,57 @@ fn an_organization_change_by_a_deactivated_actor_is_refused() {
         ),
     );
 }
+
+#[test]
+fn a_member_change_by_an_actor_that_changed_is_refused() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::a_member_change_by_an_actor_that_changed_is_refused(
+            &accounts.organizations(),
+            stored_event_ids(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn an_actor_changing_its_own_membership_is_checked_before_the_change() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::an_actor_changing_its_own_membership_is_checked_before_the_change(
+            &accounts.organizations(),
+            stored_event_ids(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn admins_expelling_each_other_at_once_save_exactly_one() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::admins_expelling_each_other_at_once_save_exactly_one(
+            &accounts.organizations(),
+            stored_event_ids(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn simultaneous_saves_of_one_member_by_one_actor_save_exactly_one() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::simultaneous_saves_of_one_member_by_one_actor_save_exactly_one(
+            &accounts.organizations(),
+            stored_event_ids(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn a_member_change_by_a_deactivated_actor_is_refused() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::a_member_change_by_a_deactivated_actor_is_refused(
+        &accounts.organizations(),
+        &accounts,
+        stored_event_ids(&accounts),
+    ));
+}

@@ -23,8 +23,10 @@ pub enum ExpelMemberError {
     /// Nobody expels themselves.
     OwnAccount,
     AlreadyExpelled,
-    /// The member changed while this was being done (someone else expelled
-    /// or changed them at the same time). Nothing was saved; ask again.
+    /// The member, or the actor's own authority, changed while this was
+    /// being done: someone else expelled or changed the member at the same
+    /// time, or the actor was expelled, changed role or was deactivated.
+    /// Nothing was saved; ask again, and the authorization is checked anew.
     Changed,
     Storage(StorageError),
 }
@@ -55,8 +57,9 @@ pub enum ReadmitMemberError {
     /// Nobody readmits themselves.
     OwnAccount,
     NotExpelled,
-    /// The member changed while this was being done. Nothing was saved; ask
-    /// again.
+    /// The member, or the actor's own authority, changed while this was
+    /// being done, as in [`ExpelMemberError::Changed`]. Nothing was saved;
+    /// ask again.
     Changed,
     Storage(StorageError),
 }
@@ -152,9 +155,9 @@ where
             OrganizationAction::ExpelMembers,
         )
         .await?;
-        if allowed.is_none() {
+        let Some(acting) = allowed else {
             return Err(ExpelMemberError::NotAllowed);
-        }
+        };
 
         let member =
             member_named(self.accounts, self.organizations, organization, username).await?;
@@ -162,7 +165,7 @@ where
             return Err(ExpelMemberError::AccountNotFound);
         };
         let event = member.expel(self.ids.generate(), actor, self.clock.now())?;
-        save(self.organizations, self.events, &member, event)
+        save(self.organizations, self.events, &member, &acting, event)
             .await?
             .then_some(())
             .ok_or(ExpelMemberError::Changed)
@@ -219,9 +222,9 @@ where
             OrganizationAction::ExpelMembers,
         )
         .await?;
-        if allowed.is_none() {
+        let Some(acting) = allowed else {
             return Err(ReadmitMemberError::NotAllowed);
-        }
+        };
 
         let member =
             member_named(self.accounts, self.organizations, organization, username).await?;
@@ -229,19 +232,23 @@ where
             return Err(ReadmitMemberError::AccountNotFound);
         };
         let event = member.readmit(self.ids.generate(), actor, self.clock.now())?;
-        save(self.organizations, self.events, &member, event)
+        save(self.organizations, self.events, &member, &acting, event)
             .await?
             .then_some(())
             .ok_or(ReadmitMemberError::Changed)
     }
 }
 
-/// Saves the changed member with its event and announces it. `false` when
-/// the stored member changed since it was read: nothing was saved.
+/// Saves the changed member with its event and announces it. `acting` is
+/// the actor's membership as it was authorized: the save checks, in the
+/// same atomic operation, that it did not change. `false` when the stored
+/// member or the actor's authority changed since they were read: nothing
+/// was saved.
 async fn save<O, E>(
     organizations: &O,
     events: &E,
     member: &OrganizationMember,
+    acting: &OrganizationMember,
     event: IdentityEvent,
 ) -> Result<bool, StorageError>
 where
@@ -249,7 +256,7 @@ where
     E: EventPublisher,
 {
     let outcome = organizations
-        .save_member(member, std::slice::from_ref(&event))
+        .save_member(member, Some(acting), std::slice::from_ref(&event))
         .await?;
     if outcome == SaveMemberOutcome::Stale {
         return Ok(false);

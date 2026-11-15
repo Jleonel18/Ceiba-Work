@@ -10,10 +10,13 @@
 use ceiba_kernel::{Id, Timestamp};
 
 use super::seed::store_account;
-use crate::application::ports::{OrganizationRepository, PasswordResetRepository};
+use crate::application::ports::{
+    AccountRepository, OrganizationRepository, PasswordResetRepository, SaveIssuedResetOutcome,
+    SaveMemberOutcome, SaveOutcome,
+};
 use crate::domain::{
-    Account, AccountId, Email, IdentityEvent, OrganizationId, PasswordHash, PasswordReset,
-    PasswordResetId, SessionTokenHash, Username,
+    Account, AccountId, Email, IdentityEvent, OrganizationId, OrganizationMember, OrganizationRole,
+    PasswordHash, PasswordReset, PasswordResetId, SessionTokenHash, Username,
 };
 
 /// An instant with milliseconds, to catch a storage that drops them.
@@ -186,4 +189,159 @@ pub async fn two_codes_never_share_a_token_hash<R, O>(
         .unwrap()
         .unwrap();
     assert_eq!(found.id(), first.id());
+}
+
+/// The only membership of a seeded account.
+async fn membership<O: OrganizationRepository>(
+    organizations: &O,
+    account: AccountId,
+) -> OrganizationMember {
+    let memberships = organizations.memberships_of(account).await.unwrap();
+    assert_eq!(memberships.len(), 1);
+    memberships.into_iter().next().unwrap()
+}
+
+/// The next revision of a stored member, with another role or expelled.
+fn next(member: &OrganizationMember, role: OrganizationRole, expelled: bool) -> OrganizationMember {
+    OrganizationMember::restore(
+        member.organization_id(),
+        member.account_id(),
+        role,
+        expelled.then(later),
+        member.revision() + 1,
+        member.admission_revision(),
+        member.created_at(),
+        later(),
+    )
+}
+
+/// A code for `account` issued by `issuer` as a member of its
+/// organization, not saved yet, and its event.
+fn issued_by(
+    issuer: &OrganizationMember,
+    account: AccountId,
+    token_hash: &str,
+) -> (PasswordReset, IdentityEvent) {
+    PasswordReset::issue(
+        PasswordResetId::new(Id::new_v7(now())),
+        Id::new_v7(now()),
+        account,
+        SessionTokenHash::new(token_hash),
+        issuer.account_id(),
+        issuer.organization_id(),
+        3,
+        now(),
+    )
+}
+
+async fn is_stored<R: PasswordResetRepository>(resets: &R, token_hash: &str) -> bool {
+    resets
+        .find_by_token_hash(&SessionTokenHash::new(token_hash))
+        .await
+        .unwrap()
+        .is_some()
+}
+
+/// The membership a code was issued with must still be the stored one, at
+/// the same revision and not expelled: whoever loses the authority while
+/// issuing it never gets it stored.
+pub async fn a_code_issued_by_someone_who_changed_is_not_stored<R, O>(
+    resets: &R,
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) where
+    R: PasswordResetRepository,
+    O: OrganizationRepository,
+{
+    let ana = account(organizations, "ana").await;
+    let marta = account(organizations, "marta").await;
+    let luis = account(organizations, "luis").await;
+    let owner = membership(organizations, ana).await;
+    let joined = membership(organizations, marta).await;
+    let admin = next(&joined, OrganizationRole::Admin, false);
+    let outcome = organizations.save_member(&admin, None, &[]).await.unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+
+    // Authorized as an Admin, expelled before the save.
+    let expelled = next(&admin, OrganizationRole::Admin, true);
+    let outcome = organizations
+        .save_member(&expelled, None, &[])
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+    let before = stored_event_ids().await;
+
+    let (reset, event) = issued_by(&admin, luis, "hash-1");
+    let events = std::slice::from_ref(&event);
+    for actor in [&admin, &expelled, &joined] {
+        let outcome = resets.save_issued(&reset, actor, events).await.unwrap();
+        assert_eq!(outcome, SaveIssuedResetOutcome::Stale, "{actor:?}");
+    }
+    assert!(!is_stored(resets, "hash-1").await);
+    assert_eq!(stored_event_ids().await, before);
+
+    // A membership of another account than the issuer is a mistake of the
+    // caller.
+    let result = resets.save_issued(&reset, &owner, events).await;
+    assert!(result.is_err(), "{result:?}");
+    assert!(!is_stored(resets, "hash-1").await);
+    assert_eq!(stored_event_ids().await, before);
+
+    // The Owner, whose membership did not change, stores the code it
+    // issues, with its events.
+    let (reset, event) = issued_by(&owner, luis, "hash-2");
+    let outcome = resets
+        .save_issued(&reset, &owner, std::slice::from_ref(&event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveIssuedResetOutcome::Saved);
+    let found = resets
+        .find_by_token_hash(reset.token_hash())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_same(&found, &reset);
+    let mut expected = before;
+    expected.push(event.id());
+    assert_eq!(stored_event_ids().await, expected);
+}
+
+/// The account of whoever issues a code must still be active when it is
+/// stored.
+pub async fn a_code_issued_by_a_deactivated_account_is_not_stored<R, O, A>(
+    resets: &R,
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) where
+    R: PasswordResetRepository,
+    O: OrganizationRepository,
+    A: AccountRepository,
+{
+    let ana = account(organizations, "ana").await;
+    let luis = account(organizations, "luis").await;
+    let owner = membership(organizations, ana).await;
+    let stored = accounts.find_by_id(ana).await.unwrap().unwrap();
+    let deactivated = Account::restore(
+        stored.id(),
+        stored.username().clone(),
+        stored.email().cloned(),
+        stored.password_hash().clone(),
+        stored.credential_version(),
+        false,
+        stored.created_at(),
+        later(),
+    );
+    let outcome = accounts.save(&deactivated, &[]).await.unwrap();
+    assert_eq!(outcome, SaveOutcome::Saved);
+    let before = stored_event_ids().await;
+
+    let (reset, event) = issued_by(&owner, luis, "hash-1");
+    let outcome = resets
+        .save_issued(&reset, &owner, std::slice::from_ref(&event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveIssuedResetOutcome::Stale);
+    assert!(!is_stored(resets, "hash-1").await);
+    assert_eq!(stored_event_ids().await, before);
 }

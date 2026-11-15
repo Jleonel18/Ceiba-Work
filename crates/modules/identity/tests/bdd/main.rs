@@ -21,8 +21,7 @@ use ceiba_identity::domain::{
     SessionPolicy, UsernameViolation,
 };
 use ceiba_identity::testing::{
-    FakePasswordHasher, FakeSessionTokens, InMemoryAccountRepository,
-    InMemoryPasswordResetRepository, InMemorySessionRepository,
+    FakePasswordHasher, FakeSessionTokens, InMemoryAccountRepository, InMemorySessionRepository,
 };
 use cucumber::World;
 use support::{FixedClock, QueuedIdGenerator, QueuedTeamCodeGenerator, RecordingEventPublisher};
@@ -58,8 +57,6 @@ pub struct IdentityWorld {
     pub session_list: Option<Vec<SessionSummary>>,
     /// Result of the last attempt to change a password.
     pub password_change: Option<Result<PasswordChanged, ChangePasswordError>>,
-    /// Results of the password changes attempted at the same time.
-    pub password_resets: InMemoryPasswordResetRepository,
     /// The last one-time code issued, and when it expires (E1-6).
     pub reset_code: Option<String>,
     pub reset_expiry: Option<ceiba_kernel::Timestamp>,
@@ -72,6 +69,9 @@ pub struct IdentityWorld {
     /// Result of the last attempt to expel or to readmit a member (E1-7).
     pub expulsion: Option<Result<(), ceiba_identity::application::ExpelMemberError>>,
     pub readmission: Option<Result<(), ceiba_identity::application::ReadmitMemberError>>,
+    /// Results of two expulsions attempted at the same time.
+    pub simultaneous_expulsions: Vec<Result<(), ceiba_identity::application::ExpelMemberError>>,
+    /// Results of the password changes attempted at the same time.
     pub simultaneous_changes: Vec<Result<PasswordChanged, ChangePasswordError>>,
     /// Result of the last attempt to regenerate the team code (E1-8), as
     /// the new code in text.

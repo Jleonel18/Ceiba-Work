@@ -3,8 +3,8 @@ use ceiba_kernel::{Clock, IdGenerator, Timestamp};
 use super::authorization::member_allowed_to;
 use super::ports::{
     AccountRepository, EventPublisher, OrganizationRepository, PasswordHasher,
-    PasswordResetRepository, SaveOutcome, SaveSessionOutcome, SecurityError, SessionRepository,
-    SessionTokens, StorageError,
+    PasswordResetRepository, SaveIssuedResetOutcome, SaveOutcome, SaveSessionOutcome,
+    SecurityError, SessionRepository, SessionTokens, StorageError,
 };
 use crate::domain::{
     Account, AccountId, IdentityEvent, OrganizationAction, OrganizationId, Password,
@@ -38,6 +38,10 @@ pub enum IssuePasswordResetError {
     BelongsToAnotherOrganization,
     /// The account is deactivated: a code would not work for it.
     AccountDeactivated,
+    /// The actor's authority changed while this was being done: it was
+    /// expelled or changed role, or its account was deactivated. No code
+    /// was stored; ask again, and the authorization is checked anew.
+    Changed,
     Storage(StorageError),
     Security(SecurityError),
 }
@@ -121,9 +125,9 @@ where
             OrganizationAction::IssuePasswordReset,
         )
         .await?;
-        if allowed.is_none() {
+        let Some(acting) = allowed else {
             return Err(IssuePasswordResetError::NotAllowed);
-        }
+        };
 
         // A text that breaks the username rules cannot be anybody's.
         let account = match Username::new(username) {
@@ -170,9 +174,15 @@ where
             account.credential_version(),
             self.clock.now(),
         );
-        self.resets
-            .save(&reset, std::slice::from_ref(&event))
+        // Stored only if the actor's authority did not change since it was
+        // authorized: checked in the same atomic operation.
+        let outcome = self
+            .resets
+            .save_issued(&reset, &acting, std::slice::from_ref(&event))
             .await?;
+        if outcome == SaveIssuedResetOutcome::Stale {
+            return Err(IssuePasswordResetError::Changed);
+        }
         // Best effort: the event is already stored.
         let _ = self.events.publish(event).await;
         Ok(IssuedPasswordReset {
