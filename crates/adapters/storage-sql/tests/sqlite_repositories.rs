@@ -952,3 +952,88 @@ async fn project_the_owner_whose_membership_no_longer_counts_takes_over_with_a_n
     )
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_a_member_change_by_an_actor_that_changed_is_refused() {
+    let database = TestDatabase::create().await;
+    organization_contract::a_member_change_by_an_actor_that_changed_is_refused(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_a_member_change_by_a_deactivated_actor_is_refused() {
+    let database = TestDatabase::create().await;
+    organization_contract::a_member_change_by_a_deactivated_actor_is_refused(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_an_actor_changing_its_own_membership_is_checked_before_the_change() {
+    let database = TestDatabase::create().await;
+    organization_contract::an_actor_changing_its_own_membership_is_checked_before_the_change(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_admins_expelling_each_other_at_once_save_exactly_one() {
+    let database = TestDatabase::create().await;
+    organization_contract::admins_expelling_each_other_at_once_save_exactly_one(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_simultaneous_saves_of_one_member_by_one_actor_save_exactly_one() {
+    let database = TestDatabase::create().await;
+    organization_contract::simultaneous_saves_of_one_member_by_one_actor_save_exactly_one(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reset_a_code_issued_by_someone_who_changed_is_not_stored() {
+    let database = TestDatabase::create().await;
+    reset_contract::a_code_issued_by_someone_who_changed_is_not_stored(
+        &database.storage.password_resets(),
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reset_a_code_is_issued_only_once() {
+    let database = TestDatabase::create().await;
+    reset_contract::a_code_is_issued_only_once(
+        &database.storage.password_resets(),
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reset_a_code_issued_by_a_deactivated_account_is_not_stored() {
+    let database = TestDatabase::create().await;
+    reset_contract::a_code_issued_by_a_deactivated_account_is_not_stored(
+        &database.storage.password_resets(),
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}

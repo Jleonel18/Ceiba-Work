@@ -651,7 +651,7 @@ pub async fn a_member_one_revision_ahead_is_saved_with_its_events<O: Organizatio
     let admin = changed(&luis.member, OrganizationRole::Admin);
     let event = some_event(&admin);
     let outcome = organizations
-        .save_member(&admin, std::slice::from_ref(&event))
+        .save_member(&admin, None, std::slice::from_ref(&event))
         .await
         .unwrap();
     assert_eq!(outcome, SaveMemberOutcome::Saved);
@@ -672,7 +672,7 @@ pub async fn a_member_one_revision_ahead_is_saved_with_its_events<O: Organizatio
 
     // The copy that is up to date can change again.
     let back = changed(&stored, OrganizationRole::Member);
-    let outcome = organizations.save_member(&back, &[]).await.unwrap();
+    let outcome = organizations.save_member(&back, None, &[]).await.unwrap();
     assert_eq!(outcome, SaveMemberOutcome::Saved);
 }
 
@@ -689,23 +689,29 @@ pub async fn a_stale_copy_of_a_member_is_refused<O: OrganizationRepository>(
     // Two changes made on the same copy: the second one read it stale.
     let first = changed(&luis.member, OrganizationRole::Admin);
     let second = changed(&luis.member, OrganizationRole::Member);
-    let outcome = organizations.save_member(&first, &[]).await.unwrap();
+    let outcome = organizations.save_member(&first, None, &[]).await.unwrap();
     assert_eq!(outcome, SaveMemberOutcome::Saved);
     let event = some_event(&second);
     let outcome = organizations
-        .save_member(&second, std::slice::from_ref(&event))
+        .save_member(&second, None, std::slice::from_ref(&event))
         .await
         .unwrap();
     assert_eq!(outcome, SaveMemberOutcome::Stale);
 
     // Nor the copy from before any change, nor one that skips a revision.
-    let outcome = organizations.save_member(&luis.member, &[]).await.unwrap();
+    let outcome = organizations
+        .save_member(&luis.member, None, &[])
+        .await
+        .unwrap();
     assert_eq!(outcome, SaveMemberOutcome::Stale);
     let skipping = changed(
         &changed(&first, OrganizationRole::Member),
         OrganizationRole::Admin,
     );
-    let outcome = organizations.save_member(&skipping, &[]).await.unwrap();
+    let outcome = organizations
+        .save_member(&skipping, None, &[])
+        .await
+        .unwrap();
     assert_eq!(outcome, SaveMemberOutcome::Stale);
 
     // Nor a member that is not stored.
@@ -719,7 +725,10 @@ pub async fn a_stale_copy_of_a_member_is_refused<O: OrganizationRepository>(
         now(),
         later(),
     );
-    let outcome = organizations.save_member(&stranger, &[]).await.unwrap();
+    let outcome = organizations
+        .save_member(&stranger, None, &[])
+        .await
+        .unwrap();
     assert_eq!(outcome, SaveMemberOutcome::Stale);
 
     let stored = organizations
@@ -753,8 +762,8 @@ pub async fn simultaneous_saves_of_one_member_save_exactly_one<O: OrganizationRe
     );
     let (admin_event, member_event) = (some_event(&admin), some_event(&member));
     let (first, second) = futures::join!(
-        organizations.save_member(&admin, std::slice::from_ref(&admin_event)),
-        organizations.save_member(&member, std::slice::from_ref(&member_event)),
+        organizations.save_member(&admin, None, std::slice::from_ref(&admin_event)),
+        organizations.save_member(&member, None, std::slice::from_ref(&member_event)),
     );
     let (winner, event) = match [first.unwrap(), second.unwrap()] {
         [SaveMemberOutcome::Saved, SaveMemberOutcome::Stale] => (admin, admin_event),
@@ -785,7 +794,7 @@ pub async fn an_organization_never_has_two_owners<O: OrganizationRepository>(
     let second_owner = changed(&luis.member, OrganizationRole::Owner);
     let event = some_event(&second_owner);
     let saved = organizations
-        .save_member(&second_owner, std::slice::from_ref(&event))
+        .save_member(&second_owner, None, std::slice::from_ref(&event))
         .await;
     assert!(saved.is_err());
 
@@ -798,7 +807,7 @@ pub async fn an_organization_never_has_two_owners<O: OrganizationRepository>(
 
     // The Owner may be saved again as the Owner.
     let owner = changed(&ana.owner, OrganizationRole::Owner);
-    let outcome = organizations.save_member(&owner, &[]).await.unwrap();
+    let outcome = organizations.save_member(&owner, None, &[]).await.unwrap();
     assert_eq!(outcome, SaveMemberOutcome::Saved);
 }
 
@@ -817,7 +826,7 @@ pub async fn an_expelled_member_is_stored_as_expelled<O: OrganizationRepository>
     let mut expelled = luis.member.clone();
     let expelled_event = expelled.expel(new_id(), ana.account.id(), later()).unwrap();
     let outcome = organizations
-        .save_member(&expelled, std::slice::from_ref(&expelled_event))
+        .save_member(&expelled, None, std::slice::from_ref(&expelled_event))
         .await
         .unwrap();
     assert_eq!(outcome, SaveMemberOutcome::Saved);
@@ -844,7 +853,7 @@ pub async fn an_expelled_member_is_stored_as_expelled<O: OrganizationRepository>
         .readmit(new_id(), ana.account.id(), later())
         .unwrap();
     let outcome = organizations
-        .save_member(&readmitted, std::slice::from_ref(&readmitted_event))
+        .save_member(&readmitted, None, std::slice::from_ref(&readmitted_event))
         .await
         .unwrap();
     assert_eq!(outcome, SaveMemberOutcome::Saved);
@@ -874,7 +883,7 @@ pub async fn an_organization_never_loses_its_owner<O: OrganizationRepository>(
         let demoted = changed(&ana.owner, role);
         let event = some_event(&demoted);
         let saved = organizations
-            .save_member(&demoted, std::slice::from_ref(&event))
+            .save_member(&demoted, None, std::slice::from_ref(&event))
             .await;
         assert!(saved.is_err());
 
@@ -951,7 +960,9 @@ pub async fn an_event_that_cannot_be_stored_leaves_nothing<
 
     // And to a change of a member.
     let owner = changed(&ana.owner, OrganizationRole::Owner);
-    let saved = organizations.save_member(&owner, &ana.events[..1]).await;
+    let saved = organizations
+        .save_member(&owner, None, &ana.events[..1])
+        .await;
     assert!(saved.is_err());
     let stored = organizations
         .find_member(ana.organization.id(), ana.account.id())
@@ -1156,13 +1167,16 @@ pub async fn an_organization_change_by_an_actor_that_changed_is_refused<
     let luis = joining(&ana.organization, "luis");
     join(organizations, &luis).await;
     let admin = changed(&luis.member, OrganizationRole::Admin);
-    let outcome = organizations.save_member(&admin, &[]).await.unwrap();
+    let outcome = organizations.save_member(&admin, None, &[]).await.unwrap();
     assert_eq!(outcome, SaveMemberOutcome::Saved);
 
     // Authorized as an Admin, expelled before the save.
     let mut expelled = admin.clone();
     expelled.expel(new_id(), ana.account.id(), later()).unwrap();
-    let outcome = organizations.save_member(&expelled, &[]).await.unwrap();
+    let outcome = organizations
+        .save_member(&expelled, None, &[])
+        .await
+        .unwrap();
     assert_eq!(outcome, SaveMemberOutcome::Saved);
     let before = stored_event_ids().await;
 
@@ -1318,4 +1332,341 @@ pub async fn an_organization_change_by_a_deactivated_actor_is_refused<
         .unwrap();
     assert_eq!(stored_fields(&stored), stored_fields(&ana.organization));
     assert_eq!(stored_event_ids().await, before);
+}
+
+/// An Owner, an Admin (marta) and a Member (luis), stored: what the cases
+/// about the actor of a change of a member start from.
+struct Team {
+    ana: Founding,
+    marta: OrganizationMember,
+    luis: OrganizationMember,
+}
+
+async fn team<O: OrganizationRepository>(organizations: &O) -> Team {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let marta = joining(&ana.organization, "marta");
+    join(organizations, &marta).await;
+    let luis = joining(&ana.organization, "luis");
+    join(organizations, &luis).await;
+    let admin = changed(&marta.member, OrganizationRole::Admin);
+    let outcome = organizations.save_member(&admin, None, &[]).await.unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+    Team {
+        ana,
+        marta: admin,
+        luis: luis.member,
+    }
+}
+
+/// The membership the change of a member was authorized with must still be
+/// the stored one, at the same revision and not expelled: whoever loses the
+/// authority while acting never gets the change saved.
+pub async fn a_member_change_by_an_actor_that_changed_is_refused<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let team = team(organizations).await;
+    let mut expelled_luis = team.luis.clone();
+    let event = expelled_luis
+        .expel(new_id(), team.marta.account_id(), later())
+        .unwrap();
+    let events = std::slice::from_ref(&event);
+
+    // Authorized as an Admin, expelled before the save.
+    let mut expelled_marta = team.marta.clone();
+    expelled_marta
+        .expel(new_id(), team.ana.account.id(), later())
+        .unwrap();
+    let outcome = organizations
+        .save_member(&expelled_marta, None, &[])
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+    let before = stored_event_ids().await;
+
+    let outcome = organizations
+        .save_member(&expelled_luis, Some(&team.marta), events)
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Stale);
+
+    // Nor with the up-to-date copy, which is expelled.
+    let outcome = organizations
+        .save_member(&expelled_luis, Some(&expelled_marta), events)
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Stale);
+
+    // Nor with a copy at another revision: the Owner's, read before a
+    // change of its own.
+    let owner_now = changed(&team.ana.owner, OrganizationRole::Owner);
+    let outcome = organizations
+        .save_member(&owner_now, None, &[])
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+    let outcome = organizations
+        .save_member(&expelled_luis, Some(&team.ana.owner), events)
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Stale);
+
+    // Nor with a membership that is not stored.
+    let stranger = joining(&team.ana.organization, "pedro");
+    let outcome = organizations
+        .save_member(&expelled_luis, Some(&stranger.member), events)
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Stale);
+
+    let stored = organizations
+        .find_member(team.ana.organization.id(), team.luis.account_id())
+        .await
+        .unwrap();
+    assert_eq!(stored, Some(team.luis.clone()));
+    assert_eq!(stored_event_ids().await, before);
+
+    // A membership of another organization is a mistake of the caller.
+    let bea = founding("bea", "Otra", TeamCode::parse("Q5RT-6YZG-7VKM").unwrap());
+    let result = organizations
+        .save_member(&expelled_luis, Some(&bea.owner), events)
+        .await;
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(stored_event_ids().await, before);
+
+    // The Owner, with the copy that is up to date, saves it.
+    let outcome = organizations
+        .save_member(&expelled_luis, Some(&owner_now), events)
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+    let stored = organizations
+        .find_member(team.ana.organization.id(), team.luis.account_id())
+        .await
+        .unwrap();
+    assert_eq!(stored, Some(expelled_luis));
+    assert_eq!(
+        sorted(stored_event_ids().await),
+        sorted([before, vec![event.id()]].concat())
+    );
+}
+
+/// The account of the actor must still be active when the change of a
+/// member is saved.
+pub async fn a_member_change_by_a_deactivated_actor_is_refused<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let team = team(organizations).await;
+    let marta = accounts
+        .find_by_id(team.marta.account_id())
+        .await
+        .unwrap()
+        .unwrap();
+    let deactivated = Account::restore(
+        marta.id(),
+        marta.username().clone(),
+        marta.email().cloned(),
+        marta.password_hash().clone(),
+        marta.credential_version(),
+        false,
+        marta.created_at(),
+        later(),
+    );
+    let outcome = accounts.save(&deactivated, &[]).await.unwrap();
+    assert_eq!(outcome, SaveOutcome::Saved);
+    let before = stored_event_ids().await;
+
+    let mut expelled_luis = team.luis.clone();
+    let event = expelled_luis
+        .expel(new_id(), team.marta.account_id(), later())
+        .unwrap();
+    let outcome = organizations
+        .save_member(
+            &expelled_luis,
+            Some(&team.marta),
+            std::slice::from_ref(&event),
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Stale);
+
+    let stored = organizations
+        .find_member(team.ana.organization.id(), team.luis.account_id())
+        .await
+        .unwrap();
+    assert_eq!(stored, Some(team.luis));
+    assert_eq!(stored_event_ids().await, before);
+}
+
+/// An actor that changes its own membership is checked against the stored
+/// one as it is before the change: the copy it read passes, an older one
+/// does not. No use case does it yet (nobody expels or readmits
+/// themselves), but the rule must not refuse every such change.
+pub async fn an_actor_changing_its_own_membership_is_checked_before_the_change<
+    O: OrganizationRepository,
+>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let team = team(organizations).await;
+    let before = stored_event_ids().await;
+
+    let own = changed(&team.marta, OrganizationRole::Member);
+    let event = some_event(&own);
+    let outcome = organizations
+        .save_member(&own, Some(&team.marta), std::slice::from_ref(&event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+
+    // Its copy from before that change no longer authorizes the next one.
+    let again = changed(&own, OrganizationRole::Admin);
+    let other_event = some_event(&again);
+    let outcome = organizations
+        .save_member(
+            &again,
+            Some(&team.marta),
+            std::slice::from_ref(&other_event),
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Stale);
+
+    let stored = organizations
+        .find_member(team.ana.organization.id(), team.marta.account_id())
+        .await
+        .unwrap();
+    assert_eq!(stored, Some(own));
+    assert_eq!(
+        sorted(stored_event_ids().await),
+        sorted([before, vec![event.id()]].concat())
+    );
+}
+
+/// How many times the cases "at the same time" repeat the race, each time
+/// with new members, to shake out a storage that only fails sometimes
+/// (for instance, two transactions that wait for each other).
+const ROUNDS: usize = 20;
+
+/// Two Admins expel each other at the same time: each save's actor is the
+/// other's member. Exactly one is saved, the other is refused as stale
+/// (never an error, never both, never waiting forever), and the
+/// organization keeps one of them.
+pub async fn admins_expelling_each_other_at_once_save_exactly_one<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    for round in 0..ROUNDS {
+        let mut admins = Vec::new();
+        for name in ["marta", "luis"] {
+            let joined = joining(&ana.organization, &format!("{name}{round}"));
+            join(organizations, &joined).await;
+            let admin = changed(&joined.member, OrganizationRole::Admin);
+            let outcome = organizations.save_member(&admin, None, &[]).await.unwrap();
+            assert_eq!(outcome, SaveMemberOutcome::Saved);
+            admins.push(admin);
+        }
+        let (marta, luis) = (admins[0].clone(), admins[1].clone());
+        let before = stored_event_ids().await;
+
+        let mut expelled_luis = luis.clone();
+        let luis_event = expelled_luis
+            .expel(new_id(), marta.account_id(), later())
+            .unwrap();
+        let mut expelled_marta = marta.clone();
+        let marta_event = expelled_marta
+            .expel(new_id(), luis.account_id(), later())
+            .unwrap();
+        let (first, second) = futures::join!(
+            organizations.save_member(
+                &expelled_luis,
+                Some(&marta),
+                std::slice::from_ref(&luis_event)
+            ),
+            organizations.save_member(
+                &expelled_marta,
+                Some(&luis),
+                std::slice::from_ref(&marta_event)
+            ),
+        );
+        let (first, second) = (first.unwrap(), second.unwrap());
+        let (winner, kept, event) = match [first, second] {
+            [SaveMemberOutcome::Saved, SaveMemberOutcome::Stale] => {
+                (expelled_luis, marta, luis_event)
+            }
+            [SaveMemberOutcome::Stale, SaveMemberOutcome::Saved] => {
+                (expelled_marta, luis, marta_event)
+            }
+            other => panic!("round {round}: expected one saved and one stale, got {other:?}"),
+        };
+        let organization = ana.organization.id();
+        let stored = organizations
+            .find_member(organization, winner.account_id())
+            .await
+            .unwrap();
+        assert_eq!(stored, Some(winner));
+        let stored = organizations
+            .find_member(organization, kept.account_id())
+            .await
+            .unwrap();
+        assert_eq!(stored, Some(kept));
+        assert_eq!(
+            sorted(stored_event_ids().await),
+            sorted([before, vec![event.id()]].concat())
+        );
+    }
+}
+
+/// Two changes of one member at the same time by the same actor: exactly
+/// one is saved, as without an actor. Each save takes the same two rows,
+/// so a storage that locks them in two steps would make them wait for each
+/// other.
+pub async fn simultaneous_saves_of_one_member_by_one_actor_save_exactly_one<
+    O: OrganizationRepository,
+>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    for round in 0..ROUNDS {
+        let joined = joining(&ana.organization, &format!("luis{round}"));
+        join(organizations, &joined).await;
+        let before = stored_event_ids().await;
+
+        let admin = changed(&joined.member, OrganizationRole::Admin);
+        let mut expelled = joined.member.clone();
+        let expelled_event = expelled.expel(new_id(), ana.account.id(), later()).unwrap();
+        let admin_event = some_event(&admin);
+        let (first, second) = futures::join!(
+            organizations.save_member(&admin, Some(&ana.owner), std::slice::from_ref(&admin_event)),
+            organizations.save_member(
+                &expelled,
+                Some(&ana.owner),
+                std::slice::from_ref(&expelled_event)
+            ),
+        );
+        let (winner, event) = match [first.unwrap(), second.unwrap()] {
+            [SaveMemberOutcome::Saved, SaveMemberOutcome::Stale] => (admin, admin_event),
+            [SaveMemberOutcome::Stale, SaveMemberOutcome::Saved] => (expelled, expelled_event),
+            other => panic!("round {round}: expected one saved and one stale, got {other:?}"),
+        };
+        let stored = organizations
+            .find_member(ana.organization.id(), joined.account.id())
+            .await
+            .unwrap();
+        assert_eq!(stored, Some(winner));
+        assert_eq!(
+            sorted(stored_event_ids().await),
+            sorted([before, vec![event.id()]].concat())
+        );
+    }
 }

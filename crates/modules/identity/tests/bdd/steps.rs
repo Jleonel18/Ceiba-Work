@@ -4,7 +4,8 @@
 use std::time::Duration;
 
 use ceiba_identity::application::ports::{
-    AccountRepository, OrganizationRepository, SaveMemberOutcome, SaveOutcome, SessionRepository,
+    AccountRepository, FoundingOutcome, OrganizationRepository, RegisterMemberOutcome,
+    SaveMemberOutcome, SaveOrganizationOutcome, SaveOutcome, SessionRepository, StorageError,
 };
 use ceiba_identity::application::{
     Authenticate, AuthenticateError, Authenticated, ChangePassword, ChangePasswordCommand,
@@ -26,7 +27,7 @@ use ceiba_identity::domain::{
     OrganizationRole, PasswordHash, PasswordPolicyViolation, SessionPolicy, SessionStatus,
     TeamCode, Username, UsernameViolation,
 };
-use ceiba_identity::testing::InMemoryOrganizationRepository;
+use ceiba_identity::testing::{InMemoryOrganizationRepository, InMemoryPasswordResetRepository};
 use ceiba_kernel::{Clock, Id, Timestamp};
 use cucumber::{given, then, when};
 
@@ -48,6 +49,12 @@ async fn account_named(world: &IdentityWorld, username: &str) -> Account {
 /// accounts.
 fn organizations(world: &IdentityWorld) -> InMemoryOrganizationRepository {
     world.accounts.organizations()
+}
+
+/// The codes to reset a password of the scenario's storage, which also
+/// holds its accounts and organizations.
+fn password_resets(world: &IdentityWorld) -> InMemoryPasswordResetRepository {
+    world.accounts.password_resets()
 }
 
 /// The organization the scenario is about: the one the first account
@@ -366,7 +373,7 @@ async fn is_admin(world: &mut IdentityWorld, username: String) {
         member.created_at(),
         world.clock.now(),
     );
-    let outcome = organizations.save_member(&admin, &[]).await.unwrap();
+    let outcome = organizations.save_member(&admin, None, &[]).await.unwrap();
     assert_eq!(outcome, SaveMemberOutcome::Saved);
 }
 
@@ -1167,12 +1174,20 @@ async fn issue_code(
     admin: &str,
     username: &str,
 ) -> Result<IssuedPasswordReset, IssuePasswordResetError> {
+    issue_code_with(world, &organizations(world), admin, username).await
+}
+
+async fn issue_code_with<O: OrganizationRepository>(
+    world: &IdentityWorld,
+    organizations: &O,
+    admin: &str,
+    username: &str,
+) -> Result<IssuedPasswordReset, IssuePasswordResetError> {
     let actor = account_named(world, admin).await.id();
-    let organizations = organizations(world);
     IssuePasswordReset::new(
         &world.accounts,
-        &organizations,
-        &world.password_resets,
+        organizations,
+        &password_resets(world),
         &world.tokens,
         &world.events,
         &world.clock,
@@ -1191,7 +1206,7 @@ async fn use_code(
     CompletePasswordReset::new(
         &world.accounts,
         &organizations,
-        &world.password_resets,
+        &password_resets(world),
         &world.sessions,
         &world.hasher,
         &world.tokens,
@@ -1301,6 +1316,7 @@ async fn code_issue_is_rejected(world: &mut IdentityWorld, reason: String) {
         "la cuenta no existe" => IssuePasswordResetError::AccountNotFound,
         "es su propia cuenta" => IssuePasswordResetError::OwnAccount,
         "la cuenta está desactivada" => IssuePasswordResetError::AccountDeactivated,
+        "algo cambió mientras tanto" => IssuePasswordResetError::Changed,
         other => panic!("unknown rejection reason {other:?}"),
     };
     assert_eq!(world.code_issue, Some(Err(expected)));
@@ -1334,7 +1350,7 @@ async fn deactivate(world: &IdentityWorld, username: &str) {
     let organizations = organizations(world);
     for mut member in organizations.memberships_of(account.id()).await.unwrap() {
         member.account_activation_changed(account.updated_at());
-        let outcome = organizations.save_member(&member, &[]).await.unwrap();
+        let outcome = organizations.save_member(&member, None, &[]).await.unwrap();
         assert_eq!(outcome, SaveMemberOutcome::Saved);
     }
 }
@@ -1389,11 +1405,21 @@ async fn closes_session_twice_at_once(world: &mut IdentityWorld, username: Strin
 // ---------------------------------------------------------------------------
 
 async fn expel(world: &IdentityWorld, actor: &str, username: &str) -> Result<(), ExpelMemberError> {
+    expel_with(world, &organizations(world), actor, username).await
+}
+
+/// Expels through `organizations`: the scenario's storage, or one that
+/// changes something in the middle of the use case.
+async fn expel_with<O: OrganizationRepository>(
+    world: &IdentityWorld,
+    organizations: &O,
+    actor: &str,
+    username: &str,
+) -> Result<(), ExpelMemberError> {
     let actor = account_named(world, actor).await.id();
-    let organizations = organizations(world);
     ExpelMember::new(
         &world.accounts,
-        &organizations,
+        organizations,
         &world.events,
         &world.clock,
         &world.ids,
@@ -1407,11 +1433,19 @@ async fn readmit(
     actor: &str,
     username: &str,
 ) -> Result<(), ReadmitMemberError> {
+    readmit_with(world, &organizations(world), actor, username).await
+}
+
+async fn readmit_with<O: OrganizationRepository>(
+    world: &IdentityWorld,
+    organizations: &O,
+    actor: &str,
+    username: &str,
+) -> Result<(), ReadmitMemberError> {
     let actor = account_named(world, actor).await.id();
-    let organizations = organizations(world);
     ReadmitMember::new(
         &world.accounts,
-        &organizations,
+        organizations,
         &world.events,
         &world.clock,
         &world.ids,
@@ -1439,6 +1473,7 @@ async fn expulsion_is_refused(world: &mut IdentityWorld, reason: String) {
         "es su propia cuenta" => ExpelMemberError::OwnAccount,
         "la cuenta no existe" => ExpelMemberError::AccountNotFound,
         "ya está expulsado" | "ya está expulsada" => ExpelMemberError::AlreadyExpelled,
+        "algo cambió mientras tanto" => ExpelMemberError::Changed,
         other => panic!("unknown rejection reason {other:?}"),
     };
     assert_eq!(world.expulsion, Some(Err(expected)));
@@ -1462,6 +1497,7 @@ async fn readmission_is_refused(world: &mut IdentityWorld, reason: String) {
         "la cuenta no existe" => ReadmitMemberError::AccountNotFound,
         "es su propia cuenta" => ReadmitMemberError::OwnAccount,
         "no está expulsado" | "no está expulsada" => ReadmitMemberError::NotExpelled,
+        "algo cambió mientras tanto" => ReadmitMemberError::Changed,
         other => panic!("unknown rejection reason {other:?}"),
     };
     assert_eq!(world.readmission, Some(Err(expected)));
@@ -1798,4 +1834,281 @@ async fn exactly_one_owner(world: &mut IdentityWorld) {
         .filter(|member| member.role() == OrganizationRole::Owner)
         .count();
     assert_eq!(owners, 1);
+}
+
+// ---------------------------------------------------------------------------
+// Meanwhile: the actor loses the authority between the authorization and the
+// save (E1-6, E1-7)
+// ---------------------------------------------------------------------------
+
+/// What happens to the actor right after it is authorized.
+#[derive(Debug, Clone)]
+enum Meanwhile {
+    /// The account with this username expels the actor.
+    ExpelledBy(String),
+    /// The actor's account is deactivated.
+    Deactivated,
+}
+
+/// The organizations of the scenario's storage, which change the actor's
+/// standing right after the use case reads the actor's membership to
+/// authorize it: between the authorization and the save, every time, with
+/// no race to win.
+struct InterruptedOrganizations<'w> {
+    world: &'w IdentityWorld,
+    inner: InMemoryOrganizationRepository,
+    /// The actor and what happens to it; taken the first time its
+    /// membership is read.
+    pending: std::sync::Mutex<Option<(AccountId, String, Meanwhile)>>,
+}
+
+impl<'w> InterruptedOrganizations<'w> {
+    async fn new(world: &'w IdentityWorld, actor: &str, meanwhile: Meanwhile) -> Self {
+        let actor_id = account_named(world, actor).await.id();
+        Self {
+            world,
+            inner: organizations(world),
+            pending: std::sync::Mutex::new(Some((actor_id, actor.to_owned(), meanwhile))),
+        }
+    }
+
+    async fn interrupt_if_due(&self, account_id: AccountId) {
+        let due = {
+            let mut pending = self.pending.lock().unwrap();
+            if pending.as_ref().is_some_and(|(id, _, _)| *id == account_id) {
+                pending.take()
+            } else {
+                None
+            }
+        };
+        match due {
+            Some((_, actor, Meanwhile::ExpelledBy(by))) => {
+                expel(self.world, &by, &actor).await.unwrap();
+            }
+            Some((_, actor, Meanwhile::Deactivated)) => deactivate(self.world, &actor).await,
+            None => {}
+        }
+    }
+}
+
+impl OrganizationRepository for InterruptedOrganizations<'_> {
+    async fn save_founding(
+        &self,
+        account: &Account,
+        organization: &Organization,
+        owner: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<FoundingOutcome, StorageError> {
+        self.inner
+            .save_founding(account, organization, owner, events)
+            .await
+    }
+
+    async fn register_member(
+        &self,
+        account: &Account,
+        member: &OrganizationMember,
+        team_code: &TeamCode,
+        events: &[IdentityEvent],
+    ) -> Result<RegisterMemberOutcome, StorageError> {
+        self.inner
+            .register_member(account, member, team_code, events)
+            .await
+    }
+
+    async fn find_by_id(&self, id: OrganizationId) -> Result<Option<Organization>, StorageError> {
+        self.inner.find_by_id(id).await
+    }
+
+    async fn save_organization(
+        &self,
+        organization: &Organization,
+        actor: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<SaveOrganizationOutcome, StorageError> {
+        self.inner
+            .save_organization(organization, actor, events)
+            .await
+    }
+
+    async fn find_by_team_code(
+        &self,
+        team_code: &TeamCode,
+    ) -> Result<Option<Organization>, StorageError> {
+        self.inner.find_by_team_code(team_code).await
+    }
+
+    async fn find_member(
+        &self,
+        organization_id: OrganizationId,
+        account_id: AccountId,
+    ) -> Result<Option<OrganizationMember>, StorageError> {
+        let found = self.inner.find_member(organization_id, account_id).await;
+        self.interrupt_if_due(account_id).await;
+        found
+    }
+
+    async fn list_members(
+        &self,
+        organization_id: OrganizationId,
+    ) -> Result<Vec<OrganizationMember>, StorageError> {
+        self.inner.list_members(organization_id).await
+    }
+
+    async fn memberships_of(
+        &self,
+        account_id: AccountId,
+    ) -> Result<Vec<OrganizationMember>, StorageError> {
+        self.inner.memberships_of(account_id).await
+    }
+
+    async fn save_member(
+        &self,
+        member: &OrganizationMember,
+        actor: Option<&OrganizationMember>,
+        events: &[IdentityEvent],
+    ) -> Result<SaveMemberOutcome, StorageError> {
+        self.inner.save_member(member, actor, events).await
+    }
+}
+
+/// The result of an action whose actor lost the authority meanwhile.
+enum Interrupted {
+    Expulsion(Result<(), ExpelMemberError>),
+    Readmission(Result<(), ReadmitMemberError>),
+    CodeIssue(Result<(), IssuePasswordResetError>),
+}
+
+/// `actor` starts `action` on `target`, and `meanwhile` happens to it right
+/// after it is authorized.
+async fn act_meanwhile(
+    world: &mut IdentityWorld,
+    actor: &str,
+    action: &str,
+    target: &str,
+    meanwhile: Meanwhile,
+) {
+    let interrupted = {
+        let world = &*world;
+        let organizations = InterruptedOrganizations::new(world, actor, meanwhile).await;
+        match action {
+            "expulsar a" => {
+                Interrupted::Expulsion(expel_with(world, &organizations, actor, target).await)
+            }
+            "readmitir a" => {
+                Interrupted::Readmission(readmit_with(world, &organizations, actor, target).await)
+            }
+            "generar un código para restablecer la contraseña de" => Interrupted::CodeIssue(
+                issue_code_with(world, &organizations, actor, target)
+                    .await
+                    .map(|_| ()),
+            ),
+            other => panic!("unknown action {other:?}"),
+        }
+    };
+    match interrupted {
+        Interrupted::Expulsion(result) => world.expulsion = Some(result),
+        Interrupted::Readmission(result) => world.readmission = Some(result),
+        Interrupted::CodeIssue(result) => world.code_issue = Some(result),
+    }
+}
+
+#[when(
+    regex = r#"^"([^"]*)" expulsa a "([^"]*)" justo después de que "([^"]*)" empiece a (expulsar a|readmitir a|generar un código para restablecer la contraseña de) "([^"]*)"$"#
+)]
+async fn expelled_right_after_authorization(
+    world: &mut IdentityWorld,
+    expelled_by: String,
+    expelled: String,
+    actor: String,
+    action: String,
+    target: String,
+) {
+    assert_eq!(expelled, actor, "the scenario expels the one who acts");
+    act_meanwhile(
+        world,
+        &actor,
+        &action,
+        &target,
+        Meanwhile::ExpelledBy(expelled_by),
+    )
+    .await;
+}
+
+#[when(
+    regex = r#"^la cuenta "([^"]*)" se desactiva justo después de que "([^"]*)" empiece a (expulsar a|readmitir a|generar un código para restablecer la contraseña de) "([^"]*)"$"#
+)]
+async fn deactivated_right_after_authorization(
+    world: &mut IdentityWorld,
+    deactivated: String,
+    actor: String,
+    action: String,
+    target: String,
+) {
+    assert_eq!(
+        deactivated, actor,
+        "the scenario deactivates the one who acts"
+    );
+    act_meanwhile(world, &actor, &action, &target, Meanwhile::Deactivated).await;
+}
+
+#[then(expr = "no se emite el evento {string} para la cuenta {string}")]
+async fn event_is_not_emitted_for(world: &mut IdentityWorld, event_name: String, username: String) {
+    let account_id = account_named(world, &username).await.id();
+    let emitted = world
+        .events
+        .published()
+        .iter()
+        .any(|event| event.name() == event_name && event.account_id() == account_id);
+    assert!(!emitted, "event {event_name:?} for {username:?} emitted");
+}
+
+#[then(expr = "no se guarda ningún código para restablecer la contraseña de {string}")]
+async fn no_code_is_stored_for(world: &mut IdentityWorld, username: String) {
+    let account_id = account_named(world, &username).await.id();
+    let stored = password_resets(world).stored_resets();
+    assert!(
+        stored.iter().all(|reset| reset.account_id() != account_id),
+        "{stored:?}"
+    );
+    let issued = password_resets(world)
+        .stored_events()
+        .iter()
+        .any(|event| event.name() == "PasswordResetIssued");
+    assert!(!issued, "a PasswordResetIssued event is stored");
+}
+
+#[when(expr = "{string} y {string} se expulsan a la vez el uno al otro")]
+async fn expel_each_other_at_once(world: &mut IdentityWorld, first: String, second: String) {
+    // Both authorize and read the other before either saves.
+    let (first, second) =
+        futures::join!(expel(world, &first, &second), expel(world, &second, &first),);
+    world.simultaneous_expulsions = vec![first, second];
+}
+
+#[then("solo una de las dos expulsiones se acepta")]
+async fn only_one_expulsion_is_accepted(world: &mut IdentityWorld) {
+    let accepted = world
+        .simultaneous_expulsions
+        .iter()
+        .filter(|result| result.is_ok())
+        .count();
+    assert_eq!(accepted, 1, "results: {:?}", world.simultaneous_expulsions);
+}
+
+#[then("la otra expulsión se rechaza porque algo cambió mientras tanto")]
+async fn the_other_expulsion_is_stale(world: &mut IdentityWorld) {
+    let rejected: Vec<_> = world
+        .simultaneous_expulsions
+        .iter()
+        .filter(|result| result.is_err())
+        .collect();
+    assert_eq!(rejected, [&Err(ExpelMemberError::Changed)]);
+}
+
+#[then(expr = "solo uno de {string} y {string} está expulsado de la organización")]
+async fn only_one_of_them_is_expelled(world: &mut IdentityWorld, first: String, second: String) {
+    let first = is_expelled(world, &first).await;
+    let second = is_expelled(world, &second).await;
+    assert!(first != second, "expelled: {first} and {second}");
 }

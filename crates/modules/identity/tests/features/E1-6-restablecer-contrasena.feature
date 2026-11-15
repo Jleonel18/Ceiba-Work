@@ -176,3 +176,22 @@ Característica: Restablecer la contraseña de un miembro
   Escenario: Nadie genera un código para sí mismo, cambia su contraseña
     Cuando "ana" intenta generar un código para restablecer la contraseña de "ana"
     Entonces la generación del código se rechaza porque es su propia cuenta
+
+  # Mientras tanto: el permiso de quien genera el código se vuelve a comprobar
+  # al guardarlo, en la misma operación atómica.
+
+  Escenario: A quien expulsan mientras genera un código no se le guarda el código
+    Dado que "marta" ya se registró con el código del equipo "K7QM-2XRD-9TFA"
+    Y que "marta" es admin de la organización
+    Cuando "ana" expulsa a "marta" justo después de que "marta" empiece a generar un código para restablecer la contraseña de "luis"
+    Entonces la generación del código se rechaza porque algo cambió mientras tanto
+    Y no se guarda ningún código para restablecer la contraseña de "luis"
+    Y no se emite el evento "PasswordResetIssued"
+
+  Escenario: A quien le desactivan la cuenta mientras genera un código no se le guarda el código
+    Dado que "marta" ya se registró con el código del equipo "K7QM-2XRD-9TFA"
+    Y que "marta" es admin de la organización
+    Cuando la cuenta "marta" se desactiva justo después de que "marta" empiece a generar un código para restablecer la contraseña de "luis"
+    Entonces la generación del código se rechaza porque algo cambió mientras tanto
+    Y no se guarda ningún código para restablecer la contraseña de "luis"
+    Y no se emite el evento "PasswordResetIssued"

@@ -303,18 +303,37 @@ impl OrganizationRepository for SqliteOrganizationRepository {
     async fn save_member(
         &self,
         member: &OrganizationMember,
+        actor: Option<&OrganizationMember>,
         events: &[IdentityEvent],
     ) -> Result<SaveMemberOutcome, StorageError> {
+        if actor.is_some_and(|actor| actor.organization_id() != member.organization_id()) {
+            return Err(storage_error(
+                "the actor is a member of another organization",
+            ));
+        }
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
 
         // One statement, so check and save are atomic: only the stored
-        // member one revision behind is updated. A second Owner breaks the
-        // unique index and is an error.
+        // member one revision behind is updated, and only while the actor's
+        // membership is the one it was authorized with and its account is
+        // active. SQLite runs one write at a time, and the subquery reads
+        // the members as they are before this update, also when the actor
+        // is the member. A second Owner breaks the unique index and is an
+        // error.
         let result = sqlx::query(
             "UPDATE organization_member
              SET role = ?3, revision = ?4, updated_at = ?5, expelled_at = ?6, admission_revision = ?7
              WHERE organization_id = ?1 AND account_id = ?2 AND revision = ?4 - 1
-               AND (role <> 'owner' OR ?3 = 'owner')",
+               AND (role <> 'owner' OR ?3 = 'owner')
+               AND (?8 IS NULL OR EXISTS (
+                   SELECT 1 FROM organization_member AS acting
+                   JOIN account ON account.id = acting.account_id
+                   WHERE acting.organization_id = ?1
+                     AND acting.account_id = ?8
+                     AND acting.revision = ?9
+                     AND acting.expelled_at IS NULL
+                     AND account.active = 1
+               ))",
         )
         .bind(member.organization_id().as_id().to_string())
         .bind(member.account_id().as_id().to_string())
@@ -323,20 +342,23 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         .bind(timestamp_to_text(member.updated_at()))
         .bind(member.expelled_at().map(timestamp_to_text))
         .bind(i64::from(member.admission_revision()))
+        .bind(actor.map(|actor| actor.account_id().as_id().to_string()))
+        .bind(actor.map(|actor| i64::from(actor.revision())))
         .execute(&mut *transaction)
         .await
         .map_err(storage_error)?;
         if result.rows_affected() == 0 {
-            // Nothing updated: a stale copy, or the Owner saved with another
-            // role, which would leave the organization without one.
+            // Nothing updated: a stale copy or actor, or the Owner saved with
+            // another role, which would leave the organization without one.
             let owner: Option<bool> = sqlx::query_scalar(
                 "SELECT true FROM organization_member
                  WHERE organization_id = ?1 AND account_id = ?2 AND revision = ?3 - 1
-                   AND role = 'owner'",
+                   AND role = 'owner' AND ?4 <> 'owner'",
             )
             .bind(member.organization_id().as_id().to_string())
             .bind(member.account_id().as_id().to_string())
             .bind(i64::from(member.revision()))
+            .bind(role_to_text(member.role()))
             .fetch_optional(&mut *transaction)
             .await
             .map_err(storage_error)?;

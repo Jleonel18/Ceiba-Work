@@ -157,16 +157,7 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
         yield_now().await;
         // Check and save under the same lock, with no await in between.
         let mut state = self.state();
-        let actor_unchanged = state.members.iter().any(|m| {
-            m.organization_id() == actor.organization_id()
-                && m.account_id() == actor.account_id()
-                && m.revision() == actor.revision()
-                && !m.is_expelled()
-        }) && state
-            .accounts
-            .iter()
-            .any(|a| a.id() == actor.account_id() && a.is_active());
-        if !actor_unchanged {
+        if !state.actor_unchanged(actor) {
             return Ok(SaveOrganizationOutcome::Stale);
         }
         let next = state
@@ -245,10 +236,22 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
     async fn save_member(
         &self,
         member: &OrganizationMember,
+        actor: Option<&OrganizationMember>,
         events: &[IdentityEvent],
     ) -> Result<SaveMemberOutcome, StorageError> {
+        if actor.is_some_and(|actor| actor.organization_id() != member.organization_id()) {
+            return Err(StorageError {
+                message: "the actor is a member of another organization".to_owned(),
+            });
+        }
         yield_now().await;
+        // Check and save under the same lock, with no await in between. The
+        // actor is checked against the members as they are before this
+        // change, also when it changes its own membership.
         let mut state = self.state();
+        if actor.is_some_and(|actor| !state.actor_unchanged(actor)) {
+            return Ok(SaveMemberOutcome::Stale);
+        }
         let same = |m: &OrganizationMember| {
             m.organization_id() == member.organization_id() && m.account_id() == member.account_id()
         };

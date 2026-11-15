@@ -3,9 +3,10 @@ use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
 use super::in_memory_organizations::InMemoryOrganizationRepository;
+use super::in_memory_password_resets::InMemoryPasswordResetRepository;
 use crate::application::ports::{AccountRepository, SaveOutcome, StorageError};
 use crate::domain::{
-    Account, AccountId, IdentityEvent, Organization, OrganizationMember, Username,
+    Account, AccountId, IdentityEvent, Organization, OrganizationMember, PasswordReset, Username,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -32,13 +33,15 @@ pub(super) enum Taken {
 }
 
 /// Everything the identity module stores, in one place, so that accounts,
-/// organizations, members and events change together, as in one database.
+/// organizations, members, codes to reset a password and events change
+/// together, as in one database.
 #[derive(Debug, Default)]
 pub(super) struct State {
     pub(super) accounts: Vec<Account>,
     pub(super) events: Vec<IdentityEvent>,
     pub(super) organizations: Vec<Organization>,
     pub(super) members: Vec<OrganizationMember>,
+    pub(super) resets: Vec<PasswordReset>,
 }
 
 impl State {
@@ -53,6 +56,24 @@ impl State {
         others()
             .any(|a| a.email() == Some(email))
             .then_some(Taken::Email)
+    }
+
+    /// Whether `actor`, the membership a change was authorized with, is
+    /// still the stored one: at the same revision, not expelled, and with
+    /// its account active. Called under the lock, together with the write
+    /// it guards.
+    pub(super) fn actor_unchanged(&self, actor: &OrganizationMember) -> bool {
+        let membership = self.members.iter().any(|m| {
+            m.organization_id() == actor.organization_id()
+                && m.account_id() == actor.account_id()
+                && m.revision() == actor.revision()
+                && !m.is_expelled()
+        });
+        membership
+            && self
+                .accounts
+                .iter()
+                .any(|a| a.id() == actor.account_id() && a.is_active())
     }
 
     /// Stores the events, or none of them if any identifier is repeated.
@@ -84,6 +105,12 @@ impl InMemoryAccountRepository {
     /// sees, as two repositories of one database.
     pub fn organizations(&self) -> InMemoryOrganizationRepository {
         InMemoryOrganizationRepository::new(Arc::clone(&self.state))
+    }
+
+    /// The codes to reset a password of the same storage: issuing one
+    /// checks the issuer's membership in the same step.
+    pub fn password_resets(&self) -> InMemoryPasswordResetRepository {
+        InMemoryPasswordResetRepository::new(Arc::clone(&self.state))
     }
 
     /// Every event stored so far, in order.
