@@ -9,6 +9,7 @@ Modelo de dominio derivado de las historias de usuario (Notion, página «Histor
 | `Account`                                 | cuenta, usuario                         | Identidad global en un servidor: nombre de usuario, correo, contraseña y sesiones. No tiene rol. Puede ser de persona o de servicio. |
 | `Organization`                            | organización                            | Donde vive el trabajo: nombre, código del equipo y exactamente un `Owner`.                                                           |
 | `OrganizationMember` / `OrganizationRole` | miembro de la organización              | Vínculo cuenta-organización con rol `Owner`, `Admin` o `Member`.                                                                     |
+| `KnownDevice`                             | dispositivo conocido                    | Navegador o aplicación desde el que una cuenta ya entró bien. Tiene su propia cuenta de fallos de inicio de sesión (E1-11, D28). |
 | `TeamCode`                                | código del equipo                       | Invitación de una organización para registrarse y entrar en ella.                                                                    |
 | `Project`                                 | proyecto                                | Contenedor de tareas de una organización, con clave única en ella (`APP`).                                                           |
 | `Membership` / `Role`                     | miembro, papel                          | Vínculo cuenta-proyecto con rol `Admin`, `Member` o `ReadOnly`.                                                                      |
@@ -84,6 +85,8 @@ Esta tabla está en un único sitio, `Role::allows(ProjectAction)`, con una fila
 - **`Password`** — al menos 8 caracteres, una letra mayúscula, una minúscula y un símbolo especial (cualquier carácter que no sea letra, dígito ni espacio). Solo se guarda su hash, con Argon2id (D20). La política se aplica al elegir la contraseña, no al usarla.
 - **`Session`** — inicio de sesión de una cuenta desde un dispositivo, con un nombre opcional («portátil») para reconocerla. Dura 30 días desde que empieza; la política de sesiones permite renovarla con el uso, como mucho una vez al día. Su estado es activa, revocada o vencida. Solo su dueño la ve y la cierra. El token se entrega una vez al iniciar sesión y solo se guarda su hash. Cambiar la contraseña revoca las demás sesiones de la cuenta y deja activa la sesión desde la que se cambia; restablecerla (E1-6) también las revoca. Cada sesión guarda la versión de credencial con la que empezó y solo sirve mientras la cuenta siga en esa versión.
 - **`PasswordReset`** — código de un solo uso para que una persona que olvidó su contraseña elija otra (E1-6). Lo genera el owner o un admin de una organización para un miembro de ella que no pertenezca a otra organización ni sea owner de ninguna, nunca para sí mismo, y se lo hace llegar a la persona; cuando exista el correo (E15-1), se enviará a su dirección. Sirve una vez, durante 24 horas, y solo mientras la cuenta no cambie de contraseña: guarda la versión de credencial con la que se generó. Solo se guarda su hash. Generarlo no cambia nada más; usarlo fija la contraseña que elige la persona y cierra todas las sesiones de la cuenta.
+- **`LoginAttempts`** — fallos seguidos de inicio de sesión de un nombre de usuario, tenga o no cuenta (E1-11). Cada intento se cuenta antes de comprobar la contraseña; tras 5 hay que esperar 1 minuto, el doble con cada fallo más, hasta 15 minutos; entrar bien o una hora sin intentos lo pone a cero. Nunca es permanente y no emite eventos (D28).
+- **`KnownDevice`** — dispositivo desde el que una cuenta entró bien (E1-11). Recibe una marca secreta de la que solo se guarda el hash. Los intentos que la traen, si es de esa misma cuenta y no ha vencido, se cuentan en el contador propio del dispositivo con las mismas reglas que `LoginAttempts`, así que los fallos anónimos no lo hacen esperar. La marca nunca sirve para entrar sin contraseña. Vence tras un año sin usarse; cada cuenta guarda como mucho 20 y sale el usado hace más tiempo. Cambiar la contraseña olvida los de la cuenta menos aquel desde el que se cambia, y elegir una con un código de un solo uso los olvida todos (D28).
 - **`TeamCode`** — código de registro de una organización, que su equipo comparte para que solo entre quien lo tiene. Se genera al fundar la organización; quien entra con él lo hace como `Member`. Es único en el servidor y solo vale en el servidor que lo generó. Son 12 caracteres en tres grupos (`K7QM-2XRD-9TFA`), sin letras ni cifras que se confundan. El owner y los admins pueden verlo siempre para copiarlo y compartirlo; por eso se guarda legible, no como hash. Regenerarlo invalida el anterior.
 - **`ApiToken`** — pertenece a una cuenta (normalmente de servicio) y hereda como máximo sus permisos.
 
@@ -188,6 +191,10 @@ classDiagram
   class Session {
     +expiresAt
     +revoke()
+  }
+  class KnownDevice {
+    +lastUsedAt
+    +registerAttempt()
   }
   class ApiToken {
     +scopes
@@ -309,6 +316,7 @@ classDiagram
     Subtask
   }
   Account "1" --> "*" Session
+  Account "1" --> "*" KnownDevice
   Account "1" --> "*" ApiToken
   Account "1" --> "*" Membership
   Organization "1" *-- "1..*" OrganizationMember
@@ -342,7 +350,7 @@ classDiagram
 
 ## Eventos de dominio principales
 
-`AccountRegistered`, `OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordChanged`, `PasswordResetIssued`, `PasswordResetCompleted`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `ProjectCreated`, `ProjectKeyChanged`, `MemberAdded`, `MemberRoleChanged`, `MemberRemoved`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `WorklogAdded`, `AttachmentAdded`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
+`AccountRegistered`, `OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordChanged`, `PasswordResetIssued`, `PasswordResetCompleted`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `KnownDeviceAdded`, `KnownDeviceForgotten`, `ProjectCreated`, `ProjectKeyChanged`, `MemberAdded`, `MemberRoleChanged`, `MemberRemoved`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `WorklogAdded`, `AttachmentAdded`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
 
 Los eventos de proyecto llevan actor, proyecto, momento y, si aplica, la tarea. `ProjectCreated` lleva además la organización, la clave, el nombre y la plantilla; su actor (`account_id`) es quien lo creó y queda como admin. En `MemberAdded`, `MemberRoleChanged` y `MemberRemoved`, `account_id` es la cuenta afectada y el actor va en `added_by`, `changed_by` o `removed_by`, como en `MemberExpelled`; los dos primeros llevan además el papel. `MemberRoleChanged` lo emite un admin que cambia el papel de un miembro (E3-2), o la sucesión del owner. Cuando los provoca una expulsión de la organización, su actor es quien expulsó (D25). Los eventos de identidad se refieren a una cuenta: llevan `account_id` y momento, y no llevan proyecto; los que ocurren dentro de una organización (`OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordResetIssued`) llevan además `organization_id`. Ninguno lleva el código del equipo, ni el anterior ni el nuevo. En `TeamCodeRegenerated`, `account_id` es quien lo regeneró. Los consumen notificaciones, actividad e informes, automatización, tiempo real y los plugins.
 
