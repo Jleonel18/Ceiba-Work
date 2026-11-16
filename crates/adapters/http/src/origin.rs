@@ -1,11 +1,18 @@
-//! Writes from another site's page (D27). `SameSite=Strict` already keeps
-//! the browser from sending the session cookie with them; this is the second
-//! lock, and it also covers the requests that need no session.
+//! Requests from pages of other origins (D27).
+//!
+//! - Writes from another site's page are refused. `SameSite=Strict` already
+//!   keeps the browser from sending the session cookie with them; this is
+//!   the second lock, and it also covers the requests that need no session.
+//! - The origins of `allowed_origins` get CORS: the browser lets their pages
+//!   read the answers, with the session cookie, and asks first (preflight)
+//!   before a write with a JSON body. Any other origin gets no CORS header,
+//!   so its pages cannot read anything. The cookie still only travels
+//!   between pages of the same site (`SameSite=Strict`).
 
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
-use axum::http::{Method, header};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
@@ -35,7 +42,70 @@ pub(crate) async fn reject_cross_site(
     if cross_site {
         return ApiError::cross_site_request().into_response();
     }
-    next.run(request).await
+    // The origin, only when it is one of the allowed ones: the answer may
+    // then name it. Taken as the browser sent it, since CORS compares it
+    // byte for byte.
+    let allowed = request
+        .headers()
+        .get(header::ORIGIN)
+        .filter(|origin| {
+            origin
+                .to_str()
+                .is_ok_and(|origin| is_allowed(origin, &config.allowed_origins))
+        })
+        .cloned();
+    let Some(origin) = allowed else {
+        return next.run(request).await;
+    };
+    if request.method() == Method::OPTIONS
+        && request
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_REQUEST_METHOD)
+    {
+        // A preflight is answered here: no route takes `OPTIONS`.
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        let headers = response.headers_mut();
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static(ALLOWED_METHODS),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("content-type"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_MAX_AGE,
+            HeaderValue::from_static("600"),
+        );
+        allow_reading(&mut response, origin);
+        return response;
+    }
+    let mut response = next.run(request).await;
+    allow_reading(&mut response, origin);
+    response
+}
+
+/// The methods of the API, for a preflight.
+const ALLOWED_METHODS: &str = "GET, POST, PUT, DELETE";
+
+/// Lets the page of `origin` read the answer, with the session cookie. The
+/// answer depends on the origin, so a cache must keep one per origin.
+fn allow_reading(response: &mut Response, origin: HeaderValue) {
+    let headers = response.headers_mut();
+    headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+        HeaderValue::from_static("true"),
+    );
+    headers.append(header::VARY, HeaderValue::from_static("origin"));
+}
+
+/// Whether `origin` is one of `allowed_origins`, compared as origins.
+fn is_allowed(origin: &str, allowed_origins: &[String]) -> bool {
+    let origin = canonical(origin);
+    allowed_origins
+        .iter()
+        .any(|allowed| canonical(allowed) == origin)
 }
 
 /// Whether the request is a write from a page of another origin.
@@ -56,13 +126,10 @@ pub(crate) fn is_cross_site(
     let Some(origin) = origin else {
         return false;
     };
-    let origin = canonical(origin);
-    if allowed_origins
-        .iter()
-        .any(|allowed| canonical(allowed) == origin)
-    {
+    if is_allowed(origin, allowed_origins) {
         return false;
     }
+    let origin = canonical(origin);
     !host.is_some_and(|host| is_same_host(&origin, host))
 }
 

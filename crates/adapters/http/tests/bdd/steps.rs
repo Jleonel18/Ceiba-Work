@@ -104,6 +104,11 @@ async fn send(app: &Router, call: Call<'_>) -> Answer {
         .extension(ConnectInfo(SocketAddr::new(address, 50_000)))
         .body(body)
         .unwrap();
+    answer_of(app, request).await
+}
+
+/// Sends a request built by hand and reads the whole answer.
+async fn answer_of(app: &Router, request: Request<Body>) -> Answer {
     let response = app.clone().oneshot(request).await.unwrap();
     let status = response.status().as_u16();
     let headers = response.headers().clone();
@@ -162,10 +167,16 @@ fn keep_cookies(browser: &mut Browser, answer: &Answer) {
 
 /// Sends a request from a named browser, with its cookie, and keeps the
 /// cookies of the answer.
-async fn send_from(world: &mut HttpWorld, name: &str, mut call: Call<'_>) -> Answer {
+async fn send_from(world: &mut HttpWorld, name: &str, call: Call<'_>) -> Answer {
     let cookie = browser(world, name).cookie().map(str::to_owned);
-    call.cookie = cookie.as_deref();
-    call.address = call.address.or(browser(world, name).address);
+    let address = call.address.or(browser(world, name).address);
+    // A new `Call` whose borrows only need to live for this request, rather
+    // than tying the browser's cookie to the lifetime of the one received.
+    let call = Call {
+        cookie: cookie.as_deref(),
+        address,
+        ..call
+    };
     let answer = send(&world.app, call).await;
     keep_cookies(browser(world, name), &answer);
     answer
@@ -1041,6 +1052,88 @@ async fn other_site_logs_out(world: &mut HttpWorld, site: String, name: String) 
     };
     let answer = send_from(world, &name, call).await;
     world.last = Some(answer);
+}
+
+#[given(expr = "que el servidor permite el origen {string}")]
+async fn server_allows_origin(world: &mut HttpWorld, origin: String) {
+    let mut config = world.config.clone();
+    config.allowed_origins.push(origin);
+    world.reconfigure(config);
+}
+
+#[when(expr = "una página de {string} usa el navegador {string} para preguntar quién soy")]
+async fn other_origin_asks_who_i_am(world: &mut HttpWorld, site: String, name: String) {
+    let call = Call {
+        origin: Some(&site),
+        ..Call::new(Method::GET, "/me")
+    };
+    let answer = send_from(world, &name, call).await;
+    world.last = Some(answer);
+}
+
+#[when(expr = "una página de {string} pregunta si puede enviar {string} con JSON a {string}")]
+async fn preflight(world: &mut HttpWorld, site: String, method: String, path: String) {
+    let request = Request::builder()
+        .method(Method::OPTIONS)
+        .uri(format!("{API_PREFIX}{path}"))
+        .header(HOST, SERVER_HOST)
+        .header(ORIGIN, &site)
+        .header("access-control-request-method", &method)
+        .header("access-control-request-headers", "content-type")
+        .body(Body::empty())
+        .unwrap();
+    world.last = Some(answer_of(&world.app, request).await);
+}
+
+fn header_of<'a>(answer: &'a Answer, name: &str) -> Option<&'a str> {
+    answer
+        .headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+}
+
+#[then(expr = "la respuesta deja leerla a {string} con credenciales")]
+async fn readable_by(world: &mut HttpWorld, origin: String) {
+    let answer = last(world);
+    assert_eq!(
+        header_of(answer, "access-control-allow-origin"),
+        Some(origin.as_str())
+    );
+    assert_eq!(
+        header_of(answer, "access-control-allow-credentials"),
+        Some("true")
+    );
+    assert!(
+        answer.headers.get_all("vary").iter().any(|value| value
+            .to_str()
+            .is_ok_and(|v| v.to_ascii_lowercase().contains("origin"))),
+        "a cache must keep one answer per origin: {:?}",
+        answer.headers
+    );
+}
+
+#[then(expr = "la respuesta permite el método {string} y la cabecera {string}")]
+async fn preflight_allows(world: &mut HttpWorld, method: String, header: String) {
+    let answer = last(world);
+    let methods = header_of(answer, "access-control-allow-methods").unwrap_or_default();
+    assert!(
+        methods.split(',').any(|m| m.trim() == method),
+        "{methods:?}"
+    );
+    let headers = header_of(answer, "access-control-allow-headers").unwrap_or_default();
+    assert!(
+        headers
+            .split(',')
+            .any(|h| h.trim().eq_ignore_ascii_case(&header)),
+        "{headers:?}"
+    );
+}
+
+#[then("la respuesta no deja leerla a ningún otro origen")]
+async fn not_readable_by_others(world: &mut HttpWorld) {
+    let answer = last(world);
+    assert_eq!(header_of(answer, "access-control-allow-origin"), None);
+    assert_eq!(header_of(answer, "access-control-allow-credentials"), None);
 }
 
 #[given("que el almacenamiento del servidor falla")]

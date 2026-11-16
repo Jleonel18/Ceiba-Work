@@ -293,6 +293,30 @@ Característica: Usar las cuentas desde el navegador
     Entonces el servidor responde 403 con el error "cross_site_request"
     Y el navegador "portátil" sigue con su sesión
 
+  Escenario: Una interfaz de un origen permitido puede leer las respuestas con la sesión
+    Dado que "ana" ya fundó la organización "Ceiba"
+    Y que el servidor permite el origen "http://localhost:3000"
+    Y que "ana" inició sesión desde el navegador "portátil"
+    Cuando una página de "http://localhost:3000" usa el navegador "portátil" para preguntar quién soy
+    Entonces el servidor responde 200
+    Y la respuesta deja leerla a "http://localhost:3000" con credenciales
+
+  Escenario: Antes de cambiar algo, el navegador pregunta y el origen permitido recibe permiso
+    Dado que el servidor permite el origen "http://localhost:3000"
+    Cuando una página de "http://localhost:3000" pregunta si puede enviar "PUT" con JSON a "/account/password"
+    Entonces el servidor responde 204
+    Y la respuesta deja leerla a "http://localhost:3000" con credenciales
+    Y la respuesta permite el método "PUT" y la cabecera "content-type"
+
+  Escenario: Un origen que no está permitido no recibe permiso para leer
+    Dado que el servidor permite el origen "http://localhost:3000"
+    Y que "ana" ya fundó la organización "Ceiba"
+    Y que "ana" inició sesión desde el navegador "portátil"
+    Cuando una página de "https://sitio-ajeno.example" usa el navegador "portátil" para preguntar quién soy
+    Entonces la respuesta no deja leerla a ningún otro origen
+    Cuando una página de "https://sitio-ajeno.example" pregunta si puede enviar "PUT" con JSON a "/account/password"
+    Entonces la respuesta no deja leerla a ningún otro origen
+
   Escenario: Las respuestas de error nunca traen detalles internos
     Dado que el almacenamiento del servidor falla
     Cuando "ana" intenta iniciar sesión con la contraseña "Clave-de-Prueba"
