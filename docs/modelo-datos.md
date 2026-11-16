@@ -73,6 +73,12 @@ erDiagram
     timestamp expires_at
     timestamp used_at "opcional"
   }
+  LOGIN_ATTEMPT {
+    string username PK
+    int failures
+    timestamp last_attempt_at
+    timestamp locked_until "opcional"
+  }
   API_TOKEN {
     uuid id PK
     uuid account_id FK
@@ -294,6 +300,7 @@ Notas:
 - `ACCOUNT.email` es único y se guarda en minúsculas. Las cuentas creadas antes de que fuera obligatorio lo tienen vacío (`NULL`), que no choca con el índice único (D8).
 - En `SESSION`, `created_at` es el momento en que empezó la sesión.
 - `PASSWORD_RESET` guarda los códigos de un solo uso para restablecer una contraseña (E1-6): solo el hash del código, quién lo generó y la versión de credencial de la cuenta en ese momento. `created_at` es cuando se generó; una vez usado (`used_at`), la fila no vuelve a cambiar.
+- `LOGIN_ATTEMPT` cuenta los intentos fallidos seguidos de inicio de sesión de cada nombre de usuario (E1-11, D28, migración `0013_login_attempt`). No tiene clave foránea a `ACCOUNT` a propósito: también se cuentan los nombres que no tienen cuenta, para no revelar quién la tiene. `failures` sube con cada intento antes de comprobar la contraseña; `locked_until` dice hasta cuándo hay que esperar. La fila se borra al entrar bien y cuando lleva una hora sin intentos, así que la tabla no guarda historial.
 - `ACCOUNT.credential_version` empieza en 1 y sube en uno con cada cambio de contraseña. `SESSION.credential_version` es el valor que tenía la cuenta cuando se comprobó la contraseña al iniciar la sesión. La sesión desde la que se cambia la contraseña pasa a la versión nueva al final del cambio, y el valor guardado de una sesión nunca baja. La sesión solo sirve mientras los dos coinciden (D21).
 - `ORGANIZATION_MEMBER` tiene un índice único parcial sobre `organization_id` donde `role = 'owner'`: una organización nunca tiene dos Owner. `revision` empieza en 1 y sube con cada cambio del miembro; un guardado hecho con una copia vieja se rechaza. `created_at` es cuando la cuenta entró en la organización. `expelled_at` dice desde cuándo está expulsado (E1-7, migración `0009_member_expulsion`); vuelve a `NULL` al readmitirlo.
 - `PROJECT (organization_id, key)` es único: la clave de un proyecto es única dentro de su organización, no en todo el servidor (D24), y lo mismo sus alias en `PROJECT_KEY_ALIAS`. La migración `0011_projects` (E2-1) crea `PROJECT` con `id`, `organization_id`, `key`, `name`, `template`, `next_issue_number` (empieza en 1) y `revision`, y `MEMBERSHIP` con `role` y `revision`; las demás columnas del diagrama llegan con sus historias. `PROJECT.template` es la plantilla con la que se creó (`scrum` en el MVP), de la que `workflow` saca los estados y el tablero iniciales. `MEMBERSHIP.created_at` es cuando la cuenta entró en el proyecto. Quitar a alguien del proyecto borra su fila de `MEMBERSHIP` (E3-1, D25). `PROJECT.members_revision` (migración `0012_project_members`) empieza en 1 y sube con cada miembro añadido, quitado o con el papel cambiado; el guardado lo comprueba en la misma transacción, para que dos cambios de miembros a la vez no dejen el proyecto sin admin. `ORGANIZATION_STANDING` (misma migración) es la copia que guarda `projects` de si una cuenta puede trabajar en una organización (D25); no tiene claves foráneas a `identity`, porque solo guarda sus identificadores. Una fila solo se sustituye por una `version` mayor, y guardar miembros la lee en la misma transacción. La migración la rellena una vez desde `ORGANIZATION_MEMBER` y `ACCOUNT`. `ORGANIZATION_MEMBER.admission_revision` es la revisión en que empezó el periodo actual del miembro (al entrar o al ser readmitido), y `MEMBERSHIP.admission`, la que tenía su cuenta cuando se concedió la membresía: una membresía solo cuenta mientras coincide con la de la copia y la cuenta puede trabajar en la organización. La misma migración rellena ambas con la revisión actual de cada miembro, y con 0 la de una membresía cuya cuenta no es miembro de la organización.

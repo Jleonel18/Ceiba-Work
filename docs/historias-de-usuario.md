@@ -2,7 +2,7 @@
 
 Copia de trabajo de las historias de usuario. **La fuente de verdad es Notion**: página [Historias de Usuario](https://app.notion.com/p/4104345fddd98036971fda297db1437b), dentro de «Jira Open Source». Si las dos difieren, manda Notion: actualiza este archivo en el mismo cambio que lo note.
 
-Última sincronización con Notion: 13 de noviembre de 2026.
+Última sincronización con Notion: 16 de noviembre de 2026.
 
 - Cita siempre el ID de la historia (`E4-3`) en ramas, commits, pull requests y escenarios.
 - La columna «Hecha» marca las historias fusionadas en `develop` con todos sus escenarios en verde.
@@ -11,13 +11,13 @@ Copia de trabajo de las historias de usuario. **La fuente de verdad es Notion**:
 
 ## MVP y sprints
 
-El MVP es el recorrido completo de un equipo en el servidor desde el navegador: entrar → crear un proyecto → crear tareas → moverlas por un tablero dentro de un sprint. Después llega el modo local. Cada sprint tiene un objetivo y su duración está por decidir.
+El MVP es el recorrido completo de un equipo en el servidor desde el navegador: entrar → crear un proyecto → crear tareas → moverlas por un tablero dentro de un sprint. Después llega el modo local. Cada sprint tiene un objetivo y dura una semana; si se termina antes, se empieza el siguiente.
 
 | Sprint | Objetivo               | Historias                          | Tareas técnicas y partes que quedan fuera                                                                                                                                                           |
 | ------ | ---------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | S1     | Cuentas y organización | E1-1 a E1-7 (hechas)               | —                                                                                                                                                                                                   |
 | S2     | Proyectos y permisos   | E1-8, E2-1, E2-2, E3-1, E3-2, E3-3 | Módulo `projects`. En E2-1, solo la plantilla Scrum; sus estados por defecto los crea `workflow` a partir de ella en S4 (D24). Kanban y seguimiento de errores llegan después del MVP.               |
-| S3     | Servidor y web base    | E13-3 (inicio), E13-5              | Adaptador HTTP y servidor con PostgreSQL. Antes de abrir la API, elegir la biblioteca de interfaz y decidir cómo ligan su guardado a `CheckProjectPermission` los módulos que la usen (D26). Al conectar los eventos de `identity`, sacar una vez de sus proyectos a quien ya estaba expulsado (D25). Pantallas de E1 y E2, en español y en inglés. |
+| S3     | Servidor y web base    | E13-3 (inicio), E13-5, E1-11       | E13-3 se hace en tres partes (D27): **1)** servidor con PostgreSQL y API de cuentas (E1), con los límites de inicio de sesión (E1-11, D28); **2)** bus de eventos del kernel, entrega duradera de los eventos, API de proyectos (E2, E3) y sacar una vez de sus proyectos a quien ya estaba expulsado (D25); **3)** interfaz web con las pantallas de E1 y E2. Después, E13-5: español e inglés. Antes de la parte 3 se confirma la biblioteca de interfaz. Los módulos que usen `CheckProjectPermission` (S4) deciden cómo ligan a ella su guardado (D26); el adaptador HTTP no la usa (D27). |
 | S4     | Tareas y estados       | E5-1, E4-1, E4-2, E4-3, E4-8       | Módulos `issues` y `workflow`, con sus pantallas. En E4-2 se editan todos los campos menos el sprint, que llega en S5, y la versión, que queda fuera del MVP.                                       |
 | S5     | Colaboración y sprints | E4-4, E4-7, E6-1, E6-2, E6-3       | Módulo `planning`, con el campo sprint de E4-2. En E4-4 entran los comentarios con formato. Las menciones llegan con los avisos (E9).                                                               |
 | S6     | Tablero y backlog      | E5-4, E6-4, E13-3 (cierre)         | En E6-4 entra ordenar el backlog. El panel de épicas llega después del MVP. Al cerrar este sprint, el MVP del servidor está completo.                                                               |
@@ -43,6 +43,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E1-8  | S2     | Como **owner o admin de la organización**, quiero regenerar el código del equipo.                                                                                                                                                                                                                                                                    | ✅     |
 | E1-9  | —      | (Última de E1, cuando exista la API pública) Como **owner o admin de la organización**, quiero crear cuentas de servicio con tokens de API para que agentes y aplicaciones externas entren en mi organización con permisos limitados. Es del núcleo porque es autenticación; los agentes y aplicaciones que usan el token son plug-ins (E14-5, E16). |       |
 | E1-10 | —      | Como **usuario**, quiero desactivar mi propia cuenta en todo el servidor y poder reactivarla con mi nombre de usuario y mi contraseña; si soy owner de una organización, antes tengo que transferir la propiedad.                                                                                                                                    |       |
+| E1-11 | S3     | Como **sistema**, quiero limitar los intentos de inicio de sesión —por cuenta, con esperas que crecen tras 5 fallos seguidos, y por dirección de origen— y cuántas contraseñas se comprueban a la vez, para que nadie adivine contraseñas a fuerza de probar ni tumbe el servidor.                                                                   | ✅     |
 
 ### E2 · Proyectos
 

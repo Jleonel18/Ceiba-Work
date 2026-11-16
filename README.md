@@ -14,6 +14,31 @@ GitHub, inteligencia artificial y correo se integran como plugins.
 
 Primeros sprints: workspace de Cargo y pruebas de aceptación (BDD), empezando por el backend. El diseño está en `docs/`.
 
+## Arrancar el servidor
+
+El servidor guarda en PostgreSQL y aplica las migraciones al arrancar. Para probarlo en tu equipo, con el PostgreSQL de desarrollo del repositorio:
+
+```bash
+docker compose up -d
+```
+
+```bash
+CEIBA_DATABASE_URL=postgres://ceiba:ceiba@localhost:54329/postgres CEIBA_INSECURE_COOKIES=1 cargo run -p ceiba-server
+```
+
+La API queda en `http://127.0.0.1:8080/api/v1` (decisión D27). Variables de entorno:
+
+| Variable                    | Para qué                                                                                                                    | Por defecto       |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| `CEIBA_DATABASE_URL`        | Base PostgreSQL (`postgres://…`). Obligatoria; nunca se imprime.                                                            | —                 |
+| `CEIBA_LISTEN`              | Dirección y puerto en que escucha.                                                                                          | `127.0.0.1:8080`  |
+| `CEIBA_INSECURE_COOKIES`    | `1` quita `Secure` a la cookie de sesión. Solo para desarrollar sin HTTPS.                                                  | cookie `Secure`   |
+| `CEIBA_ALLOWED_ORIGINS`     | Orígenes, separados por comas, cuyas páginas pueden enviar cambios además del propio servidor.                              | ninguno           |
+| `CEIBA_CLIENT_IP_HEADER`    | Cabecera con la dirección del cliente que añade tu proxy (`X-Forwarded-For`). Solo si el servidor está detrás de ese proxy. | la de la conexión |
+| `CEIBA_MAX_PASSWORD_CHECKS` | Contraseñas que se comprueban a la vez (D28).                                                                               | una por núcleo    |
+
+Un valor no válido detiene el servidor al arrancar con un mensaje que dice qué variable falla.
+
 ## Documentación
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) — cómo trabajar en el proyecto: ramas, commits y pull requests.
