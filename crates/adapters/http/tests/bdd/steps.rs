@@ -1129,6 +1129,19 @@ async fn preflight_allows(world: &mut HttpWorld, method: String, header: String)
     );
 }
 
+#[then(
+    expr = "la página puede leer la cabecera {string}, que dice cuánto esperar cuando hay un límite"
+)]
+async fn header_exposed(world: &mut HttpWorld, name: String) {
+    let exposed = header_of(last(world), "access-control-expose-headers").unwrap_or_default();
+    assert!(
+        exposed
+            .split(',')
+            .any(|h| h.trim().eq_ignore_ascii_case(&name)),
+        "{exposed:?}"
+    );
+}
+
 #[then("la respuesta no deja leerla a ningún otro origen")]
 async fn not_readable_by_others(world: &mut HttpWorld) {
     let answer = last(world);

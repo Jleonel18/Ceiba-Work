@@ -90,12 +90,18 @@ const ALLOWED_METHODS: &str = "GET, POST, PUT, DELETE";
 
 /// Lets the page of `origin` read the answer, with the session cookie. The
 /// answer depends on the origin, so a cache must keep one per origin.
+/// `Retry-After` is not one of the headers a page may read by default, and
+/// the limits of E1-11 put in it how long to wait.
 fn allow_reading(response: &mut Response, origin: HeaderValue) {
     let headers = response.headers_mut();
     headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
         HeaderValue::from_static("true"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static("retry-after"),
     );
     headers.append(header::VARY, HeaderValue::from_static("origin"));
 }

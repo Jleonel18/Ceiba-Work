@@ -300,6 +300,7 @@ Característica: Usar las cuentas desde el navegador
     Cuando una página de "http://localhost:3000" usa el navegador "portátil" para preguntar quién soy
     Entonces el servidor responde 200
     Y la respuesta deja leerla a "http://localhost:3000" con credenciales
+    Y la página puede leer la cabecera "Retry-After", que dice cuánto esperar cuando hay un límite
 
   Escenario: Antes de cambiar algo, el navegador pregunta y el origen permitido recibe permiso
     Dado que el servidor permite el origen "http://localhost:3000"
