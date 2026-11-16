@@ -1,11 +1,12 @@
 use ceiba_kernel::{Clock, IdGenerator, Timestamp};
 
 use super::ports::{
-    AccountRepository, EventPublisher, PasswordHasher, SaveSessionOutcome, SecurityError,
-    SessionRepository, SessionTokens, StorageError,
+    AccountRepository, EventPublisher, LoginAttemptRepository, PasswordHasher, SaveSessionOutcome,
+    SecurityError, SessionRepository, SessionTokens, StorageError,
 };
 use crate::domain::{
-    Account, DeviceName, Password, Session, SessionId, SessionPolicy, SessionToken, Username,
+    Account, AttemptDecision, DeviceName, LoginThrottlePolicy, Password, Session, SessionId,
+    SessionPolicy, SessionToken, Username,
 };
 
 /// Input of [`LogIn`]: raw data as typed by the person.
@@ -29,6 +30,12 @@ pub enum LogInError {
     /// The same answer for an unknown username and a wrong password, so
     /// nobody learns which usernames exist.
     InvalidCredentials,
+    /// Too many attempts in a row for this username (E1-11): no password is
+    /// checked until `retry_at`. The same answer whether or not an account
+    /// has the username, and whether or not the password was right.
+    TooManyAttempts {
+        retry_at: Timestamp,
+    },
     Storage(StorageError),
     Security(SecurityError),
 }
@@ -45,22 +52,26 @@ impl From<SecurityError> for LogInError {
     }
 }
 
-/// Use case: a person logs in with username and password (E1-3).
-pub struct LogIn<'a, A, S, H, T, E, C, G> {
+/// Use case: a person logs in with username and password (E1-3), a limited
+/// number of times in a row (E1-11).
+pub struct LogIn<'a, A, S, L, H, T, E, C, G> {
     accounts: &'a A,
     sessions: &'a S,
+    attempts: &'a L,
     hasher: &'a H,
     tokens: &'a T,
     events: &'a E,
     clock: &'a C,
     ids: &'a G,
     policy: SessionPolicy,
+    throttle: LoginThrottlePolicy,
 }
 
-impl<'a, A, S, H, T, E, C, G> LogIn<'a, A, S, H, T, E, C, G>
+impl<'a, A, S, L, H, T, E, C, G> LogIn<'a, A, S, L, H, T, E, C, G>
 where
     A: AccountRepository,
     S: SessionRepository,
+    L: LoginAttemptRepository,
     H: PasswordHasher,
     T: SessionTokens,
     E: EventPublisher,
@@ -71,27 +82,54 @@ where
     pub fn new(
         accounts: &'a A,
         sessions: &'a S,
+        attempts: &'a L,
         hasher: &'a H,
         tokens: &'a T,
         events: &'a E,
         clock: &'a C,
         ids: &'a G,
         policy: SessionPolicy,
+        throttle: LoginThrottlePolicy,
     ) -> Self {
         Self {
             accounts,
             sessions,
+            attempts,
             hasher,
             tokens,
             events,
             clock,
             ids,
             policy,
+            throttle,
         }
     }
 
     pub async fn execute(&self, command: LogInCommand) -> Result<LoggedIn, LogInError> {
-        let account = self.account_named(&command.username).await?;
+        let now = self.clock.now();
+        // A text that breaks the username rules cannot be anybody's: it
+        // checks nothing, so there is nothing to count either.
+        let username = Username::new(&command.username).ok();
+        let account = match &username {
+            Some(username) => {
+                // Counted before the password is checked, and atomically, so
+                // attempts made at the same time cannot all slip under the
+                // limit. Usernames with no account are counted the same way,
+                // so the answers never tell who has one.
+                let decision = self
+                    .attempts
+                    .register_attempt(username, now, self.throttle)
+                    .await?;
+                if let AttemptDecision::Locked { until } = decision {
+                    // Nothing is hashed: the wait is the same for everybody,
+                    // so answering at once reveals nothing, and an attacker
+                    // makes the server spend nothing.
+                    return Err(LogInError::TooManyAttempts { retry_at: until });
+                }
+                self.accounts.find_by_username(username).await?
+            }
+            None => None,
+        };
         // A deactivated account cannot log in (E1-7).
         let Some(account) = account.filter(Account::is_active) else {
             self.spend_as_long_as_a_check();
@@ -103,6 +141,10 @@ where
         {
             return Err(LogInError::InvalidCredentials);
         }
+        // The right password starts the count again. A failure stored at the
+        // same time may be wiped with it: one attempt less for the attacker
+        // to count, never a wait for the person who just proved who they are.
+        self.attempts.clear(account.username()).await?;
 
         let token = self.tokens.generate()?;
         let (session, event) = Session::start(
@@ -116,7 +158,7 @@ where
             // is born behind the account and never works.
             account.credential_version(),
             self.policy,
-            self.clock.now(),
+            now,
         );
         // Session and event are stored together or not at all.
         let outcome = self
@@ -135,14 +177,6 @@ where
             token,
             expires_at: session.expires_at(),
         })
-    }
-
-    async fn account_named(&self, username: &str) -> Result<Option<Account>, StorageError> {
-        // A text that breaks the username rules cannot be anybody's.
-        match Username::new(username) {
-            Ok(username) => self.accounts.find_by_username(&username).await,
-            Err(_) => Ok(None),
-        }
     }
 
     /// Checking a password takes long on purpose. Without an account there

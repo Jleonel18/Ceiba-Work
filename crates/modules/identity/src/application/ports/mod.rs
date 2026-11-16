@@ -12,10 +12,12 @@
 
 use std::future::Future;
 
+use ceiba_kernel::Timestamp;
+
 use crate::domain::{
-    Account, AccountId, IdentityEvent, Organization, OrganizationId, OrganizationMember, Password,
-    PasswordHash, PasswordReset, Session, SessionId, SessionToken, SessionTokenHash, TeamCode,
-    Username,
+    Account, AccountId, AttemptDecision, IdentityEvent, LoginAttempts, LoginThrottlePolicy,
+    Organization, OrganizationId, OrganizationMember, Password, PasswordHash, PasswordReset,
+    Session, SessionId, SessionToken, SessionTokenHash, TeamCode, Username,
 };
 
 /// Failure of the storage behind a port (database down, disk full...).
@@ -413,6 +415,53 @@ pub trait PasswordResetRepository {
         reset: &PasswordReset,
         events: &[IdentityEvent],
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
+}
+
+/// Storage of the consecutive login attempts of each username (E1-11).
+///
+/// It keeps a guard, not business state: the records carry no event, and
+/// losing one only lets an attacker try a few more passwords. The rule that
+/// decides is [`LoginAttempts::register`]; the adapter applies it, it never
+/// reimplements it.
+pub trait LoginAttemptRepository {
+    /// Counts an attempt to log in as `username` at `now` and answers whether
+    /// it may go on: reads the stored record, applies
+    /// [`LoginAttempts::register`] to it, stores the record that answers (or
+    /// leaves it as it is when it answers none) and returns the decision.
+    ///
+    /// All of that is one atomic operation: two calls for the same username
+    /// never start from the same stored record. Of N calls at the same time
+    /// for a username with no record, and a threshold of 5, exactly 5 answer
+    /// [`AttemptDecision::Allowed`]. Calls for different usernames do not
+    /// affect each other.
+    fn register_attempt(
+        &self,
+        username: &Username,
+        now: Timestamp,
+        policy: LoginThrottlePolicy,
+    ) -> impl Future<Output = Result<AttemptDecision, StorageError>> + Send;
+
+    /// Forgets the record of `username`, after the right password: the count
+    /// starts again from zero. Forgetting a username with no record is not
+    /// an error.
+    fn clear(&self, username: &Username) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// Deletes every record that [`LoginAttempts::is_idle`] at `now`, so the
+    /// storage does not grow with every username anybody ever typed.
+    ///
+    /// A [`Self::register_attempt`] running at the same time is seen whole or
+    /// not at all: a record it turns into a non-idle one is never deleted.
+    fn forget_idle(
+        &self,
+        now: Timestamp,
+        policy: LoginThrottlePolicy,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// The stored record of `username`, if any.
+    fn find(
+        &self,
+        username: &Username,
+    ) -> impl Future<Output = Result<Option<LoginAttempts>, StorageError>> + Send;
 }
 
 /// Tells whoever listens, right now, that an event happened (real time,

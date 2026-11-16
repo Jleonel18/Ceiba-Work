@@ -3,11 +3,13 @@
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ceiba_identity::application::ports::{
-    EventPublisher, SecurityError, StorageError, TeamCodeGenerator,
+    EventPublisher, PasswordHasher, SecurityError, StorageError, TeamCodeGenerator,
 };
-use ceiba_identity::domain::{IdentityEvent, TeamCode};
+use ceiba_identity::domain::{IdentityEvent, Password, PasswordHash, TeamCode};
+use ceiba_identity::testing::FakePasswordHasher;
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
 
 /// Remembers every published event so the steps can assert on them.
@@ -92,5 +94,34 @@ impl TeamCodeGenerator for QueuedTeamCodeGenerator {
     fn generate(&self) -> Result<TeamCode, SecurityError> {
         let queued = self.queued.lock().unwrap().pop_front();
         Ok(queued.unwrap_or_else(|| TeamCode::from_entropy([0; TeamCode::LENGTH])))
+    }
+}
+
+/// The fake password hasher, counting how many times it hashes or verifies
+/// a password: the slow work a login spends (E1-11). Both count, because a
+/// login with no account hashes a password it does not need, so that it
+/// takes as long as a check.
+#[derive(Debug, Default)]
+pub struct CountingPasswordHasher {
+    inner: FakePasswordHasher,
+    checks: AtomicUsize,
+}
+
+impl CountingPasswordHasher {
+    /// Hashes and verifications so far.
+    pub fn checks(&self) -> usize {
+        self.checks.load(Ordering::SeqCst)
+    }
+}
+
+impl PasswordHasher for CountingPasswordHasher {
+    fn hash(&self, password: &Password) -> Result<PasswordHash, SecurityError> {
+        self.checks.fetch_add(1, Ordering::SeqCst);
+        self.inner.hash(password)
+    }
+
+    fn verify(&self, plaintext: &str, hash: &PasswordHash) -> Result<bool, SecurityError> {
+        self.checks.fetch_add(1, Ordering::SeqCst);
+        self.inner.verify(plaintext, hash)
     }
 }
