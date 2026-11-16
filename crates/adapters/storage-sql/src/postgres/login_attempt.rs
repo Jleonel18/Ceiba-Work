@@ -5,7 +5,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 use time::OffsetDateTime;
 
-use super::{timestamp_from_sql, timestamp_to_sql};
+use super::{advisory_lock_key, timestamp_from_sql, timestamp_to_sql};
 use crate::error::storage_error;
 use crate::login_attempt_row::{failures_to_column, forget_cutoff, login_attempts_from_columns};
 
@@ -53,26 +53,11 @@ const BEGIN: &str = "BEGIN ISOLATION LEVEL READ COMMITTED";
 /// "fgt" in ASCII, so they are recognisable in `pg_locks`.
 const FORGET_LOCK: (i32, i32) = (0x6365_6962, 0x0066_6774);
 
-/// The key of the advisory lock of a username: a 64-bit FNV-1a hash of its
-/// bytes, behind a prefix of this table.
-///
-/// Written here rather than taken from `std`, whose hasher may change
-/// between versions of Rust and is seeded per process: two servers on the
-/// same database must compute the same key. Two usernames with the same key
-/// only wait for each other; they still read and write their own rows.
+/// The key of the advisory lock of a username (see [`advisory_lock_key`]).
+/// Two usernames with the same key only wait for each other; they still
+/// read and write their own rows.
 fn username_lock_key(username: &Username) -> i64 {
-    let hash = fnv1a(b"login_attempt:".iter().chain(username.as_str().as_bytes()));
-    // The same 64 bits, read as the signed integer PostgreSQL takes.
-    i64::from_be_bytes(hash.to_be_bytes())
-}
-
-/// The 64-bit FNV-1a hash of `bytes`.
-fn fnv1a<'a>(bytes: impl Iterator<Item = &'a u8>) -> u64 {
-    const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-    const PRIME: u64 = 0x0000_0100_0000_01b3;
-    bytes.fold(OFFSET_BASIS, |hash, byte| {
-        (hash ^ u64::from(*byte)).wrapping_mul(PRIME)
-    })
+    advisory_lock_key("login_attempt", username.as_str())
 }
 
 impl LoginAttemptRepository for PostgresLoginAttemptRepository {
@@ -224,13 +209,6 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-
-    #[test]
-    fn the_hash_is_fnv1a() {
-        // Test vectors of the FNV-1a specification.
-        assert_eq!(fnv1a(b"".iter()), 0xcbf2_9ce4_8422_2325);
-        assert_eq!(fnv1a(b"a".iter()), 0xaf63_dc4c_8601_ec8c);
-    }
 
     #[test]
     fn the_lock_key_is_stable_and_tells_usernames_apart() {

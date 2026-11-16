@@ -156,7 +156,7 @@ impl TestDatabase {
         }
     }
 
-    /// Starts `race`, calls to `register_attempt` at the same time, while a
+    /// Starts `race`, calls that write at the same time, while a
     /// connection of its own holds the write lock for a while, and then lets
     /// them all go. Without this the pool opens its connections one by one
     /// as calls need them, and the first calls could end before the last
@@ -1239,5 +1239,456 @@ async fn login_many_records_renewed_while_forgetting_all_survive() {
         let record = record.unwrap_or_else(|| panic!("the renewed record of {name} was deleted"));
         assert_eq!(record.failures(), 1);
         assert_eq!(record.last_attempt_at(), later);
+    }
+}
+
+/// The known devices of E1-11: the contract of their port, and races forced
+/// to overlap for real.
+mod device {
+    use std::collections::HashSet;
+
+    use ceiba_identity::application::ports::KnownDeviceRepository;
+    use ceiba_identity::domain::{
+        Account, AccountId, AttemptDecision, Email, IdentityEvent, KnownDevice, KnownDeviceId,
+        LoginThrottlePolicy, PasswordHash, SessionTokenHash, Username,
+    };
+    use ceiba_identity::testing::known_device_repository_contract as contract;
+    use ceiba_kernel::{Id, IdGenerator, Timestamp};
+
+    use super::TestDatabase;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_saved_device_is_found_by_its_token_hash() {
+        let database = TestDatabase::create().await;
+        contract::a_saved_device_is_found_by_its_token_hash(
+            &database.storage.known_devices(),
+            &database.storage.organizations(),
+        )
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn devices_are_listed_by_account() {
+        let database = TestDatabase::create().await;
+        contract::devices_are_listed_by_account(
+            &database.storage.known_devices(),
+            &database.storage.organizations(),
+        )
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn attempts_are_counted_on_each_device_apart() {
+        let database = TestDatabase::create().await;
+        contract::attempts_are_counted_on_each_device_apart(
+            &database.storage.known_devices(),
+            &database.storage.organizations(),
+        )
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_attempt_on_a_device_that_is_not_stored_counts_nothing() {
+        let database = TestDatabase::create().await;
+        contract::an_attempt_on_a_device_that_is_not_stored_counts_nothing(
+            &database.storage.known_devices(),
+            &database.storage.organizations(),
+        )
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn attempts_at_the_same_time_are_counted_one_by_one() {
+        let database = TestDatabase::create().await;
+        contract::attempts_at_the_same_time_are_counted_one_by_one(
+            &database.storage.known_devices(),
+            &database.storage.organizations(),
+        )
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn marking_a_device_used_starts_its_count_again() {
+        let database = TestDatabase::create().await;
+        contract::marking_a_device_used_starts_its_count_again(
+            &database.storage.known_devices(),
+            &database.storage.organizations(),
+        )
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn new_devices_at_the_same_time_never_exceed_the_maximum() {
+        let database = TestDatabase::create().await;
+        contract::new_devices_at_the_same_time_never_exceed_the_maximum(
+            &database.storage.known_devices(),
+            &database.storage.organizations(),
+        )
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn forgetting_every_device_of_an_account() {
+        let database = TestDatabase::create().await;
+        contract::forgetting_every_device_of_an_account(
+            &database.storage.known_devices(),
+            &database.storage.organizations(),
+        )
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn forgetting_unused_devices_deletes_only_those() {
+        let database = TestDatabase::create().await;
+        contract::forgetting_unused_devices_deletes_only_those(
+            &database.storage.known_devices(),
+            &database.storage.organizations(),
+        )
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn two_devices_never_share_a_token_hash() {
+        let database = TestDatabase::create().await;
+        contract::two_devices_never_share_a_token_hash(
+            &database.storage.known_devices(),
+            &database.storage.organizations(),
+            database.stored_event_ids(),
+        )
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_events_are_stored_with_the_device() {
+        let database = TestDatabase::create().await;
+        contract::the_events_are_stored_with_the_device(
+            &database.storage.known_devices(),
+            &database.storage.organizations(),
+            database.stored_event_ids(),
+        )
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_least_recently_used_devices_are_forgotten_beyond_the_maximum() {
+        let database = TestDatabase::create().await;
+        contract::the_least_recently_used_devices_are_forgotten_beyond_the_maximum(
+            &database.storage.known_devices(),
+            &database.storage.organizations(),
+            database.stored_event_ids(),
+        )
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn forgetting_the_devices_of_an_account_keeps_the_exception() {
+        let database = TestDatabase::create().await;
+        contract::forgetting_the_devices_of_an_account_keeps_the_exception(
+            &database.storage.known_devices(),
+            &database.storage.organizations(),
+            database.stored_event_ids(),
+        )
+        .await;
+    }
+
+    fn now() -> Timestamp {
+        Timestamp::parse_rfc3339("2026-11-16T15:00:00.123Z").unwrap()
+    }
+
+    /// Fresh identifiers, as the application's generator hands them out.
+    struct Ids;
+
+    impl IdGenerator for Ids {
+        fn generate(&self) -> Id {
+            Id::new_v7(now())
+        }
+    }
+
+    /// Stores an account behind the adapter's back and returns its id.
+    async fn account(database: &TestDatabase, username: &str) -> AccountId {
+        let (account, _) = Account::register(
+            AccountId::new(Id::new_v7(now())),
+            Id::new_v7(now()),
+            Username::new(username).unwrap(),
+            Email::new(&format!("{username}@ejemplo.com")).unwrap(),
+            PasswordHash::new("hash"),
+            now(),
+        );
+        database.store_account_alone()(&account).await;
+        account.id()
+    }
+
+    fn add(account_id: AccountId, token_hash: &str, at: Timestamp) -> (KnownDevice, IdentityEvent) {
+        KnownDevice::add(
+            KnownDeviceId::new(Id::new_v7(at)),
+            Id::new_v7(at),
+            account_id,
+            SessionTokenHash::new(token_hash),
+            at,
+        )
+    }
+
+    /// Twenty attempts on one device, all waiting together before any
+    /// starts: exactly the threshold of them are allowed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn attempts_forced_to_overlap_are_counted_one_by_one() {
+        let database = TestDatabase::create().await;
+        let devices = database.storage.known_devices();
+        let ana = account(&database, "ana").await;
+        let (laptop, event) = add(ana, "hash-laptop", now());
+        devices.save_new(&laptop, &[event], &Ids).await.unwrap();
+        let policy = LoginThrottlePolicy::standard();
+        let laptop = laptop.id();
+
+        let start = || {
+            let mut calls = tokio::task::JoinSet::new();
+            for _ in 0..20 {
+                let devices = devices.clone();
+                calls.spawn(async move { devices.register_attempt(laptop, now(), policy).await });
+            }
+            calls.join_all()
+        };
+        let decisions = database.held_back_until_they_overlap(start).await;
+
+        let allowed = decisions
+            .iter()
+            .filter(|decision| **decision == Ok(Some(AttemptDecision::Allowed)))
+            .count();
+        let locked = decisions
+            .iter()
+            .filter(|decision| matches!(decision, Ok(Some(AttemptDecision::Locked { .. }))))
+            .count();
+        assert_eq!((allowed, locked), (5, 15), "{decisions:?}");
+        let counted = devices
+            .find_by_token_hash(&SessionTokenHash::new("hash-laptop"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(counted.attempts().unwrap().failures(), 5);
+    }
+
+    /// More new devices of one account than it keeps, all stored at the
+    /// same time and waiting together before any starts: the account ends
+    /// with exactly the maximum, the most recent ones, and each device
+    /// beyond it is forgotten once, with its event.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn new_devices_forced_to_overlap_never_exceed_the_maximum() {
+        let database = TestDatabase::create().await;
+        let devices = database.storage.known_devices();
+        let ana = account(&database, "ana").await;
+        let day = std::time::Duration::from_secs(24 * 60 * 60);
+        let mut all = Vec::new();
+        for index in 0..KnownDevice::MAX_PER_ACCOUNT {
+            let at = now().saturating_add(day * u32::try_from(index).unwrap());
+            let (device, event) = add(ana, &format!("hash-old-{index}"), at);
+            devices.save_new(&device, &[event], &Ids).await.unwrap();
+            all.push(device);
+        }
+        let later = now().saturating_add(day * 40);
+        let new: Vec<(KnownDevice, IdentityEvent)> = (0..25)
+            .map(|index| add(ana, &format!("hash-new-{index}"), later))
+            .collect();
+        all.extend(new.iter().map(|(device, _)| device.clone()));
+
+        let start = || {
+            let mut calls = tokio::task::JoinSet::new();
+            for (device, event) in new.clone() {
+                let devices = devices.clone();
+                calls.spawn(async move { devices.save_new(&device, &[event], &Ids).await });
+            }
+            calls.join_all()
+        };
+        let outcomes = database.held_back_until_they_overlap(start).await;
+
+        let mut forgotten = Vec::new();
+        for outcome in outcomes {
+            forgotten.extend(outcome.unwrap());
+        }
+        let listed: HashSet<KnownDeviceId> = devices
+            .list_of(ana)
+            .await
+            .unwrap()
+            .iter()
+            .map(KnownDevice::id)
+            .collect();
+        let beyond: HashSet<KnownDeviceId> =
+            KnownDevice::beyond_the_maximum(&all).into_iter().collect();
+        let expected: HashSet<KnownDeviceId> = all
+            .iter()
+            .map(KnownDevice::id)
+            .filter(|id| !beyond.contains(id))
+            .collect();
+        assert_eq!(listed.len(), KnownDevice::MAX_PER_ACCOUNT);
+        assert_eq!(listed, expected);
+        let forgotten_ids: HashSet<KnownDeviceId> = forgotten
+            .iter()
+            .map(|event| match event {
+                IdentityEvent::KnownDeviceForgotten { device_id, .. } => *device_id,
+                other => panic!("not a forgotten device: {other:?}"),
+            })
+            .collect();
+        assert_eq!(forgotten.len(), 25, "each device is forgotten once");
+        assert_eq!(forgotten_ids, beyond);
+        let events = database.stored_event_ids()().await;
+        assert_eq!(events.len(), KnownDevice::MAX_PER_ACCOUNT + 25 + 25);
+        assert!(forgotten.iter().all(|event| events.contains(&event.id())));
+    }
+
+    /// Every operation of the port at once, on several accounts, all
+    /// waiting together before any starts: none fails (a deadlock would be
+    /// an error), no account ends with more than the maximum, a device is
+    /// forgotten at most once, and a device that survives keeps whole what
+    /// was done to it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn operations_of_every_kind_at_the_same_time_never_fail() {
+        let database = TestDatabase::create().await;
+        let devices = database.storage.known_devices();
+        const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+        let on = |days: u32| now().saturating_add(DAY * days);
+        let policy = LoginThrottlePolicy::standard();
+        let mut accounts = Vec::new();
+        let mut old = Vec::new();
+        for name in ["ana", "luis", "eva"] {
+            let account_id = account(&database, name).await;
+            for index in 0..20_u32 {
+                let (device, event) = add(account_id, &format!("hash-{name}-{index}"), on(index));
+                devices.save_new(&device, &[event], &Ids).await.unwrap();
+                old.push(device);
+            }
+            accounts.push(account_id);
+        }
+        // Unused from this instant on: every old device not used again.
+        let unused_at = on(19).saturating_add(KnownDevice::UNUSED_LIFETIME);
+
+        let start = || {
+            let mut calls = tokio::task::JoinSet::new();
+            for (index, device) in old.iter().enumerate() {
+                let devices = devices.clone();
+                let id = device.id();
+                match index % 20 {
+                    0..5 => {
+                        calls.spawn(async move {
+                            devices.mark_used(id, on(380)).await.map(|()| Vec::new())
+                        });
+                    }
+                    5..10 => {
+                        calls.spawn(async move {
+                            devices
+                                .register_attempt(id, on(380), policy)
+                                .await
+                                .map(|_| Vec::new())
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            for (number, account_id) in accounts.iter().enumerate() {
+                for index in 0..5 {
+                    let devices = devices.clone();
+                    let (device, event) =
+                        add(*account_id, &format!("hash-new-{number}-{index}"), on(400));
+                    calls.spawn(async move { devices.save_new(&device, &[event], &Ids).await });
+                }
+            }
+            for _ in 0..3 {
+                let devices = devices.clone();
+                calls.spawn(
+                    async move { devices.forget_unused(unused_at).await.map(|()| Vec::new()) },
+                );
+            }
+            let devices = devices.clone();
+            let eva = accounts[2];
+            calls.spawn(async move { devices.forget_all_of(eva, None, on(400), &Ids).await });
+            calls.join_all()
+        };
+        let outcomes = database.held_back_until_they_overlap(start).await;
+
+        let mut forgotten = Vec::new();
+        for outcome in outcomes {
+            forgotten.extend(outcome.unwrap());
+        }
+        let forgotten_ids: HashSet<KnownDeviceId> = forgotten
+            .iter()
+            .map(|event| match event {
+                IdentityEvent::KnownDeviceForgotten { device_id, .. } => *device_id,
+                other => panic!("not a forgotten device: {other:?}"),
+            })
+            .collect();
+        assert_eq!(forgotten_ids.len(), forgotten.len(), "forgotten twice");
+        let events = database.stored_event_ids()().await;
+        assert!(forgotten.iter().all(|event| events.contains(&event.id())));
+        for account_id in &accounts {
+            let listed = devices.list_of(*account_id).await.unwrap();
+            assert!(
+                listed.len() <= KnownDevice::MAX_PER_ACCOUNT,
+                "{}",
+                listed.len()
+            );
+            for device in listed {
+                assert!(!forgotten_ids.contains(&device.id()));
+                // Old devices still stored were used again whole; the rest
+                // are new.
+                if device.created_at() < on(400) {
+                    assert_eq!(device.last_used_at(), on(380));
+                    assert_eq!(device.attempts(), None);
+                }
+            }
+        }
+    }
+
+    /// The table refuses half a count of attempts, a count out of the range
+    /// of the domain, and a device of no account.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_table_refuses_inconsistent_rows() {
+        let database = TestDatabase::create().await;
+        let ana = account(&database, "ana").await.as_id().to_string();
+        let pool = sqlx::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(database.directory.path().join("ceiba.db"))
+                .foreign_keys(true),
+        )
+        .await
+        .unwrap();
+        let at = "2026-11-16T15:00:00.123Z";
+        let insert = async |account: &str,
+                            failures: Option<i64>,
+                            last: Option<&str>,
+                            locked: Option<&str>| {
+            sqlx::query(
+                "INSERT INTO known_device
+                     (id, account_id, token_hash, failures, last_attempt_at, locked_until,
+                      created_at, last_used_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?7)",
+            )
+            .bind(Id::new_v7(now()).to_string())
+            .bind(account)
+            .bind(Id::new_v7(now()).to_string())
+            .bind(failures)
+            .bind(last)
+            .bind(locked)
+            .bind(at)
+            .execute(&pool)
+            .await
+        };
+        assert!(insert(&ana, None, None, None).await.is_ok());
+        assert!(insert(&ana, Some(1), Some(at), None).await.is_ok());
+        assert!(insert(&ana, Some(5), Some(at), Some(at)).await.is_ok());
+        assert!(
+            insert(&ana, Some(4_294_967_295), Some(at), None)
+                .await
+                .is_ok()
+        );
+        assert!(insert(&ana, Some(1), None, None).await.is_err());
+        assert!(insert(&ana, None, Some(at), None).await.is_err());
+        assert!(insert(&ana, None, None, Some(at)).await.is_err());
+        assert!(insert(&ana, Some(0), Some(at), None).await.is_err());
+        assert!(
+            insert(&ana, Some(4_294_967_296), Some(at), None)
+                .await
+                .is_err()
+        );
+        let nobody = Id::new_v7(now()).to_string();
+        assert!(insert(&nobody, None, None, None).await.is_err());
+        pool.close().await;
     }
 }

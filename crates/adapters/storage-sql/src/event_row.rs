@@ -145,6 +145,22 @@ pub(crate) fn event_row(event: &IdentityEvent) -> EventRow {
             "session_id": session_id.as_id().to_string(),
             "account_id": account_id.as_id().to_string(),
         }),
+        // Never the device's mark nor its hash.
+        IdentityEvent::KnownDeviceAdded {
+            device_id,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        }
+        | IdentityEvent::KnownDeviceForgotten {
+            device_id,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "device_id": device_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+        }),
     };
     EventRow {
         id: event.id().to_string(),
@@ -217,5 +233,48 @@ pub(crate) fn project_event_row(event: &ProjectEvent) -> EventRow {
         kind: event.name(),
         payload: payload.to_string(),
         occurred_at: event.occurred_at(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use ceiba_identity::domain::{AccountId, KnownDevice, KnownDeviceId, SessionTokenHash};
+    use ceiba_kernel::Id;
+
+    use super::*;
+
+    #[test]
+    fn a_known_device_event_names_the_device_and_the_account_never_its_mark() {
+        let now = Timestamp::parse_rfc3339("2026-11-16T15:00:00.123Z").unwrap();
+        let device_id = KnownDeviceId::new(Id::new_v7(now));
+        let account_id = AccountId::new(Id::new_v7(now));
+        let (device, added) = KnownDevice::add(
+            device_id,
+            Id::new_v7(now),
+            account_id,
+            SessionTokenHash::new("secret-hash"),
+            now,
+        );
+        let forgotten = device.forget(Id::new_v7(now), now);
+        for (event, kind) in [
+            (added, "KnownDeviceAdded"),
+            (forgotten, "KnownDeviceForgotten"),
+        ] {
+            let row = event_row(&event);
+            assert_eq!(row.id, event.id().to_string());
+            assert_eq!(row.kind, kind);
+            assert_eq!(row.occurred_at, now);
+            let payload: serde_json::Value = serde_json::from_str(&row.payload).unwrap();
+            assert_eq!(
+                payload,
+                json!({
+                    "device_id": device_id.as_id().to_string(),
+                    "account_id": account_id.as_id().to_string(),
+                })
+            );
+            assert!(!row.payload.contains("secret-hash"));
+        }
     }
 }

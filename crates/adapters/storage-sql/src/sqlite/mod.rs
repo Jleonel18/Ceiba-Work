@@ -1,6 +1,7 @@
 //! SQLite: the storage of the local mode, one database file per workspace.
 
 mod account;
+mod known_device;
 mod login_attempt;
 mod organization;
 mod password_reset;
@@ -16,6 +17,7 @@ use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
 pub use account::SqliteAccountRepository;
+pub use known_device::SqliteKnownDeviceRepository;
 pub use login_attempt::SqliteLoginAttemptRepository;
 pub use organization::SqliteOrganizationRepository;
 pub use password_reset::SqlitePasswordResetRepository;
@@ -58,6 +60,13 @@ impl SqliteStorage {
 
     pub fn accounts(&self) -> SqliteAccountRepository {
         SqliteAccountRepository::new(self.pool.clone())
+    }
+
+    /// The known devices of each account (E1-11), with their events, in
+    /// the same database as [`Self::accounts`], whose accounts they refer
+    /// to.
+    pub fn known_devices(&self) -> SqliteKnownDeviceRepository {
+        SqliteKnownDeviceRepository::new(self.pool.clone())
     }
 
     /// The login attempts of each username (E1-11). They belong to
