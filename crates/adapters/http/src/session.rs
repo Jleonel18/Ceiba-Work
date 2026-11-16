@@ -121,6 +121,23 @@ pub(crate) fn hand_over_session(
     ])
 }
 
+/// Header that hands a new mark of known device to the browser (E1-11).
+pub(crate) fn hand_over_device(
+    config: &HttpConfig,
+    token: &SessionToken,
+) -> Result<(HeaderName, String), ApiError> {
+    let token = token.expose();
+    if !cookie::is_cookie_value(token) {
+        return Err(ApiError::internal(
+            "a device mark has characters a cookie cannot carry",
+        ));
+    }
+    Ok((
+        SET_COOKIE,
+        cookie::device_cookie(token, config.secure_cookies),
+    ))
+}
+
 /// Header that tells the browser to forget its session cookie.
 pub(crate) fn forget_session(config: &HttpConfig) -> [(HeaderName, String); 1] {
     [(

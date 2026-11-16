@@ -2,13 +2,14 @@
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{AppendHeaders, IntoResponse, Response};
 use ceiba_identity::application::{ListSessions, LogIn, LogInCommand, LogOut};
 use ceiba_identity::domain::SessionId;
 use ceiba_kernel::{Clock, Id};
 use serde::{Deserialize, Serialize};
 
+use crate::cookie;
 use crate::error::ApiError;
 use crate::error_mapping::{log_in_error, session_not_found};
 use crate::json::{JsonBody, PathParams};
@@ -35,8 +36,14 @@ pub(crate) struct LogInResponse {
 
 /// `POST /sessions`: logs in with username and password. The session goes
 /// to the browser in an `HttpOnly` cookie.
+///
+/// The mark of known device the browser keeps (E1-11) goes to the use case,
+/// which counts the attempt apart when it is one of the account's devices.
+/// When the login makes the browser a known device, the new mark goes in a
+/// second cookie; like the session token, never in the body.
 pub(crate) async fn log_in<P: IdentityPorts>(
     State(state): State<AppState<P>>,
+    headers: HeaderMap,
     JsonBody(request): JsonBody<LogInRequest>,
 ) -> Result<Response, ApiError> {
     let ports = &*state.ports;
@@ -45,6 +52,7 @@ pub(crate) async fn log_in<P: IdentityPorts>(
         ports.accounts(),
         ports.sessions(),
         ports.login_attempts(),
+        ports.known_devices(),
         ports.hasher(),
         ports.tokens(),
         ports.events(),
@@ -57,16 +65,24 @@ pub(crate) async fn log_in<P: IdentityPorts>(
         username: request.username,
         password: request.password,
         device: request.device,
+        device_token: cookie::device_token(&headers).map(str::to_owned),
     })
     .await
     // Its wait is counted from the server's clock, which `From` lacks.
     .map_err(|error| log_in_error(error, ports.clock().now()))?;
-    let headers = session::hand_over_session(
+    let session_headers = session::hand_over_session(
         &state.config,
         &logged_in.token,
         ports.clock().now(),
         logged_in.expires_at,
     )?;
+    let device_header = logged_in
+        .device_token
+        .as_ref()
+        .map(|token| session::hand_over_device(&state.config, token))
+        .transpose()?;
+    // Appended, not inserted: both cookies need their own `Set-Cookie`.
+    let headers = AppendHeaders(session_headers.into_iter().chain(device_header));
     let body = LogInResponse {
         session_id: wire::id(logged_in.session_id.as_id()),
         expires_at: wire::instant(logged_in.expires_at),

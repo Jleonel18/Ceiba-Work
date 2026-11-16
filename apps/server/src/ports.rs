@@ -7,8 +7,9 @@ use ceiba_identity::domain::IdentityEvent;
 use ceiba_kernel::{SystemClock, UuidV7Generator};
 use ceiba_security::{Argon2idPasswordHasher, RandomSessionTokens, RandomTeamCodeGenerator};
 use ceiba_storage_sql::postgres::{
-    PostgresAccountRepository, PostgresLoginAttemptRepository, PostgresOrganizationRepository,
-    PostgresPasswordResetRepository, PostgresSessionRepository, PostgresStorage,
+    PostgresAccountRepository, PostgresKnownDeviceRepository, PostgresLoginAttemptRepository,
+    PostgresOrganizationRepository, PostgresPasswordResetRepository, PostgresSessionRepository,
+    PostgresStorage,
 };
 
 use crate::hasher::YieldingPasswordHasher;
@@ -39,6 +40,7 @@ pub struct ServerPorts {
     sessions: PostgresSessionRepository,
     password_resets: PostgresPasswordResetRepository,
     login_attempts: PostgresLoginAttemptRepository,
+    known_devices: PostgresKnownDeviceRepository,
     hasher: YieldingPasswordHasher<Argon2idPasswordHasher>,
     tokens: RandomSessionTokens,
     team_codes: RandomTeamCodeGenerator,
@@ -56,6 +58,7 @@ impl ServerPorts {
             sessions: storage.sessions(),
             password_resets: storage.password_resets(),
             login_attempts: storage.login_attempts(),
+            known_devices: storage.known_devices(),
             hasher: YieldingPasswordHasher::new(Argon2idPasswordHasher::default()),
             tokens: RandomSessionTokens,
             team_codes: RandomTeamCodeGenerator,
@@ -72,6 +75,7 @@ impl IdentityPorts for ServerPorts {
     type Sessions = PostgresSessionRepository;
     type PasswordResets = PostgresPasswordResetRepository;
     type LoginAttempts = PostgresLoginAttemptRepository;
+    type KnownDevices = PostgresKnownDeviceRepository;
     type Hasher = YieldingPasswordHasher<Argon2idPasswordHasher>;
     type Tokens = RandomSessionTokens;
     type TeamCodes = RandomTeamCodeGenerator;
@@ -93,6 +97,9 @@ impl IdentityPorts for ServerPorts {
     }
     fn login_attempts(&self) -> &Self::LoginAttempts {
         &self.login_attempts
+    }
+    fn known_devices(&self) -> &Self::KnownDevices {
+        &self.known_devices
     }
     fn hasher(&self) -> &Self::Hasher {
         &self.hasher

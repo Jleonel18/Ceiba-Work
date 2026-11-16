@@ -72,6 +72,7 @@ pub(crate) async fn complete<P: IdentityPorts>(
         ports.password_resets(),
         ports.sessions(),
         ports.login_attempts(),
+        ports.known_devices(),
         ports.hasher(),
         ports.tokens(),
         ports.events(),

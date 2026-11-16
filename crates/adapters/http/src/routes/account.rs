@@ -1,11 +1,12 @@
 //! `/account`: what the account does to itself (E1-5).
 
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use ceiba_identity::application::{ChangePassword, ChangePasswordCommand, PasswordChanged};
 use serde::Deserialize;
 
+use crate::cookie;
 use crate::error::ApiError;
 use crate::json::JsonBody;
 use crate::ports::IdentityPorts;
@@ -21,9 +22,14 @@ pub(crate) struct ChangePasswordRequest {
 /// `PUT /account/password`: changes the password, keeps this session and
 /// closes the others. In the rare case that this session did not survive,
 /// the browser is told to forget its cookie and logs in again.
+///
+/// The account's known devices are forgotten too (E1-11), except the one
+/// whose mark this browser sends: the device cookie's path covers this
+/// route for that reason. Its cookie stays as it is.
 pub(crate) async fn change_password<P: IdentityPorts>(
     State(state): State<AppState<P>>,
     session: CurrentSession,
+    headers: HeaderMap,
     JsonBody(request): JsonBody<ChangePasswordRequest>,
 ) -> Result<Response, ApiError> {
     let ports = &*state.ports;
@@ -31,7 +37,9 @@ pub(crate) async fn change_password<P: IdentityPorts>(
     let changed = ChangePassword::new(
         ports.accounts(),
         ports.sessions(),
+        ports.known_devices(),
         ports.hasher(),
+        ports.tokens(),
         ports.events(),
         ports.clock(),
         ports.ids(),
@@ -42,6 +50,7 @@ pub(crate) async fn change_password<P: IdentityPorts>(
         ChangePasswordCommand {
             current_password: request.current_password,
             new_password: request.new_password,
+            device_token: cookie::device_token(&headers).map(str::to_owned),
         },
     )
     .await?;

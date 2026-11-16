@@ -154,6 +154,8 @@ struct Answer {
     status: u16,
     /// Lowercase names; a repeated header keeps its last value.
     headers: HashMap<String, String>,
+    /// Every `Set-Cookie`, in order: a login sets two (session and device).
+    set_cookies: Vec<String>,
     json: Option<Value>,
 }
 
@@ -162,15 +164,21 @@ impl Answer {
         let (head, body) = raw.split_once("\r\n\r\n").unwrap();
         let mut lines = head.split("\r\n");
         let status = lines.next().unwrap().split(' ').nth(1).unwrap();
-        let headers = lines
+        let pairs: Vec<(String, String)> = lines
             .map(|line| {
                 let (name, value) = line.split_once(':').unwrap();
                 (name.trim().to_ascii_lowercase(), value.trim().to_owned())
             })
             .collect();
+        let set_cookies = pairs
+            .iter()
+            .filter(|(name, _)| name == "set-cookie")
+            .map(|(_, value)| value.clone())
+            .collect();
         Self {
             status: status.parse().unwrap(),
-            headers,
+            headers: pairs.into_iter().collect(),
+            set_cookies,
             json: serde_json::from_str(body).ok(),
         }
     }
@@ -181,11 +189,24 @@ impl Answer {
             .unwrap()
     }
 
+    /// The whole `Set-Cookie` of the cookie `name`.
+    fn set_cookie(&self, name: &str) -> &str {
+        let prefix = format!("{name}=");
+        self.set_cookies
+            .iter()
+            .find(|cookie| cookie.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("no {name} cookie in {:?}", self.set_cookies))
+    }
+
+    /// The value of the cookie `name` the server set.
+    fn cookie_value(&self, name: &str) -> String {
+        let (pair, _attributes) = self.set_cookie(name).split_once(';').unwrap();
+        pair.split_once('=').unwrap().1.to_owned()
+    }
+
     /// The token of the session cookie the server set.
     fn session_cookie(&self) -> String {
-        let set_cookie = &self.headers["set-cookie"];
-        let (pair, _attributes) = set_cookie.split_once(';').unwrap();
-        pair.strip_prefix("ceiba_session=").unwrap().to_owned()
+        self.cookie_value("ceiba_session")
     }
 }
 
@@ -231,9 +252,14 @@ async fn the_owner_founds_logs_in_and_sees_their_organization() {
 
     let logged_in = log_in(&server, PASSWORD).await;
     assert_eq!(logged_in.status, 201, "{logged_in:?}");
-    let set_cookie = &logged_in.headers["set-cookie"];
+    let set_cookie = logged_in.set_cookie("ceiba_session");
     assert!(set_cookie.contains("HttpOnly"), "{set_cookie}");
     assert!(!set_cookie.contains("Secure"), "{set_cookie}");
+    // The first login from this client makes it a known device, stored in
+    // PostgreSQL (E1-11).
+    let device = logged_in.set_cookie("ceiba_device");
+    assert!(device.contains("Path=/api/v1;"), "{device}");
+    assert!(device.contains("HttpOnly"), "{device}");
     let token = logged_in.session_cookie();
 
     let me = server

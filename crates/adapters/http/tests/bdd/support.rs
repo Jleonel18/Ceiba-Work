@@ -16,7 +16,7 @@ use ceiba_identity::domain::{
 };
 use ceiba_identity::testing::{
     FakePasswordHasher, FakeSessionTokens, InMemoryAccountRepository,
-    InMemoryLoginAttemptRepository, InMemoryOrganizationRepository,
+    InMemoryKnownDeviceRepository, InMemoryLoginAttemptRepository, InMemoryOrganizationRepository,
     InMemoryPasswordResetRepository, InMemorySessionRepository,
 };
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
@@ -258,6 +258,7 @@ pub struct TestPorts {
     pub sessions: InMemorySessionRepository,
     pub password_resets: InMemoryPasswordResetRepository,
     pub login_attempts: InMemoryLoginAttemptRepository,
+    pub known_devices: InMemoryKnownDeviceRepository,
     pub hasher: GatedHasher,
     pub tokens: FakeSessionTokens,
     pub team_codes: QueuedTeamCodeGenerator,
@@ -277,6 +278,7 @@ impl Default for TestPorts {
             sessions: InMemorySessionRepository::default(),
             password_resets,
             login_attempts: InMemoryLoginAttemptRepository::default(),
+            known_devices: InMemoryKnownDeviceRepository::default(),
             hasher: GatedHasher::default(),
             tokens: FakeSessionTokens::default(),
             team_codes: QueuedTeamCodeGenerator::default(),
@@ -293,6 +295,7 @@ impl IdentityPorts for TestPorts {
     type Sessions = InMemorySessionRepository;
     type PasswordResets = InMemoryPasswordResetRepository;
     type LoginAttempts = InMemoryLoginAttemptRepository;
+    type KnownDevices = InMemoryKnownDeviceRepository;
     type Hasher = GatedHasher;
     type Tokens = FakeSessionTokens;
     type TeamCodes = QueuedTeamCodeGenerator;
@@ -314,6 +317,9 @@ impl IdentityPorts for TestPorts {
     }
     fn login_attempts(&self) -> &Self::LoginAttempts {
         &self.login_attempts
+    }
+    fn known_devices(&self) -> &Self::KnownDevices {
+        &self.known_devices
     }
     fn hasher(&self) -> &Self::Hasher {
         &self.hasher

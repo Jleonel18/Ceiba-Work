@@ -1,6 +1,7 @@
 use ceiba_identity::application::ports::{
-    AccountRepository, EventPublisher, LoginAttemptRepository, OrganizationRepository,
-    PasswordHasher, PasswordResetRepository, SessionRepository, SessionTokens, TeamCodeGenerator,
+    AccountRepository, EventPublisher, KnownDeviceRepository, LoginAttemptRepository,
+    OrganizationRepository, PasswordHasher, PasswordResetRepository, SessionRepository,
+    SessionTokens, TeamCodeGenerator,
 };
 use ceiba_kernel::{Clock, IdGenerator};
 
@@ -20,6 +21,7 @@ pub trait IdentityPorts: Send + Sync + 'static {
     type Sessions: SessionRepository + Send + Sync;
     type PasswordResets: PasswordResetRepository + Send + Sync;
     type LoginAttempts: LoginAttemptRepository + Send + Sync;
+    type KnownDevices: KnownDeviceRepository + Send + Sync;
     type Hasher: PasswordHasher + Send + Sync;
     type Tokens: SessionTokens + Send + Sync;
     type TeamCodes: TeamCodeGenerator + Send + Sync;
@@ -32,6 +34,7 @@ pub trait IdentityPorts: Send + Sync + 'static {
     fn sessions(&self) -> &Self::Sessions;
     fn password_resets(&self) -> &Self::PasswordResets;
     fn login_attempts(&self) -> &Self::LoginAttempts;
+    fn known_devices(&self) -> &Self::KnownDevices;
     fn hasher(&self) -> &Self::Hasher;
     fn tokens(&self) -> &Self::Tokens;
     fn team_codes(&self) -> &Self::TeamCodes;

@@ -27,8 +27,8 @@ use std::time::Duration;
 
 use axum::Router;
 use ceiba_http::HttpConfig;
-use ceiba_identity::application::ForgetIdleLoginAttempts;
 use ceiba_identity::application::ports::StorageError;
+use ceiba_identity::application::{ForgetIdleLoginAttempts, ForgetUnusedKnownDevices};
 use ceiba_identity::domain::LoginThrottlePolicy;
 use ceiba_kernel::SystemClock;
 use ceiba_storage_sql::postgres::PostgresStorage;
@@ -82,11 +82,12 @@ pub fn app(storage: &PostgresStorage, config: &ServerConfig) -> Router {
     ceiba_http::router(Arc::new(ServerPorts::new(storage)), http_config(config))
 }
 
-/// Forgets the idle login attempts now and every
-/// [`HOUSEKEEPING_INTERVAL`] after (D28). A failure is reported and the
+/// Forgets the idle login attempts and the known devices unused for a year,
+/// now and every [`HOUSEKEEPING_INTERVAL`] after (D28). A failure is reported and the
 /// next run tries again: it never stops the server.
 pub fn spawn_housekeeping(storage: &PostgresStorage) -> JoinHandle<()> {
     let attempts = storage.login_attempts();
+    let devices = storage.known_devices();
     tokio::spawn(async move {
         let mut every = tokio::time::interval(HOUSEKEEPING_INTERVAL);
         // After a pause (a suspended machine), one run is enough.
@@ -99,6 +100,16 @@ pub fn spawn_housekeeping(storage: &PostgresStorage) -> JoinHandle<()> {
             if let Err(error) = forgotten {
                 report_internal_error(&format!(
                     "forgetting idle login attempts failed: {}",
+                    error.message
+                ));
+            }
+            // Independent of the attempts: one failing never skips the other.
+            if let Err(error) = ForgetUnusedKnownDevices::new(&devices, &SystemClock)
+                .execute()
+                .await
+            {
+                report_internal_error(&format!(
+                    "forgetting unused known devices failed: {}",
                     error.message
                 ));
             }

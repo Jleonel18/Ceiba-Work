@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use crate::support::STORAGE_FAILURE;
-use crate::{Answer, Browser, HttpWorld};
+use crate::{Answer, Browser, DeviceCookie, HttpWorld};
 
 /// The password of the accounts the scenarios create in passing.
 const PASSWORD: &str = "Clave-de-Prueba";
@@ -55,6 +55,8 @@ struct Call<'a> {
     /// Below the API prefix: `/sessions`.
     path: String,
     cookie: Option<&'a str>,
+    /// The mark of known device the browser sends (E1-11).
+    device: Option<&'a str>,
     origin: Option<&'a str>,
     body: Option<Value>,
     /// A body sent as it is, with a JSON content type.
@@ -78,8 +80,15 @@ async fn send(app: &Router, call: Call<'_>) -> Answer {
         .method(call.method)
         .uri(format!("{API_PREFIX}{}", call.path))
         .header(HOST, SERVER_HOST);
+    let mut cookies = Vec::new();
     if let Some(cookie) = call.cookie {
-        request = request.header(COOKIE, format!("theme=dark; ceiba_session={cookie}"));
+        cookies.push(format!("ceiba_session={cookie}"));
+    }
+    if let Some(device) = call.device {
+        cookies.push(format!("ceiba_device={device}"));
+    }
+    if !cookies.is_empty() {
+        request = request.header(COOKIE, format!("theme=dark; {}", cookies.join("; ")));
     }
     if let Some(origin) = call.origin {
         request = request.header(ORIGIN, origin);
@@ -149,6 +158,23 @@ fn session_cookie_header(answer: &Answer) -> String {
         .to_owned()
 }
 
+/// The whole `Set-Cookie` header of the device cookie, if the answer sets
+/// it.
+fn device_cookie_header(answer: &Answer) -> Option<String> {
+    answer
+        .headers
+        .get_all(SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|cookie| cookie.starts_with("ceiba_device="))
+        .map(str::to_owned)
+}
+
+/// The attributes of a `Set-Cookie` header, the name and value first.
+fn cookie_attributes(header: &str) -> Vec<&str> {
+    header.split(';').map(str::trim).collect()
+}
+
 fn browser<'w>(world: &'w mut HttpWorld, name: &str) -> &'w mut Browser {
     world.browsers.entry(name.to_owned()).or_default()
 }
@@ -163,17 +189,41 @@ fn keep_cookies(browser: &mut Browser, answer: &Answer) {
         }
         None => {}
     }
+    if let Some(header) = device_cookie_header(answer) {
+        let attributes = cookie_attributes(&header);
+        let value = attributes[0].trim_start_matches("ceiba_device=");
+        if value.is_empty() || attributes.contains(&"Max-Age=0") {
+            browser.device = None;
+        } else {
+            // A cookie with no `Path` gets the directory of the request; the
+            // server always sets one, so the root is only a fallback.
+            let path = attributes
+                .iter()
+                .find_map(|attribute| attribute.strip_prefix("Path="))
+                .unwrap_or("/");
+            browser.device = Some(DeviceCookie {
+                value: value.to_owned(),
+                path: path.to_owned(),
+            });
+        }
+    }
 }
 
 /// Sends a request from a named browser, with its cookie, and keeps the
 /// cookies of the answer.
 async fn send_from(world: &mut HttpWorld, name: &str, call: Call<'_>) -> Answer {
     let cookie = browser(world, name).cookie().map(str::to_owned);
+    let full_path = format!("{API_PREFIX}{}", call.path);
+    let full_path = full_path.split('?').next().unwrap_or_default();
+    let device = browser(world, name)
+        .device_cookie_for(full_path)
+        .map(str::to_owned);
     let address = call.address.or(browser(world, name).address);
     // A new `Call` whose borrows only need to live for this request, rather
     // than tying the browser's cookie to the lifetime of the one received.
     let call = Call {
         cookie: cookie.as_deref(),
+        device: device.as_deref(),
         address,
         ..call
     };
@@ -286,7 +336,16 @@ async fn found(world: &mut HttpWorld, username: &str, organization_name: &str) -
 }
 
 async fn log_in_from(world: &mut HttpWorld, username: &str, device: &str) -> Answer {
-    let answer = send_from(world, device, log_in_call(username, PASSWORD, Some(device))).await;
+    log_in_from_with(world, username, device, PASSWORD).await
+}
+
+async fn log_in_from_with(
+    world: &mut HttpWorld,
+    username: &str,
+    device: &str,
+    password: &str,
+) -> Answer {
+    let answer = send_from(world, device, log_in_call(username, password, Some(device))).await;
     if answer.status == 201 {
         let session_id = answer.json.as_ref().unwrap()["session_id"]
             .as_str()
@@ -771,6 +830,12 @@ async fn browser_logs_out(world: &mut HttpWorld, name: String) {
     world.last = Some(answer);
 }
 
+#[given(expr = "que el navegador {string} cerró su sesión")]
+async fn browser_logged_out(world: &mut HttpWorld, name: String) {
+    let answer = send_from(world, &name, Call::new(Method::DELETE, "/sessions/current")).await;
+    assert_eq!(answer.status, 204, "{}", answer.text);
+}
+
 #[when(expr = "el navegador {string} cierra la sesión del {string}")]
 async fn browser_closes_session_of(world: &mut HttpWorld, name: String, other: String) {
     let session = session_of(world, &other);
@@ -818,12 +883,32 @@ async fn browser_changes_password(
     current: String,
     new: String,
 ) {
+    let answer = change_password_from(world, &name, &current, &new).await;
+    world.last = Some(answer);
+}
+
+#[given(expr = "que el navegador {string} cambió la contraseña de {string} a {string}")]
+async fn browser_changed_password(
+    world: &mut HttpWorld,
+    name: String,
+    current: String,
+    new: String,
+) {
+    let answer = change_password_from(world, &name, &current, &new).await;
+    assert_eq!(answer.status, 204, "{}", answer.text);
+}
+
+async fn change_password_from(
+    world: &mut HttpWorld,
+    name: &str,
+    current: &str,
+    new: &str,
+) -> Answer {
     let call = Call {
         body: Some(json!({ "current_password": current, "new_password": new })),
         ..Call::new(Method::PUT, "/account/password")
     };
-    let answer = send_from(world, &name, call).await;
-    world.last = Some(answer);
+    send_from(world, name, call).await
 }
 
 // ---------------------------------------------------------------------------
@@ -1208,6 +1293,87 @@ async fn failed_to_log_in(world: &mut HttpWorld, username: String, times: usize)
         let answer = send(&world.app, log_in_call(&username, "Clave-Equivocada", None)).await;
         assert_eq!(answer.status, 401, "{}", answer.text);
     }
+}
+
+// --- Known devices ---
+
+#[when(expr = "{string} inicia sesión desde el navegador {string} con la contraseña {string}")]
+async fn logs_in_from_with(
+    world: &mut HttpWorld,
+    username: String,
+    device: String,
+    password: String,
+) {
+    let answer = log_in_from_with(world, &username, &device, &password).await;
+    world.last = Some(answer);
+}
+
+#[then(
+    expr = "el navegador {string} recibe la cookie de dispositivo con {string}, {string}, {string} y {string}"
+)]
+async fn browser_gets_device_cookie(
+    world: &mut HttpWorld,
+    name: String,
+    first: String,
+    second: String,
+    third: String,
+    fourth: String,
+) {
+    let answer = last(world);
+    let header = device_cookie_header(answer)
+        .unwrap_or_else(|| panic!("no device cookie in {:?}", answer.headers));
+    let attributes = cookie_attributes(&header);
+    for expected in [&first, &second, &third, &fourth] {
+        assert!(
+            attributes.contains(&expected.as_str()),
+            "{expected:?} missing in {header:?}"
+        );
+    }
+    let device = world
+        .browsers
+        .get(&name)
+        .and_then(|browser| browser.device.clone())
+        .unwrap_or_else(|| panic!("the browser {name:?} kept no device cookie"));
+    assert!(!device.value.is_empty());
+    assert_eq!(attributes[0], format!("ceiba_device={}", device.value));
+    // Not the session's token under another name.
+    assert_ne!(Some(device.value), set_session_cookie(answer));
+}
+
+#[then(expr = "la cookie de dispositivo dura {int} días")]
+async fn device_cookie_lasts(world: &mut HttpWorld, days: u64) {
+    let answer = last(world);
+    let header = device_cookie_header(answer)
+        .unwrap_or_else(|| panic!("no device cookie in {:?}", answer.headers));
+    let max_age: u64 = cookie_attributes(&header)
+        .iter()
+        .find_map(|attribute| attribute.strip_prefix("Max-Age="))
+        .expect("the device cookie has a Max-Age")
+        .parse()
+        .unwrap();
+    assert_eq!(max_age, days * 24 * 60 * 60);
+}
+
+#[then("el cuerpo de la respuesta no contiene la marca del dispositivo")]
+async fn body_hides_device_mark(world: &mut HttpWorld) {
+    let answer = last(world);
+    let header = device_cookie_header(answer)
+        .unwrap_or_else(|| panic!("no device cookie in {:?}", answer.headers));
+    let value = cookie_attributes(&header)[0].trim_start_matches("ceiba_device=");
+    assert!(!value.is_empty());
+    assert!(!answer.text.contains(value), "{}", answer.text);
+}
+
+#[then(expr = "el navegador {string} conserva la cookie de dispositivo")]
+async fn browser_keeps_device_cookie(world: &mut HttpWorld, name: String) {
+    let answer = last(world);
+    assert_eq!(answer.status, 204, "{}", answer.text);
+    assert_eq!(device_cookie_header(answer), None, "{:?}", answer.headers);
+    let kept = world
+        .browsers
+        .get(&name)
+        .is_some_and(|browser| browser.device.is_some());
+    assert!(kept, "the browser {name:?} has no device cookie");
 }
 
 #[given(

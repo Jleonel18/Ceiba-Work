@@ -1,24 +1,42 @@
-//! The session cookie (D27), read and written by hand: the format is small
-//! and a cookie crate would add weight for nothing.
+//! The session cookie (D27) and the known device cookie (E1-11), read and
+//! written by hand: the format is small and a cookie crate would add weight
+//! for nothing.
 
 use axum::http::HeaderMap;
 use axum::http::header::COOKIE;
+use ceiba_identity::domain::KnownDevice;
+
+use crate::routes::API_PREFIX;
 
 /// Name of the cookie that carries the session token.
 pub(crate) const SESSION_COOKIE: &str = "ceiba_session";
+
+/// Name of the cookie that carries the mark of known device (E1-11).
+pub(crate) const DEVICE_COOKIE: &str = "ceiba_device";
 
 /// The session token the request presents, if any. The `Cookie` header may
 /// carry several cookies, and a request may bring several `Cookie` headers;
 /// the first `ceiba_session` with a value wins. An empty value is no
 /// session: it is what a deleted cookie leaves.
 pub(crate) fn session_token(headers: &HeaderMap) -> Option<&str> {
+    cookie_value(headers, SESSION_COOKIE)
+}
+
+/// The mark of known device the request presents, if any, read as the
+/// session token is.
+pub(crate) fn device_token(headers: &HeaderMap) -> Option<&str> {
+    cookie_value(headers, DEVICE_COOKIE)
+}
+
+/// The value of the first cookie called `wanted` that has one.
+fn cookie_value<'h>(headers: &'h HeaderMap, wanted: &str) -> Option<&'h str> {
     headers
         .get_all(COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|cookies| cookies.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, value)| *name == SESSION_COOKIE && !value.is_empty())
+        .find(|(name, value)| *name == wanted && !value.is_empty())
         .map(|(_, value)| value)
 }
 
@@ -47,6 +65,22 @@ pub(crate) fn session_cookie(token: &str, max_age_seconds: u64, secure: bool) ->
 /// same attributes, an empty value and no time left.
 pub(crate) fn deleted_session_cookie(secure: bool) -> String {
     session_cookie("", 0, secure)
+}
+
+/// `Set-Cookie` value that hands the mark of known device to the browser.
+///
+/// It goes only to the API (`Path=/api/v1`), not to the pages: logging in
+/// and changing the password are the requests that read it, and they live
+/// under different resources. It lasts as long as the device stays known
+/// without being used ([`KnownDevice::UNUSED_LIFETIME`]); each new mark
+/// starts it again. Logging out never touches it: the mark is of the
+/// browser, not of the session.
+pub(crate) fn device_cookie(token: &str, secure: bool) -> String {
+    format!(
+        "{DEVICE_COOKIE}={token}; Path={API_PREFIX}; HttpOnly;{} SameSite=Strict; Max-Age={}",
+        secure_attribute(secure),
+        KnownDevice::UNUSED_LIFETIME.as_secs()
+    )
 }
 
 fn secure_attribute(secure: bool) -> &'static str {
@@ -116,6 +150,38 @@ mod tests {
         let written = session_cookie(token, 60, true);
         let (pair, _) = written.split_once(';').unwrap();
         assert_eq!(session_token(&headers(&[pair])), Some(token));
+    }
+
+    #[test]
+    fn finds_the_device_mark_apart_from_the_session() {
+        let both = headers(&["ceiba_session=abc; theme=dark", "ceiba_device=def"]);
+        assert_eq!(session_token(&both), Some("abc"));
+        assert_eq!(device_token(&both), Some("def"));
+        assert_eq!(device_token(&headers(&["ceiba_session=abc"])), None);
+        assert_eq!(device_token(&headers(&["ceiba_device="])), None);
+        assert_eq!(device_token(&headers(&["xceiba_device=abc"])), None);
+    }
+
+    #[test]
+    fn writes_every_attribute_of_the_device_cookie() {
+        assert_eq!(
+            device_cookie("abc123", true),
+            "ceiba_device=abc123; Path=/api/v1; HttpOnly; Secure; SameSite=Strict; Max-Age=31536000"
+        );
+        assert_eq!(
+            device_cookie("abc123", false),
+            "ceiba_device=abc123; Path=/api/v1; HttpOnly; SameSite=Strict; Max-Age=31536000"
+        );
+    }
+
+    #[test]
+    fn a_hexadecimal_device_mark_round_trips() {
+        let token = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+        assert!(is_cookie_value(token));
+        let written = device_cookie(token, true);
+        let (pair, _) = written.split_once(';').unwrap();
+        assert_eq!(device_token(&headers(&[pair])), Some(token));
+        assert_eq!(session_token(&headers(&[pair])), None);
     }
 
     #[test]

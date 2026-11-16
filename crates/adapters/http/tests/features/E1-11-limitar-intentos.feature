@@ -40,6 +40,44 @@ Característica: Limitar los intentos desde el navegador
     Cuando "ana" inicia sesión desde el navegador "portátil"
     Entonces el servidor responde 201
 
+  # --- Dispositivos conocidos ---
+
+  Escenario: Entrar bien deja en el navegador la marca de dispositivo conocido
+    Cuando "ana" inicia sesión desde el navegador "portátil"
+    Entonces el navegador "portátil" recibe la cookie de dispositivo con "HttpOnly", "Secure", "SameSite=Strict" y "Path=/api/v1"
+    Y la cookie de dispositivo dura 365 días
+    Y el cuerpo de la respuesta no contiene la marca del dispositivo
+
+  Escenario: Desde un navegador conocido se entra aunque alguien bloquee el nombre
+    Dado que "ana" inició sesión desde el navegador "portátil"
+    Y que el navegador "portátil" cerró su sesión
+    Y que "ana" falló 5 veces seguidas al iniciar sesión desde el navegador
+    Cuando "ana" inicia sesión desde el navegador "portátil"
+    Entonces el servidor responde 201
+
+  Escenario: Desde un navegador desconocido la espera sigue
+    Dado que "ana" inició sesión desde el navegador "portátil"
+    Y que "ana" falló 5 veces seguidas al iniciar sesión desde el navegador
+    Cuando "ana" inicia sesión desde el navegador "teléfono"
+    Entonces el servidor responde 429 con el error "too_many_attempts"
+
+  Escenario: Cambiar la contraseña desde un navegador conserva ese dispositivo y olvida los demás
+    Dado que "ana" inició sesión desde el navegador "portátil"
+    Y que "ana" inició sesión desde el navegador "teléfono"
+    Y que el navegador "portátil" cambió la contraseña de "Clave-de-Prueba" a "Otra-Clave-Nueva"
+    Y que el navegador "portátil" cerró su sesión
+    Y que el navegador "teléfono" cerró su sesión
+    Y que "ana" falló 5 veces seguidas al iniciar sesión desde el navegador
+    Cuando "ana" inicia sesión desde el navegador "portátil" con la contraseña "Otra-Clave-Nueva"
+    Entonces el servidor responde 201
+    Cuando "ana" inicia sesión desde el navegador "teléfono" con la contraseña "Otra-Clave-Nueva"
+    Entonces el servidor responde 429 con el error "too_many_attempts"
+
+  Escenario: Cerrar la sesión no borra la marca de dispositivo
+    Dado que "ana" inició sesión desde el navegador "portátil"
+    Cuando el navegador "portátil" cierra su sesión
+    Entonces el navegador "portátil" conserva la cookie de dispositivo
+
   # --- Por dirección de origen ---
 
   Escenario: Una dirección no puede hacer más de 20 peticiones por minuto a las puertas sin sesión

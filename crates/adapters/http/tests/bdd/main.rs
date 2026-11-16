@@ -36,12 +36,33 @@ pub struct Browser {
     pub session_id: Option<String>,
     /// The address its requests come from, when the scenario names one.
     pub address: Option<IpAddr>,
+    /// The mark of known device the server gave it (E1-11), with the path
+    /// of its cookie: it only goes with the requests below that path.
+    pub device: Option<DeviceCookie>,
+}
+
+/// The device cookie a browser keeps.
+#[derive(Debug, Clone)]
+pub struct DeviceCookie {
+    pub value: String,
+    pub path: String,
 }
 
 impl Browser {
     /// The cookie it sends with its requests, if it has one.
     pub fn cookie(&self) -> Option<&str> {
         self.token.as_deref().filter(|_| !self.cookie_deleted)
+    }
+
+    /// The device cookie it sends to `path`, if it has one whose path
+    /// covers it (RFC 6265, 5.1.4).
+    pub fn device_cookie_for(&self, path: &str) -> Option<&str> {
+        let device = self.device.as_ref()?;
+        let covered = path == device.path
+            || path
+                .strip_prefix(device.path.as_str())
+                .is_some_and(|rest| device.path.ends_with('/') || rest.starts_with('/'));
+        covered.then_some(device.value.as_str())
     }
 }
 
