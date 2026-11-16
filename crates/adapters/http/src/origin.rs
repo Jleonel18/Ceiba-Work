@@ -56,14 +56,32 @@ pub(crate) fn is_cross_site(
     let Some(origin) = origin else {
         return false;
     };
-    let origin = origin.trim_end_matches('/');
+    let origin = canonical(origin);
     if allowed_origins
         .iter()
-        .any(|allowed| allowed.trim_end_matches('/').eq_ignore_ascii_case(origin))
+        .any(|allowed| canonical(allowed) == origin)
     {
         return false;
     }
-    !host.is_some_and(|host| is_same_host(origin, host))
+    !host.is_some_and(|host| is_same_host(&origin, host))
+}
+
+/// An origin as compared with the allowed ones: lowercase, without a
+/// trailing `/` and without the default port of its scheme, so
+/// `HTTPS://UI.example:443/` and `https://ui.example` are the same origin.
+fn canonical(origin: &str) -> String {
+    let origin = origin.trim_end_matches('/').to_ascii_lowercase();
+    let default_port = if origin.starts_with("https://") {
+        ":443"
+    } else if origin.starts_with("http://") {
+        ":80"
+    } else {
+        return origin;
+    };
+    match origin.strip_suffix(default_port) {
+        Some(without) => without.to_owned(),
+        None => origin,
+    }
 }
 
 /// Whether `origin` (`scheme://host[:port]`) names the host and port of
@@ -160,6 +178,33 @@ mod tests {
             Method::POST,
             Some("https://ceiba.example"),
             None
+        ));
+    }
+
+    #[test]
+    fn an_allowed_origin_matches_with_or_without_its_default_port() {
+        for (allowed, sent) in [
+            ("https://ui.example:443", "https://ui.example"),
+            ("https://ui.example", "https://ui.example:443"),
+            ("HTTP://UI.example:80", "http://ui.example"),
+        ] {
+            assert!(
+                !is_cross_site(&Method::POST, Some(sent), HOST, &[allowed.to_owned()]),
+                "{allowed:?} should let {sent:?} through"
+            );
+        }
+        // A default port only counts for its own scheme.
+        assert!(is_cross_site(
+            &Method::POST,
+            Some("https://ui.example"),
+            HOST,
+            &["https://ui.example:80".to_owned()]
+        ));
+        assert!(is_cross_site(
+            &Method::POST,
+            Some("http://ui.example"),
+            HOST,
+            &["https://ui.example".to_owned()]
         ));
     }
 
