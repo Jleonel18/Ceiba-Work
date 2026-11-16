@@ -12,12 +12,12 @@
 
 use std::future::Future;
 
-use ceiba_kernel::Timestamp;
+use ceiba_kernel::{IdGenerator, Timestamp};
 
 use crate::domain::{
-    Account, AccountId, AttemptDecision, IdentityEvent, LoginAttempts, LoginThrottlePolicy,
-    Organization, OrganizationId, OrganizationMember, Password, PasswordHash, PasswordReset,
-    Session, SessionId, SessionToken, SessionTokenHash, TeamCode, Username,
+    Account, AccountId, AttemptDecision, IdentityEvent, KnownDevice, KnownDeviceId, LoginAttempts,
+    LoginThrottlePolicy, Organization, OrganizationId, OrganizationMember, Password, PasswordHash,
+    PasswordReset, Session, SessionId, SessionToken, SessionTokenHash, TeamCode, Username,
 };
 
 /// Failure of the storage behind a port (database down, disk full...).
@@ -462,6 +462,100 @@ pub trait LoginAttemptRepository {
         &self,
         username: &Username,
     ) -> impl Future<Output = Result<Option<LoginAttempts>, StorageError>> + Send;
+}
+
+/// Persistence of the known devices of each account (E1-11).
+///
+/// It belongs to the same storage as accounts: a device belongs to one. The
+/// rules that decide are those of [`KnownDevice`]; the adapter applies them,
+/// it never reimplements them.
+///
+/// Failed attempts emit no event, as with [`LoginAttemptRepository`]: the
+/// event log is append-only and must not grow with an attacker's attempts.
+/// Adding and forgetting a device do, and their events are stored in the
+/// same atomic operation as the change. The forgotten devices' events are
+/// built here, with [`KnownDevice::forget`] and identifiers from `ids`,
+/// because only the storage knows, atomically, which devices it deleted.
+pub trait KnownDeviceRepository {
+    /// The device whose mark has this hash, whatever its age.
+    fn find_by_token_hash(
+        &self,
+        token_hash: &SessionTokenHash,
+    ) -> impl Future<Output = Result<Option<KnownDevice>, StorageError>> + Send;
+
+    /// Counts an attempt to log in from the device at `now` and answers
+    /// whether it may go on: reads the stored device, applies
+    /// [`KnownDevice::register_attempt`] to it, stores its count and returns
+    /// the decision. `None` when the device is no longer stored: nothing is
+    /// counted, and the caller counts the attempt for the username instead.
+    ///
+    /// All of that is one atomic operation on that device: of N calls at the
+    /// same time on a device with no attempts, and a threshold of 5, exactly
+    /// 5 answer [`AttemptDecision::Allowed`]. Neither the other devices nor
+    /// the records of [`LoginAttemptRepository`] are touched.
+    fn register_attempt(
+        &self,
+        device_id: KnownDeviceId,
+        now: Timestamp,
+        policy: LoginThrottlePolicy,
+    ) -> impl Future<Output = Result<Option<AttemptDecision>, StorageError>> + Send;
+
+    /// Stores a new device together with `events` (those of
+    /// [`KnownDevice::add`]) and, if the account then has more than
+    /// [`KnownDevice::MAX_PER_ACCOUNT`], forgets those
+    /// [`KnownDevice::beyond_the_maximum`] with an event each,
+    /// [`KnownDevice::forget`] at the new device's `created_at`. Returns the
+    /// events of the forgotten devices, already stored, to publish them.
+    ///
+    /// All of it is one atomic operation per account: two calls at the same
+    /// time for one account never leave it more than the maximum. Two
+    /// devices never share a token hash nor an identifier, and an event is
+    /// never stored twice: trying it is an error and stores nothing.
+    fn save_new<G: IdGenerator + Sync>(
+        &self,
+        device: &KnownDevice,
+        events: &[IdentityEvent],
+        ids: &G,
+    ) -> impl Future<Output = Result<Vec<IdentityEvent>, StorageError>> + Send;
+
+    /// The right password was entered from the device: applies
+    /// [`KnownDevice::used_at`] to the stored one, atomically. A device that
+    /// is no longer stored is not an error, and is not stored again.
+    fn mark_used(
+        &self,
+        device_id: KnownDeviceId,
+        now: Timestamp,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// Forgets every device of the account except `except`, if given: deletes
+    /// them and stores an event [`KnownDevice::forget`] at `now` for each one
+    /// actually deleted, in one atomic operation. Returns those events,
+    /// already stored, to publish them. A device added at the same time is
+    /// either forgotten or added after, never left half done.
+    fn forget_all_of<G: IdGenerator + Sync>(
+        &self,
+        account_id: AccountId,
+        except: Option<KnownDeviceId>,
+        now: Timestamp,
+        ids: &G,
+    ) -> impl Future<Output = Result<Vec<IdentityEvent>, StorageError>> + Send;
+
+    /// Every stored device of the account, valid or not, in no particular
+    /// order.
+    fn list_of(
+        &self,
+        account_id: AccountId,
+    ) -> impl Future<Output = Result<Vec<KnownDevice>, StorageError>> + Send;
+
+    /// Deletes every device that is not [`KnownDevice::is_valid_at`] `now`,
+    /// so the storage does not keep them forever. No event: they stopped
+    /// counting by the passing of time, not by this. A
+    /// [`Self::mark_used`] running at the same time is seen whole or not at
+    /// all: a device it keeps valid is never deleted.
+    fn forget_unused(
+        &self,
+        now: Timestamp,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
 }
 
 /// Tells whoever listens, right now, that an event happened (real time,

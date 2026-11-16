@@ -1,6 +1,7 @@
 use ceiba_kernel::{Id, Timestamp};
 
 use super::account::{AccountId, Username};
+use super::known_device::KnownDeviceId;
 use super::organization::{OrganizationId, OrganizationName};
 use super::password_reset::PasswordResetId;
 use super::session::SessionId;
@@ -110,6 +111,26 @@ pub enum IdentityEvent {
         account_id: AccountId,
         occurred_at: Timestamp,
     },
+    /// The account logged in with the right password from a device it had
+    /// not used, which got a mark of known device (E1-11). Carries neither
+    /// the mark nor its hash.
+    KnownDeviceAdded {
+        event_id: Id,
+        device_id: KnownDeviceId,
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// A device stopped being known by an action: the password changed
+    /// (E1-4, E1-6), or the account logged in from one device more than it
+    /// keeps and this was the least recently used. A device left unused
+    /// for a year needs no event: it stopped counting by the passing of
+    /// time, as a session expires, and deleting it only frees storage.
+    KnownDeviceForgotten {
+        event_id: Id,
+        device_id: KnownDeviceId,
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
 }
 
 impl IdentityEvent {
@@ -128,6 +149,8 @@ impl IdentityEvent {
             Self::SessionStarted { .. } => "SessionStarted",
             Self::SessionRenewed { .. } => "SessionRenewed",
             Self::SessionRevoked { .. } => "SessionRevoked",
+            Self::KnownDeviceAdded { .. } => "KnownDeviceAdded",
+            Self::KnownDeviceForgotten { .. } => "KnownDeviceForgotten",
         }
     }
 
@@ -145,7 +168,9 @@ impl IdentityEvent {
             | Self::PasswordResetCompleted { event_id, .. }
             | Self::SessionStarted { event_id, .. }
             | Self::SessionRenewed { event_id, .. }
-            | Self::SessionRevoked { event_id, .. } => *event_id,
+            | Self::SessionRevoked { event_id, .. }
+            | Self::KnownDeviceAdded { event_id, .. }
+            | Self::KnownDeviceForgotten { event_id, .. } => *event_id,
         }
     }
 
@@ -163,7 +188,9 @@ impl IdentityEvent {
             | Self::PasswordResetCompleted { account_id, .. }
             | Self::SessionStarted { account_id, .. }
             | Self::SessionRenewed { account_id, .. }
-            | Self::SessionRevoked { account_id, .. } => *account_id,
+            | Self::SessionRevoked { account_id, .. }
+            | Self::KnownDeviceAdded { account_id, .. }
+            | Self::KnownDeviceForgotten { account_id, .. } => *account_id,
         }
     }
 
@@ -180,7 +207,9 @@ impl IdentityEvent {
             | Self::PasswordResetCompleted { occurred_at, .. }
             | Self::SessionStarted { occurred_at, .. }
             | Self::SessionRenewed { occurred_at, .. }
-            | Self::SessionRevoked { occurred_at, .. } => *occurred_at,
+            | Self::SessionRevoked { occurred_at, .. }
+            | Self::KnownDeviceAdded { occurred_at, .. }
+            | Self::KnownDeviceForgotten { occurred_at, .. } => *occurred_at,
         }
     }
 
@@ -211,7 +240,9 @@ impl IdentityEvent {
             | Self::PasswordResetCompleted { .. }
             | Self::SessionStarted { .. }
             | Self::SessionRenewed { .. }
-            | Self::SessionRevoked { .. } => None,
+            | Self::SessionRevoked { .. }
+            | Self::KnownDeviceAdded { .. }
+            | Self::KnownDeviceForgotten { .. } => None,
         }
     }
 }

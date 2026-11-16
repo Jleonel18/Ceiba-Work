@@ -21,8 +21,8 @@ use ceiba_identity::domain::{
     PasswordPolicyViolation, SessionId, SessionPolicy, UsernameViolation,
 };
 use ceiba_identity::testing::{
-    FakeSessionTokens, InMemoryAccountRepository, InMemoryLoginAttemptRepository,
-    InMemorySessionRepository,
+    FakeSessionTokens, InMemoryAccountRepository, InMemoryKnownDeviceRepository,
+    InMemoryLoginAttemptRepository, InMemorySessionRepository,
 };
 use cucumber::World;
 use support::{
@@ -85,6 +85,11 @@ pub struct IdentityWorld {
     /// The consecutive login attempts of each username (E1-11).
     pub login_attempts: InMemoryLoginAttemptRepository,
     pub throttle_policy: LoginThrottlePolicy,
+    /// The known devices of each account (E1-11).
+    pub known_devices: InMemoryKnownDeviceRepository,
+    /// The mark of known device each named device keeps, as a browser keeps
+    /// its cookie: the last one a login handed out to it.
+    pub device_marks: HashMap<String, String>,
     /// Results of the login attempts made one after another, or at the same
     /// time, by the last step that made several.
     pub attempt_results: Vec<Result<ceiba_kernel::Timestamp, LogInError>>,

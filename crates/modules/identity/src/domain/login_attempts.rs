@@ -72,11 +72,12 @@ pub enum AttemptDecision {
     },
 }
 
-/// The consecutive login attempts of one username that did not end in the
-/// right password. Entering it forgets the record.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LoginAttempts {
-    username: Username,
+/// A count of consecutive login attempts that did not end in the right
+/// password, and the wait it imposes: the rule of E1-11, shared by the
+/// record of each username ([`LoginAttempts`]) and the own count of each
+/// known device (`KnownDevice`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttemptCounter {
     /// Attempts counted in a row: every attempt is counted before its
     /// password is checked.
     failures: u32,
@@ -85,10 +86,10 @@ pub struct LoginAttempts {
     locked_until: Option<Timestamp>,
 }
 
-impl LoginAttempts {
-    /// The rule of E1-11: counts an attempt to log in as `username` at `now`,
-    /// given the stored record, and answers whether it may go on together
-    /// with the record to store (`None` when nothing changes).
+impl AttemptCounter {
+    /// Counts an attempt at `now`, given the previous count, and answers
+    /// whether it may go on together with the count to store (`None` when
+    /// nothing changes).
     ///
     /// - While locked, the attempt is refused and changes nothing: it neither
     ///   counts nor makes the wait longer.
@@ -98,11 +99,10 @@ impl LoginAttempts {
     ///   Reaching the threshold locks the next attempts; this one is still
     ///   allowed.
     pub fn register(
-        previous: Option<&LoginAttempts>,
-        username: &Username,
+        previous: Option<&AttemptCounter>,
         now: Timestamp,
         policy: LoginThrottlePolicy,
-    ) -> (AttemptDecision, Option<LoginAttempts>) {
+    ) -> (AttemptDecision, Option<AttemptCounter>) {
         if let Some(until) = previous.and_then(|previous| previous.locked_at(now)) {
             return (AttemptDecision::Locked { until }, None);
         }
@@ -114,32 +114,29 @@ impl LoginAttempts {
         };
         let locked_until =
             (failures >= policy.threshold).then(|| now.saturating_add(policy.wait_after(failures)));
-        let record = Self {
-            username: username.clone(),
+        let counter = Self {
             failures,
             last_attempt_at: now,
             locked_until,
         };
-        (AttemptDecision::Allowed, Some(record))
+        (AttemptDecision::Allowed, Some(counter))
     }
 
-    /// Rebuilds a record from stored data.
+    /// Rebuilds a count from stored data.
     pub fn restore(
-        username: Username,
         failures: u32,
         last_attempt_at: Timestamp,
         locked_until: Option<Timestamp>,
     ) -> Self {
         Self {
-            username,
             failures,
             last_attempt_at,
             locked_until,
         }
     }
 
-    /// Whether the record no longer matters at `now`: it is not locked and
-    /// its last attempt is old enough to be forgotten. It can be deleted.
+    /// Whether the count no longer matters at `now`: it is not locked and
+    /// its last attempt is old enough to be forgotten.
     pub fn is_idle(&self, now: Timestamp, policy: LoginThrottlePolicy) -> bool {
         self.locked_at(now).is_none() && self.forgotten_at(now, policy)
     }
@@ -154,10 +151,6 @@ impl LoginAttempts {
         self.last_attempt_at.saturating_add(policy.forget_after) <= now
     }
 
-    pub fn username(&self) -> &Username {
-        &self.username
-    }
-
     pub fn failures(&self) -> u32 {
         self.failures
     }
@@ -168,6 +161,75 @@ impl LoginAttempts {
 
     pub fn locked_until(&self) -> Option<Timestamp> {
         self.locked_until
+    }
+}
+
+/// The consecutive login attempts of one username that did not end in the
+/// right password. Entering it forgets the record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginAttempts {
+    username: Username,
+    counter: AttemptCounter,
+}
+
+impl LoginAttempts {
+    /// The rule of E1-11 ([`AttemptCounter::register`]) applied to the
+    /// record of `username`: counts an attempt at `now`, given the stored
+    /// record, and answers whether it may go on together with the record to
+    /// store (`None` when nothing changes).
+    pub fn register(
+        previous: Option<&LoginAttempts>,
+        username: &Username,
+        now: Timestamp,
+        policy: LoginThrottlePolicy,
+    ) -> (AttemptDecision, Option<LoginAttempts>) {
+        let (decision, counter) =
+            AttemptCounter::register(previous.map(|previous| &previous.counter), now, policy);
+        let record = counter.map(|counter| Self {
+            username: username.clone(),
+            counter,
+        });
+        (decision, record)
+    }
+
+    /// Rebuilds a record from stored data.
+    pub fn restore(
+        username: Username,
+        failures: u32,
+        last_attempt_at: Timestamp,
+        locked_until: Option<Timestamp>,
+    ) -> Self {
+        Self {
+            username,
+            counter: AttemptCounter::restore(failures, last_attempt_at, locked_until),
+        }
+    }
+
+    /// Whether the record no longer matters at `now`: it is not locked and
+    /// its last attempt is old enough to be forgotten. It can be deleted.
+    pub fn is_idle(&self, now: Timestamp, policy: LoginThrottlePolicy) -> bool {
+        self.counter.is_idle(now, policy)
+    }
+
+    /// The end of the wait, if `now` is still within it.
+    pub fn locked_at(&self, now: Timestamp) -> Option<Timestamp> {
+        self.counter.locked_at(now)
+    }
+
+    pub fn username(&self) -> &Username {
+        &self.username
+    }
+
+    pub fn failures(&self) -> u32 {
+        self.counter.failures()
+    }
+
+    pub fn last_attempt_at(&self) -> Timestamp {
+        self.counter.last_attempt_at()
+    }
+
+    pub fn locked_until(&self) -> Option<Timestamp> {
+        self.counter.locked_until()
     }
 }
 

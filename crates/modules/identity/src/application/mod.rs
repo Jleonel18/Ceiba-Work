@@ -21,6 +21,7 @@ mod expel_member;
 mod find_member_standing;
 mod find_organization_owner;
 mod forget_idle_login_attempts;
+mod forget_unused_known_devices;
 mod found_organization;
 mod list_members;
 mod list_my_organizations;
@@ -43,6 +44,7 @@ pub use expel_member::{ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemb
 pub use find_member_standing::{FindMemberStanding, MemberStanding};
 pub use find_organization_owner::FindOrganizationOwner;
 pub use forget_idle_login_attempts::ForgetIdleLoginAttempts;
+pub use forget_unused_known_devices::ForgetUnusedKnownDevices;
 pub use found_organization::{
     FoundOrganization, FoundOrganizationCommand, FoundOrganizationError, FoundedOrganization,
 };
