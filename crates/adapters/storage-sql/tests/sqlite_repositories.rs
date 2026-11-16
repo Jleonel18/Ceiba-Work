@@ -3,12 +3,16 @@
 
 #![allow(clippy::unwrap_used)]
 
-use ceiba_identity::domain::Account;
+use std::time::Duration;
+
+use ceiba_identity::application::ports::LoginAttemptRepository;
+use ceiba_identity::domain::{Account, AttemptDecision, LoginThrottlePolicy, Username};
 use ceiba_identity::testing::account_repository_contract as contract;
+use ceiba_identity::testing::login_attempt_repository_contract as login_contract;
 use ceiba_identity::testing::organization_repository_contract as organization_contract;
 use ceiba_identity::testing::password_reset_repository_contract as reset_contract;
 use ceiba_identity::testing::session_repository_contract as session_contract;
-use ceiba_kernel::Id;
+use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::domain as projects;
 use ceiba_projects::testing::project_repository_contract as project_contract;
 use ceiba_storage_sql::sqlite::SqliteStorage;
@@ -150,6 +154,33 @@ impl TestDatabase {
             pool.close().await;
             projects::AccountId::new(account)
         }
+    }
+
+    /// Starts `race`, calls to `register_attempt` at the same time, while a
+    /// connection of its own holds the write lock for a while, and then lets
+    /// them all go. Without this the pool opens its connections one by one
+    /// as calls need them, and the first calls could end before the last
+    /// ones start: the race would not be one.
+    async fn held_back_until_they_overlap<F: Future>(
+        &self,
+        start: impl FnOnce() -> F,
+    ) -> F::Output {
+        let path = self.directory.path().join("ceiba.db");
+        let blocker = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&path))
+            .await
+            .unwrap();
+        let lock = blocker.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        let release = async move {
+            // Long enough for every call to take a connection and wait,
+            // well within SQLite's busy timeout of five seconds.
+            tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(300)))
+                .await
+                .unwrap();
+            lock.commit().await.unwrap();
+        };
+        let (output, ()) = tokio::join!(start(), release);
+        blocker.close().await;
+        output
     }
 
     /// Reads the stored events straight from the file, behind the adapter's
@@ -1036,4 +1067,177 @@ async fn reset_a_code_issued_by_a_deactivated_account_is_not_stored() {
         database.stored_event_ids(),
     )
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_attempts_are_counted_and_stored() {
+    let database = TestDatabase::create().await;
+    login_contract::attempts_are_counted_and_stored(&database.storage.login_attempts()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_usernames_are_counted_apart() {
+    let database = TestDatabase::create().await;
+    login_contract::usernames_are_counted_apart(&database.storage.login_attempts()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_reaching_the_threshold_locks_the_next_attempts() {
+    let database = TestDatabase::create().await;
+    login_contract::reaching_the_threshold_locks_the_next_attempts(
+        &database.storage.login_attempts(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_each_attempt_more_doubles_the_wait_up_to_the_maximum() {
+    let database = TestDatabase::create().await;
+    login_contract::each_attempt_more_doubles_the_wait_up_to_the_maximum(
+        &database.storage.login_attempts(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_attempts_while_locked_change_nothing() {
+    let database = TestDatabase::create().await;
+    login_contract::attempts_while_locked_change_nothing(&database.storage.login_attempts()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_attempts_are_forgotten_after_a_while() {
+    let database = TestDatabase::create().await;
+    login_contract::attempts_are_forgotten_after_a_while(&database.storage.login_attempts()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_clearing_forgets_the_record() {
+    let database = TestDatabase::create().await;
+    login_contract::clearing_forgets_the_record(&database.storage.login_attempts()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_forgetting_idle_records_deletes_only_those() {
+    let database = TestDatabase::create().await;
+    login_contract::forgetting_idle_records_deletes_only_those(&database.storage.login_attempts())
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_a_locked_record_is_never_forgotten() {
+    let database = TestDatabase::create().await;
+    login_contract::a_locked_record_is_never_forgotten(&database.storage.login_attempts()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_attempts_at_the_same_time_are_counted_one_by_one() {
+    let database = TestDatabase::create().await;
+    let attempts = database.storage.login_attempts();
+    database
+        .held_back_until_they_overlap(|| {
+            login_contract::attempts_at_the_same_time_are_counted_one_by_one(&attempts)
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_forgetting_never_deletes_a_record_renewed_at_the_same_time() {
+    let database = TestDatabase::create().await;
+    login_contract::forgetting_never_deletes_a_record_renewed_at_the_same_time(
+        &database.storage.login_attempts(),
+    )
+    .await;
+}
+
+/// Many usernames, many attempts each and forgetting at the same time, on
+/// tasks of their own: each username still answers exactly the threshold
+/// of `Allowed`, and nothing fails or waits forever.
+#[tokio::test(flavor = "multi_thread")]
+async fn login_many_usernames_at_the_same_time_are_each_counted_one_by_one() {
+    let database = TestDatabase::create().await;
+    let attempts = database.storage.login_attempts();
+    let now = Timestamp::parse_rfc3339("2026-11-16T15:00:00.123Z").unwrap();
+    let policy = LoginThrottlePolicy::standard();
+    let names: Vec<String> = (0..8).map(|index| format!("rival{index}")).collect();
+
+    let start = || {
+        let mut calls = tokio::task::JoinSet::new();
+        for round in 0..40 {
+            for name in &names {
+                let attempts = attempts.clone();
+                let username = Username::new(name).unwrap();
+                calls.spawn(async move {
+                    let decision = attempts.register_attempt(&username, now, policy).await;
+                    Some((username, decision.unwrap()))
+                });
+            }
+            if round % 8 == 0 {
+                let attempts = attempts.clone();
+                calls.spawn(async move {
+                    attempts.forget_idle(now, policy).await.unwrap();
+                    None
+                });
+            }
+        }
+        calls.join_all()
+    };
+    let decisions = database.held_back_until_they_overlap(start).await;
+
+    for name in &names {
+        let username = Username::new(name).unwrap();
+        let allowed = decisions
+            .iter()
+            .flatten()
+            .filter(|(of, decision)| *of == username && *decision == AttemptDecision::Allowed)
+            .count();
+        assert_eq!(allowed, 5, "{name}");
+        let record = attempts.find(&username).await.unwrap().unwrap();
+        assert_eq!(record.failures(), 5, "{name}");
+    }
+}
+
+/// Idle records renewed while they are being forgotten, many at once and
+/// with several forgettings: every renewed record survives.
+#[tokio::test(flavor = "multi_thread")]
+async fn login_many_records_renewed_while_forgetting_all_survive() {
+    let database = TestDatabase::create().await;
+    let attempts = database.storage.login_attempts();
+    let start = Timestamp::parse_rfc3339("2026-11-16T15:00:00.123Z").unwrap();
+    let policy = LoginThrottlePolicy::standard();
+    let later = start.saturating_add(policy.forget_after);
+    let names: Vec<String> = (0..30).map(|index| format!("vuelve{index}")).collect();
+    for name in &names {
+        for _ in 0..3 {
+            attempts
+                .register_attempt(&Username::new(name).unwrap(), start, policy)
+                .await
+                .unwrap();
+        }
+    }
+
+    let start = || {
+        let mut calls = tokio::task::JoinSet::new();
+        for (index, name) in names.iter().enumerate() {
+            let renewing = attempts.clone();
+            let username = Username::new(name).unwrap();
+            calls.spawn(async move {
+                let decision = renewing.register_attempt(&username, later, policy).await;
+                assert_eq!(decision.unwrap(), AttemptDecision::Allowed);
+            });
+            if index % 6 == 0 {
+                let forgetting = attempts.clone();
+                calls.spawn(async move { forgetting.forget_idle(later, policy).await.unwrap() });
+            }
+        }
+        calls.join_all()
+    };
+    database.held_back_until_they_overlap(start).await;
+
+    for name in &names {
+        let record = attempts.find(&Username::new(name).unwrap()).await.unwrap();
+        let record = record.unwrap_or_else(|| panic!("the renewed record of {name} was deleted"));
+        assert_eq!(record.failures(), 1);
+        assert_eq!(record.last_attempt_at(), later);
+    }
 }

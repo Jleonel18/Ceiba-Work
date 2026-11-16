@@ -188,3 +188,66 @@ async fn an_event_is_stored_with_its_kind_content_and_instants() {
     assert_eq!(team_code, "K7QM-2XRD-9TFA");
     pool.close().await;
 }
+
+/// The login attempts arrive with migration 13 on a database already in
+/// use: its data stays, and attempts are counted from then on.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_login_attempts_migration_applies_on_a_database_with_data() {
+    use ceiba_identity::application::ports::LoginAttemptRepository;
+    use ceiba_identity::domain::{AttemptDecision, LoginThrottlePolicy};
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    let ana = ana();
+
+    // A database of the previous version, with an account in it.
+    let pool = SqlitePoolOptions::new()
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(&path)
+                .create_if_missing(true)
+                .foreign_keys(true),
+        )
+        .await
+        .unwrap();
+    sqlx::migrate!("migrations/sqlite")
+        .run_to(12, &pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO account
+             (id, username, email, password_hash, credential_version, active,
+              created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+    )
+    .bind(ana.id().as_id().to_string())
+    .bind(ana.username().as_str())
+    .bind(ana.email().map(|email| email.as_str()))
+    .bind(ana.password_hash().as_str())
+    .bind(i64::from(ana.credential_version()))
+    .bind(ana.is_active())
+    .bind("2026-11-10T15:00:00.120Z")
+    .bind("2026-11-10T15:00:00.120Z")
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    let storage = SqliteStorage::open(&path).await.unwrap();
+    let found = storage
+        .accounts()
+        .find_by_username(ana.username())
+        .await
+        .unwrap();
+    assert_eq!(found.map(|account| account.id()), Some(ana.id()));
+
+    let attempts = storage.login_attempts();
+    let decision = attempts
+        .register_attempt(ana.username(), now(), LoginThrottlePolicy::standard())
+        .await
+        .unwrap();
+    assert_eq!(decision, AttemptDecision::Allowed);
+    let record = attempts.find(ana.username()).await.unwrap().unwrap();
+    assert_eq!(record.failures(), 1);
+}

@@ -1,6 +1,7 @@
 //! PostgreSQL: the storage of the server, self-hosted or in the cloud.
 
 mod account;
+mod login_attempt;
 mod organization;
 mod password_reset;
 mod project;
@@ -14,6 +15,7 @@ use sqlx::postgres::PgPoolOptions;
 use time::OffsetDateTime;
 
 pub use account::PostgresAccountRepository;
+pub use login_attempt::PostgresLoginAttemptRepository;
 pub use organization::PostgresOrganizationRepository;
 pub use password_reset::PostgresPasswordResetRepository;
 pub use project::PostgresProjectRepository;
@@ -45,6 +47,12 @@ impl PostgresStorage {
 
     pub fn accounts(&self) -> PostgresAccountRepository {
         PostgresAccountRepository::new(self.pool.clone())
+    }
+
+    /// The login attempts of each username (E1-11). They belong to
+    /// usernames, not accounts, so they refer to nothing else.
+    pub fn login_attempts(&self) -> PostgresLoginAttemptRepository {
+        PostgresLoginAttemptRepository::new(self.pool.clone())
     }
 
     /// The organizations and members of the same database as
