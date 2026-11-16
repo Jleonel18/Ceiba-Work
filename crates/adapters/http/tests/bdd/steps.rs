@@ -1,0 +1,1559 @@
+//! Step definitions: the glue between the Gherkin sentences (Spanish) and
+//! real HTTP requests to the router.
+
+use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, HOST, ORIGIN, SET_COOKIE};
+use axum::http::{Method, Request};
+use ceiba_http::API_PREFIX;
+use ceiba_identity::application::ports::{
+    AccountRepository, OrganizationRepository, SaveMemberOutcome,
+};
+use ceiba_identity::domain::{
+    Account, AccountId, OrganizationId, OrganizationMember, OrganizationRole, TeamCode, Username,
+};
+use ceiba_kernel::{Clock, Id, Timestamp};
+use cucumber::gherkin::Step;
+use cucumber::{given, then, when};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use crate::support::STORAGE_FAILURE;
+use crate::{Answer, Browser, DeviceCookie, HttpWorld};
+
+/// The password of the accounts the scenarios create in passing.
+const PASSWORD: &str = "Clave-de-Prueba";
+
+/// The host the requests are sent to: the server's own origin.
+const SERVER_HOST: &str = "ceiba.example";
+
+/// The address requests come from when the scenario does not name one.
+const DEFAULT_ADDRESS: &str = "192.0.2.10";
+
+/// The email of a scenario that does not care about it: one per username.
+fn default_email(username: &str) -> String {
+    format!("{username}@ejemplo.com")
+}
+
+/// Reads an instant written as in the scenarios: `2026-11-16T15:00:00Z`.
+fn instant(text: &str) -> Timestamp {
+    Timestamp::parse_rfc3339(text).unwrap()
+}
+
+// ---------------------------------------------------------------------------
+// Sending requests
+// ---------------------------------------------------------------------------
+
+/// One request to the API, as a browser would send it.
+#[derive(Default)]
+struct Call<'a> {
+    method: Method,
+    /// Below the API prefix: `/sessions`.
+    path: String,
+    cookie: Option<&'a str>,
+    /// The mark of known device the browser sends (E1-11).
+    device: Option<&'a str>,
+    origin: Option<&'a str>,
+    body: Option<Value>,
+    /// A body sent as it is, with a JSON content type.
+    raw_body: Option<String>,
+    /// The address of the connection; [`DEFAULT_ADDRESS`] when not set.
+    address: Option<IpAddr>,
+}
+
+impl Call<'_> {
+    fn new(method: Method, path: impl Into<String>) -> Self {
+        Self {
+            method,
+            path: path.into(),
+            ..Self::default()
+        }
+    }
+}
+
+async fn send(app: &Router, call: Call<'_>) -> Answer {
+    let mut request = Request::builder()
+        .method(call.method)
+        .uri(format!("{API_PREFIX}{}", call.path))
+        .header(HOST, SERVER_HOST);
+    let mut cookies = Vec::new();
+    if let Some(cookie) = call.cookie {
+        cookies.push(format!("ceiba_session={cookie}"));
+    }
+    if let Some(device) = call.device {
+        cookies.push(format!("ceiba_device={device}"));
+    }
+    if !cookies.is_empty() {
+        request = request.header(COOKIE, format!("theme=dark; {}", cookies.join("; ")));
+    }
+    if let Some(origin) = call.origin {
+        request = request.header(ORIGIN, origin);
+    }
+    let body = match (call.body, call.raw_body) {
+        (Some(body), _) => {
+            request = request.header(CONTENT_TYPE, "application/json");
+            Body::from(body.to_string())
+        }
+        (None, Some(raw)) => {
+            request = request.header(CONTENT_TYPE, "application/json");
+            Body::from(raw)
+        }
+        (None, None) => Body::empty(),
+    };
+    let address = call
+        .address
+        .unwrap_or_else(|| DEFAULT_ADDRESS.parse().unwrap());
+    // What `into_make_service_with_connect_info` puts in every request of a
+    // real server.
+    let request = request
+        .extension(ConnectInfo(SocketAddr::new(address, 50_000)))
+        .body(body)
+        .unwrap();
+    answer_of(app, request).await
+}
+
+/// Sends a request built by hand and reads the whole answer.
+async fn answer_of(app: &Router, request: Request<Body>) -> Answer {
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status().as_u16();
+    let headers = response.headers().clone();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    let json = serde_json::from_str(&text).ok();
+    Answer {
+        status,
+        headers,
+        text,
+        json,
+    }
+}
+
+/// The value of the session cookie a response sets: `Some("")` when it
+/// tells the browser to delete it.
+fn set_session_cookie(answer: &Answer) -> Option<String> {
+    answer
+        .headers
+        .get_all(SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find_map(|cookie| cookie.strip_prefix("ceiba_session="))
+        .map(|rest| rest.split(';').next().unwrap_or_default().to_owned())
+}
+
+/// The whole `Set-Cookie` header of the session cookie.
+fn session_cookie_header(answer: &Answer) -> String {
+    answer
+        .headers
+        .get_all(SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|cookie| cookie.starts_with("ceiba_session="))
+        .expect("a session cookie was set")
+        .to_owned()
+}
+
+/// The whole `Set-Cookie` header of the device cookie, if the answer sets
+/// it.
+fn device_cookie_header(answer: &Answer) -> Option<String> {
+    answer
+        .headers
+        .get_all(SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|cookie| cookie.starts_with("ceiba_device="))
+        .map(str::to_owned)
+}
+
+/// The attributes of a `Set-Cookie` header, the name and value first.
+fn cookie_attributes(header: &str) -> Vec<&str> {
+    header.split(';').map(str::trim).collect()
+}
+
+fn browser<'w>(world: &'w mut HttpWorld, name: &str) -> &'w mut Browser {
+    world.browsers.entry(name.to_owned()).or_default()
+}
+
+/// What a browser does with the cookies of an answer.
+fn keep_cookies(browser: &mut Browser, answer: &Answer) {
+    match set_session_cookie(answer) {
+        Some(token) if token.is_empty() => browser.cookie_deleted = true,
+        Some(token) => {
+            browser.token = Some(token);
+            browser.cookie_deleted = false;
+        }
+        None => {}
+    }
+    if let Some(header) = device_cookie_header(answer) {
+        let attributes = cookie_attributes(&header);
+        let value = attributes[0].trim_start_matches("ceiba_device=");
+        if value.is_empty() || attributes.contains(&"Max-Age=0") {
+            browser.device = None;
+        } else {
+            // A cookie with no `Path` gets the directory of the request; the
+            // server always sets one, so the root is only a fallback.
+            let path = attributes
+                .iter()
+                .find_map(|attribute| attribute.strip_prefix("Path="))
+                .unwrap_or("/");
+            browser.device = Some(DeviceCookie {
+                value: value.to_owned(),
+                path: path.to_owned(),
+            });
+        }
+    }
+}
+
+/// Sends a request from a named browser, with its cookie, and keeps the
+/// cookies of the answer.
+async fn send_from(world: &mut HttpWorld, name: &str, call: Call<'_>) -> Answer {
+    let cookie = browser(world, name).cookie().map(str::to_owned);
+    let full_path = format!("{API_PREFIX}{}", call.path);
+    let full_path = full_path.split('?').next().unwrap_or_default();
+    let device = browser(world, name)
+        .device_cookie_for(full_path)
+        .map(str::to_owned);
+    let address = call.address.or(browser(world, name).address);
+    // A new `Call` whose borrows only need to live for this request, rather
+    // than tying the browser's cookie to the lifetime of the one received.
+    let call = Call {
+        cookie: cookie.as_deref(),
+        device: device.as_deref(),
+        address,
+        ..call
+    };
+    let answer = send(&world.app, call).await;
+    keep_cookies(browser(world, name), &answer);
+    answer
+}
+
+fn last(world: &HttpWorld) -> &Answer {
+    world.last.as_ref().expect("a request was sent")
+}
+
+fn last_json(world: &HttpWorld) -> &Value {
+    let answer = last(world);
+    answer
+        .json
+        .as_ref()
+        .unwrap_or_else(|| panic!("the body is not JSON: {:?}", answer.text))
+}
+
+fn error_code(answer: &Answer) -> Option<&str> {
+    answer.json.as_ref()?.pointer("/error/code")?.as_str()
+}
+
+fn organization(world: &HttpWorld) -> String {
+    world
+        .organization
+        .clone()
+        .expect("an organization was founded")
+}
+
+async fn find_account(world: &HttpWorld, username: &str) -> Option<Account> {
+    let username = Username::new(username).ok()?;
+    world
+        .ports
+        .accounts
+        .inner
+        .find_by_username(&username)
+        .await
+        .unwrap()
+}
+
+async fn account_named(world: &HttpWorld, username: &str) -> Account {
+    find_account(world, username)
+        .await
+        .unwrap_or_else(|| panic!("no account with username {username:?}"))
+}
+
+// ---------------------------------------------------------------------------
+// The requests of the scenarios
+// ---------------------------------------------------------------------------
+
+fn found_call(
+    username: &str,
+    email: &str,
+    password: &str,
+    organization_name: &str,
+) -> Call<'static> {
+    Call {
+        body: Some(json!({
+            "username": username,
+            "email": email,
+            "password": password,
+            "organization_name": organization_name,
+        })),
+        ..Call::new(Method::POST, "/organizations")
+    }
+}
+
+fn register_call(team_code: &str, username: &str) -> Call<'static> {
+    Call {
+        body: Some(json!({
+            "team_code": team_code,
+            "username": username,
+            "email": default_email(username),
+            "password": PASSWORD,
+        })),
+        ..Call::new(Method::POST, "/accounts")
+    }
+}
+
+fn log_in_call(username: &str, password: &str, device: Option<&str>) -> Call<'static> {
+    let mut body = json!({ "username": username, "password": password });
+    if let Some(device) = device {
+        body["device"] = json!(device);
+    }
+    Call {
+        body: Some(body),
+        ..Call::new(Method::POST, "/sessions")
+    }
+}
+
+/// Founds the organization and remembers it, as the scenario's.
+async fn found(world: &mut HttpWorld, username: &str, organization_name: &str) -> Answer {
+    let call = found_call(
+        username,
+        &default_email(username),
+        PASSWORD,
+        organization_name,
+    );
+    let answer = send(&world.app, call).await;
+    if answer.status == 201 {
+        let id = answer.json.as_ref().unwrap()["organization_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        world.organization = Some(id);
+    }
+    answer
+}
+
+async fn log_in_from(world: &mut HttpWorld, username: &str, device: &str) -> Answer {
+    log_in_from_with(world, username, device, PASSWORD).await
+}
+
+async fn log_in_from_with(
+    world: &mut HttpWorld,
+    username: &str,
+    device: &str,
+    password: &str,
+) -> Answer {
+    let answer = send_from(world, device, log_in_call(username, password, Some(device))).await;
+    if answer.status == 201 {
+        let session_id = answer.json.as_ref().unwrap()["session_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        browser(world, device).session_id = Some(session_id);
+    }
+    answer
+}
+
+/// Whether `token` still opens a session: asks who it is with it.
+async fn token_works(world: &HttpWorld, token: &str) -> bool {
+    let call = Call {
+        cookie: Some(token),
+        ..Call::new(Method::GET, "/me")
+    };
+    let answer = send(&world.app, call).await;
+    match answer.status {
+        200 => true,
+        401 => false,
+        other => panic!("unexpected answer {other}: {}", answer.text),
+    }
+}
+
+fn token_of(world: &HttpWorld, name: &str) -> String {
+    world
+        .browsers
+        .get(name)
+        .and_then(|browser| browser.token.clone())
+        .unwrap_or_else(|| panic!("the browser {name:?} never got a session cookie"))
+}
+
+fn session_of(world: &HttpWorld, name: &str) -> String {
+    world
+        .browsers
+        .get(name)
+        .and_then(|browser| browser.session_id.clone())
+        .unwrap_or_else(|| panic!("the browser {name:?} never started a session"))
+}
+
+// ---------------------------------------------------------------------------
+// Background
+// ---------------------------------------------------------------------------
+
+#[given("un servidor recién instalado")]
+async fn fresh_server(world: &mut HttpWorld) {
+    assert_eq!(world.ports.accounts.inner.account_count(), 0);
+    assert_eq!(world.ports.organizations.organization_count(), 0);
+}
+
+#[given(expr = "que el reloj del servidor marca {string}")]
+async fn server_clock_shows(world: &mut HttpWorld, now: String) {
+    world.ports.clock.set(instant(&now));
+}
+
+#[given(expr = "que el próximo código del equipo generado es {string}")]
+async fn next_generated_team_code(world: &mut HttpWorld, team_code: String) {
+    world
+        .ports
+        .team_codes
+        .queue(TeamCode::parse(&team_code).unwrap());
+}
+
+// ---------------------------------------------------------------------------
+// Answers
+// ---------------------------------------------------------------------------
+
+#[then(expr = "el servidor responde {int}")]
+async fn server_answers(world: &mut HttpWorld, status: u16) {
+    let answer = last(world);
+    assert_eq!(answer.status, status, "{}", answer.text);
+}
+
+#[then(expr = "el servidor responde {int} con el error {string}")]
+async fn server_answers_error(world: &mut HttpWorld, status: u16, code: String) {
+    let answer = last(world);
+    assert_eq!(answer.status, status, "{}", answer.text);
+    assert_eq!(
+        answer.json,
+        Some(json!({ "error": { "code": code } })),
+        "{}",
+        answer.text
+    );
+}
+
+#[then(expr = "una de las dos respuestas es {int}")]
+async fn one_of_two_answers_is(world: &mut HttpWorld, status: u16) {
+    assert_eq!(world.simultaneous.len(), 2);
+    let matching = world
+        .simultaneous
+        .iter()
+        .filter(|answer| answer.status == status)
+        .count();
+    assert_eq!(matching, 1, "{:?}", world.simultaneous);
+}
+
+#[then(regex = r#"^la otra respuesta es (\d+) con el error "([^"]*)"(?: o "([^"]*)")?$"#)]
+async fn the_other_answer_is(
+    world: &mut HttpWorld,
+    status: u16,
+    code: String,
+    alternative: String,
+) {
+    let accepted: Vec<&str> = [code.as_str(), alternative.as_str()]
+        .into_iter()
+        .filter(|code| !code.is_empty())
+        .collect();
+    let other = world
+        .simultaneous
+        .iter()
+        .find(|answer| answer.status == status)
+        .unwrap_or_else(|| panic!("no answer {status}: {:?}", world.simultaneous));
+    let code = error_code(other).unwrap_or_default();
+    assert!(accepted.contains(&code), "{}", other.text);
+}
+
+#[then(expr = "las dos respuestas son {int}")]
+async fn both_answers_are(world: &mut HttpWorld, status: u16) {
+    assert_eq!(world.simultaneous.len(), 2);
+    for answer in &world.simultaneous {
+        assert_eq!(answer.status, status, "{}", answer.text);
+    }
+}
+
+#[then("la respuesta no se puede guardar en caché")]
+async fn answer_is_not_cached(world: &mut HttpWorld) {
+    let cache_control = last(world).headers.get(CACHE_CONTROL);
+    assert_eq!(
+        cache_control.and_then(|value| value.to_str().ok()),
+        Some("no-store")
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Founding and registering (E1-1, E1-2)
+// ---------------------------------------------------------------------------
+
+#[when(expr = "{string} funda la organización {string} desde el navegador")]
+async fn founds_from_browser(world: &mut HttpWorld, username: String, name: String) {
+    let answer = found(world, &username, &name).await;
+    world.last = Some(answer);
+}
+
+#[given(expr = "que {string} ya fundó la organización {string}")]
+async fn already_founded(world: &mut HttpWorld, username: String, name: String) {
+    let answer = found(world, &username, &name).await;
+    assert_eq!(answer.status, 201, "{}", answer.text);
+}
+
+#[when(expr = "{string} y {string} fundan a la vez una organización desde dos navegadores")]
+async fn found_at_once(world: &mut HttpWorld, first: String, second: String) {
+    let (a, b) = tokio::join!(
+        send(
+            &world.app,
+            found_call(&first, &default_email(&first), PASSWORD, "Ceiba")
+        ),
+        send(
+            &world.app,
+            found_call(&second, &default_email(&second), PASSWORD, "Otra")
+        ),
+    );
+    world.simultaneous = vec![a, b];
+}
+
+#[when(
+    expr = "alguien funda una organización con el nombre de usuario {string}, el correo {string}, la contraseña {string} y el nombre {string}"
+)]
+async fn founds_with(
+    world: &mut HttpWorld,
+    username: String,
+    email: String,
+    password: String,
+    name: String,
+) {
+    let answer = send(&world.app, found_call(&username, &email, &password, &name)).await;
+    world.last = Some(answer);
+}
+
+#[then("la respuesta trae el identificador de la cuenta y el de la organización")]
+async fn answer_has_account_and_organization(world: &mut HttpWorld) {
+    let body = last_json(world).clone();
+    let account_id: Id = body["account_id"].as_str().unwrap().parse().unwrap();
+    let organization_id: Id = body["organization_id"].as_str().unwrap().parse().unwrap();
+    let account = world
+        .ports
+        .accounts
+        .inner
+        .find_by_id(AccountId::new(account_id))
+        .await
+        .unwrap();
+    assert!(account.is_some(), "no account {account_id}");
+    let organization = world
+        .ports
+        .organizations
+        .find_by_id(OrganizationId::new(organization_id))
+        .await
+        .unwrap();
+    assert!(organization.is_some(), "no organization {organization_id}");
+}
+
+#[then("la respuesta trae el identificador de la cuenta")]
+async fn answer_has_account(world: &mut HttpWorld) {
+    let body = last_json(world).clone();
+    let account_id: Id = body["account_id"].as_str().unwrap().parse().unwrap();
+    let account = world
+        .ports
+        .accounts
+        .inner
+        .find_by_id(AccountId::new(account_id))
+        .await
+        .unwrap();
+    assert!(account.is_some(), "no account {account_id}");
+}
+
+#[then(expr = "la respuesta no contiene la contraseña de {string}")]
+async fn answer_hides_password(world: &mut HttpWorld, username: String) {
+    let account = account_named(world, &username).await;
+    let text = &last(world).text;
+    assert!(!text.contains(PASSWORD), "{text}");
+    assert!(!text.contains(account.password_hash().as_str()), "{text}");
+}
+
+#[when(expr = "{string} se registra desde el navegador con el código del equipo {string}")]
+async fn registers_from_browser(world: &mut HttpWorld, username: String, team_code: String) {
+    let answer = send(&world.app, register_call(&team_code, &username)).await;
+    world.last = Some(answer);
+}
+
+#[given(expr = "que {string} ya se registró con el código del equipo {string}")]
+async fn already_registered(world: &mut HttpWorld, username: String, team_code: String) {
+    let answer = send(&world.app, register_call(&team_code, &username)).await;
+    assert_eq!(answer.status, 201, "{}", answer.text);
+}
+
+/// Naming admins is a later story (E18-4), so the scenario stores the
+/// member's next revision with the new role directly, as identity's
+/// scenarios do.
+#[given(expr = "que {string} es admin de la organización")]
+async fn is_admin(world: &mut HttpWorld, username: String) {
+    let account_id = account_named(world, &username).await.id();
+    let organization_id = OrganizationId::new(organization(world).parse().unwrap());
+    let organizations = &world.ports.organizations;
+    let member = organizations
+        .find_member(organization_id, account_id)
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("{username:?} is not a member"));
+    let admin = OrganizationMember::restore(
+        member.organization_id(),
+        member.account_id(),
+        OrganizationRole::Admin,
+        member.expelled_at(),
+        member.revision() + 1,
+        member.admission_revision(),
+        member.created_at(),
+        world.ports.clock.now(),
+    );
+    let outcome = organizations.save_member(&admin, None, &[]).await.unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+}
+
+// ---------------------------------------------------------------------------
+// Sessions (E1-3)
+// ---------------------------------------------------------------------------
+
+#[when(expr = "{string} inicia sesión desde el navegador {string}")]
+async fn logs_in_from(world: &mut HttpWorld, username: String, device: String) {
+    let answer = log_in_from(world, &username, &device).await;
+    world.last = Some(answer);
+}
+
+#[given(expr = "que {string} inició sesión desde el navegador {string}")]
+async fn logged_in_from(world: &mut HttpWorld, username: String, device: String) {
+    let answer = log_in_from(world, &username, &device).await;
+    assert_eq!(answer.status, 201, "{}", answer.text);
+}
+
+#[when(expr = "{string} intenta iniciar sesión con la contraseña {string}")]
+async fn tries_to_log_in(world: &mut HttpWorld, username: String, password: String) {
+    let answer = send(&world.app, log_in_call(&username, &password, None)).await;
+    world.last = Some(answer);
+}
+
+#[then(expr = "{string} puede iniciar sesión con la contraseña {string}")]
+async fn can_log_in_with(world: &mut HttpWorld, username: String, password: String) {
+    let answer = send(&world.app, log_in_call(&username, &password, None)).await;
+    assert_eq!(answer.status, 201, "{}", answer.text);
+}
+
+#[then(
+    expr = "el navegador {string} recibe la cookie de sesión con {string}, {string}, {string} y {string}"
+)]
+async fn browser_gets_session_cookie(
+    world: &mut HttpWorld,
+    name: String,
+    first: String,
+    second: String,
+    third: String,
+    fourth: String,
+) {
+    let header = session_cookie_header(last(world));
+    let attributes: Vec<&str> = header.split(';').map(str::trim).collect();
+    for expected in [&first, &second, &third, &fourth] {
+        assert!(
+            attributes.contains(&expected.as_str()),
+            "{expected:?} missing in {header:?}"
+        );
+    }
+    let token = token_of(world, &name);
+    assert!(!token.is_empty());
+    assert!(attributes[0].ends_with(&token), "{header:?}");
+}
+
+#[then(expr = "la cookie de sesión vence el {string}")]
+async fn session_cookie_expires(world: &mut HttpWorld, expiry: String) {
+    let header = session_cookie_header(last(world));
+    let max_age: u64 = header
+        .split(';')
+        .map(str::trim)
+        .find_map(|attribute| attribute.strip_prefix("Max-Age="))
+        .expect("the cookie has a Max-Age")
+        .parse()
+        .unwrap();
+    let expires = world
+        .ports
+        .clock
+        .now()
+        .saturating_add(Duration::from_secs(max_age));
+    assert_eq!(expires, instant(&expiry));
+}
+
+#[then("el cuerpo de la respuesta no contiene el token de la sesión")]
+async fn body_hides_token(world: &mut HttpWorld) {
+    let answer = last(world);
+    let token = set_session_cookie(answer).expect("a session cookie was set");
+    assert!(!token.is_empty());
+    assert!(!answer.text.contains(&token), "{}", answer.text);
+}
+
+#[then("el navegador no recibe ninguna cookie de sesión")]
+async fn browser_gets_no_cookie(world: &mut HttpWorld) {
+    let answer = last(world);
+    assert_eq!(set_session_cookie(answer), None, "{:?}", answer.headers);
+}
+
+#[then("el navegador recibe la orden de borrar la cookie de sesión")]
+async fn browser_told_to_delete_cookie(world: &mut HttpWorld) {
+    let header = session_cookie_header(last(world));
+    let attributes: Vec<&str> = header.split(';').map(str::trim).collect();
+    assert_eq!(attributes[0], "ceiba_session=", "{header:?}");
+    assert!(attributes.contains(&"Max-Age=0"), "{header:?}");
+    for kept in ["HttpOnly", "Secure", "SameSite=Strict", "Path=/"] {
+        assert!(attributes.contains(&kept), "{kept:?} missing in {header:?}");
+    }
+}
+
+#[when(expr = "el navegador {string} pregunta quién soy")]
+async fn browser_asks_who_i_am(world: &mut HttpWorld, name: String) {
+    let answer = send_from(world, &name, Call::new(Method::GET, "/me")).await;
+    world.last = Some(answer);
+}
+
+#[when("un navegador sin sesión pregunta quién soy")]
+async fn anonymous_asks_who_i_am(world: &mut HttpWorld) {
+    let answer = send(&world.app, Call::new(Method::GET, "/me")).await;
+    world.last = Some(answer);
+}
+
+#[when(expr = "un navegador con la cookie de sesión {string} pregunta quién soy")]
+async fn made_up_cookie_asks_who_i_am(world: &mut HttpWorld, token: String) {
+    let call = Call {
+        cookie: Some(&token),
+        ..Call::new(Method::GET, "/me")
+    };
+    let answer = send(&world.app, call).await;
+    world.last = Some(answer);
+}
+
+#[then(expr = "la respuesta dice que soy {string}")]
+async fn answer_says_i_am(world: &mut HttpWorld, username: String) {
+    let account = account_named(world, &username).await;
+    let body = last_json(world);
+    assert_eq!(body["username"], json!(username));
+    assert_eq!(body["email"], json!(default_email(&username)));
+    assert_eq!(body["account_id"], json!(account.id().as_id().to_string()));
+}
+
+fn assert_identifier(text: &str) {
+    assert!(text.parse::<Id>().is_ok(), "{text:?} is not an identifier");
+}
+
+/// The words of the scenarios for the state of a membership.
+fn membership_state(expelled: bool) -> &'static str {
+    if expelled { "expulsado" } else { "activa" }
+}
+
+#[then("la respuesta trae estas organizaciones:")]
+async fn answer_has_organizations(world: &mut HttpWorld, step: &Step) {
+    let table = step.table.as_ref().expect("a table of organizations");
+    let expected: Vec<Vec<String>> = table.rows.iter().skip(1).cloned().collect();
+    let organizations = last_json(world)["organizations"]
+        .as_array()
+        .expect("a list of organizations");
+    let seen: Vec<Vec<String>> = organizations
+        .iter()
+        .map(|organization| {
+            assert_identifier(organization["id"].as_str().unwrap());
+            vec![
+                organization["name"].as_str().unwrap().to_owned(),
+                organization["role"].as_str().unwrap().to_owned(),
+                membership_state(organization["expelled"].as_bool().unwrap()).to_owned(),
+            ]
+        })
+        .collect();
+    assert_eq!(seen, expected);
+}
+
+#[when(expr = "pasan {int} días")]
+async fn days_pass(world: &mut HttpWorld, days: u64) {
+    world
+        .ports
+        .clock
+        .advance(Duration::from_secs(days * 24 * 60 * 60));
+}
+
+#[when(expr = "el navegador {string} consulta sus sesiones")]
+async fn browser_lists_sessions(world: &mut HttpWorld, name: String) {
+    let answer = send_from(world, &name, Call::new(Method::GET, "/sessions")).await;
+    world.last = Some(answer);
+}
+
+fn session_status_text(status: &str) -> &'static str {
+    match status {
+        "active" => "activa",
+        "revoked" => "revocada",
+        "expired" => "vencida",
+        other => panic!("unknown session status {other:?}"),
+    }
+}
+
+#[then("la respuesta trae estas sesiones:")]
+async fn answer_has_sessions(world: &mut HttpWorld, step: &Step) {
+    let table = step.table.as_ref().expect("a table of sessions");
+    let expected: Vec<Vec<String>> = table.rows.iter().skip(1).cloned().collect();
+    let sessions = last_json(world)["sessions"]
+        .as_array()
+        .expect("a list of sessions");
+    let seen: Vec<Vec<String>> = sessions
+        .iter()
+        .map(|session| {
+            assert_identifier(session["id"].as_str().unwrap());
+            instant(session["started_at"].as_str().unwrap());
+            instant(session["expires_at"].as_str().unwrap());
+            vec![
+                session["device"].as_str().unwrap_or_default().to_owned(),
+                session_status_text(session["status"].as_str().unwrap()).to_owned(),
+                if session["current"].as_bool().unwrap() {
+                    "sí"
+                } else {
+                    "no"
+                }
+                .to_owned(),
+            ]
+        })
+        .collect();
+    assert_eq!(seen, expected);
+}
+
+#[then("la respuesta no contiene ningún token de sesión")]
+async fn answer_has_no_token(world: &mut HttpWorld) {
+    let text = &last(world).text;
+    for browser in world.browsers.values() {
+        if let Some(token) = &browser.token {
+            assert!(!text.contains(token.as_str()), "{text}");
+        }
+    }
+}
+
+#[when(expr = "el navegador {string} cierra su sesión")]
+async fn browser_logs_out(world: &mut HttpWorld, name: String) {
+    let answer = send_from(world, &name, Call::new(Method::DELETE, "/sessions/current")).await;
+    world.last = Some(answer);
+}
+
+#[given(expr = "que el navegador {string} cerró su sesión")]
+async fn browser_logged_out(world: &mut HttpWorld, name: String) {
+    let answer = send_from(world, &name, Call::new(Method::DELETE, "/sessions/current")).await;
+    assert_eq!(answer.status, 204, "{}", answer.text);
+}
+
+#[when(expr = "el navegador {string} cierra la sesión del {string}")]
+async fn browser_closes_session_of(world: &mut HttpWorld, name: String, other: String) {
+    let session = session_of(world, &other);
+    let call = Call::new(Method::DELETE, format!("/sessions/{session}"));
+    let answer = send_from(world, &name, call).await;
+    world.last = Some(answer);
+}
+
+#[when(expr = "el navegador {string} cierra su sesión dos veces a la vez")]
+async fn browser_logs_out_twice_at_once(world: &mut HttpWorld, name: String) {
+    let token = token_of(world, &name);
+    let call = || Call {
+        cookie: Some(&token),
+        ..Call::new(Method::DELETE, "/sessions/current")
+    };
+    let (a, b) = tokio::join!(send(&world.app, call()), send(&world.app, call()));
+    keep_cookies(browser(world, &name), &a);
+    keep_cookies(browser(world, &name), &b);
+    world.simultaneous = vec![a, b];
+}
+
+#[then(expr = "la cookie que tenía el navegador {string} ya no sirve")]
+async fn old_cookie_no_longer_works(world: &mut HttpWorld, name: String) {
+    let token = token_of(world, &name);
+    assert!(!token_works(world, &token).await);
+}
+
+#[then(expr = "el navegador {string} sigue con su sesión")]
+async fn browser_keeps_session(world: &mut HttpWorld, name: String) {
+    let browser = world.browsers.get(&name).cloned().unwrap_or_default();
+    let token = browser
+        .cookie()
+        .unwrap_or_else(|| panic!("the browser {name:?} has no session cookie"));
+    assert!(token_works(world, token).await);
+}
+
+// ---------------------------------------------------------------------------
+// Changing the password (E1-4)
+// ---------------------------------------------------------------------------
+
+#[when(expr = "el navegador {string} cambia la contraseña de {string} a {string}")]
+async fn browser_changes_password(
+    world: &mut HttpWorld,
+    name: String,
+    current: String,
+    new: String,
+) {
+    let answer = change_password_from(world, &name, &current, &new).await;
+    world.last = Some(answer);
+}
+
+#[given(expr = "que el navegador {string} cambió la contraseña de {string} a {string}")]
+async fn browser_changed_password(
+    world: &mut HttpWorld,
+    name: String,
+    current: String,
+    new: String,
+) {
+    let answer = change_password_from(world, &name, &current, &new).await;
+    assert_eq!(answer.status, 204, "{}", answer.text);
+}
+
+async fn change_password_from(
+    world: &mut HttpWorld,
+    name: &str,
+    current: &str,
+    new: &str,
+) -> Answer {
+    let call = Call {
+        body: Some(json!({ "current_password": current, "new_password": new })),
+        ..Call::new(Method::PUT, "/account/password")
+    };
+    send_from(world, name, call).await
+}
+
+// ---------------------------------------------------------------------------
+// Members and team code (E1-5, E1-2, E1-8)
+// ---------------------------------------------------------------------------
+
+#[when(expr = "el navegador {string} consulta los miembros de la organización")]
+async fn browser_lists_members(world: &mut HttpWorld, name: String) {
+    let path = format!("/organizations/{}/members", organization(world));
+    let answer = send_from(world, &name, Call::new(Method::GET, path)).await;
+    world.last = Some(answer);
+}
+
+#[when(expr = "el navegador {string} consulta los miembros de una organización que no existe")]
+async fn browser_lists_members_of_nowhere(world: &mut HttpWorld, name: String) {
+    let nowhere = Id::new_v7(world.ports.clock.now());
+    let path = format!("/organizations/{nowhere}/members");
+    let answer = send_from(world, &name, Call::new(Method::GET, path)).await;
+    world.last = Some(answer);
+}
+
+/// The words of the scenarios for a role in the organization.
+fn role_in_api(role: &str) -> &str {
+    match role {
+        "miembro" => "member",
+        other => other,
+    }
+}
+
+#[then("la respuesta trae estos miembros:")]
+async fn answer_has_members(world: &mut HttpWorld, step: &Step) {
+    let table = step.table.as_ref().expect("a table of members");
+    let expected: Vec<Vec<String>> = table
+        .rows
+        .iter()
+        .skip(1)
+        .map(|row| {
+            vec![
+                row[0].clone(),
+                role_in_api(&row[1]).to_owned(),
+                row[2].clone(),
+                row[3].clone(),
+            ]
+        })
+        .collect();
+    let members = last_json(world)["members"]
+        .as_array()
+        .expect("a list of members");
+    let seen: Vec<Vec<String>> = members
+        .iter()
+        .map(|member| {
+            assert_identifier(member["account_id"].as_str().unwrap());
+            let state = if !member["active"].as_bool().unwrap() {
+                "desactivada"
+            } else {
+                membership_state(member["expelled"].as_bool().unwrap())
+            };
+            vec![
+                member["username"].as_str().unwrap().to_owned(),
+                member["role"].as_str().unwrap().to_owned(),
+                state.to_owned(),
+                member["email"].as_str().unwrap_or_default().to_owned(),
+            ]
+        })
+        .collect();
+    assert_eq!(seen, expected);
+}
+
+#[when(expr = "el navegador {string} consulta el código del equipo")]
+async fn browser_views_team_code(world: &mut HttpWorld, name: String) {
+    let path = format!("/organizations/{}/team-code", organization(world));
+    let answer = send_from(world, &name, Call::new(Method::GET, path)).await;
+    world.last = Some(answer);
+}
+
+#[when(expr = "el navegador {string} regenera el código del equipo")]
+async fn browser_regenerates_team_code(world: &mut HttpWorld, name: String) {
+    let path = format!("/organizations/{}/team-code", organization(world));
+    let answer = send_from(world, &name, Call::new(Method::POST, path)).await;
+    world.last = Some(answer);
+}
+
+#[then(expr = "la respuesta trae el código del equipo {string}")]
+async fn answer_has_team_code(world: &mut HttpWorld, team_code: String) {
+    assert_eq!(last_json(world)["team_code"], json!(team_code));
+}
+
+// ---------------------------------------------------------------------------
+// Resetting a password (E1-6)
+// ---------------------------------------------------------------------------
+
+#[when(expr = "el navegador {string} genera un código para restablecer la contraseña de {string}")]
+async fn browser_issues_reset_code(world: &mut HttpWorld, name: String, username: String) {
+    let path = format!(
+        "/organizations/{}/members/{username}/password-reset",
+        organization(world)
+    );
+    let answer = send_from(world, &name, Call::new(Method::POST, path)).await;
+    if answer.status == 201 {
+        let code = answer.json.as_ref().and_then(|body| body["code"].as_str());
+        world.reset_code = code.map(str::to_owned);
+    }
+    world.last = Some(answer);
+}
+
+#[then("la respuesta trae el código de un solo uso y cuándo vence")]
+async fn answer_has_reset_code(world: &mut HttpWorld) {
+    let body = last_json(world);
+    let code = body["code"].as_str().expect("a code");
+    assert!(!code.is_empty());
+    let expires_at = instant(body["expires_at"].as_str().expect("an expiry"));
+    assert!(expires_at > world.ports.clock.now());
+}
+
+async fn use_reset_code(world: &mut HttpWorld, code: &str, password: &str) {
+    let call = Call {
+        body: Some(json!({ "code": code, "new_password": password })),
+        ..Call::new(Method::POST, "/password-resets")
+    };
+    let answer = send(&world.app, call).await;
+    world.last = Some(answer);
+}
+
+#[when(expr = "un navegador sin sesión usa ese código para elegir la contraseña {string}")]
+async fn anonymous_uses_that_code(world: &mut HttpWorld, password: String) {
+    let code = world.reset_code.clone().expect("a code was issued");
+    use_reset_code(world, &code, &password).await;
+}
+
+#[when(expr = "un navegador sin sesión usa el código {string} para elegir la contraseña {string}")]
+async fn anonymous_uses_code(world: &mut HttpWorld, code: String, password: String) {
+    use_reset_code(world, &code, &password).await;
+}
+
+// ---------------------------------------------------------------------------
+// Expelling and readmitting (E1-7)
+// ---------------------------------------------------------------------------
+
+fn expulsion_path(world: &HttpWorld, username: &str) -> String {
+    format!(
+        "/organizations/{}/members/{username}/expulsion",
+        organization(world)
+    )
+}
+
+#[when(expr = "el navegador {string} expulsa a {string}")]
+async fn browser_expels(world: &mut HttpWorld, name: String, username: String) {
+    let call = Call::new(Method::POST, expulsion_path(world, &username));
+    let answer = send_from(world, &name, call).await;
+    world.last = Some(answer);
+}
+
+#[when(expr = "el navegador {string} readmite a {string}")]
+async fn browser_readmits(world: &mut HttpWorld, name: String, username: String) {
+    let call = Call::new(Method::DELETE, expulsion_path(world, &username));
+    let answer = send_from(world, &name, call).await;
+    world.last = Some(answer);
+}
+
+#[when(expr = "los navegadores {string} y {string} expulsan a la vez a {string}")]
+async fn browsers_expel_at_once(
+    world: &mut HttpWorld,
+    first: String,
+    second: String,
+    username: String,
+) {
+    let path = expulsion_path(world, &username);
+    let first_token = token_of(world, &first);
+    let second_token = token_of(world, &second);
+    let (a, b) = tokio::join!(
+        send(
+            &world.app,
+            Call {
+                cookie: Some(&first_token),
+                ..Call::new(Method::POST, path.clone())
+            }
+        ),
+        send(
+            &world.app,
+            Call {
+                cookie: Some(&second_token),
+                ..Call::new(Method::POST, path.clone())
+            }
+        ),
+    );
+    world.simultaneous = vec![a, b];
+}
+
+// ---------------------------------------------------------------------------
+// What the HTTP adapter adds
+// ---------------------------------------------------------------------------
+
+/// Reads a request line of the scenarios: `POST /api/v1/sessions`.
+fn request_line(line: &str) -> (Method, String) {
+    let (method, path) = line.split_once(' ').expect("a method and a path");
+    let path = path
+        .strip_prefix(API_PREFIX)
+        .expect("a path of the API")
+        .to_owned();
+    (method.parse().unwrap(), path)
+}
+
+#[when(expr = "un navegador envía a {string} un cuerpo que no es JSON")]
+async fn sends_body_that_is_not_json(world: &mut HttpWorld, line: String) {
+    let (method, path) = request_line(&line);
+    let call = Call {
+        raw_body: Some("username=ana&password=Clave-de-Prueba".to_owned()),
+        ..Call::new(method, path)
+    };
+    let answer = send(&world.app, call).await;
+    world.last = Some(answer);
+}
+
+#[when(expr = "un navegador envía {string}")]
+async fn sends(world: &mut HttpWorld, line: String) {
+    let (method, path) = request_line(&line);
+    let answer = send(&world.app, Call::new(method, path)).await;
+    world.last = Some(answer);
+}
+
+#[when(expr = "una página de {string} usa el navegador {string} para cerrar su sesión")]
+async fn other_site_logs_out(world: &mut HttpWorld, site: String, name: String) {
+    let call = Call {
+        origin: Some(&site),
+        ..Call::new(Method::DELETE, "/sessions/current")
+    };
+    let answer = send_from(world, &name, call).await;
+    world.last = Some(answer);
+}
+
+#[given(expr = "que el servidor permite el origen {string}")]
+async fn server_allows_origin(world: &mut HttpWorld, origin: String) {
+    let mut config = world.config.clone();
+    config.allowed_origins.push(origin);
+    world.reconfigure(config);
+}
+
+#[when(expr = "una página de {string} usa el navegador {string} para preguntar quién soy")]
+async fn other_origin_asks_who_i_am(world: &mut HttpWorld, site: String, name: String) {
+    let call = Call {
+        origin: Some(&site),
+        ..Call::new(Method::GET, "/me")
+    };
+    let answer = send_from(world, &name, call).await;
+    world.last = Some(answer);
+}
+
+#[when(expr = "una página de {string} pregunta si puede enviar {string} con JSON a {string}")]
+async fn preflight(world: &mut HttpWorld, site: String, method: String, path: String) {
+    let request = Request::builder()
+        .method(Method::OPTIONS)
+        .uri(format!("{API_PREFIX}{path}"))
+        .header(HOST, SERVER_HOST)
+        .header(ORIGIN, &site)
+        .header("access-control-request-method", &method)
+        .header("access-control-request-headers", "content-type")
+        .body(Body::empty())
+        .unwrap();
+    world.last = Some(answer_of(&world.app, request).await);
+}
+
+fn header_of<'a>(answer: &'a Answer, name: &str) -> Option<&'a str> {
+    answer
+        .headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+}
+
+#[then(expr = "la respuesta deja leerla a {string} con credenciales")]
+async fn readable_by(world: &mut HttpWorld, origin: String) {
+    let answer = last(world);
+    assert_eq!(
+        header_of(answer, "access-control-allow-origin"),
+        Some(origin.as_str())
+    );
+    assert_eq!(
+        header_of(answer, "access-control-allow-credentials"),
+        Some("true")
+    );
+    assert!(
+        answer.headers.get_all("vary").iter().any(|value| value
+            .to_str()
+            .is_ok_and(|v| v.to_ascii_lowercase().contains("origin"))),
+        "a cache must keep one answer per origin: {:?}",
+        answer.headers
+    );
+}
+
+#[then(expr = "la respuesta permite el método {string} y la cabecera {string}")]
+async fn preflight_allows(world: &mut HttpWorld, method: String, header: String) {
+    let answer = last(world);
+    let methods = header_of(answer, "access-control-allow-methods").unwrap_or_default();
+    assert!(
+        methods.split(',').any(|m| m.trim() == method),
+        "{methods:?}"
+    );
+    let headers = header_of(answer, "access-control-allow-headers").unwrap_or_default();
+    assert!(
+        headers
+            .split(',')
+            .any(|h| h.trim().eq_ignore_ascii_case(&header)),
+        "{headers:?}"
+    );
+}
+
+#[then(
+    expr = "la página puede leer la cabecera {string}, que dice cuánto esperar cuando hay un límite"
+)]
+async fn header_exposed(world: &mut HttpWorld, name: String) {
+    let exposed = header_of(last(world), "access-control-expose-headers").unwrap_or_default();
+    assert!(
+        exposed
+            .split(',')
+            .any(|h| h.trim().eq_ignore_ascii_case(&name)),
+        "{exposed:?}"
+    );
+}
+
+#[then("la respuesta no deja leerla a ningún otro origen")]
+async fn not_readable_by_others(world: &mut HttpWorld) {
+    let answer = last(world);
+    assert_eq!(header_of(answer, "access-control-allow-origin"), None);
+    assert_eq!(header_of(answer, "access-control-allow-credentials"), None);
+}
+
+#[given("que el almacenamiento del servidor falla")]
+async fn storage_fails(world: &mut HttpWorld) {
+    world.ports.accounts.start_failing();
+}
+
+#[then("la respuesta no contiene el mensaje del fallo del almacenamiento")]
+async fn answer_hides_storage_failure(world: &mut HttpWorld) {
+    let answer = last(world);
+    assert!(!answer.text.contains(STORAGE_FAILURE), "{}", answer.text);
+    assert!(!answer.text.contains("secret-detail"), "{}", answer.text);
+    for value in answer.headers.values() {
+        let value = value.to_str().unwrap_or_default();
+        assert!(!value.contains("secret-detail"), "{value}");
+    }
+    let reported = world.internal_errors.lock().unwrap().clone();
+    assert!(
+        reported
+            .iter()
+            .any(|detail| detail.contains(STORAGE_FAILURE)),
+        "the failure was not reported: {reported:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Limits (E1-11)
+// ---------------------------------------------------------------------------
+
+fn address(text: &str) -> IpAddr {
+    text.parse().unwrap()
+}
+
+fn from_address(call: Call<'static>, from: IpAddr) -> Call<'static> {
+    Call {
+        address: Some(from),
+        ..call
+    }
+}
+
+#[given(expr = "que pasan {int} segundos")]
+async fn seconds_pass(world: &mut HttpWorld, seconds: u64) {
+    world.ports.clock.advance(Duration::from_secs(seconds));
+}
+
+#[then(expr = "la respuesta pide reintentar en {int} segundos")]
+async fn answer_asks_to_retry_in(world: &mut HttpWorld, seconds: u64) {
+    let answer = last(world);
+    let retry_after = answer
+        .headers
+        .get(axum::http::header::RETRY_AFTER)
+        .unwrap_or_else(|| panic!("no Retry-After in {:?}", answer.headers));
+    assert_eq!(retry_after.to_str().unwrap(), seconds.to_string());
+}
+
+#[given(expr = "que {string} falló {int} veces seguidas al iniciar sesión desde el navegador")]
+async fn failed_to_log_in(world: &mut HttpWorld, username: String, times: usize) {
+    for _ in 0..times {
+        let answer = send(&world.app, log_in_call(&username, "Clave-Equivocada", None)).await;
+        assert_eq!(answer.status, 401, "{}", answer.text);
+    }
+}
+
+// --- Known devices ---
+
+#[when(expr = "{string} inicia sesión desde el navegador {string} con la contraseña {string}")]
+async fn logs_in_from_with(
+    world: &mut HttpWorld,
+    username: String,
+    device: String,
+    password: String,
+) {
+    let answer = log_in_from_with(world, &username, &device, &password).await;
+    world.last = Some(answer);
+}
+
+#[then(
+    expr = "el navegador {string} recibe la cookie de dispositivo con {string}, {string}, {string} y {string}"
+)]
+async fn browser_gets_device_cookie(
+    world: &mut HttpWorld,
+    name: String,
+    first: String,
+    second: String,
+    third: String,
+    fourth: String,
+) {
+    let answer = last(world);
+    let header = device_cookie_header(answer)
+        .unwrap_or_else(|| panic!("no device cookie in {:?}", answer.headers));
+    let attributes = cookie_attributes(&header);
+    for expected in [&first, &second, &third, &fourth] {
+        assert!(
+            attributes.contains(&expected.as_str()),
+            "{expected:?} missing in {header:?}"
+        );
+    }
+    let device = world
+        .browsers
+        .get(&name)
+        .and_then(|browser| browser.device.clone())
+        .unwrap_or_else(|| panic!("the browser {name:?} kept no device cookie"));
+    assert!(!device.value.is_empty());
+    assert_eq!(attributes[0], format!("ceiba_device={}", device.value));
+    // Not the session's token under another name.
+    assert_ne!(Some(device.value), set_session_cookie(answer));
+}
+
+#[then(expr = "la cookie de dispositivo dura {int} días")]
+async fn device_cookie_lasts(world: &mut HttpWorld, days: u64) {
+    let answer = last(world);
+    let header = device_cookie_header(answer)
+        .unwrap_or_else(|| panic!("no device cookie in {:?}", answer.headers));
+    let max_age: u64 = cookie_attributes(&header)
+        .iter()
+        .find_map(|attribute| attribute.strip_prefix("Max-Age="))
+        .expect("the device cookie has a Max-Age")
+        .parse()
+        .unwrap();
+    assert_eq!(max_age, days * 24 * 60 * 60);
+}
+
+#[then("el cuerpo de la respuesta no contiene la marca del dispositivo")]
+async fn body_hides_device_mark(world: &mut HttpWorld) {
+    let answer = last(world);
+    let header = device_cookie_header(answer)
+        .unwrap_or_else(|| panic!("no device cookie in {:?}", answer.headers));
+    let value = cookie_attributes(&header)[0].trim_start_matches("ceiba_device=");
+    assert!(!value.is_empty());
+    assert!(!answer.text.contains(value), "{}", answer.text);
+}
+
+#[then(expr = "el navegador {string} conserva la cookie de dispositivo")]
+async fn browser_keeps_device_cookie(world: &mut HttpWorld, name: String) {
+    let answer = last(world);
+    assert_eq!(answer.status, 204, "{}", answer.text);
+    assert_eq!(device_cookie_header(answer), None, "{:?}", answer.headers);
+    let kept = world
+        .browsers
+        .get(&name)
+        .is_some_and(|browser| browser.device.is_some());
+    assert!(kept, "the browser {name:?} has no device cookie");
+}
+
+#[given(
+    expr = "que la dirección {string} intentó iniciar sesión {int} veces con nombres distintos"
+)]
+async fn address_tried_to_log_in(world: &mut HttpWorld, from: String, times: usize) {
+    let from = address(&from);
+    for attempt in 0..times {
+        let call = log_in_call(&format!("intruso-{attempt}"), PASSWORD, None);
+        let answer = send(&world.app, from_address(call, from)).await;
+        assert_eq!(answer.status, 401, "{}", answer.text);
+    }
+}
+
+#[when(expr = "la dirección {string} intenta iniciar sesión como {string}")]
+async fn address_logs_in_as(world: &mut HttpWorld, from: String, username: String) {
+    let call = log_in_call(&username, PASSWORD, None);
+    let answer = send(&world.app, from_address(call, address(&from))).await;
+    world.last = Some(answer);
+}
+
+#[when(expr = "la dirección {string} intenta fundar una organización")]
+async fn address_founds(world: &mut HttpWorld, from: String) {
+    let call = found_call("bruno", &default_email("bruno"), PASSWORD, "Otra");
+    let answer = send(&world.app, from_address(call, address(&from))).await;
+    world.last = Some(answer);
+}
+
+#[when(expr = "la dirección {string} intenta registrarse con el código del equipo")]
+async fn address_registers(world: &mut HttpWorld, from: String) {
+    let call = register_call("K7QM-2XRD-9TFA", "bruno");
+    let answer = send(&world.app, from_address(call, address(&from))).await;
+    world.last = Some(answer);
+}
+
+#[when(expr = "la dirección {string} intenta usar un código para restablecer una contraseña")]
+async fn address_uses_reset_code(world: &mut HttpWorld, from: String) {
+    let call = Call {
+        body: Some(json!({ "code": "codigo-inventado", "new_password": "Otra-Clave-Valida" })),
+        ..Call::new(Method::POST, "/password-resets")
+    };
+    let answer = send(&world.app, from_address(call, address(&from))).await;
+    world.last = Some(answer);
+}
+
+#[given(expr = "que {string} inició sesión desde el navegador {string} con la dirección {string}")]
+async fn logged_in_from_address(
+    world: &mut HttpWorld,
+    username: String,
+    device: String,
+    from: String,
+) {
+    browser(world, &device).address = Some(address(&from));
+    let answer = log_in_from(world, &username, &device).await;
+    assert_eq!(answer.status, 201, "{}", answer.text);
+}
+
+#[when(expr = "el navegador {string} pregunta quién soy {int} veces")]
+async fn browser_asks_who_i_am_times(world: &mut HttpWorld, name: String, times: usize) {
+    let mut answers = Vec::with_capacity(times);
+    for _ in 0..times {
+        answers.push(send_from(world, &name, Call::new(Method::GET, "/me")).await);
+    }
+    world.simultaneous = answers;
+}
+
+#[then(expr = "todas las respuestas son {int}")]
+async fn all_answers_are(world: &mut HttpWorld, status: u16) {
+    assert!(!world.simultaneous.is_empty());
+    for answer in &world.simultaneous {
+        assert_eq!(answer.status, status, "{}", answer.text);
+    }
+}
+
+#[when(
+    expr = "la dirección {string} intenta iniciar sesión {int} veces a la vez con nombres distintos"
+)]
+async fn address_logs_in_at_once(world: &mut HttpWorld, from: String, times: usize) {
+    let from = address(&from);
+    // Spawned, so they run on several threads of the runtime at once and
+    // really race for the budget of the address.
+    let mut requests = tokio::task::JoinSet::new();
+    for attempt in 0..times {
+        let app = world.app.clone();
+        let call = from_address(
+            log_in_call(&format!("intruso-{attempt}"), PASSWORD, None),
+            from,
+        );
+        requests.spawn(async move { send(&app, call).await });
+    }
+    world.simultaneous = requests.join_all().await;
+}
+
+#[then(expr = "{int} de las respuestas son {int}")]
+async fn some_answers_are(world: &mut HttpWorld, count: usize, status: u16) {
+    let seen = world
+        .simultaneous
+        .iter()
+        .filter(|answer| answer.status == status)
+        .count();
+    assert_eq!(seen, count, "{:?}", world.simultaneous);
+}
+
+#[then(expr = "{int} de las respuestas es {int} con el error {string}")]
+async fn some_answers_are_error(world: &mut HttpWorld, count: usize, status: u16, code: String) {
+    let seen = world
+        .simultaneous
+        .iter()
+        .filter(|answer| answer.status == status && error_code(answer) == Some(code.as_str()))
+        .count();
+    assert_eq!(seen, count, "{:?}", world.simultaneous);
+}
+
+#[given(expr = "que el servidor comprueba como mucho {int} contraseñas a la vez")]
+async fn server_checks_at_most(world: &mut HttpWorld, places: usize) {
+    let config = ceiba_http::HttpConfig {
+        max_password_checks: places,
+        ..world.config.clone()
+    };
+    world.reconfigure(config);
+}
+
+/// Starts `count` logins whose password checks stay inside the hasher until
+/// the scenario lets them go, and waits until they are all inside.
+///
+/// The hasher port is synchronous, so a held check blocks the thread it
+/// runs on. Each request runs on a thread of the blocking pool, never on a
+/// worker of the runtime, so the held checks cannot starve the steps and
+/// requests that must run meanwhile.
+#[given(expr = "que hay {int} comprobaciones de contraseña en curso")]
+async fn checks_in_progress(world: &mut HttpWorld, count: usize) {
+    world.ports.hasher.hold(count);
+    let runtime = tokio::runtime::Handle::current();
+    for _ in 0..count {
+        let app = world.app.clone();
+        let runtime = runtime.clone();
+        world.in_flight.push(tokio::task::spawn_blocking(move || {
+            runtime.block_on(send(&app, log_in_call("ana", PASSWORD, None)))
+        }));
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while world.ports.hasher.inside() < count {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "only {} of {count} checks started",
+            world.ports.hasher.inside()
+        );
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+#[given("que termina una de las comprobaciones en curso")]
+async fn one_check_finishes(world: &mut HttpWorld) {
+    world.ports.hasher.release_one();
+    // Whichever of them was let go: wait until its answer is out, which
+    // is after its place was freed.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(position) = world.in_flight.iter().position(|task| task.is_finished()) {
+            let answer = world.in_flight.swap_remove(position).await.unwrap();
+            assert_eq!(answer.status, 201, "{}", answer.text);
+            return;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "no check finished");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+#[when(expr = "un navegador envía a {string} un cuerpo de {int} bytes")]
+async fn sends_body_of(world: &mut HttpWorld, line: String, size: usize) {
+    let (method, path) = request_line(&line);
+    // Valid JSON of exactly `size` bytes: only its size is wrong.
+    let frame = r#"{"username":"ana","password":""}"#;
+    let padding = "x".repeat(size - frame.len());
+    let body = format!(r#"{{"username":"ana","password":"{padding}"}}"#);
+    assert_eq!(body.len(), size);
+    let call = Call {
+        raw_body: Some(body),
+        ..Call::new(method, path)
+    };
+    let answer = send(&world.app, call).await;
+    world.last = Some(answer);
+}

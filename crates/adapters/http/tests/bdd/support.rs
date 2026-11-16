@@ -1,0 +1,342 @@
+//! The ports the scenarios plug into the router: the in-memory adapters of
+//! `ceiba_identity::testing` and the test doubles the scenarios control.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use ceiba_http::IdentityPorts;
+use ceiba_identity::application::ports::{
+    AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SecurityError, StorageError,
+    TeamCodeGenerator,
+};
+use ceiba_identity::domain::{
+    Account, AccountId, IdentityEvent, Password, PasswordHash, TeamCode, Username,
+};
+use ceiba_identity::testing::{
+    FakePasswordHasher, FakeSessionTokens, InMemoryAccountRepository,
+    InMemoryKnownDeviceRepository, InMemoryLoginAttemptRepository, InMemoryOrganizationRepository,
+    InMemoryPasswordResetRepository, InMemorySessionRepository,
+};
+use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
+
+/// The message of the storage failure the scenarios provoke: it must reach
+/// whoever runs the server, never the client.
+pub const STORAGE_FAILURE: &str = "connection to 10.0.0.5:5432 refused (secret-detail)";
+
+/// A clock stopped at the instant the scenario sets.
+#[derive(Debug)]
+pub struct FixedClock {
+    now: Mutex<Timestamp>,
+}
+
+impl Default for FixedClock {
+    fn default() -> Self {
+        Self {
+            now: Mutex::new(Timestamp::UNIX_EPOCH),
+        }
+    }
+}
+
+impl FixedClock {
+    pub fn set(&self, now: Timestamp) {
+        *self.now.lock().unwrap() = now;
+    }
+
+    pub fn advance(&self, duration: std::time::Duration) {
+        let mut now = self.now.lock().unwrap();
+        *now = now.saturating_add(duration);
+    }
+}
+
+impl Clock for FixedClock {
+    fn now(&self) -> Timestamp {
+        *self.now.lock().unwrap()
+    }
+}
+
+/// Real UUID v7 identifiers; no scenario of the adapter fixes them.
+#[derive(Debug, Default)]
+pub struct NewIds;
+
+impl IdGenerator for NewIds {
+    fn generate(&self) -> Id {
+        Id::new_v7(Timestamp::UNIX_EPOCH)
+    }
+}
+
+/// Hands out the team codes the scenario queued, in order. With none queued
+/// it gives a fixed one, for scenarios that do not care.
+#[derive(Debug, Default)]
+pub struct QueuedTeamCodeGenerator {
+    queued: Mutex<VecDeque<TeamCode>>,
+}
+
+impl QueuedTeamCodeGenerator {
+    pub fn queue(&self, team_code: TeamCode) {
+        self.queued.lock().unwrap().push_back(team_code);
+    }
+}
+
+impl TeamCodeGenerator for QueuedTeamCodeGenerator {
+    fn generate(&self) -> Result<TeamCode, SecurityError> {
+        let queued = self.queued.lock().unwrap().pop_front();
+        Ok(queued.unwrap_or_else(|| TeamCode::from_entropy([0; TeamCode::LENGTH])))
+    }
+}
+
+/// Remembers every published event.
+#[derive(Debug, Default)]
+pub struct RecordingEventPublisher {
+    published: Mutex<Vec<IdentityEvent>>,
+}
+
+impl EventPublisher for RecordingEventPublisher {
+    async fn publish(&self, event: IdentityEvent) -> Result<(), StorageError> {
+        self.published.lock().unwrap().push(event);
+        Ok(())
+    }
+}
+
+/// The in-memory accounts, which the scenario can make fail as a database
+/// that is down would.
+#[derive(Debug, Default)]
+pub struct FailingAccounts {
+    pub inner: InMemoryAccountRepository,
+    failing: AtomicBool,
+}
+
+impl FailingAccounts {
+    pub fn start_failing(&self) {
+        self.failing.store(true, Ordering::SeqCst);
+    }
+
+    fn check(&self) -> Result<(), StorageError> {
+        if self.failing.load(Ordering::SeqCst) {
+            return Err(StorageError {
+                message: STORAGE_FAILURE.to_owned(),
+            });
+        }
+        Ok(())
+    }
+}
+
+impl AccountRepository for FailingAccounts {
+    async fn find_by_id(&self, id: AccountId) -> Result<Option<Account>, StorageError> {
+        self.check()?;
+        self.inner.find_by_id(id).await
+    }
+
+    async fn find_by_username(&self, username: &Username) -> Result<Option<Account>, StorageError> {
+        self.check()?;
+        self.inner.find_by_username(username).await
+    }
+
+    async fn save(
+        &self,
+        account: &Account,
+        events: &[IdentityEvent],
+    ) -> Result<SaveOutcome, StorageError> {
+        self.check()?;
+        self.inner.save(account, events).await
+    }
+
+    async fn find_by_ids(&self, ids: &[AccountId]) -> Result<Vec<Account>, StorageError> {
+        self.check()?;
+        self.inner.find_by_ids(ids).await
+    }
+}
+
+/// How long a held check waits at most. Only a safety net: a scenario
+/// always lets its checks go, and the world lets them all go when it is
+/// dropped, even after a failed step.
+const LONGEST_HOLD: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Default)]
+struct GateState {
+    /// How many of the next checks stop at the gate.
+    to_hold: usize,
+    /// Checks stopped at the gate right now.
+    inside: usize,
+    /// Checks the scenario let go that have not left yet.
+    released: usize,
+    /// Every check passes, held or not.
+    open: bool,
+}
+
+/// The fake hasher with a gate: the scenario can make the next checks stop
+/// inside `hash` or `verify`, as a slow Argon2id would, until it lets them
+/// go. The port is synchronous, so a held check blocks its thread.
+#[derive(Debug, Default)]
+pub struct GatedHasher {
+    inner: FakePasswordHasher,
+    gate: Mutex<GateState>,
+    changed: Condvar,
+}
+
+impl GatedHasher {
+    /// The next `count` checks stop at the gate.
+    pub fn hold(&self, count: usize) {
+        self.gate.lock().unwrap().to_hold += count;
+    }
+
+    /// How many checks are stopped at the gate.
+    pub fn inside(&self) -> usize {
+        self.gate.lock().unwrap().inside
+    }
+
+    /// Lets one held check go.
+    pub fn release_one(&self) {
+        self.gate.lock().unwrap().released += 1;
+        self.changed.notify_all();
+    }
+
+    /// Lets every check go, now and from now on.
+    pub fn open(&self) {
+        // Recovered if poisoned: this runs while a failed scenario unwinds.
+        let mut gate = self
+            .gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        gate.open = true;
+        drop(gate);
+        self.changed.notify_all();
+    }
+
+    fn pass(&self) {
+        let mut gate = self
+            .gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if gate.open || gate.to_hold == 0 {
+            return;
+        }
+        gate.to_hold -= 1;
+        gate.inside += 1;
+        let deadline = Instant::now() + LONGEST_HOLD;
+        loop {
+            if gate.open {
+                break;
+            }
+            if gate.released > 0 {
+                gate.released -= 1;
+                break;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            gate = self
+                .changed
+                .wait_timeout(gate, left)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+        gate.inside -= 1;
+    }
+}
+
+impl PasswordHasher for GatedHasher {
+    fn hash(&self, password: &Password) -> Result<PasswordHash, SecurityError> {
+        self.pass();
+        self.inner.hash(password)
+    }
+
+    fn verify(&self, plaintext: &str, hash: &PasswordHash) -> Result<bool, SecurityError> {
+        self.pass();
+        self.inner.verify(plaintext, hash)
+    }
+}
+
+/// The ports of the scenarios: one in-memory storage for accounts,
+/// organizations and reset codes, as one database would be.
+#[derive(Debug)]
+pub struct TestPorts {
+    pub accounts: FailingAccounts,
+    pub organizations: InMemoryOrganizationRepository,
+    pub sessions: InMemorySessionRepository,
+    pub password_resets: InMemoryPasswordResetRepository,
+    pub login_attempts: InMemoryLoginAttemptRepository,
+    pub known_devices: InMemoryKnownDeviceRepository,
+    pub hasher: GatedHasher,
+    pub tokens: FakeSessionTokens,
+    pub team_codes: QueuedTeamCodeGenerator,
+    pub events: RecordingEventPublisher,
+    pub clock: FixedClock,
+    pub ids: NewIds,
+}
+
+impl Default for TestPorts {
+    fn default() -> Self {
+        let accounts = FailingAccounts::default();
+        let organizations = accounts.inner.organizations();
+        let password_resets = accounts.inner.password_resets();
+        Self {
+            accounts,
+            organizations,
+            sessions: InMemorySessionRepository::default(),
+            password_resets,
+            login_attempts: InMemoryLoginAttemptRepository::default(),
+            known_devices: InMemoryKnownDeviceRepository::default(),
+            hasher: GatedHasher::default(),
+            tokens: FakeSessionTokens::default(),
+            team_codes: QueuedTeamCodeGenerator::default(),
+            events: RecordingEventPublisher::default(),
+            clock: FixedClock::default(),
+            ids: NewIds,
+        }
+    }
+}
+
+impl IdentityPorts for TestPorts {
+    type Accounts = FailingAccounts;
+    type Organizations = InMemoryOrganizationRepository;
+    type Sessions = InMemorySessionRepository;
+    type PasswordResets = InMemoryPasswordResetRepository;
+    type LoginAttempts = InMemoryLoginAttemptRepository;
+    type KnownDevices = InMemoryKnownDeviceRepository;
+    type Hasher = GatedHasher;
+    type Tokens = FakeSessionTokens;
+    type TeamCodes = QueuedTeamCodeGenerator;
+    type Events = RecordingEventPublisher;
+    type Clock = FixedClock;
+    type Ids = NewIds;
+
+    fn accounts(&self) -> &Self::Accounts {
+        &self.accounts
+    }
+    fn organizations(&self) -> &Self::Organizations {
+        &self.organizations
+    }
+    fn sessions(&self) -> &Self::Sessions {
+        &self.sessions
+    }
+    fn password_resets(&self) -> &Self::PasswordResets {
+        &self.password_resets
+    }
+    fn login_attempts(&self) -> &Self::LoginAttempts {
+        &self.login_attempts
+    }
+    fn known_devices(&self) -> &Self::KnownDevices {
+        &self.known_devices
+    }
+    fn hasher(&self) -> &Self::Hasher {
+        &self.hasher
+    }
+    fn tokens(&self) -> &Self::Tokens {
+        &self.tokens
+    }
+    fn team_codes(&self) -> &Self::TeamCodes {
+        &self.team_codes
+    }
+    fn events(&self) -> &Self::Events {
+        &self.events
+    }
+    fn clock(&self) -> &Self::Clock {
+        &self.clock
+    }
+    fn ids(&self) -> &Self::Ids {
+        &self.ids
+    }
+}

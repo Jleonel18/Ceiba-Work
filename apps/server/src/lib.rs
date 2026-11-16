@@ -1,0 +1,224 @@
+//! The server (E13-3, D27): the composition root that wires PostgreSQL, the
+//! security adapters and the HTTP API, and runs them.
+//!
+//! No business logic lives here: only configuration, wiring and process
+//! concerns (listening, housekeeping, shutdown). Everything testable is in
+//! this library; `main` only reads the environment, builds the runtime and
+//! calls [`run`].
+//!
+//! Layout:
+//!
+//! - `config`: the environment variables, parsed by one pure function.
+//! - `ports`: [`ServerPorts`], the real implementations of the identity
+//!   ports.
+//! - `hasher`: [`YieldingPasswordHasher`], which keeps Argon2id off the
+//!   async workers.
+
+mod config;
+mod hasher;
+mod ports;
+
+use std::fmt;
+use std::future::Future;
+use std::io;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use ceiba_http::HttpConfig;
+use ceiba_identity::application::ports::StorageError;
+use ceiba_identity::application::{ForgetIdleLoginAttempts, ForgetUnusedKnownDevices};
+use ceiba_identity::domain::LoginThrottlePolicy;
+use ceiba_kernel::SystemClock;
+use ceiba_storage_sql::postgres::PostgresStorage;
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+use tokio::time::MissedTickBehavior;
+
+pub use config::{
+    ALLOWED_ORIGINS, CLIENT_IP_HEADER, ConfigError, DATABASE_URL, DEFAULT_LISTEN, DatabaseUrl,
+    INSECURE_COOKIES, LISTEN, MAX_PASSWORD_CHECKS, ServerConfig, config_from,
+};
+pub use hasher::YieldingPasswordHasher;
+pub use ports::{ServerPorts, StoredEventsOnly};
+
+/// The limit per account (E1-11, D28). The housekeeping must use the same
+/// policy as `LogIn`, since it says when a record is old.
+const LOGIN_THROTTLE: LoginThrottlePolicy = LoginThrottlePolicy::standard();
+
+/// How often the idle login attempts are forgotten (D28).
+pub const HOUSEKEEPING_INTERVAL: Duration = Duration::from_secs(10 * 60);
+
+/// Prints the detail of an internal error to the error output, where the
+/// operator finds it until logging exists (E19). The prefix makes it easy
+/// to grep. The client only ever sees `internal_error`.
+pub fn report_internal_error(detail: &str) {
+    eprintln!("ceiba-server: internal error: {detail}");
+}
+
+/// The adapter's configuration for this server's configuration.
+pub fn http_config(config: &ServerConfig) -> HttpConfig {
+    let defaults = HttpConfig::default();
+    HttpConfig {
+        secure_cookies: config.secure_cookies,
+        allowed_origins: config.allowed_origins.clone(),
+        login_throttle: LOGIN_THROTTLE,
+        client_address_header: config.client_ip_header.clone(),
+        max_password_checks: config
+            .max_password_checks
+            .map_or(defaults.max_password_checks, std::num::NonZeroUsize::get),
+        on_internal_error: Arc::new(report_internal_error),
+        ..defaults
+    }
+}
+
+/// The API of the server on `storage`.
+///
+/// Serve it with `into_make_service_with_connect_info::<SocketAddr>()`, as
+/// [`serve`] does: the limit per client address reads the connection's
+/// address from there.
+pub fn app(storage: &PostgresStorage, config: &ServerConfig) -> Router {
+    ceiba_http::router(Arc::new(ServerPorts::new(storage)), http_config(config))
+}
+
+/// Forgets the idle login attempts and the known devices unused for a year,
+/// now and every [`HOUSEKEEPING_INTERVAL`] after (D28). A failure is reported and the
+/// next run tries again: it never stops the server.
+pub fn spawn_housekeeping(storage: &PostgresStorage) -> JoinHandle<()> {
+    let attempts = storage.login_attempts();
+    let devices = storage.known_devices();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(HOUSEKEEPING_INTERVAL);
+        // After a pause (a suspended machine), one run is enough.
+        every.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            every.tick().await;
+            let forgotten = ForgetIdleLoginAttempts::new(&attempts, &SystemClock, LOGIN_THROTTLE)
+                .execute()
+                .await;
+            if let Err(error) = forgotten {
+                report_internal_error(&format!(
+                    "forgetting idle login attempts failed: {}",
+                    error.message
+                ));
+            }
+            // Independent of the attempts: one failing never skips the other.
+            if let Err(error) = ForgetUnusedKnownDevices::new(&devices, &SystemClock)
+                .execute()
+                .await
+            {
+                report_internal_error(&format!(
+                    "forgetting unused known devices failed: {}",
+                    error.message
+                ));
+            }
+        }
+    })
+}
+
+/// Serves the API on `listener`, with the housekeeping running beside it,
+/// until `shutdown` completes; then lets the requests in flight finish.
+pub async fn serve(
+    listener: TcpListener,
+    storage: &PostgresStorage,
+    config: &ServerConfig,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> io::Result<()> {
+    let housekeeping = spawn_housekeeping(storage);
+    let served = axum::serve(
+        listener,
+        app(storage, config).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await;
+    housekeeping.abort();
+    served
+}
+
+/// Why the server stopped with an error.
+#[derive(Debug)]
+pub enum ServerError {
+    /// Connecting to the database or migrating it failed. The detail comes
+    /// from the driver and never holds the URL.
+    Database(StorageError),
+    Listen {
+        address: SocketAddr,
+        error: io::Error,
+    },
+    Serve(io::Error),
+}
+
+impl fmt::Display for ServerError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Database(error) => write!(
+                formatter,
+                "cannot open the database of {DATABASE_URL}: {}",
+                error.message
+            ),
+            Self::Listen { address, error } => {
+                write!(formatter, "cannot listen on {address}: {error}")
+            }
+            Self::Serve(error) => write!(formatter, "the server stopped: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for ServerError {}
+
+/// Connects to the database (applying its pending migrations), listens and
+/// serves until Ctrl-C or, on Unix, SIGTERM.
+///
+/// Must run on a multi-threaded runtime: see [`YieldingPasswordHasher`].
+pub async fn run(config: ServerConfig) -> Result<(), ServerError> {
+    let storage = PostgresStorage::connect(config.database_url.expose())
+        .await
+        .map_err(ServerError::Database)?;
+    let listener = TcpListener::bind(config.listen)
+        .await
+        .map_err(|error| ServerError::Listen {
+            address: config.listen,
+            error,
+        })?;
+    let address = listener.local_addr().map_err(ServerError::Serve)?;
+    println!("ceiba-server: listening on http://{address}");
+    let served = serve(listener, &storage, &config, shutdown_signal()).await;
+    storage.close().await;
+    served.map_err(ServerError::Serve)?;
+    println!("ceiba-server: stopped");
+    Ok(())
+}
+
+/// Completes on Ctrl-C or, on Unix, SIGTERM (what `docker stop` and
+/// systemd send). A signal that cannot be listened to is reported and
+/// ignored, so the other one still works.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            report_internal_error(&format!("cannot listen for Ctrl-C: {error}"));
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                terminate.recv().await;
+            }
+            Err(error) => {
+                report_internal_error(&format!("cannot listen for SIGTERM: {error}"));
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {}
+        () = terminate => {}
+    }
+}

@@ -2,9 +2,9 @@ use ceiba_kernel::{Clock, IdGenerator, Timestamp};
 
 use super::authorization::member_allowed_to;
 use super::ports::{
-    AccountRepository, EventPublisher, OrganizationRepository, PasswordHasher,
-    PasswordResetRepository, SaveIssuedResetOutcome, SaveOutcome, SaveSessionOutcome,
-    SecurityError, SessionRepository, SessionTokens, StorageError,
+    AccountRepository, EventPublisher, KnownDeviceRepository, LoginAttemptRepository,
+    OrganizationRepository, PasswordHasher, PasswordResetRepository, SaveIssuedResetOutcome,
+    SaveOutcome, SaveSessionOutcome, SecurityError, SessionRepository, SessionTokens, StorageError,
 };
 use crate::domain::{
     Account, AccountId, IdentityEvent, OrganizationAction, OrganizationId, Password,
@@ -237,11 +237,16 @@ impl From<SecurityError> for CompletePasswordResetError {
 /// The code is checked again against who the person is now: one issued
 /// before they became the Owner of an organization (for example, by an
 /// Admin before the server was converted to organizations) no longer works.
-pub struct CompletePasswordReset<'a, A, O, R, S, H, T, E, C, G> {
+///
+/// Every known device of the account is forgotten too (E1-11): the person
+/// did not prove who they are from any of them.
+pub struct CompletePasswordReset<'a, A, O, R, S, L, K, H, T, E, C, G> {
     accounts: &'a A,
     organizations: &'a O,
     resets: &'a R,
     sessions: &'a S,
+    attempts: &'a L,
+    devices: &'a K,
     hasher: &'a H,
     tokens: &'a T,
     events: &'a E,
@@ -249,17 +254,19 @@ pub struct CompletePasswordReset<'a, A, O, R, S, H, T, E, C, G> {
     ids: &'a G,
 }
 
-impl<'a, A, O, R, S, H, T, E, C, G> CompletePasswordReset<'a, A, O, R, S, H, T, E, C, G>
+impl<'a, A, O, R, S, L, K, H, T, E, C, G> CompletePasswordReset<'a, A, O, R, S, L, K, H, T, E, C, G>
 where
     A: AccountRepository,
     O: OrganizationRepository,
     R: PasswordResetRepository,
     S: SessionRepository,
+    L: LoginAttemptRepository,
+    K: KnownDeviceRepository,
     H: PasswordHasher,
     T: SessionTokens,
     E: EventPublisher,
     C: Clock,
-    G: IdGenerator,
+    G: IdGenerator + Sync,
 {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -267,6 +274,8 @@ where
         organizations: &'a O,
         resets: &'a R,
         sessions: &'a S,
+        attempts: &'a L,
+        devices: &'a K,
         hasher: &'a H,
         tokens: &'a T,
         events: &'a E,
@@ -278,6 +287,8 @@ where
             organizations,
             resets,
             sessions,
+            attempts,
+            devices,
             hasher,
             tokens,
             events,
@@ -337,6 +348,20 @@ where
             }
         }
         self.announce(event).await;
+
+        // The person proved who they are with the code, so the wait for too
+        // many attempts goes (E1-11). Best effort, like what follows: the
+        // password is already changed, and a wait left behind ends by itself.
+        let _ = self.attempts.clear(account.username()).await;
+        // Best effort for the same reason: a device left behind only keeps a
+        // count of attempts apart, never lets anybody in.
+        let forgotten = self
+            .devices
+            .forget_all_of(account.id(), None, now, self.ids)
+            .await;
+        for event in forgotten.unwrap_or_default() {
+            self.announce(event).await;
+        }
 
         // The password is changed: from here on nothing is an error, so the
         // person is never told it failed when it did not. The credential

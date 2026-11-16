@@ -1,11 +1,13 @@
 use ceiba_kernel::{Clock, IdGenerator, Timestamp};
 
 use super::ports::{
-    AccountRepository, EventPublisher, PasswordHasher, SaveSessionOutcome, SecurityError,
-    SessionRepository, SessionTokens, StorageError,
+    AccountRepository, EventPublisher, KnownDeviceRepository, LoginAttemptRepository,
+    PasswordHasher, SaveSessionOutcome, SecurityError, SessionRepository, SessionTokens,
+    StorageError,
 };
 use crate::domain::{
-    Account, DeviceName, Password, Session, SessionId, SessionPolicy, SessionToken, Username,
+    Account, AccountId, AttemptDecision, DeviceName, KnownDevice, KnownDeviceId,
+    LoginThrottlePolicy, Password, Session, SessionId, SessionPolicy, SessionToken, Username,
 };
 
 /// Input of [`LogIn`]: raw data as typed by the person.
@@ -14,6 +16,8 @@ pub struct LogInCommand {
     pub password: String,
     /// What the client calls the device, to tell sessions apart.
     pub device: Option<String>,
+    /// The mark of known device the client keeps, if any (E1-11).
+    pub device_token: Option<String>,
 }
 
 /// A session that just started. The token is handed out only here.
@@ -21,6 +25,12 @@ pub struct LoggedIn {
     pub session_id: SessionId,
     pub token: SessionToken,
     pub expires_at: Timestamp,
+    /// The mark of known device the client keeps from now on (E1-11).
+    /// Handed out only here, and only when the login made the device known:
+    /// it came with no mark, or with one that does not count for this
+    /// account. `None` when the mark it came with still counts, or when the
+    /// device could not be stored.
+    pub device_token: Option<SessionToken>,
 }
 
 /// Why a login was rejected.
@@ -29,6 +39,12 @@ pub enum LogInError {
     /// The same answer for an unknown username and a wrong password, so
     /// nobody learns which usernames exist.
     InvalidCredentials,
+    /// Too many attempts in a row for this username (E1-11): no password is
+    /// checked until `retry_at`. The same answer whether or not an account
+    /// has the username, and whether or not the password was right.
+    TooManyAttempts {
+        retry_at: Timestamp,
+    },
     Storage(StorageError),
     Security(SecurityError),
 }
@@ -45,53 +61,128 @@ impl From<SecurityError> for LogInError {
     }
 }
 
-/// Use case: a person logs in with username and password (E1-3).
-pub struct LogIn<'a, A, S, H, T, E, C, G> {
+/// Use case: a person logs in with username and password (E1-3), a limited
+/// number of times in a row (E1-11).
+///
+/// Attempts are counted per username, or, when they come with the mark of a
+/// device where the account already logged in, in that device's own count
+/// (OWASP's device cookie). So failing on purpose with somebody's username
+/// never makes them wait on their known devices. The mark never logs anybody
+/// in: the password is always checked.
+///
+/// Failed attempts emit no event (as D28 for the counts): the event log is
+/// append-only and must not grow with an attacker's attempts.
+pub struct LogIn<'a, A, S, L, K, H, T, E, C, G> {
     accounts: &'a A,
     sessions: &'a S,
+    attempts: &'a L,
+    devices: &'a K,
     hasher: &'a H,
     tokens: &'a T,
     events: &'a E,
     clock: &'a C,
     ids: &'a G,
     policy: SessionPolicy,
+    throttle: LoginThrottlePolicy,
 }
 
-impl<'a, A, S, H, T, E, C, G> LogIn<'a, A, S, H, T, E, C, G>
+impl<'a, A, S, L, K, H, T, E, C, G> LogIn<'a, A, S, L, K, H, T, E, C, G>
 where
     A: AccountRepository,
     S: SessionRepository,
+    L: LoginAttemptRepository,
+    K: KnownDeviceRepository,
     H: PasswordHasher,
     T: SessionTokens,
     E: EventPublisher,
     C: Clock,
-    G: IdGenerator,
+    G: IdGenerator + Sync,
 {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         accounts: &'a A,
         sessions: &'a S,
+        attempts: &'a L,
+        devices: &'a K,
         hasher: &'a H,
         tokens: &'a T,
         events: &'a E,
         clock: &'a C,
         ids: &'a G,
         policy: SessionPolicy,
+        throttle: LoginThrottlePolicy,
     ) -> Self {
         Self {
             accounts,
             sessions,
+            attempts,
+            devices,
             hasher,
             tokens,
             events,
             clock,
             ids,
             policy,
+            throttle,
         }
     }
 
     pub async fn execute(&self, command: LogInCommand) -> Result<LoggedIn, LogInError> {
-        let account = self.account_named(&command.username).await?;
+        let now = self.clock.now();
+        // A text that breaks the username rules cannot be anybody's: it
+        // checks nothing, so there is nothing to count either.
+        let Ok(username) = Username::new(&command.username) else {
+            self.spend_as_long_as_a_check();
+            return Err(LogInError::InvalidCredentials);
+        };
+        // With a mark, the account is needed first, to tell whether the mark
+        // is one of its devices. Both lookups are made whether or not it is,
+        // so a mark of another account, made up or expired, reveals nothing.
+        let (mut device, mut account) = match &command.device_token {
+            Some(token) => {
+                let found = self
+                    .devices
+                    .find_by_token_hash(&self.tokens.hash(token))
+                    .await?;
+                let account = self.accounts.find_by_username(&username).await?;
+                let owner = account.as_ref().map(Account::id);
+                (applicable(found, owner, now), Some(account))
+            }
+            None => (None, None),
+        };
+
+        // Counted before the password is checked, and atomically, so attempts
+        // made at the same time cannot all slip under the limit. Usernames
+        // with no account are counted the same way, so the answers never
+        // tell who has one.
+        let mut decision = None;
+        if let Some(known) = &device {
+            decision = self
+                .devices
+                .register_attempt(known.id(), now, self.throttle)
+                .await?;
+        }
+        let decision = match decision {
+            Some(decision) => decision,
+            None => {
+                // No mark that counts, or its device was forgotten meanwhile:
+                // the count of the username, as if no mark had come.
+                device = None;
+                self.attempts
+                    .register_attempt(&username, now, self.throttle)
+                    .await?
+            }
+        };
+        if let AttemptDecision::Locked { until } = decision {
+            // Nothing is hashed: the wait is the same for everybody, so
+            // answering at once reveals nothing, and an attacker makes the
+            // server spend nothing.
+            return Err(LogInError::TooManyAttempts { retry_at: until });
+        }
+        let account = match account.take() {
+            Some(account) => account,
+            None => self.accounts.find_by_username(&username).await?,
+        };
         // A deactivated account cannot log in (E1-7).
         let Some(account) = account.filter(Account::is_active) else {
             self.spend_as_long_as_a_check();
@@ -102,6 +193,16 @@ where
             .verify(&command.password, account.password_hash())?
         {
             return Err(LogInError::InvalidCredentials);
+        }
+        // The right password starts again the count it was made under. From
+        // a known device that is the device's own (reset below), never the
+        // username's: those failures may be somebody else's, and wiping them
+        // each time the owner logs in would hand that somebody five more
+        // guesses. Without a device, a failure stored at the same time may be
+        // wiped with it: one attempt less for the attacker to count, never a
+        // wait for the person who just proved who they are.
+        if device.is_none() {
+            self.attempts.clear(account.username()).await?;
         }
 
         let token = self.tokens.generate()?;
@@ -116,7 +217,7 @@ where
             // is born behind the account and never works.
             account.credential_version(),
             self.policy,
-            self.clock.now(),
+            now,
         );
         // Session and event are stored together or not at all.
         let outcome = self
@@ -130,19 +231,52 @@ where
             let _ = self.events.publish(event).await;
         }
 
+        let device_token = match device {
+            Some(known) => {
+                self.used(known.id(), now).await;
+                None
+            }
+            None => self.remember_device(account.id(), now).await,
+        };
+
         Ok(LoggedIn {
             session_id: session.id(),
             token,
             expires_at: session.expires_at(),
+            device_token,
         })
     }
 
-    async fn account_named(&self, username: &str) -> Result<Option<Account>, StorageError> {
-        // A text that breaks the username rules cannot be anybody's.
-        match Username::new(username) {
-            Ok(username) => self.accounts.find_by_username(&username).await,
-            Err(_) => Ok(None),
+    /// The device the login came from starts its count again and stays
+    /// known for longer. Best effort, as everything after the session is
+    /// stored: the person is already logged in, and a count left behind only
+    /// makes their own wrong passwords wait a little more.
+    async fn used(&self, device: KnownDeviceId, now: Timestamp) {
+        let _ = self.devices.mark_used(device, now).await;
+    }
+
+    /// Makes the device the login came from a known device of the account,
+    /// and hands out its mark. Best effort: if it cannot be stored, the
+    /// device stays unknown and the next login tries again.
+    async fn remember_device(&self, account_id: AccountId, now: Timestamp) -> Option<SessionToken> {
+        let token = self.tokens.generate().ok()?;
+        let (device, event) = KnownDevice::add(
+            KnownDeviceId::new(self.ids.generate()),
+            self.ids.generate(),
+            account_id,
+            self.tokens.hash(token.expose()),
+            now,
+        );
+        let forgotten = self
+            .devices
+            .save_new(&device, std::slice::from_ref(&event), self.ids)
+            .await
+            .ok()?;
+        // Best effort: the events are already stored.
+        for event in std::iter::once(event).chain(forgotten) {
+            let _ = self.events.publish(event).await;
         }
+        Some(token)
     }
 
     /// Checking a password takes long on purpose. Without an account there
@@ -153,4 +287,15 @@ where
             let _ = self.hasher.hash(&password);
         }
     }
+}
+
+/// The device of a mark, if the mark counts for the account `owner` at
+/// `now`: it is stored, still valid and of that account. Otherwise the mark
+/// is treated as if it had not come.
+pub(super) fn applicable(
+    device: Option<KnownDevice>,
+    owner: Option<AccountId>,
+    now: Timestamp,
+) -> Option<KnownDevice> {
+    device.filter(|device| Some(device.account_id()) == owner && device.is_valid_at(now))
 }

@@ -1,0 +1,82 @@
+use std::fmt;
+use std::sync::Arc;
+
+use ceiba_identity::domain::{LoginThrottlePolicy, SessionPolicy};
+
+/// Receives the detail of every internal error (a 500): the response only
+/// says `internal_error`, so this is the only place the detail goes. The
+/// server prints it to its error output until logging exists (E19).
+pub type InternalErrorHook = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// What the composition root decides about the adapter.
+#[derive(Clone)]
+pub struct HttpConfig {
+    /// Marks the session cookie `Secure`, so browsers only send it over
+    /// HTTPS. Turned off only to develop without HTTPS
+    /// (`CEIBA_INSECURE_COOKIES=1`, D27).
+    pub secure_cookies: bool,
+    /// Origins, besides the server's own, whose pages may send writes
+    /// (`https://ui.example:8080`), such as a user interface served from
+    /// another address during development (`CEIBA_ALLOWED_ORIGINS`).
+    pub allowed_origins: Vec<String>,
+    pub session_policy: SessionPolicy,
+    pub login_throttle: LoginThrottlePolicy,
+    /// How many requests each client address may send per minute to the
+    /// routes that need no session (found, register, log in, use a one-time
+    /// code), all of them together (E1-11, D28). Zero refuses them all.
+    pub requests_per_minute_without_session: u32,
+    /// The header that carries the client address, set by the operator's own
+    /// reverse proxy (`X-Forwarded-For`, `CEIBA_CLIENT_IP_HEADER`). The last
+    /// address in it is used: the one that proxy appended. Without it, or
+    /// when the header is missing or unreadable, the address of the
+    /// connection is used.
+    ///
+    /// Set it only when the server really sits behind that proxy and cannot
+    /// be reached around it: otherwise anyone can write the header and
+    /// spend another address's budget, or escape their own.
+    pub client_address_header: Option<String>,
+    /// How many passwords may be hashed or verified at the same time
+    /// (`CEIBA_MAX_PASSWORD_CHECKS`, D28). Argon2id spends memory and
+    /// processor on purpose; past this many, a request that needs a check is
+    /// answered 503 `server_busy` instead of queued. By default, one per
+    /// core; zero is taken as one.
+    pub max_password_checks: usize,
+    pub on_internal_error: InternalErrorHook,
+}
+
+impl Default for HttpConfig {
+    fn default() -> Self {
+        Self {
+            secure_cookies: true,
+            allowed_origins: Vec::new(),
+            session_policy: SessionPolicy::default(),
+            login_throttle: LoginThrottlePolicy::default(),
+            requests_per_minute_without_session: 20,
+            client_address_header: None,
+            max_password_checks: std::thread::available_parallelism()
+                .map(std::num::NonZeroUsize::get)
+                .unwrap_or(1),
+            // The adapter never prints: whoever runs it decides where the
+            // detail goes.
+            on_internal_error: Arc::new(|_| {}),
+        }
+    }
+}
+
+impl fmt::Debug for HttpConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HttpConfig")
+            .field("secure_cookies", &self.secure_cookies)
+            .field("allowed_origins", &self.allowed_origins)
+            .field("session_policy", &self.session_policy)
+            .field("login_throttle", &self.login_throttle)
+            .field(
+                "requests_per_minute_without_session",
+                &self.requests_per_minute_without_session,
+            )
+            .field("client_address_header", &self.client_address_header)
+            .field("max_password_checks", &self.max_password_checks)
+            .finish_non_exhaustive()
+    }
+}

@@ -1,8 +1,9 @@
-use ceiba_kernel::{Clock, IdGenerator};
+use ceiba_kernel::{Clock, IdGenerator, Timestamp};
 
+use super::log_in::applicable;
 use super::ports::{
-    AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SaveSessionOutcome,
-    SecurityError, SessionRepository, StorageError,
+    AccountRepository, EventPublisher, KnownDeviceRepository, PasswordHasher, SaveOutcome,
+    SaveSessionOutcome, SecurityError, SessionRepository, SessionTokens, StorageError,
 };
 use crate::domain::{Account, AccountId, Password, PasswordPolicyViolation, Session, SessionId};
 
@@ -10,6 +11,9 @@ use crate::domain::{Account, AccountId, Password, PasswordPolicyViolation, Sessi
 pub struct ChangePasswordCommand {
     pub current_password: String,
     pub new_password: String,
+    /// The mark of known device the client keeps, if any (E1-11): that
+    /// device stays known; the other devices of the account are forgotten.
+    pub device_token: Option<String>,
 }
 
 /// A password that was changed, and whether the session it was changed from
@@ -74,29 +78,40 @@ impl From<SecurityError> for ChangePasswordError {
 /// password finds the account already changed when it saves, and fails with
 /// [`ChangePasswordError::ChangedMeanwhile`].
 ///
+/// The known devices of the account are forgotten too (E1-11), except the
+/// one the change is made from: whoever logged in with the old password
+/// loses the count apart their device had.
+///
 /// Limiting failed attempts is up to the HTTP adapter.
-pub struct ChangePassword<'a, A, S, H, E, C, G> {
+pub struct ChangePassword<'a, A, S, K, H, T, E, C, G> {
     accounts: &'a A,
     sessions: &'a S,
+    devices: &'a K,
     hasher: &'a H,
+    tokens: &'a T,
     events: &'a E,
     clock: &'a C,
     ids: &'a G,
 }
 
-impl<'a, A, S, H, E, C, G> ChangePassword<'a, A, S, H, E, C, G>
+impl<'a, A, S, K, H, T, E, C, G> ChangePassword<'a, A, S, K, H, T, E, C, G>
 where
     A: AccountRepository,
     S: SessionRepository,
+    K: KnownDeviceRepository,
     H: PasswordHasher,
+    T: SessionTokens,
     E: EventPublisher,
     C: Clock,
-    G: IdGenerator,
+    G: IdGenerator + Sync,
 {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         accounts: &'a A,
         sessions: &'a S,
+        devices: &'a K,
         hasher: &'a H,
+        tokens: &'a T,
         events: &'a E,
         clock: &'a C,
         ids: &'a G,
@@ -104,7 +119,9 @@ where
         Self {
             accounts,
             sessions,
+            devices,
             hasher,
+            tokens,
             events,
             clock,
             ids,
@@ -190,9 +207,38 @@ where
 
         // The password is changed: from here on nothing is an error, so the
         // caller never mistakes a changed password for an unchanged one.
+        self.forget_other_devices(actor, command.device_token.as_deref(), now)
+            .await;
         // Last, the session the change was made from follows the account.
         kept.keep_after_password_change(account.credential_version(), now);
         Ok(self.keep(&kept, account.credential_version()).await)
+    }
+
+    /// Forgets the known devices of the account but the one the change is
+    /// made from, if its mark counts for this account. Best effort, after the
+    /// password is stored, as clearing the attempts when a code is used: a
+    /// device left behind only keeps a count of attempts apart, never lets
+    /// anybody in, and the next change forgets it.
+    async fn forget_other_devices(&self, actor: AccountId, mark: Option<&str>, now: Timestamp) {
+        let mut except = None;
+        if let Some(mark) = mark {
+            let Ok(found) = self
+                .devices
+                .find_by_token_hash(&self.tokens.hash(mark))
+                .await
+            else {
+                return;
+            };
+            except = applicable(found, Some(actor), now).map(|device| device.id());
+        }
+        let forgotten = self
+            .devices
+            .forget_all_of(actor, except, now, self.ids)
+            .await;
+        for event in forgotten.unwrap_or_default() {
+            // Best effort: the event is already stored.
+            let _ = self.events.publish(event).await;
+        }
     }
 
     /// Stores the session the change was made from and reads it back, since

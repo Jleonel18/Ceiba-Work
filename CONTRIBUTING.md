@@ -85,6 +85,12 @@ Para ejecutar los escenarios de un módulo:
 cargo test -p ceiba-identity --test bdd
 ```
 
+Lo que una historia añade fuera de un módulo sigue la misma nomenclatura en la carpeta `tests/features/` de su crate. Los escenarios de la API viven en `crates/adapters/http/tests/features/` y se ejecutan contra la API real con adaptadores en memoria (decisión D27):
+
+```bash
+cargo test -p ceiba-http --test bdd
+```
+
 ## Commits
 
 Formato [Conventional Commits](https://www.conventionalcommits.org/), en inglés, con el ID de la historia al final:
@@ -121,5 +127,4 @@ Las decisiones de [docs/decisiones.md](docs/decisiones.md) no son intocables, pe
 
 ## Pendiente de acordar
 
-- Duración de los sprints (el reparto está en la decisión D23).
 - Integración continua y protección de las ramas `main` y `develop`.

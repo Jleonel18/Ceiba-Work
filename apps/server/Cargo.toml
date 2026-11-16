@@ -1,0 +1,31 @@
+[package]
+name = "ceiba-server"
+description = "The server binary: the composition root that wires PostgreSQL, the security adapters and the HTTP API."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+ceiba-http.workspace = true
+ceiba-identity.workspace = true
+ceiba-kernel.workspace = true
+ceiba-security.workspace = true
+# Only PostgreSQL: the server never links SQLite (D5).
+ceiba-storage-sql = { workspace = true, features = ["postgres"] }
+# `net`: the listener; `time`: the housekeeping interval; `signal`: graceful
+# shutdown on Ctrl-C and SIGTERM.
+tokio = { workspace = true, features = ["net", "time", "signal"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+# Creates and drops a throwaway database per test, as the SQL adapter's
+# tests do.
+sqlx = { workspace = true, features = ["postgres"] }
+# `io-util`: the tests talk plain HTTP/1.1 over a socket; `sync`: the
+# shutdown signal of the server under test.
+tokio = { workspace = true, features = ["io-util", "sync"] }

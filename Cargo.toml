@@ -4,8 +4,10 @@ members = [
     "crates/kernel",
     "crates/modules/identity",
     "crates/modules/projects",
+    "crates/adapters/http",
     "crates/adapters/security",
     "crates/adapters/storage-sql",
+    "apps/server",
 ]
 
 [workspace.package]
@@ -23,14 +25,25 @@ expect_used = "deny"
 
 [workspace.dependencies]
 argon2 = "0.6"
+# Only HTTP/1, JSON bodies and the tokio server (`axum::serve`, used by the
+# composition root); no forms, query strings, tracing or matched paths.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 blake2 = "0.11"
+ceiba-http = { path = "crates/adapters/http" }
 ceiba-identity = { path = "crates/modules/identity" }
 ceiba-kernel = { path = "crates/kernel" }
 ceiba-projects = { path = "crates/modules/projects" }
+ceiba-security = { path = "crates/adapters/security" }
+# No engine here: each crate that uses it picks its own (D5).
+ceiba-storage-sql = { path = "crates/adapters/storage-sql" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # No default features: only the engines, runtime and pieces actually used.
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "migrate", "macros"] }
 time = { version = "0.3", features = ["formatting", "parsing"] }
+# The server's runtime: axum and sqlx already run on it. Multi-threaded, so
+# one slow request never holds up the rest.
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 uuid = { version = "1", default-features = false, features = ["std", "v7"] }
 
 # Test-only: never linked into the shipped binaries.
@@ -38,7 +51,8 @@ cucumber = "0.23"
 futures = "0.3"
 getrandom = "0.4"
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+# Calls a router as a service, without opening a port.
+tower = { version = "0.5", default-features = false, features = ["util"] }
 
 # Argon2id is slow on purpose; without optimizations its tests take seconds.
 [profile.dev.package.argon2]

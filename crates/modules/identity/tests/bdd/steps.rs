@@ -4,8 +4,9 @@
 use std::time::Duration;
 
 use ceiba_identity::application::ports::{
-    AccountRepository, FoundingOutcome, OrganizationRepository, RegisterMemberOutcome,
-    SaveMemberOutcome, SaveOrganizationOutcome, SaveOutcome, SessionRepository, StorageError,
+    AccountRepository, FoundingOutcome, KnownDeviceRepository, OrganizationRepository,
+    RegisterMemberOutcome, SaveMemberOutcome, SaveOrganizationOutcome, SaveOutcome,
+    SessionRepository, SessionTokens, StorageError,
 };
 use ceiba_identity::application::{
     Authenticate, AuthenticateError, Authenticated, ChangePassword, ChangePasswordCommand,
@@ -21,11 +22,14 @@ use ceiba_identity::application::{
     FindOrganizationOwner, MemberStanding, ReadmitMember, ReadmitMemberError, RegenerateTeamCode,
     RegenerateTeamCodeError,
 };
+use ceiba_identity::application::{
+    ForgetIdleLoginAttempts, ListMyOrganizations, OrganizationSummary, ViewMyAccount,
+};
 use ceiba_identity::domain::{
-    Account, AccountId, Email, EmailViolation, IdentityEvent, Organization, OrganizationAction,
-    OrganizationId, OrganizationMember, OrganizationName, OrganizationNameViolation,
-    OrganizationRole, PasswordHash, PasswordPolicyViolation, SessionPolicy, SessionStatus,
-    TeamCode, Username, UsernameViolation,
+    Account, AccountId, Email, EmailViolation, IdentityEvent, KnownDevice, Organization,
+    OrganizationAction, OrganizationId, OrganizationMember, OrganizationName,
+    OrganizationNameViolation, OrganizationRole, PasswordHash, PasswordPolicyViolation,
+    SessionPolicy, SessionStatus, TeamCode, Username, UsernameViolation,
 };
 use ceiba_identity::testing::{InMemoryOrganizationRepository, InMemoryPasswordResetRepository};
 use ceiba_kernel::{Clock, Id, Timestamp};
@@ -617,28 +621,73 @@ async fn no_account_exists(world: &mut IdentityWorld) {
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// A login from `device`, carrying the mark of known device it keeps, if
+/// any, as a browser sends its cookie.
 async fn log_in(
     world: &IdentityWorld,
     username: &str,
     device: &str,
     password: &str,
 ) -> Result<ceiba_identity::application::LoggedIn, LogInError> {
+    let mark = world.device_marks.get(device).map(String::as_str);
+    log_in_with_mark(world, username, device, mark, password).await
+}
+
+/// A login from a device that carries no mark of known device: anybody,
+/// anywhere.
+async fn log_in_anonymously(
+    world: &IdentityWorld,
+    username: &str,
+    password: &str,
+) -> Result<ceiba_identity::application::LoggedIn, LogInError> {
+    log_in_with_mark(world, username, "portátil", None, password).await
+}
+
+async fn log_in_with_mark(
+    world: &IdentityWorld,
+    username: &str,
+    device: &str,
+    mark: Option<&str>,
+    password: &str,
+) -> Result<ceiba_identity::application::LoggedIn, LogInError> {
     LogIn::new(
         &world.accounts,
         &world.sessions,
+        &world.login_attempts,
+        &world.known_devices,
         &world.hasher,
         &world.tokens,
         &world.events,
         &world.clock,
         &world.ids,
         world.session_policy,
+        world.throttle_policy,
     )
     .execute(LogInCommand {
         username: username.to_owned(),
         password: password.to_owned(),
         device: Some(device.to_owned()),
+        device_token: mark.map(str::to_owned),
     })
     .await
+}
+
+/// Keeps what a successful login handed out to `device`: its session and,
+/// when it got one, its new mark of known device.
+fn remember_login(
+    world: &mut IdentityWorld,
+    device: String,
+    logged_in: &ceiba_identity::application::LoggedIn,
+) {
+    if let Some(mark) = &logged_in.device_token {
+        world
+            .device_marks
+            .insert(device.clone(), mark.expose().to_owned());
+    }
+    world.devices.insert(
+        device,
+        (logged_in.token.expose().to_owned(), logged_in.session_id),
+    );
 }
 
 async fn authenticate(
@@ -699,13 +748,13 @@ async fn sessions_renew_on_use(world: &mut IdentityWorld) {
 
 #[when(expr = "{string} inicia sesión desde {string} con la contraseña {string}")]
 async fn logs_in(world: &mut IdentityWorld, username: String, device: String, password: String) {
+    let checks_before = world.hasher.checks();
+    world.login_at = Some(world.clock.now());
     let result = log_in(world, &username, &device, &password).await;
+    world.password_checks = Some(world.hasher.checks() - checks_before);
     world.login = Some(match result {
         Ok(logged_in) => {
-            world.devices.insert(
-                device,
-                (logged_in.token.expose().to_owned(), logged_in.session_id),
-            );
+            remember_login(world, device, &logged_in);
             Ok(logged_in.expires_at)
         }
         Err(error) => Err(error),
@@ -717,10 +766,7 @@ async fn has_logged_in(world: &mut IdentityWorld, username: String, device: Stri
     let logged_in = log_in(world, &username, &device, "Clave-de-Prueba")
         .await
         .unwrap();
-    world.devices.insert(
-        device,
-        (logged_in.token.expose().to_owned(), logged_in.session_id),
-    );
+    remember_login(world, device, &logged_in);
 }
 
 #[then(expr = "recibe una sesión que vence el {string}")]
@@ -866,19 +912,23 @@ async fn change_password(
     new: &str,
 ) -> Result<PasswordChanged, ChangePasswordError> {
     let authenticated = authenticated_from(world, username, device).await;
-    change_password_as(world, authenticated, current, new).await
+    let mark = world.device_marks.get(device).cloned();
+    change_password_as(world, authenticated, mark, current, new).await
 }
 
 async fn change_password_as(
     world: &IdentityWorld,
     authenticated: Authenticated,
+    mark: Option<String>,
     current: &str,
     new: &str,
 ) -> Result<PasswordChanged, ChangePasswordError> {
     ChangePassword::new(
         &world.accounts,
         &world.sessions,
+        &world.known_devices,
         &world.hasher,
+        &world.tokens,
         &world.events,
         &world.clock,
         &world.ids,
@@ -889,6 +939,7 @@ async fn change_password_as(
         ChangePasswordCommand {
             current_password: current.to_owned(),
             new_password: new.to_owned(),
+            device_token: mark,
         },
     )
     .await
@@ -989,7 +1040,7 @@ async fn changes_password_during_a_login(
     // Both start before either finishes: the login checks the old password
     // and stores its session after the change has listed the sessions.
     let (changed, logged_in) = futures::join!(
-        change_password_as(world, authenticated, &current, &new),
+        change_password_as(world, authenticated, None, &current, &new),
         log_in(world, &username, &other_device, &current),
     );
     assert_eq!(changed, Ok(PasswordChanged::CurrentSessionKept));
@@ -1022,8 +1073,8 @@ async fn changes_password_twice_at_once(
     let first = authenticated_from(world, &username, &first_device).await;
     let second = authenticated_from(world, &username, &second_device).await;
     let (first, second) = futures::join!(
-        change_password_as(world, first, "Clave-de-Prueba", &first_new),
-        change_password_as(world, second, "Clave-de-Prueba", &second_new),
+        change_password_as(world, first, None, "Clave-de-Prueba", &first_new),
+        change_password_as(world, second, None, "Clave-de-Prueba", &second_new),
     );
     world.simultaneous_changes = vec![first, second];
 }
@@ -1208,6 +1259,8 @@ async fn use_code(
         &organizations,
         &password_resets(world),
         &world.sessions,
+        &world.login_attempts,
+        &world.known_devices,
         &world.hasher,
         &world.tokens,
         &world.events,
@@ -2111,4 +2164,413 @@ async fn only_one_of_them_is_expelled(world: &mut IdentityWorld, first: String, 
     let first = is_expelled(world, &first).await;
     let second = is_expelled(world, &second).await;
     assert!(first != second, "expelled: {first} and {second}");
+}
+
+// ---------------------------------------------------------------------------
+// Limiting the login attempts (E1-11)
+// ---------------------------------------------------------------------------
+
+/// A password nobody in the scenarios has.
+const WRONG_PASSWORD: &str = "Clave-de-Otra";
+
+fn pass(world: &IdentityWorld, duration: Duration) {
+    world.clock.set(world.clock.now().saturating_add(duration));
+}
+
+/// `times` attempts in a row with a wrong password, as `username`.
+async fn fail_in_a_row(world: &mut IdentityWorld, username: &str, times: usize) {
+    let mut results = Vec::with_capacity(times);
+    for _ in 0..times {
+        let result = log_in_anonymously(world, username, WRONG_PASSWORD).await;
+        results.push(result.map(|logged_in| logged_in.expires_at));
+    }
+    world.attempt_results = results;
+}
+
+#[given(expr = "que {string} falló {int} veces seguidas al iniciar sesión")]
+#[when(expr = "{string} falla {int} veces seguidas al iniciar sesión")]
+async fn fails_in_a_row(world: &mut IdentityWorld, username: String, times: usize) {
+    fail_in_a_row(world, &username, times).await;
+}
+
+#[given(
+    expr = "que {string} falló {int} veces seguidas al iniciar sesión, esperando cada vez que hizo falta"
+)]
+async fn failed_waiting_each_time(world: &mut IdentityWorld, username: String, times: usize) {
+    let mut failed = 0;
+    while failed < times {
+        match log_in_anonymously(world, &username, WRONG_PASSWORD).await {
+            Err(LogInError::InvalidCredentials) => failed += 1,
+            // An attempt during the wait does not count: wait, and try again.
+            Err(LogInError::TooManyAttempts { retry_at }) => world.clock.set(retry_at),
+            other => panic!("unexpected result {:?}", other.map(|l| l.expires_at)),
+        }
+    }
+}
+
+#[then(expr = "los {int} intentos se rechazan porque el usuario o la contraseña no son correctos")]
+async fn attempts_have_wrong_credentials(world: &mut IdentityWorld, times: usize) {
+    let expected = vec![Err(LogInError::InvalidCredentials); times];
+    assert_eq!(world.attempt_results, expected);
+}
+
+#[then(expr = "el inicio de sesión se rechaza porque hay demasiados intentos hasta el {string}")]
+async fn too_many_attempts_until(world: &mut IdentityWorld, retry_at: String) {
+    assert_eq!(
+        world.login,
+        Some(Err(LogInError::TooManyAttempts {
+            retry_at: instant(&retry_at)
+        }))
+    );
+}
+
+#[then(
+    expr = "el inicio de sesión se rechaza porque hay demasiados intentos durante {int} minutos"
+)]
+async fn too_many_attempts_for(world: &mut IdentityWorld, minutes: i64) {
+    let Some(Err(LogInError::TooManyAttempts { retry_at })) = world.login else {
+        panic!("not rejected for too many attempts: {:?}", world.login);
+    };
+    let login_at = world.login_at.expect("someone tried to log in");
+    let waited = retry_at.as_unix_millis() - login_at.as_unix_millis();
+    assert_eq!(waited, minutes * 60 * 1000, "it waits until {retry_at}");
+}
+
+#[then("durante ese intento no se comprobó ninguna contraseña")]
+async fn no_password_was_checked(world: &mut IdentityWorld) {
+    assert_eq!(world.password_checks, Some(0));
+}
+
+#[given(expr = "que pasan {int} segundos")]
+async fn seconds_pass(world: &mut IdentityWorld, seconds: u64) {
+    pass(world, Duration::from_secs(seconds));
+}
+
+#[given(expr = "que pasan {int} minutos")]
+async fn minutes_pass(world: &mut IdentityWorld, minutes: u64) {
+    pass(world, Duration::from_secs(minutes * 60));
+}
+
+#[when(expr = "{string} falla {int} veces a la vez al iniciar sesión")]
+async fn fails_at_once(world: &mut IdentityWorld, username: String, times: usize) {
+    let checks_before = world.hasher.checks();
+    let attempts = (0..times).map(|_| log_in_anonymously(world, &username, WRONG_PASSWORD));
+    let results = futures::future::join_all(attempts).await;
+    world.password_checks = Some(world.hasher.checks() - checks_before);
+    world.attempt_results = results
+        .into_iter()
+        .map(|result| result.map(|logged_in| logged_in.expires_at))
+        .collect();
+}
+
+#[then(
+    expr = "{int} de esos intentos se rechazan porque el usuario o la contraseña no son correctos"
+)]
+async fn some_attempts_have_wrong_credentials(world: &mut IdentityWorld, expected: usize) {
+    let rejected = world
+        .attempt_results
+        .iter()
+        .filter(|result| **result == Err(LogInError::InvalidCredentials))
+        .count();
+    assert_eq!(rejected, expected, "results: {:?}", world.attempt_results);
+}
+
+#[then(expr = "{int} de esos intentos se rechazan porque hay demasiados intentos")]
+async fn some_attempts_are_too_many(world: &mut IdentityWorld, expected: usize) {
+    let rejected = world
+        .attempt_results
+        .iter()
+        .filter(|result| matches!(result, Err(LogInError::TooManyAttempts { .. })))
+        .count();
+    assert_eq!(rejected, expected, "results: {:?}", world.attempt_results);
+}
+
+#[then(expr = "en total se comprobaron {int} contraseñas")]
+async fn passwords_were_checked(world: &mut IdentityWorld, expected: usize) {
+    assert_eq!(world.password_checks, Some(expected));
+}
+
+#[when(
+    expr = "{string} inicia sesión con la contraseña buena a la vez que alguien falla con su nombre"
+)]
+async fn logs_in_while_someone_fails(world: &mut IdentityWorld, username: String) {
+    let (good, bad) = futures::join!(
+        log_in_anonymously(world, &username, PASSWORD),
+        log_in_anonymously(world, &username, WRONG_PASSWORD),
+    );
+    assert!(
+        matches!(bad, Err(LogInError::InvalidCredentials)),
+        "the failed attempt: {:?}",
+        bad.map(|logged_in| logged_in.expires_at)
+    );
+    world.login = Some(good.map(|logged_in| logged_in.expires_at));
+}
+
+#[then(expr = "{string} recibe una sesión")]
+async fn gets_a_session(world: &mut IdentityWorld, _username: String) {
+    assert!(matches!(world.login, Some(Ok(_))), "{:?}", world.login);
+}
+
+#[then(expr = "{string} puede volver a iniciar sesión sin esperar")]
+async fn can_log_in_again(world: &mut IdentityWorld, username: String) {
+    let result = log_in(world, &username, "portátil", PASSWORD).await;
+    assert!(result.is_ok(), "{:?}", result.err());
+}
+
+#[when("el sistema olvida los intentos antiguos")]
+async fn forgets_idle_attempts(world: &mut IdentityWorld) {
+    ForgetIdleLoginAttempts::new(&world.login_attempts, &world.clock, world.throttle_policy)
+        .execute()
+        .await
+        .unwrap();
+}
+
+#[then("no queda guardado ningún intento de inicio de sesión")]
+async fn no_attempt_is_stored(world: &mut IdentityWorld) {
+    assert_eq!(world.login_attempts.stored_count(), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Known devices (E1-11)
+// ---------------------------------------------------------------------------
+
+/// The stored device whose mark `device` keeps, if it keeps one.
+async fn known_device_of(world: &IdentityWorld, device: &str) -> Option<KnownDevice> {
+    let mark = world.device_marks.get(device)?;
+    world
+        .known_devices
+        .find_by_token_hash(&world.tokens.hash(mark))
+        .await
+        .unwrap()
+}
+
+/// Whether `device` keeps a mark that counts for `username` now.
+async fn is_known_device(world: &IdentityWorld, device: &str, username: &str) -> bool {
+    let account_id = account_named(world, username).await.id();
+    known_device_of(world, device).await.is_some_and(|known| {
+        known.account_id() == account_id && known.is_valid_at(world.clock.now())
+    })
+}
+
+#[then(expr = "el {string} queda como dispositivo conocido de {string}")]
+async fn device_is_known(world: &mut IdentityWorld, device: String, username: String) {
+    assert!(
+        world.device_marks.contains_key(&device),
+        "{device:?} got no mark"
+    );
+    assert!(is_known_device(world, &device, &username).await);
+}
+
+#[then(expr = "el {string} no es un dispositivo conocido de {string}")]
+#[then(expr = "el {string} ya no es un dispositivo conocido de {string}")]
+async fn device_is_not_known(world: &mut IdentityWorld, device: String, username: String) {
+    assert!(!is_known_device(world, &device, &username).await);
+}
+
+#[then(expr = "la marca del {string} no se guarda en texto plano")]
+async fn stored_device_hides_mark(world: &mut IdentityWorld, device: String) {
+    let mark = world.device_marks.get(&device).expect("a mark").clone();
+    let stored = known_device_of(world, &device)
+        .await
+        .expect("a stored device");
+    assert!(!stored.token_hash().as_str().contains(&mark));
+}
+
+#[given(
+    expr = "que alguien falló {int} veces seguidas al iniciar sesión como {string} desde un dispositivo desconocido"
+)]
+async fn someone_failed_from_an_unknown_device(
+    world: &mut IdentityWorld,
+    times: usize,
+    username: String,
+) {
+    fail_in_a_row(world, &username, times).await;
+    assert!(
+        world
+            .attempt_results
+            .iter()
+            .all(|result| *result == Err(LogInError::InvalidCredentials)),
+        "{:?}",
+        world.attempt_results
+    );
+}
+
+#[when(expr = "{string} falla {int} veces seguidas al iniciar sesión desde {string}")]
+async fn fails_in_a_row_from(
+    world: &mut IdentityWorld,
+    username: String,
+    times: usize,
+    device: String,
+) {
+    let mut results = Vec::with_capacity(times);
+    for _ in 0..times {
+        let result = log_in(world, &username, &device, WRONG_PASSWORD).await;
+        results.push(result.map(|logged_in| logged_in.expires_at));
+    }
+    world.attempt_results = results;
+}
+
+#[when(expr = "{string} falla {int} veces a la vez al iniciar sesión desde {string}")]
+async fn fails_at_once_from(
+    world: &mut IdentityWorld,
+    username: String,
+    times: usize,
+    device: String,
+) {
+    let attempts = (0..times).map(|_| log_in(world, &username, &device, WRONG_PASSWORD));
+    let results = futures::future::join_all(attempts).await;
+    world.attempt_results = results
+        .into_iter()
+        .map(|result| result.map(|logged_in| logged_in.expires_at))
+        .collect();
+}
+
+#[when(
+    expr = "{string} inicia sesión con la marca de dispositivo {string} y la contraseña {string}"
+)]
+async fn logs_in_with_mark(
+    world: &mut IdentityWorld,
+    username: String,
+    mark: String,
+    password: String,
+) {
+    world.login_at = Some(world.clock.now());
+    let result = log_in_with_mark(world, &username, "navegador", Some(&mark), &password).await;
+    world.login = Some(result.map(|logged_in| logged_in.expires_at));
+}
+
+#[then("el inicio de sesión se rechaza porque hay demasiados intentos")]
+async fn too_many_attempts(world: &mut IdentityWorld) {
+    assert!(
+        matches!(world.login, Some(Err(LogInError::TooManyAttempts { .. }))),
+        "{:?}",
+        world.login
+    );
+}
+
+#[then(expr = "{string} tiene {int} dispositivo(s) conocido(s)")]
+async fn has_known_devices(world: &mut IdentityWorld, username: String, expected: usize) {
+    let account_id = account_named(world, &username).await.id();
+    let devices = world.known_devices.list_of(account_id).await.unwrap();
+    assert_eq!(devices.len(), expected, "{devices:?}");
+}
+
+#[given(expr = "que {string} inició sesión desde {int} dispositivos distintos, uno cada día")]
+async fn logged_in_from_many_devices(world: &mut IdentityWorld, username: String, count: usize) {
+    for number in 1..=count {
+        let device = format!("dispositivo-{number}");
+        let logged_in = log_in(world, &username, &device, PASSWORD).await.unwrap();
+        remember_login(world, device, &logged_in);
+        pass(world, DAY);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// One's own organizations (E13-3)
+// ---------------------------------------------------------------------------
+
+#[when(expr = "{string} consulta sus organizaciones")]
+async fn lists_my_organizations(world: &mut IdentityWorld, username: String) {
+    let actor = account_named(world, &username).await.id();
+    let organizations = organizations(world);
+    let listed = ListMyOrganizations::new(&organizations)
+        .execute(actor)
+        .await
+        .unwrap();
+    world.my_organizations = Some(listed);
+}
+
+fn my_organizations(world: &IdentityWorld) -> &[OrganizationSummary] {
+    world
+        .my_organizations
+        .as_deref()
+        .expect("the organizations were listed")
+}
+
+#[then("ve estas organizaciones:")]
+async fn sees_organizations(world: &mut IdentityWorld, step: &cucumber::gherkin::Step) {
+    let table = step.table.as_ref().expect("a table of organizations");
+    let expected: Vec<Vec<String>> = table.rows.iter().skip(1).cloned().collect();
+    let seen: Vec<Vec<String>> = my_organizations(world)
+        .iter()
+        .map(|organization| {
+            vec![
+                organization.name.clone(),
+                role_text(organization.role).to_owned(),
+                if organization.expelled {
+                    "expulsado"
+                } else {
+                    "activa"
+                }
+                .to_owned(),
+            ]
+        })
+        .collect();
+    assert_eq!(seen, expected);
+}
+
+#[then(expr = "la respuesta no contiene el código del equipo {string}")]
+async fn answer_hides_team_code(world: &mut IdentityWorld, team_code: String) {
+    let listed = my_organizations(world);
+    assert!(!listed.is_empty(), "nothing was listed");
+    let answer = format!("{listed:?}");
+    assert!(!answer.contains(&team_code), "{answer}");
+}
+
+// ---------------------------------------------------------------------------
+// One's own account (E13-3)
+// ---------------------------------------------------------------------------
+
+async fn view_my_account(world: &mut IdentityWorld, actor: AccountId) {
+    let seen = ViewMyAccount::new(&world.accounts)
+        .execute(actor)
+        .await
+        .unwrap();
+    world.my_account = Some(seen);
+}
+
+#[when(expr = "{string} consulta su cuenta")]
+async fn views_my_account(world: &mut IdentityWorld, username: String) {
+    let actor = account_named(world, &username).await.id();
+    view_my_account(world, actor).await;
+}
+
+#[when("alguien sin cuenta consulta su cuenta")]
+async fn nobody_views_my_account(world: &mut IdentityWorld) {
+    let nobody = AccountId::new(Id::new_v7(world.clock.now()));
+    view_my_account(world, nobody).await;
+}
+
+fn my_account(world: &IdentityWorld) -> Option<&ceiba_identity::application::MyAccount> {
+    world
+        .my_account
+        .as_ref()
+        .expect("the account was queried")
+        .as_ref()
+}
+
+#[then(expr = "ve que su nombre de usuario es {string} y su correo {string}")]
+async fn sees_username_and_email(world: &mut IdentityWorld, username: String, email: String) {
+    let expected_id = account_named(world, &username).await.id();
+    let seen = my_account(world).expect("an account was seen");
+    assert_eq!(seen.account_id, expected_id);
+    assert_eq!(seen.username, username);
+    assert_eq!(seen.email.as_deref(), Some(email.as_str()));
+}
+
+#[then("la respuesta no contiene la contraseña ni su hash")]
+async fn answer_hides_password(world: &mut IdentityWorld) {
+    let seen = my_account(world).expect("an account was seen");
+    let stored = account_named(world, &seen.username).await;
+    let answer = format!("{seen:?}");
+    assert!(!answer.contains(PASSWORD), "{answer}");
+    assert!(
+        !answer.contains(stored.password_hash().as_str()),
+        "{answer}"
+    );
+}
+
+#[then("no ve ninguna cuenta")]
+async fn sees_no_account(world: &mut IdentityWorld) {
+    assert!(my_account(world).is_none());
 }

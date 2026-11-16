@@ -13,25 +13,29 @@ use std::collections::HashMap;
 use ceiba_identity::application::{
     ChangePasswordError, CompletePasswordResetError, FoundOrganizationError,
     IssuePasswordResetError, ListMembersError, LogInError, LogOutError, MemberSummary,
-    PasswordChanged, RegenerateTeamCodeError, RegisterWithTeamCodeError, SessionSummary,
-    ViewTeamCodeError,
+    OrganizationSummary, PasswordChanged, RegenerateTeamCodeError, RegisterWithTeamCodeError,
+    SessionSummary, ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
-    EmailViolation, OrganizationId, OrganizationNameViolation, PasswordPolicyViolation, SessionId,
-    SessionPolicy, UsernameViolation,
+    EmailViolation, LoginThrottlePolicy, OrganizationId, OrganizationNameViolation,
+    PasswordPolicyViolation, SessionId, SessionPolicy, UsernameViolation,
 };
 use ceiba_identity::testing::{
-    FakePasswordHasher, FakeSessionTokens, InMemoryAccountRepository, InMemorySessionRepository,
+    FakeSessionTokens, InMemoryAccountRepository, InMemoryKnownDeviceRepository,
+    InMemoryLoginAttemptRepository, InMemorySessionRepository,
 };
 use cucumber::World;
-use support::{FixedClock, QueuedIdGenerator, QueuedTeamCodeGenerator, RecordingEventPublisher};
+use support::{
+    CountingPasswordHasher, FixedClock, QueuedIdGenerator, QueuedTeamCodeGenerator,
+    RecordingEventPublisher,
+};
 
 /// State shared by the steps of one scenario. Cucumber builds a fresh one
 /// per scenario, so scenarios never leak state into each other.
 #[derive(Debug, Default, World)]
 pub struct IdentityWorld {
     pub accounts: InMemoryAccountRepository,
-    pub hasher: FakePasswordHasher,
+    pub hasher: CountingPasswordHasher,
     pub events: RecordingEventPublisher,
     pub clock: FixedClock,
     pub ids: QueuedIdGenerator,
@@ -78,6 +82,25 @@ pub struct IdentityWorld {
     pub team_code_regeneration: Option<Result<String, RegenerateTeamCodeError>>,
     /// Results of the regenerations attempted at the same time.
     pub simultaneous_regenerations: Vec<Result<String, RegenerateTeamCodeError>>,
+    /// The consecutive login attempts of each username (E1-11).
+    pub login_attempts: InMemoryLoginAttemptRepository,
+    pub throttle_policy: LoginThrottlePolicy,
+    /// The known devices of each account (E1-11).
+    pub known_devices: InMemoryKnownDeviceRepository,
+    /// The mark of known device each named device keeps, as a browser keeps
+    /// its cookie: the last one a login handed out to it.
+    pub device_marks: HashMap<String, String>,
+    /// Results of the login attempts made one after another, or at the same
+    /// time, by the last step that made several.
+    pub attempt_results: Vec<Result<ceiba_kernel::Timestamp, LogInError>>,
+    /// The instant of the last login attempt, to measure its wait.
+    pub login_at: Option<ceiba_kernel::Timestamp>,
+    /// Passwords hashed or verified during the last step that logged in.
+    pub password_checks: Option<usize>,
+    /// Result of the last query of one's own organizations (E13-3).
+    pub my_organizations: Option<Vec<OrganizationSummary>>,
+    /// Result of the last query of one's own account (E13-3).
+    pub my_account: Option<Option<ceiba_identity::application::MyAccount>>,
 }
 
 /// Why founding an organization (E1-1) or registering with a team code

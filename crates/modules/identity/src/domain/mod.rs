@@ -5,6 +5,8 @@
 
 mod account;
 mod events;
+mod known_device;
+mod login_attempts;
 mod organization;
 mod password;
 mod password_reset;
@@ -13,6 +15,8 @@ mod team_code;
 
 pub use account::{Account, AccountId, Email, EmailViolation, Username, UsernameViolation};
 pub use events::IdentityEvent;
+pub use known_device::{KnownDevice, KnownDeviceId};
+pub use login_attempts::{AttemptCounter, AttemptDecision, LoginAttempts, LoginThrottlePolicy};
 pub use organization::{
     ExpelViolation, Organization, OrganizationAction, OrganizationId, OrganizationMember,
     OrganizationName, OrganizationNameViolation, OrganizationRole, ReadmitViolation, WrongTeamCode,
