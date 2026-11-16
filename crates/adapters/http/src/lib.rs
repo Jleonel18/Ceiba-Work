@@ -1,0 +1,43 @@
+//! HTTP adapter (E13-3, D27): the JSON API under `/api/v1`, translated to
+//! the use cases of the modules.
+//!
+//! It authenticates and then calls use cases; it never authorizes on its
+//! own, never compares roles and never calls a repository for a business
+//! decision. Permissions, and whatever must be atomic, are decided by the
+//! use cases and their saves (D22, D25, D26).
+//!
+//! It is generic over the ports ([`IdentityPorts`]), so it knows nothing of
+//! PostgreSQL or Argon2id: the composition root (`apps/server`) plugs in the
+//! real adapters, and the scenarios plug in the in-memory ones.
+//!
+//! Layout:
+//!
+//! - `ports`: the bundle of port implementations the adapter is generic
+//!   over.
+//! - `config`: what the composition root decides (cookies, origins,
+//!   policies, where a 500 is reported).
+//! - `routes`: one small module per resource, each with its handlers.
+//! - `error` and `error_mapping`: the one error response of the adapter and
+//!   the translation of every use-case error to it.
+//! - `session` and `cookie`: authentication from the session cookie.
+//! - `origin`: rejection of writes from other sites.
+//! - `json`: JSON bodies whose rejections use the standard error format.
+//! - `throttle`: the limits of E1-11 (D28): per client address and password
+//!   checks at the same time.
+
+mod config;
+mod cookie;
+mod error;
+mod error_mapping;
+mod json;
+mod origin;
+mod ports;
+mod routes;
+mod session;
+mod state;
+mod throttle;
+mod wire;
+
+pub use config::{HttpConfig, InternalErrorHook};
+pub use ports::IdentityPorts;
+pub use routes::{API_PREFIX, router};

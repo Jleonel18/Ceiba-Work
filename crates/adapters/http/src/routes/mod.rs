@@ -1,0 +1,122 @@
+//! The routes of the API, one small module per resource.
+//!
+//! A handler reads the request (`JsonBody`, `PathParams`, and
+//! `CurrentSession` when it needs a session), builds its use case from the
+//! ports, awaits it and turns the result into a response; a use-case error
+//! becomes an `ApiError` with `?` (see `error_mapping`). It never decides a
+//! permission: the use case does.
+
+mod account;
+mod accounts;
+mod me;
+mod members;
+mod organizations;
+mod password_resets;
+mod sessions;
+mod team_code;
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::DefaultBodyLimit;
+use axum::middleware;
+use axum::routing::{delete, get, post, put};
+
+use crate::config::HttpConfig;
+use crate::error;
+use crate::json::MAX_BODY_BYTES;
+use crate::origin;
+use crate::ports::IdentityPorts;
+use crate::state::AppState;
+use crate::throttle::{self, ClientAddresses, PasswordChecks};
+
+/// Every route lives under this prefix.
+pub const API_PREFIX: &str = "/api/v1";
+
+/// The API of the server, generic over the ports it calls the use cases
+/// with.
+///
+/// Serve it with `into_make_service_with_connect_info::<SocketAddr>()`:
+/// the limit per client address reads the address of the connection from
+/// there. Without it (and without `client_address_header`), every request
+/// without session shares one budget.
+///
+/// The guards of a request without session, in order (E1-11, D28):
+///
+/// 1. the cross-site check (`origin`), outermost;
+/// 2. the budget of its client address (`throttle::count_client_request`),
+///    spent before anything else is done for it;
+/// 3. the body: at most [`MAX_BODY_BYTES`], then valid JSON (`JsonBody`);
+/// 4. a place to check a password (`PasswordChecks`), taken by the handler;
+/// 5. the use case, which applies the limit per account (`LogIn`).
+///
+/// Each guard only spends what the ones before it let through: a refused
+/// request never reads a body or occupies a password check.
+pub fn router<P: IdentityPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
+    let config = Arc::new(config);
+    let state = AppState {
+        ports,
+        password_checks: Arc::new(PasswordChecks::new(config.max_password_checks)),
+        client_addresses: Arc::new(ClientAddresses::new(
+            config.requests_per_minute_without_session,
+            config.client_address_header.as_deref(),
+        )),
+        config: Arc::clone(&config),
+    };
+    let api = without_session(state.clone()).merge(with_session::<P>());
+    Router::new()
+        .nest(API_PREFIX, api)
+        .fallback(error::route_not_found)
+        .method_not_allowed_fallback(error::method_not_allowed)
+        .with_state(state)
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&config),
+            error::report_internal_errors,
+        ))
+        // Outermost: a write from another site is refused before anything
+        // else runs.
+        .layer(middleware::from_fn_with_state(
+            config,
+            origin::reject_cross_site,
+        ))
+}
+
+/// The routes that need no session. They check a password or a secret, so
+/// every request to any of them spends the one budget of its client
+/// address. The layer wraps these routes only: the same paths with other
+/// methods (`GET /sessions`) and every route with session never spend it.
+fn without_session<P: IdentityPorts>(state: AppState<P>) -> Router<AppState<P>> {
+    Router::new()
+        .route("/organizations", post(organizations::found::<P>))
+        .route("/accounts", post(accounts::register::<P>))
+        .route("/sessions", post(sessions::log_in::<P>))
+        .route("/password-resets", post(password_resets::complete::<P>))
+        .layer(middleware::from_fn_with_state(
+            state,
+            throttle::count_client_request::<P>,
+        ))
+}
+
+/// The routes that act as the account of the session.
+fn with_session<P: IdentityPorts>() -> Router<AppState<P>> {
+    Router::new()
+        .route("/sessions", get(sessions::list::<P>))
+        .route("/sessions/current", delete(sessions::log_out_current::<P>))
+        .route("/sessions/{id}", delete(sessions::log_out::<P>))
+        .route("/me", get(me::show::<P>))
+        .route("/account/password", put(account::change_password::<P>))
+        .route("/organizations/{org}/members", get(members::list::<P>))
+        .route(
+            "/organizations/{org}/team-code",
+            get(team_code::show::<P>).post(team_code::regenerate::<P>),
+        )
+        .route(
+            "/organizations/{org}/members/{username}/password-reset",
+            post(password_resets::issue::<P>),
+        )
+        .route(
+            "/organizations/{org}/members/{username}/expulsion",
+            post(members::expel::<P>).delete(members::readmit::<P>),
+        )
+}

@@ -1,0 +1,56 @@
+//! `/account`: what the account does to itself (E1-5).
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use ceiba_identity::application::{ChangePassword, ChangePasswordCommand, PasswordChanged};
+use serde::Deserialize;
+
+use crate::error::ApiError;
+use crate::json::JsonBody;
+use crate::ports::IdentityPorts;
+use crate::session::{self, CurrentSession};
+use crate::state::AppState;
+
+#[derive(Deserialize)]
+pub(crate) struct ChangePasswordRequest {
+    current_password: String,
+    new_password: String,
+}
+
+/// `PUT /account/password`: changes the password, keeps this session and
+/// closes the others. In the rare case that this session did not survive,
+/// the browser is told to forget its cookie and logs in again.
+pub(crate) async fn change_password<P: IdentityPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    JsonBody(request): JsonBody<ChangePasswordRequest>,
+) -> Result<Response, ApiError> {
+    let ports = &*state.ports;
+    let _permit = state.password_checks.acquire()?;
+    let changed = ChangePassword::new(
+        ports.accounts(),
+        ports.sessions(),
+        ports.hasher(),
+        ports.events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(
+        session.account_id,
+        session.session_id,
+        ChangePasswordCommand {
+            current_password: request.current_password,
+            new_password: request.new_password,
+        },
+    )
+    .await?;
+    Ok(match changed {
+        PasswordChanged::CurrentSessionKept => StatusCode::NO_CONTENT.into_response(),
+        PasswordChanged::LogInAgain => (
+            StatusCode::NO_CONTENT,
+            session::forget_session(&state.config),
+        )
+            .into_response(),
+    })
+}

@@ -1,0 +1,97 @@
+//! `/organizations/{org}/members`: who belongs, and expelling and
+//! readmitting them (E1-6, E1-7).
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use ceiba_identity::application::{ExpelMember, ListMembers, ReadmitMember};
+use serde::Serialize;
+
+use crate::error::ApiError;
+use crate::json::PathParams;
+use crate::ports::IdentityPorts;
+use crate::session::CurrentSession;
+use crate::state::AppState;
+use crate::wire;
+
+#[derive(Serialize)]
+pub(crate) struct MembersResponse {
+    members: Vec<MemberResponse>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct MemberResponse {
+    account_id: String,
+    username: String,
+    role: &'static str,
+    active: bool,
+    expelled: bool,
+    email: Option<String>,
+}
+
+/// `GET /organizations/{org}/members`: the members in the order the use case
+/// gives, with the email only where the use case lets the actor see it.
+pub(crate) async fn list<P: IdentityPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams(organization): PathParams<String>,
+) -> Result<Json<MembersResponse>, ApiError> {
+    let organization = wire::organization_id(&organization)?;
+    let ports = &*state.ports;
+    let members = ListMembers::new(ports.accounts(), ports.organizations())
+        .execute(session.account_id, organization)
+        .await?;
+    Ok(Json(MembersResponse {
+        members: members
+            .into_iter()
+            .map(|member| MemberResponse {
+                account_id: wire::id(member.account_id.as_id()),
+                username: member.username,
+                role: wire::role(member.role),
+                active: member.active,
+                expelled: member.expelled,
+                email: member.email,
+            })
+            .collect(),
+    }))
+}
+
+/// `POST /organizations/{org}/members/{username}/expulsion`.
+pub(crate) async fn expel<P: IdentityPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams((organization, username)): PathParams<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let organization = wire::organization_id(&organization)?;
+    let ports = &*state.ports;
+    ExpelMember::new(
+        ports.accounts(),
+        ports.organizations(),
+        ports.events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(session.account_id, organization, &username)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `DELETE /organizations/{org}/members/{username}/expulsion`.
+pub(crate) async fn readmit<P: IdentityPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams((organization, username)): PathParams<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let organization = wire::organization_id(&organization)?;
+    let ports = &*state.ports;
+    ReadmitMember::new(
+        ports.accounts(),
+        ports.organizations(),
+        ports.events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(session.account_id, organization, &username)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}

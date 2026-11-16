@@ -1,0 +1,62 @@
+//! `/me`: who the session belongs to and where they belong (E13-3).
+
+use axum::Json;
+use axum::extract::State;
+use ceiba_identity::application::{ListMyOrganizations, ViewMyAccount};
+use serde::Serialize;
+
+use crate::error::ApiError;
+use crate::ports::IdentityPorts;
+use crate::session::CurrentSession;
+use crate::state::AppState;
+use crate::wire;
+
+#[derive(Serialize)]
+pub(crate) struct MeResponse {
+    account_id: String,
+    username: String,
+    email: Option<String>,
+    organizations: Vec<OrganizationResponse>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct OrganizationResponse {
+    id: String,
+    name: String,
+    role: &'static str,
+    expelled: bool,
+}
+
+/// `GET /me`: the account of the session and its organizations, so the
+/// client knows whom it shows and which organization to ask for things.
+pub(crate) async fn show<P: IdentityPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+) -> Result<Json<MeResponse>, ApiError> {
+    let ports = &*state.ports;
+    let account = ViewMyAccount::new(ports.accounts())
+        .execute(session.account_id)
+        .await?;
+    // The session was just authenticated with this account; it can only be
+    // missing if it vanished in between.
+    let Some(account) = account else {
+        return Err(ApiError::invalid_session());
+    };
+    let organizations = ListMyOrganizations::new(ports.organizations())
+        .execute(session.account_id)
+        .await?;
+    Ok(Json(MeResponse {
+        account_id: wire::id(account.account_id.as_id()),
+        username: account.username,
+        email: account.email,
+        organizations: organizations
+            .into_iter()
+            .map(|organization| OrganizationResponse {
+                id: wire::id(organization.id.as_id()),
+                name: organization.name,
+                role: wire::role(organization.role),
+                expelled: organization.expelled,
+            })
+            .collect(),
+    }))
+}
