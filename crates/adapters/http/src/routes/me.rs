@@ -2,12 +2,13 @@
 
 use axum::Json;
 use axum::extract::State;
+use axum::http::HeaderName;
 use ceiba_identity::application::{ListMyOrganizations, ViewMyAccount};
 use serde::Serialize;
 
 use crate::error::ApiError;
 use crate::ports::IdentityPorts;
-use crate::session::CurrentSession;
+use crate::session::{self, CurrentSession};
 use crate::state::AppState;
 use crate::wire;
 
@@ -29,10 +30,11 @@ pub(crate) struct OrganizationResponse {
 
 /// `GET /me`: the account of the session and its organizations, so the
 /// client knows whom it shows and which organization to ask for things.
+/// Personal data, so no cache keeps it.
 pub(crate) async fn show<P: IdentityPorts>(
     State(state): State<AppState<P>>,
     session: CurrentSession,
-) -> Result<Json<MeResponse>, ApiError> {
+) -> Result<([(HeaderName, String); 1], Json<MeResponse>), ApiError> {
     let ports = &*state.ports;
     let account = ViewMyAccount::new(ports.accounts())
         .execute(session.account_id)
@@ -45,7 +47,7 @@ pub(crate) async fn show<P: IdentityPorts>(
     let organizations = ListMyOrganizations::new(ports.organizations())
         .execute(session.account_id)
         .await?;
-    Ok(Json(MeResponse {
+    let body = MeResponse {
         account_id: wire::id(account.account_id.as_id()),
         username: account.username,
         email: account.email,
@@ -58,5 +60,6 @@ pub(crate) async fn show<P: IdentityPorts>(
                 expelled: organization.expelled,
             })
             .collect(),
-    }))
+    };
+    Ok(([session::no_store()], Json(body)))
 }

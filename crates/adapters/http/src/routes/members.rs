@@ -3,14 +3,14 @@
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderName, StatusCode};
 use ceiba_identity::application::{ExpelMember, ListMembers, ReadmitMember};
 use serde::Serialize;
 
 use crate::error::ApiError;
 use crate::json::PathParams;
 use crate::ports::IdentityPorts;
-use crate::session::CurrentSession;
+use crate::session::{self, CurrentSession};
 use crate::state::AppState;
 use crate::wire;
 
@@ -31,17 +31,18 @@ pub(crate) struct MemberResponse {
 
 /// `GET /organizations/{org}/members`: the members in the order the use case
 /// gives, with the email only where the use case lets the actor see it.
+/// Personal data, so no cache keeps it.
 pub(crate) async fn list<P: IdentityPorts>(
     State(state): State<AppState<P>>,
     session: CurrentSession,
     PathParams(organization): PathParams<String>,
-) -> Result<Json<MembersResponse>, ApiError> {
+) -> Result<([(HeaderName, String); 1], Json<MembersResponse>), ApiError> {
     let organization = wire::organization_id(&organization)?;
     let ports = &*state.ports;
     let members = ListMembers::new(ports.accounts(), ports.organizations())
         .execute(session.account_id, organization)
         .await?;
-    Ok(Json(MembersResponse {
+    let body = MembersResponse {
         members: members
             .into_iter()
             .map(|member| MemberResponse {
@@ -53,7 +54,8 @@ pub(crate) async fn list<P: IdentityPorts>(
                 email: member.email,
             })
             .collect(),
-    }))
+    };
+    Ok(([session::no_store()], Json(body)))
 }
 
 /// `POST /organizations/{org}/members/{username}/expulsion`.

@@ -92,6 +92,7 @@ Característica: Usar las cuentas desde el navegador
     Y la respuesta trae estas organizaciones:
       | nombre | rol   | estado |
       | Ceiba  | owner | activa |
+    Y la respuesta no se puede guardar en caché
 
   Escenario: Sin sesión, las consultas se rechazan
     Dado que "ana" ya fundó la organización "Ceiba"
@@ -122,6 +123,7 @@ Característica: Usar las cuentas desde el navegador
       | portátil    | activa | no     |
       | teléfono    | activa | sí     |
     Y la respuesta no contiene ningún token de sesión
+    Y la respuesta no se puede guardar en caché
 
   Escenario: Cerrar la sesión actual la revoca y borra la cookie
     Dado que "ana" ya fundó la organización "Ceiba"
@@ -185,6 +187,7 @@ Característica: Usar las cuentas desde el navegador
       | nombre | rol     | estado | correo           |
       | ana    | owner   | activa |                  |
       | luis   | miembro | activa | luis@ejemplo.com |
+    Y la respuesta no se puede guardar en caché
 
   Escenario: El owner ve el código del equipo y puede regenerarlo
     Dado que "ana" ya fundó la organización "Ceiba"

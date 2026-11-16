@@ -93,15 +93,16 @@ pub(crate) struct SessionResponse {
 
 /// `GET /sessions`: every session of the account, in the order the use
 /// case gives (active first, newest first), with the current one marked.
+/// It tells where and when the person signed in, so no cache keeps it.
 pub(crate) async fn list<P: IdentityPorts>(
     State(state): State<AppState<P>>,
     session: CurrentSession,
-) -> Result<Json<SessionsResponse>, ApiError> {
+) -> Result<Response, ApiError> {
     let ports = &*state.ports;
     let sessions = ListSessions::new(ports.sessions(), ports.clock())
         .execute(session.account_id)
         .await?;
-    Ok(Json(SessionsResponse {
+    let body = SessionsResponse {
         sessions: sessions
             .into_iter()
             .map(|summary| SessionResponse {
@@ -114,7 +115,8 @@ pub(crate) async fn list<P: IdentityPorts>(
                 current: summary.id == session.session_id,
             })
             .collect(),
-    }))
+    };
+    Ok(([session::no_store()], Json(body)).into_response())
 }
 
 /// `DELETE /sessions/current`: closes the session of this request and tells
