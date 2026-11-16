@@ -74,6 +74,7 @@ pub enum ConfigError {
     UnsupportedDatabaseUrl,
     InvalidListen(String),
     InvalidInsecureCookies(String),
+    InvalidAllowedOrigin(String),
     InvalidClientIpHeader(String),
     InvalidMaxPasswordChecks(String),
 }
@@ -99,6 +100,11 @@ impl fmt::Display for ConfigError {
                 "{INSECURE_COOKIES} must be 1 (cookies without Secure, to develop \
                  without HTTPS) or 0, not {value:?}"
             ),
+            Self::InvalidAllowedOrigin(value) => write!(
+                formatter,
+                "{ALLOWED_ORIGINS} must list origins such as https://ui.example:8443 \
+                 (scheme, host and optional port, with no path), not {value:?}"
+            ),
             Self::InvalidClientIpHeader(value) => write!(
                 formatter,
                 "{CLIENT_IP_HEADER} must be a valid HTTP header name such as \
@@ -113,6 +119,46 @@ impl fmt::Display for ConfigError {
 }
 
 impl std::error::Error for ConfigError {}
+
+/// Whether `text` is a serialized origin (RFC 6454): `http` or `https`, a
+/// host and an optional port, and nothing else. A browser sends exactly
+/// that in `Origin`, so an entry with a path or a user would never match
+/// and would only hide a mistake in the configuration.
+fn is_origin(text: &str) -> bool {
+    let Some((scheme, authority)) = text.split_once("://") else {
+        return false;
+    };
+    if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) {
+        return false;
+    }
+    // A bracketed IPv6 host may hold colons; the port follows the bracket.
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(rest) => match rest.split_once(']') {
+            Some((address, after)) => match after {
+                "" => (address, None),
+                _ => match after.strip_prefix(':') {
+                    Some(port) => (address, Some(port)),
+                    None => return false,
+                },
+            },
+            None => return false,
+        },
+        None => match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
+    };
+    let host_ok = if authority.starts_with('[') {
+        host.parse::<std::net::Ipv6Addr>().is_ok()
+    } else {
+        !host.is_empty()
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+    };
+    let port_ok = port.is_none_or(|port| port.parse::<u16>().is_ok());
+    host_ok && port_ok
+}
 
 /// Reads the configuration through `vars`, which looks a variable up by
 /// name (the process environment in `main`, a map in the tests).
@@ -144,9 +190,16 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
                 .split(',')
                 .map(str::trim)
                 .filter(|origin| !origin.is_empty())
-                .map(str::to_owned)
-                .collect()
+                .map(|origin| {
+                    if is_origin(origin) {
+                        Ok(origin.to_owned())
+                    } else {
+                        Err(ConfigError::InvalidAllowedOrigin(origin.to_owned()))
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()
         })
+        .transpose()?
         .unwrap_or_default();
 
     // The adapter drops a name it cannot parse and falls back to the
@@ -283,6 +336,40 @@ mod tests {
         );
         let config = with_url(&[(ALLOWED_ORIGINS, " , ")]).unwrap();
         assert!(config.allowed_origins.is_empty());
+    }
+
+    #[test]
+    fn allowed_origins_refuse_what_is_not_an_origin() {
+        for value in [
+            "https://ui.example/app",
+            "https://ui.example/",
+            "https://ui.example?x=1",
+            "https://ui.example#top",
+            "https://user@ui.example",
+            "ftp://ui.example",
+            "ui.example",
+            "https://",
+            "https://ui.example:",
+            "https://ui.example:port",
+            "https://ui example",
+            "null",
+        ] {
+            assert_eq!(
+                with_url(&[(ALLOWED_ORIGINS, &format!("http://localhost:3000, {value}"))]),
+                Err(ConfigError::InvalidAllowedOrigin(value.to_owned())),
+                "{value:?} is not an origin"
+            );
+        }
+    }
+
+    #[test]
+    fn allowed_origins_take_ipv6_and_ports() {
+        let config =
+            with_url(&[(ALLOWED_ORIGINS, "http://[::1]:3000,HTTPS://UI.example")]).unwrap();
+        assert_eq!(
+            config.allowed_origins,
+            ["http://[::1]:3000", "HTTPS://UI.example"]
+        );
     }
 
     #[test]
