@@ -13,12 +13,15 @@ workspace = true
 axum.workspace = true
 ceiba-identity.workspace = true
 ceiba-kernel.workspace = true
+ceiba-projects.workspace = true
 serde.workspace = true
 # The cap on password checks at the same time (E1-11, D28).
 tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
 ceiba-identity = { workspace = true, features = ["testing"] }
+ceiba-integration.workspace = true
+ceiba-projects = { workspace = true, features = ["testing"] }
 cucumber.workspace = true
 serde_json.workspace = true
 # `time`: the scenarios wait, with a deadline, for requests held inside a

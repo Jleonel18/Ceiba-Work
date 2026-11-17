@@ -1,6 +1,8 @@
 use super::authorization::may_view;
 use super::ports::{OrganizationAccess, ProjectRepository, StorageError};
-use crate::domain::{AccountId, OrganizationId, Project, ProjectKey, Role};
+use crate::domain::{
+    AccountId, OrganizationId, OrganizationStanding, Project, ProjectId, ProjectKey, Role,
+};
 
 /// A project the actor switched to, with the actor's role in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,21 +60,51 @@ where
         if !standing.may_work() {
             return Err(OpenProjectError::NotAllowed);
         }
-        // A text that is not a valid key belongs to no project.
         let key = ProjectKey::new(key).map_err(|_| OpenProjectError::NotFound)?;
         let project = self
             .projects
             .find_by_key(organization, &key)
             .await?
             .ok_or(OpenProjectError::NotFound)?;
+        self.opened(actor, &standing, project).await
+    }
+
+    /// The project of `organization` with this identifier, if `actor` is a
+    /// member of it. For the callers that hold the identifier, which stays
+    /// valid when the key changes (E2-4, D30). A project of another
+    /// organization is not found, as one that does not exist.
+    pub async fn execute_by_id(
+        &self,
+        actor: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+    ) -> Result<OpenedProject, OpenProjectError> {
+        let standing = self.organizations.standing(actor, organization).await?;
+        if !standing.may_work() {
+            return Err(OpenProjectError::NotAllowed);
+        }
+        let project = self
+            .projects
+            .find_by_id(project)
+            .await?
+            .filter(|project| project.organization_id() == organization)
+            .ok_or(OpenProjectError::NotFound)?;
+        self.opened(actor, &standing, project).await
+    }
+
+    /// The same answer for a project the actor is not a member of, or whose
+    /// membership no longer counts, whichever way it was found.
+    async fn opened(
+        &self,
+        actor: AccountId,
+        standing: &OrganizationStanding,
+        project: Project,
+    ) -> Result<OpenedProject, OpenProjectError> {
         let membership = self
             .projects
             .find_membership(project.id(), actor)
             .await?
-            // A membership granted before its current admission no longer
-            // counts, even before it is removed (D25); nor one whose role
-            // may not view the project (D26).
-            .filter(|membership| may_view(membership, &standing))
+            .filter(|membership| may_view(membership, standing))
             .ok_or(OpenProjectError::NotFound)?;
         Ok(OpenedProject {
             role: membership.role(),

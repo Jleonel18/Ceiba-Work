@@ -12,7 +12,8 @@ use std::collections::HashMap;
 
 use ceiba_projects::application::{
     AddProjectMemberError, ChangeProjectMemberRoleError, CreateProjectError, ListMyProjectsError,
-    OpenProjectError, OpenedProject, ProjectPermission, ProjectSummary, RemoveProjectMemberError,
+    ListProjectMembersError, OpenProjectError, OpenedProject, ProjectMember, ProjectPermission,
+    ProjectSummary, RemoveProjectMemberError,
 };
 use ceiba_projects::domain::{AccountId, OrganizationId};
 use ceiba_projects::testing::InMemoryProjectRepository;
@@ -40,6 +41,8 @@ pub struct ProjectsWorld {
     pub project_list: Option<Result<Vec<ProjectSummary>, ListMyProjectsError>>,
     /// Result of the last attempt to open a project (E2-2).
     pub opened: Option<Result<OpenedProject, OpenProjectError>>,
+    /// Result of the last attempt to list the members of a project (E3-1).
+    pub member_list: Option<Result<Vec<ProjectMember>, ListProjectMembersError>>,
     /// Result of the last attempt to add or remove a member (E3-1), or to
     /// change its role (E3-2).
     pub member_operation: Option<Result<(), MemberRejection>>,

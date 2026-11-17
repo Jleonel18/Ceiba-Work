@@ -6,7 +6,7 @@
 //! decision. Permissions, and whatever must be atomic, are decided by the
 //! use cases and their saves (D22, D25, D26).
 //!
-//! It is generic over the ports ([`IdentityPorts`]), so it knows nothing of
+//! It is generic over the ports ([`IdentityPorts`] and [`ProjectPorts`]), so it knows nothing of
 //! PostgreSQL or Argon2id: the composition root (`apps/server`) plugs in the
 //! real adapters, and the scenarios plug in the in-memory ones.
 //!
@@ -39,5 +39,5 @@ mod throttle;
 mod wire;
 
 pub use config::{HttpConfig, InternalErrorHook};
-pub use ports::IdentityPorts;
+pub use ports::{IdentityPorts, ProjectPorts};
 pub use routes::{API_PREFIX, router};

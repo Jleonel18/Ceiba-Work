@@ -1,11 +1,12 @@
-//! The real implementations of the identity ports the HTTP adapter calls
-//! the use cases with.
+//! The real implementations of the identity and projects ports the HTTP
+//! adapter calls the use cases with.
 
-use ceiba_http::IdentityPorts;
+use ceiba_http::{IdentityPorts, ProjectPorts};
 use std::sync::Arc;
 
 use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublisher, StorageError};
 use ceiba_identity::domain::IdentityEvent;
+use ceiba_integration::IdentityOrganizationAccess;
 use ceiba_kernel::{SystemClock, UuidV7Generator};
 use ceiba_projects::application::ports::{
     EventPublisher as ProjectsEventPublisher, StorageError as ProjectsStorageError,
@@ -14,8 +15,8 @@ use ceiba_projects::domain::ProjectEvent;
 use ceiba_security::{Argon2idPasswordHasher, RandomSessionTokens, RandomTeamCodeGenerator};
 use ceiba_storage_sql::postgres::{
     PostgresAccountRepository, PostgresKnownDeviceRepository, PostgresLoginAttemptRepository,
-    PostgresOrganizationRepository, PostgresPasswordResetRepository, PostgresSessionRepository,
-    PostgresStorage,
+    PostgresOrganizationRepository, PostgresPasswordResetRepository, PostgresProjectRepository,
+    PostgresSessionRepository, PostgresStorage,
 };
 
 use tokio::sync::Notify;
@@ -64,6 +65,10 @@ impl ProjectsEventPublisher for DeliveryWaker {
     }
 }
 
+/// What projects asks of identity, over the same PostgreSQL repositories.
+type PostgresOrganizationAccess =
+    IdentityOrganizationAccess<PostgresAccountRepository, PostgresOrganizationRepository>;
+
 /// The server's ports: PostgreSQL, Argon2id kept off the async workers, the
 /// random source of the system and its clock.
 #[derive(Debug)]
@@ -74,6 +79,8 @@ pub struct ServerPorts {
     password_resets: PostgresPasswordResetRepository,
     login_attempts: PostgresLoginAttemptRepository,
     known_devices: PostgresKnownDeviceRepository,
+    projects: PostgresProjectRepository,
+    access: PostgresOrganizationAccess,
     hasher: YieldingPasswordHasher<Argon2idPasswordHasher>,
     tokens: RandomSessionTokens,
     team_codes: RandomTeamCodeGenerator,
@@ -93,6 +100,8 @@ impl ServerPorts {
             password_resets: storage.password_resets(),
             login_attempts: storage.login_attempts(),
             known_devices: storage.known_devices(),
+            projects: storage.projects(),
+            access: IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
             hasher: YieldingPasswordHasher::new(Argon2idPasswordHasher::default()),
             tokens: RandomSessionTokens,
             team_codes: RandomTeamCodeGenerator,
@@ -152,5 +161,23 @@ impl IdentityPorts for ServerPorts {
     }
     fn ids(&self) -> &Self::Ids {
         &self.ids
+    }
+}
+
+impl ProjectPorts for ServerPorts {
+    type Projects = PostgresProjectRepository;
+    type Access = PostgresOrganizationAccess;
+    // The same waker as identity's: any stored event shortens the wait of
+    // the delivery (D29).
+    type ProjectEvents = DeliveryWaker;
+
+    fn projects(&self) -> &Self::Projects {
+        &self.projects
+    }
+    fn organization_access(&self) -> &Self::Access {
+        &self.access
+    }
+    fn project_events(&self) -> &Self::ProjectEvents {
+        &self.events
     }
 }

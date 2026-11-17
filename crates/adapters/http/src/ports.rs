@@ -4,6 +4,9 @@ use ceiba_identity::application::ports::{
     SessionTokens, TeamCodeGenerator,
 };
 use ceiba_kernel::{Clock, IdGenerator};
+use ceiba_projects::application::ports::{
+    EventPublisher as ProjectEventPublisher, OrganizationAccess, ProjectRepository,
+};
 
 /// The implementations of the identity ports the adapter calls the use
 /// cases with.
@@ -41,4 +44,27 @@ pub trait IdentityPorts: Send + Sync + 'static {
     fn events(&self) -> &Self::Events;
     fn clock(&self) -> &Self::Clock;
     fn ids(&self) -> &Self::Ids;
+}
+
+/// The implementations of the ports of the projects module (D30), on top
+/// of [`IdentityPorts`].
+///
+/// It extends the identity bundle instead of being a second one the router
+/// is generic over: the session cookie is checked with identity's ports on
+/// every request, and the clock and the identifier generator are the same
+/// kernel ports for every module, so one bundle carries them once and every
+/// handler keeps a single type parameter. The composition root implements
+/// both traits on one type; the scenarios do the same.
+///
+/// `OrganizationAccess` is where the two modules meet: projects never
+/// imports identity, so the composition root plugs in the bridge of
+/// `ceiba-integration` over identity's repositories.
+pub trait ProjectPorts: IdentityPorts {
+    type Projects: ProjectRepository + Send + Sync;
+    type Access: OrganizationAccess + Send + Sync;
+    type ProjectEvents: ProjectEventPublisher + Send + Sync;
+
+    fn projects(&self) -> &Self::Projects;
+    fn organization_access(&self) -> &Self::Access;
+    fn project_events(&self) -> &Self::ProjectEvents;
 }

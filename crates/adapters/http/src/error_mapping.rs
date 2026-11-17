@@ -23,6 +23,12 @@ use ceiba_identity::domain::{
     EmailViolation, OrganizationNameViolation, PasswordPolicyViolation, UsernameViolation,
 };
 use ceiba_kernel::Timestamp;
+use ceiba_projects::application::ports::StorageError as ProjectsStorageError;
+use ceiba_projects::application::{
+    AddProjectMemberError, ChangeProjectMemberRoleError, CreateProjectError, ListMyProjectsError,
+    ListProjectMembersError, OpenProjectError, RemoveProjectMemberError,
+};
+use ceiba_projects::domain::{ProjectKeyViolation, ProjectNameViolation};
 
 use crate::error::ApiError;
 use crate::throttle::retry_after_seconds;
@@ -45,6 +51,12 @@ fn account_not_found() -> ApiError {
 
 impl From<StorageError> for ApiError {
     fn from(error: StorageError) -> Self {
+        Self::internal(format!("storage: {}", error.message))
+    }
+}
+
+impl From<ProjectsStorageError> for ApiError {
+    fn from(error: ProjectsStorageError) -> Self {
         Self::internal(format!("storage: {}", error.message))
     }
 }
@@ -268,6 +280,132 @@ impl From<ReadmitMemberError> for ApiError {
             ReadmitMemberError::NotExpelled => conflict("not_expelled"),
             ReadmitMemberError::Changed => changed_meanwhile(),
             ReadmitMemberError::Storage(error) => error.into(),
+        }
+    }
+}
+
+/// The project does not exist, belongs to another organization, or the
+/// person is not a member of it (D24): one answer for all, so nobody learns
+/// which projects exist. Also the answer to an identifier that is not even
+/// a UUID.
+pub(crate) fn project_not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "project_not_found")
+}
+
+/// The account is not a member of the project, or its access no longer
+/// counts (D25), or its identifier is not even a UUID.
+pub(crate) fn project_member_not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "project_member_not_found")
+}
+
+/// A template the server does not have (only Scrum in the MVP, D23).
+pub(crate) fn template_not_available() -> ApiError {
+    unprocessable("template_not_available")
+}
+
+pub(crate) fn unknown_project_role() -> ApiError {
+    unprocessable("unknown_project_role")
+}
+
+impl From<ProjectNameViolation> for ApiError {
+    fn from(violation: ProjectNameViolation) -> Self {
+        unprocessable(match violation {
+            ProjectNameViolation::Missing => "project_name_missing",
+            ProjectNameViolation::TooLong => "project_name_too_long",
+        })
+    }
+}
+
+impl From<ProjectKeyViolation> for ApiError {
+    fn from(violation: ProjectKeyViolation) -> Self {
+        unprocessable(match violation {
+            ProjectKeyViolation::TooShort => "project_key_too_short",
+            ProjectKeyViolation::TooLong => "project_key_too_long",
+            ProjectKeyViolation::InvalidCharacter => "project_key_invalid_character",
+            ProjectKeyViolation::StartsWithDigit => "project_key_starts_with_digit",
+        })
+    }
+}
+
+impl From<CreateProjectError> for ApiError {
+    fn from(error: CreateProjectError) -> Self {
+        match error {
+            CreateProjectError::NotAllowed => Self::not_allowed(),
+            CreateProjectError::Name(violation) => violation.into(),
+            CreateProjectError::Key(violation) => violation.into(),
+            CreateProjectError::KeyTaken => conflict("project_key_taken"),
+            CreateProjectError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ListMyProjectsError> for ApiError {
+    fn from(error: ListMyProjectsError) -> Self {
+        match error {
+            ListMyProjectsError::NotAllowed => Self::not_allowed(),
+            ListMyProjectsError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<OpenProjectError> for ApiError {
+    fn from(error: OpenProjectError) -> Self {
+        match error {
+            OpenProjectError::NotAllowed => Self::not_allowed(),
+            OpenProjectError::NotFound => project_not_found(),
+            OpenProjectError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ListProjectMembersError> for ApiError {
+    fn from(error: ListProjectMembersError) -> Self {
+        match error {
+            ListProjectMembersError::NotAllowed => Self::not_allowed(),
+            ListProjectMembersError::NotFound => project_not_found(),
+            ListProjectMembersError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<AddProjectMemberError> for ApiError {
+    fn from(error: AddProjectMemberError) -> Self {
+        match error {
+            AddProjectMemberError::NotAllowed => Self::not_allowed(),
+            AddProjectMemberError::NotFound => project_not_found(),
+            AddProjectMemberError::NotInOrganization => {
+                unprocessable("account_not_in_organization")
+            }
+            AddProjectMemberError::AlreadyMember => conflict("already_project_member"),
+            AddProjectMemberError::Changed => changed_meanwhile(),
+            AddProjectMemberError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ChangeProjectMemberRoleError> for ApiError {
+    fn from(error: ChangeProjectMemberRoleError) -> Self {
+        match error {
+            ChangeProjectMemberRoleError::NotAllowed => Self::not_allowed(),
+            ChangeProjectMemberRoleError::NotFound => project_not_found(),
+            ChangeProjectMemberRoleError::NotMember => project_member_not_found(),
+            ChangeProjectMemberRoleError::SameRole => conflict("same_project_role"),
+            ChangeProjectMemberRoleError::LastAdmin => conflict("last_project_admin"),
+            ChangeProjectMemberRoleError::Changed => changed_meanwhile(),
+            ChangeProjectMemberRoleError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<RemoveProjectMemberError> for ApiError {
+    fn from(error: RemoveProjectMemberError) -> Self {
+        match error {
+            RemoveProjectMemberError::NotAllowed => Self::not_allowed(),
+            RemoveProjectMemberError::NotFound => project_not_found(),
+            RemoveProjectMemberError::NotMember => project_member_not_found(),
+            RemoveProjectMemberError::LastAdmin => conflict("last_project_admin"),
+            RemoveProjectMemberError::Changed => changed_meanwhile(),
+            RemoveProjectMemberError::Storage(error) => error.into(),
         }
     }
 }

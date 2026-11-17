@@ -941,6 +941,12 @@ fn role_in_api(role: &str) -> &str {
 #[then("la respuesta trae estos miembros:")]
 async fn answer_has_members(world: &mut HttpWorld, step: &Step) {
     let table = step.table.as_ref().expect("a table of members");
+    // The members of a project (D30) have two columns, those of the
+    // organization four.
+    if table.rows[0].len() == 2 {
+        answer_has_project_members(world, table).await;
+        return;
+    }
     let expected: Vec<Vec<String>> = table
         .rows
         .iter()
@@ -1556,4 +1562,355 @@ async fn sends_body_of(world: &mut HttpWorld, line: String, size: usize) {
     };
     let answer = send(&world.app, call).await;
     world.last = Some(answer);
+}
+
+// ---------------------------------------------------------------------------
+// Projects (E2-1, E2-2, E3-1, E3-2, E3-3; D30)
+// ---------------------------------------------------------------------------
+
+fn projects_path(world: &HttpWorld) -> String {
+    format!("/organizations/{}/projects", organization(world))
+}
+
+/// The identifier the API gave the project with this key.
+fn project_path(world: &HttpWorld, key: &str) -> String {
+    let id = world
+        .projects
+        .get(key)
+        .unwrap_or_else(|| panic!("no project {key:?} was created"));
+    format!("{}/{id}", projects_path(world))
+}
+
+async fn account_id_text(world: &HttpWorld, username: &str) -> String {
+    account_named(world, username)
+        .await
+        .id()
+        .as_id()
+        .to_string()
+}
+
+fn create_project_call(path: String, name: &str, key: &str, template: &str) -> Call<'static> {
+    Call {
+        body: Some(json!({ "name": name, "key": key, "template": template })),
+        ..Call::new(Method::POST, path)
+    }
+}
+
+/// Creates a project from the browser of `username` and remembers its
+/// identifier when it was created.
+async fn create_project(
+    world: &mut HttpWorld,
+    username: &str,
+    name: &str,
+    key: &str,
+    template: &str,
+) -> Answer {
+    let call = create_project_call(projects_path(world), name, key, template);
+    let answer = send_from(world, username, call).await;
+    if answer.status == 201 {
+        let id = answer.json.as_ref().unwrap()["project_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        world.projects.insert(key.to_owned(), id);
+    }
+    answer
+}
+
+async fn add_member(
+    world: &mut HttpWorld,
+    actor: &str,
+    username: &str,
+    key: &str,
+    role: &str,
+) -> Answer {
+    let account_id = account_id_text(world, username).await;
+    let call = Call {
+        body: Some(json!({ "account_id": account_id, "role": role })),
+        ..Call::new(
+            Method::POST,
+            format!("{}/members", project_path(world, key)),
+        )
+    };
+    send_from(world, actor, call).await
+}
+
+#[given(expr = "que {string} y {string} se registraron en {string} con el código del equipo")]
+async fn two_registered_with_team_code(
+    world: &mut HttpWorld,
+    first: String,
+    second: String,
+    _organization_name: String,
+) {
+    let organization_id = OrganizationId::new(organization(world).parse().unwrap());
+    let team_code = world
+        .ports
+        .organizations
+        .find_by_id(organization_id)
+        .await
+        .unwrap()
+        .expect("the organization exists")
+        .team_code()
+        .to_string();
+    for username in [first, second] {
+        let answer = send(&world.app, register_call(&team_code, &username)).await;
+        assert_eq!(answer.status, 201, "{}", answer.text);
+    }
+}
+
+#[given(expr = "que {string}, {string} y {string} iniciaron sesión, cada uno en su navegador")]
+async fn three_logged_in(world: &mut HttpWorld, first: String, second: String, third: String) {
+    for username in [first, second, third] {
+        let answer = log_in_from(world, &username, &username).await;
+        assert_eq!(answer.status, 201, "{}", answer.text);
+    }
+}
+
+#[given(expr = "que {string} expulsó a {string} de {string}")]
+async fn expelled_from(
+    world: &mut HttpWorld,
+    actor: String,
+    username: String,
+    _organization_name: String,
+) {
+    let call = Call::new(Method::POST, expulsion_path(world, &username));
+    let answer = send_from(world, &actor, call).await;
+    assert_eq!(answer.status, 204, "{}", answer.text);
+}
+
+#[when(expr = "{string} crea el proyecto {string} con la clave {string} y la plantilla {string}")]
+async fn creates_project(
+    world: &mut HttpWorld,
+    username: String,
+    name: String,
+    key: String,
+    template: String,
+) {
+    let answer = create_project(world, &username, &name, &key, &template).await;
+    world.last = Some(answer);
+}
+
+#[given(expr = "que {string} creó el proyecto {string} con la clave {string}")]
+async fn created_project(world: &mut HttpWorld, username: String, name: String, key: String) {
+    let answer = create_project(world, &username, &name, &key, "scrum").await;
+    assert_eq!(answer.status, 201, "{}", answer.text);
+}
+
+#[when(
+    expr = "un navegador sin sesión crea el proyecto {string} con la clave {string} en {string}"
+)]
+async fn anonymous_creates_project(
+    world: &mut HttpWorld,
+    name: String,
+    key: String,
+    _organization_name: String,
+) {
+    let call = create_project_call(projects_path(world), &name, &key, "scrum");
+    world.last = Some(send(&world.app, call).await);
+}
+
+#[when(expr = "{string} crea un proyecto en una organización que no existe")]
+async fn creates_project_in_nowhere(world: &mut HttpWorld, username: String) {
+    let nowhere = Id::new_v7(world.ports.clock.now());
+    let path = format!("/organizations/{nowhere}/projects");
+    let call = create_project_call(path, "Aplicación móvil", "APP", "scrum");
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[then(expr = "la respuesta trae el identificador del proyecto y la clave {string}")]
+async fn answer_has_project_id_and_key(world: &mut HttpWorld, key: String) {
+    let json = last_json(world);
+    assert_identifier(json["project_id"].as_str().unwrap());
+    assert_eq!(json["key"], key);
+}
+
+#[when(expr = "{string} consulta sus proyectos")]
+async fn lists_projects(world: &mut HttpWorld, username: String) {
+    let call = Call::new(Method::GET, projects_path(world));
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[then(expr = "{string} ve el proyecto {string} entre los suyos con el papel {string}")]
+async fn sees_project_with_role(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    role: String,
+) {
+    let call = Call::new(Method::GET, projects_path(world));
+    let answer = send_from(world, &username, call).await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+    let projects = answer.json.as_ref().unwrap()["projects"]
+        .as_array()
+        .unwrap();
+    let project = projects
+        .iter()
+        .find(|project| project["key"] == key)
+        .unwrap_or_else(|| panic!("{username:?} does not see {key:?}: {}", answer.text));
+    assert_eq!(project["role"], role);
+}
+
+#[then("la respuesta trae estos proyectos:")]
+async fn answer_has_projects(world: &mut HttpWorld, step: &Step) {
+    let table = step.table.as_ref().expect("a table of projects");
+    let expected: Vec<Vec<String>> = table.rows.iter().skip(1).cloned().collect();
+    let projects = last_json(world)["projects"]
+        .as_array()
+        .expect("a list of projects");
+    let seen: Vec<Vec<String>> = projects
+        .iter()
+        .map(|project| {
+            assert_identifier(project["project_id"].as_str().unwrap());
+            ["key", "name", "role"]
+                .map(|field| project[field].as_str().unwrap().to_owned())
+                .to_vec()
+        })
+        .collect();
+    assert_eq!(seen, expected);
+}
+
+async fn open_project(world: &mut HttpWorld, username: &str, key: &str) -> Answer {
+    let call = Call::new(Method::GET, project_path(world, key));
+    send_from(world, username, call).await
+}
+
+#[when(expr = "{string} abre el proyecto {string}")]
+async fn opens_project(world: &mut HttpWorld, username: String, key: String) {
+    let answer = open_project(world, &username, &key).await;
+    world.last = Some(answer);
+}
+
+#[when(expr = "{string} abre un proyecto que no existe")]
+async fn opens_missing_project(world: &mut HttpWorld, username: String) {
+    let nowhere = Id::new_v7(world.ports.clock.now());
+    let call = Call::new(Method::GET, format!("{}/{nowhere}", projects_path(world)));
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[then(
+    expr = "{string} abre el proyecto {string} y el servidor responde {int} con el error {string}"
+)]
+async fn opens_project_and_is_refused(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    status: u16,
+    code: String,
+) {
+    let answer = open_project(world, &username, &key).await;
+    assert_eq!(answer.status, status, "{}", answer.text);
+    assert_eq!(
+        answer.json,
+        Some(json!({ "error": { "code": code } })),
+        "{}",
+        answer.text
+    );
+}
+
+#[then(
+    expr = "la respuesta trae el proyecto {string} con la clave {string}, la plantilla {string} y el papel {string}"
+)]
+async fn answer_has_project(
+    world: &mut HttpWorld,
+    name: String,
+    key: String,
+    template: String,
+    role: String,
+) {
+    let json = last_json(world);
+    assert_identifier(json["project_id"].as_str().unwrap());
+    assert_eq!(json["name"], name);
+    assert_eq!(json["key"], key);
+    assert_eq!(json["template"], template);
+    assert_eq!(json["role"], role);
+}
+
+#[when(expr = "{string} añade a {string} al proyecto {string} con el papel {string}")]
+async fn adds_member(
+    world: &mut HttpWorld,
+    actor: String,
+    username: String,
+    key: String,
+    role: String,
+) {
+    let answer = add_member(world, &actor, &username, &key, &role).await;
+    world.last = Some(answer);
+}
+
+#[given(expr = "que {string} añadió a {string} al proyecto {string} con el papel {string}")]
+async fn added_member(
+    world: &mut HttpWorld,
+    actor: String,
+    username: String,
+    key: String,
+    role: String,
+) {
+    let answer = add_member(world, &actor, &username, &key, &role).await;
+    assert_eq!(answer.status, 201, "{}", answer.text);
+}
+
+#[when(expr = "{string} consulta los miembros del proyecto {string}")]
+async fn lists_project_members(world: &mut HttpWorld, username: String, key: String) {
+    let call = Call::new(
+        Method::GET,
+        format!("{}/members", project_path(world, &key)),
+    );
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+/// The members of a project, in no particular order (D30 does not fix one).
+async fn answer_has_project_members(world: &mut HttpWorld, table: &cucumber::gherkin::Table) {
+    let mut expected: Vec<Vec<String>> = table.rows.iter().skip(1).cloned().collect();
+    let members = last_json(world)["members"]
+        .as_array()
+        .expect("a list of members")
+        .clone();
+    let mut seen = Vec::new();
+    for member in &members {
+        let account_id = member["account_id"].as_str().unwrap();
+        let account = world
+            .ports
+            .accounts
+            .inner
+            .find_by_id(AccountId::new(account_id.parse().unwrap()))
+            .await
+            .unwrap()
+            .expect("the member has an account");
+        seen.push(vec![
+            account.username().as_str().to_owned(),
+            member["role"].as_str().unwrap().to_owned(),
+        ]);
+    }
+    seen.sort();
+    expected.sort();
+    assert_eq!(seen, expected);
+}
+
+#[when(expr = "{string} cambia el papel de {string} en el proyecto {string} a {string}")]
+async fn changes_member_role(
+    world: &mut HttpWorld,
+    actor: String,
+    username: String,
+    key: String,
+    role: String,
+) {
+    let account_id = account_id_text(world, &username).await;
+    let call = Call {
+        body: Some(json!({ "role": role })),
+        ..Call::new(
+            Method::PUT,
+            format!("{}/members/{account_id}", project_path(world, &key)),
+        )
+    };
+    world.last = Some(send_from(world, &actor, call).await);
+}
+
+#[when(expr = "{string} quita a {string} del proyecto {string}")]
+async fn removes_member(world: &mut HttpWorld, actor: String, username: String, key: String) {
+    let account_id = account_id_text(world, &username).await;
+    let call = Call::new(
+        Method::DELETE,
+        format!("{}/members/{account_id}", project_path(world, &key)),
+    );
+    world.last = Some(send_from(world, &actor, call).await);
 }

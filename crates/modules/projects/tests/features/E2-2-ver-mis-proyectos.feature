@@ -65,6 +65,24 @@ Característica: Ver mis proyectos y cambiar de uno a otro
     Cuando "ana" abre en "Globex" el proyecto "APP"
     Entonces abre el proyecto "APP" con el nombre "Aplicación de Globex"
 
+  # La API abre el proyecto por su identificador, no por su clave (D30).
+
+  Escenario: Abro un proyecto por su identificador
+    Cuando "ana" abre en "Acme" por su identificador el proyecto "WEB" de "Acme"
+    Entonces abre el proyecto "WEB" con el nombre "Web corporativa"
+    Y su papel en el proyecto es admin
+
+  Escenario: El identificador de un proyecto de otra organización no abre nada
+    Dado la organización "Globex"
+    Y que "ana" puede crear proyectos en "Globex"
+    Y que "ana" creó en "Globex" el proyecto "Aplicación de Globex" con la clave "APP"
+    Cuando "ana" abre en "Acme" por su identificador el proyecto "APP" de "Globex"
+    Entonces la apertura se rechaza porque el proyecto no se encuentra
+
+  Escenario: Por su identificador tampoco se abre un proyecto que no es mío
+    Cuando "luis" abre en "Acme" por su identificador el proyecto "APP" de "Acme"
+    Entonces la apertura se rechaza porque el proyecto no se encuentra
+
   Esquema del escenario: No se abre un proyecto que no es mío, y no se distingue de uno que no existe
     Cuando "luis" abre en "Acme" el proyecto "<clave>"
     Entonces la apertura se rechaza porque el proyecto no se encuentra

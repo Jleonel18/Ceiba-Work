@@ -102,6 +102,9 @@ pub struct HttpWorld {
     pub organization: Option<String>,
     /// The last one-time code to reset a password the API handed out.
     pub reset_code: Option<String>,
+    /// The identifier the API gave each project the scenario created, by
+    /// key: the routes of projects carry identifiers, not keys (D30).
+    pub projects: HashMap<String, String>,
 }
 
 /// More password checks at once than any scenario sends.
@@ -135,6 +138,7 @@ impl HttpWorld {
             in_flight: Vec::new(),
             organization: None,
             reset_code: None,
+            projects: HashMap::new(),
         }
     }
 

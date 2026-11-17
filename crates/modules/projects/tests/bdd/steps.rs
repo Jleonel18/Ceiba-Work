@@ -5,9 +5,9 @@ use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::application::ports::{OrganizationAccess, ProjectRepository};
 use ceiba_projects::application::{
     AddProjectMember, ChangeProjectMemberRole, CheckProjectPermission, CreateProject,
-    CreateProjectCommand, CreateProjectError, ListMyProjects, ListMyProjectsError, OpenProject,
-    OpenProjectError, ProjectPermission, RefreshOrganizationStanding,
-    RemoveFromOrganizationProjects, RemoveProjectMember,
+    CreateProjectCommand, CreateProjectError, ListMyProjects, ListMyProjectsError,
+    ListProjectMembers, ListProjectMembersError, OpenProject, OpenProjectError, ProjectPermission,
+    RefreshOrganizationStanding, RemoveFromOrganizationProjects, RemoveProjectMember,
 };
 use ceiba_projects::domain::{
     AccountId, OrganizationId, Project, ProjectAction, ProjectEvent, ProjectId, ProjectKey,
@@ -405,6 +405,8 @@ async fn lists_projects(world: &mut ProjectsWorld, username: String, organizatio
     let result = ListMyProjects::new(&world.projects, &world.organization_access)
         .execute(actor, organization)
         .await;
+    // Only the latest query counts for «la consulta se rechaza».
+    world.member_list = None;
     world.project_list = Some(result);
 }
 
@@ -444,8 +446,20 @@ async fn sees_no_projects(world: &mut ProjectsWorld) {
     assert_eq!(listed, Ok(vec![]));
 }
 
-#[then("la consulta se rechaza porque no tiene permiso")]
-async fn list_not_allowed(world: &mut ProjectsWorld) {
+// Whichever query ran last: the projects of a person (E2-2) or the members
+// of a project (E3-1).
+#[then(expr = "la consulta se rechaza porque {}")]
+async fn query_rejected(world: &mut ProjectsWorld, reason: String) {
+    if let Some(listed) = world.member_list.clone() {
+        let expected = match reason.as_str() {
+            "no tiene permiso" => ListProjectMembersError::NotAllowed,
+            "el proyecto no se encuentra" => ListProjectMembersError::NotFound,
+            other => panic!("unknown reason {other:?}"),
+        };
+        assert_eq!(listed.map(|_| ()), Err(expected));
+        return;
+    }
+    assert_eq!(reason, "no tiene permiso");
     let listed = world
         .project_list
         .clone()
@@ -464,6 +478,29 @@ async fn opens_project(
     let organization = organization(world, &organization_name);
     let result = OpenProject::new(&world.projects, &world.organization_access)
         .execute(actor, organization, &key)
+        .await;
+    world.opened = Some(result);
+}
+
+#[when(expr = "{string} abre en {string} por su identificador el proyecto {string} de {string}")]
+async fn opens_project_by_id(
+    world: &mut ProjectsWorld,
+    username: String,
+    organization_name: String,
+    key: String,
+    owner_name: String,
+) {
+    let actor = account(world, &username);
+    let owner = organization(world, &owner_name);
+    let organization = organization(world, &organization_name);
+    let project = world
+        .projects
+        .find_by_key(owner, &ProjectKey::new(&key).unwrap())
+        .await
+        .unwrap()
+        .expect("the project exists");
+    let result = OpenProject::new(&world.projects, &world.organization_access)
+        .execute_by_id(actor, organization, project.id())
         .await;
     world.opened = Some(result);
 }
@@ -1329,4 +1366,72 @@ async fn has_an_admin_that_counts(world: &mut ProjectsWorld, key: String) {
         }
     }
     assert!(!counting.is_empty(), "no admin of {key:?} counts");
+}
+
+// E3-1: seeing the members.
+
+#[when(expr = "{string} consulta los miembros del proyecto {string}")]
+async fn lists_members(world: &mut ProjectsWorld, username: String, key: String) {
+    let actor = account(world, &username);
+    let project = project_with_key(world, &key).await;
+    let result = ListProjectMembers::new(&world.projects, &world.organization_access)
+        .execute(actor, project.organization_id(), project.id())
+        .await;
+    // Only the latest query counts for «la consulta se rechaza».
+    world.project_list = None;
+    world.member_list = Some(result);
+}
+
+fn role_rank(role: Role) -> usize {
+    match role {
+        Role::Admin => 0,
+        Role::Member => 1,
+        Role::ReadOnly => 2,
+    }
+}
+
+#[then("ve estos miembros:")]
+async fn sees_members(world: &mut ProjectsWorld, step: &cucumber::gherkin::Step) {
+    let listed = world
+        .member_list
+        .clone()
+        .expect("the members were listed")
+        .unwrap();
+    let table = step.table.as_ref().expect("a table of members");
+    let mut expected: Vec<(AccountId, usize)> = table
+        .rows
+        .iter()
+        .skip(1)
+        .map(|row| (account(world, &row[0]), role_rank(role_from_text(&row[1]))))
+        .collect();
+    let mut seen: Vec<(AccountId, usize)> = listed
+        .iter()
+        .map(|member| (member.account_id, role_rank(member.role)))
+        .collect();
+    // The list is ordered by account identifier, which the table cannot
+    // know: compare as sets.
+    expected.sort();
+    seen.sort();
+    assert_eq!(seen, expected);
+}
+
+#[then(expr = "ve {int} miembros")]
+async fn sees_member_count(world: &mut ProjectsWorld, count: usize) {
+    let listed = world
+        .member_list
+        .clone()
+        .expect("the members were listed")
+        .unwrap();
+    assert_eq!(listed.len(), count);
+}
+
+#[given(expr = "que {string} fue expulsada de {string} y la limpieza todavía no llegó")]
+async fn expelled_before_cleanup(
+    world: &mut ProjectsWorld,
+    username: String,
+    organization_name: String,
+) {
+    let expelled = account(world, &username);
+    let organization = organization(world, &organization_name);
+    world.organization_access.revoke(expelled, organization);
 }

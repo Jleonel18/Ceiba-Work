@@ -13,6 +13,7 @@ workspace = true
 axum.workspace = true
 ceiba-http.workspace = true
 ceiba-identity.workspace = true
+ceiba-integration.workspace = true
 ceiba-kernel.workspace = true
 ceiba-projects.workspace = true
 ceiba-security.workspace = true

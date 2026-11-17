@@ -28,7 +28,9 @@ use ceiba_identity::domain::{
 use ceiba_kernel::{Id, SystemClock, Timestamp, UuidV7Generator};
 use ceiba_projects::application::ports::ProjectRepository;
 use ceiba_projects::application::{CreateProject, CreateProjectCommand};
-use ceiba_projects::domain::{AccountId, OrganizationId, Project, ProjectTemplate, Role};
+use ceiba_projects::domain::{
+    AccountId, OrganizationId, Project, ProjectId, ProjectTemplate, Role,
+};
 use ceiba_server::{
     DATABASE_URL, DeliveryWaker, INSECURE_COOKIES, IdentityOrganizationAccess, ServerConfig,
     config_from,
@@ -363,9 +365,9 @@ where
 }
 
 /// An organization with its owner `ana` (logged in) and a member `luis`,
-/// who creates the project `LUIS` and so is its only admin. Projects has no
-/// HTTP API yet, so the project is created with its use case over the same
-/// PostgreSQL.
+/// who creates the project `LUIS` and so is its only admin. The project is
+/// created with its use case over the same PostgreSQL, so these tests do not
+/// depend on the API of projects (the one below does).
 struct Team {
     owner_token: String,
     organization: OrganizationId,
@@ -540,5 +542,187 @@ async fn events_stored_before_the_server_started_are_delivered_at_startup() {
         .await;
     server.stop().await;
     storage.close().await;
+    database.drop().await;
+}
+
+/// Registers `username` with the team code and logs them in: the token of
+/// their session.
+async fn join_and_log_in(
+    server: &RunningServer,
+    team_code: &Value,
+    username: &str,
+) -> (String, Id) {
+    let registered = server
+        .request(
+            "POST",
+            "/api/v1/accounts",
+            None,
+            Some(json!({
+                "team_code": team_code,
+                "username": username,
+                "email": format!("{username}@example.com"),
+                "password": PASSWORD,
+            })),
+        )
+        .await;
+    assert_eq!(registered.status, 201, "{registered:?}");
+    let account_id = registered.json.unwrap()["account_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let logged_in = server
+        .request(
+            "POST",
+            "/api/v1/sessions",
+            None,
+            Some(json!({ "username": username, "password": PASSWORD, "device": username })),
+        )
+        .await;
+    assert_eq!(logged_in.status, 201, "{logged_in:?}");
+    (logged_in.session_cookie(), account_id)
+}
+
+/// The API of projects over the real server and PostgreSQL (D30): create a
+/// project, add a member, list the members and open it; then an expulsion
+/// made through the API closes the project to the member at once and, once
+/// the stored event is delivered, removes their membership.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_is_created_shared_and_closed_to_an_expelled_member_through_the_api() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let server = RunningServer::start(&database).await;
+    let founded = found(&server).await;
+    assert_eq!(founded.status, 201, "{founded:?}");
+    let organization = founded.json.unwrap()["organization_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let owner_token = log_in(&server, PASSWORD).await.session_cookie();
+    let projects = format!("/api/v1/organizations/{organization}/projects");
+    let code = server
+        .request(
+            "GET",
+            &format!("/api/v1/organizations/{organization}/team-code"),
+            Some(&owner_token),
+            None,
+        )
+        .await;
+    let team_code = code.json.unwrap()["team_code"].clone();
+    let (luis_token, luis) = join_and_log_in(&server, &team_code, "luis").await;
+    let (sara_token, sara) = join_and_log_in(&server, &team_code, "sara").await;
+
+    let created = server
+        .request(
+            "POST",
+            &projects,
+            Some(&luis_token),
+            Some(json!({ "name": "Aplicación móvil", "key": "APP", "template": "scrum" })),
+        )
+        .await;
+    assert_eq!(created.status, 201, "{created:?}");
+    let created = created.json.unwrap();
+    assert_eq!(created["key"], "APP");
+    let project = format!("{projects}/{}", created["project_id"].as_str().unwrap());
+
+    let added = server
+        .request(
+            "POST",
+            &format!("{project}/members"),
+            Some(&luis_token),
+            Some(json!({ "account_id": sara.to_string(), "role": "member" })),
+        )
+        .await;
+    assert_eq!(added.status, 201, "{added:?}");
+
+    let members = server
+        .request(
+            "GET",
+            &format!("{project}/members"),
+            Some(&luis_token),
+            None,
+        )
+        .await;
+    assert_eq!(members.status, 200, "{members:?}");
+    assert_eq!(members.headers["cache-control"], "no-store");
+    let mut seen: Vec<(String, String)> = members.json.unwrap()["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|member| {
+            (
+                member["account_id"].as_str().unwrap().to_owned(),
+                member["role"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    seen.sort();
+    let mut expected = vec![
+        (luis.to_string(), "admin".to_owned()),
+        (sara.to_string(), "member".to_owned()),
+    ];
+    expected.sort();
+    assert_eq!(seen, expected);
+
+    let opened = server
+        .request("GET", &project, Some(&sara_token), None)
+        .await;
+    assert_eq!(opened.status, 200, "{opened:?}");
+    let opened = opened.json.unwrap();
+    assert_eq!(opened["key"], "APP");
+    assert_eq!(opened["name"], "Aplicación móvil");
+    assert_eq!(opened["template"], "scrum");
+    assert_eq!(opened["role"], "member");
+
+    let expelled = server
+        .request(
+            "POST",
+            &format!("/api/v1/organizations/{organization}/members/sara/expulsion"),
+            Some(&owner_token),
+            None,
+        )
+        .await;
+    assert_eq!(expelled.status, 204, "{expelled:?}");
+
+    // At once, whether or not the stored event was delivered yet.
+    let refused = server
+        .request("GET", &project, Some(&sara_token), None)
+        .await;
+    assert_eq!(refused.status, 403, "{refused:?}");
+    assert_eq!(refused.error_code(), "not_allowed");
+
+    // After the delivery, her membership is gone from the members list.
+    eventually("the expelled member to leave the project", || async {
+        let members = server
+            .request(
+                "GET",
+                &format!("{project}/members"),
+                Some(&luis_token),
+                None,
+            )
+            .await;
+        members.status == 200
+            && members.json.unwrap()["members"]
+                .as_array()
+                .is_some_and(|members| {
+                    members.len() == 1 && members[0]["account_id"] == luis.to_string()
+                })
+    })
+    .await;
+    // The list hides memberships that no longer count even before the
+    // cleanup; the stored one disappears when the event is delivered (D25).
+    let project_id = ProjectId::new(created["project_id"].as_str().unwrap().parse().unwrap());
+    let repository = server.storage.projects();
+    eventually("the stored membership to be removed", || async {
+        repository
+            .find_membership(project_id, AccountId::new(sara))
+            .await
+            .unwrap()
+            .is_none()
+    })
+    .await;
+
+    server.stop().await;
     database.drop().await;
 }

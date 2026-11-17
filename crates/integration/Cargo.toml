@@ -1,0 +1,15 @@
+[package]
+name = "ceiba-integration"
+description = "Bridges between modules: query ports implemented with another module's use cases, and reactions to events."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ceiba-identity.workspace = true
+ceiba-kernel.workspace = true
+ceiba-projects.workspace = true

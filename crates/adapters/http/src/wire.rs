@@ -4,8 +4,13 @@
 
 use ceiba_identity::domain::{OrganizationId, OrganizationRole, SessionStatus};
 use ceiba_kernel::{Id, Timestamp};
+use ceiba_projects::domain::{
+    AccountId as ProjectsAccountId, OrganizationId as ProjectsOrganizationId, ProjectId,
+    ProjectTemplate, Role as ProjectRole,
+};
 
 use crate::error::ApiError;
+use crate::error_mapping;
 
 pub(crate) fn id(id: Id) -> String {
     id.to_string()
@@ -48,6 +53,66 @@ pub(crate) fn organization_id(text: &str) -> Result<OrganizationId, ApiError> {
         .map_err(|_| ApiError::not_allowed())
 }
 
+/// The same organization as [`organization_id`], for the use cases of
+/// projects, which have their own identifier types (D24).
+pub(crate) fn project_organization_id(text: &str) -> Result<ProjectsOrganizationId, ApiError> {
+    organization_id(text).map(|organization| ProjectsOrganizationId::new(organization.as_id()))
+}
+
+/// The account behind a session, for the use cases of projects.
+pub(crate) fn project_actor(account: ceiba_identity::domain::AccountId) -> ProjectsAccountId {
+    ProjectsAccountId::new(account.as_id())
+}
+
+/// The project of a path such as `/organizations/{org}/projects/{project}`.
+/// Text that is not a UUID is answered like a project that does not exist
+/// (D30).
+pub(crate) fn project_id(text: &str) -> Result<ProjectId, ApiError> {
+    text.parse::<Id>()
+        .map(ProjectId::new)
+        .map_err(|_| error_mapping::project_not_found())
+}
+
+/// The account of a path such as `.../members/{account}`. Text that is not
+/// a UUID is answered like an account that is not a member (D30).
+pub(crate) fn member_account_id(text: &str) -> Result<ProjectsAccountId, ApiError> {
+    text.parse::<Id>()
+        .map(ProjectsAccountId::new)
+        .map_err(|_| error_mapping::project_member_not_found())
+}
+
+pub(crate) fn project_role(role: ProjectRole) -> &'static str {
+    match role {
+        ProjectRole::Admin => "admin",
+        ProjectRole::Member => "member",
+        ProjectRole::ReadOnly => "read_only",
+    }
+}
+
+/// A role as written in a body; another word is `unknown_project_role`.
+pub(crate) fn parse_project_role(text: &str) -> Result<ProjectRole, ApiError> {
+    match text {
+        "admin" => Ok(ProjectRole::Admin),
+        "member" => Ok(ProjectRole::Member),
+        "read_only" => Ok(ProjectRole::ReadOnly),
+        _ => Err(error_mapping::unknown_project_role()),
+    }
+}
+
+pub(crate) fn project_template(template: ProjectTemplate) -> &'static str {
+    match template {
+        ProjectTemplate::Scrum => "scrum",
+    }
+}
+
+/// A template as written in a body; another word is `template_not_available`.
+pub(crate) fn parse_project_template(text: &str) -> Result<ProjectTemplate, ApiError> {
+    match text {
+        "scrum" => Ok(ProjectTemplate::Scrum),
+        _ => Err(error_mapping::template_not_available()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -70,5 +135,19 @@ mod tests {
             format!("{:?}", ApiError::not_allowed())
         );
         assert!(organization_id("0196f9a2-7c1e-7d3a-9b2f-4c5d6e7f8a9b").is_ok());
+    }
+
+    #[test]
+    fn project_words_round_trip_and_unknown_ones_are_refused() {
+        for role in ["admin", "member", "read_only"] {
+            assert_eq!(project_role(parse_project_role(role).unwrap()), role);
+        }
+        assert!(parse_project_role("owner").is_err());
+        assert!(parse_project_role("Admin").is_err());
+        assert_eq!(
+            project_template(parse_project_template("scrum").unwrap()),
+            "scrum"
+        );
+        assert!(parse_project_template("kanban").is_err());
     }
 }

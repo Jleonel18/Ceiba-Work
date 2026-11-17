@@ -1,5 +1,8 @@
-//! How the events of one module reach another (D25, D29): the glue between
-//! the identity and the projects modules, which never import each other.
+//! Bridges between modules: implements one module's query ports with
+//! another's use cases, and reactions to events. No I/O of its own (D30).
+//!
+//! The modules never import each other (D25, D29); this crate and the
+//! composition root are the only places that import both.
 //!
 //! - [`IdentityOrganizationAccess`] answers the questions of projects about
 //!   an organization with identity's query use cases.
