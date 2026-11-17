@@ -143,7 +143,8 @@ pub const DEFAULT_DELIVERY_BATCH: usize = 100;
 /// events, hands each to the handler in order and acknowledges those it
 /// handled. A failing event does not stop the others: it waits as the
 /// [`RetryPolicy`] says and does not count as pending until then. The clock
-/// is read once per pass.
+/// is read once to choose the batch, and again when each handler returns:
+/// that instant stamps the delivery, or starts the wait after a failure.
 pub struct DeliverPendingEvents<'a, I, H, C> {
     inbox: &'a I,
     handler: &'a H,
