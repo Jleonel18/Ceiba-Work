@@ -180,8 +180,14 @@ impl<'a, I, H, C> DeliverPendingEvents<'a, I, H, C> {
         C: Clock,
     {
         let subscription = self.handler.subscription();
-        let now = self.clock.now();
-        let pending = self.inbox.pending(subscription, self.batch, now).await?;
+        // One instant chooses the whole batch; the outcome of each event is
+        // stamped when its handler returns, so a slow handler, or the ones
+        // before it in the batch, never shorten its wait.
+        let chosen_at = self.clock.now();
+        let pending = self
+            .inbox
+            .pending(subscription, self.batch, chosen_at)
+            .await?;
         let mut report = DeliveryReport::default();
         for PendingEvent {
             id,
@@ -189,7 +195,9 @@ impl<'a, I, H, C> DeliverPendingEvents<'a, I, H, C> {
             attempts,
         } in pending
         {
-            match self.handler.handle(&event).await {
+            let outcome = self.handler.handle(&event).await;
+            let now = self.clock.now();
+            match outcome {
                 Ok(()) => {
                     // A failure to record it stops the pass: the event is
                     // delivered again, which handlers must tolerate.
@@ -246,6 +254,21 @@ mod tests {
     impl Clock for FixedClock {
         fn now(&self) -> Timestamp {
             now()
+        }
+    }
+
+    /// Moves one second forward each time it is read: the time a handler
+    /// takes.
+    struct AdvancingClock {
+        reads: Mutex<u64>,
+    }
+
+    impl Clock for AdvancingClock {
+        fn now(&self) -> Timestamp {
+            let mut reads = self.reads.lock().unwrap();
+            let at = now().saturating_add(std::time::Duration::from_secs(*reads));
+            *reads += 1;
+            at
         }
     }
 
@@ -516,6 +539,36 @@ mod tests {
             assert_eq!(failures.last(), Some(&(SUBSCRIPTION.name, a, 2, retry_at)));
         });
     }
+    #[test]
+    fn the_wait_and_the_delivery_count_from_when_the_handler_returns() {
+        block_on(async {
+            let (a, b) = (id(1), id(2));
+            let inbox = FakeInbox::with(vec![(a, 10), (b, 20)]);
+            let handler = FakeHandler::failing_on(vec![20]);
+            let clock = AdvancingClock {
+                reads: Mutex::new(0),
+            };
+
+            DeliverPendingEvents::new(&inbox, &handler, &clock, 10)
+                .execute()
+                .await
+                .unwrap();
+
+            // Chosen at +0 s; `a` returns at +1 s, `b` fails at +2 s and
+            // waits one second from then, not from the start of the pass.
+            let at = |seconds| now().saturating_add(std::time::Duration::from_secs(seconds));
+            assert_eq!(inbox.asked.lock().unwrap()[0].2, at(0));
+            assert_eq!(
+                *inbox.acknowledged.lock().unwrap(),
+                vec![(SUBSCRIPTION.name, a, at(1))]
+            );
+            assert_eq!(
+                *inbox.failures.lock().unwrap(),
+                vec![(SUBSCRIPTION.name, b, 1, at(3))]
+            );
+        });
+    }
+
     #[test]
     fn a_custom_retry_policy_sets_the_wait() {
         block_on(async {
