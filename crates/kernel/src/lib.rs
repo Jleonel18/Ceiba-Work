@@ -7,7 +7,12 @@
 //! Each piece is added by the first user story that needs it.
 
 mod clock;
+mod events;
 mod id;
 
 pub use clock::{Clock, InvalidTimestamp, SystemClock, Timestamp};
+pub use events::{
+    DeliverPendingEvents, DeliveryError, DeliveryReport, EventHandler, EventInbox, HandlerError,
+    PendingEvent, Subscription,
+};
 pub use id::{Id, IdGenerator, InvalidId, UuidV7Generator};

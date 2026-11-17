@@ -1,6 +1,7 @@
 //! PostgreSQL: the storage of the server, self-hosted or in the cloud.
 
 mod account;
+mod event_inbox;
 mod known_device;
 mod login_attempt;
 mod organization;
@@ -16,6 +17,7 @@ use sqlx::postgres::PgPoolOptions;
 use time::OffsetDateTime;
 
 pub use account::PostgresAccountRepository;
+pub use event_inbox::PostgresEventInbox;
 pub use known_device::PostgresKnownDeviceRepository;
 pub use login_attempt::PostgresLoginAttemptRepository;
 pub use organization::PostgresOrganizationRepository;
@@ -49,6 +51,12 @@ impl PostgresStorage {
 
     pub fn accounts(&self) -> PostgresAccountRepository {
         PostgresAccountRepository::new(self.pool.clone())
+    }
+
+    /// The stored identity events and what each subscriber has handled of
+    /// them (D29), in the same database as [`Self::accounts`].
+    pub fn event_inbox(&self) -> PostgresEventInbox {
+        PostgresEventInbox::new(self.pool.clone())
     }
 
     /// The known devices of each account (E1-11), with their events, in

@@ -8,6 +8,7 @@ use std::time::Duration;
 use ceiba_identity::application::ports::LoginAttemptRepository;
 use ceiba_identity::domain::{Account, AttemptDecision, LoginThrottlePolicy, Username};
 use ceiba_identity::testing::account_repository_contract as contract;
+use ceiba_identity::testing::event_inbox_contract as inbox_contract;
 use ceiba_identity::testing::login_attempt_repository_contract as login_contract;
 use ceiba_identity::testing::organization_repository_contract as organization_contract;
 use ceiba_identity::testing::password_reset_repository_contract as reset_contract;
@@ -1691,4 +1692,100 @@ mod device {
         assert!(insert(&nobody, None, None, None).await.is_err());
         pool.close().await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_an_empty_storage_has_nothing_pending() {
+    let database = TestDatabase::create().await;
+    inbox_contract::an_empty_storage_has_nothing_pending(&database.storage.event_inbox()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_only_the_requested_kinds_are_pending() {
+    let database = TestDatabase::create().await;
+    inbox_contract::only_the_requested_kinds_are_pending(
+        &database.storage.organizations(),
+        &database.storage.event_inbox(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_events_stored_before_any_delivery_are_pending() {
+    let database = TestDatabase::create().await;
+    inbox_contract::events_stored_before_any_delivery_are_pending(
+        &database.storage.organizations(),
+        &database.storage.event_inbox(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_the_oldest_events_come_first() {
+    let database = TestDatabase::create().await;
+    inbox_contract::the_oldest_events_come_first(
+        &database.storage.organizations(),
+        &database.storage.event_inbox(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_the_limit_is_respected() {
+    let database = TestDatabase::create().await;
+    inbox_contract::the_limit_is_respected(
+        &database.storage.organizations(),
+        &database.storage.event_inbox(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_an_acknowledged_event_is_no_longer_pending_for_that_subscriber() {
+    let database = TestDatabase::create().await;
+    inbox_contract::an_acknowledged_event_is_no_longer_pending_for_that_subscriber(
+        &database.storage.organizations(),
+        &database.storage.event_inbox(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_an_acknowledged_event_is_still_pending_for_another_subscriber() {
+    let database = TestDatabase::create().await;
+    inbox_contract::an_acknowledged_event_is_still_pending_for_another_subscriber(
+        &database.storage.organizations(),
+        &database.storage.event_inbox(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_acknowledging_twice_is_fine() {
+    let database = TestDatabase::create().await;
+    inbox_contract::acknowledging_twice_is_fine(
+        &database.storage.organizations(),
+        &database.storage.event_inbox(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_acknowledging_at_the_same_time_is_fine() {
+    let database = TestDatabase::create().await;
+    inbox_contract::acknowledging_at_the_same_time_is_fine(
+        &database.storage.organizations(),
+        &database.storage.event_inbox(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_the_decoded_event_equals_the_stored_one() {
+    let database = TestDatabase::create().await;
+    inbox_contract::the_decoded_event_equals_the_stored_one(
+        &database.storage.organizations(),
+        &database.storage.event_inbox(),
+    )
+    .await;
 }

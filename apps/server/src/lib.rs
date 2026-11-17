@@ -13,10 +13,14 @@
 //!   ports.
 //! - `hasher`: [`YieldingPasswordHasher`], which keeps Argon2id off the
 //!   async workers.
+//! - `delivery`: the task that delivers the stored events to the reactions.
+//! - `reactions`: how the events of one module reach another (D25, D29).
 
 mod config;
+mod delivery;
 mod hasher;
 mod ports;
+mod reactions;
 
 use std::fmt;
 use std::future::Future;
@@ -40,8 +44,12 @@ pub use config::{
     ALLOWED_ORIGINS, CLIENT_IP_HEADER, ConfigError, DATABASE_URL, DEFAULT_LISTEN, DatabaseUrl,
     INSECURE_COOKIES, LISTEN, MAX_PASSWORD_CHECKS, ServerConfig, config_from,
 };
+pub use delivery::{DELIVERY_INTERVAL, ReportingHandler, spawn_event_delivery};
 pub use hasher::YieldingPasswordHasher;
-pub use ports::{ServerPorts, StoredEventsOnly};
+pub use ports::{DeliveryWaker, ServerPorts};
+pub use reactions::{
+    IdentityOrganizationAccess, ORGANIZATION_STANDING, OrganizationStandingReaction,
+};
 
 /// The limit per account (E1-11, D28). The housekeeping must use the same
 /// policy as `LogIn`, since it says when a record is old.
@@ -73,13 +81,17 @@ pub fn http_config(config: &ServerConfig) -> HttpConfig {
     }
 }
 
-/// The API of the server on `storage`.
+/// The API of the server on `storage`. Every event a use case publishes
+/// wakes `waker`, the one [`spawn_event_delivery`] waits on.
 ///
 /// Serve it with `into_make_service_with_connect_info::<SocketAddr>()`, as
 /// [`serve`] does: the limit per client address reads the connection's
 /// address from there.
-pub fn app(storage: &PostgresStorage, config: &ServerConfig) -> Router {
-    ceiba_http::router(Arc::new(ServerPorts::new(storage)), http_config(config))
+pub fn app(storage: &PostgresStorage, config: &ServerConfig, waker: DeliveryWaker) -> Router {
+    ceiba_http::router(
+        Arc::new(ServerPorts::new(storage, waker)),
+        http_config(config),
+    )
 }
 
 /// Forgets the idle login attempts and the known devices unused for a year,
@@ -117,8 +129,8 @@ pub fn spawn_housekeeping(storage: &PostgresStorage) -> JoinHandle<()> {
     })
 }
 
-/// Serves the API on `listener`, with the housekeeping running beside it,
-/// until `shutdown` completes; then lets the requests in flight finish.
+/// Serves the API on `listener`, with the housekeeping and the delivery of
+/// events (D29) running beside it, until `shutdown` completes; then lets the requests in flight finish.
 pub async fn serve(
     listener: TcpListener,
     storage: &PostgresStorage,
@@ -126,13 +138,16 @@ pub async fn serve(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
     let housekeeping = spawn_housekeeping(storage);
+    let waker = DeliveryWaker::new();
+    let delivery = spawn_event_delivery(storage, waker.clone());
     let served = axum::serve(
         listener,
-        app(storage, config).into_make_service_with_connect_info::<SocketAddr>(),
+        app(storage, config, waker).into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown)
     .await;
     housekeeping.abort();
+    delivery.abort();
     served
 }
 

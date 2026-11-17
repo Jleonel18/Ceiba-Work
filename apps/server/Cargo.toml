@@ -14,14 +14,20 @@ axum.workspace = true
 ceiba-http.workspace = true
 ceiba-identity.workspace = true
 ceiba-kernel.workspace = true
+ceiba-projects.workspace = true
 ceiba-security.workspace = true
 # Only PostgreSQL: the server never links SQLite (D5).
 ceiba-storage-sql = { workspace = true, features = ["postgres"] }
-# `net`: the listener; `time`: the housekeeping interval; `signal`: graceful
-# shutdown on Ctrl-C and SIGTERM.
-tokio = { workspace = true, features = ["net", "time", "signal"] }
+# `net`: the listener; `time`: the housekeeping and delivery intervals;
+# `signal`: graceful shutdown on Ctrl-C and SIGTERM; `sync`: the wake-up of
+# the delivery of events.
+tokio = { workspace = true, features = ["net", "time", "signal", "sync"] }
 
 [dev-dependencies]
+ceiba-identity = { workspace = true, features = ["testing"] }
+ceiba-projects = { workspace = true, features = ["testing"] }
+cucumber.workspace = true
+futures.workspace = true
 serde_json.workspace = true
 # Creates and drops a throwaway database per test, as the SQL adapter's
 # tests do.
@@ -29,3 +35,10 @@ sqlx = { workspace = true, features = ["postgres"] }
 # `io-util`: the tests talk plain HTTP/1.1 over a socket; `sync`: the
 # shutdown signal of the server under test.
 tokio = { workspace = true, features = ["io-util", "sync"] }
+
+# Acceptance tests (BDD) of the delivery of events (E13-3, D29). Cucumber
+# brings its own runner, so the default libtest harness is disabled.
+[[test]]
+name = "bdd"
+path = "tests/bdd/main.rs"
+harness = false

@@ -19,9 +19,20 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::time::Duration;
 
-use ceiba_kernel::{Id, Timestamp};
-use ceiba_server::{DATABASE_URL, INSECURE_COOKIES, ServerConfig, config_from};
+use ceiba_identity::application::ExpelMember;
+use ceiba_identity::domain::{
+    AccountId as IdentityAccountId, OrganizationId as IdentityOrganizationId,
+};
+use ceiba_kernel::{Id, SystemClock, Timestamp, UuidV7Generator};
+use ceiba_projects::application::ports::ProjectRepository;
+use ceiba_projects::application::{CreateProject, CreateProjectCommand};
+use ceiba_projects::domain::{AccountId, OrganizationId, Project, ProjectTemplate, Role};
+use ceiba_server::{
+    DATABASE_URL, DeliveryWaker, INSECURE_COOKIES, IdentityOrganizationAccess, ServerConfig,
+    config_from,
+};
 use ceiba_storage_sql::postgres::PostgresStorage;
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
@@ -333,5 +344,201 @@ async fn closing_the_current_session_twice_at_once_answers_both() {
     assert_eq!(me.status, 401, "{me:?}");
 
     server.stop().await;
+    database.drop().await;
+}
+
+/// Waits up to 5 seconds for `check` to hold, asking again every 50 ms.
+async fn eventually<F, Fut>(what: &str, mut check: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    for _ in 0..100 {
+        if check().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("gave up waiting for: {what}");
+}
+
+/// An organization with its owner `ana` (logged in) and a member `luis`,
+/// who creates the project `LUIS` and so is its only admin. Projects has no
+/// HTTP API yet, so the project is created with its use case over the same
+/// PostgreSQL.
+struct Team {
+    owner_token: String,
+    organization: OrganizationId,
+    owner: AccountId,
+    member: AccountId,
+    project: Project,
+}
+
+async fn team_with_a_project(server: &RunningServer) -> Team {
+    let founded = found(server).await;
+    assert_eq!(founded.status, 201, "{founded:?}");
+    let founded = founded.json.unwrap();
+    let id = |field: &str| -> Id { founded[field].as_str().unwrap().parse().unwrap() };
+    let organization = OrganizationId::new(id("organization_id"));
+    let owner = AccountId::new(id("account_id"));
+    let owner_token = log_in(server, PASSWORD).await.session_cookie();
+
+    let code = server
+        .request(
+            "GET",
+            &format!("/api/v1/organizations/{}/team-code", organization.as_id()),
+            Some(&owner_token),
+            None,
+        )
+        .await;
+    assert_eq!(code.status, 200, "{code:?}");
+    let registered = server
+        .request(
+            "POST",
+            "/api/v1/accounts",
+            None,
+            Some(json!({
+                "team_code": code.json.unwrap()["team_code"],
+                "username": "luis",
+                "email": "luis@example.com",
+                "password": PASSWORD,
+            })),
+        )
+        .await;
+    assert_eq!(registered.status, 201, "{registered:?}");
+    let member = AccountId::new(
+        registered.json.unwrap()["account_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap(),
+    );
+
+    let storage = &server.storage;
+    let access = IdentityOrganizationAccess::new(storage.accounts(), storage.organizations());
+    let project = CreateProject::new(
+        &storage.projects(),
+        &access,
+        &DeliveryWaker::new(),
+        &SystemClock,
+        &UuidV7Generator::new(SystemClock),
+    )
+    .execute(
+        member,
+        organization,
+        CreateProjectCommand {
+            name: "Luis".to_owned(),
+            key: "LUIS".to_owned(),
+            template: ProjectTemplate::Scrum,
+        },
+    )
+    .await
+    .unwrap();
+    Team {
+        owner_token,
+        organization,
+        owner,
+        member,
+        project,
+    }
+}
+
+impl Team {
+    /// Waits until the member left the project and the owner, who was not
+    /// in it, is its admin: the reaction of projects to the expulsion.
+    async fn wait_for_the_member_to_be_removed(&self, storage: &PostgresStorage) {
+        let projects = storage.projects();
+        eventually("the expelled member to leave the project", || async {
+            let member = projects
+                .find_membership(self.project.id(), self.member)
+                .await
+                .unwrap();
+            let owner = projects
+                .find_membership(self.project.id(), self.owner)
+                .await
+                .unwrap();
+            member.is_none() && owner.is_some_and(|owner| owner.role() == Role::Admin)
+        })
+        .await;
+    }
+}
+
+/// An expulsion made through the API reaches projects without anyone
+/// calling the reaction: the server delivers the stored event.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_expelled_member_leaves_the_projects_and_the_owner_takes_them_over() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let server = RunningServer::start(&database).await;
+    let team = team_with_a_project(&server).await;
+    assert!(
+        server
+            .storage
+            .projects()
+            .find_membership(team.project.id(), team.member)
+            .await
+            .unwrap()
+            .is_some_and(|membership| membership.role() == Role::Admin)
+    );
+
+    let expelled = server
+        .request(
+            "POST",
+            &format!(
+                "/api/v1/organizations/{}/members/luis/expulsion",
+                team.organization.as_id()
+            ),
+            Some(&team.owner_token),
+            None,
+        )
+        .await;
+    assert_eq!(expelled.status, 204, "{expelled:?}");
+
+    team.wait_for_the_member_to_be_removed(&server.storage)
+        .await;
+    server.stop().await;
+    database.drop().await;
+}
+
+/// What was stored while no server ran is delivered when one starts (D29):
+/// the log is the guarantee, not the wake-up.
+#[tokio::test(flavor = "multi_thread")]
+async fn events_stored_before_the_server_started_are_delivered_at_startup() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let server = RunningServer::start(&database).await;
+    let team = team_with_a_project(&server).await;
+    server.stop().await;
+
+    // No server, no delivery: the expulsion is only stored.
+    let storage = PostgresStorage::connect(&database.url).await.unwrap();
+    ExpelMember::new(
+        &storage.accounts(),
+        &storage.organizations(),
+        &DeliveryWaker::new(),
+        &SystemClock,
+        &UuidV7Generator::new(SystemClock),
+    )
+    .execute(
+        IdentityAccountId::new(team.owner.as_id()),
+        IdentityOrganizationId::new(team.organization.as_id()),
+        "luis",
+    )
+    .await
+    .unwrap();
+    let still_a_member = storage
+        .projects()
+        .find_membership(team.project.id(), team.member)
+        .await
+        .unwrap();
+    assert!(still_a_member.is_some());
+
+    let server = RunningServer::start(&database).await;
+    team.wait_for_the_member_to_be_removed(&server.storage)
+        .await;
+    server.stop().await;
+    storage.close().await;
     database.drop().await;
 }

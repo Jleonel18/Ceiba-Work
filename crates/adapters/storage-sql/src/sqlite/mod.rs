@@ -1,6 +1,7 @@
 //! SQLite: the storage of the local mode, one database file per workspace.
 
 mod account;
+mod event_inbox;
 mod known_device;
 mod login_attempt;
 mod organization;
@@ -17,6 +18,7 @@ use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
 pub use account::SqliteAccountRepository;
+pub use event_inbox::SqliteEventInbox;
 pub use known_device::SqliteKnownDeviceRepository;
 pub use login_attempt::SqliteLoginAttemptRepository;
 pub use organization::SqliteOrganizationRepository;
@@ -60,6 +62,12 @@ impl SqliteStorage {
 
     pub fn accounts(&self) -> SqliteAccountRepository {
         SqliteAccountRepository::new(self.pool.clone())
+    }
+
+    /// The stored identity events and what each subscriber has handled of
+    /// them (D29), in the same database as [`Self::accounts`].
+    pub fn event_inbox(&self) -> SqliteEventInbox {
+        SqliteEventInbox::new(self.pool.clone())
     }
 
     /// The known devices of each account (E1-11), with their events, in

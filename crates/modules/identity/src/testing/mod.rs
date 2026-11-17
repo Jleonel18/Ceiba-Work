@@ -10,9 +10,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 pub mod account_repository_contract;
+pub mod event_inbox_contract;
 mod fake_password_hasher;
 mod fake_session_tokens;
 mod in_memory;
+mod in_memory_event_inbox;
 mod in_memory_known_devices;
 mod in_memory_login_attempts;
 mod in_memory_organizations;
@@ -29,6 +31,7 @@ pub mod session_repository_contract;
 pub use fake_password_hasher::FakePasswordHasher;
 pub use fake_session_tokens::FakeSessionTokens;
 pub use in_memory::InMemoryAccountRepository;
+pub use in_memory_event_inbox::InMemoryIdentityEventInbox;
 pub use in_memory_known_devices::InMemoryKnownDeviceRepository;
 pub use in_memory_login_attempts::InMemoryLoginAttemptRepository;
 pub use in_memory_organizations::InMemoryOrganizationRepository;

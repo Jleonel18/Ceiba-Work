@@ -12,3 +12,6 @@ workspace = true
 [dependencies]
 time.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+futures.workspace = true

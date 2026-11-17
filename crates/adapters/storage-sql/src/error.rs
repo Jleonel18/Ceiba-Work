@@ -26,3 +26,10 @@ pub(crate) fn into_project_error(
 ) -> ceiba_projects::application::ports::StorageError {
     project_storage_error(error.message)
 }
+
+/// The same, for the event inbox of the kernel (D29).
+pub(crate) fn delivery_error(error: impl Display) -> ceiba_kernel::DeliveryError {
+    ceiba_kernel::DeliveryError {
+        message: error.to_string(),
+    }
+}
