@@ -38,6 +38,14 @@ impl Default for TickingClock {
     }
 }
 
+impl TickingClock {
+    /// Puts the clock at `instant`: the next read returns it.
+    pub fn set(&self, instant: Timestamp) {
+        self.millis
+            .store(instant.as_unix_millis(), Ordering::SeqCst);
+    }
+}
+
 impl Clock for TickingClock {
     fn now(&self) -> Timestamp {
         let millis = self.millis.fetch_add(1000, Ordering::SeqCst);
@@ -252,6 +260,9 @@ pub type Reaction = OrganizationStandingReaction<
 pub struct Recorder {
     received: Mutex<Vec<&'static str>>,
     failing_expulsions: Mutex<HashSet<IdentityAccountId>>,
+    /// While set, handling an event moves this clock forward by the
+    /// duration: a reaction that takes time.
+    handling_time: Mutex<Option<(ControlledClock, std::time::Duration)>>,
 }
 
 impl Recorder {
@@ -263,6 +274,11 @@ impl Recorder {
     /// From now on the reaction to the expulsion of `account` works again.
     pub fn recover_expulsion_of(&self, account: IdentityAccountId) {
         self.failing_expulsions.lock().unwrap().remove(&account);
+    }
+
+    /// From now on every reaction takes `duration` of `clock`.
+    pub fn take_time(&self, clock: &ControlledClock, duration: std::time::Duration) {
+        *self.handling_time.lock().unwrap() = Some((clock.clone(), duration));
     }
 
     /// Forgets what was received, not what must fail.
@@ -298,6 +314,9 @@ where
 
     async fn handle(&self, event: &IdentityEvent) -> Result<(), HandlerError> {
         self.recorder.received.lock().unwrap().push(event.name());
+        if let Some((clock, duration)) = self.recorder.handling_time.lock().unwrap().as_ref() {
+            clock.advance(*duration);
+        }
         if self.recorder.fails(event) {
             return Err(HandlerError {
                 message: "the reaction was told to fail".to_owned(),

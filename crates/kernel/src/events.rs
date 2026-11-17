@@ -82,9 +82,12 @@ pub trait EventInbox<E> {
     /// Up to `limit` stored events whose kind is one of
     /// `subscription.kinds` and that `subscription.name` has not
     /// acknowledged and is not waiting to be tried again at `now`
-    /// (see [`Self::record_failure`]), oldest first (by the instant they occurred, then by
-    /// identifier). Events stored before the subscriber existed are
-    /// pending too.
+    /// (see [`Self::record_failure`]), in order of the instant since which
+    /// they are ready, then by identifier: an event that never failed is
+    /// ready since it occurred, one that failed since its `retry_at`. So an
+    /// event whose wait has just ended goes behind those that were already
+    /// waiting, and slow failing events cannot starve later ones. Events
+    /// stored before the subscriber existed are pending too.
     fn pending(
         &self,
         subscription: Subscription,

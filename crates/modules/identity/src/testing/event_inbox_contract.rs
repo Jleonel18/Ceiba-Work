@@ -390,8 +390,11 @@ pub async fn a_failure_hides_the_event_until_its_retry_time<
     let just_before = Timestamp::from_unix_millis(just_before).unwrap();
     assert_eq!(events_at(inbox, READER, 10, at(0)).await, others);
     assert_eq!(events_at(inbox, READER, 10, just_before).await, others);
-    assert_eq!(events_at(inbox, READER, 10, at(100)).await, team.events);
-    assert_eq!(events_at(inbox, READER, 10, at(101)).await, team.events);
+    // Once due it is ready since its retry, so it comes after the others.
+    let mut all = others.clone();
+    all.push(team.events[1].clone());
+    assert_eq!(events_at(inbox, READER, 10, at(100)).await, all);
+    assert_eq!(events_at(inbox, READER, 10, at(101)).await, all);
 }
 
 /// The reason for the waits: events that keep failing must not take the
@@ -428,18 +431,19 @@ pub async fn pending_events_report_their_failures<
         .await
         .unwrap();
     inbox
-        .record_failure(READER.name, team.events[3].id(), 1, at(10))
+        .record_failure(READER.name, team.events[3].id(), 1, at(11))
         .await
         .unwrap();
 
-    let attempts: Vec<u32> = pending_at(inbox, READER, 10, at(10))
+    // Ready since: events 0 and 2 occurred at 1 and 3, then the retries.
+    let attempts: Vec<u32> = pending_at(inbox, READER, 10, at(11))
         .await
         .iter()
         .map(|pending| pending.attempts)
         .collect();
-    assert_eq!(attempts, vec![0, 3, 0, 1]);
+    assert_eq!(attempts, vec![0, 0, 3, 1]);
     // Nothing recorded for the other subscriber.
-    let attempts: Vec<u32> = pending_at(inbox, OTHER_READER, 10, at(10))
+    let attempts: Vec<u32> = pending_at(inbox, OTHER_READER, 10, at(11))
         .await
         .iter()
         .map(|pending| pending.attempts)
@@ -470,7 +474,8 @@ pub async fn recording_a_failure_again_replaces_it<
     assert_eq!(events_at(inbox, READER, 10, at(49)).await, team.events[1..]);
     let due = pending_at(inbox, READER, 10, at(50)).await;
     assert_eq!(due.len(), 4);
-    assert_eq!(due[0].attempts, 2);
+    // Ready since its retry (50), it comes last.
+    assert_eq!(due[3].attempts, 2);
 
     // And a later one can push it forward again.
     inbox
@@ -481,7 +486,7 @@ pub async fn recording_a_failure_again_replaces_it<
         events_at(inbox, READER, 10, at(150)).await,
         team.events[1..]
     );
-    assert_eq!(pending_at(inbox, READER, 10, at(200)).await[0].attempts, 3);
+    assert_eq!(pending_at(inbox, READER, 10, at(200)).await[3].attempts, 3);
 }
 
 /// Delivering an event ends its wait for good, and acknowledging twice is
@@ -517,9 +522,12 @@ pub async fn acknowledging_clears_the_failure<
         events_at(inbox, OTHER_READER, 10, at(50)).await,
         team.events[1..]
     );
+    // Ready since its retry (100), the event comes after the others.
+    let mut after_retry = team.events[1..].to_vec();
+    after_retry.push(team.events[0].clone());
     assert_eq!(
         events_at(inbox, OTHER_READER, 10, at(100)).await,
-        team.events
+        after_retry
     );
 }
 
@@ -570,4 +578,39 @@ pub async fn events_come_in_order_of_instant_then_identifier<
 
     assert_eq!(pending(inbox, READER, 10).await, expected);
     assert_eq!(pending(inbox, READER, 3).await, expected[..3]);
+}
+
+/// Order is by the instant since which an event is ready: when it occurred
+/// if it never failed, when its wait ends (`retry_at`) if it did; then by
+/// identifier. A failed event goes behind newer events that never failed
+/// whose instant is earlier than its retry, and ahead of those later.
+pub async fn events_come_in_order_of_the_instant_they_are_ready_since<
+    O: OrganizationRepository,
+    I: EventInbox<IdentityEvent>,
+>(
+    organizations: &O,
+    inbox: &I,
+) {
+    let mut team = found(organizations).await;
+    join(organizations, &mut team, "luis", at(10)).await;
+    join(organizations, &mut team, "marta", at(20)).await;
+    join(organizations, &mut team, "sara", at(30)).await;
+    let [founded, luis, marta, sara] = [0, 1, 2, 3].map(|index| team.events[index].clone());
+
+    // Ready since: founded 1, sara 15, marta 20, luis 25. Luis occurred
+    // first but its retry is later than marta's occurrence; sara's retry
+    // is earlier than her own occurrence (as if recorded from a clock that
+    // lags), so she comes before marta.
+    inbox
+        .record_failure(READER.name, luis.id(), 1, at(25))
+        .await
+        .unwrap();
+    inbox
+        .record_failure(READER.name, sara.id(), 1, at(15))
+        .await
+        .unwrap();
+
+    let expected = vec![founded, sara, marta, luis];
+    assert_eq!(events_at(inbox, READER, 10, later()).await, expected);
+    assert_eq!(events_at(inbox, READER, 2, later()).await, expected[..2]);
 }

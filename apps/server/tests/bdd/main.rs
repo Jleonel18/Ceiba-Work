@@ -46,6 +46,9 @@ pub struct ServerWorld {
     pub delivery_clock: ControlledClock,
     /// How many events a pass delivers at most; the default if unset.
     pub batch: Option<usize>,
+    /// The event whose retry the scenario is waiting for, when it is not the
+    /// last expulsion stored.
+    pub waiting_event: Option<ceiba_kernel::Id>,
     /// The instant of the last pass in which an event failed.
     pub last_failure_at: Option<Timestamp>,
     /// The organization the scenario is about: the one "ana" founded.

@@ -2422,3 +2422,16 @@ async fn inbox_events_come_in_order_of_instant_then_identifier() {
     .await;
     database.drop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_events_come_in_order_of_the_instant_they_are_ready_since() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    inbox_contract::events_come_in_order_of_the_instant_they_are_ready_since(
+        &database.storage.organizations(),
+        &database.storage.event_inbox(),
+    )
+    .await;
+    database.drop().await;
+}

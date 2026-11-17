@@ -49,7 +49,7 @@ impl EventInbox<IdentityEvent> for SqliteEventInbox {
                    SELECT 1 FROM event_delivery d
                    WHERE d.subscriber = ?1 AND d.event_id = e.id)
                AND (f.retry_at IS NULL OR f.retry_at <= ?3)
-             ORDER BY e.occurred_at, e.id
+             ORDER BY COALESCE(f.retry_at, e.occurred_at), e.id
              LIMIT ?2"
         );
         // The text is built only from placeholders.

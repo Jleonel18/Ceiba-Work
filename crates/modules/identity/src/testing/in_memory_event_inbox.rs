@@ -41,7 +41,15 @@ impl EventInbox<IdentityEvent> for InMemoryIdentityEventInbox {
                     .is_none_or(|(_, retry_at)| *retry_at <= now)
             })
             .collect();
-        events.sort_by_key(|event| (event.occurred_at(), event.id()));
+        // By the instant since which the event is ready: its retry if it
+        // failed, when it occurred otherwise.
+        events.sort_by_key(|event| {
+            let ready_since = state
+                .failures
+                .get(&(subscription.name, event.id()))
+                .map_or_else(|| event.occurred_at(), |(_, retry_at)| *retry_at);
+            (ready_since, event.id())
+        });
         Ok(events
             .into_iter()
             .take(limit)

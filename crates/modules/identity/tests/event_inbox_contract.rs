@@ -162,3 +162,14 @@ fn events_come_in_order_of_instant_then_identifier() {
         &accounts.event_inbox(),
     ));
 }
+
+#[test]
+fn events_come_in_order_of_the_instant_they_are_ready_since() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::events_come_in_order_of_the_instant_they_are_ready_since(
+            &accounts.organizations(),
+            &accounts.event_inbox(),
+        ),
+    );
+}

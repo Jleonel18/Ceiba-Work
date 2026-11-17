@@ -358,6 +358,58 @@ async fn expelled_before_delivery_existed(
     expel(world, &actor, &member).await;
 }
 
+/// Expels `member` at an instant after the last expulsion that failed was
+/// stored and before its retry is due. The use cases read their own clock
+/// (it starts hours before the delivery clock), so the step puts it just
+/// before the retry instant and checks the expulsion lands in between.
+#[given(
+    expr = "que {string} expulsó a {string} de {string} antes de que terminara la espera de ese evento"
+)]
+async fn expelled_before_the_wait_ends(
+    world: &mut ServerWorld,
+    actor: String,
+    member: String,
+    _organization: String,
+) {
+    let waiting = world.waiting_event.expect("an event is waiting");
+    let waiting_at = world
+        .accounts
+        .stored_events()
+        .iter()
+        .find(|event| event.id() == waiting)
+        .expect("the waiting event is stored")
+        .occurred_at();
+    let (_, retry_at) = world
+        .accounts
+        .event_inbox()
+        .failure_of(ORGANIZATION_STANDING.name, waiting)
+        .expect("the failure was recorded");
+    world
+        .clock
+        .set(Timestamp::from_unix_millis(retry_at.as_unix_millis() - 10_000).unwrap());
+    expel(world, &actor, &member).await;
+    let occurred_at = world
+        .accounts
+        .stored_events()
+        .iter()
+        .rev()
+        .find(|event| event.name() == "MemberExpelled")
+        .expect("an expulsion was stored")
+        .occurred_at();
+    assert!(
+        waiting_at < occurred_at && occurred_at < retry_at,
+        "the expulsion at {occurred_at:?} is not between {waiting_at:?} and {retry_at:?}"
+    );
+}
+
+#[given(expr = "que cada reacción tarda {int} minutos")]
+async fn reactions_take_minutes(world: &mut ServerWorld, minutes: u64) {
+    world.recorder.take_time(
+        &world.delivery_clock,
+        std::time::Duration::from_secs(minutes * 60),
+    );
+}
+
 #[given(expr = "que {string} expulsó a {string} de {string}")]
 async fn expelled(world: &mut ServerWorld, actor: String, member: String, _organization: String) {
     expel(world, &actor, &member).await;
@@ -374,7 +426,7 @@ async fn reaction_to_expulsion_fails(world: &mut ServerWorld, username: String) 
     world.recorder.fail_expulsion_of(account);
 }
 
-#[given(expr = "que cada pasada entrega como mucho {int} eventos")]
+#[given(expr = "que cada pasada entrega como mucho {int} evento(s)")]
 async fn batch_is(world: &mut ServerWorld, batch: usize) {
     world.batch = Some(batch);
 }
@@ -386,9 +438,10 @@ async fn delivery_failed_at(world: &mut ServerWorld, instant: String) {
     assert!(report.failed > 0, "the pass did not fail: {report:?}");
 }
 
-#[given(expr = "que la entrega de ese evento ya falló {int} veces")]
+#[given(expr = "que la entrega de ese evento ya falló {int} vez/veces")]
 async fn delivery_already_failed(world: &mut ServerWorld, times: u32) {
     let event = last_expulsion(world);
+    world.waiting_event = Some(event);
     let inbox = world.accounts.event_inbox();
     for attempt in 1..=times {
         if attempt > 1 {
@@ -520,7 +573,7 @@ async fn deliver_pending_at(world: &mut ServerWorld, instant: String) {
 
 #[when("se entregan los eventos pendientes cuando toca su siguiente intento")]
 async fn deliver_when_retry_is_due(world: &mut ServerWorld) {
-    let event = last_expulsion(world);
+    let event = world.waiting_event.unwrap_or_else(|| last_expulsion(world));
     let (_, retry_at) = world
         .accounts
         .event_inbox()
@@ -528,6 +581,13 @@ async fn deliver_when_retry_is_due(world: &mut ServerWorld) {
         .expect("the failure was recorded");
     world.delivery_clock.set(retry_at);
     deliver(world).await;
+}
+
+#[when(expr = "se hacen {int} pasadas de entrega seguidas")]
+async fn passes_in_a_row(world: &mut ServerWorld, passes: usize) {
+    for _ in 0..passes {
+        deliver(world).await;
+    }
 }
 
 #[when(expr = "la reacción a la expulsión de {string} vuelve a funcionar")]
