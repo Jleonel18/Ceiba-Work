@@ -13,7 +13,7 @@ Primeros sprints: se construye el workspace de Cargo y las pruebas de aceptació
 - **Dónde estamos:** sprint S3. E13-3 partes 1 y 2 hechas y fusionadas en `develop` (API de cuentas, entrega duradera de eventos D29, API de proyectos D30). E1-11 hecha.
 - **Ahora:** parte 3 de E13-3, la interfaz web con las pantallas de E1 y E2. La biblioteca ya está decidida: Leptos en modo CSR (D31).
 - **En pausa: los mockups.** Los diseña el usuario. No hagas mockups ni código de interfaz por tu cuenta: espera a que los traiga o pida otra cosa. Unos primeros mockups hechos por un agente se descartaron.
-- **Siguiente, cuando lleguen los mockups:** escenarios Gherkin de la interfaz → pasos que fallan → crate `crates/ui` (`ceiba-ui`) en Leptos → PR. Después, E13-5 (español e inglés).
+- **Siguiente, cuando el usuario apruebe sus mockups (D31; si no lo ha dicho, pregúntale):** escenarios Gherkin de la interfaz → pasos que fallan → crate `crates/ui` (`ceiba-ui`) en Leptos → PR. Después, E13-5 (español e inglés).
 - **Al terminar:** cuando las pantallas estén implementadas en `crates/ui` y fusionadas, borra este apartado (y los mockups, si se guardaron en el repositorio).
 
 ## Documentos que mandan

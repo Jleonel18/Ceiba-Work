@@ -297,7 +297,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Por qué:** la reactividad fina de Leptos actualiza solo lo que cambia, sin DOM virtual, lo que da un WASM más pequeño y más rápido que las alternativas; tiene comunidad amplia, documentación y uso probado con Tauri 2; y CSR encaja con un servidor que ya es solo una API.
 - **Peso:** el WASM de la interfaz, comprimido, se mide con la primera pantalla y entra en las metas de D4 (instalador ≤ 15 MB). Las herramientas de compilación de la interfaz (`trunk` o `cargo-leptos`, se elige al crear el crate) no se enlazan en ningún binario.
 - **Descartado:** **Dioxus**, porque su modo de escritorio propio choca con Tauri 2 (D4) y su WASM suele ser algo mayor; **Yew**, por su DOM virtual (más lento y más pesado) y un desarrollo más lento; **SSR o hidratación**, que obligaría al servidor a renderizar páginas y a enlazar la interfaz en su binario, sin ganancia para una aplicación detrás de inicio de sesión.
-- **Antes del código:** mockups navegables de las pantallas de E1 y E2, revisados antes de escribir los escenarios Gherkin de la interfaz.
+- **Antes del código:** mockups de las pantallas de E1 y E2, diseñados y aprobados por el product owner, antes de escribir los escenarios Gherkin de la interfaz.
 
 ## Sin decidir
 
