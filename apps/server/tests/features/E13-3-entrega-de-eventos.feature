@@ -1,0 +1,123 @@
+# language: es
+@E13-3
+Característica: Entregar los eventos de un módulo a otro sin perderlos
+  Como sistema
+  quiero entregar cada evento guardado a los módulos que reaccionan a él,
+  aunque el servidor se caiga o una reacción falle,
+  para que una expulsión nunca deje a nadie con acceso a los proyectos
+  ni un proyecto sin admin (D25).
+
+  Cada evento ya queda guardado en el registro de cambios en la misma
+  transacción que su cambio (D12, D18). La entrega lee de ese registro:
+  un evento está pendiente para un suscriptor hasta que su reacción
+  responde bien. Se entrega al menos una vez, así que cada reacción se
+  puede repetir sin efecto (D29).
+
+  Estos escenarios usan los adaptadores en memoria y la misma reacción que
+  monta el servidor: el suscriptor "projects.organization-standing".
+
+  Antecedentes:
+    Dado la organización "Acme" con "ana" como owner
+    Y que "marta", "luis" y "sara" pertenecen a "Acme"
+    Y que "marta" creó en "Acme" el proyecto "Aplicación móvil" con la clave "APP"
+    Y que "marta" añadió a "luis" al proyecto "APP" como miembro
+    Y que todos los eventos guardados hasta ahora ya se entregaron
+
+  # --- Lo que la entrega hace llegar a projects ---
+
+  Escenario: Una expulsión saca al expulsado de sus proyectos al entregarse
+    Cuando "ana" expulsa a "luis" de "Acme"
+    Y se entregan los eventos pendientes
+    Entonces "luis" no es miembro del proyecto "APP"
+    Y no queda ningún evento pendiente para "projects.organization-standing"
+
+  Escenario: Si el expulsado era el único admin, el owner queda como admin al entregarse
+    Cuando "ana" expulsa a "marta" de "Acme"
+    Y se entregan los eventos pendientes
+    Entonces "marta" no es miembro del proyecto "APP"
+    Y "ana" es admin del proyecto "APP"
+
+  Escenario: Hasta que se entrega, la expulsión ya quita el acceso pero no borra la membresía
+    Cuando "ana" expulsa a "luis" de "Acme"
+    Entonces hay 1 evento pendiente para "projects.organization-standing"
+    Y "luis" no puede abrir el proyecto "APP"
+    Y el proyecto "APP" todavía guarda la membresía de "luis"
+
+  Escenario: Readmitir a alguien no le devuelve sus proyectos
+    Dado que "ana" expulsó a "luis" de "Acme" y se entregaron los eventos
+    Cuando "ana" readmite a "luis" en "Acme"
+    Y se entregan los eventos pendientes
+    Entonces "luis" no es miembro del proyecto "APP"
+    Y no queda ningún evento pendiente para "projects.organization-standing"
+
+  Escenario: Quien entra en la organización queda registrado en la copia de projects
+    Cuando "pablo" se registra en "Acme" con el código del equipo
+    Y se entregan los eventos pendientes
+    Entonces la copia de projects dice que "pablo" puede trabajar en "Acme"
+
+  Escenario: Los eventos que no interesan al suscriptor no quedan pendientes para él
+    Cuando "luis" cambia su contraseña
+    Entonces no queda ningún evento pendiente para "projects.organization-standing"
+
+  # --- Lo guardado antes de que existiera la entrega (D25, D27) ---
+
+  Escenario: Una expulsión guardada antes de que existiera la entrega se entrega igual
+    Dado que "ana" expulsó a "luis" de "Acme" cuando el servidor todavía no entregaba eventos
+    Cuando el servidor arranca y entrega los eventos pendientes
+    Entonces "luis" no es miembro del proyecto "APP"
+    Y se emite el evento "MemberRemoved" del proyecto "APP" por "ana" para "luis"
+
+  # --- Fallos, reintentos y reinicios ---
+
+  Escenario: Si la reacción falla, el evento queda pendiente y se reintenta
+    Dado que el almacenamiento de projects falla
+    Cuando "ana" expulsa a "luis" de "Acme"
+    Y se entregan los eventos pendientes
+    Entonces la entrega informa 1 evento fallido
+    Y hay 1 evento pendiente para "projects.organization-standing"
+    Cuando el almacenamiento de projects vuelve a funcionar
+    Y se entregan los eventos pendientes
+    Entonces "luis" no es miembro del proyecto "APP"
+    Y no queda ningún evento pendiente para "projects.organization-standing"
+
+  Escenario: Un evento que falla no detiene la entrega de los demás
+    Dado que la reacción a la expulsión de "luis" falla
+    Cuando "ana" expulsa a "luis" de "Acme"
+    Y "ana" expulsa a "sara" de "Acme"
+    Y se entregan los eventos pendientes
+    Entonces la entrega informa 1 evento entregado y 1 fallido
+    Y la copia de projects dice que "sara" no puede trabajar en "Acme"
+
+  Escenario: Un evento ya entregado no se vuelve a entregar tras un reinicio
+    Dado que "ana" expulsó a "luis" de "Acme" y se entregaron los eventos
+    Cuando el servidor arranca y entrega los eventos pendientes
+    Entonces la entrega informa 0 eventos entregados
+
+  Escenario: Si el servidor se cae antes de marcar la entrega, repetir la reacción no cambia nada
+    Dado que "ana" expulsó a "marta" de "Acme"
+    Y que la reacción se hizo pero el servidor se cayó antes de marcar el evento como entregado
+    Cuando el servidor arranca y entrega los eventos pendientes
+    Entonces "ana" es admin del proyecto "APP"
+    Y el proyecto "APP" tiene 2 miembros
+    Y no se emite ningún evento nuevo del proyecto "APP"
+
+  Escenario: Dos entregas a la vez del mismo evento dejan el mismo resultado
+    Cuando "ana" expulsa a "marta" de "Acme"
+    Y dos procesos del servidor entregan a la vez los eventos pendientes
+    Entonces "marta" no es miembro del proyecto "APP"
+    Y "ana" es admin del proyecto "APP"
+    Y no queda ningún evento pendiente para "projects.organization-standing"
+
+  # --- Orden y lotes ---
+
+  Escenario: Los eventos se entregan en el orden en que ocurrieron
+    Cuando "ana" expulsa a "luis" de "Acme"
+    Y "ana" readmite a "luis" en "Acme"
+    Y se entregan los eventos pendientes
+    Entonces el suscriptor recibió primero "MemberExpelled" y después "MemberReadmitted"
+
+  Escenario: Una pasada entrega como mucho 100 eventos y la siguiente sigue donde quedó
+    Dado que hay 150 eventos pendientes para "projects.organization-standing"
+    Cuando se hace una pasada de entrega
+    Entonces la entrega informa 100 eventos entregados
+    Y hay 50 eventos pendientes para "projects.organization-standing"

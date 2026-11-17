@@ -200,6 +200,7 @@ erDiagram
   ISSUE |o--o{ CHANGE_EVENT : historial
   PROJECT ||--o{ CHANGE_EVENT : actividad
   CHANGE_EVENT ||--o{ NOTIFICATION : genera
+  CHANGE_EVENT ||--o{ EVENT_DELIVERY : entregado
   ACCOUNT ||--o{ NOTIFICATION : recibe
   PLUGIN_INSTALLATION ||--o{ PROJECT_PLUGIN : habilitado
   PROJECT ||--o{ PROJECT_PLUGIN : usa
@@ -270,6 +271,11 @@ erDiagram
     string origin "usuario, regla o plugin"
     timestamp occurred_at
   }
+  EVENT_DELIVERY {
+    string subscriber PK
+    uuid event_id PK, FK
+    timestamp delivered_at
+  }
   NOTIFICATION {
     uuid id PK
     uuid recipient_id FK
@@ -318,6 +324,7 @@ Notas:
 - `ORGANIZATION.revision` empieza en 1 y sube con cada cambio de la organización, como la del miembro: un guardado hecho con una copia vieja se rechaza. La añade la migración `0010_organization_revision` (E1-8), con 1 para las organizaciones que ya existían. Regenerar el código del equipo cambia `team_code` y `revision` en la misma fila.
 - La migración `0008_organizations` convierte los datos anteriores a las organizaciones (D22): crea una organización con el código de `INSTANCE_SETTINGS`, el admin activo más antiguo como Owner, los demás admins como Admin y los usuarios como Member, y después borra `ACCOUNT.server_role` e `INSTANCE_SETTINGS`.
 - `CHANGE_EVENT` solo admite inserciones. Sirve al historial de la tarea, a la actividad del proyecto y a los informes. Además de las columnas del diagrama lleva `payload` (JSON), con el contenido de los eventos que no son cambios de un campo, como `AccountRegistered`. Como una fila nunca se edita, su `updated_at` coincide siempre con `created_at`.
+- `EVENT_DELIVERY` dice qué suscriptor ya reaccionó a qué evento (D29). Lo pendiente para un suscriptor son los eventos de los tipos que pide sin fila suya aquí, en el orden en que ocurrieron; para buscarlos hay un índice `CHANGE_EVENT(kind, occurred_at)`.
 - `EXTERNAL_LINK` y `EXTERNAL_IDENTITY` son genéricas para cualquier plugin; los secretos de un plugin (tokens de GitHub, API key de IA) se guardan cifrados aparte, no en `settings`.
 - Índices previstos: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id, rank)`, `ISSUE(assignee_id)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`, `NOTIFICATION(recipient_id, read_at)`.
 
