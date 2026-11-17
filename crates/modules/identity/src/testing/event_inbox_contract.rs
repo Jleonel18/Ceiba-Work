@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use ceiba_kernel::{EventInbox, Id, Subscription, Timestamp};
+use ceiba_kernel::{EventInbox, Id, PendingEvent, Subscription, Timestamp};
 
 use crate::application::ports::{
     FoundingOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome,
@@ -155,20 +155,47 @@ async fn seeded<O: OrganizationRepository>(organizations: &O) -> Team {
     team
 }
 
+/// When the cases that do not care about waits ask: after everything.
+fn later() -> Timestamp {
+    at(1000)
+}
+
+async fn pending_at<I: EventInbox<IdentityEvent>>(
+    inbox: &I,
+    subscription: Subscription,
+    limit: usize,
+    now: Timestamp,
+) -> Vec<PendingEvent<IdentityEvent>> {
+    let pending = inbox.pending(subscription, limit, now).await.unwrap();
+    for pending in &pending {
+        assert_eq!(pending.id, pending.event.id());
+    }
+    pending
+}
+
 async fn pending<I: EventInbox<IdentityEvent>>(
     inbox: &I,
     subscription: Subscription,
     limit: usize,
 ) -> Vec<IdentityEvent> {
-    inbox
-        .pending(subscription, limit)
+    pending_at(inbox, subscription, limit, later())
         .await
-        .unwrap()
         .into_iter()
-        .map(|pending| {
-            assert_eq!(pending.id, pending.event.id());
-            pending.event
-        })
+        .map(|pending| pending.event)
+        .collect()
+}
+
+/// The events pending at `now`, without their failure counts.
+async fn events_at<I: EventInbox<IdentityEvent>>(
+    inbox: &I,
+    subscription: Subscription,
+    limit: usize,
+    now: Timestamp,
+) -> Vec<IdentityEvent> {
+    pending_at(inbox, subscription, limit, now)
+        .await
+        .into_iter()
+        .map(|pending| pending.event)
         .collect()
 }
 
@@ -247,11 +274,11 @@ pub async fn an_acknowledged_event_is_no_longer_pending_for_that_subscriber<
 ) {
     let team = seeded(organizations).await;
     inbox
-        .acknowledge(READER.name, team.events[0].id())
+        .acknowledge(READER.name, team.events[0].id(), at(1000))
         .await
         .unwrap();
     inbox
-        .acknowledge(READER.name, team.events[2].id())
+        .acknowledge(READER.name, team.events[2].id(), at(1000))
         .await
         .unwrap();
 
@@ -270,7 +297,10 @@ pub async fn an_acknowledged_event_is_still_pending_for_another_subscriber<
 ) {
     let team = seeded(organizations).await;
     for event in &team.events {
-        inbox.acknowledge(READER.name, event.id()).await.unwrap();
+        inbox
+            .acknowledge(READER.name, event.id(), at(1000))
+            .await
+            .unwrap();
     }
     assert!(pending(inbox, READER, 10).await.is_empty());
     assert_eq!(pending(inbox, OTHER_READER, 10).await, team.events);
@@ -285,8 +315,8 @@ pub async fn acknowledging_twice_is_fine<
 ) {
     let team = seeded(organizations).await;
     let id = team.events[0].id();
-    inbox.acknowledge(READER.name, id).await.unwrap();
-    inbox.acknowledge(READER.name, id).await.unwrap();
+    inbox.acknowledge(READER.name, id, at(1000)).await.unwrap();
+    inbox.acknowledge(READER.name, id, at(1000)).await.unwrap();
     assert_eq!(pending(inbox, READER, 10).await, team.events[1..]);
 }
 
@@ -302,8 +332,8 @@ pub async fn acknowledging_at_the_same_time_is_fine<
     let team = seeded(organizations).await;
     let id = team.events[0].id();
     let (first, second) = futures::future::join(
-        inbox.acknowledge(READER.name, id),
-        inbox.acknowledge(READER.name, id),
+        inbox.acknowledge(READER.name, id, at(1000)),
+        inbox.acknowledge(READER.name, id, at(1000)),
     )
     .await;
     first.unwrap();
@@ -337,4 +367,207 @@ pub async fn the_decoded_event_equals_the_stored_one<
         events.last(),
         Some(IdentityEvent::MemberExpelled { expelled_by, .. }) if *expelled_by == team.founder
     ));
+}
+
+/// An event whose handler failed is not pending until its wait is over, and
+/// is again exactly at the instant the wait ends.
+pub async fn a_failure_hides_the_event_until_its_retry_time<
+    O: OrganizationRepository,
+    I: EventInbox<IdentityEvent>,
+>(
+    organizations: &O,
+    inbox: &I,
+) {
+    let team = seeded(organizations).await;
+    let waiting = team.events[1].id();
+    inbox
+        .record_failure(READER.name, waiting, 1, at(100))
+        .await
+        .unwrap();
+
+    let others: Vec<_> = [0, 2, 3].iter().map(|&n| team.events[n].clone()).collect();
+    let just_before = at(100).as_unix_millis() - 1;
+    let just_before = Timestamp::from_unix_millis(just_before).unwrap();
+    assert_eq!(events_at(inbox, READER, 10, at(0)).await, others);
+    assert_eq!(events_at(inbox, READER, 10, just_before).await, others);
+    assert_eq!(events_at(inbox, READER, 10, at(100)).await, team.events);
+    assert_eq!(events_at(inbox, READER, 10, at(101)).await, team.events);
+}
+
+/// The reason for the waits: events that keep failing must not take the
+/// places of the ones behind them.
+pub async fn a_waiting_event_does_not_take_a_place_in_the_limit<
+    O: OrganizationRepository,
+    I: EventInbox<IdentityEvent>,
+>(
+    organizations: &O,
+    inbox: &I,
+) {
+    let team = seeded(organizations).await;
+    for event in &team.events[..2] {
+        inbox
+            .record_failure(READER.name, event.id(), 1, at(100))
+            .await
+            .unwrap();
+    }
+    assert_eq!(events_at(inbox, READER, 2, at(50)).await, team.events[2..]);
+    assert_eq!(events_at(inbox, READER, 1, at(50)).await, team.events[2..3]);
+}
+
+/// Each pending event says how many times its handler has failed on it.
+pub async fn pending_events_report_their_failures<
+    O: OrganizationRepository,
+    I: EventInbox<IdentityEvent>,
+>(
+    organizations: &O,
+    inbox: &I,
+) {
+    let team = seeded(organizations).await;
+    inbox
+        .record_failure(READER.name, team.events[1].id(), 3, at(10))
+        .await
+        .unwrap();
+    inbox
+        .record_failure(READER.name, team.events[3].id(), 1, at(10))
+        .await
+        .unwrap();
+
+    let attempts: Vec<u32> = pending_at(inbox, READER, 10, at(10))
+        .await
+        .iter()
+        .map(|pending| pending.attempts)
+        .collect();
+    assert_eq!(attempts, vec![0, 3, 0, 1]);
+    // Nothing recorded for the other subscriber.
+    let attempts: Vec<u32> = pending_at(inbox, OTHER_READER, 10, at(10))
+        .await
+        .iter()
+        .map(|pending| pending.attempts)
+        .collect();
+    assert_eq!(attempts, vec![0, 0, 0, 0]);
+}
+
+/// A new failure replaces the previous one: attempts and instant.
+pub async fn recording_a_failure_again_replaces_it<
+    O: OrganizationRepository,
+    I: EventInbox<IdentityEvent>,
+>(
+    organizations: &O,
+    inbox: &I,
+) {
+    let team = seeded(organizations).await;
+    let id = team.events[0].id();
+    inbox
+        .record_failure(READER.name, id, 1, at(100))
+        .await
+        .unwrap();
+    inbox
+        .record_failure(READER.name, id, 2, at(50))
+        .await
+        .unwrap();
+
+    // Still waiting at 49, not at 50: the second record is the one that counts.
+    assert_eq!(events_at(inbox, READER, 10, at(49)).await, team.events[1..]);
+    let due = pending_at(inbox, READER, 10, at(50)).await;
+    assert_eq!(due.len(), 4);
+    assert_eq!(due[0].attempts, 2);
+
+    // And a later one can push it forward again.
+    inbox
+        .record_failure(READER.name, id, 3, at(200))
+        .await
+        .unwrap();
+    assert_eq!(
+        events_at(inbox, READER, 10, at(150)).await,
+        team.events[1..]
+    );
+    assert_eq!(pending_at(inbox, READER, 10, at(200)).await[0].attempts, 3);
+}
+
+/// Delivering an event ends its wait for good, and acknowledging twice is
+/// still fine afterwards.
+pub async fn acknowledging_clears_the_failure<
+    O: OrganizationRepository,
+    I: EventInbox<IdentityEvent>,
+>(
+    organizations: &O,
+    inbox: &I,
+) {
+    let team = seeded(organizations).await;
+    let id = team.events[0].id();
+    inbox
+        .record_failure(READER.name, id, 2, at(100))
+        .await
+        .unwrap();
+    inbox.acknowledge(READER.name, id, at(60)).await.unwrap();
+    inbox.acknowledge(READER.name, id, at(61)).await.unwrap();
+
+    assert_eq!(events_at(inbox, READER, 10, at(0)).await, team.events[1..]);
+    assert_eq!(
+        events_at(inbox, READER, 10, at(500)).await,
+        team.events[1..]
+    );
+    // The failure of another subscriber on the same event is not touched.
+    inbox
+        .record_failure(OTHER_READER.name, id, 1, at(100))
+        .await
+        .unwrap();
+    inbox.acknowledge(READER.name, id, at(62)).await.unwrap();
+    assert_eq!(
+        events_at(inbox, OTHER_READER, 10, at(50)).await,
+        team.events[1..]
+    );
+    assert_eq!(
+        events_at(inbox, OTHER_READER, 10, at(100)).await,
+        team.events
+    );
+}
+
+/// What one subscriber's handler fails on does not make another wait.
+pub async fn failures_are_per_subscriber<
+    O: OrganizationRepository,
+    I: EventInbox<IdentityEvent>,
+>(
+    organizations: &O,
+    inbox: &I,
+) {
+    let team = seeded(organizations).await;
+    for event in &team.events {
+        inbox
+            .record_failure(READER.name, event.id(), 5, at(100))
+            .await
+            .unwrap();
+    }
+    assert!(events_at(inbox, READER, 10, at(50)).await.is_empty());
+    let other = pending_at(inbox, OTHER_READER, 10, at(50)).await;
+    assert_eq!(other.len(), team.events.len());
+    assert!(other.iter().all(|pending| pending.attempts == 0));
+}
+
+/// Order is by the instant the event occurred, then by identifier, whatever
+/// the order they were stored in.
+pub async fn events_come_in_order_of_instant_then_identifier<
+    O: OrganizationRepository,
+    I: EventInbox<IdentityEvent>,
+>(
+    organizations: &O,
+    inbox: &I,
+) {
+    let mut team = found(organizations).await;
+    // Stored in this order: the latest instant first, then two at the same
+    // instant, then an earlier one.
+    join(organizations, &mut team, "luis", at(9)).await;
+    join(organizations, &mut team, "marta", at(5)).await;
+    join(organizations, &mut team, "sara", at(5)).await;
+    join(organizations, &mut team, "pablo", at(3)).await;
+
+    let mut expected = team.events.clone();
+    expected.sort_by_key(|event| (event.occurred_at(), event.id()));
+    // The instants really are out of order as stored, and really repeat.
+    assert_ne!(expected, team.events);
+    let instants: Vec<_> = expected.iter().map(IdentityEvent::occurred_at).collect();
+    assert!(instants.windows(2).any(|pair| pair[0] == pair[1]));
+
+    assert_eq!(pending(inbox, READER, 10).await, expected);
+    assert_eq!(pending(inbox, READER, 3).await, expected[..3]);
 }

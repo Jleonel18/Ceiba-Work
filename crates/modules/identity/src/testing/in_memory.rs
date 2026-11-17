@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::poll_fn;
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
@@ -46,6 +46,9 @@ pub(super) struct State {
     pub(super) resets: Vec<PasswordReset>,
     /// The events each subscriber has acknowledged: (subscriber, event).
     pub(super) delivered: HashSet<(&'static str, ceiba_kernel::Id)>,
+    /// The failures of each subscriber on each event: (subscriber, event) to
+    /// (failures so far, not to be tried again before).
+    pub(super) failures: HashMap<(&'static str, ceiba_kernel::Id), (u32, ceiba_kernel::Timestamp)>,
 }
 
 impl State {

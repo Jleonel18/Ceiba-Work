@@ -64,8 +64,8 @@ where
     I: EventInbox<IdentityEvent> + Sync,
     H: EventHandler<IdentityEvent> + Sync,
 {
-    let batch = DeliverPendingEvents::<I, H>::DEFAULT_BATCH;
-    let delivered = DeliverPendingEvents::new(inbox, handler, batch)
+    let batch = ceiba_kernel::DEFAULT_DELIVERY_BATCH;
+    let delivered = DeliverPendingEvents::new(inbox, handler, &SystemClock, batch)
         .execute::<IdentityEvent>()
         .await;
     match delivered {

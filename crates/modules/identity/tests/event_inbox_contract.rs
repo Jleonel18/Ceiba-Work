@@ -97,3 +97,68 @@ fn acknowledging_at_the_same_time_is_fine() {
         &accounts.event_inbox(),
     ));
 }
+
+#[test]
+fn a_failure_hides_the_event_until_its_retry_time() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::a_failure_hides_the_event_until_its_retry_time(
+        &accounts.organizations(),
+        &accounts.event_inbox(),
+    ));
+}
+
+#[test]
+fn a_waiting_event_does_not_take_a_place_in_the_limit() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::a_waiting_event_does_not_take_a_place_in_the_limit(
+            &accounts.organizations(),
+            &accounts.event_inbox(),
+        ),
+    );
+}
+
+#[test]
+fn pending_events_report_their_failures() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::pending_events_report_their_failures(
+        &accounts.organizations(),
+        &accounts.event_inbox(),
+    ));
+}
+
+#[test]
+fn recording_a_failure_again_replaces_it() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::recording_a_failure_again_replaces_it(
+        &accounts.organizations(),
+        &accounts.event_inbox(),
+    ));
+}
+
+#[test]
+fn acknowledging_clears_the_failure() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::acknowledging_clears_the_failure(
+        &accounts.organizations(),
+        &accounts.event_inbox(),
+    ));
+}
+
+#[test]
+fn failures_are_per_subscriber() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::failures_are_per_subscriber(
+        &accounts.organizations(),
+        &accounts.event_inbox(),
+    ));
+}
+
+#[test]
+fn events_come_in_order_of_instant_then_identifier() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::events_come_in_order_of_instant_then_identifier(
+        &accounts.organizations(),
+        &accounts.event_inbox(),
+    ));
+}

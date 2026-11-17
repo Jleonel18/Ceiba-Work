@@ -12,7 +12,7 @@ mod id;
 
 pub use clock::{Clock, InvalidTimestamp, SystemClock, Timestamp};
 pub use events::{
-    DeliverPendingEvents, DeliveryError, DeliveryReport, EventHandler, EventInbox, HandlerError,
-    PendingEvent, Subscription,
+    DEFAULT_DELIVERY_BATCH, DeliverPendingEvents, DeliveryError, DeliveryReport, EventHandler,
+    EventInbox, HandlerError, PendingEvent, RetryPolicy, Subscription,
 };
 pub use id::{Id, IdGenerator, InvalidId, UuidV7Generator};

@@ -45,6 +45,42 @@ impl Clock for TickingClock {
     }
 }
 
+/// The clock of the delivery: it stands still until a scenario sets it, so
+/// the instants of failures and retries are exactly the ones the scenario
+/// says. Only [`DeliverPendingEvents`](ceiba_kernel::DeliverPendingEvents)
+/// reads it; the use cases keep the [`TickingClock`].
+#[derive(Debug, Clone)]
+pub struct ControlledClock {
+    millis: Arc<AtomicI64>,
+}
+
+impl Default for ControlledClock {
+    fn default() -> Self {
+        let start = Timestamp::parse_rfc3339("2026-11-10T12:00:00Z").unwrap();
+        Self {
+            millis: Arc::new(AtomicI64::new(start.as_unix_millis())),
+        }
+    }
+}
+
+impl ControlledClock {
+    pub fn set(&self, instant: Timestamp) {
+        self.millis
+            .store(instant.as_unix_millis(), Ordering::SeqCst);
+    }
+
+    /// Moves the clock `duration` forward.
+    pub fn advance(&self, duration: std::time::Duration) {
+        self.set(self.now().saturating_add(duration));
+    }
+}
+
+impl Clock for ControlledClock {
+    fn now(&self) -> Timestamp {
+        Timestamp::from_unix_millis(self.millis.load(Ordering::SeqCst)).unwrap()
+    }
+}
+
 /// Identifiers (UUID v7) timed by a [`TickingClock`], so they are unique
 /// and grow with time.
 #[derive(Debug, Clone)]
@@ -222,6 +258,11 @@ impl Recorder {
     /// The kinds of the events received so far, oldest first.
     pub fn received(&self) -> Vec<&'static str> {
         self.received.lock().unwrap().clone()
+    }
+
+    /// From now on the reaction to the expulsion of `account` works again.
+    pub fn recover_expulsion_of(&self, account: IdentityAccountId) {
+        self.failing_expulsions.lock().unwrap().remove(&account);
     }
 
     /// Forgets what was received, not what must fail.

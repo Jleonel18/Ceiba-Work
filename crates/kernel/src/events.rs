@@ -7,13 +7,15 @@
 //! log what a subscriber has not acknowledged yet, and
 //! [`DeliverPendingEvents`] hands it to the subscriber's [`EventHandler`].
 //!
-//! Delivery is at least once: a handler that fails leaves its event pending
-//! for the next pass, and a crash between handling and acknowledging
+//! Delivery is at least once: a handler that fails leaves its event pending,
+//! to be tried again after a wait that grows with every failure
+//! ([`RetryPolicy`]), and a crash between handling and acknowledging
 //! delivers it again. Every handler must therefore be idempotent.
 
 use std::future::Future;
+use std::time::Duration;
 
-use crate::Id;
+use crate::{Clock, Id, Timestamp};
 
 /// Who receives events and which ones: a stable name, stored with every
 /// acknowledgement, and the kinds of event it reacts to (the names the
@@ -30,6 +32,36 @@ pub struct PendingEvent<E> {
     /// The identifier of the event in the change log.
     pub id: Id,
     pub event: E,
+    /// How many times the handler of this subscriber has failed on it so
+    /// far: 0 if never.
+    pub attempts: u32,
+}
+
+/// How long a failed event waits before its next attempt: `first` after the
+/// first failure, the double after each following one, never more than
+/// `max` (D29).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetryPolicy {
+    pub first: Duration,
+    pub max: Duration,
+}
+
+impl RetryPolicy {
+    /// 1 second after the first failure, up to 15 minutes.
+    pub const STANDARD: Self = Self {
+        first: Duration::from_secs(1),
+        max: Duration::from_secs(15 * 60),
+    };
+
+    /// When to try again an event that failed at `failed_at` for the
+    /// `attempts`-th time (the first failure is 1).
+    pub fn retry_at(&self, failed_at: Timestamp, attempts: u32) -> Timestamp {
+        // 2^(attempts - 1), saturating: past 2^31 the wait is `max` anyway.
+        let doublings = attempts.saturating_sub(1);
+        let factor = 1_u32.checked_shl(doublings).unwrap_or(u32::MAX);
+        let wait = self.first.saturating_mul(factor).min(self.max);
+        failed_at.saturating_add(wait)
+    }
 }
 
 /// Failure of the storage behind an [`EventInbox`].
@@ -38,8 +70,8 @@ pub struct DeliveryError {
     pub message: String,
 }
 
-/// Failure of a reaction. The event stays pending and is delivered again in
-/// the next pass.
+/// Failure of a reaction. The event stays pending and is delivered again
+/// once its wait is over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandlerError {
     pub message: String,
@@ -49,23 +81,38 @@ pub struct HandlerError {
 pub trait EventInbox<E> {
     /// Up to `limit` stored events whose kind is one of
     /// `subscription.kinds` and that `subscription.name` has not
-    /// acknowledged, oldest first (by the instant they occurred, then by
+    /// acknowledged and is not waiting to be tried again at `now`
+    /// (see [`Self::record_failure`]), oldest first (by the instant they occurred, then by
     /// identifier). Events stored before the subscriber existed are
     /// pending too.
     fn pending(
         &self,
         subscription: Subscription,
         limit: usize,
+        now: Timestamp,
     ) -> impl Future<Output = Result<Vec<PendingEvent<E>>, DeliveryError>> + Send;
 
-    /// Records that `subscriber` handled the event `event`, so it is no
-    /// longer pending for it. Acknowledging an event already acknowledged
+    /// Records that `subscriber` handled the event `event` at `at`, so it is
+    /// no longer pending for it, and forgets its failures, all in one
+    /// atomic step. Acknowledging an event already acknowledged
     /// changes nothing and is not an error: two processes may deliver the
     /// same event at the same time.
     fn acknowledge(
         &self,
         subscriber: &'static str,
         event: Id,
+        at: Timestamp,
+    ) -> impl Future<Output = Result<(), DeliveryError>> + Send;
+
+    /// Records that the handler of `subscriber` has failed `attempts` times
+    /// on `event` and that it is not to be tried again before `retry_at`.
+    /// Replaces any earlier record.
+    fn record_failure(
+        &self,
+        subscriber: &'static str,
+        event: Id,
+        attempts: u32,
+        retry_at: Timestamp,
     ) -> impl Future<Output = Result<(), DeliveryError>> + Send;
 }
 
@@ -88,25 +135,40 @@ pub struct DeliveryReport {
     pub failed: usize,
 }
 
+/// How many events one pass of [`DeliverPendingEvents`] delivers at most,
+/// unless told otherwise (D29).
+pub const DEFAULT_DELIVERY_BATCH: usize = 100;
+
 /// One pass of delivery to one subscriber: reads up to `batch` pending
 /// events, hands each to the handler in order and acknowledges those it
-/// handled. A failing event does not stop the others.
-pub struct DeliverPendingEvents<'a, I, H> {
+/// handled. A failing event does not stop the others: it waits as the
+/// [`RetryPolicy`] says and does not count as pending until then. The clock
+/// is read once per pass.
+pub struct DeliverPendingEvents<'a, I, H, C> {
     inbox: &'a I,
     handler: &'a H,
+    clock: &'a C,
     batch: usize,
+    policy: RetryPolicy,
 }
 
-impl<'a, I, H> DeliverPendingEvents<'a, I, H> {
-    /// How many events one pass delivers at most, unless told otherwise.
-    pub const DEFAULT_BATCH: usize = 100;
-
-    pub fn new(inbox: &'a I, handler: &'a H, batch: usize) -> Self {
+impl<'a, I, H, C> DeliverPendingEvents<'a, I, H, C> {
+    pub fn new(inbox: &'a I, handler: &'a H, clock: &'a C, batch: usize) -> Self {
         Self {
             inbox,
             handler,
+            clock,
             batch,
+            policy: RetryPolicy::STANDARD,
         }
+    }
+
+    /// Waits as `policy` says after a failure, instead of
+    /// [`RetryPolicy::STANDARD`].
+    #[must_use]
+    pub fn with_retry_policy(mut self, policy: RetryPolicy) -> Self {
+        self.policy = policy;
+        self
     }
 
     /// Runs the pass. Fails only when the inbox fails; a failing handler is
@@ -115,19 +177,35 @@ impl<'a, I, H> DeliverPendingEvents<'a, I, H> {
     where
         I: EventInbox<E>,
         H: EventHandler<E>,
+        C: Clock,
     {
         let subscription = self.handler.subscription();
-        let pending = self.inbox.pending(subscription, self.batch).await?;
+        let now = self.clock.now();
+        let pending = self.inbox.pending(subscription, self.batch, now).await?;
         let mut report = DeliveryReport::default();
-        for PendingEvent { id, event } in pending {
+        for PendingEvent {
+            id,
+            event,
+            attempts,
+        } in pending
+        {
             match self.handler.handle(&event).await {
                 Ok(()) => {
                     // A failure to record it stops the pass: the event is
                     // delivered again, which handlers must tolerate.
-                    self.inbox.acknowledge(subscription.name, id).await?;
+                    self.inbox.acknowledge(subscription.name, id, now).await?;
                     report.delivered += 1;
                 }
-                Err(_) => report.failed += 1,
+                Err(_) => {
+                    let attempts = attempts.saturating_add(1);
+                    let retry_at = self.policy.retry_at(now, attempts);
+                    // A failure to record it stops the pass, like one to
+                    // acknowledge: the event is tried again at once.
+                    self.inbox
+                        .record_failure(subscription.name, id, attempts, retry_at)
+                        .await?;
+                    report.failed += 1;
+                }
             }
         }
         Ok(report)
@@ -143,7 +221,6 @@ mod tests {
     use futures::executor::block_on;
 
     use super::*;
-    use crate::Timestamp;
 
     const SUBSCRIPTION: Subscription = Subscription {
         name: "test.subscriber",
@@ -158,11 +235,27 @@ mod tests {
         )
     }
 
+    const NOW: &str = "2026-11-10T16:00:00Z";
+
+    fn now() -> Timestamp {
+        Timestamp::parse_rfc3339(NOW).unwrap()
+    }
+
+    struct FixedClock;
+
+    impl Clock for FixedClock {
+        fn now(&self) -> Timestamp {
+            now()
+        }
+    }
+
     struct FakeInbox {
         events: Vec<(Id, u32)>,
         fail_acknowledge_of: Option<Id>,
-        acknowledged: Mutex<Vec<(&'static str, Id)>>,
-        asked: Mutex<Vec<(&'static str, usize)>>,
+        fail_record_failure_of: Option<Id>,
+        acknowledged: Mutex<Vec<(&'static str, Id, Timestamp)>>,
+        failures: Mutex<Vec<(&'static str, Id, u32, Timestamp)>>,
+        asked: Mutex<Vec<(&'static str, usize, Timestamp)>>,
     }
 
     impl FakeInbox {
@@ -170,7 +263,9 @@ mod tests {
             Self {
                 events,
                 fail_acknowledge_of: None,
+                fail_record_failure_of: None,
                 acknowledged: Mutex::default(),
+                failures: Mutex::default(),
                 asked: Mutex::default(),
             }
         }
@@ -181,17 +276,34 @@ mod tests {
             &self,
             subscription: Subscription,
             limit: usize,
+            now: Timestamp,
         ) -> Result<Vec<PendingEvent<u32>>, DeliveryError> {
-            self.asked.lock().unwrap().push((subscription.name, limit));
+            self.asked
+                .lock()
+                .unwrap()
+                .push((subscription.name, limit, now));
             let done = self.acknowledged.lock().unwrap().clone();
+            let failures = self.failures.lock().unwrap().clone();
+            let failure_of = |id: Id| {
+                failures
+                    .iter()
+                    .rev()
+                    .find(|(name, event, ..)| *name == subscription.name && *event == id)
+            };
             Ok(self
                 .events
                 .iter()
-                .filter(|(id, _)| !done.contains(&(subscription.name, *id)))
+                .filter(|(id, _)| {
+                    !done
+                        .iter()
+                        .any(|(n, e, _)| (*n, *e) == (subscription.name, *id))
+                })
+                .filter(|(id, _)| failure_of(*id).is_none_or(|(.., retry_at)| *retry_at <= now))
                 .take(limit)
                 .map(|(id, event)| PendingEvent {
                     id: *id,
                     event: *event,
+                    attempts: failure_of(*id).map_or(0, |(_, _, attempts, _)| *attempts),
                 })
                 .collect())
         }
@@ -200,13 +312,36 @@ mod tests {
             &self,
             subscriber: &'static str,
             event: Id,
+            at: Timestamp,
         ) -> Result<(), DeliveryError> {
             if self.fail_acknowledge_of == Some(event) {
                 return Err(DeliveryError {
                     message: "disk full".to_owned(),
                 });
             }
-            self.acknowledged.lock().unwrap().push((subscriber, event));
+            self.acknowledged
+                .lock()
+                .unwrap()
+                .push((subscriber, event, at));
+            Ok(())
+        }
+
+        async fn record_failure(
+            &self,
+            subscriber: &'static str,
+            event: Id,
+            attempts: u32,
+            retry_at: Timestamp,
+        ) -> Result<(), DeliveryError> {
+            if self.fail_record_failure_of == Some(event) {
+                return Err(DeliveryError {
+                    message: "disk full".to_owned(),
+                });
+            }
+            self.failures
+                .lock()
+                .unwrap()
+                .push((subscriber, event, attempts, retry_at));
             Ok(())
         }
     }
@@ -248,7 +383,7 @@ mod tests {
             let inbox = FakeInbox::with(vec![(a, 10), (b, 20), (c, 30)]);
             let handler = FakeHandler::failing_on(vec![]);
 
-            let report = DeliverPendingEvents::new(&inbox, &handler, 10)
+            let report = DeliverPendingEvents::new(&inbox, &handler, &FixedClock, 10)
                 .execute()
                 .await
                 .unwrap();
@@ -264,9 +399,10 @@ mod tests {
             let name = SUBSCRIPTION.name;
             assert_eq!(
                 *inbox.acknowledged.lock().unwrap(),
-                vec![(name, a), (name, b), (name, c)]
+                vec![(name, a, now()), (name, b, now()), (name, c, now())]
             );
-            assert_eq!(*inbox.asked.lock().unwrap(), vec![(name, 10)]);
+            // The clock is read once per pass, and the pass asks with it.
+            assert_eq!(*inbox.asked.lock().unwrap(), vec![(name, 10, now())]);
         });
     }
     #[test]
@@ -276,7 +412,7 @@ mod tests {
             let inbox = FakeInbox::with(vec![(a, 10), (b, 20), (c, 30)]);
             let handler = FakeHandler::failing_on(vec![20]);
 
-            let report = DeliverPendingEvents::new(&inbox, &handler, 10)
+            let report = DeliverPendingEvents::new(&inbox, &handler, &FixedClock, 10)
                 .execute()
                 .await
                 .unwrap();
@@ -292,7 +428,13 @@ mod tests {
             let name = SUBSCRIPTION.name;
             assert_eq!(
                 *inbox.acknowledged.lock().unwrap(),
-                vec![(name, a), (name, c)]
+                vec![(name, a, now()), (name, c, now())]
+            );
+            // The failure is recorded with its wait: 1 second after the first.
+            let retry_at = now().saturating_add(std::time::Duration::from_secs(1));
+            assert_eq!(
+                *inbox.failures.lock().unwrap(),
+                vec![(name, b, 1, retry_at)]
             );
         });
     }
@@ -302,7 +444,7 @@ mod tests {
             let inbox = FakeInbox::with((1..=5).map(|n| (id(n), n as u32)).collect());
             let handler = FakeHandler::failing_on(vec![]);
 
-            let report = DeliverPendingEvents::new(&inbox, &handler, 2)
+            let report = DeliverPendingEvents::new(&inbox, &handler, &FixedClock, 2)
                 .execute()
                 .await
                 .unwrap();
@@ -319,7 +461,7 @@ mod tests {
             inbox.fail_acknowledge_of = Some(b);
             let handler = FakeHandler::failing_on(vec![]);
 
-            let error = DeliverPendingEvents::new(&inbox, &handler, 10)
+            let error = DeliverPendingEvents::new(&inbox, &handler, &FixedClock, 10)
                 .execute()
                 .await
                 .unwrap_err();
@@ -328,8 +470,94 @@ mod tests {
             assert_eq!(*handler.handled.lock().unwrap(), vec![10, 20]);
             assert_eq!(
                 *inbox.acknowledged.lock().unwrap(),
-                vec![(SUBSCRIPTION.name, a)]
+                vec![(SUBSCRIPTION.name, a, now())]
             );
         });
+    }
+    #[test]
+    fn a_failure_to_record_a_failure_stops_the_pass() {
+        block_on(async {
+            let (a, b, c) = (id(1), id(2), id(3));
+            let mut inbox = FakeInbox::with(vec![(a, 10), (b, 20), (c, 30)]);
+            inbox.fail_record_failure_of = Some(a);
+            let handler = FakeHandler::failing_on(vec![10]);
+
+            let error = DeliverPendingEvents::new(&inbox, &handler, &FixedClock, 10)
+                .execute()
+                .await
+                .unwrap_err();
+
+            assert_eq!(error.message, "disk full");
+            assert_eq!(*handler.handled.lock().unwrap(), vec![10]);
+        });
+    }
+    #[test]
+    fn a_failing_event_waits_and_comes_back_with_its_failures_counted() {
+        block_on(async {
+            let (a, b) = (id(1), id(2));
+            let inbox = FakeInbox::with(vec![(a, 10), (b, 20)]);
+            let handler = FakeHandler::failing_on(vec![10]);
+            let pass = || DeliverPendingEvents::new(&inbox, &handler, &FixedClock, 1);
+
+            // Alone in the batch, `a` fails and waits; the next pass moves on.
+            let first = pass().execute().await.unwrap();
+            assert_eq!((first.delivered, first.failed), (0, 1));
+            let second = pass().execute().await.unwrap();
+            assert_eq!((second.delivered, second.failed), (1, 0));
+            assert_eq!(*handler.handled.lock().unwrap(), vec![10, 20]);
+
+            // Later (the fake clock stands still, so move the record back)
+            // the event is due again and arrives with one failure counted.
+            inbox.failures.lock().unwrap()[0].3 = now();
+            let third = pass().execute().await.unwrap();
+            assert_eq!((third.delivered, third.failed), (0, 1));
+            let failures = inbox.failures.lock().unwrap().clone();
+            let retry_at = now().saturating_add(std::time::Duration::from_secs(2));
+            assert_eq!(failures.last(), Some(&(SUBSCRIPTION.name, a, 2, retry_at)));
+        });
+    }
+    #[test]
+    fn a_custom_retry_policy_sets_the_wait() {
+        block_on(async {
+            let a = id(1);
+            let inbox = FakeInbox::with(vec![(a, 10)]);
+            let handler = FakeHandler::failing_on(vec![10]);
+            let policy = RetryPolicy {
+                first: std::time::Duration::from_secs(5),
+                max: std::time::Duration::from_secs(7),
+            };
+
+            DeliverPendingEvents::new(&inbox, &handler, &FixedClock, 10)
+                .with_retry_policy(policy)
+                .execute()
+                .await
+                .unwrap();
+
+            let retry_at = now().saturating_add(std::time::Duration::from_secs(5));
+            assert_eq!(
+                *inbox.failures.lock().unwrap(),
+                vec![(SUBSCRIPTION.name, a, 1, retry_at)]
+            );
+        });
+    }
+    #[test]
+    fn the_wait_doubles_up_to_the_maximum_and_never_overflows() {
+        let policy = RetryPolicy::STANDARD;
+        let failed_at = now();
+        let wait = |attempts| {
+            let retry_at = policy.retry_at(failed_at, attempts);
+            (retry_at.as_unix_millis() - failed_at.as_unix_millis()) / 1000
+        };
+        assert_eq!(wait(1), 1);
+        assert_eq!(wait(2), 2);
+        assert_eq!(wait(3), 4);
+        assert_eq!(wait(10), 512);
+        assert_eq!(wait(11), 900);
+        assert_eq!(wait(30), 900);
+        assert_eq!(wait(0), 1);
+        assert_eq!(wait(u32::MAX), 900);
+        // Past the last instant a Timestamp holds, it stops there.
+        let last = Timestamp::UNIX_EPOCH.saturating_add(std::time::Duration::MAX);
+        assert_eq!(policy.retry_at(last, u32::MAX), last);
     }
 }

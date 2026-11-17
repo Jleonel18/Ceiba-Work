@@ -83,6 +83,8 @@ pub(crate) fn decode_identity_event(
     Ok(PendingEvent {
         id: event_id,
         event,
+        // The inbox that read the row knows the failures; it sets this.
+        attempts: 0,
     })
 }
 

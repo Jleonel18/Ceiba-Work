@@ -13,7 +13,9 @@ use ceiba_identity::domain::{
     AccountId as IdentityAccountId, IdentityEvent, LoginThrottlePolicy, OrganizationId,
     SessionPolicy, Username,
 };
-use ceiba_kernel::{DeliverPendingEvents, EventHandler, EventInbox, IdGenerator};
+use ceiba_kernel::{
+    Clock, DeliverPendingEvents, EventHandler, EventInbox, Id, IdGenerator, Subscription, Timestamp,
+};
 use ceiba_projects::application::ports::ProjectRepository;
 use ceiba_projects::application::{
     AddProjectMember, CreateProject, CreateProjectCommand, OpenProject, OpenProjectError,
@@ -39,6 +41,10 @@ const NEW_PASSWORD: &str = "Otra-Clave-Nueva";
 
 /// Enough to read every pending event of a scenario.
 const EVERYTHING: usize = 10_000;
+
+/// How long the storage of projects is down in the scenarios that bring it
+/// back: enough for the first retry of a failed event to be due.
+const RECOVERY_TIME: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// How many passes "everything was delivered" may take before giving up.
 const MAX_PASSES: usize = 20;
@@ -192,22 +198,48 @@ async fn deliver(world: &mut ServerWorld) {
         inner: &reaction,
         recorder: &world.recorder,
     };
-    let report = DeliverPendingEvents::new(
-        &inbox,
-        &handler,
-        DeliverPendingEvents::<(), ()>::DEFAULT_BATCH,
-    )
-    .execute::<IdentityEvent>()
-    .await
-    .unwrap();
+    let batch = world.batch.unwrap_or(ceiba_kernel::DEFAULT_DELIVERY_BATCH);
+    let report = DeliverPendingEvents::new(&inbox, &handler, &world.delivery_clock, batch)
+        .execute::<IdentityEvent>()
+        .await
+        .unwrap();
+    if report.failed > 0 {
+        world.last_failure_at = Some(world.delivery_clock.now());
+    }
     world.report = Some(report);
+}
+
+/// A pass at exactly `instant`.
+async fn deliver_at(world: &mut ServerWorld, instant: &str) {
+    world
+        .delivery_clock
+        .set(Timestamp::parse_rfc3339(instant).unwrap());
+    deliver(world).await;
+}
+
+/// An instant after any wait, to see every event not yet delivered whether
+/// it is waiting for a retry or not.
+fn the_far_future() -> Timestamp {
+    Timestamp::parse_rfc3339("9000-01-01T00:00:00Z").unwrap()
+}
+
+/// The identifier of the last expulsion stored.
+fn last_expulsion(world: &ServerWorld) -> Id {
+    world
+        .accounts
+        .stored_events()
+        .iter()
+        .rev()
+        .find(|event| event.name() == "MemberExpelled")
+        .expect("an expulsion was stored")
+        .id()
 }
 
 async fn pending_count(world: &ServerWorld) -> usize {
     world
         .accounts
         .event_inbox()
-        .pending(ORGANIZATION_STANDING, EVERYTHING)
+        .pending(ORGANIZATION_STANDING, EVERYTHING, the_far_future())
         .await
         .unwrap()
         .len()
@@ -342,6 +374,40 @@ async fn reaction_to_expulsion_fails(world: &mut ServerWorld, username: String) 
     world.recorder.fail_expulsion_of(account);
 }
 
+#[given(expr = "que cada pasada entrega como mucho {int} eventos")]
+async fn batch_is(world: &mut ServerWorld, batch: usize) {
+    world.batch = Some(batch);
+}
+
+#[given(expr = "que la entrega falló a las {string}")]
+async fn delivery_failed_at(world: &mut ServerWorld, instant: String) {
+    deliver_at(world, &instant).await;
+    let report = world.report.expect("a pass was made");
+    assert!(report.failed > 0, "the pass did not fail: {report:?}");
+}
+
+#[given(expr = "que la entrega de ese evento ya falló {int} veces")]
+async fn delivery_already_failed(world: &mut ServerWorld, times: u32) {
+    let event = last_expulsion(world);
+    let inbox = world.accounts.event_inbox();
+    for attempt in 1..=times {
+        if attempt > 1 {
+            // The next attempt is made when the event stops waiting.
+            let (_, retry_at) = inbox
+                .failure_of(ORGANIZATION_STANDING.name, event)
+                .expect("the failure was recorded");
+            world.delivery_clock.set(retry_at);
+        }
+        deliver(world).await;
+        let report = world.report.expect("a pass was made");
+        assert_eq!((report.delivered, report.failed), (0, 1));
+    }
+    let (attempts, _) = inbox
+        .failure_of(ORGANIZATION_STANDING.name, event)
+        .expect("the failure was recorded");
+    assert_eq!(attempts, times);
+}
+
 #[given(
     "que la reacción se hizo pero el servidor se cayó antes de marcar el evento como entregado"
 )]
@@ -349,7 +415,7 @@ async fn reacted_but_crashed(world: &mut ServerWorld) {
     let pending = world
         .accounts
         .event_inbox()
-        .pending(ORGANIZATION_STANDING, EVERYTHING)
+        .pending(ORGANIZATION_STANDING, EVERYTHING, the_far_future())
         .await
         .unwrap();
     let reaction = reaction(world);
@@ -447,6 +513,29 @@ async fn deliver_pending(world: &mut ServerWorld) {
     deliver(world).await;
 }
 
+#[when(expr = "se entregan los eventos pendientes a las {string}")]
+async fn deliver_pending_at(world: &mut ServerWorld, instant: String) {
+    deliver_at(world, &instant).await;
+}
+
+#[when("se entregan los eventos pendientes cuando toca su siguiente intento")]
+async fn deliver_when_retry_is_due(world: &mut ServerWorld) {
+    let event = last_expulsion(world);
+    let (_, retry_at) = world
+        .accounts
+        .event_inbox()
+        .failure_of(ORGANIZATION_STANDING.name, event)
+        .expect("the failure was recorded");
+    world.delivery_clock.set(retry_at);
+    deliver(world).await;
+}
+
+#[when(expr = "la reacción a la expulsión de {string} vuelve a funcionar")]
+async fn reaction_to_expulsion_works_again(world: &mut ServerWorld, username: String) {
+    let account = identity_account(world, &username).await;
+    world.recorder.recover_expulsion_of(account);
+}
+
 #[when("se hace una pasada de entrega")]
 async fn one_pass(world: &mut ServerWorld) {
     deliver(world).await;
@@ -461,6 +550,9 @@ async fn server_starts_and_delivers(world: &mut ServerWorld) {
 #[when("el almacenamiento de projects vuelve a funcionar")]
 async fn projects_storage_works_again(world: &mut ServerWorld) {
     world.projects_failing.store(false, Ordering::SeqCst);
+    // It takes a while to come back: more than the longest wait a handful
+    // of failures can add up to, so a failed event is due again.
+    world.delivery_clock.advance(RECOVERY_TIME);
 }
 
 #[when("dos procesos del servidor entregan a la vez los eventos pendientes")]
@@ -472,9 +564,10 @@ async fn two_processes_deliver(world: &mut ServerWorld) {
         inner: &reaction,
         recorder: &world.recorder,
     };
-    let batch = DeliverPendingEvents::<(), ()>::DEFAULT_BATCH;
-    let first = DeliverPendingEvents::new(&first_inbox, &handler, batch);
-    let second = DeliverPendingEvents::new(&second_inbox, &handler, batch);
+    let batch = ceiba_kernel::DEFAULT_DELIVERY_BATCH;
+    let clock = &world.delivery_clock;
+    let first = DeliverPendingEvents::new(&first_inbox, &handler, clock, batch);
+    let second = DeliverPendingEvents::new(&second_inbox, &handler, clock, batch);
     let (first, second) = futures::join!(
         first.execute::<IdentityEvent>(),
         second.execute::<IdentityEvent>()
@@ -645,4 +738,43 @@ async fn reports_delivered(world: &mut ServerWorld, delivered: usize) {
 #[then(expr = "el suscriptor recibió primero {string} y después {string}")]
 async fn received_in_order(world: &mut ServerWorld, first: String, second: String) {
     assert_eq!(world.recorder.received(), [first.as_str(), second.as_str()]);
+}
+
+#[then(expr = "el siguiente intento es {int} segundo(s) después del último fallo")]
+async fn next_attempt_after(world: &mut ServerWorld, seconds: i64) {
+    let event = last_expulsion(world);
+    let (_, retry_at) = world
+        .accounts
+        .event_inbox()
+        .failure_of(ORGANIZATION_STANDING.name, event)
+        .expect("the failure was recorded");
+    let failed_at = world.last_failure_at.expect("a pass failed");
+    assert_eq!(
+        retry_at.as_unix_millis() - failed_at.as_unix_millis(),
+        seconds * 1000
+    );
+}
+
+#[then("el evento sigue pendiente sin espera para otro suscriptor")]
+async fn pending_without_wait_for_another(world: &mut ServerWorld) {
+    let inbox = world.accounts.event_inbox();
+    let now = world.delivery_clock.now();
+    // The one that failed is waiting...
+    let waiting = inbox
+        .pending(ORGANIZATION_STANDING, EVERYTHING, now)
+        .await
+        .unwrap();
+    assert!(waiting.is_empty(), "the event is not waiting: {waiting:?}");
+    // ...another subscriber of the same events is not.
+    let other = Subscription {
+        name: "other.subscriber",
+        kinds: ORGANIZATION_STANDING.kinds,
+    };
+    let pending = inbox.pending(other, EVERYTHING, now).await.unwrap();
+    // (It has not handled the earlier events either, so it sees those too.)
+    let event = pending
+        .iter()
+        .find(|pending| pending.id == last_expulsion(world))
+        .expect("the event is pending for the other subscriber");
+    assert_eq!(event.attempts, 0);
 }

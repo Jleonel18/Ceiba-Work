@@ -19,9 +19,10 @@ use ceiba_identity::testing::{
     InMemoryKnownDeviceRepository, InMemoryLoginAttemptRepository, InMemorySessionRepository,
 };
 use ceiba_kernel::DeliveryReport;
+use ceiba_kernel::Timestamp;
 use ceiba_projects::testing::InMemoryProjectRepository;
 use cucumber::World;
-use support::{Recorder, TickingClock};
+use support::{ControlledClock, Recorder, TickingClock};
 
 /// State shared by the steps of one scenario. Cucumber builds a fresh one
 /// per scenario, so scenarios never leak state into each other.
@@ -39,7 +40,14 @@ pub struct ServerWorld {
     pub projects: InMemoryProjectRepository,
     /// While on, every call to the projects storage fails.
     pub projects_failing: Arc<AtomicBool>,
+    /// The clock of the use cases: moves one second every time it is read.
     pub clock: TickingClock,
+    /// The clock of the delivery: only the scenario moves it.
+    pub delivery_clock: ControlledClock,
+    /// How many events a pass delivers at most; the default if unset.
+    pub batch: Option<usize>,
+    /// The instant of the last pass in which an event failed.
+    pub last_failure_at: Option<Timestamp>,
     /// The organization the scenario is about: the one "ana" founded.
     pub organization: Option<OrganizationId>,
     /// What the subscriber received, and the events it must fail on.

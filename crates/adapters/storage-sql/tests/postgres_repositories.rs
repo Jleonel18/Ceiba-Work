@@ -2331,3 +2331,94 @@ async fn inbox_the_decoded_event_equals_the_stored_one() {
     .await;
     database.drop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_a_failure_hides_the_event_until_its_retry_time() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    inbox_contract::a_failure_hides_the_event_until_its_retry_time(
+        &database.storage.organizations(),
+        &database.storage.event_inbox(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_a_waiting_event_does_not_take_a_place_in_the_limit() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    inbox_contract::a_waiting_event_does_not_take_a_place_in_the_limit(
+        &database.storage.organizations(),
+        &database.storage.event_inbox(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_pending_events_report_their_failures() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    inbox_contract::pending_events_report_their_failures(
+        &database.storage.organizations(),
+        &database.storage.event_inbox(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_recording_a_failure_again_replaces_it() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    inbox_contract::recording_a_failure_again_replaces_it(
+        &database.storage.organizations(),
+        &database.storage.event_inbox(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_acknowledging_clears_the_failure() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    inbox_contract::acknowledging_clears_the_failure(
+        &database.storage.organizations(),
+        &database.storage.event_inbox(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_failures_are_per_subscriber() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    inbox_contract::failures_are_per_subscriber(
+        &database.storage.organizations(),
+        &database.storage.event_inbox(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_events_come_in_order_of_instant_then_identifier() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    inbox_contract::events_come_in_order_of_instant_then_identifier(
+        &database.storage.organizations(),
+        &database.storage.event_inbox(),
+    )
+    .await;
+    database.drop().await;
+}
