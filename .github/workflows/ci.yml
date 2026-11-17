@@ -1,0 +1,74 @@
+# Runs every check of the workspace (CLAUDE.md, «Comandos») when work lands
+# on develop: formatting, clippy and all the tests, the BDD scenarios and the
+# PostgreSQL tests included. CodeRabbit keeps reviewing the pull requests on
+# its own (.coderabbit.yaml); this workflow does not replace it.
+name: CI
+
+on:
+  # A merged pull request reaches develop as a push.
+  push:
+    branches:
+      - develop
+  # To run it by hand from the Actions tab, on any branch.
+  workflow_dispatch:
+
+# A newer push to the same branch makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Incremental builds only slow down a fresh machine and bloat the cache.
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  fmt:
+    name: Formatting
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    name: Tests (SQLite and PostgreSQL)
+    runs-on: ubuntu-latest
+    # The same server as docker-compose.yml, so no PostgreSQL test is skipped.
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: ceiba
+          POSTGRES_PASSWORD: ceiba
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U ceiba"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 20
+    env:
+      CEIBA_TEST_POSTGRES_URL: postgres://ceiba:ceiba@localhost:54329/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Unit, contract, BDD (cucumber) and adapter tests of every crate.
+      - run: cargo test --workspace --locked
