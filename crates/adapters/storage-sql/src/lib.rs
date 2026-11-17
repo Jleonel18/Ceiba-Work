@@ -10,6 +10,8 @@ mod account_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod error;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod event_decode;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod event_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod known_device_row;

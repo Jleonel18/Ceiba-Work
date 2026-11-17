@@ -56,6 +56,11 @@ impl InMemoryProjectRepository {
         self.state().events.iter().map(ProjectEvent::id).collect()
     }
 
+    /// Every event stored so far, in order.
+    pub fn stored_events(&self) -> Vec<ProjectEvent> {
+        self.state().events.clone()
+    }
+
     /// Stores `standing` at once, as [`ProjectRepository::save_standing`]
     /// would: only if it is newer than the stored one. For tests that need
     /// the copy to change at an exact moment, between two calls of a use

@@ -2,9 +2,15 @@
 //! the use cases with.
 
 use ceiba_http::IdentityPorts;
-use ceiba_identity::application::ports::{EventPublisher, StorageError};
+use std::sync::Arc;
+
+use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublisher, StorageError};
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_kernel::{SystemClock, UuidV7Generator};
+use ceiba_projects::application::ports::{
+    EventPublisher as ProjectsEventPublisher, StorageError as ProjectsStorageError,
+};
+use ceiba_projects::domain::ProjectEvent;
 use ceiba_security::{Argon2idPasswordHasher, RandomSessionTokens, RandomTeamCodeGenerator};
 use ceiba_storage_sql::postgres::{
     PostgresAccountRepository, PostgresKnownDeviceRepository, PostgresLoginAttemptRepository,
@@ -12,21 +18,48 @@ use ceiba_storage_sql::postgres::{
     PostgresStorage,
 };
 
+use tokio::sync::Notify;
+
 use crate::hasher::YieldingPasswordHasher;
 
-/// Publishes nothing, on purpose (D27, part 1).
+/// Wakes the delivery of events to their subscribers (D29).
 ///
-/// Every event is already stored in `change_event` by the repository, in
-/// the same transaction as the change it describes (D12, D18). The durable
-/// delivery of part 2 reads from that log, so it will also deliver the
-/// events saved before it existed: nothing published here would be lost by
-/// not publishing it now, and publishing in memory after the commit could
-/// itself be lost on a crash.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct StoredEventsOnly;
+/// The log guarantees delivery: every event is stored in `change_event` in
+/// the same transaction as its change (D12, D18), and the delivery reads it
+/// from there, so nothing is lost if this wake-up never happens. Publishing
+/// only shortens the wait for the next pass, which would come within
+/// [`DELIVERY_INTERVAL`](crate::DELIVERY_INTERVAL) anyway. It is the
+/// `EventPublisher` of identity and of projects.
+///
+/// Clones share one wake-up: a call to `publish` while delivery is busy is
+/// remembered, so the next wait ends at once.
+#[derive(Debug, Default, Clone)]
+pub struct DeliveryWaker {
+    notify: Arc<Notify>,
+}
 
-impl EventPublisher for StoredEventsOnly {
+impl DeliveryWaker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Completes when something was published since the last time it
+    /// completed.
+    pub async fn notified(&self) {
+        self.notify.notified().await;
+    }
+}
+
+impl IdentityEventPublisher for DeliveryWaker {
     async fn publish(&self, _event: IdentityEvent) -> Result<(), StorageError> {
+        self.notify.notify_one();
+        Ok(())
+    }
+}
+
+impl ProjectsEventPublisher for DeliveryWaker {
+    async fn publish(&self, _event: ProjectEvent) -> Result<(), ProjectsStorageError> {
+        self.notify.notify_one();
         Ok(())
     }
 }
@@ -44,14 +77,15 @@ pub struct ServerPorts {
     hasher: YieldingPasswordHasher<Argon2idPasswordHasher>,
     tokens: RandomSessionTokens,
     team_codes: RandomTeamCodeGenerator,
-    events: StoredEventsOnly,
+    events: DeliveryWaker,
     clock: SystemClock,
     ids: UuidV7Generator<SystemClock>,
 }
 
 impl ServerPorts {
-    /// Every repository shares the pool of `storage`.
-    pub fn new(storage: &PostgresStorage) -> Self {
+    /// Every repository shares the pool of `storage`; publishing an event
+    /// wakes `waker`.
+    pub fn new(storage: &PostgresStorage, waker: DeliveryWaker) -> Self {
         Self {
             accounts: storage.accounts(),
             organizations: storage.organizations(),
@@ -62,7 +96,7 @@ impl ServerPorts {
             hasher: YieldingPasswordHasher::new(Argon2idPasswordHasher::default()),
             tokens: RandomSessionTokens,
             team_codes: RandomTeamCodeGenerator,
-            events: StoredEventsOnly,
+            events: waker,
             clock: SystemClock,
             ids: UuidV7Generator::new(SystemClock),
         }
@@ -79,7 +113,7 @@ impl IdentityPorts for ServerPorts {
     type Hasher = YieldingPasswordHasher<Argon2idPasswordHasher>;
     type Tokens = RandomSessionTokens;
     type TeamCodes = RandomTeamCodeGenerator;
-    type Events = StoredEventsOnly;
+    type Events = DeliveryWaker;
     type Clock = SystemClock;
     type Ids = UuidV7Generator<SystemClock>;
 

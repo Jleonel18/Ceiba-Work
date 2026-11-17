@@ -1,7 +1,9 @@
+use std::collections::{HashMap, HashSet};
 use std::future::poll_fn;
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
+use super::in_memory_event_inbox::InMemoryIdentityEventInbox;
 use super::in_memory_organizations::InMemoryOrganizationRepository;
 use super::in_memory_password_resets::InMemoryPasswordResetRepository;
 use crate::application::ports::{AccountRepository, SaveOutcome, StorageError};
@@ -42,6 +44,11 @@ pub(super) struct State {
     pub(super) organizations: Vec<Organization>,
     pub(super) members: Vec<OrganizationMember>,
     pub(super) resets: Vec<PasswordReset>,
+    /// The events each subscriber has acknowledged: (subscriber, event).
+    pub(super) delivered: HashSet<(&'static str, ceiba_kernel::Id)>,
+    /// The failures of each subscriber on each event: (subscriber, event) to
+    /// (failures so far, not to be tried again before).
+    pub(super) failures: HashMap<(&'static str, ceiba_kernel::Id), (u32, ceiba_kernel::Timestamp)>,
 }
 
 impl State {
@@ -92,8 +99,9 @@ impl State {
     }
 }
 
-/// Keeps accounts and their events in memory instead of a database.
-#[derive(Debug, Default)]
+/// Keeps accounts and their events in memory instead of a database. Clones
+/// share the same storage.
+#[derive(Debug, Clone, Default)]
 pub struct InMemoryAccountRepository {
     // One lock for everything, so an account and its events change together.
     // Shared with the organizations of the same storage.
@@ -111,6 +119,18 @@ impl InMemoryAccountRepository {
     /// checks the issuer's membership in the same step.
     pub fn password_resets(&self) -> InMemoryPasswordResetRepository {
         InMemoryPasswordResetRepository::new(Arc::clone(&self.state))
+    }
+
+    /// The events of the same storage, as a subscriber reads them (D29).
+    pub fn event_inbox(&self) -> InMemoryIdentityEventInbox {
+        InMemoryIdentityEventInbox::new(Arc::clone(&self.state))
+    }
+
+    /// Stores events as they are, with no account, no membership and none of
+    /// the rules of the port: a shortcut for tests that need many events
+    /// pending without making them happen.
+    pub fn append_events_directly(&self, events: &[IdentityEvent]) {
+        self.state.lock().unwrap().events.extend_from_slice(events);
     }
 
     /// Every event stored so far, in order.

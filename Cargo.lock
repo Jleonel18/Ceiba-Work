@@ -274,6 +274,7 @@ dependencies = [
 name = "ceiba-kernel"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "time",
  "uuid",
 ]
@@ -306,8 +307,11 @@ dependencies = [
  "ceiba-http",
  "ceiba-identity",
  "ceiba-kernel",
+ "ceiba-projects",
  "ceiba-security",
  "ceiba-storage-sql",
+ "cucumber",
+ "futures",
  "serde_json",
  "sqlx",
  "tokio",
