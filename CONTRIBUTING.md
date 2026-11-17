@@ -125,6 +125,10 @@ El detalle está en [docs/arquitectura.md](docs/arquitectura.md).
 
 Las decisiones de [docs/decisiones.md](docs/decisiones.md) no son intocables, pero no se cambian en silencio. Para cambiar una, abre un pull request que edite ese documento explicando el motivo, y espera el acuerdo del equipo antes de tocar el código.
 
+## Integración continua
+
+En cada pull request hacia `develop`, y otra vez cuando se fusiona, GitHub Actions ejecuta [`.github/workflows/ci.yml`](.github/workflows/ci.yml): `cargo fmt --check`, `cargo clippy` con `-D warnings` y `cargo test --workspace`, con un PostgreSQL de servicio para que también corran las pruebas de ese motor. Un pull request no debería fusionarse con el pipeline en rojo. También se puede lanzar a mano desde la pestaña «Actions». CodeRabbit sigue revisando los pull requests hacia `develop` como antes ([`.coderabbit.yaml`](.coderabbit.yaml)).
+
 ## Pendiente de acordar
 
-- Integración continua y protección de las ramas `main` y `develop`.
+- Protección de las ramas `main` y `develop`.
