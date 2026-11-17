@@ -16,6 +16,7 @@ mod authorization;
 mod check_project_permission;
 mod create_project;
 mod list_my_projects;
+mod list_project_members;
 mod manage_members;
 mod open_project;
 pub mod ports;
@@ -24,6 +25,7 @@ mod standing;
 pub use check_project_permission::{CheckProjectPermission, ProjectPermission};
 pub use create_project::{CreateProject, CreateProjectCommand, CreateProjectError};
 pub use list_my_projects::{ListMyProjects, ListMyProjectsError, ProjectSummary};
+pub use list_project_members::{ListProjectMembers, ListProjectMembersError, ProjectMember};
 pub use manage_members::{
     AddProjectMember, AddProjectMemberError, ChangeProjectMemberRole, ChangeProjectMemberRoleError,
     RefreshOrganizationStanding, RemoveFromOrganizationProjects,
