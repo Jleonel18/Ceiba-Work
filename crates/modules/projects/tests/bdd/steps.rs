@@ -405,6 +405,8 @@ async fn lists_projects(world: &mut ProjectsWorld, username: String, organizatio
     let result = ListMyProjects::new(&world.projects, &world.organization_access)
         .execute(actor, organization)
         .await;
+    // Only the latest query counts for «la consulta se rechaza».
+    world.member_list = None;
     world.project_list = Some(result);
 }
 
@@ -1375,6 +1377,8 @@ async fn lists_members(world: &mut ProjectsWorld, username: String, key: String)
     let result = ListProjectMembers::new(&world.projects, &world.organization_access)
         .execute(actor, project.organization_id(), project.id())
         .await;
+    // Only the latest query counts for «la consulta se rechaza».
+    world.project_list = None;
     world.member_list = Some(result);
 }
 
