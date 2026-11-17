@@ -121,3 +121,62 @@ Característica: Entregar los eventos de un módulo a otro sin perderlos
     Cuando se hace una pasada de entrega
     Entonces la entrega informa 100 eventos entregados
     Y hay 50 eventos pendientes para "projects.organization-standing"
+
+  # --- Reintentos con espera creciente ---
+  #
+  # Un evento cuya reacción falla espera antes del siguiente intento: 1
+  # segundo tras el primer fallo, y el doble tras cada fallo siguiente, hasta
+  # 15 minutos. Mientras espera no ocupa sitio en la pasada, así que los
+  # eventos de detrás avanzan. Ningún evento se descarta (D29).
+
+  Escenario: Un evento que sigue fallando no bloquea los posteriores
+    Dado que cada pasada entrega como mucho 2 eventos
+    Y que la reacción a la expulsión de "luis" falla
+    Y que la reacción a la expulsión de "sara" falla
+    Cuando "ana" expulsa a "luis" de "Acme"
+    Y "ana" expulsa a "sara" de "Acme"
+    Y "ana" expulsa a "marta" de "Acme"
+    Y se entregan los eventos pendientes
+    Entonces la entrega informa 0 eventos entregados y 2 fallidos
+    Cuando se entregan los eventos pendientes
+    Entonces la entrega informa 1 evento entregado y 0 fallidos
+    Y "marta" no es miembro del proyecto "APP"
+
+  Escenario: Un evento que falla espera 1 segundo antes de reintentarse
+    Dado que la reacción a la expulsión de "luis" falla
+    Y que "ana" expulsó a "luis" de "Acme"
+    Y que la entrega falló a las "2026-11-17T10:00:00Z"
+    Cuando se entregan los eventos pendientes a las "2026-11-17T10:00:00.500Z"
+    Entonces la entrega informa 0 eventos entregados y 0 fallidos
+    Cuando se entregan los eventos pendientes a las "2026-11-17T10:00:01Z"
+    Entonces la entrega informa 0 eventos entregados y 1 fallido
+
+  Esquema del escenario: La espera se duplica tras cada fallo, hasta 15 minutos
+    Dado que la reacción a la expulsión de "luis" falla
+    Y que "ana" expulsó a "luis" de "Acme"
+    Y que la entrega de ese evento ya falló <fallos> veces
+    Entonces el siguiente intento es <espera> después del último fallo
+
+    Ejemplos:
+      | fallos | espera      |
+      | 1      | 1 segundo   |
+      | 2      | 2 segundos  |
+      | 3      | 4 segundos  |
+      | 10     | 512 segundos |
+      | 11     | 900 segundos |
+      | 30     | 900 segundos |
+
+  Escenario: Cuando la reacción vuelve a funcionar, el evento se entrega en su siguiente intento
+    Dado que la reacción a la expulsión de "luis" falla
+    Y que "ana" expulsó a "luis" de "Acme"
+    Y que la entrega de ese evento ya falló 3 veces
+    Cuando la reacción a la expulsión de "luis" vuelve a funcionar
+    Y se entregan los eventos pendientes cuando toca su siguiente intento
+    Entonces "luis" no es miembro del proyecto "APP"
+    Y no queda ningún evento pendiente para "projects.organization-standing"
+
+  Escenario: Los fallos de un suscriptor no hacen esperar a otro
+    Dado que la reacción a la expulsión de "luis" falla
+    Y que "ana" expulsó a "luis" de "Acme"
+    Y que la entrega de ese evento ya falló 3 veces
+    Entonces el evento sigue pendiente sin espera para otro suscriptor
