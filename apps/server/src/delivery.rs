@@ -13,8 +13,8 @@ use ceiba_storage_sql::postgres::PostgresStorage;
 use tokio::task::JoinHandle;
 
 use crate::ports::DeliveryWaker;
-use crate::reactions::{IdentityOrganizationAccess, OrganizationStandingReaction};
 use crate::report_internal_error;
+use ceiba_integration::{IdentityOrganizationAccess, OrganizationStandingReaction};
 
 /// The longest delivery waits for a wake-up before looking at the log
 /// again: what bounds the delay of an event stored by another process, or

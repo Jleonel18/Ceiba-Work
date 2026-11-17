@@ -1,0 +1,293 @@
+//! `/organizations/{org}/projects`: creating and opening projects and
+//! managing their members (E2-1, E2-2, E3-1, E3-2; D30).
+//!
+//! The project and the account go by identifier in the path, which is what
+//! the use cases receive; the adapter never resolves a key or a username.
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::{HeaderName, StatusCode};
+use ceiba_projects::application::{
+    AddProjectMember, ChangeProjectMemberRole, CreateProject, CreateProjectCommand, ListMyProjects,
+    ListProjectMembers, OpenProject, RemoveProjectMember,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::error::ApiError;
+use crate::json::{JsonBody, PathParams};
+use crate::ports::ProjectPorts;
+use crate::session::{self, CurrentSession};
+use crate::state::AppState;
+use crate::wire;
+
+#[derive(Deserialize)]
+pub(crate) struct CreateRequest {
+    name: String,
+    key: String,
+    /// Read as text so that an unknown template is `template_not_available`
+    /// (422), not a malformed body.
+    template: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct CreatedResponse {
+    project_id: String,
+    key: String,
+}
+
+/// `POST /organizations/{org}/projects`: the actor creates a project and
+/// becomes its admin.
+pub(crate) async fn create<P: ProjectPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams(organization): PathParams<String>,
+    JsonBody(request): JsonBody<CreateRequest>,
+) -> Result<(StatusCode, Json<CreatedResponse>), ApiError> {
+    let organization = wire::project_organization_id(&organization)?;
+    let template = wire::parse_project_template(&request.template)?;
+    let ports = &*state.ports;
+    let project = CreateProject::new(
+        ports.projects(),
+        ports.organization_access(),
+        ports.project_events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(
+        wire::project_actor(session.account_id),
+        organization,
+        CreateProjectCommand {
+            name: request.name,
+            key: request.key,
+            template,
+        },
+    )
+    .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(CreatedResponse {
+            project_id: wire::id(project.id().as_id()),
+            key: project.key().as_str().to_owned(),
+        }),
+    ))
+}
+
+#[derive(Serialize)]
+pub(crate) struct ProjectsResponse {
+    projects: Vec<ProjectSummaryResponse>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct ProjectSummaryResponse {
+    project_id: String,
+    key: String,
+    name: String,
+    role: &'static str,
+}
+
+/// `GET /organizations/{org}/projects`: the projects of the actor, ordered
+/// by key. The use case already sorts them; the order is a matter of
+/// presentation, so it is fixed here too and does not depend on it.
+pub(crate) async fn list<P: ProjectPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams(organization): PathParams<String>,
+) -> Result<([(HeaderName, String); 1], Json<ProjectsResponse>), ApiError> {
+    let organization = wire::project_organization_id(&organization)?;
+    let ports = &*state.ports;
+    let mut summaries = ListMyProjects::new(ports.projects(), ports.organization_access())
+        .execute(wire::project_actor(session.account_id), organization)
+        .await?;
+    summaries.sort_by(|one, other| one.key.as_str().cmp(other.key.as_str()));
+    let body = ProjectsResponse {
+        projects: summaries
+            .into_iter()
+            .map(|summary| ProjectSummaryResponse {
+                project_id: wire::id(summary.id.as_id()),
+                key: summary.key.as_str().to_owned(),
+                name: summary.name.as_str().to_owned(),
+                role: wire::project_role(summary.role),
+            })
+            .collect(),
+    };
+    Ok(([session::no_store()], Json(body)))
+}
+
+#[derive(Serialize)]
+pub(crate) struct ProjectResponse {
+    project_id: String,
+    key: String,
+    name: String,
+    template: &'static str,
+    role: &'static str,
+}
+
+/// `GET /organizations/{org}/projects/{project}`.
+pub(crate) async fn open<P: ProjectPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams((organization, project)): PathParams<(String, String)>,
+) -> Result<([(HeaderName, String); 1], Json<ProjectResponse>), ApiError> {
+    let organization = wire::project_organization_id(&organization)?;
+    let project = wire::project_id(&project)?;
+    let ports = &*state.ports;
+    let opened = OpenProject::new(ports.projects(), ports.organization_access())
+        .execute_by_id(
+            wire::project_actor(session.account_id),
+            organization,
+            project,
+        )
+        .await?;
+    let body = ProjectResponse {
+        project_id: wire::id(opened.project.id().as_id()),
+        key: opened.project.key().as_str().to_owned(),
+        name: opened.project.name().as_str().to_owned(),
+        template: wire::project_template(opened.project.template()),
+        role: wire::project_role(opened.role),
+    };
+    Ok(([session::no_store()], Json(body)))
+}
+
+#[derive(Serialize)]
+pub(crate) struct MembersResponse {
+    members: Vec<MemberResponse>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct MemberResponse {
+    account_id: String,
+    role: &'static str,
+}
+
+/// `GET /organizations/{org}/projects/{project}/members`.
+pub(crate) async fn list_members<P: ProjectPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams((organization, project)): PathParams<(String, String)>,
+) -> Result<([(HeaderName, String); 1], Json<MembersResponse>), ApiError> {
+    let organization = wire::project_organization_id(&organization)?;
+    let project = wire::project_id(&project)?;
+    let ports = &*state.ports;
+    let members = ListProjectMembers::new(ports.projects(), ports.organization_access())
+        .execute(
+            wire::project_actor(session.account_id),
+            organization,
+            project,
+        )
+        .await?;
+    let body = MembersResponse {
+        members: members
+            .into_iter()
+            .map(|member| MemberResponse {
+                account_id: wire::id(member.account_id.as_id()),
+                role: wire::project_role(member.role),
+            })
+            .collect(),
+    };
+    Ok(([session::no_store()], Json(body)))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AddMemberRequest {
+    account_id: String,
+    /// Read as text so that an unknown role is `unknown_project_role` (422).
+    role: String,
+}
+
+/// `POST /organizations/{org}/projects/{project}/members`.
+pub(crate) async fn add_member<P: ProjectPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams((organization, project)): PathParams<(String, String)>,
+    JsonBody(request): JsonBody<AddMemberRequest>,
+) -> Result<StatusCode, ApiError> {
+    let organization = wire::project_organization_id(&organization)?;
+    let project = wire::project_id(&project)?;
+    // An identifier that is not a UUID is a malformed body, like a wrong
+    // type.
+    let account = request
+        .account_id
+        .parse()
+        .map(ceiba_projects::domain::AccountId::new)
+        .map_err(|_| ApiError::malformed_request())?;
+    let role = wire::parse_project_role(&request.role)?;
+    let ports = &*state.ports;
+    AddProjectMember::new(
+        ports.projects(),
+        ports.organization_access(),
+        ports.project_events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(
+        wire::project_actor(session.account_id),
+        organization,
+        project,
+        account,
+        role,
+    )
+    .await?;
+    Ok(StatusCode::CREATED)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ChangeRoleRequest {
+    role: String,
+}
+
+/// `PUT /organizations/{org}/projects/{project}/members/{account}`.
+pub(crate) async fn change_member_role<P: ProjectPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams((organization, project, account)): PathParams<(String, String, String)>,
+    JsonBody(request): JsonBody<ChangeRoleRequest>,
+) -> Result<StatusCode, ApiError> {
+    let organization = wire::project_organization_id(&organization)?;
+    let project = wire::project_id(&project)?;
+    let account = wire::member_account_id(&account)?;
+    let role = wire::parse_project_role(&request.role)?;
+    let ports = &*state.ports;
+    ChangeProjectMemberRole::new(
+        ports.projects(),
+        ports.organization_access(),
+        ports.project_events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(
+        wire::project_actor(session.account_id),
+        organization,
+        project,
+        account,
+        role,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `DELETE /organizations/{org}/projects/{project}/members/{account}`.
+pub(crate) async fn remove_member<P: ProjectPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams((organization, project, account)): PathParams<(String, String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let organization = wire::project_organization_id(&organization)?;
+    let project = wire::project_id(&project)?;
+    let account = wire::member_account_id(&account)?;
+    let ports = &*state.ports;
+    RemoveProjectMember::new(
+        ports.projects(),
+        ports.organization_access(),
+        ports.project_events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(
+        wire::project_actor(session.account_id),
+        organization,
+        project,
+        account,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}

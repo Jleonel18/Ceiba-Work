@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use ceiba_http::IdentityPorts;
+use ceiba_http::{IdentityPorts, ProjectPorts};
 use ceiba_identity::application::ports::{
     AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SecurityError, StorageError,
     TeamCodeGenerator,
@@ -19,7 +19,13 @@ use ceiba_identity::testing::{
     InMemoryKnownDeviceRepository, InMemoryLoginAttemptRepository, InMemoryOrganizationRepository,
     InMemoryPasswordResetRepository, InMemorySessionRepository,
 };
+use ceiba_integration::IdentityOrganizationAccess;
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
+use ceiba_projects::application::ports::{
+    EventPublisher as ProjectEventPublisher, StorageError as ProjectStorageError,
+};
+use ceiba_projects::domain::ProjectEvent;
+use ceiba_projects::testing::InMemoryProjectRepository;
 
 /// The message of the storage failure the scenarios provoke: it must reach
 /// whoever runs the server, never the client.
@@ -98,6 +104,24 @@ impl EventPublisher for RecordingEventPublisher {
         Ok(())
     }
 }
+
+/// Remembers every published event of projects.
+#[derive(Debug, Default)]
+pub struct RecordingProjectEvents {
+    published: Mutex<Vec<ProjectEvent>>,
+}
+
+impl ProjectEventPublisher for RecordingProjectEvents {
+    async fn publish(&self, event: ProjectEvent) -> Result<(), ProjectStorageError> {
+        self.published.lock().unwrap().push(event);
+        Ok(())
+    }
+}
+
+/// What projects asks of identity: the bridge of `ceiba-integration` over
+/// the same in-memory accounts and organizations the API uses.
+pub type TestAccess =
+    IdentityOrganizationAccess<InMemoryAccountRepository, InMemoryOrganizationRepository>;
 
 /// The in-memory accounts, which the scenario can make fail as a database
 /// that is down would.
@@ -265,6 +289,9 @@ pub struct TestPorts {
     pub events: RecordingEventPublisher,
     pub clock: FixedClock,
     pub ids: NewIds,
+    pub projects: InMemoryProjectRepository,
+    pub access: TestAccess,
+    pub project_events: RecordingProjectEvents,
 }
 
 impl Default for TestPorts {
@@ -272,6 +299,7 @@ impl Default for TestPorts {
         let accounts = FailingAccounts::default();
         let organizations = accounts.inner.organizations();
         let password_resets = accounts.inner.password_resets();
+        let access = IdentityOrganizationAccess::new(accounts.inner.clone(), organizations.clone());
         Self {
             accounts,
             organizations,
@@ -285,6 +313,9 @@ impl Default for TestPorts {
             events: RecordingEventPublisher::default(),
             clock: FixedClock::default(),
             ids: NewIds,
+            projects: InMemoryProjectRepository::default(),
+            access,
+            project_events: RecordingProjectEvents::default(),
         }
     }
 }
@@ -338,5 +369,21 @@ impl IdentityPorts for TestPorts {
     }
     fn ids(&self) -> &Self::Ids {
         &self.ids
+    }
+}
+
+impl ProjectPorts for TestPorts {
+    type Projects = InMemoryProjectRepository;
+    type Access = TestAccess;
+    type ProjectEvents = RecordingProjectEvents;
+
+    fn projects(&self) -> &Self::Projects {
+        &self.projects
+    }
+    fn organization_access(&self) -> &Self::Access {
+        &self.access
+    }
+    fn project_events(&self) -> &Self::ProjectEvents {
+        &self.project_events
     }
 }

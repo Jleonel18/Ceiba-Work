@@ -9,18 +9,19 @@
 //! Layout:
 //!
 //! - `config`: the environment variables, parsed by one pure function.
-//! - `ports`: [`ServerPorts`], the real implementations of the identity
-//!   ports.
+//! - `ports`: [`ServerPorts`], the real implementations of the identity and
+//!   projects ports.
 //! - `hasher`: [`YieldingPasswordHasher`], which keeps Argon2id off the
 //!   async workers.
 //! - `delivery`: the task that delivers the stored events to the reactions.
-//! - `reactions`: how the events of one module reach another (D25, D29).
+//!
+//! The bridges between modules live in `ceiba-integration` (D30) and are
+//! re-exported from here.
 
 mod config;
 mod delivery;
 mod hasher;
 mod ports;
-mod reactions;
 
 use std::fmt;
 use std::future::Future;
@@ -40,6 +41,9 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
+pub use ceiba_integration::{
+    IdentityOrganizationAccess, ORGANIZATION_STANDING, OrganizationStandingReaction,
+};
 pub use config::{
     ALLOWED_ORIGINS, CLIENT_IP_HEADER, ConfigError, DATABASE_URL, DEFAULT_LISTEN, DatabaseUrl,
     INSECURE_COOKIES, LISTEN, MAX_PASSWORD_CHECKS, ServerConfig, config_from,
@@ -47,9 +51,6 @@ pub use config::{
 pub use delivery::{DELIVERY_INTERVAL, ReportingHandler, spawn_event_delivery};
 pub use hasher::YieldingPasswordHasher;
 pub use ports::{DeliveryWaker, ServerPorts};
-pub use reactions::{
-    IdentityOrganizationAccess, ORGANIZATION_STANDING, OrganizationStandingReaction,
-};
 
 /// The limit per account (E1-11, D28). The housekeeping must use the same
 /// policy as `LogIn`, since it says when a record is old.

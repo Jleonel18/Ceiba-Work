@@ -225,3 +225,29 @@ async fn a_body_over_64_kib_is_payload_too_large() {
         (StatusCode::PAYLOAD_TOO_LARGE, error("payload_too_large"))
     );
 }
+
+#[tokio::test]
+async fn every_write_of_projects_from_another_site_is_refused() {
+    let org = "0196f9a2-7c1e-7d3a-9b2f-4c5d6e7f8a9b";
+    let base = format!("/api/v1/organizations/{org}/projects");
+    let account = "0196f9a2-7c1e-7d3a-9b2f-4c5d6e7f8a9c";
+    let writes = [
+        (Method::POST, base.clone()),
+        (Method::POST, format!("{base}/{org}/members")),
+        (Method::PUT, format!("{base}/{org}/members/{account}")),
+        (Method::DELETE, format!("{base}/{org}/members/{account}")),
+    ];
+    for (method, path) in writes {
+        let request = request(method.clone(), &path)
+            .header(ORIGIN, "https://other.example")
+            .header(COOKIE, "ceiba_session=made-up-token")
+            .body(Body::empty())
+            .unwrap();
+        let answer = send(request, HttpConfig::default()).await;
+        assert_eq!(
+            answer,
+            (StatusCode::FORBIDDEN, error("cross_site_request")),
+            "{method} {path}"
+        );
+    }
+}

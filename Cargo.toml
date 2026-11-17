@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/kernel",
+    "crates/integration",
     "crates/modules/identity",
     "crates/modules/projects",
     "crates/adapters/http",
@@ -30,6 +31,7 @@ argon2 = "0.6"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 blake2 = "0.11"
 ceiba-http = { path = "crates/adapters/http" }
+ceiba-integration = { path = "crates/integration" }
 ceiba-identity = { path = "crates/modules/identity" }
 ceiba-kernel = { path = "crates/kernel" }
 ceiba-projects = { path = "crates/modules/projects" }
