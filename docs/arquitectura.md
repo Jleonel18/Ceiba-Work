@@ -195,7 +195,7 @@ El servidor publica los eventos de dominio por WebSocket. El cliente aplica sus 
 
 Una sola interfaz en Rust compilada a WASM, usada en el navegador y dentro de la ventana de escritorio. La interfaz habla con un puerto `Gateway` que tiene dos adaptadores: llamadas directas al núcleo (escritorio local) y HTTP + WebSocket (conectado y web).
 
-**Decidido: Tauri 2 para el escritorio, con Leptos como propuesta para la interfaz.** Tauri no empaqueta un navegador: usa el webview que ya trae el sistema operativo, por lo que el instalador y la memoria son una fracción de lo que pesa una app Electron. El núcleo corre nativo, no en el webview.
+**Decidido: Tauri 2 para el escritorio y Leptos, en modo CSR, para la interfaz (D31).** Tauri no empaqueta un navegador: usa el webview que ya trae el sistema operativo, por lo que el instalador y la memoria son una fracción de lo que pesa una app Electron. El núcleo corre nativo, no en el webview.
 
 **Objetivos de peso** (se miden en cuanto exista la primera ventana; son metas, no una condición para usar Tauri):
 
@@ -225,7 +225,7 @@ El chat integrado (E14-4) consulta el proyecto con los permisos del usuario que 
 | #   | Decisión                                                                                                                       |
 | --- | ------------------------------------------------------------------------------------------------------------------------------ |
 | 1   | Plugins propios compilados con contrato serializable; WASM de terceros más adelante.                                           |
-| 2   | Una interfaz WASM para web y escritorio; Tauri 2 en escritorio, Leptos como propuesta de interfaz.                             |
+| 2   | Una interfaz WASM para web y escritorio; Tauri 2 en escritorio, Leptos en modo CSR para la interfaz (D31).                             |
 | 3   | SQLite en modo local; PostgreSQL en el servidor, autoalojado o en la nube.                                                     |
 | 4   | El navegador es solo cliente del servidor; el modo local existe solo en escritorio.                                            |
 | 5   | El owner y los admins de una organización pueden administrar cualquier proyecto de ella.                                       |

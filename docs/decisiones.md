@@ -24,7 +24,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 
 ## D4 · Una sola interfaz: WASM en web y Tauri 2 en escritorio
 
-- **Decisión:** la interfaz se escribe una vez, compilada a WASM. En escritorio corre dentro de Tauri 2; en web, en el navegador. Leptos es la propuesta para la interfaz, aún sin confirmar.
+- **Decisión:** la interfaz se escribe una vez, compilada a WASM. En escritorio corre dentro de Tauri 2; en web, en el navegador. La biblioteca de interfaz es Leptos, en modo CSR (D31).
 - **Por qué:** Tauri usa el webview del sistema operativo en vez de empaquetar un navegador, así que el instalador es pequeño. Una sola interfaz evita mantener dos.
 - **Metas de peso:** instalador ≤ 15 MB, binario del servidor ≤ 25 MB, arranque < 1 s. Se miden cuando exista la primera ventana.
 
@@ -289,10 +289,19 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Puertos del adaptador:** `ceiba-http` pasa a ser genérico también sobre un `ProjectPorts` (repositorio de proyectos, `OrganizationAccess` y publicador de eventos de `projects`), como lo es sobre `IdentityPorts`.
 - **Descartado:** rutas por clave del proyecto, que obligan a resolver la clave antes del caso de uso y se rompen al cambiarla; nombres de usuario en las rutas de miembros, que obligan a preguntar a `identity` desde el adaptador; devolver los miembros dentro de `OpenProject`, que cargaría a todos con una lista que solo necesita la pantalla de miembros.
 
+## D31 · Leptos para la interfaz, en modo CSR (E13-3, parte 3)
+
+- **Decisión:** la interfaz se escribe con **Leptos 0.8** (la última versión estable; 0.9 está todavía en *release candidate*), en modo **CSR**: una aplicación WASM que se ejecuta entera en el navegador o en el webview de Tauri, sin renderizado en el servidor. El servidor de Ceiba solo sirve la API y los archivos estáticos de la interfaz, desde el mismo origen (D27), así que la cookie de sesión `SameSite=Strict` funciona sin CORS.
+- **Dónde vive:** un crate `crates/ui` (`ceiba-ui`) con las pantallas y los componentes, compartido por la web y el escritorio (D4, arquitectura «Interfaz»). Habla con el sistema solo por el puerto `Gateway`; su primer adaptador es HTTP contra la API (D27, D30), y el de llamadas directas al núcleo llega con el modo local (S7). La interfaz no importa ningún módulo del dominio: trabaja con los datos que da la API y con los códigos de error, cuyos textos pone ella (E13-5).
+- **Qué adaptador usa cada caso:** en la web, la interfaz se carga desde el servidor y llama a la API en su mismo origen, así que la cookie `SameSite=Strict` viaja sin CORS (D27). En el escritorio del MVP (modo local, S7) no hay servidor: el adaptador de `Gateway` llama directamente al núcleo, sin HTTP ni cookies. Conectar el escritorio a un servidor (E13-2) queda fuera del MVP: Tauri sirve la interfaz desde un origen local, distinto del de la API, y ahí la cookie no viaja; ese adaptador necesitará su propia autenticación, con una credencial en una cabecera como la que llegará con los tokens de API (E1-9, D27), y se decidirá con esa historia.
+- **Por qué:** la reactividad fina de Leptos actualiza solo lo que cambia, sin DOM virtual, lo que da un WASM más pequeño y más rápido que las alternativas; tiene comunidad amplia, documentación y uso probado con Tauri 2; y CSR encaja con un servidor que ya es solo una API.
+- **Peso:** el WASM de la interfaz, comprimido, se mide con la primera pantalla y entra en las metas de D4 (instalador ≤ 15 MB). Las herramientas de compilación de la interfaz (`trunk` o `cargo-leptos`, se elige al crear el crate) no se enlazan en ningún binario.
+- **Descartado:** **Dioxus**, porque su modo de escritorio propio choca con Tauri 2 (D4) y su WASM suele ser algo mayor; **Yew**, por su DOM virtual (más lento y más pesado) y un desarrollo más lento; **SSR o hidratación**, que obligaría al servidor a renderizar páginas y a enlazar la interfaz en su binario, sin ganancia para una aplicación detrás de inicio de sesión.
+- **Antes del código:** mockups navegables de las pantallas de E1 y E2, revisados antes de escribir los escenarios Gherkin de la interfaz.
+
 ## Sin decidir
 
 - Biblioteca de registros para E19 (`tracing` es la propuesta; hay que medir su peso frente al presupuesto de la arquitectura).
-- Biblioteca de interfaz (Leptos es la propuesta); se confirma antes de la parte 3 de E13-3 (D27).
 - Gramática del JQL y sus palabras clave en español.
 - Alcances de los tokens de API y contrato de la API pública.
 - **Autorización en la misma transacción que el cambio, en los módulos que usen `CheckProjectPermission`.** Lo demás está cerrado: en `identity`, cada caso de uso que autoriza y guarda comprueba la membresía de quien actúa en la misma operación atómica (D22, «Quien actúa conserva su autoridad al guardar»); en `projects`, la gestión de miembros lo hace con su copia desde D25, y crear un proyecto comprueba la membresía del creador, con el límite de D24. El adaptador HTTP quedó cerrado en D27: no pregunta permisos, solo llama a casos de uso. Queda abierto cómo atan su guardado a la respuesta de `CheckProjectPermission` (D26) `issues`, `workflow` y `planning`: esa respuesta es cierta cuando se pregunta, y un cambio de papel en el proyecto o una expulsión entre la pregunta y el guardado no la ve ese guardado. Es requisito para el primer módulo que la use (S4). No tiene todavía ningún llamador.

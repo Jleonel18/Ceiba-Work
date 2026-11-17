@@ -6,6 +6,16 @@ Gestor de proyectos y tareas open source al estilo de Jira, escrito en Rust. Liv
 
 Primeros sprints: se construye el workspace de Cargo y las pruebas de aceptación, empezando por el backend. Solo existen los crates listados en el `Cargo.toml` de la raíz; no asumas que existe otro crate o comando hasta verlo en el repo.
 
+## Punto de control (temporal)
+
+> Nota de traspaso entre conversaciones. **Bórrala** (y los mockups) cuando se cumpla lo que dice «Al terminar».
+
+- **Dónde estamos:** sprint S3. E13-3 partes 1 y 2 hechas y fusionadas en `develop` (API de cuentas, entrega duradera de eventos D29, API de proyectos D30). E1-11 hecha.
+- **Ahora:** parte 3 de E13-3, la interfaz web con las pantallas de E1 y E2. La biblioteca ya está decidida: Leptos en modo CSR (D31). **Se están pensando los mockups** de esas pantallas, antes de escribir escenarios ni código de interfaz.
+- **Mockups:** HTML navegable en `docs/mockups/` (temporal), una página por pantalla y un `index.html` con la navegación. Pantallas previstas: fundar la organización, registrarse con el código, iniciar sesión, elegir contraseña con un código de un solo uso, mi cuenta (contraseña y sesiones), miembros de la organización (expulsar, readmitir, código de un solo uso, código del equipo), mis proyectos y crear uno, portada del proyecto, miembros del proyecto, y la barra común con errores. Textos en español; los estados vacío, error, sin permiso y cargando.
+- **Siguiente:** que el usuario revise y apruebe los mockups → escenarios Gherkin de la interfaz → pasos que fallan → crate `crates/ui` (`ceiba-ui`) en Leptos → PR. Después, E13-5 (español e inglés).
+- **Al terminar:** cuando las pantallas estén implementadas en `crates/ui` y fusionadas, borra `docs/mockups/` y este apartado.
+
 ## Documentos que mandan
 
 - [docs/decisiones.md](docs/decisiones.md) — qué se decidió, por qué y qué sigue abierto.
