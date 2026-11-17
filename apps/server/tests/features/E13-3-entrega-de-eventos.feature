@@ -180,3 +180,28 @@ Característica: Entregar los eventos de un módulo a otro sin perderlos
     Y que "ana" expulsó a "luis" de "Acme"
     Y que la entrega de ese evento ya falló 3 veces
     Entonces el evento sigue pendiente sin espera para otro suscriptor
+
+  # Los pendientes salen por el instante desde el que están listos: un
+  # evento que nunca falló, desde que ocurrió; uno que falló, desde que
+  # terminó su espera. Al fallar, un evento pasa detrás de lo que ya esperaba.
+
+  Escenario: Un evento que acaba de cumplir su espera no se adelanta a otro que ya esperaba
+    Dado que cada pasada entrega como mucho 1 evento
+    Y que la reacción a la expulsión de "luis" falla
+    Y que "ana" expulsó a "luis" de "Acme"
+    Y que la entrega de ese evento ya falló 1 vez
+    Y que "ana" expulsó a "marta" de "Acme" antes de que terminara la espera de ese evento
+    Cuando se entregan los eventos pendientes cuando toca su siguiente intento
+    Entonces la entrega informa 1 evento entregado y 0 fallidos
+    Y "marta" no es miembro del proyecto "APP"
+
+  Escenario: Muchos eventos que siguen fallando y tardan en fallar no dejan sin entrega a uno posterior
+    Dado que cada pasada entrega como mucho 1 evento
+    Y que cada reacción tarda 20 minutos
+    Y que la reacción a la expulsión de "luis" falla
+    Y que la reacción a la expulsión de "sara" falla
+    Cuando "ana" expulsa a "luis" de "Acme"
+    Y "ana" expulsa a "sara" de "Acme"
+    Y "ana" expulsa a "marta" de "Acme"
+    Y se hacen 3 pasadas de entrega seguidas
+    Entonces "marta" no es miembro del proyecto "APP"
