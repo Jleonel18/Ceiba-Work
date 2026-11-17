@@ -79,6 +79,7 @@ crates/
     notifications/        avisos y canales
     insights/             actividad e informes
     automation/           reglas disparador-condición-acción
+  integration/            puentes entre módulos: puertos de consulta y reacciones a eventos (D30)
   adapters/
     storage-sql/          SQLite (modo local) y PostgreSQL (servidor), mismo esquema lógico
     security/             hash de contraseñas con Argon2id y aleatoriedad del sistema
