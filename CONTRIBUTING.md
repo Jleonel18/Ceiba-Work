@@ -127,7 +127,7 @@ Las decisiones de [docs/decisiones.md](docs/decisiones.md) no son intocables, pe
 
 ## Integración continua
 
-Cada vez que algo se fusiona en `develop`, GitHub Actions ejecuta [`.github/workflows/ci.yml`](.github/workflows/ci.yml): `cargo fmt --check`, `cargo clippy` con `-D warnings` y `cargo test --workspace`, con un PostgreSQL de servicio para que también corran las pruebas de ese motor. También se puede lanzar a mano desde la pestaña «Actions». CodeRabbit sigue revisando los pull requests hacia `develop` como antes ([`.coderabbit.yaml`](.coderabbit.yaml)).
+En cada pull request hacia `develop`, y otra vez cuando se fusiona, GitHub Actions ejecuta [`.github/workflows/ci.yml`](.github/workflows/ci.yml): `cargo fmt --check`, `cargo clippy` con `-D warnings` y `cargo test --workspace`, con un PostgreSQL de servicio para que también corran las pruebas de ese motor. Un pull request no debería fusionarse con el pipeline en rojo. También se puede lanzar a mano desde la pestaña «Actions». CodeRabbit sigue revisando los pull requests hacia `develop` como antes ([`.coderabbit.yaml`](.coderabbit.yaml)).
 
 ## Pendiente de acordar
 
