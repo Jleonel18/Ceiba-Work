@@ -104,6 +104,9 @@ pub struct HttpWorld {
     pub reset_code: Option<String>,
 }
 
+/// More password checks at once than any scenario sends.
+const UNLIMITED_PASSWORD_CHECKS: usize = 1024;
+
 impl HttpWorld {
     fn new() -> Self {
         let ports = Arc::new(TestPorts::default());
@@ -113,6 +116,12 @@ impl HttpWorld {
             on_internal_error: Arc::new(move |detail: &str| {
                 reported.lock().unwrap().push(detail.to_owned());
             }),
+            // The default is the machine's parallelism, so a scenario that
+            // sends many logins at once would meet a different limit on
+            // each machine (on 4 cores, 21 at once get `server_busy`).
+            // Only the scenarios that say so ("comprueba como mucho N
+            // contraseñas a la vez") limit the checks.
+            max_password_checks: UNLIMITED_PASSWORD_CHECKS,
             ..HttpConfig::default()
         };
         Self {
