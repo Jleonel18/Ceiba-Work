@@ -1,0 +1,16 @@
+# Builds the web interface into `dist/`, which the Ceiba server serves from
+# the same origin as its API (D27, D31): `trunk build --release`.
+[build]
+target = "index.html"
+dist = "dist"
+public_url = "/"
+# Same paths in every build, so the server can serve them as they are.
+filehash = false
+
+[serve]
+port = 8081
+
+# While developing: `trunk serve` forwards the API to a local server
+# started with CEIBA_INSECURE_COOKIES=1 (no HTTPS on localhost).
+[[proxy]]
+backend = "http://127.0.0.1:8080/api/"

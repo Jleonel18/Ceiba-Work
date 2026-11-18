@@ -10,6 +10,7 @@ members = [
     "crates/adapters/storage-sql",
     "crates/ui",
     "apps/server",
+    "apps/web",
 ]
 
 [workspace.package]
@@ -39,6 +40,7 @@ ceiba-projects = { path = "crates/modules/projects" }
 ceiba-security = { path = "crates/adapters/security" }
 # No engine here: each crate that uses it picks its own (D5).
 ceiba-storage-sql = { path = "crates/adapters/storage-sql" }
+ceiba-ui = { path = "crates/ui" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # No default features: only the engines, runtime and pieces actually used.
@@ -48,6 +50,12 @@ time = { version = "0.3", features = ["formatting", "parsing"] }
 # one slow request never holds up the rest.
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 uuid = { version = "1", default-features = false, features = ["std", "v7"] }
+
+# The web interface (D31): client-side rendering only, compiled to WASM.
+leptos = { version = "0.8", default-features = false, features = ["csr"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = "0.3"
 
 # Test-only: never linked into the shipped binaries.
 cucumber = "0.23"
