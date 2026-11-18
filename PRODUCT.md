@@ -35,7 +35,7 @@ Frente a Jira, quien lo usa debe notar tres cosas: es rápido y liviano (abre al
 
 ## Brand Commitments
 
-Solo el nombre, «Ceiba Work» (Ceiba). No hay logo, color ni tipografía decididos.
+El nombre, «Ceiba Work» (Ceiba), y la dirección visual «Manual de Ulm» aprobada por el product owner (D32): paleta, tipografía (Schibsted Grotesk) y componentes en `DESIGN.md`, pantallas en `docs/mockups/`. Aún no hay logo definitivo; el punto de encendido naranja hace de marca provisional.
 
 ## Evidence on Hand
 
