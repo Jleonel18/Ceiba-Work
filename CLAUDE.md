@@ -11,9 +11,10 @@ Primeros sprints: se construye el workspace de Cargo y las pruebas de aceptació
 > Nota de traspaso entre conversaciones. **Bórrala** cuando se cumpla lo que dice «Al terminar».
 
 - **Dónde estamos:** sprint S3. E13-3 partes 1 y 2 hechas y fusionadas en `develop` (API de cuentas, entrega duradera de eventos D29, API de proyectos D30). E1-11 hecha.
-- **Ahora:** parte 3 de E13-3, la interfaz web con las pantallas de E1 y E2. La biblioteca ya está decidida: Leptos en modo CSR (D31).
-- **En pausa: los mockups.** Los diseña el usuario. No hagas mockups ni código de interfaz por tu cuenta: espera a que los traiga o pida otra cosa. Unos primeros mockups hechos por un agente se descartaron.
-- **Siguiente, cuando el usuario apruebe sus mockups (D31; si no lo ha dicho, pregúntale):** escenarios Gherkin de la interfaz → pasos que fallan → crate `crates/ui` (`ceiba-ui`) en Leptos → PR. Después, E13-5 (español e inglés).
+- **Ahora:** parte 3 de E13-3, la interfaz web con las pantallas de E1 y E2, en Leptos modo CSR (D31). Mockups aprobados y fusionados (D32): `docs/mockups/login.html` y `docs/mockups/mis-proyectos.html`. Los puntos que D32 dejaba abiertos están cerrados en D32 («Cerrado después»).
+- **Los mockups los diseña el usuario.** No hagas mockups por tu cuenta; si una pantalla o estado no tiene mockup (versión móvil, modal de unirse a un proyecto), pregúntale. Unos primeros mockups hechos por un agente se descartaron.
+- **Siguiente:** escenarios Gherkin de la interfaz (E1-3 y E2-2) → pasos que fallan → crate `crates/ui` (`ceiba-ui`) en Leptos → PR. Después, E13-5 (español e inglés).
+- **Pendiente de decidir con el usuario:** unirse a un proyecto con un código (estado vacío de Mis proyectos) no existe en el dominio, y recuperar la contraseña por correo en vez del código de E1-6. Ambos cambian reglas de negocio: historia y decisión antes del código.
 - **Al terminar:** cuando las pantallas estén implementadas en `crates/ui` y fusionadas, borra este apartado (y los mockups, si se guardaron en el repositorio).
 
 ## Documentos que mandan

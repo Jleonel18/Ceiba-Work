@@ -305,6 +305,12 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Mockups aprobados** por el product owner el 2026-11-17, como base sobre la que iterar (D31, «Antes del código»): `docs/mockups/login.html` (E1-3, con enlaces a E1-2 y E1-6) y `docs/mockups/mis-proyectos.html` (E2-2, E2-1). El inicio de sesión divide la pantalla: a la izquierda una ceiba dibujada como la rejilla de puntos de un altavoz, a la derecha el formulario. Mis proyectos es una tabla con la clave, el nombre, la plantilla, los miembros y tu papel, con filtros por papel. Los datos de los mockups son de ejemplo.
 - **Cómo se eligió:** con la skill de diseño _impeccable_ (instalada en `.claude/`), en dos rondas de prototipos. Se descartaron «Fichero» (fichas de biblioteca), «Tablero de salidas» (oscuro, de aeropuerto) y tres usos de una paleta café. El fondo crema con acentos óxido y serif es hoy un estilo reconocible de interfaces generadas por IA, y la paleta café solo funcionaba sin parecerlo si se usaba en oscuro o limitada al marco.
 - **Sin decidir:** si la mitad izquierda del inicio de sesión sigue siendo la ilustración de puntos o pasa a ser una foto; la versión para móvil; los estados de error del inicio de sesión (credenciales incorrectas, `too_many_attempts`, `too_many_requests`, `server_busy`, D28); el estado vacío de Mis proyectos; el tema oscuro. Se cierran antes de escribir los escenarios Gherkin de cada pantalla.
+- **Cerrado después** (product owner, 2026-11-18):
+  - **Errores del inicio de sesión:** las credenciales incorrectas, `too_many_attempts` y `too_many_requests` se muestran con un mismo mensaje genérico, sin decir cuál fue la causa. Solo `server_busy` tiene un mensaje propio, porque no tiene que ver con lo que escribió la persona.
+  - **Estado vacío de Mis proyectos:** ofrece crear un proyecto (E2-1) o unirse a uno con un código, que se escribe en un modal. Unirse con un código todavía no existe en el dominio; necesita su propia historia y su decisión antes de los escenarios.
+  - **Mitad izquierda del inicio de sesión:** sigue siendo la ceiba de puntos.
+  - **Móvil:** se hace la versión móvil de cada pantalla.
+  - **Tema oscuro:** por ahora no.
 - **Peso:** Schibsted Grotesk se servirá desde el propio servidor, sin depender de Google Fonts, y entra en las metas de D4.
 
 ## Sin decidir
