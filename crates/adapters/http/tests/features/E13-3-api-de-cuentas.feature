@@ -61,6 +61,24 @@ Característica: Usar las cuentas desde el navegador
     Cuando "ana" se registra desde el navegador con el código del equipo "K7QM-2XRD-9TFA"
     Entonces el servidor responde 409 con el error "username_taken"
 
+  # --- Si el servidor ya tiene organización (E1-1, D36) ---
+
+  Escenario: Sin sesión se sabe que el servidor todavía no tiene organización
+    Cuando alguien pregunta desde el navegador si el servidor ya tiene organización
+    Entonces el servidor responde 200
+    Y la respuesta dice que el servidor no está fundado
+
+  Escenario: Después de fundar, el servidor dice que ya tiene organización
+    Dado que "ana" ya fundó la organización "Ceiba"
+    Cuando alguien pregunta desde el navegador si el servidor ya tiene organización
+    Entonces el servidor responde 200
+    Y la respuesta dice que el servidor está fundado
+
+  Escenario: Preguntarlo no gasta los intentos de la dirección de origen
+    Dado que "ana" ya fundó la organización "Ceiba"
+    Cuando alguien pregunta 50 veces desde la misma dirección si el servidor ya tiene organización
+    Entonces todas las respuestas son 200
+
   # --- Sesiones (E1-3) ---
 
   Escenario: Iniciar sesión deja la sesión en una cookie que la página no puede leer
