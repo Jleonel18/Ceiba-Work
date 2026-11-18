@@ -74,7 +74,7 @@ where
         project: ProjectId,
     ) -> Result<ProjectCode, ViewProjectCodeError> {
         // Only those who manage the members may share the way in.
-        let (project, _) = authorize(
+        let (project, membership) = authorize(
             self.projects,
             self.organizations,
             actor,
@@ -83,6 +83,12 @@ where
             ProjectAction::ManageMembers,
         )
         .await??;
+        // Asked again after the project was read: an expulsion saved before
+        // the code was read must not let it out.
+        let standing = self.organizations.standing(actor, organization).await?;
+        if !membership.is_valid_under(&standing) {
+            return Err(ViewProjectCodeError::NotAllowed);
+        }
         Ok(project.code().clone())
     }
 }
@@ -178,6 +184,10 @@ where
                 .codes
                 .generate()
                 .map_err(RegenerateProjectCodeError::CodeGeneration)?;
+            // The old code must stop working: never keep it.
+            if code.matches(project.code()) {
+                continue;
+            }
             let mut changed = project.clone();
             let event = changed.regenerate_code(code, actor, self.ids.generate(), self.clock.now());
             match self

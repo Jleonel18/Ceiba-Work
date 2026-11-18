@@ -99,7 +99,7 @@ impl TeamCodeGenerator for QueuedTeamCodeGenerator {
 #[derive(Debug, Default)]
 pub struct QueuedProjectCodeGenerator {
     queued: Mutex<VecDeque<ProjectCode>>,
-    made: Mutex<u8>,
+    made: Mutex<u64>,
 }
 
 impl QueuedProjectCodeGenerator {
@@ -115,7 +115,13 @@ impl ProjectCodeGenerator for QueuedProjectCodeGenerator {
         }
         let mut made = self.made.lock().unwrap();
         *made += 1;
-        Ok(ProjectCode::from_entropy([*made; ProjectCode::LENGTH]))
+        // One base-32 digit of the counter per symbol: never the same code
+        // twice.
+        let mut entropy = [0; ProjectCode::LENGTH];
+        for (position, symbol) in entropy.iter_mut().enumerate() {
+            *symbol = u8::try_from((*made >> (5 * position)) & 31).unwrap();
+        }
+        Ok(ProjectCode::from_entropy(entropy))
     }
 }
 

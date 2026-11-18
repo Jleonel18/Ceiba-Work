@@ -416,6 +416,7 @@ async fn lists_projects(world: &mut ProjectsWorld, username: String, organizatio
         .await;
     // Only the latest query counts for «la consulta se rechaza».
     world.member_list = None;
+    world.code_query = None;
     world.project_list = Some(result);
 }
 
@@ -1400,6 +1401,7 @@ async fn lists_members(world: &mut ProjectsWorld, username: String, key: String)
         .await;
     // Only the latest query counts for «la consulta se rechaza».
     world.project_list = None;
+    world.code_query = None;
     world.member_list = Some(result);
 }
 
@@ -1540,6 +1542,8 @@ async fn views_code(world: &mut ProjectsWorld, username: String, key: String) {
     let actor = account(world, &username);
     let project = project_with_key(world, &key).await;
     let result = view_code_as(world, actor, &project).await;
+    world.project_list = None;
+    world.member_list = None;
     world.code_query = Some(result);
 }
 

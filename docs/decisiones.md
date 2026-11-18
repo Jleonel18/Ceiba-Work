@@ -310,7 +310,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Sin decidir:** si la mitad izquierda del inicio de sesión sigue siendo la ilustración de puntos o pasa a ser una foto; la versión para móvil; los estados de error del inicio de sesión (credenciales incorrectas, `too_many_attempts`, `too_many_requests`, `server_busy`, D28); el estado vacío de Mis proyectos; el tema oscuro. Se cierran antes de escribir los escenarios Gherkin de cada pantalla.
 - **Cerrado después** (product owner, 2026-11-18):
   - **Errores del inicio de sesión:** las credenciales incorrectas, `too_many_attempts` y `too_many_requests` se muestran con un mismo mensaje genérico, sin decir cuál fue la causa. Solo `server_busy` tiene un mensaje propio, porque no tiene que ver con lo que escribió la persona.
-  - **Estado vacío de Mis proyectos:** ofrece crear un proyecto (E2-1) o unirse a uno con un código, que se escribe en un modal. Unirse con un código todavía no existe en el dominio; necesita su propia historia y su decisión antes de los escenarios.
+  - **Estado vacío de Mis proyectos:** ofrece crear un proyecto (E2-1) o unirse a uno con un código, que se escribe en un modal. Unirse con un código es la historia E3-5, decidida en D33.
   - **Mitad izquierda del inicio de sesión:** sigue siendo la ceiba de puntos.
   - **Móvil:** se hace la versión móvil de cada pantalla.
   - **Tema oscuro:** por ahora no.

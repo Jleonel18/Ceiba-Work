@@ -13,7 +13,7 @@ use super::{timestamp_from_text, timestamp_to_text};
 use crate::error::{into_project_error, project_storage_error};
 use crate::event_row::project_event_row;
 use crate::project_row::{
-    ProjectColumns, check_changes_of, check_creator_of, check_membership_of,
+    ProjectColumns, check_changes_of, check_creator_of, check_membership_of, is_code_conflict,
     membership_from_columns, project_from_columns, role_to_text, standing_from_columns,
     template_to_text,
 };
@@ -199,19 +199,20 @@ impl ProjectRepository for SqliteProjectRepository {
             Ok(_) => {}
             Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
                 drop(transaction);
-                // The key is checked first; the same identifier twice is a
-                // mistake, not a taken key or code.
-                if self
-                    .find_by_key(project.organization_id(), project.key())
-                    .await?
-                    .is_some()
-                {
-                    return Ok(CreateProjectOutcome::KeyTaken);
-                }
-                if self.find_by_code(project.code()).await?.is_some() {
+                // Told by the error itself: the other project may change its
+                // code before a second look.
+                if is_code_conflict(error.as_ref()) {
                     return Ok(CreateProjectOutcome::CodeTaken);
                 }
-                return Err(project_storage_error(error));
+                // The same identifier twice is a mistake, not a taken key.
+                let found = self
+                    .find_by_key(project.organization_id(), project.key())
+                    .await?;
+                return if found.is_some() {
+                    Ok(CreateProjectOutcome::KeyTaken)
+                } else {
+                    Err(project_storage_error(error))
+                };
             }
             Err(error) => return Err(project_storage_error(error)),
         }
@@ -503,29 +504,24 @@ impl ProjectRepository for SqliteProjectRepository {
         let mut transaction = self.pool.begin().await.map_err(project_storage_error)?;
 
         // One statement, so check and save are atomic: the second of two
-        // saves of one members revision finds no row one revision behind,
-        // and the unique code refuses a code that another project has.
-        let updated = sqlx::query(
-            "UPDATE project SET code = ?2, members_revision = ?3, updated_at = ?4
-             WHERE id = ?1 AND members_revision = ?3 - 1",
+        // saves of one members revision finds no row one revision behind.
+        let moved = sqlx::query(
+            "UPDATE project SET members_revision = ?2, updated_at = ?3
+             WHERE id = ?1 AND members_revision = ?2 - 1",
         )
         .bind(project.id().as_id().to_string())
-        .bind(project.code().symbols())
         .bind(i64::from(project.members_revision()))
         .bind(timestamp_to_text(project.updated_at()))
         .execute(&mut *transaction)
-        .await;
-        match updated {
-            Ok(result) if result.rows_affected() == 0 => return Ok(SaveCodeOutcome::Stale),
-            Ok(_) => {}
-            Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
-                return Ok(SaveCodeOutcome::CodeTaken);
-            }
-            Err(error) => return Err(project_storage_error(error)),
+        .await
+        .map_err(project_storage_error)?;
+        if moved.rows_affected() == 0 {
+            return Ok(SaveCodeOutcome::Stale);
         }
 
         // The actor's membership must still count under this module's copy
-        // of the organization, in the same transaction (D25).
+        // of the organization, in the same transaction (D25), before a taken
+        // code asks for another try: whoever lost access gets nothing more.
         let standing = stored_standing(
             &mut transaction,
             project.organization_id(),
@@ -534,6 +530,20 @@ impl ProjectRepository for SqliteProjectRepository {
         .await?;
         if !authority.is_valid_under(&standing) {
             return Ok(SaveCodeOutcome::AuthorityLost);
+        }
+
+        // The unique code refuses a code that another project has.
+        let updated = sqlx::query("UPDATE project SET code = ?2 WHERE id = ?1")
+            .bind(project.id().as_id().to_string())
+            .bind(project.code().symbols())
+            .execute(&mut *transaction)
+            .await;
+        match updated {
+            Ok(_) => {}
+            Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+                return Ok(SaveCodeOutcome::CodeTaken);
+            }
+            Err(error) => return Err(project_storage_error(error)),
         }
         for event in events {
             insert_event_row(&mut transaction, project_event_row(event))

@@ -1909,13 +1909,17 @@ async fn project_a_new_code_is_read_back_with_its_event() {
 #[tokio::test(flavor = "multi_thread")]
 async fn project_of_two_new_codes_at_once_only_one_is_saved() {
     let database = TestDatabase::create().await;
-    project_contract::of_two_new_codes_at_once_only_one_is_saved(
-        &database.storage.projects(),
-        database.organization_with_member(),
-        database.member_of(),
-        database.stored_event_ids(),
-    )
-    .await;
+    let projects = database.storage.projects();
+    database
+        .held_back_until_they_overlap(|| {
+            project_contract::of_two_new_codes_at_once_only_one_is_saved(
+                &projects,
+                database.organization_with_member(),
+                database.member_of(),
+                database.stored_event_ids(),
+            )
+        })
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

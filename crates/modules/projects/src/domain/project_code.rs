@@ -22,7 +22,7 @@ pub struct ProjectCode {
 }
 
 impl ProjectCode {
-    /// Number of symbols, shown in groups of [`Self::GROUP`].
+    /// Number of symbols, shown in three groups of four.
     pub const LENGTH: usize = 12;
     const GROUP: usize = 4;
 

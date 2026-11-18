@@ -1472,7 +1472,7 @@ pub async fn of_two_new_codes_at_once_only_one_is_saved<R: ProjectRepository>(
     let (organization, creator) = organization_with_member().await;
     let created = creation(organization, creator, "APP", "Aplicación móvil");
     save(repository, &created).await;
-    let before = stored_event_ids().await.len();
+    let before = sorted(&stored_event_ids).await;
 
     let (one, one_event) = regenerating(&created.project, &created.admin);
     let (other, other_event) = regenerating(&created.project, &created.admin);
@@ -1481,19 +1481,21 @@ pub async fn of_two_new_codes_at_once_only_one_is_saved<R: ProjectRepository>(
         repository.save_code(&one, std::slice::from_ref(&one_event), &created.admin),
         repository.save_code(&other, std::slice::from_ref(&other_event), &created.admin),
     );
-    let mut outcomes = vec![first.unwrap(), second.unwrap()];
-    outcomes.sort_by_key(|outcome| *outcome != SaveCodeOutcome::Saved);
-    assert_eq!(
-        outcomes,
-        vec![SaveCodeOutcome::Saved, SaveCodeOutcome::Stale]
-    );
-    assert_eq!(stored_event_ids().await.len(), before + 1);
+    let outcomes = [first.unwrap(), second.unwrap()];
+    let (winner, winner_event) = match outcomes {
+        [SaveCodeOutcome::Saved, SaveCodeOutcome::Stale] => (&one, &one_event),
+        [SaveCodeOutcome::Stale, SaveCodeOutcome::Saved] => (&other, &other_event),
+        other => panic!("expected one save and one stale: {other:?}"),
+    };
     let stored = repository
         .find_by_id(created.project.id())
         .await
         .unwrap()
         .unwrap();
-    assert!(stored == one || stored == other);
+    assert_eq!(&stored, winner);
+    let mut expected = before;
+    expected.push(winner_event.id());
+    assert_eq!(sorted(&stored_event_ids).await, sorted_ids(expected));
 }
 
 pub async fn a_new_code_another_project_has_stores_nothing<R: ProjectRepository>(
@@ -1545,6 +1547,22 @@ pub async fn a_new_code_by_an_actor_whose_membership_no_longer_counts_stores_not
     assert_eq!(
         repository
             .save_code(&project, std::slice::from_ref(&event), &created.admin)
+            .await
+            .unwrap(),
+        SaveCodeOutcome::AuthorityLost
+    );
+    assert_eq!(sorted(&stored_event_ids).await, before);
+    // Also with a code another project has: no new try for whoever lost
+    // access.
+    let (other_organization, other_creator) = organization_with_member().await;
+    let other = creation(other_organization, other_creator, "WEB", "Web");
+    save(repository, &other).await;
+    let before = sorted(&stored_event_ids).await;
+    let mut taken = created.project.clone();
+    let event = taken.regenerate_code(other.project.code().clone(), creator, new_id(), later());
+    assert_eq!(
+        repository
+            .save_code(&taken, std::slice::from_ref(&event), &created.admin)
             .await
             .unwrap(),
         SaveCodeOutcome::AuthorityLost

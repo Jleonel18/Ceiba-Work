@@ -206,3 +206,9 @@ fn admission_from_column(admission: i64) -> Result<u32, StorageError> {
     u32::try_from(admission)
         .map_err(|_| project_storage_error(format!("stored admission {admission} is not valid")))
 }
+
+/// Whether a unique violation is about the code of a project (E3-5): the
+/// `project_code` index in PostgreSQL, the `project.code` column in SQLite.
+pub(crate) fn is_code_conflict(error: &dyn sqlx::error::DatabaseError) -> bool {
+    error.constraint() == Some("project_code") || error.message().contains("project.code")
+}
