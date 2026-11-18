@@ -8,6 +8,7 @@ members = [
     "crates/adapters/http",
     "crates/adapters/security",
     "crates/adapters/storage-sql",
+    "crates/ui",
     "apps/server",
 ]
 

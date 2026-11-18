@@ -1,0 +1,122 @@
+//! Acceptance tests (BDD) of the interface.
+//!
+//! Runs every Gherkin scenario under `tests/features/` against the state of
+//! the screens (D34): the steps send the messages a person's clicks and
+//! keystrokes send, and the commands run against a fake system behind the
+//! `Gateway` port, without a browser.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod steps;
+mod support;
+
+use std::collections::VecDeque;
+
+use ceiba_ui::{App, Command, Msg, Route, perform};
+use cucumber::World;
+use support::{FakeServer, MemoryStorage};
+
+/// State shared by the steps of one scenario.
+#[derive(Debug, World)]
+pub struct UiWorld {
+    pub server: FakeServer,
+    pub storage: MemoryStorage,
+    /// The address the interface is served from.
+    pub host: String,
+    /// The interface, once the person opened a page.
+    pub app: Option<App>,
+    /// Commands waiting to be carried out.
+    pub pending: VecDeque<Command>,
+    /// «El servidor tarda en responder»: the requests that change something
+    /// (sign in, create, join) wait in `held` until the answer arrives.
+    pub slow: bool,
+    pub held: VecDeque<Command>,
+    /// What the person typed last, to check it is still there.
+    pub typed_username: String,
+    pub typed_password: String,
+    pub typed_code: String,
+    pub typed_name: String,
+    pub typed_key: String,
+}
+
+impl Default for UiWorld {
+    fn default() -> Self {
+        Self {
+            server: FakeServer::default(),
+            storage: MemoryStorage::default(),
+            host: "ceiba.tallernorte.local".to_owned(),
+            app: None,
+            pending: VecDeque::new(),
+            slow: false,
+            held: VecDeque::new(),
+            typed_username: String::new(),
+            typed_password: String::new(),
+            typed_code: String::new(),
+            typed_name: String::new(),
+            typed_key: String::new(),
+        }
+    }
+}
+
+impl UiWorld {
+    pub fn app(&self) -> &App {
+        self.app.as_ref().expect("no page was opened")
+    }
+
+    /// Goes to `route`: opens the interface there the first time, as typing
+    /// an address does, and navigates afterwards.
+    pub async fn go(&mut self, route: Route) {
+        if self.app.is_some() {
+            self.send(Msg::Navigate(route)).await;
+            return;
+        }
+        let (app, commands) = App::start(self.host.clone(), route);
+        self.app = Some(app);
+        self.pending.extend(commands);
+        self.settle().await;
+    }
+
+    /// Something the person did; then whatever the interface asked for runs.
+    pub async fn send(&mut self, msg: Msg) {
+        let app = self.app.as_mut().expect("no page was opened");
+        let commands = app.update(msg);
+        self.pending.extend(commands);
+        self.settle().await;
+    }
+
+    /// Runs the pending commands and the ones their answers bring; a slow
+    /// server holds back the requests that change something.
+    pub async fn settle(&mut self) {
+        while let Some(command) = self.pending.pop_front() {
+            let changes = matches!(
+                command,
+                Command::LogIn { .. } | Command::CreateProject(..) | Command::JoinProject(..)
+            );
+            if self.slow && changes {
+                self.held.push_back(command);
+                continue;
+            }
+            if let Some(msg) = perform(&self.server, &self.storage, command).await {
+                let app = self.app.as_mut().expect("no page was opened");
+                let commands = app.update(msg);
+                self.pending.extend(commands);
+            }
+        }
+    }
+
+    /// The answers arrive.
+    pub async fn release(&mut self) {
+        self.slow = false;
+        self.pending.extend(self.held.drain(..));
+        self.settle().await;
+    }
+}
+
+fn main() {
+    futures::executor::block_on(
+        UiWorld::cucumber()
+            // A step without a definition is a failure, not a silent skip.
+            .fail_on_skipped()
+            .run_and_exit(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features")),
+    );
+}
