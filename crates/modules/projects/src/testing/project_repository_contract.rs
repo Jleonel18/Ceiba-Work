@@ -1556,7 +1556,7 @@ pub async fn a_new_code_by_an_actor_whose_membership_no_longer_counts_stores_not
     // access.
     let (other_organization, other_creator) = organization_with_member().await;
     let other = creation(other_organization, other_creator, "WEB", "Web");
-    save(repository, &other).await;
+    assert_eq!(save(repository, &other).await, CreateProjectOutcome::Saved);
     let before = sorted(&stored_event_ids).await;
     let mut taken = created.project.clone();
     let event = taken.regenerate_code(other.project.code().clone(), creator, new_id(), later());

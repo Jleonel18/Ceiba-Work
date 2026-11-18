@@ -212,3 +212,13 @@ fn admission_from_column(admission: i64) -> Result<u32, StorageError> {
 pub(crate) fn is_code_conflict(error: &dyn sqlx::error::DatabaseError) -> bool {
     error.constraint() == Some("project_code") || error.message().contains("project.code")
 }
+
+/// Whether a unique violation is about the key of a project in its
+/// organization (D24): the `UNIQUE (organization_id, key)` of the `project`
+/// table, named `project_organization_id_key_key` by PostgreSQL.
+pub(crate) fn is_key_conflict(error: &dyn sqlx::error::DatabaseError) -> bool {
+    error.constraint() == Some("project_organization_id_key_key")
+        || error
+            .message()
+            .contains("project.organization_id, project.key")
+}

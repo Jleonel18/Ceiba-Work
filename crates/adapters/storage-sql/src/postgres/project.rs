@@ -15,8 +15,8 @@ use crate::error::{into_project_error, project_storage_error};
 use crate::event_row::project_event_row;
 use crate::project_row::{
     ProjectColumns, check_changes_of, check_creator_of, check_membership_of, is_code_conflict,
-    membership_from_columns, project_from_columns, role_to_text, standing_from_columns,
-    template_to_text,
+    is_key_conflict, membership_from_columns, project_from_columns, role_to_text,
+    standing_from_columns, template_to_text,
 };
 
 /// Projects in the `project` table of a PostgreSQL database, their memberships
@@ -211,15 +211,11 @@ impl ProjectRepository for PostgresProjectRepository {
                 if is_code_conflict(error.as_ref()) {
                     return Ok(CreateProjectOutcome::CodeTaken);
                 }
+                if is_key_conflict(error.as_ref()) {
+                    return Ok(CreateProjectOutcome::KeyTaken);
+                }
                 // The same identifier twice is a mistake, not a taken key.
-                let found = self
-                    .find_by_key(project.organization_id(), project.key())
-                    .await?;
-                return if found.is_some() {
-                    Ok(CreateProjectOutcome::KeyTaken)
-                } else {
-                    Err(project_storage_error(error))
-                };
+                return Err(project_storage_error(error));
             }
             Err(error) => return Err(project_storage_error(error)),
         }
