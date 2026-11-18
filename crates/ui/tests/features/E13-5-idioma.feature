@@ -34,6 +34,8 @@ Característica: La interfaz en español o en inglés
       | fr-FR        | español |
       | ES           | español |
       | EN-us        | inglés  |
+      | en-US, es-MX | inglés  |
+      | es-MX, en-US | español |
 
   Escenario: Si el navegador no dice ningún idioma, la interfaz está en español
     Dado que nadie ha iniciado sesión en el navegador
