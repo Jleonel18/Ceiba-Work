@@ -7,6 +7,7 @@ mod events;
 mod members;
 mod membership;
 mod project;
+mod project_code;
 mod references;
 mod standing;
 mod template;
@@ -20,6 +21,7 @@ pub use membership::{Membership, ProjectAction, Role};
 pub use project::{
     Project, ProjectId, ProjectKey, ProjectKeyViolation, ProjectName, ProjectNameViolation,
 };
+pub use project_code::{InvalidProjectCode, ProjectCode};
 pub use references::{AccountId, OrganizationId};
 pub use standing::OrganizationStanding;
 pub use template::ProjectTemplate;

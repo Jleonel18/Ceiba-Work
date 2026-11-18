@@ -5,13 +5,15 @@ use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::application::ports::{OrganizationAccess, ProjectRepository};
 use ceiba_projects::application::{
     AddProjectMember, ChangeProjectMemberRole, CheckProjectPermission, CreateProject,
-    CreateProjectCommand, CreateProjectError, ListMyProjects, ListMyProjectsError,
-    ListProjectMembers, ListProjectMembersError, OpenProject, OpenProjectError, ProjectPermission,
-    RefreshOrganizationStanding, RemoveFromOrganizationProjects, RemoveProjectMember,
+    CreateProjectCommand, CreateProjectError, JoinProjectWithCode, ListMyProjects,
+    ListMyProjectsError, ListProjectMembers, ListProjectMembersError, OpenProject,
+    OpenProjectError, OpenedProject, ProjectPermission, RefreshOrganizationStanding,
+    RegenerateProjectCode, RemoveFromOrganizationProjects, RemoveProjectMember, ViewProjectCode,
+    ViewProjectCodeError,
 };
 use ceiba_projects::domain::{
-    AccountId, OrganizationId, Project, ProjectAction, ProjectEvent, ProjectId, ProjectKey,
-    ProjectKeyViolation, ProjectNameViolation, ProjectTemplate, Role,
+    AccountId, OrganizationId, Project, ProjectAction, ProjectCode, ProjectEvent, ProjectId,
+    ProjectKey, ProjectKeyViolation, ProjectNameViolation, ProjectTemplate, Role,
 };
 use cucumber::{given, then, when};
 
@@ -286,6 +288,12 @@ async fn event_emitted(world: &mut ProjectsWorld, name: String, key: String, use
     let creator = world.accounts[&username];
     let event = only_event(world, &name);
     assert_eq!(event.project_id(), project.id());
+    if !matches!(event, ProjectEvent::ProjectCreated { .. }) {
+        // Any other project event (E3-5: `ProjectCodeRegenerated`): its
+        // project and who did it.
+        assert_eq!(event.actor(), creator);
+        return;
+    }
     let ProjectEvent::ProjectCreated {
         account_id,
         organization_id,
@@ -446,10 +454,19 @@ async fn sees_no_projects(world: &mut ProjectsWorld) {
     assert_eq!(listed, Ok(vec![]));
 }
 
-// Whichever query ran last: the projects of a person (E2-2) or the members
-// of a project (E3-1).
+// Whichever query ran last: the projects of a person (E2-2), the members of
+// a project (E3-1) or the code of a project (E3-5).
 #[then(expr = "la consulta se rechaza porque {}")]
 async fn query_rejected(world: &mut ProjectsWorld, reason: String) {
+    if let Some(code) = world.code_query.clone() {
+        let expected = match reason.as_str() {
+            "no tiene permiso" => ViewProjectCodeError::NotAllowed,
+            "el proyecto no se encuentra" => ViewProjectCodeError::NotFound,
+            other => panic!("unknown reason {other:?}"),
+        };
+        assert_eq!(code.map(|_| ()), Err(expected));
+        return;
+    }
     if let Some(listed) = world.member_list.clone() {
         let expected = match reason.as_str() {
             "no tiene permiso" => ListProjectMembersError::NotAllowed,
@@ -848,6 +865,7 @@ async fn no_event_for(world: &mut ProjectsWorld, name: String, username: String)
             | ProjectEvent::MemberRoleChanged { account_id, .. }
             | ProjectEvent::MemberRemoved { account_id, .. }
             | ProjectEvent::ProjectCreated { account_id, .. } => *account_id == account,
+            ProjectEvent::ProjectCodeRegenerated { .. } => false,
         })
         .collect();
     assert_eq!(about, vec![]);
@@ -863,6 +881,8 @@ fn member_rejection(reason: &str) -> MemberRejection {
         "ya tiene ese papel" => MemberRejection::SameRole,
         "es el último admin del proyecto" => MemberRejection::LastAdmin,
         "el proyecto cambió mientras tanto" => MemberRejection::Changed,
+        "el código del proyecto no es correcto" => MemberRejection::WrongCode,
+        "lo quitaron del proyecto" => MemberRejection::Removed,
         other => panic!("unknown reason {other:?}"),
     }
 }
@@ -1434,4 +1454,294 @@ async fn expelled_before_cleanup(
     let expelled = account(world, &username);
     let organization = organization(world, &organization_name);
     world.organization_access.revoke(expelled, organization);
+}
+
+// E3-5: joining a project with its code.
+
+fn project_code(text: &str) -> ProjectCode {
+    ProjectCode::parse(text).unwrap()
+}
+
+async fn view_code_as(
+    world: &ProjectsWorld,
+    actor: AccountId,
+    project: &Project,
+) -> Result<ProjectCode, ViewProjectCodeError> {
+    ViewProjectCode::new(&world.projects, &world.organization_access)
+        .execute(actor, project.organization_id(), project.key().as_str())
+        .await
+}
+
+async fn regenerate_code_as(
+    world: &ProjectsWorld,
+    actor: AccountId,
+    project: &Project,
+) -> Result<ProjectCode, MemberRejection> {
+    RegenerateProjectCode::new(
+        &world.projects,
+        &world.organization_access,
+        &world.events,
+        &world.clock,
+        &world.ids,
+        &world.codes,
+    )
+    .execute(actor, project.organization_id(), project.key().as_str())
+    .await
+    .map_err(MemberRejection::from)
+}
+
+async fn regenerate_code(
+    world: &mut ProjectsWorld,
+    actor: &str,
+    key: &str,
+) -> Result<ProjectCode, MemberRejection> {
+    let actor = account(world, actor);
+    let project = project_with_key(world, key).await;
+    regenerate_code_as(world, actor, &project).await
+}
+
+async fn join_as(
+    world: &ProjectsWorld,
+    actor: AccountId,
+    organization: OrganizationId,
+    code: &str,
+) -> Result<OpenedProject, MemberRejection> {
+    JoinProjectWithCode::new(
+        &world.projects,
+        &world.organization_access,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(actor, organization, code)
+    .await
+    .map_err(MemberRejection::from)
+}
+
+async fn join(
+    world: &mut ProjectsWorld,
+    username: &str,
+    organization_name: &str,
+    code: &str,
+) -> Result<OpenedProject, MemberRejection> {
+    let actor = account(world, username);
+    let organization = organization(world, organization_name);
+    join_as(world, actor, organization, code).await
+}
+
+#[given(expr = "que el próximo código del proyecto generado es {string}")]
+async fn next_project_code(world: &mut ProjectsWorld, code: String) {
+    world.codes.queue(project_code(&code));
+}
+
+#[when(expr = "{string} consulta el código del proyecto {string}")]
+async fn views_code(world: &mut ProjectsWorld, username: String, key: String) {
+    let actor = account(world, &username);
+    let project = project_with_key(world, &key).await;
+    let result = view_code_as(world, actor, &project).await;
+    world.code_query = Some(result);
+}
+
+#[then(expr = "obtiene el código del proyecto {string}")]
+async fn got_code(world: &mut ProjectsWorld, code: String) {
+    let viewed = world
+        .code_query
+        .clone()
+        .expect("the code was asked for")
+        .unwrap();
+    assert!(viewed.matches(&project_code(&code)), "got {viewed}");
+}
+
+#[then(expr = "obtiene el código del proyecto nuevo {string}")]
+async fn got_new_code(world: &mut ProjectsWorld, code: String) {
+    let regenerated = world
+        .regenerated_code
+        .clone()
+        .expect("the code was regenerated");
+    assert!(
+        regenerated.matches(&project_code(&code)),
+        "got {regenerated}"
+    );
+}
+
+/// The code of the project, as one of its admins sees it.
+#[then(expr = "el código del proyecto {string} es {string}")]
+async fn code_is(world: &mut ProjectsWorld, key: String, code: String) {
+    let project = project_with_key(world, &key).await;
+    let admin = world
+        .projects
+        .find_memberships(project.id())
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|membership| membership.role() == Role::Admin)
+        .expect("the project has an admin")
+        .account_id();
+    let viewed = view_code_as(world, admin, &project).await.unwrap();
+    assert!(viewed.matches(&project_code(&code)), "the code is {viewed}");
+}
+
+#[given(expr = "que {string} entró en {string} con el código del proyecto {string}")]
+async fn joined(world: &mut ProjectsWorld, username: String, organization: String, code: String) {
+    join(world, &username, &organization, &code).await.unwrap();
+}
+
+#[when(expr = "{string} entra en {string} con el código del proyecto {string}")]
+async fn joins(world: &mut ProjectsWorld, username: String, organization: String, code: String) {
+    let result = join(world, &username, &organization, &code).await;
+    world.joined = Some(result);
+}
+
+#[then(expr = "entra en el proyecto {string} con el nombre {string}")]
+async fn joined_project(world: &mut ProjectsWorld, key: String, name: String) {
+    let joined = world
+        .joined
+        .clone()
+        .expect("someone tried to join")
+        .unwrap();
+    assert_eq!(joined.project.key().as_str(), key);
+    assert_eq!(joined.project.name().as_str(), name);
+    assert_eq!(joined.role, Role::Member);
+}
+
+#[then(expr = "la entrada se rechaza porque {}")]
+async fn join_rejected(world: &mut ProjectsWorld, reason: String) {
+    let result = world.joined.clone().expect("someone tried to join");
+    assert_eq!(result.map(|_| ()), Err(member_rejection(&reason)));
+}
+
+#[then(expr = "{string} no es miembro del proyecto {string} de {string}")]
+async fn is_not_member_in(
+    world: &mut ProjectsWorld,
+    username: String,
+    key: String,
+    organization_name: String,
+) {
+    let organization = organization(world, &organization_name);
+    let project = find_project(world, organization, &key).await;
+    let account = account(world, &username);
+    let membership = world
+        .projects
+        .find_membership(project.id(), account)
+        .await
+        .unwrap();
+    assert_eq!(membership, None);
+}
+
+#[then(expr = "se emite un solo evento {string} para {string}")]
+async fn one_event_for(world: &mut ProjectsWorld, name: String, username: String) {
+    let account = account(world, &username);
+    let about = events_named(world, &name)
+        .into_iter()
+        .filter(|event| match event {
+            ProjectEvent::MemberAdded { account_id, .. }
+            | ProjectEvent::MemberRoleChanged { account_id, .. }
+            | ProjectEvent::MemberRemoved { account_id, .. } => *account_id == account,
+            other => panic!("not a member event: {other:?}"),
+        })
+        .count();
+    assert_eq!(about, 1, "{name} events for {username:?}");
+}
+
+#[given(expr = "que {string} regeneró el código del proyecto {string}")]
+async fn regenerated(world: &mut ProjectsWorld, actor: String, key: String) {
+    regenerate_code(world, &actor, &key).await.unwrap();
+}
+
+#[when(expr = "{string} regenera el código del proyecto {string}")]
+async fn regenerates(world: &mut ProjectsWorld, actor: String, key: String) {
+    let result = regenerate_code(world, &actor, &key).await;
+    world.regenerated_code = result.clone().ok();
+    world.member_operation = Some(result.map(|_| ()));
+}
+
+#[when(expr = "{string} y {string} regeneran a la vez el código del proyecto {string}")]
+async fn regenerate_at_once(world: &mut ProjectsWorld, one: String, other: String, key: String) {
+    let one = account(world, &one);
+    let other = account(world, &other);
+    let project = project_with_key(world, &key).await;
+    // Both read the project before either saves.
+    let (first, second) = futures::join!(
+        regenerate_code_as(world, one, &project),
+        regenerate_code_as(world, other, &project),
+    );
+    world.simultaneous_member_operations = vec![first.map(|_| ()), second.map(|_| ())];
+}
+
+#[when(
+    expr = "{string} regenera el código del proyecto {string} mientras {string} entra en {string} con el código del proyecto {string}"
+)]
+async fn regenerated_while_joining(
+    world: &mut ProjectsWorld,
+    actor: String,
+    key: String,
+    username: String,
+    organization_name: String,
+    code: String,
+) {
+    let actor = account(world, &actor);
+    let joining = account(world, &username);
+    let organization = organization(world, &organization_name);
+    let project = project_with_key(world, &key).await;
+    // Both run at the same time, interleaved at every storage call.
+    let world_ref: &ProjectsWorld = world;
+    let (regenerated, joined) = futures::join!(
+        regenerate_code_as(world_ref, actor, &project),
+        join_as(world_ref, joining, organization, &code),
+    );
+    world.regenerated_code = regenerated.ok();
+    world.joined = Some(joined);
+}
+
+#[when(
+    expr = "{string} expulsa a {string} de {string} mientras {string} entra en {string} con el código del proyecto {string}"
+)]
+#[allow(clippy::too_many_arguments)]
+async fn expelled_while_joining(
+    world: &mut ProjectsWorld,
+    expelled_by: String,
+    username: String,
+    organization_name: String,
+    joining: String,
+    joining_organization: String,
+    code: String,
+) {
+    assert_eq!(username, joining, "the expelled one is the one joining");
+    assert_eq!(organization_name, joining_organization);
+    let expelled_by = account(world, &expelled_by);
+    let expelled = account(world, &username);
+    let organization = organization(world, &organization_name);
+    // Both run at the same time, interleaved at every storage call; in
+    // whichever order, it must not stay in the project.
+    let world_ref: &ProjectsWorld = world;
+    let (joined, ()) = futures::join!(join_as(world_ref, expelled, organization, &code), async {
+        world_ref.organization_access.revoke(expelled, organization);
+        react_to_expulsion(world_ref, expelled, organization, expelled_by).await;
+    },);
+    world.joined = Some(joined);
+}
+
+#[when(
+    expr = "{string} entra en {string} con el código del proyecto {string} mientras {string} lo añade al proyecto {string} como {}"
+)]
+#[allow(clippy::too_many_arguments)]
+async fn joins_while_added(
+    world: &mut ProjectsWorld,
+    username: String,
+    organization_name: String,
+    code: String,
+    actor: String,
+    key: String,
+    role: String,
+) {
+    let joining = account(world, &username);
+    let actor = account(world, &actor);
+    let organization = organization(world, &organization_name);
+    let project = project_with_key(world, &key).await;
+    // Both read the members before either saves.
+    let (joined, added) = futures::join!(
+        join_as(world, joining, organization, &code),
+        add_member_as(world, actor, joining, &project, role_from_text(&role)),
+    );
+    world.simultaneous_member_operations = vec![joined.map(|_| ()), added];
 }

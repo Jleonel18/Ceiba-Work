@@ -264,7 +264,7 @@ Característica: Entrar en un proyecto con su código
     Entonces "luis" no es miembro del proyecto "APP"
 
   Escenario: Si un admin le añade mientras entra con el código, queda con un solo papel
-    Cuando "marta" añade a "luis" al proyecto "APP" como admin mientras "luis" entra en "Acme" con el código del proyecto "H4NP-7WQC-3MXE"
+    Cuando "luis" entra en "Acme" con el código del proyecto "H4NP-7WQC-3MXE" mientras "marta" lo añade al proyecto "APP" como admin
     Entonces solo una de las dos operaciones se acepta
     Y la otra operación se rechaza porque el proyecto cambió mientras tanto
     Y el proyecto "APP" tiene 2 miembros

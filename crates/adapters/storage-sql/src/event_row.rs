@@ -227,6 +227,16 @@ pub(crate) fn project_event_row(event: &ProjectEvent) -> EventRow {
             "account_id": account_id.as_id().to_string(),
             "removed_by": removed_by.as_id().to_string(),
         }),
+        // Never the code, old or new.
+        ProjectEvent::ProjectCodeRegenerated {
+            project_id,
+            regenerated_by,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "project_id": project_id.as_id().to_string(),
+            "regenerated_by": regenerated_by.as_id().to_string(),
+        }),
     };
     EventRow {
         id: event.id().to_string(),

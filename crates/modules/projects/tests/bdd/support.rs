@@ -5,8 +5,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
-use ceiba_projects::application::ports::{EventPublisher, OrganizationAccess, StorageError};
-use ceiba_projects::domain::{AccountId, OrganizationId, OrganizationStanding, ProjectEvent};
+use ceiba_projects::application::ports::{
+    CodeGenerationError, EventPublisher, OrganizationAccess, ProjectCodeGenerator, StorageError,
+};
+use ceiba_projects::domain::{
+    AccountId, OrganizationId, OrganizationStanding, ProjectCode, ProjectEvent,
+};
 use ceiba_projects::testing::InMemoryProjectRepository;
 
 /// Remembers every published event so the steps can assert on them.
@@ -230,5 +234,31 @@ impl IdGenerator for QueuedIdGenerator {
     fn generate(&self) -> Id {
         let queued = self.queued.lock().unwrap().pop_front();
         queued.unwrap_or_else(|| Id::new_v7(Timestamp::UNIX_EPOCH))
+    }
+}
+
+/// Hands out the project codes the scenario queued, in order (E3-5). With
+/// none queued it makes one from a counter, different every time, for
+/// scenarios that do not care.
+#[derive(Debug, Default)]
+pub struct QueuedProjectCodeGenerator {
+    queued: Mutex<VecDeque<ProjectCode>>,
+    made: Mutex<u8>,
+}
+
+impl QueuedProjectCodeGenerator {
+    pub fn queue(&self, code: ProjectCode) {
+        self.queued.lock().unwrap().push_back(code);
+    }
+}
+
+impl ProjectCodeGenerator for QueuedProjectCodeGenerator {
+    fn generate(&self) -> Result<ProjectCode, CodeGenerationError> {
+        if let Some(code) = self.queued.lock().unwrap().pop_front() {
+            return Ok(code);
+        }
+        let mut made = self.made.lock().unwrap();
+        *made += 1;
+        Ok(ProjectCode::from_entropy([*made; ProjectCode::LENGTH]))
     }
 }

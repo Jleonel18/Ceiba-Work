@@ -65,6 +65,15 @@ pub enum ProjectEvent {
         removed_by: AccountId,
         occurred_at: Timestamp,
     },
+    /// An admin of the project regenerated its code (E3-5): from now on only
+    /// the new one lets anyone join. It never carries the code, old or new.
+    ProjectCodeRegenerated {
+        event_id: Id,
+        project_id: ProjectId,
+        /// The admin who regenerated it.
+        regenerated_by: AccountId,
+        occurred_at: Timestamp,
+    },
 }
 
 impl ProjectEvent {
@@ -73,7 +82,8 @@ impl ProjectEvent {
             Self::ProjectCreated { event_id, .. }
             | Self::MemberAdded { event_id, .. }
             | Self::MemberRoleChanged { event_id, .. }
-            | Self::MemberRemoved { event_id, .. } => *event_id,
+            | Self::MemberRemoved { event_id, .. }
+            | Self::ProjectCodeRegenerated { event_id, .. } => *event_id,
         }
     }
 
@@ -84,6 +94,7 @@ impl ProjectEvent {
             Self::MemberAdded { .. } => "MemberAdded",
             Self::MemberRoleChanged { .. } => "MemberRoleChanged",
             Self::MemberRemoved { .. } => "MemberRemoved",
+            Self::ProjectCodeRegenerated { .. } => "ProjectCodeRegenerated",
         }
     }
 
@@ -92,7 +103,8 @@ impl ProjectEvent {
             Self::ProjectCreated { occurred_at, .. }
             | Self::MemberAdded { occurred_at, .. }
             | Self::MemberRoleChanged { occurred_at, .. }
-            | Self::MemberRemoved { occurred_at, .. } => *occurred_at,
+            | Self::MemberRemoved { occurred_at, .. }
+            | Self::ProjectCodeRegenerated { occurred_at, .. } => *occurred_at,
         }
     }
 
@@ -102,7 +114,8 @@ impl ProjectEvent {
             Self::ProjectCreated { project_id, .. }
             | Self::MemberAdded { project_id, .. }
             | Self::MemberRoleChanged { project_id, .. }
-            | Self::MemberRemoved { project_id, .. } => *project_id,
+            | Self::MemberRemoved { project_id, .. }
+            | Self::ProjectCodeRegenerated { project_id, .. } => *project_id,
         }
     }
 
@@ -113,6 +126,7 @@ impl ProjectEvent {
             Self::MemberAdded { added_by, .. } => *added_by,
             Self::MemberRoleChanged { changed_by, .. } => *changed_by,
             Self::MemberRemoved { removed_by, .. } => *removed_by,
+            Self::ProjectCodeRegenerated { regenerated_by, .. } => *regenerated_by,
         }
     }
 }

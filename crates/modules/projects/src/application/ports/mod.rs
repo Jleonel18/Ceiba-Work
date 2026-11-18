@@ -15,7 +15,7 @@ use std::future::Future;
 
 use crate::domain::{
     AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
-    ProjectEvent, ProjectId, ProjectKey,
+    ProjectCode, ProjectEvent, ProjectId, ProjectKey,
 };
 
 /// Failure of the storage behind a port (database down, disk full...).
@@ -239,4 +239,17 @@ pub trait OrganizationAccess {
 pub trait EventPublisher {
     fn publish(&self, event: ProjectEvent)
     -> impl Future<Output = Result<(), StorageError>> + Send;
+}
+
+/// Failure of the source of randomness behind [`ProjectCodeGenerator`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeGenerationError {
+    pub message: String,
+}
+
+/// Creates the code of a project (E3-5, D33): random, with the same format
+/// as the team code of an organization. Whether it is unique in the server
+/// is checked when it is saved.
+pub trait ProjectCodeGenerator {
+    fn generate(&self) -> Result<ProjectCode, CodeGenerationError>;
 }
