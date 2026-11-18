@@ -1685,3 +1685,43 @@ pub async fn a_removal_by_an_admin_is_remembered_until_added_again<R: ProjectRep
     );
     assert!(!removed().await);
 }
+
+pub async fn a_taken_key_is_reported_before_a_taken_code<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    _member_of: impl AsyncFn(OrganizationId) -> AccountId,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (organization, creator) = organization_with_member().await;
+    let first = creation(organization, creator, "APP", "Aplicación móvil");
+    assert_eq!(save(repository, &first).await, CreateProjectOutcome::Saved);
+    let events = sorted(&stored_event_ids).await;
+
+    // A new identifier, the same key and the same code.
+    let (project, admin, event) = Project::create(
+        ProjectId::new(new_id()),
+        new_id(),
+        organization,
+        ProjectKey::new("APP").unwrap(),
+        ProjectName::new("Otra").unwrap(),
+        ProjectTemplate::Scrum,
+        first.project.code().clone(),
+        creator,
+        FIRST,
+        now(),
+    );
+    let second = Creation {
+        project,
+        admin,
+        event,
+    };
+    assert_eq!(
+        save(repository, &second).await,
+        CreateProjectOutcome::KeyTaken
+    );
+    assert_eq!(
+        repository.find_by_id(second.project.id()).await.unwrap(),
+        None
+    );
+    assert_eq!(sorted(&stored_event_ids).await, events);
+}
