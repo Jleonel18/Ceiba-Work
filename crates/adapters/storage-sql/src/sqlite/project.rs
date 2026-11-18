@@ -180,7 +180,8 @@ impl ProjectRepository for SqliteProjectRepository {
             "INSERT INTO project
                  (id, organization_id, key, name, template, next_issue_number, revision,
                   members_revision, created_at, updated_at, code)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT (organization_id, key) DO NOTHING",
         )
         .bind(project.id().as_id().to_string())
         .bind(project.organization_id().as_id().to_string())
@@ -196,6 +197,11 @@ impl ProjectRepository for SqliteProjectRepository {
         .execute(&mut *transaction)
         .await;
         match inserted {
+            // The key is checked first (the port says so): a taken key is no
+            // error, so a taken code at the same time is not reported.
+            Ok(result) if result.rows_affected() == 0 => {
+                return Ok(CreateProjectOutcome::KeyTaken);
+            }
             Ok(_) => {}
             Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
                 drop(transaction);

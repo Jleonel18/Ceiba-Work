@@ -376,3 +376,14 @@ fn a_removal_by_an_admin_is_remembered_until_added_again() {
         ),
     );
 }
+
+#[test]
+fn a_taken_key_is_reported_before_a_taken_code() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(contract::a_taken_key_is_reported_before_a_taken_code(
+        &repository,
+        organization_with_member,
+        member_of,
+        stored_event_ids(&repository),
+    ));
+}

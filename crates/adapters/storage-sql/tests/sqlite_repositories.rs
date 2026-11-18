@@ -1960,3 +1960,15 @@ async fn project_a_removal_by_an_admin_is_remembered_until_added_again() {
     )
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_taken_key_is_reported_before_a_taken_code() {
+    let database = TestDatabase::create().await;
+    project_contract::a_taken_key_is_reported_before_a_taken_code(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
