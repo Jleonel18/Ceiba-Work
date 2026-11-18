@@ -1469,9 +1469,37 @@ pub async fn of_two_new_codes_at_once_only_one_is_saved<R: ProjectRepository>(
     _member_of: impl AsyncFn(OrganizationId) -> AccountId,
     stored_event_ids: impl AsyncFn() -> Vec<Id>,
 ) {
+    let prepared = prepare_two_new_codes(repository, organization_with_member).await;
+    two_new_codes_at_once(repository, &prepared, stored_event_ids).await;
+}
+
+/// A stored project, for [`two_new_codes_at_once`]: apart, so a test can
+/// hold the storage back for the race alone, not for the preparation.
+pub struct TwoNewCodes {
+    created: Creation,
+}
+
+pub async fn prepare_two_new_codes<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+) -> TwoNewCodes {
     let (organization, creator) = organization_with_member().await;
     let created = creation(organization, creator, "APP", "Aplicación móvil");
-    save(repository, &created).await;
+    assert_eq!(
+        save(repository, &created).await,
+        CreateProjectOutcome::Saved
+    );
+    TwoNewCodes { created }
+}
+
+/// Two regenerations of the code of the prepared project, read before
+/// either saves: exactly one is saved, with its own event.
+pub async fn two_new_codes_at_once<R: ProjectRepository>(
+    repository: &R,
+    prepared: &TwoNewCodes,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let created = &prepared.created;
     let before = sorted(&stored_event_ids).await;
 
     let (one, one_event) = regenerating(&created.project, &created.admin);

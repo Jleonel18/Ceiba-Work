@@ -1910,12 +1910,15 @@ async fn project_a_new_code_is_read_back_with_its_event() {
 async fn project_of_two_new_codes_at_once_only_one_is_saved() {
     let database = TestDatabase::create().await;
     let projects = database.storage.projects();
+    // Prepared first: the storage is held back for the two saves alone.
+    let prepared =
+        project_contract::prepare_two_new_codes(&projects, database.organization_with_member())
+            .await;
     database
         .held_back_until_they_overlap(|| {
-            project_contract::of_two_new_codes_at_once_only_one_is_saved(
+            project_contract::two_new_codes_at_once(
                 &projects,
-                database.organization_with_member(),
-                database.member_of(),
+                &prepared,
                 database.stored_event_ids(),
             )
         })
