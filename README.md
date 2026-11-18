@@ -36,8 +36,27 @@ La API queda en `http://127.0.0.1:8080/api/v1` (decisión D27). Variables de ent
 | `CEIBA_ALLOWED_ORIGINS`     | Orígenes, separados por comas, cuyas páginas pueden enviar cambios además del propio servidor.                              | ninguno           |
 | `CEIBA_CLIENT_IP_HEADER`    | Cabecera con la dirección del cliente que añade tu proxy (`X-Forwarded-For`). Solo si el servidor está detrás de ese proxy. | la de la conexión |
 | `CEIBA_MAX_PASSWORD_CHECKS` | Contraseñas que se comprueban a la vez (D28).                                                                               | una por núcleo    |
+| `CEIBA_WEB_DIR`             | Carpeta de la interfaz web ya compilada (`apps/web/dist`), que el servidor sirve en el mismo origen que la API (D31).       | solo la API       |
 
 Un valor no válido detiene el servidor al arrancar con un mensaje que dice qué variable falla.
+
+## Interfaz web
+
+La interfaz está en Leptos, en modo CSR (D31), y se compila a WASM con [`trunk`](https://trunkrs.dev):
+
+```bash
+rustup target add wasm32-unknown-unknown
+```
+
+```bash
+cargo install trunk --locked
+```
+
+```bash
+(cd apps/web && trunk build --release)
+```
+
+Después, arranca el servidor con `CEIBA_WEB_DIR=apps/web/dist` y abre `http://127.0.0.1:8080`. Para desarrollar con recarga automática, `trunk serve` en `apps/web` sirve la interfaz en `http://127.0.0.1:8081` y reenvía `/api/` al servidor.
 
 ## Documentación
 

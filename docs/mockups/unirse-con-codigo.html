@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>Ceiba Work · Unirme a un proyecto (E3-5)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style>
+      :root {
+        --body: #e9e9e5;
+        --panel: #f7f7f4;
+        --white: #ffffff;
+        --ink: #1b1b1a;
+        --ink-2: #5c5c58;
+        --ink-3: #646460;
+        --rule: #d4d4ce;
+        --rule-soft: #ecece8;
+        --orange: #c24c1c;
+        --orange-ink: #9a3a13;
+        --green: #3f9a5b;
+        --grey-dot: #8a8a84;
+        --signal: #a3262a;
+      }
+      * { box-sizing: border-box; margin: 0; }
+      html, body { width: 1440px; height: 900px; overflow: hidden; }
+      body {
+        font: 15px/1.5 "Schibsted Grotesk", system-ui, sans-serif;
+        color: var(--ink);
+        background: var(--body);
+        font-variant-numeric: tabular-nums;
+      }
+      ::selection { background: #f6d3c3; }
+      .label {
+        font-size: 11px; font-weight: 600; letter-spacing: 0.09em;
+        text-transform: uppercase; color: var(--ink-3);
+      }
+      .sr-only {
+        position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+        overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+      }
+      /* top bar */
+      .bar {
+        height: 64px; background: var(--panel); border-bottom: 1px solid var(--rule);
+        display: grid; grid-template-columns: 240px 1fr auto; align-items: center; padding: 0 32px;
+      }
+      .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; letter-spacing: -0.01em; }
+      .brand .mark { width: 26px; height: 26px; border-radius: 50%; background: var(--ink); display: grid; place-items: center; }
+      .brand .mark i { width: 8px; height: 8px; border-radius: 50%; background: var(--orange); }
+      .tabs { display: flex; gap: 4px; }
+      .tabs a { padding: 8px 14px; border-radius: 6px; color: var(--ink-2); text-decoration: none; font-weight: 500; }
+      .tabs a[aria-current] { background: var(--white); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 0 0 1px var(--rule); }
+      .user { display: flex; align-items: center; gap: 14px; }
+      .org { text-align: right; line-height: 1.25; }
+      .org b { display: block; font-weight: 600; }
+      .av { width: 34px; height: 34px; border-radius: 50%; background: #d9d9d3; display: grid; place-items: center; font-weight: 600; font-size: 13px; }
+      /* page */
+      .page { display: grid; grid-template-columns: 240px 1fr; gap: 0 48px; padding: 40px 32px 0 32px; }
+      .side { padding-top: 6px; }
+      .side h2 { margin-bottom: 12px; }
+      .filters { display: grid; gap: 2px; }
+      .filter {
+        width: 100%; border: 0; background: transparent; font: inherit; text-align: left;
+        display: flex; justify-content: space-between; align-items: center;
+        padding: 8px 10px; border-radius: 6px; color: var(--ink-2); font-weight: 500;
+      }
+      .filter[aria-pressed="true"] { background: var(--white); color: var(--ink); box-shadow: 0 0 0 1px var(--rule); }
+      .filter span:last-child { color: var(--ink-3); }
+      .legend { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--rule); display: grid; gap: 10px; font-size: 13px; color: var(--ink-2); }
+      .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: -1px; flex: none; }
+      .dot.admin { background: var(--orange); }
+      .dot.member { background: var(--green); }
+      .dot.ro { background: transparent; box-shadow: inset 0 0 0 2px var(--grey-dot); }
+      .dot.signal { background: var(--signal); }
+      .dot.sm { width: 8px; height: 8px; }
+      .head { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 24px; }
+      h1 { font-size: 40px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.05; }
+      .head p { color: var(--ink-2); margin-top: 8px; }
+      .actions { display: flex; gap: 12px; align-items: center; }
+      /* buttons */
+      .btn {
+        font: 600 15px "Schibsted Grotesk", sans-serif; border: 0; border-radius: 8px;
+        padding: 12px 20px; cursor: pointer; display: inline-flex; gap: 10px; align-items: center;
+        transition: background-color .15s ease-out, box-shadow .15s ease-out;
+      }
+      .btn.go { background: var(--orange); color: #fff; box-shadow: 0 1px 0 var(--orange-ink), 0 4px 10px -4px rgba(194,76,28,.6); }
+      .btn.go:hover { background: #b14417; }
+      .btn.go[aria-disabled="true"] { cursor: progress; background: #cf7651; box-shadow: 0 1px 0 #b45a35; }
+      .btn.second { background: var(--white); color: var(--ink); box-shadow: 0 0 0 1px var(--rule), 0 1px 0 var(--rule); }
+      .btn.second:hover { background: var(--panel); }
+      .btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+      .search {
+        height: 44px; width: 260px; border-radius: 8px; border: 1px solid var(--rule); background: var(--white);
+        display: flex; align-items: center; gap: 8px; padding: 0 14px;
+      }
+      .search input { border: 0; outline: 0; font: 15px "Schibsted Grotesk", sans-serif; width: 100%; background: transparent; }
+      .search input::placeholder { color: var(--ink-3); }
+      /* table */
+      .table {
+        width: 100%; border-collapse: separate; border-spacing: 0; background: var(--white); border-radius: 12px;
+        box-shadow: 0 0 0 1px var(--rule), 0 8px 24px -16px rgba(0,0,0,.25); overflow: hidden; text-align: left;
+      }
+      .table th, .table td { height: 64px; padding: 0 12px; border-top: 1px solid var(--rule-soft); font-weight: inherit; vertical-align: middle; }
+      .table th:first-child, .table td:first-child { padding-left: 24px; width: 110px; }
+      .table td.end { padding-right: 24px; text-align: right; width: 90px; }
+      .table thead th { height: 44px; border-top: 0; background: var(--panel); font-weight: 600; }
+      .key { font-weight: 700 !important; font-size: 15px; letter-spacing: 0.04em; }
+      .name { font-weight: 600; }
+      .role { width: 260px; }
+      .open { color: var(--ink); font-weight: 600; text-decoration: none; }
+
+      /* ---------- dialog (new) ---------- */
+      dialog {
+        border: 0; padding: 0; margin: auto; color: var(--ink);
+        background: var(--white); border-radius: 12px;
+        box-shadow: 0 0 0 1px var(--rule), 0 28px 56px -28px rgba(27,27,26,.45), 0 2px 6px rgba(27,27,26,.06);
+        animation: rise .22s cubic-bezier(.16,1,.3,1);
+      }
+      /* the build uses showModal() and ::backdrop; the mockup draws the scrim so its state bar stays clickable */
+      .scrim { position: fixed; inset: 0; background: rgba(27,27,26,.42); animation: fade .22s ease-out; }
+      dialog[open] { position: fixed; inset: 0; z-index: 2; }
+      @keyframes rise { from { transform: translateY(8px); opacity: .6; } }
+      @keyframes fade { from { opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) { dialog, .scrim { animation: none; } }
+      .dlg-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 28px 32px 0; }
+      .dlg-head h2 { font-size: 24px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; }
+      .dlg-head p { color: var(--ink-2); margin-top: 6px; }
+      .x {
+        width: 32px; height: 32px; border-radius: 6px; border: 0; background: transparent; color: var(--ink-2);
+        display: grid; place-items: center; cursor: pointer; flex: none; margin: -2px -6px 0 0;
+      }
+      .x:hover { background: var(--panel); color: var(--ink); }
+      .x:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+      .dlg-body { padding: 24px 32px 28px; display: grid; gap: 22px; }
+      .dlg-foot {
+        display: flex; justify-content: flex-end; gap: 12px; align-items: center;
+        padding: 16px 32px; background: var(--panel); border-top: 1px solid var(--rule);
+        border-radius: 0 0 12px 12px;
+      }
+      /* fields */
+      .field { display: grid; gap: 8px; }
+      .field .top { display: flex; justify-content: space-between; align-items: baseline; }
+      .field .count { font-size: 12px; color: var(--ink-3); }
+      .input {
+        height: 50px; border-radius: 8px; border: 1px solid var(--rule); background: var(--white);
+        font: 16px "Schibsted Grotesk", sans-serif; color: var(--ink); padding: 0 14px; width: 100%; outline: 0;
+        transition: border-color .15s ease-out, box-shadow .15s ease-out;
+      }
+      .input::placeholder { color: var(--ink-3); }
+      .input:focus { border-color: var(--ink); box-shadow: 0 0 0 3px rgba(194,76,28,.18); }
+      .input[aria-invalid="true"] { border-color: var(--signal); }
+      .input[aria-invalid="true"]:focus { box-shadow: 0 0 0 3px rgba(163,38,42,.16); }
+      .input[readonly] { background: var(--panel); color: var(--ink-2); }
+      .input.code { font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; font-size: 18px; }
+      .input.code::placeholder { letter-spacing: 0.14em; font-weight: 500; }
+      .input.keyin { width: 200px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+      .help { font-size: 13px; color: var(--ink-2); text-wrap: pretty; }
+      .err { font-size: 13px; color: var(--signal); font-weight: 500; display: flex; align-items: center; gap: 0; }
+      .err .dot { margin-right: 8px; }
+      /* notice inside a dialog: indicator + word */
+      .notice {
+        display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px;
+        border-radius: 10px; background: var(--panel); box-shadow: 0 0 0 1px var(--rule);
+        color: var(--ink-2); font-size: 14px;
+      }
+      .notice .dot { margin: 6px 0 0; }
+      .notice b { color: var(--ink); font-weight: 600; display: block; }
+      .spin { width: 14px; height: 14px; animation: turn .8s linear infinite; }
+      @keyframes turn { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+      /* mockup chrome: not part of the design */
+      .mock {
+        position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 10;
+        display: flex; gap: 4px; align-items: center; padding: 6px; border-radius: 10px;
+        background: #2a2a28; color: #a9a9a2; font-size: 12px;
+      }
+      .mock span { padding: 0 8px; letter-spacing: .06em; text-transform: uppercase; font-weight: 600; font-size: 11px; }
+      .mock button { white-space: nowrap; font: 500 12px "Schibsted Grotesk", sans-serif; border: 0; border-radius: 6px; padding: 6px 10px; background: transparent; color: #f2f2ee; cursor: pointer; }
+      .mock button[aria-pressed="true"] { background: #f2f2ee; color: #1b1b1a; }
+
+    </style>
+  </head>
+  <body>
+
+<div inert>
+  <div class="bar">
+    <div class="brand"><span class="mark"><i></i></span>Ceiba Work</div>
+    <nav class="tabs"><a href="#" aria-current="page">Proyectos</a><a href="#">Miembros</a><a href="#">Organización</a></nav>
+    <div class="user"><div class="org"><span class="label">Taller Norte</span><b>lucia.m</b></div><span class="av">LM</span></div>
+  </div>
+  <div class="page">
+    <aside class="side">
+      <h2 class="label">Mi papel</h2>
+      <div class="filters">
+        <button class="filter" aria-pressed="true"><span>Todos</span><span>5</span></button>
+        <button class="filter" aria-pressed="false"><span>Admin del proyecto</span><span>2</span></button>
+        <button class="filter" aria-pressed="false"><span>Miembro</span><span>2</span></button>
+        <button class="filter" aria-pressed="false"><span>Solo lectura</span><span>1</span></button>
+      </div>
+      <div class="legend">
+        <span><i class="dot admin"></i>Puedes gestionar miembros</span>
+        <span><i class="dot member"></i>Puedes trabajar en él</span>
+        <span><i class="dot ro"></i>Solo puedes mirar</span>
+      </div>
+    </aside>
+    <main>
+      <div class="head">
+        <div><h1>Proyectos</h1><p>Los proyectos de Taller Norte en los que participas.</p></div>
+        <div class="actions">
+          <button class="btn second"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="5" cy="8" r="3"/><path d="M8 8h7M12.5 8v2.5M15 8v2"/></svg>Unirme con un código</button>
+          <button class="btn go"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 1v12M1 7h12"/></svg>Crear proyecto</button>
+        </div>
+      </div>
+      <table class="table">
+        <thead><tr class="label"><th>Clave</th><th>Nombre</th><th>Tu papel</th><th><span class="sr-only">Acciones</span></th></tr></thead>
+        <tbody><tr><th scope="row" class="key">API</th><td class="name">Pasarela de pagos</td><td class="role"><i class="dot member"></i>Miembro</td><td class="end"><a class="open" href="#">Abrir</a></td></tr>
+<tr><th scope="row" class="key">CEI</th><td class="name">Ceiba Web</td><td class="role"><i class="dot admin"></i>Admin del proyecto</td><td class="end"><a class="open" href="#">Abrir</a></td></tr>
+<tr><th scope="row" class="key">DOC</th><td class="name">Documentación</td><td class="role"><i class="dot ro"></i>Solo lectura</td><td class="end"><a class="open" href="#">Abrir</a></td></tr>
+<tr><th scope="row" class="key">INF</th><td class="name">Infraestructura</td><td class="role"><i class="dot admin"></i>Admin del proyecto</td><td class="end"><a class="open" href="#">Abrir</a></td></tr>
+<tr><th scope="row" class="key">MOV</th><td class="name">App móvil</td><td class="role"><i class="dot member"></i>Miembro</td><td class="end"><a class="open" href="#">Abrir</a></td></tr></tbody>
+      </table>
+    </main>
+  </div>
+</div>
+<div class="scrim"></div>
+
+<dialog open aria-labelledby="j-title" aria-describedby="j-help">
+  <form method="dialog" style="width:480px" novalidate>
+    <div class="dlg-head">
+      <div><h2 id="j-title">Unirme a un proyecto</h2>
+      <p id="j-help">Escribe el código del proyecto. Te lo da un admin del proyecto.</p></div>
+      <button class="x" type="button" aria-label="Cerrar"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m2 2 10 10M12 2 2 12"/></svg></button>
+    </div>
+    <div class="dlg-body">
+      <div class="field">
+        <label class="label" for="code">Código del proyecto</label>
+        <input id="code" class="input code" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX" aria-describedby="code-msg" />
+        <div id="code-msg"></div>
+      </div>
+      <div id="notice" role="alert"></div>
+    </div>
+    <div class="dlg-foot">
+      <button class="btn second" type="button">Cancelar</button>
+      <button class="btn go" id="submit" type="submit">Unirme</button>
+    </div>
+  </form>
+</dialog>
+<div class="mock" role="group" aria-label="Estado del mockup"><span>Estado</span><button type="button" data-s="empty" aria-pressed="true">Vacío</button><button type="button" data-s="required" aria-pressed="false">Sin código</button><button type="button" data-s="sending" aria-pressed="false">Enviando</button><button type="button" data-s="invalid" aria-pressed="false">Código no correcto</button><button type="button" data-s="member" aria-pressed="false">Ya es miembro</button><button type="button" data-s="removed" aria-pressed="false">Quitado por un admin</button></div>
+<script>
+const dlg = document.querySelector("dialog");
+const bar = document.querySelector(".mock");
+function show(s) {
+  dlg.dataset.state = s;
+  for (const b of bar.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.s === s));
+  render(s);
+}
+bar.addEventListener("click", (e) => { if (e.target.dataset.s) show(e.target.dataset.s); });
+
+const code = document.getElementById("code"), msg = document.getElementById("code-msg");
+const notice = document.getElementById("notice"), submit = document.getElementById("submit");
+const N = {
+  invalid: ["signal", "El código no es correcto.", "Revísalo o pide el código actual a un admin del proyecto: puede haberlo cambiado."],
+  member: ["member", "Ya eres miembro de este proyecto.", "Lo encontrarás en tu lista."],
+  removed: ["signal", "Un admin te quitó de este proyecto.", "El código no te deja volver; pide a un admin que te añada otra vez."],
+};
+function render(s) {
+  code.value = s === "empty" || s === "required" ? "" : "H4NP-7WQC-3MXE";
+  code.readOnly = s === "sending";
+  code.setAttribute("aria-invalid", String(s === "required" || s === "invalid" || s === "removed"));
+  msg.innerHTML = s === "required"
+    ? '<p class="err"><i class="dot sm signal"></i>Escribe el código del proyecto.</p>'
+    : '<p class="help">Da igual en mayúsculas o minúsculas, con guiones o sin ellos.</p>';
+  notice.innerHTML = N[s] ? `<div class="notice"><i class="dot ${N[s][0]}"></i><span><b>${N[s][1]}</b>${N[s][2]}</span></div>` : "";
+  notice.hidden = !N[s];
+  if (s === "sending") { submit.setAttribute("aria-disabled", "true"); submit.innerHTML = '<svg class="spin" viewBox="0 0 14 14" fill="none" stroke="#fff" stroke-width="2" aria-hidden="true"><path d="M7 1.5a5.5 5.5 0 1 1-5.5 5.5"/></svg>Uniendo…'; }
+  else { submit.removeAttribute("aria-disabled"); submit.textContent = "Unirme"; }
+  if (s === "empty" || s === "required") code.focus();
+}
+
+show("empty");
+</script>
+  </body>
+</html>

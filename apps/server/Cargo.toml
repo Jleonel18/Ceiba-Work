@@ -21,8 +21,8 @@ ceiba-security.workspace = true
 ceiba-storage-sql = { workspace = true, features = ["postgres"] }
 # `net`: the listener; `time`: the housekeeping and delivery intervals;
 # `signal`: graceful shutdown on Ctrl-C and SIGTERM; `sync`: the wake-up of
-# the delivery of events.
-tokio = { workspace = true, features = ["net", "time", "signal", "sync"] }
+# the delivery of events; `fs`: the files of the web interface (D31).
+tokio = { workspace = true, features = ["net", "time", "signal", "sync", "fs"] }
 
 [dev-dependencies]
 ceiba-identity = { workspace = true, features = ["testing"] }
@@ -36,6 +36,10 @@ sqlx = { workspace = true, features = ["postgres"] }
 # `io-util`: the tests talk plain HTTP/1.1 over a socket; `sync`: the
 # shutdown signal of the server under test.
 tokio = { workspace = true, features = ["io-util", "sync"] }
+# The tests of the web interface: a throwaway directory, and the router
+# called as a service.
+tempfile.workspace = true
+tower.workspace = true
 
 # Acceptance tests (BDD) of the delivery of events (E13-3, D29). Cucumber
 # brings its own runner, so the default libtest harness is disabled.

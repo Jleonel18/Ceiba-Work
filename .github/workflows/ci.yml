@@ -1,6 +1,7 @@
 # Runs every check of the workspace (CLAUDE.md, «Comandos») on each pull
 # request into develop and again when it is merged: formatting, clippy and
-# all the tests, the BDD scenarios and the PostgreSQL tests included. CodeRabbit keeps reviewing the pull requests on
+# all the tests, the BDD scenarios and the PostgreSQL tests included, and
+# the web interface compiled for the browser (WASM). CodeRabbit keeps reviewing the pull requests on
 # its own (.coderabbit.yaml); this workflow does not replace it.
 name: CI
 
@@ -77,3 +78,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # Unit, contract, BDD (cucumber) and adapter tests of every crate.
       - run: cargo test --workspace --locked
+
+  wasm:
+    name: Web interface (WASM)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # The interface runs in the browser: check it where it runs, too.
+      - run: cargo clippy -p ceiba-web --target wasm32-unknown-unknown --locked -- -D warnings
