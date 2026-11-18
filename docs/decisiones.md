@@ -163,7 +163,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 ## D23 · MVP y reparto de las historias por sprint
 
 - **Decisión:** el MVP es el recorrido completo de un equipo en el servidor desde el navegador: entrar, crear un proyecto, crear tareas y moverlas por un tablero dentro de un sprint. Después llega el modo local. Se reparte en siete sprints, cada uno con su objetivo: S1 cuentas y organización (hecho), S2 proyectos y permisos, S3 servidor y web base, S4 tareas y estados, S5 colaboración y sprints, S6 tablero y backlog, y S7 modo local. El detalle está en la columna «Sprint» de [historias-de-usuario.md](historias-de-usuario.md).
-- **Entran:** E1-1 a E1-8, E2-1 (solo con la plantilla Scrum), E2-2, E3-1 a E3-3, E4-1, E4-2 (sin la versión; el campo sprint llega en S5), E4-3, E4-4 (sin menciones), E4-7, E4-8, E5-1, E5-4, E6-1 a E6-3, E6-4 (solo ordenar el backlog), E13-1, E13-3 y E13-5.
+- **Entran:** E1-1 a E1-8, E2-1 (solo con la plantilla Scrum), E2-2, E3-1 a E3-3, E3-5 (añadida el 18 de noviembre de 2026, D33), E4-1, E4-2 (sin la versión; el campo sprint llega en S5), E4-3, E4-4 (sin menciones), E4-7, E4-8, E5-1, E5-4, E6-1 a E6-3, E6-4 (solo ordenar el backlog), E13-1, E13-3 y E13-5.
 - **Por qué:** el núcleo de las historias es todo lo que no es un plug-in, no lo mínimo. Con este corte un equipo ya puede trabajar, y cada sprint deja algo que se puede probar. El servidor va antes que el modo local porque es como trabajará un equipo, y porque el adaptador de SQLite ya existe y pasa la misma batería de contrato (D18). El historial (E4-7) sale barato porque todo cambio ya emite su evento (D12). Los dos idiomas (E13-5) se preparan desde la primera pantalla, porque añadirlos después obliga a revisar todos los textos.
 - **Fuera del MVP:** las historias marcadas «—», las demás plantillas, el panel de épicas, las menciones y la épica E19 (registros y errores). Las épicas de plug-ins tampoco entran, pero el kernel mantiene el contrato de plugin para no cerrarles la puerta (E16-1).
 - **Duración:** cada sprint dura una semana. Es un tope, no una espera: si un sprint se termina antes, se empieza el siguiente (decidido el 16 de noviembre de 2026).
@@ -312,6 +312,15 @@ Fecha de esta ronda: 10 de noviembre de 2026.
   - **Móvil:** se hace la versión móvil de cada pantalla.
   - **Tema oscuro:** por ahora no.
 - **Peso:** Schibsted Grotesk se servirá desde el propio servidor, sin depender de Google Fonts, y entra en las metas de D4.
+
+## D33 · Entrar en un proyecto con su código; cómo se recupera la contraseña (E3-5, E1-6)
+
+- **Decisión (E3-5, entra en el MVP, S3):** cada proyecto tiene un código del proyecto. Un miembro activo de la organización del proyecto que lo escribe entra en él como `Member` del proyecto. El admin del proyecto puede verlo siempre para compartirlo y regenerarlo; regenerarlo invalida el anterior y no saca a nadie. Lo pidió el product owner para el estado vacío de Mis proyectos (D32), que ofrece crear un proyecto o unirse a uno con un código escrito en un modal.
+- **Por qué solo dentro de la organización:** como en D24, un proyecto pertenece a una organización, y nadie trabaja en ella sin ser su miembro activo. El código no sustituye al código del equipo (E1-2).
+- **A cerrar en los escenarios de E3-5, con el product owner:** el formato del código (se propone el mismo que el `TeamCode`); si alguien a quien un admin quitó del proyecto (E3-1) puede volver a entrar con el código (se propone que no, como la expulsión en E1-7); que un código que no existe, que es de otra organización o que ya no vale reciban la misma respuesta, para no revelar proyectos.
+- **Decisión (recuperar la contraseña, después del MVP):** el MVP mantiene E1-6, el código de un solo uso que da el owner o un admin. Más adelante, quien opera un servidor autoalojado elige en la configuración cómo se recupera la contraseña: con ese código, por correo (la propia persona pide el cambio y lo confirma desde el enlace que le llega a su correo) o con ambos. El servidor en la nube del equipo de Ceiba solo ofrece el correo.
+- **Dónde vive:** la lógica de recuperación se queda en el núcleo (`identity`), porque es autenticación (como E1-9): el código de un solo uso, su caducidad, su hash, cerrar las sesiones. El plugin de correo (E15-1) solo entrega el código por un punto de extensión, nunca por un evento, porque los eventos no llevan secretos. El agregado `PasswordReset` sirve para las dos formas.
+- **Pendiente para entonces:** su historia; responder siempre lo mismo al pedir el cambio, para no revelar qué correos tienen cuenta, y limitar cuántas veces se pide (como E1-11); verificar el correo al registrarse; qué hacen las cuentas que no tienen correo (D8).
 
 ## Sin decidir
 
