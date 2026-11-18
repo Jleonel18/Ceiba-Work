@@ -117,6 +117,71 @@ impl CreateDialog {
 /// three letters of a single word; without accents, without digits at the
 /// start and with ten characters at most.
 pub fn suggest_key(name: &str) -> String {
-    let _ = name;
-    todo!("suggest a key")
+    let words: Vec<String> = name
+        .split_whitespace()
+        .map(|word| {
+            word.chars()
+                .map(without_accent)
+                .filter(char::is_ascii_alphanumeric)
+                .collect::<String>()
+        })
+        .filter(|word| !word.is_empty() && !SKIPPED_WORDS.contains(&word.to_lowercase().as_str()))
+        .collect();
+    let letters: String = match words.as_slice() {
+        [] => String::new(),
+        [word] => word.chars().take(3).collect(),
+        words => words
+            .iter()
+            .filter_map(|word| word.chars().next())
+            .collect(),
+    };
+    letters
+        .to_ascii_uppercase()
+        .trim_start_matches(|character: char| character.is_ascii_digit())
+        .chars()
+        .take(KEY_MAX_LENGTH)
+        .collect()
+}
+
+/// Articles and prepositions that give no initial to the key, in Spanish
+/// and in English (E13-5).
+const SKIPPED_WORDS: [&str; 16] = [
+    "de", "del", "la", "las", "el", "los", "y", "e", "en", "para", "con", "a", "the", "of", "and",
+    "for",
+];
+
+/// The letter without its accent; the key only takes ASCII (D30).
+fn without_accent(character: char) -> char {
+    match character {
+        'á' | 'à' | 'ä' | 'â' | 'ã' => 'a',
+        'Á' | 'À' | 'Ä' | 'Â' | 'Ã' => 'A',
+        'é' | 'è' | 'ë' | 'ê' => 'e',
+        'É' | 'È' | 'Ë' | 'Ê' => 'E',
+        'í' | 'ì' | 'ï' | 'î' => 'i',
+        'Í' | 'Ì' | 'Ï' | 'Î' => 'I',
+        'ó' | 'ò' | 'ö' | 'ô' | 'õ' => 'o',
+        'Ó' | 'Ò' | 'Ö' | 'Ô' | 'Õ' => 'O',
+        'ú' | 'ù' | 'ü' | 'û' => 'u',
+        'Ú' | 'Ù' | 'Ü' | 'Û' => 'U',
+        'ñ' => 'n',
+        'Ñ' => 'N',
+        'ç' => 'c',
+        'Ç' => 'C',
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::suggest_key;
+
+    #[test]
+    fn suggests_from_the_name() {
+        assert_eq!(suggest_key("Portal de clientes"), "PC");
+        assert_eq!(suggest_key("Infraestructura"), "INF");
+        assert_eq!(suggest_key("Año 2027"), "A2");
+        assert_eq!(suggest_key("2027 plan"), "P");
+        assert_eq!(suggest_key("   "), "");
+        assert_eq!(suggest_key("a b c d e f g h i j k l m"), "BCDFGHIJKL");
+    }
 }
