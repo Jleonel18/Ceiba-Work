@@ -22,9 +22,10 @@ use ceiba_identity::testing::{
 use ceiba_integration::IdentityOrganizationAccess;
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
 use ceiba_projects::application::ports::{
-    EventPublisher as ProjectEventPublisher, StorageError as ProjectStorageError,
+    CodeGenerationError, EventPublisher as ProjectEventPublisher, ProjectCodeGenerator,
+    StorageError as ProjectStorageError,
 };
-use ceiba_projects::domain::ProjectEvent;
+use ceiba_projects::domain::{ProjectCode, ProjectEvent};
 use ceiba_projects::testing::InMemoryProjectRepository;
 
 /// The message of the storage failure the scenarios provoke: it must reach
@@ -89,6 +90,38 @@ impl TeamCodeGenerator for QueuedTeamCodeGenerator {
     fn generate(&self) -> Result<TeamCode, SecurityError> {
         let queued = self.queued.lock().unwrap().pop_front();
         Ok(queued.unwrap_or_else(|| TeamCode::from_entropy([0; TeamCode::LENGTH])))
+    }
+}
+
+/// Hands out the project codes the scenario queued, in order (E3-5). With
+/// none queued it makes one from a counter, different every time, so that
+/// every project of a scenario gets its own.
+#[derive(Debug, Default)]
+pub struct QueuedProjectCodeGenerator {
+    queued: Mutex<VecDeque<ProjectCode>>,
+    made: Mutex<u64>,
+}
+
+impl QueuedProjectCodeGenerator {
+    pub fn queue(&self, code: ProjectCode) {
+        self.queued.lock().unwrap().push_back(code);
+    }
+}
+
+impl ProjectCodeGenerator for QueuedProjectCodeGenerator {
+    fn generate(&self) -> Result<ProjectCode, CodeGenerationError> {
+        if let Some(code) = self.queued.lock().unwrap().pop_front() {
+            return Ok(code);
+        }
+        let mut made = self.made.lock().unwrap();
+        *made += 1;
+        // One base-32 digit of the counter per symbol: never the same code
+        // twice.
+        let mut entropy = [0; ProjectCode::LENGTH];
+        for (position, symbol) in entropy.iter_mut().enumerate() {
+            *symbol = u8::try_from((*made >> (5 * position)) & 31).unwrap();
+        }
+        Ok(ProjectCode::from_entropy(entropy))
     }
 }
 
@@ -292,6 +325,7 @@ pub struct TestPorts {
     pub projects: InMemoryProjectRepository,
     pub access: TestAccess,
     pub project_events: RecordingProjectEvents,
+    pub project_codes: QueuedProjectCodeGenerator,
 }
 
 impl Default for TestPorts {
@@ -316,6 +350,7 @@ impl Default for TestPorts {
             projects: InMemoryProjectRepository::default(),
             access,
             project_events: RecordingProjectEvents::default(),
+            project_codes: QueuedProjectCodeGenerator::default(),
         }
     }
 }
@@ -376,6 +411,7 @@ impl ProjectPorts for TestPorts {
     type Projects = InMemoryProjectRepository;
     type Access = TestAccess;
     type ProjectEvents = RecordingProjectEvents;
+    type ProjectCodes = QueuedProjectCodeGenerator;
 
     fn projects(&self) -> &Self::Projects {
         &self.projects
@@ -385,5 +421,8 @@ impl ProjectPorts for TestPorts {
     }
     fn project_events(&self) -> &Self::ProjectEvents {
         &self.project_events
+    }
+    fn project_codes(&self) -> &Self::ProjectCodes {
+        &self.project_codes
     }
 }

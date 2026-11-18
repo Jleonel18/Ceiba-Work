@@ -158,6 +158,55 @@ Característica: Usar los proyectos desde el navegador
       | "luis" quita a "luis" del proyecto "APP"                       |
       | "luis" cambia el papel de "luis" en el proyecto "APP" a "member" |
 
+  # --- Entrar con el código del proyecto (E3-5, D33) ---
+
+  Escenario: El admin del proyecto ve su código para compartirlo
+    Dado que el próximo código de proyecto generado es "H4NP-7WQC-3MXE"
+    Y que "luis" creó el proyecto "Aplicación móvil" con la clave "APP"
+    Cuando "luis" consulta el código del proyecto "APP"
+    Entonces el servidor responde 200
+    Y la respuesta trae el código del proyecto "H4NP-7WQC-3MXE"
+    Y la respuesta no se puede guardar en caché
+
+  Escenario: Quien no es admin del proyecto no ve su código
+    Dado que "luis" creó el proyecto "Aplicación móvil" con la clave "APP"
+    Y que "luis" añadió a "sara" al proyecto "APP" con el papel "member"
+    Cuando "sara" consulta el código del proyecto "APP"
+    Entonces el servidor responde 403 con el error "not_allowed"
+
+  Escenario: El admin regenera el código y recibe el nuevo
+    Dado que "luis" creó el proyecto "Aplicación móvil" con la clave "APP"
+    Y que el próximo código de proyecto generado es "R8KD-5TJV-2GLA"
+    Cuando "luis" regenera el código del proyecto "APP"
+    Entonces el servidor responde 200
+    Y la respuesta trae el código del proyecto "R8KD-5TJV-2GLA"
+
+  Escenario: Un miembro de la organización entra con el código y queda como miembro
+    Dado que el próximo código de proyecto generado es "H4NP-7WQC-3MXE"
+    Y que "luis" creó el proyecto "Aplicación móvil" con la clave "APP"
+    Cuando "sara" entra con el código de proyecto "h4np 7wqc 3mxe"
+    Entonces el servidor responde 201
+    Y la respuesta trae el proyecto "Aplicación móvil" con la clave "APP", la plantilla "scrum" y el papel "member"
+    Y "sara" ve el proyecto "APP" entre los suyos con el papel "member"
+
+  Escenario: Un código que no es de ningún proyecto se rechaza con su código
+    Cuando "sara" entra con el código de proyecto "AAAA-BBBB-CCCC"
+    Entonces el servidor responde 422 con el error "invalid_project_code"
+
+  Escenario: Quien ya es miembro no entra otra vez
+    Dado que el próximo código de proyecto generado es "H4NP-7WQC-3MXE"
+    Y que "luis" creó el proyecto "Aplicación móvil" con la clave "APP"
+    Cuando "luis" entra con el código de proyecto "H4NP-7WQC-3MXE"
+    Entonces el servidor responde 409 con el error "already_project_member"
+
+  Escenario: A quien el admin quitó del proyecto el código no le deja volver
+    Dado que el próximo código de proyecto generado es "H4NP-7WQC-3MXE"
+    Y que "luis" creó el proyecto "Aplicación móvil" con la clave "APP"
+    Y que "luis" añadió a "sara" al proyecto "APP" con el papel "member"
+    Y que "luis" quitó a "sara" del proyecto "APP"
+    Cuando "sara" entra con el código de proyecto "H4NP-7WQC-3MXE"
+    Entonces el servidor responde 403 con el error "removed_from_project"
+
   # --- La organización manda (D25) ---
 
   Escenario: Quien fue expulsado de la organización ya no abre sus proyectos

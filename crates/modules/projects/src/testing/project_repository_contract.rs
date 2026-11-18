@@ -19,10 +19,12 @@
 
 use ceiba_kernel::{Id, Timestamp};
 
-use crate::application::ports::{CreateProjectOutcome, ProjectRepository, SaveMembersOutcome};
+use crate::application::ports::{
+    CreateProjectOutcome, ProjectRepository, SaveCodeOutcome, SaveMembersOutcome,
+};
 use crate::domain::{
     AccountId, MembersUpdate, Membership, OrganizationId, OrganizationStanding, Project,
-    ProjectEvent, ProjectId, ProjectKey, ProjectName, ProjectTemplate, Role,
+    ProjectCode, ProjectEvent, ProjectId, ProjectKey, ProjectName, ProjectTemplate, Role,
 };
 
 /// An instant with milliseconds, to catch a storage that drops them.
@@ -37,6 +39,17 @@ fn later() -> Timestamp {
 
 fn new_id() -> Id {
     Id::new_v7(now())
+}
+
+/// A new project code (E3-5), from the random bits of a new identifier.
+fn new_code() -> ProjectCode {
+    let hex: String = new_id().to_string().replace('-', "");
+    let mut bytes = [0_u8; ProjectCode::LENGTH];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        let start = hex.len() - 2 * (ProjectCode::LENGTH - index);
+        *byte = u8::from_str_radix(&hex[start..start + 2], 16).unwrap();
+    }
+    ProjectCode::from_entropy(bytes)
 }
 
 /// Everything creating a project stores, not saved yet.
@@ -59,6 +72,7 @@ fn creation(organization: OrganizationId, creator: AccountId, key: &str, name: &
         ProjectKey::new(key).unwrap(),
         ProjectName::new(name).unwrap(),
         ProjectTemplate::Scrum,
+        new_code(),
         creator,
         FIRST,
         now(),
@@ -1329,4 +1343,345 @@ pub async fn the_owner_whose_membership_no_longer_counts_takes_over_with_a_new_o
     let mut expected = vec![created.event.id(), addition.events[0].id()];
     expected.extend(revocation.events.iter().map(ProjectEvent::id));
     assert_eq!(sorted(&stored_event_ids).await, sorted_ids(expected));
+}
+
+// E3-5: the code of a project.
+
+/// The project, one members revision later, with a new code given by its
+/// admin, and the event.
+fn regenerating(project: &Project, admin: &Membership) -> (Project, ProjectEvent) {
+    let mut changed = project.clone();
+    let event = changed.regenerate_code(new_code(), admin.account_id(), new_id(), later());
+    (changed, event)
+}
+
+pub async fn a_project_is_found_by_its_code<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    _member_of: impl AsyncFn(OrganizationId) -> AccountId,
+    _stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (organization, creator) = organization_with_member().await;
+    let created = creation(organization, creator, "APP", "Aplicación móvil");
+    assert_eq!(
+        save(repository, &created).await,
+        CreateProjectOutcome::Saved
+    );
+
+    let found = repository
+        .find_by_code(created.project.code())
+        .await
+        .unwrap();
+    assert_eq!(found, Some(created.project.clone()));
+    assert_eq!(repository.find_by_code(&new_code()).await.unwrap(), None);
+}
+
+pub async fn a_code_taken_in_the_server_stores_nothing<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    _member_of: impl AsyncFn(OrganizationId) -> AccountId,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (organization, creator) = organization_with_member().await;
+    let first = creation(organization, creator, "APP", "Aplicación móvil");
+    assert_eq!(save(repository, &first).await, CreateProjectOutcome::Saved);
+    let events = sorted(&stored_event_ids).await;
+
+    // Another organization, another key, the same code.
+    let (other_organization, other_creator) = organization_with_member().await;
+    let (project, admin, event) = Project::create(
+        ProjectId::new(new_id()),
+        new_id(),
+        other_organization,
+        ProjectKey::new("WEB").unwrap(),
+        ProjectName::new("Web").unwrap(),
+        ProjectTemplate::Scrum,
+        first.project.code().clone(),
+        other_creator,
+        FIRST,
+        now(),
+    );
+    let second = Creation {
+        project,
+        admin,
+        event,
+    };
+    assert_eq!(
+        save(repository, &second).await,
+        CreateProjectOutcome::CodeTaken
+    );
+    assert_eq!(
+        repository.find_by_id(second.project.id()).await.unwrap(),
+        None
+    );
+    assert_eq!(sorted(&stored_event_ids).await, events);
+}
+
+pub async fn a_new_code_is_read_back_with_its_event<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    _member_of: impl AsyncFn(OrganizationId) -> AccountId,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (organization, creator) = organization_with_member().await;
+    let created = creation(organization, creator, "APP", "Aplicación móvil");
+    save(repository, &created).await;
+    let before = sorted(&stored_event_ids).await;
+
+    let (project, event) = regenerating(&created.project, &created.admin);
+    assert_eq!(
+        repository
+            .save_code(&project, std::slice::from_ref(&event), &created.admin)
+            .await
+            .unwrap(),
+        SaveCodeOutcome::Saved
+    );
+
+    let stored = repository.find_by_id(project.id()).await.unwrap().unwrap();
+    assert_eq!(stored, project);
+    assert_eq!(stored.members_revision(), 2);
+    assert_eq!(stored.revision(), 1);
+    assert_eq!(stored.updated_at(), later());
+    assert_eq!(
+        repository.find_by_code(project.code()).await.unwrap(),
+        Some(project.clone())
+    );
+    assert_eq!(
+        repository
+            .find_by_code(created.project.code())
+            .await
+            .unwrap(),
+        None
+    );
+    // Nobody leaves the project.
+    assert_eq!(
+        members_of(repository, project.id()).await,
+        vec![created.admin.clone()]
+    );
+    let mut expected = before;
+    expected.push(event.id());
+    assert_eq!(sorted(&stored_event_ids).await, sorted_ids(expected));
+}
+
+pub async fn of_two_new_codes_at_once_only_one_is_saved<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    _member_of: impl AsyncFn(OrganizationId) -> AccountId,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let prepared = prepare_two_new_codes(repository, organization_with_member).await;
+    two_new_codes_at_once(repository, &prepared, stored_event_ids).await;
+}
+
+/// A stored project, for [`two_new_codes_at_once`]: apart, so a test can
+/// hold the storage back for the race alone, not for the preparation.
+pub struct TwoNewCodes {
+    created: Creation,
+}
+
+pub async fn prepare_two_new_codes<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+) -> TwoNewCodes {
+    let (organization, creator) = organization_with_member().await;
+    let created = creation(organization, creator, "APP", "Aplicación móvil");
+    assert_eq!(
+        save(repository, &created).await,
+        CreateProjectOutcome::Saved
+    );
+    TwoNewCodes { created }
+}
+
+/// Two regenerations of the code of the prepared project, read before
+/// either saves: exactly one is saved, with its own event.
+pub async fn two_new_codes_at_once<R: ProjectRepository>(
+    repository: &R,
+    prepared: &TwoNewCodes,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let created = &prepared.created;
+    let before = sorted(&stored_event_ids).await;
+
+    let (one, one_event) = regenerating(&created.project, &created.admin);
+    let (other, other_event) = regenerating(&created.project, &created.admin);
+    // Both start before either is awaited.
+    let (first, second) = futures::join!(
+        repository.save_code(&one, std::slice::from_ref(&one_event), &created.admin),
+        repository.save_code(&other, std::slice::from_ref(&other_event), &created.admin),
+    );
+    let outcomes = [first.unwrap(), second.unwrap()];
+    let (winner, winner_event) = match outcomes {
+        [SaveCodeOutcome::Saved, SaveCodeOutcome::Stale] => (&one, &one_event),
+        [SaveCodeOutcome::Stale, SaveCodeOutcome::Saved] => (&other, &other_event),
+        other => panic!("expected one save and one stale: {other:?}"),
+    };
+    let stored = repository
+        .find_by_id(created.project.id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&stored, winner);
+    let mut expected = before;
+    expected.push(winner_event.id());
+    assert_eq!(sorted(&stored_event_ids).await, sorted_ids(expected));
+}
+
+pub async fn a_new_code_another_project_has_stores_nothing<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    _member_of: impl AsyncFn(OrganizationId) -> AccountId,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (organization, creator) = organization_with_member().await;
+    let created = creation(organization, creator, "APP", "Aplicación móvil");
+    save(repository, &created).await;
+    let (other_organization, other_creator) = organization_with_member().await;
+    let other = creation(other_organization, other_creator, "WEB", "Web");
+    save(repository, &other).await;
+    let before = sorted(&stored_event_ids).await;
+
+    let mut project = created.project.clone();
+    let event = project.regenerate_code(other.project.code().clone(), creator, new_id(), later());
+    assert_eq!(
+        repository
+            .save_code(&project, std::slice::from_ref(&event), &created.admin)
+            .await
+            .unwrap(),
+        SaveCodeOutcome::CodeTaken
+    );
+    assert_eq!(
+        repository.find_by_id(created.project.id()).await.unwrap(),
+        Some(created.project.clone())
+    );
+    assert_eq!(sorted(&stored_event_ids).await, before);
+}
+
+pub async fn a_new_code_by_an_actor_whose_membership_no_longer_counts_stores_nothing<
+    R: ProjectRepository,
+>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    _member_of: impl AsyncFn(OrganizationId) -> AccountId,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (organization, creator) = organization_with_member().await;
+    let created = creation(organization, creator, "APP", "Aplicación móvil");
+    save(repository, &created).await;
+    let before = sorted(&stored_event_ids).await;
+    // Expelled after the use case checked it.
+    standing(repository, organization, creator, false, 2, FIRST).await;
+
+    let (project, event) = regenerating(&created.project, &created.admin);
+    assert_eq!(
+        repository
+            .save_code(&project, std::slice::from_ref(&event), &created.admin)
+            .await
+            .unwrap(),
+        SaveCodeOutcome::AuthorityLost
+    );
+    assert_eq!(sorted(&stored_event_ids).await, before);
+    // Also with a code another project has: no new try for whoever lost
+    // access.
+    let (other_organization, other_creator) = organization_with_member().await;
+    let other = creation(other_organization, other_creator, "WEB", "Web");
+    assert_eq!(save(repository, &other).await, CreateProjectOutcome::Saved);
+    let before = sorted(&stored_event_ids).await;
+    let mut taken = created.project.clone();
+    let event = taken.regenerate_code(other.project.code().clone(), creator, new_id(), later());
+    assert_eq!(
+        repository
+            .save_code(&taken, std::slice::from_ref(&event), &created.admin)
+            .await
+            .unwrap(),
+        SaveCodeOutcome::AuthorityLost
+    );
+    assert_eq!(
+        repository.find_by_id(created.project.id()).await.unwrap(),
+        Some(created.project.clone())
+    );
+    assert_eq!(sorted(&stored_event_ids).await, before);
+}
+
+pub async fn a_removal_by_an_admin_is_remembered_until_added_again<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    member_of: impl AsyncFn(OrganizationId) -> AccountId,
+    _stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (created, luis) =
+        project_with_member(repository, organization_with_member, &member_of).await;
+    let project_id = created.project.id();
+    let marta = created.admin.clone();
+    let removed = async || {
+        repository
+            .was_removed_by_admin(project_id, luis.account_id())
+            .await
+            .unwrap()
+    };
+    assert!(!removed().await);
+
+    // Added, then removed by the admin.
+    let (project, update) = adding(
+        &created.project,
+        std::slice::from_ref(&marta),
+        &luis,
+        Role::Member,
+    );
+    assert_eq!(
+        save_members_by(repository, &project, &update, Some(&marta)).await,
+        SaveMembersOutcome::Saved
+    );
+    let added = update.changes[0].membership().clone();
+    let members = vec![marta.clone(), added.clone()];
+    let mut removing = project.clone();
+    let update = removing
+        .remove_member(
+            &members,
+            &[],
+            luis.account_id(),
+            marta.account_id(),
+            new_id(),
+            later(),
+        )
+        .unwrap();
+    assert_eq!(
+        save_members_by(repository, &removing, &update, Some(&marta)).await,
+        SaveMembersOutcome::Saved
+    );
+    assert!(removed().await);
+    // Only for that project.
+    assert!(
+        !repository
+            .was_removed_by_admin(ProjectId::new(new_id()), luis.account_id())
+            .await
+            .unwrap()
+    );
+
+    // Added again: forgotten.
+    let (project, update) = adding(&removing, std::slice::from_ref(&marta), &luis, Role::Member);
+    assert_eq!(
+        save_members_by(repository, &project, &update, Some(&marta)).await,
+        SaveMembersOutcome::Saved
+    );
+    assert!(!removed().await);
+
+    // Leaving on its own is no removal by an admin.
+    let again = update.changes[0].membership().clone();
+    let members = vec![marta.clone(), again.clone()];
+    let mut leaving = project.clone();
+    let update = leaving
+        .remove_member(
+            &members,
+            &[],
+            luis.account_id(),
+            luis.account_id(),
+            new_id(),
+            later(),
+        )
+        .unwrap();
+    assert_eq!(
+        save_members_by(repository, &leaving, &update, Some(&again)).await,
+        SaveMembersOutcome::Saved
+    );
+    assert!(!removed().await);
 }

@@ -20,6 +20,7 @@ erDiagram
   ACCOUNT ||--o{ API_TOKEN : emite
   ACCOUNT ||--o{ MEMBERSHIP : tiene
   PROJECT ||--|{ MEMBERSHIP : incluye
+  PROJECT ||--o{ PROJECT_REMOVAL : recuerda
   PROJECT ||--o{ PROJECT_KEY_ALIAS : conserva
   PROJECT ||--|{ STATUS : define
   PROJECT ||--|{ BOARD_COLUMN : muestra
@@ -101,6 +102,7 @@ erDiagram
     string key UK "unica en la organizacion"
     string name
     string template "scrum, kanban o errores"
+    string code UK "unico en el servidor"
     text description
     string board_mode "sprint o kanban"
     int next_issue_number
@@ -121,6 +123,10 @@ erDiagram
     string role "admin, member o read_only"
     int admission "admision de la cuenta al concederla"
     int revision
+  }
+  PROJECT_REMOVAL {
+    uuid project_id PK, FK
+    uuid account_id PK, FK
   }
   ORGANIZATION_STANDING {
     uuid organization_id PK
@@ -328,6 +334,7 @@ Notas:
 - `ACCOUNT.credential_version` empieza en 1 y sube en uno con cada cambio de contraseña. `SESSION.credential_version` es el valor que tenía la cuenta cuando se comprobó la contraseña al iniciar la sesión. La sesión desde la que se cambia la contraseña pasa a la versión nueva al final del cambio, y el valor guardado de una sesión nunca baja. La sesión solo sirve mientras los dos coinciden (D21).
 - `ORGANIZATION_MEMBER` tiene un índice único parcial sobre `organization_id` donde `role = 'owner'`: una organización nunca tiene dos Owner. `revision` empieza en 1 y sube con cada cambio del miembro; un guardado hecho con una copia vieja se rechaza. `created_at` es cuando la cuenta entró en la organización. `expelled_at` dice desde cuándo está expulsado (E1-7, migración `0009_member_expulsion`); vuelve a `NULL` al readmitirlo.
 - `PROJECT (organization_id, key)` es único: la clave de un proyecto es única dentro de su organización, no en todo el servidor (D24), y lo mismo sus alias en `PROJECT_KEY_ALIAS`. La migración `0011_projects` (E2-1) crea `PROJECT` con `id`, `organization_id`, `key`, `name`, `template`, `next_issue_number` (empieza en 1) y `revision`, y `MEMBERSHIP` con `role` y `revision`; las demás columnas del diagrama llegan con sus historias. `PROJECT.template` es la plantilla con la que se creó (`scrum` en el MVP), de la que `workflow` saca los estados y el tablero iniciales. `MEMBERSHIP.created_at` es cuando la cuenta entró en el proyecto. Quitar a alguien del proyecto borra su fila de `MEMBERSHIP` (E3-1, D25). `PROJECT.members_revision` (migración `0012_project_members`) empieza en 1 y sube con cada miembro añadido, quitado o con el papel cambiado; el guardado lo comprueba en la misma transacción, para que dos cambios de miembros a la vez no dejen el proyecto sin admin. `ORGANIZATION_STANDING` (misma migración) es la copia que guarda `projects` de si una cuenta puede trabajar en una organización (D25); no tiene claves foráneas a `identity`, porque solo guarda sus identificadores. Una fila solo se sustituye por una `version` mayor, y guardar miembros la lee en la misma transacción. La migración la rellena una vez desde `ORGANIZATION_MEMBER` y `ACCOUNT`. `ORGANIZATION_MEMBER.admission_revision` es la revisión en que empezó el periodo actual del miembro (al entrar o al ser readmitido), y `MEMBERSHIP.admission`, la que tenía su cuenta cuando se concedió la membresía: una membresía solo cuenta mientras coincide con la de la copia y la cuenta puede trabajar en la organización. La misma migración rellena ambas con la revisión actual de cada miembro, y con 0 la de una membresía cuya cuenta no es miembro de la organización.
+- `PROJECT.code` (migración `0017_project_code`, E3-5) es el código del proyecto: 12 símbolos sin los que se confunden, en mayúsculas y sin guiones (`H4NP7WQC3MXE`, que se muestra `H4NP-7WQC-3MXE`), único en todo el servidor. La migración da uno al azar a cada proyecto que ya existía. Regenerarlo cambia `code` y `members_revision` en la misma fila. `PROJECT_REMOVAL` (misma migración) guarda a quién quitó un admin de cada proyecto, para que el código no le deje volver; se borra su fila cuando un admin lo añade otra vez. Quien se quita a sí mismo o sale por una expulsión de la organización no tiene fila (D33).
 - `ORGANIZATION.revision` empieza en 1 y sube con cada cambio de la organización, como la del miembro: un guardado hecho con una copia vieja se rechaza. La añade la migración `0010_organization_revision` (E1-8), con 1 para las organizaciones que ya existían. Regenerar el código del equipo cambia `team_code` y `revision` en la misma fila.
 - La migración `0008_organizations` convierte los datos anteriores a las organizaciones (D22): crea una organización con el código de `INSTANCE_SETTINGS`, el admin activo más antiguo como Owner, los demás admins como Admin y los usuarios como Member, y después borra `ACCOUNT.server_role` e `INSTANCE_SETTINGS`.
 - `CHANGE_EVENT` solo admite inserciones. Sirve al historial de la tarea, a la actividad del proyecto y a los informes. Además de las columnas del diagrama lleva `payload` (JSON), con el contenido de los eventos que no son cambios de un campo, como `AccountRegistered`. Como una fila nunca se edita, su `updated_at` coincide siempre con `created_at`.

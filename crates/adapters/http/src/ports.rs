@@ -5,7 +5,8 @@ use ceiba_identity::application::ports::{
 };
 use ceiba_kernel::{Clock, IdGenerator};
 use ceiba_projects::application::ports::{
-    EventPublisher as ProjectEventPublisher, OrganizationAccess, ProjectRepository,
+    EventPublisher as ProjectEventPublisher, OrganizationAccess, ProjectCodeGenerator,
+    ProjectRepository,
 };
 
 /// The implementations of the identity ports the adapter calls the use
@@ -63,8 +64,10 @@ pub trait ProjectPorts: IdentityPorts {
     type Projects: ProjectRepository + Send + Sync;
     type Access: OrganizationAccess + Send + Sync;
     type ProjectEvents: ProjectEventPublisher + Send + Sync;
+    type ProjectCodes: ProjectCodeGenerator + Send + Sync;
 
     fn projects(&self) -> &Self::Projects;
     fn organization_access(&self) -> &Self::Access;
     fn project_events(&self) -> &Self::ProjectEvents;
+    fn project_codes(&self) -> &Self::ProjectCodes;
 }

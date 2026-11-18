@@ -11,14 +11,18 @@ mod support;
 use std::collections::HashMap;
 
 use ceiba_projects::application::{
-    AddProjectMemberError, ChangeProjectMemberRoleError, CreateProjectError, ListMyProjectsError,
-    ListProjectMembersError, OpenProjectError, OpenedProject, ProjectMember, ProjectPermission,
-    ProjectSummary, RemoveProjectMemberError,
+    AddProjectMemberError, ChangeProjectMemberRoleError, CreateProjectError,
+    JoinProjectWithCodeError, ListMyProjectsError, ListProjectMembersError, OpenProjectError,
+    OpenedProject, ProjectMember, ProjectPermission, ProjectSummary, RegenerateProjectCodeError,
+    RemoveProjectMemberError, ViewProjectCodeError,
 };
-use ceiba_projects::domain::{AccountId, OrganizationId};
+use ceiba_projects::domain::{AccountId, OrganizationId, ProjectCode};
 use ceiba_projects::testing::InMemoryProjectRepository;
 use cucumber::World;
-use support::{FakeOrganizationAccess, FixedClock, QueuedIdGenerator, RecordingEventPublisher};
+use support::{
+    FakeOrganizationAccess, FixedClock, QueuedIdGenerator, QueuedProjectCodeGenerator,
+    RecordingEventPublisher,
+};
 
 /// State shared by the steps of one scenario. Cucumber builds a fresh one
 /// per scenario, so scenarios never leak state into each other.
@@ -29,6 +33,7 @@ pub struct ProjectsWorld {
     pub events: RecordingEventPublisher,
     pub clock: FixedClock,
     pub ids: QueuedIdGenerator,
+    pub codes: QueuedProjectCodeGenerator,
     /// The organizations of the scenario, by name.
     pub organizations: HashMap<String, OrganizationId>,
     /// The accounts of the scenario, by username.
@@ -50,6 +55,12 @@ pub struct ProjectsWorld {
     pub simultaneous_member_operations: Vec<Result<(), MemberRejection>>,
     /// The last answer of `CheckProjectPermission` (E3-3).
     pub permission: Option<ProjectPermission>,
+    /// Result of the last attempt to see the code of a project (E3-5).
+    pub code_query: Option<Result<ProjectCode, ViewProjectCodeError>>,
+    /// The code the last accepted regeneration gave (E3-5).
+    pub regenerated_code: Option<ProjectCode>,
+    /// Result of the last attempt to join a project with its code (E3-5).
+    pub joined: Option<Result<OpenedProject, MemberRejection>>,
 }
 
 /// Why adding, removing or changing the role of a member was refused,
@@ -65,6 +76,10 @@ pub enum MemberRejection {
     SameRole,
     LastAdmin,
     Changed,
+    /// E3-5: no project of the organization has that code.
+    WrongCode,
+    /// E3-5: an admin removed the person from the project.
+    Removed,
 }
 
 impl From<AddProjectMemberError> for MemberRejection {
@@ -103,6 +118,33 @@ impl From<ChangeProjectMemberRoleError> for MemberRejection {
             ChangeProjectMemberRoleError::LastAdmin => Self::LastAdmin,
             ChangeProjectMemberRoleError::Changed => Self::Changed,
             ChangeProjectMemberRoleError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<RegenerateProjectCodeError> for MemberRejection {
+    fn from(error: RegenerateProjectCodeError) -> Self {
+        match error {
+            RegenerateProjectCodeError::NotAllowed => Self::NotAllowed,
+            RegenerateProjectCodeError::NotFound => Self::NotFound,
+            RegenerateProjectCodeError::Changed => Self::Changed,
+            RegenerateProjectCodeError::CodeGeneration(error) => {
+                panic!("code generation failed: {error:?}")
+            }
+            RegenerateProjectCodeError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<JoinProjectWithCodeError> for MemberRejection {
+    fn from(error: JoinProjectWithCodeError) -> Self {
+        match error {
+            JoinProjectWithCodeError::NotAllowed => Self::NotAllowed,
+            JoinProjectWithCodeError::WrongCode => Self::WrongCode,
+            JoinProjectWithCodeError::AlreadyMember => Self::AlreadyMember,
+            JoinProjectWithCodeError::Removed => Self::Removed,
+            JoinProjectWithCodeError::Changed => Self::Changed,
+            JoinProjectWithCodeError::Storage(error) => panic!("storage failed: {error:?}"),
         }
     }
 }

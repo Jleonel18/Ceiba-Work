@@ -2,6 +2,7 @@ use ceiba_kernel::{Id, Timestamp};
 
 use super::events::ProjectEvent;
 use super::membership::{Membership, Role};
+use super::project_code::ProjectCode;
 use super::references::{AccountId, OrganizationId};
 use super::template::ProjectTemplate;
 
@@ -115,6 +116,8 @@ pub struct Project {
     key: ProjectKey,
     name: ProjectName,
     template: ProjectTemplate,
+    /// Members of the organization who have it join the project (E3-5).
+    code: ProjectCode,
     next_issue_number: u32,
     revision: u32,
     members_revision: u32,
@@ -127,8 +130,9 @@ impl Project {
     /// (E2-1) and becomes its admin, within its current admission in the
     /// organization (`creator_admission`, D25). Returns the project, the
     /// creator's membership and the event. Whether the creator may create
-    /// projects there, and whether the key is free in the organization, is
-    /// checked by the use case and the storage.
+    /// projects there, whether the key is free in the organization and
+    /// whether the `code` is free in the server (E3-5) is checked by the use
+    /// case and the storage.
     #[allow(clippy::too_many_arguments)]
     pub fn create(
         id: ProjectId,
@@ -137,6 +141,7 @@ impl Project {
         key: ProjectKey,
         name: ProjectName,
         template: ProjectTemplate,
+        code: ProjectCode,
         creator: AccountId,
         creator_admission: u32,
         now: Timestamp,
@@ -147,6 +152,7 @@ impl Project {
             key: key.clone(),
             name: name.clone(),
             template,
+            code,
             next_issue_number: 1,
             revision: 1,
             members_revision: 1,
@@ -175,6 +181,7 @@ impl Project {
         key: ProjectKey,
         name: ProjectName,
         template: ProjectTemplate,
+        code: ProjectCode,
         next_issue_number: u32,
         revision: u32,
         members_revision: u32,
@@ -187,6 +194,7 @@ impl Project {
             key,
             name,
             template,
+            code,
             next_issue_number,
             revision,
             members_revision,
@@ -214,6 +222,35 @@ impl Project {
     /// The template it was created from.
     pub fn template(&self) -> ProjectTemplate {
         self.template
+    }
+
+    /// The code with which members of the organization join the project
+    /// (E3-5). Only its admins may read it; the use cases check that.
+    pub fn code(&self) -> &ProjectCode {
+        &self.code
+    }
+
+    /// An admin of the project gives it a new `code` (E3-5): the previous
+    /// one stops working and nobody leaves. Whether the admin may, and
+    /// whether the code is free in the server, is checked by the use case
+    /// and the storage. It moves the members revision on, like every change
+    /// of who may join, so a join with the old code that is saved after it
+    /// is refused (D33).
+    pub fn regenerate_code(
+        &mut self,
+        code: ProjectCode,
+        regenerated_by: AccountId,
+        event_id: Id,
+        now: Timestamp,
+    ) -> ProjectEvent {
+        self.code = code;
+        self.touch_members(now);
+        ProjectEvent::ProjectCodeRegenerated {
+            event_id,
+            project_id: self.id,
+            regenerated_by,
+            occurred_at: now,
+        }
     }
 
     /// The number the next issue of the project will get: `APP-1` for the
@@ -324,6 +361,7 @@ mod tests {
             ProjectKey::new("APP").unwrap(),
             ProjectName::new("Aplicación").unwrap(),
             ProjectTemplate::Scrum,
+            ProjectCode::parse("H4NP-7WQC-3MXE").unwrap(),
             creator,
             3,
             now(),
@@ -332,6 +370,11 @@ mod tests {
         assert_eq!(project.id(), id);
         assert_eq!(project.organization_id(), organization);
         assert_eq!(project.template(), ProjectTemplate::Scrum);
+        assert!(
+            project
+                .code()
+                .matches(&ProjectCode::parse("H4NP-7WQC-3MXE").unwrap())
+        );
         assert_eq!(project.next_issue_number(), 1);
         assert_eq!(project.revision(), 1);
         assert_eq!(project.members_revision(), 1);
@@ -352,5 +395,50 @@ mod tests {
             ProjectEvent::ProjectCreated { account_id, organization_id, .. }
                 if account_id == creator && organization_id == organization
         ));
+    }
+}
+
+#[cfg(test)]
+mod code_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    fn now() -> Timestamp {
+        Timestamp::parse_rfc3339("2026-11-18T10:00:00Z").unwrap()
+    }
+
+    #[test]
+    fn regenerating_the_code_replaces_it_and_moves_the_members_revision_on() {
+        let admin = AccountId::new(Id::new_v7(now()));
+        let (mut project, _, _) = Project::create(
+            ProjectId::new(Id::new_v7(now())),
+            Id::new_v7(now()),
+            OrganizationId::new(Id::new_v7(now())),
+            ProjectKey::new("APP").unwrap(),
+            ProjectName::new("Aplicación").unwrap(),
+            ProjectTemplate::Scrum,
+            ProjectCode::parse("H4NP-7WQC-3MXE").unwrap(),
+            admin,
+            1,
+            now(),
+        );
+        let new_code = ProjectCode::parse("R8KD-5TJV-2GLA").unwrap();
+        let event_id = Id::new_v7(now());
+
+        let event = project.regenerate_code(new_code.clone(), admin, event_id, now());
+
+        assert!(project.code().matches(&new_code));
+        assert_eq!(project.members_revision(), 2);
+        assert_eq!(project.revision(), 1);
+        assert_eq!(
+            event,
+            ProjectEvent::ProjectCodeRegenerated {
+                event_id,
+                project_id: project.id(),
+                regenerated_by: admin,
+                occurred_at: now(),
+            }
+        );
     }
 }

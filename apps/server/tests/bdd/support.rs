@@ -11,12 +11,12 @@ use ceiba_identity::domain::{AccountId as IdentityAccountId, IdentityEvent, Team
 use ceiba_identity::testing::{InMemoryAccountRepository, InMemoryOrganizationRepository};
 use ceiba_kernel::{Clock, EventHandler, HandlerError, Id, IdGenerator, Subscription, Timestamp};
 use ceiba_projects::application::ports::{
-    self as projects_ports, CreateProjectOutcome, ProjectRepository, SaveMembersOutcome,
-    StorageError,
+    self as projects_ports, CreateProjectOutcome, ProjectRepository, SaveCodeOutcome,
+    SaveMembersOutcome, StorageError,
 };
 use ceiba_projects::domain::{
     AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
-    ProjectEvent, ProjectId, ProjectKey,
+    ProjectCode, ProjectEvent, ProjectId, ProjectKey,
 };
 use ceiba_projects::testing::InMemoryProjectRepository;
 use ceiba_server::{IdentityOrganizationAccess, OrganizationStandingReaction};
@@ -191,6 +191,20 @@ impl ProjectRepository for SwitchableProjects {
         self.inner.find_by_key(organization, key).await
     }
 
+    async fn find_by_code(&self, code: &ProjectCode) -> Result<Option<Project>, StorageError> {
+        self.check()?;
+        self.inner.find_by_code(code).await
+    }
+
+    async fn was_removed_by_admin(
+        &self,
+        project: ProjectId,
+        account: AccountId,
+    ) -> Result<bool, StorageError> {
+        self.check()?;
+        self.inner.was_removed_by_admin(project, account).await
+    }
+
     async fn find_membership(
         &self,
         project: ProjectId,
@@ -227,6 +241,16 @@ impl ProjectRepository for SwitchableProjects {
         self.inner
             .save_members(project, changes, events, authority)
             .await
+    }
+
+    async fn save_code(
+        &self,
+        project: &Project,
+        events: &[ProjectEvent],
+        authority: &Membership,
+    ) -> Result<SaveCodeOutcome, StorageError> {
+        self.check()?;
+        self.inner.save_code(project, events, authority).await
     }
 
     async fn save_standing(&self, standing: &OrganizationStanding) -> Result<(), StorageError> {

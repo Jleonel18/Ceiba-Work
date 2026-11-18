@@ -24,6 +24,7 @@ use ceiba_projects::domain::{
     AccountId, OrganizationId as ProjectsOrganizationId, Project, ProjectEvent, ProjectKey,
     ProjectTemplate, Role,
 };
+use ceiba_security::RandomProjectCodeGenerator;
 use ceiba_server::{
     IdentityOrganizationAccess, ORGANIZATION_STANDING, OrganizationStandingReaction,
 };
@@ -280,6 +281,7 @@ async fn created_project(
         &DiscardedEvents,
         &world.clock,
         &ids(world),
+        &RandomProjectCodeGenerator,
     )
     .execute(
         creator,

@@ -2435,3 +2435,108 @@ async fn inbox_events_come_in_order_of_the_instant_they_are_ready_since() {
     .await;
     database.drop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_project_is_found_by_its_code() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_project_is_found_by_its_code(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_code_taken_in_the_server_stores_nothing() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_code_taken_in_the_server_stores_nothing(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_new_code_is_read_back_with_its_event() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_new_code_is_read_back_with_its_event(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_of_two_new_codes_at_once_only_one_is_saved() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::of_two_new_codes_at_once_only_one_is_saved(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_new_code_another_project_has_stores_nothing() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_new_code_another_project_has_stores_nothing(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_new_code_by_an_actor_whose_membership_no_longer_counts_stores_nothing() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_new_code_by_an_actor_whose_membership_no_longer_counts_stores_nothing(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_removal_by_an_admin_is_remembered_until_added_again() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_removal_by_an_admin_is_remembered_until_added_again(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}

@@ -5,7 +5,7 @@ use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::application::ports::StorageError;
 use ceiba_projects::domain::{
     AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
-    ProjectId, ProjectKey, ProjectName, ProjectTemplate, Role,
+    ProjectCode, ProjectId, ProjectKey, ProjectName, ProjectTemplate, Role,
 };
 
 use crate::error::project_storage_error;
@@ -63,6 +63,7 @@ pub(crate) struct ProjectColumns<'a> {
     pub key: &'a str,
     pub name: &'a str,
     pub template: &'a str,
+    pub code: &'a str,
     pub next_issue_number: i64,
     pub revision: i64,
     pub members_revision: i64,
@@ -89,12 +90,18 @@ pub(crate) fn project_from_columns(columns: ProjectColumns<'_>) -> Result<Projec
             columns.name
         ))
     })?;
+    // A valid code is stored exactly as the domain keeps it (E3-5).
+    let code = ProjectCode::parse(columns.code)
+        .ok()
+        .filter(|code| code.symbols() == columns.code)
+        .ok_or_else(|| project_storage_error("stored project code is not valid"))?;
     Ok(Project::restore(
         ProjectId::new(id_from_text(columns.id, "project")?),
         OrganizationId::new(id_from_text(columns.organization_id, "organization")?),
         key,
         name,
         template_from_text(columns.template)?,
+        code,
         positive_from_column(columns.next_issue_number, "next issue number")?,
         positive_from_column(columns.revision, "revision")?,
         positive_from_column(columns.members_revision, "members revision")?,
@@ -198,4 +205,20 @@ pub(crate) fn standing_from_columns(
 fn admission_from_column(admission: i64) -> Result<u32, StorageError> {
     u32::try_from(admission)
         .map_err(|_| project_storage_error(format!("stored admission {admission} is not valid")))
+}
+
+/// Whether a unique violation is about the code of a project (E3-5): the
+/// `project_code` index in PostgreSQL, the `project.code` column in SQLite.
+pub(crate) fn is_code_conflict(error: &dyn sqlx::error::DatabaseError) -> bool {
+    error.constraint() == Some("project_code") || error.message().contains("project.code")
+}
+
+/// Whether a unique violation is about the key of a project in its
+/// organization (D24): the `UNIQUE (organization_id, key)` of the `project`
+/// table, named `project_organization_id_key_key` by PostgreSQL.
+pub(crate) fn is_key_conflict(error: &dyn sqlx::error::DatabaseError) -> bool {
+    error.constraint() == Some("project_organization_id_key_key")
+        || error
+            .message()
+            .contains("project.organization_id, project.key")
 }
