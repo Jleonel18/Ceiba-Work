@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ceiba Work · Mi cuenta (E1-3, E1-4)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="../../apps/web/assets/style.css" />
+    <link rel="stylesheet" href="nuevo.css" />
+    <link rel="stylesheet" href="mock.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <a class="brand" href="#"><span class="mark"><i></i></span><span class="word">Ceiba Work</span></a>
+      <nav class="tabs" aria-label="Secciones"><a href="mis-proyectos.html">Proyectos</a><a href="organizacion.html">Organización</a></nav>
+      <div class="user">
+        <div class="lang" role="group" aria-label="Idioma"><button type="button" aria-pressed="true">ES</button><button type="button" aria-pressed="false">EN</button></div>
+        <button class="who" id="who" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu">
+          <span class="org"><span class="label">Taller Norte</span><b>lucia.m</b></span>
+          <span class="av" aria-hidden="true">LM</span>
+          <svg class="chev" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg>
+        </button>
+      </div>
+    </header>
+    <div class="menu" id="menu" role="menu" aria-labelledby="who" hidden style="top: 58px; right: 32px">
+      <div class="menu-head"><b>lucia.m</b><span>lucia@tallernorte.mx</span></div>
+      <a role="menuitem" href="#" aria-current="page">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="5.5" r="3"/><path d="M2.5 14c1-2.6 3-3.9 5.5-3.9s4.5 1.3 5.5 3.9"/></svg>Mi cuenta</a>
+      <div class="lang-row"><span>Idioma</span><div class="lang" role="group" aria-label="Idioma"><button type="button" aria-pressed="true">ES</button><button type="button" aria-pressed="false">EN</button></div></div>
+      <hr />
+      <button role="menuitem" type="button">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 2.5H3.5v11H6M10 5l3 3-3 3M13 8H6"/></svg>Cerrar sesión</button>
+    </div>
+
+    <main class="wide-page">
+      <div class="head">
+        <div>
+          <h1>Mi cuenta</h1>
+          <p>lucia.m · lucia@tallernorte.mx · Owner de Taller Norte</p>
+        </div>
+      </div>
+
+      <section class="section" aria-labelledby="s-title">
+        <div class="section-head">
+          <div><h2 id="s-title">Sesiones</h2><p>Dónde tienes la sesión abierta. Cierra la de un dispositivo que ya no uses o que no reconozcas.</p></div>
+        </div>
+        <div id="s-status" class="status" role="status"></div>
+        <table class="table">
+          <thead><tr class="label"><th scope="col" class="first">Dispositivo</th><th scope="col" class="when">Empezó</th><th scope="col" class="when">Vence</th><th scope="col" class="state">Estado</th><th scope="col" class="act"><span class="sr-only">Acciones</span></th></tr></thead>
+          <tbody id="sessions"></tbody>
+        </table>
+      </section>
+
+      <section class="section" aria-labelledby="p-title">
+        <div class="section-head">
+          <div><h2 id="p-title">Contraseña</h2><p>Al cambiarla se cierran tus sesiones en los demás dispositivos; esta sigue abierta.</p></div>
+        </div>
+        <form class="formcard" novalidate>
+          <div id="notice"></div>
+          <div class="field">
+            <label class="label" for="cur">Contraseña actual</label>
+            <div class="pw"><input class="input" id="cur" type="password" autocomplete="current-password" aria-describedby="cur-msg" /><button type="button" class="eye" aria-label="Mostrar contraseña" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M1.5 10S4.5 4.5 10 4.5 18.5 10 18.5 10 15.5 15.5 10 15.5 1.5 10 1.5 10Z"/><circle cx="10" cy="10" r="2.5"/></svg></button></div>
+            <div id="cur-msg"></div>
+          </div>
+          <div class="field">
+            <label class="label" for="new">Contraseña nueva</label>
+            <div class="pw"><input class="input" id="new" type="password" autocomplete="new-password" aria-describedby="new-msg" /><button type="button" class="eye" aria-label="Mostrar contraseña" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M1.5 10S4.5 4.5 10 4.5 18.5 10 18.5 10 15.5 15.5 10 15.5 1.5 10 1.5 10Z"/><circle cx="10" cy="10" r="2.5"/></svg></button></div>
+            <div id="new-msg"></div>
+          </div>
+          <div class="foot">
+            <button class="btn go" id="submit" type="submit">Cambiar la contraseña</button>
+          </div>
+        </form>
+      </section>
+    </main>
+
+    <div class="mock" role="group" aria-label="Estado del mockup">
+      <span>Estado</span>
+      <button type="button" data-s="normal" aria-pressed="true">Normal</button>
+      <button type="button" data-s="menu" aria-pressed="false">Menú abierto</button>
+      <button type="button" data-s="closed" aria-pressed="false">Sesión cerrada</button>
+      <button type="button" data-s="missing" aria-pressed="false">Faltan datos</button>
+      <button type="button" data-s="wrong" aria-pressed="false">Actual incorrecta</button>
+      <button type="button" data-s="sending" aria-pressed="false">Enviando</button>
+      <button type="button" data-s="done" aria-pressed="false">Cambiada</button>
+    </div>
+    <script src="mock.js"></script>
+    <script>
+      const SESSIONS = [
+        ["Firefox · Linux", "18 nov 2026, 09:12", "18 dic 2026", "active", true],
+        ["Safari · iPhone", "14 nov 2026, 19:40", "14 dic 2026", "active", false],
+        ["Chrome · Windows", "2 nov 2026, 08:03", "2 dic 2026", "active", false],
+        ["Dispositivo sin nombre", "20 sep 2026, 16:21", "20 oct 2026", "expired", false],
+      ];
+      const STATE = { active: ["member", "Activa"], revoked: ["ro", "Cerrada"], expired: ["ro", "Vencida"] };
+      const HELP = { new: "Al menos 8 caracteres, con una mayúscula, una minúscula y un símbolo." };
+      mock((s) => {
+        document.getElementById("menu").hidden = s !== "menu";
+        document.getElementById("who").setAttribute("aria-expanded", String(s === "menu"));
+        const rows = SESSIONS.map((r, i) => ((s === "closed" && i === 2) || (s === "done" && !r[4] && r[3] === "active") ? [r[0], r[1], r[2], "revoked", false] : r));
+        document.getElementById("sessions").innerHTML = rows.map(([dev, start, end, st, mine]) => `
+          <tr class="${mine ? "mine" : ""}${st !== "active" ? " gone" : ""}">
+            <th scope="row" class="first name">${dev}${mine ? '<span class="you">Esta sesión</span>' : ""}</th>
+            <td class="when">${start}</td><td class="when">${end}</td>
+            <td class="state"><i class="dot ${STATE[st][0]}"></i>${STATE[st][1]}</td>
+            <td class="act">${st === "active" && !mine ? '<button class="link-act" type="button">Cerrar</button>' : ""}</td>
+          </tr>`).join("");
+        notice(s === "closed" ? ["ro", "Sesión cerrada.", "Chrome · Windows ya no puede entrar sin tu contraseña."] : null, "s-status");
+        const filled = !(s === "missing" || s === "normal" || s === "menu" || s === "closed" || s === "done");
+        for (const id of ["cur", "new"]) {
+          const input = document.getElementById(id);
+          input.value = filled ? "Ceiba-2026!" : "";
+          input.readOnly = s === "sending";
+          const bad = s === "missing" || (s === "wrong" && id === "cur");
+          input.setAttribute("aria-invalid", String(bad));
+          const text = s === "wrong" ? "La contraseña actual no es correcta." : id === "cur" ? "Escribe tu contraseña actual." : "Escribe la contraseña nueva.";
+          document.getElementById(id + "-msg").innerHTML = bad ? `<p class="err"><i class="dot sm signal"></i>${text}</p>` : HELP[id] ? `<p class="help">${HELP[id]}</p>` : "";
+        }
+        notice(s === "done" ? ["member", "Contraseña cambiada.", "Cerramos tus sesiones en los demás dispositivos."] : null);
+        sending(s === "sending", "Cambiando…");
+      });
+    </script>
+  </body>
+</html>

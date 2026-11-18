@@ -428,6 +428,108 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 
 - **Pendiente:** cuando lleguen fechas y números (E4-2, S4), su formato también seguirá el idioma elegido; se decide con esa historia. Los textos de las pantallas que lleguen después se escriben desde el principio en los dos idiomas.
 
+## D36 · Las pantallas que cierran S3: cuentas, organización y miembros del proyecto (E13-3, parte 3)
+
+- **Decisión** (product owner, 2026-11-18): la parte 3 de E13-3 son «las pantallas de E1 y E2» (D27), y hasta ahora solo existía el inicio de sesión de E1. S3 se cierra con todas: fundar la organización (E1-1), registrarse con el código del equipo (E1-2), usar un código de un solo uso (E1-6), cerrar la sesión y ver y cerrar las sesiones (E1-3), cambiar la contraseña (E1-4), ver los miembros de la organización (E1-5), generar un código de un solo uso para un miembro (E1-6), expulsar y readmitir (E1-7), ver y regenerar el código del equipo (E1-8), los miembros del proyecto y su papel (E3-1, E3-2), y ver y regenerar el código del proyecto (E3-5); cada una con su versión móvil. Se diseñan con la skill _impeccable_ dentro de «Manual de Ulm» (D32) y se aprueban antes de los escenarios.
+- **Mockups:** `docs/mockups/fundar-organizacion.html`, `registro.html`, `codigo-un-solo-uso.html`, `mi-cuenta.html`, `organizacion.html` y `proyecto-miembros.html`. Cada uno lleva abajo una barra para recorrer sus estados (o `?s=<estado>` en la dirección) y se adapta a pantallas estrechas. Cargan la hoja de estilos de la interfaz (`apps/web/assets/style.css`) más `docs/mockups/nuevo.css`, con las piezas nuevas, que pasa tal cual a la interfaz al construirlas; así el mockup aprobado y la interfaz no se separan.
+- **Dónde vive cada cosa:**
+  - **Fundar (E1-1)** en `/setup`, con la partición del inicio de sesión. La interfaz pregunta al arrancar si el servidor ya tiene organización con una ruta nueva sin sesión, `GET /api/v1/server` → `{"founded": bool}`. Si no la tiene, cualquier dirección lleva a `/setup`; si ya la tiene, `/setup` lleva al inicio de sesión. Así nadie ve «fundar» en un servidor en uso. Si dos personas fundan a la vez, la segunda recibe `registration_closed` y su aviso.
+  - **Registrarse (E1-2)** en `/register` y **usar un código (E1-6)** en `/password-reset`, las dos con la partición del inicio de sesión, que ya las enlaza.
+  - **Pestaña «Organización»** (`/organization`) junto a «Proyectos»: la tabla de miembros con su papel en la organización y su estado. El owner y los admins ven además, en el raíl, el código del equipo (copiar y regenerar) y el filtro por estado (activos y expulsados), y en cada fila un menú con «Código de un solo uso» y «Expulsar» (o «Readmitir» en los expulsados). La API solo enseña los expulsados a quien puede readmitirlos, y el correo de los demás solo al owner y a los admins; un miembro ve su propio correo y «—» en el resto.
+  - **Menú de la persona:** el avatar de la barra pasa a ser un botón con un menú corto: su nombre y correo, «Mi cuenta» y «Cerrar sesión». **Mi cuenta** (`/account`) reúne las sesiones por dispositivo (E1-3) y el cambio de contraseña (E1-4).
+  - **Miembros del proyecto** en la página del proyecto (`/projects/{id}`), que deja la pantalla mínima de D32: cabecera con el nombre, la clave, la plantilla y tu papel, y debajo la sección «Miembros». Cuando llegue el tablero (S4) la página ganará sus pestañas. El admin del proyecto cambia el papel en la propia fila, quita a alguien (o sale él), añade desde un modal y ve y regenera el código del proyecto en el raíl; los demás ven la lista con los puntos de papel y la leyenda.
+- **Comportamiento:**
+  - Fundar y registrarse dejan la sesión abierta: tras crear la cuenta, la interfaz inicia sesión con los mismos datos y abre Mis proyectos.
+  - Usar el código de un solo uso termina en una pantalla de «Contraseña cambiada» con el botón «Iniciar sesión»; la API ya cierra las demás sesiones. El código se pega; la interfaz le quita los espacios antes de enviarlo, porque se muestra en grupos de 8 para leerlo mejor.
+  - Al iniciar sesión, la interfaz manda el nombre del dispositivo («Firefox · Linux»), sacado del navegador sin bibliotecas, para distinguir las sesiones en Mi cuenta. Las fechas se muestran en la hora local del navegador y con el formato del idioma elegido (D35).
+  - Cerrar sesión no pide confirmación y lleva al inicio de sesión. Cerrar la sesión de otro dispositivo tampoco: se ve un aviso de que se cerró.
+  - Cambiar la contraseña deja abierta esta sesión y marca como cerradas las demás.
+  - Expulsar, quitar a alguien del proyecto y regenerar un código piden confirmación en un modal, porque no se deshacen solos. Readmitir no la pide y lo confirma con un aviso. Cambiar el papel en el proyecto se guarda al elegirlo; si la API lo rechaza (por ejemplo, `last_project_admin`), la fila vuelve al papel anterior y se ve el aviso.
+  - El código de un solo uso se genera en dos pasos dentro de un modal: primero se explica (vale una vez durante 24 horas y solo se ve ahora) y después se muestra con «Copiar código» y «Listo». Copiar usa el portapapeles del navegador y confirma con «Copiado».
+  - La API de miembros del proyecto da identificadores de cuenta, no nombres: la interfaz los cruza con los miembros de la organización (E1-5), que todos pueden ver. Para añadir se ofrecen los miembros activos de la organización que no están en el proyecto, con «Miembro» elegido por defecto.
+  - La interfaz esconde lo que ya sabe que no se puede hacer, según el papel que le da la API: las acciones de la organización solo al owner y a los admins, y nunca en la fila del owner ni en la propia; las del proyecto solo a su admin. Las demás reglas siguen en el dominio, y la interfaz pone en palabras su código de error (D34).
+- **Móvil** (por debajo de 900px): la entrada pierde la mitad oscura y lleva la marca arriba del formulario; la barra deja solo el punto de la marca, las pestañas y el avatar, y el selector de idioma pasa al menú de la persona; las tablas esconden las columnas secundarias (correo, fechas) y el papel en la organización pasa bajo el nombre; la tabla de miembros del proyecto apila cada fila (nombre y acción, y el papel debajo); el raíl va después de la tabla; los botones principales de sección ocupan todo el ancho.
+- **Piezas nuevas de `DESIGN.md`:** el menú (de la persona y de fila), el botón «más» de una fila, la acción de texto de una fila, la caja de un código para compartir, el código que se ve una sola vez, el título de sección (22px), el formulario dentro de una sección, el selector de papel con su punto, las opciones con punto en un modal y la tabla apilada en móvil.
+- **Textos** (redactados para revisión del product owner):
+
+  | Dónde | Español | Inglés |
+  | --- | --- | --- |
+  | Fundar (E1-1) | Poner en marcha Ceiba | Set up Ceiba |
+  | | Este servidor, {servidor}, todavía no tiene organización. Crea la de tu equipo y tu cuenta. | This server, {server}, has no organization yet. Create your team's and your account. |
+  | | Nombre de la organización · por ejemplo, Taller Norte | Organization name · for example, North Workshop |
+  | | Correo · lucia@tallernorte.mx | Email · lucia@example.com |
+  | | Elige una contraseña | Choose a password |
+  | | Quedarás como owner de la organización. Después, tu equipo se registra con el código del equipo. | You'll be the owner of the organization. Then your team signs up with the team code. |
+  | | Crear la organización · Creando… | Create the organization · Creating… |
+  | | **Este servidor ya tiene organización.** Entra con tu cuenta o regístrate con el código del equipo. | **This server already has an organization.** Sign in with your account or sign up with the team code. |
+  | Registrarme (E1-2) | ¿Ya tienes cuenta? · Iniciar sesión | Already have an account? · Sign in |
+  | | Registrarme | Sign up |
+  | | Entra en la organización de tu equipo en {servidor} con el código que te dio el owner o un admin. | Join your team's organization on {server} with the code the owner or an admin gave you. |
+  | | Código del equipo · Da igual en mayúsculas o minúsculas, con guiones o sin ellos. | Team code · Upper or lower case, with or without dashes: either works. |
+  | | Crear mi cuenta · Creando tu cuenta… | Create my account · Creating your account… |
+  | | **El código del equipo no es correcto.** Revísalo o pide el código actual al owner o a un admin: pueden haberlo cambiado. | **That team code isn't right.** Check it, or ask the owner or an admin for the current code: they may have changed it. |
+  | Código de un solo uso (E1-6) | ← Volver a iniciar sesión | ← Back to sign in |
+  | | Elegir una contraseña nueva | Choose a new password |
+  | | Usa el código de un solo uso que te dio un admin de tu organización. Nadie más conocerá tu contraseña. | Use the one-time code an admin of your organization gave you. Nobody else will know your password. |
+  | | Código de un solo uso · Pega aquí el código | One-time code · Paste the code here |
+  | | Son 64 letras y cifras. Pégalo tal como te lo dieron: los espacios dan igual. | It's 64 letters and digits. Paste it as you got it: spaces don't matter. |
+  | | Contraseña nueva · Guardar la contraseña · Guardando… | New password · Save the password · Saving… |
+  | | **El código no vale.** Puede que esté mal copiado, que ya se usara o que pasaran más de 24 horas. Pide uno nuevo a un admin. | **That code doesn't work.** It may be miscopied, already used, or more than 24 hours old. Ask an admin for a new one. |
+  | | Contraseña cambiada · Ya puedes entrar con tu contraseña nueva. Cerramos las sesiones que tenías abiertas en otros dispositivos. | Password changed · You can sign in with your new password. We closed the sessions you had open on other devices. |
+  | Campos de cuenta | Escribe el nombre de la organización. · Escribe un nombre de usuario. · Escribe tu correo. · Escribe una contraseña. · Escribe el código del equipo. · Pega el código de un solo uso. | Enter the organization name. · Enter a username. · Enter your email. · Enter a password. · Enter the team code. · Paste the one-time code. |
+  | | De 3 a 32: minúsculas, cifras y . _ - | 3 to 32: lowercase letters, digits and . _ - |
+  | | Al menos 8 caracteres, con una mayúscula, una minúscula y un símbolo. | At least 8 characters, with an uppercase letter, a lowercase letter and a symbol. |
+  | Errores de la API | `organization_name_too_long`: El nombre no puede pasar de 80 caracteres. | The name can't be longer than 80 characters. |
+  | | `username_too_short` / `username_too_long`: El nombre de usuario debe tener de 3 a 32 caracteres. | The username must have 3 to 32 characters. |
+  | | `username_invalid_character` / `username_invalid_start` / `username_invalid_end` / `username_consecutive_separators`: Empieza por una letra, termina en letra o cifra y usa solo minúsculas, cifras y . _ - sin repetir los separadores. | Start with a letter, end with a letter or digit, and use only lowercase letters, digits and . _ - without repeating separators. |
+  | | `username_taken`: Ya hay una cuenta con ese nombre de usuario en este servidor. | There's already an account with that username on this server. |
+  | | `email_malformed` / `email_too_long`: Ese correo no parece válido. | That email doesn't look valid. |
+  | | `email_taken`: Ya hay una cuenta con ese correo en este servidor. | There's already an account with that email on this server. |
+  | | `password_too_short`: La contraseña necesita al menos 8 caracteres. | The password needs at least 8 characters. |
+  | | `password_missing_uppercase` / `_lowercase` / `_symbol`: La contraseña necesita al menos una mayúscula. / una minúscula. / un símbolo. | The password needs at least one uppercase letter. / one lowercase letter. / one symbol. |
+  | | `same_as_current_password`: La contraseña nueva tiene que ser distinta de la actual. | The new password must be different from the current one. |
+  | | `wrong_current_password`: La contraseña actual no es correcta. | The current password isn't right. |
+  | Menú de la persona | Mi cuenta · Idioma · Cerrar sesión | My account · Language · Sign out |
+  | Mi cuenta (E1-3, E1-4) | Mi cuenta · {usuario} · {correo} · {Papel} de {organización} | My account · {username} · {email} · {Role} of {organization} |
+  | | Sesiones · Dónde tienes la sesión abierta. Cierra la de un dispositivo que ya no uses o que no reconozcas. | Sessions · Where you're signed in. Close the one on a device you no longer use or don't recognize. |
+  | | Dispositivo · Empezó · Vence · Estado · Esta sesión · Dispositivo sin nombre | Device · Started · Expires · Status · This session · Unnamed device |
+  | | Activa · Cerrada · Vencida · Cerrar | Active · Closed · Expired · Close |
+  | | **Sesión cerrada.** {dispositivo} ya no puede entrar sin tu contraseña. | **Session closed.** {device} can't get in anymore without your password. |
+  | | Contraseña · Al cambiarla se cierran tus sesiones en los demás dispositivos; esta sigue abierta. | Password · Changing it closes your sessions on other devices; this one stays open. |
+  | | Contraseña actual · Contraseña nueva · Cambiar la contraseña · Cambiando… | Current password · New password · Change the password · Changing… |
+  | | Escribe tu contraseña actual. · Escribe la contraseña nueva. | Enter your current password. · Enter the new password. |
+  | | **Contraseña cambiada.** Cerramos tus sesiones en los demás dispositivos. | **Password changed.** We closed your sessions on other devices. |
+  | Organización (E1-5 a E1-8) | Organización · Las personas de la organización y su papel en ella. · Solo ves tu propio correo. | Organization · The people of the organization and their role in it. · You only see your own email. |
+  | | Nombre de usuario · Correo · Papel · Estado · Tú | Username · Email · Role · Status · You |
+  | | Owner · Admin · Miembro · Activo · Expulsado | Owner · Admin · Member · Active · Expelled |
+  | | Estado · Activos · Expulsados | Status · Active · Expelled |
+  | | Código del equipo · Con él, cualquiera puede registrarse en {organización} como miembro. Compártelo solo con tu equipo. | Team code · With it, anyone can sign up to {organization} as a member. Share it only with your team. |
+  | | Copiar · Copiado · Regenerar | Copy · Copied · Regenerate |
+  | | Acciones de {usuario} · Código de un solo uso · Expulsar de {organización} · Readmitir | Actions for {username} · One-time code · Expel from {organization} · Readmit |
+  | | **Expulsar a {usuario}** · Deja de poder entrar en {organización} y sale de todos sus proyectos. · Su historial se conserva y puedes readmitirlo cuando quieras desde «Expulsados». · Expulsar | **Expel {username}** · They can no longer get into {organization} and leave all its projects. · Their history is kept, and you can readmit them any time from «Expelled». · Expel |
+  | | **{usuario} vuelve a ser miembro de {organización}.** Entra con su cuenta de siempre. Los admins de cada proyecto deciden si vuelve a sus proyectos. | **{username} is a member of {organization} again.** They sign in with their usual account. Each project's admins decide whether they rejoin their projects. |
+  | | **Código de un solo uso para {usuario}** · Con él, {usuario} elige una contraseña nueva sin que tú la conozcas. · El código vale una sola vez durante 24 horas. Solo lo verás ahora: dáselo en persona o por un canal de confianza. · Generar código | **One-time code for {username}** · With it, {username} chooses a new password without you knowing it. · The code works once, for 24 hours. You'll only see it now: give it in person or through a channel you trust. · Generate code |
+  | | Cópialo ahora: cuando cierres esta ventana no podrás volver a verlo. · Vence el {fecha} a las {hora}. {usuario} lo usa en «¿Olvidaste tu contraseña? Usar un código». · Copiar código · Listo | Copy it now: once you close this window you can't see it again. · Expires on {date} at {time}. {username} uses it in «Forgot your password? Use a code». · Copy code · Done |
+  | | `belongs_to_another_organization`: **No se puede generar un código para {usuario}.** También pertenece a otra organización, así que debe cambiar su contraseña él mismo desde «Mi cuenta». | **A code can't be generated for {username}.** They also belong to another organization, so they must change their password themselves from «My account». |
+  | | **Regenerar el código del equipo** · El código actual deja de valer al momento. · Quien ya está en {organización} no sale. Las personas que aún no se hayan registrado necesitarán el código nuevo. · Regenerar | **Regenerate the team code** · The current code stops working right away. · Nobody already in {organization} leaves. People who haven't signed up yet will need the new code. · Regenerate |
+  | Proyecto (E3-1, E3-2, E3-5) | ← Mis proyectos · {clave} · Scrum · {papel} | ← My projects · {key} · Scrum · {role} |
+  | | Miembros · {n} personas en el proyecto. · Añadir miembro | Members · {n} people in the project. · Add member |
+  | | Nombre de usuario · Papel en el proyecto · Papel de {usuario} en el proyecto · Quitar · Salir | Username · Role in the project · {username}'s role in the project · Remove · Leave |
+  | | Código del proyecto · Quien sea de {organización} y lo tenga entra como miembro. A quien quitaste no le deja volver. | Project code · Anyone in {organization} who has it joins as a member. It won't let back in someone you removed. |
+  | | Papeles · Admin: gestiona miembros · Miembro: trabaja en él · Solo lectura: solo mira | Roles · Admin: manages members · Member: works in it · Read only: only looks |
+  | | **Añadir a {proyecto}** · Elige a alguien de {organización} y su papel en el proyecto. · Persona · Papel · Añadir | **Add to {project}** · Choose someone from {organization} and their role in the project. · Person · Role · Add |
+  | | Gestiona miembros y el código del proyecto. · Trabaja en el proyecto. · Puede mirarlo, sin cambiar nada. | Manages members and the project code. · Works in the project. · Can look at it without changing anything. |
+  | | **Ya están todos.** Todas las personas activas de {organización} están en este proyecto. Quien se registre con el código del equipo podrá añadirse aquí. | **Everyone's already here.** All active people of {organization} are in this project. Whoever signs up with the team code can be added here. |
+  | | **Quitar a {usuario} de {proyecto}** · Deja de ver y de trabajar en el proyecto. · El código del proyecto no le deja volver: solo un admin del proyecto puede añadirlo otra vez. Sigue en {organización}. · Quitar | **Remove {username} from {project}** · They stop seeing and working in the project. · The project code won't let them back in: only a project admin can add them again. They stay in {organization}. · Remove |
+  | | **Quitaste a {usuario} del proyecto.** El código del proyecto no le deja volver; solo un admin puede añadirlo otra vez. | **You removed {username} from the project.** The project code won't let them back in; only an admin can add them again. |
+  | | `last_project_admin`: **El proyecto necesita al menos un admin.** Antes de dejar de ser admin o de salir, da el papel de admin a otra persona. | **The project needs at least one admin.** Before you stop being admin or leave, give the admin role to someone else. |
+  | | **Regenerar el código del proyecto** · El código actual deja de valer al momento. · Nadie sale del proyecto. Quien aún no haya entrado necesitará el código nuevo. · Regenerar | **Regenerate the project code** · The current code stops working right away. · Nobody leaves the project. Whoever hasn't joined yet will need the new code. · Regenerate |
+  | Cualquier pantalla | `changed_meanwhile`: **Alguien lo cambió mientras tanto.** Volvimos a cargar la lista; inténtalo otra vez. | **Someone changed it meanwhile.** We reloaded the list; try again. |
+  | | `not_allowed`: **Tu papel ya no te deja hacer esto.** Puede que te lo hayan cambiado; volvimos a cargar la página. | **Your role no longer lets you do this.** It may have changed; we reloaded the page. |
+
+- **Descartado:** dejar el enlace a fundar siempre visible en el inicio de sesión (se vería en todo servidor ya en uso); páginas separadas para sesiones y contraseña; gestionar los miembros del proyecto en un modal (es una lista que se consulta, no una tarea corta); repetir la contraseña nueva en un segundo campo (el botón de mostrarla cumple esa función sin repetir una regla en la interfaz, D34).
+- **Pendiente:** el código de un solo uso es un secreto de 64 caracteres hexadecimales, cómodo de copiar pero no de dictar; acortarlo es una decisión de `identity` que queda fuera de S3.
+
 ## Sin decidir
 
 - Biblioteca de registros para E19 (`tracing` es la propuesta; hay que medir su peso frente al presupuesto de la arquitectura).
