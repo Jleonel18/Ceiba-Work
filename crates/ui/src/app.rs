@@ -219,8 +219,13 @@ impl App {
                 self.route = route;
                 self.enter()
             }
-            // TODO(E13-5): not implemented yet; the scenarios fail until it is.
-            Msg::LanguageChosen(_) => Vec::new(),
+            // Only the words change: the screen and what it holds stay,
+            // and nothing is asked of the server (D35).
+            Msg::LanguageChosen(language) if language == self.language => Vec::new(),
+            Msg::LanguageChosen(language) => {
+                self.language = language;
+                vec![Command::RememberLanguage(language)]
+            }
             Msg::UsernameChanged(username) => {
                 if let Screen::Login(form) = &mut self.screen {
                     form.username = username;

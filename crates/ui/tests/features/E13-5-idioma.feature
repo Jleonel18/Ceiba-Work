@@ -120,7 +120,9 @@ Característica: La interfaz en español o en inglés
     Y no se envía ninguna petición al servidor al cambiar de idioma
 
   Escenario: Cambiar el idioma no cambia la dirección
-    Dado que en "Taller Norte" existe el proyecto "PC" · "Portal de clientes"
+    Dado que en "Taller Norte" existen estos proyectos:
+      | clave | nombre             | papel de lucia.m |
+      | PC    | Portal de clientes | admin            |
     Y que "lucia.m" ya inició sesión en el navegador
     Y que tiene abierto el proyecto "PC"
     Cuando elige el idioma inglés
