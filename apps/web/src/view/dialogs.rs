@@ -12,7 +12,6 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::{NoticeBox, PlusIcon, Spinner, store};
-use crate::texts;
 
 /// The mark of the element that opened the dialog.
 const OPENER: &str = "data-dialog-opener";
@@ -75,7 +74,7 @@ fn Modal(title_id: &'static str, help_id: &'static str, children: Children) -> i
 fn CloseButton() -> impl IntoView {
     let store = store();
     view! {
-        <button class="x" type="button" aria-label="Cerrar" on:click=move |_| store.send(Msg::DialogClosed)>
+        <button class="x" type="button" aria-label=move || store.texts().close on:click=move |_| store.send(Msg::DialogClosed)>
             <svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                 <path d="m2 2 10 10M12 2 2 12"/>
             </svg>
@@ -87,6 +86,7 @@ fn CloseButton() -> impl IntoView {
 #[component]
 pub fn JoinDialog() -> impl IntoView {
     let store = store();
+    let t = move || store.texts();
     let sending = move || store.join(|dialog| dialog.is_sending());
     let missing = move || store.join(|dialog| dialog.is_missing());
     let invalid = move || {
@@ -102,7 +102,7 @@ pub fn JoinDialog() -> impl IntoView {
                 JoinNotice::AlreadyMember => "dot member",
                 _ => "dot signal",
             };
-            view! { <NoticeBox notice=texts::join_notice(notice) dot=dot/> }
+            view! { <NoticeBox notice=move || t().join_notice(notice) dot=dot/> }
         })
     };
     view! {
@@ -113,14 +113,14 @@ pub fn JoinDialog() -> impl IntoView {
             }>
                 <div class="dlg-head">
                     <div>
-                        <h2 id="join-title">"Unirme a un proyecto"</h2>
-                        <p id="join-help">"Escribe el código del proyecto. Te lo da un admin del proyecto."</p>
+                        <h2 id="join-title">{move || t().join_title}</h2>
+                        <p id="join-help">{move || t().join_help}</p>
                     </div>
                     <CloseButton/>
                 </div>
                 <div class="dlg-body">
                     <div class="field">
-                        <label class="label" for="code">"Código del proyecto"</label>
+                        <label class="label" for="code">{move || t().project_code}</label>
                         <input
                             id="code"
                             class="input code"
@@ -137,21 +137,21 @@ pub fn JoinDialog() -> impl IntoView {
                         />
                         <div id="code-msg">
                             {move || if missing() {
-                                view! { <p class="err"><i class="dot sm signal"></i>"Escribe el código del proyecto."</p> }.into_any()
+                                view! { <p class="err"><i class="dot sm signal"></i>{t().code_missing}</p> }.into_any()
                             } else {
-                                view! { <p class="help">"Da igual en mayúsculas o minúsculas, con guiones o sin ellos."</p> }.into_any()
+                                view! { <p class="help">{t().code_help}</p> }.into_any()
                             }}
                         </div>
                     </div>
                     {notice}
                 </div>
                 <div class="dlg-foot">
-                    <button class="btn second" type="button" on:click=move |_| store.send(Msg::DialogClosed)>"Cancelar"</button>
+                    <button class="btn second" type="button" on:click=move |_| store.send(Msg::DialogClosed)>{move || t().cancel}</button>
                     <button class="btn go" type="submit" aria-disabled=move || sending().to_string()>
                         {move || if sending() {
-                            view! { <Spinner/> "Uniendo…" }.into_any()
+                            view! { <Spinner/> {t().joining} }.into_any()
                         } else {
-                            "Unirme".into_any()
+                            t().join.into_any()
                         }}
                     </button>
                 </div>
@@ -164,6 +164,7 @@ pub fn JoinDialog() -> impl IntoView {
 #[component]
 pub fn CreateProjectDialog() -> impl IntoView {
     let store = store();
+    let t = move || store.texts();
     let organization = move || {
         store
             .with(|app| {
@@ -192,10 +193,10 @@ pub fn CreateProjectDialog() -> impl IntoView {
             }>
                 <div class="dlg-head">
                     <div>
-                        <h2 id="create-title">"Crear proyecto"</h2>
+                        <h2 id="create-title">{move || t().create_project}</h2>
                         <p id="create-help">
-                            "Se crea en " {organization} " y quedas como su "
-                            <i class="dot sm admin inline"></i>"admin del proyecto."
+                            {move || t().created_in.0} {organization} {move || t().created_in.1}
+                            <i class="dot sm admin inline"></i>{move || t().created_in.2}
                         </p>
                     </div>
                     <CloseButton/>
@@ -203,7 +204,7 @@ pub fn CreateProjectDialog() -> impl IntoView {
                 <div class="dlg-body">
                     <div class="field">
                         <div class="top">
-                            <label class="label" for="name">"Nombre"</label>
+                            <label class="label" for="name">{move || t().name}</label>
                             <span class="count" class:over=over aria-live="polite">{count}</span>
                         </div>
                         <input
@@ -219,12 +220,12 @@ pub fn CreateProjectDialog() -> impl IntoView {
                         />
                         <div id="name-msg">
                             {move || name_error().map(|error: NameError| view! {
-                                <p class="err"><i class="dot sm signal"></i>{texts::name_error(error)}</p>
+                                <p class="err"><i class="dot sm signal"></i>{t().name_error(error)}</p>
                             })}
                         </div>
                     </div>
                     <div class="field">
-                        <label class="label" for="key">"Clave"</label>
+                        <label class="label" for="key">{move || t().key}</label>
                         <input
                             id="key"
                             class="input keyin"
@@ -242,36 +243,35 @@ pub fn CreateProjectDialog() -> impl IntoView {
                                 Some(error) => {
                                     let error: KeyError = error;
                                     view! {
-                                        <p class="err"><i class="dot sm signal"></i>{texts::key_error(&error, &organization())}</p>
+                                        <p class="err"><i class="dot sm signal"></i>{t().key_error(&error, &organization())}</p>
                                     }.into_any()
                                 }
                                 None => view! {
                                     <p class="help">
-                                        "De 2 a 10 letras o cifras, empezando por una letra. No puede repetirse en "
-                                        {organization} "."
+                                        {t().key_help.0} {organization} {t().key_help.1}
                                     </p>
                                 }.into_any(),
                             }}
                         </div>
                     </div>
                     <fieldset class="field">
-                        <legend class="label">"Plantilla"</legend>
+                        <legend class="label">{move || t().template}</legend>
                         <label class="tpl">
                             <input type="radio" name="template" checked=scrum/>
-                            <span><b>"Scrum"</b>"Sprints, backlog y tablero."</span>
+                            <span><b>"Scrum"</b>{move || t().scrum}</span>
                         </label>
                     </fieldset>
                     {move || store.create(|dialog| dialog.notice()).map(|_| view! {
-                        <NoticeBox notice=texts::unexpected() dot="dot signal"/>
+                        <NoticeBox notice=move || t().unexpected dot="dot signal"/>
                     })}
                 </div>
                 <div class="dlg-foot">
-                    <button class="btn second" type="button" on:click=move |_| store.send(Msg::DialogClosed)>"Cancelar"</button>
+                    <button class="btn second" type="button" on:click=move |_| store.send(Msg::DialogClosed)>{move || t().cancel}</button>
                     <button class="btn go" type="submit" aria-disabled=move || sending().to_string()>
                         {move || if sending() {
-                            view! { <Spinner/> "Creando…" }.into_any()
+                            view! { <Spinner/> {t().creating} }.into_any()
                         } else {
-                            view! { <PlusIcon/> "Crear proyecto" }.into_any()
+                            view! { <PlusIcon/> {t().create_project} }.into_any()
                         }}
                     </button>
                 </div>

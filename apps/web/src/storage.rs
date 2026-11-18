@@ -45,21 +45,13 @@ impl Storage for BrowserStorage {
     }
 
     fn language(&self) -> Option<Language> {
-        match local()?.get_item(LANGUAGE).ok().flatten()?.as_str() {
-            "es" => Some(Language::Spanish),
-            "en" => Some(Language::English),
-            _ => None,
-        }
+        Language::from_tag(&local()?.get_item(LANGUAGE).ok().flatten()?)
     }
 
     fn remember_language(&self, language: Language) {
         if let Some(storage) = local() {
-            let code = match language {
-                Language::Spanish => "es",
-                Language::English => "en",
-            };
             // Lost, the browser's own language is used next time (D35).
-            let _ = storage.set_item(LANGUAGE, code);
+            let _ = storage.set_item(LANGUAGE, language.tag());
         }
     }
 }

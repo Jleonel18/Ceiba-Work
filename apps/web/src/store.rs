@@ -12,6 +12,7 @@ use leptos::task::spawn_local;
 use crate::address::{self, Entry};
 use crate::http::HttpGateway;
 use crate::storage::BrowserStorage;
+use crate::texts::{self, Texts};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Store {
@@ -64,6 +65,11 @@ impl Store {
                 }
             });
         }
+    }
+
+    /// The words of the language chosen, tracking it (D35).
+    pub fn texts(self) -> &'static Texts {
+        texts::of(self.with(|app| app.language()))
     }
 
     /// Reads the state, tracking it.
