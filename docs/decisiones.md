@@ -299,6 +299,14 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Descartado:** **Dioxus**, porque su modo de escritorio propio choca con Tauri 2 (D4) y su WASM suele ser algo mayor; **Yew**, por su DOM virtual (más lento y más pesado) y un desarrollo más lento; **SSR o hidratación**, que obligaría al servidor a renderizar páginas y a enlazar la interfaz en su binario, sin ganancia para una aplicación detrás de inicio de sesión.
 - **Antes del código:** mockups de las pantallas de E1 y E2, diseñados y aprobados por el product owner, antes de escribir los escenarios Gherkin de la interfaz.
 
+## D32 · Dirección visual de la interfaz: «Manual de Ulm» (E13-3, parte 3)
+
+- **Decisión:** la interfaz sigue la dirección «Manual de Ulm», inspirada en los manuales de producto de Braun y la escuela de Ulm: «menos, pero mejor». Gris claro mate y superficies blancas, tinta casi negra, un naranja quemado reservado para la acción principal y el punto de encendido del logo, verde para «en vivo» o «correcto», y un punto de color por papel en el proyecto (naranja lleno: admin; verde lleno: miembro; gris hueco: solo lectura). Una sola familia tipográfica (Schibsted Grotesk) y rótulos funcionales pequeños en mayúsculas. Los colores, la tipografía y los componentes están en `DESIGN.md`; el producto (usuarios, propósito, límites) en `PRODUCT.md`.
+- **Mockups aprobados** por el product owner el 2026-11-17, como base sobre la que iterar (D31, «Antes del código»): `docs/mockups/login.html` (E1-3, con enlaces a E1-2 y E1-6) y `docs/mockups/mis-proyectos.html` (E2-2, E2-1). El inicio de sesión divide la pantalla: a la izquierda una ceiba dibujada como la rejilla de puntos de un altavoz, a la derecha el formulario. Mis proyectos es una tabla con la clave, el nombre, la plantilla, los miembros y tu papel, con filtros por papel. Los datos de los mockups son de ejemplo.
+- **Cómo se eligió:** con la skill de diseño _impeccable_ (instalada en `.claude/`), en dos rondas de prototipos. Se descartaron «Fichero» (fichas de biblioteca), «Tablero de salidas» (oscuro, de aeropuerto) y tres usos de una paleta café. El fondo crema con acentos óxido y serif es hoy un estilo reconocible de interfaces generadas por IA, y la paleta café solo funcionaba sin parecerlo si se usaba en oscuro o limitada al marco.
+- **Sin decidir:** si la mitad izquierda del inicio de sesión sigue siendo la ilustración de puntos o pasa a ser una foto; la versión para móvil; los estados de error del inicio de sesión (credenciales incorrectas, `too_many_attempts`, `too_many_requests`, `server_busy`, D28); el estado vacío de Mis proyectos; el tema oscuro. Se cierran antes de escribir los escenarios Gherkin de cada pantalla.
+- **Peso:** Schibsted Grotesk se servirá desde el propio servidor, sin depender de Google Fonts, y entra en las metas de D4.
+
 ## Sin decidir
 
 - Biblioteca de registros para E19 (`tracing` es la propuesta; hay que medir su peso frente al presupuesto de la arquitectura).

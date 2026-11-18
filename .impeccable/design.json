@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-17T21:40:00Z",
+  "title": "Design System: Ceiba Work",
+  "extensions": {
+    "colorMeta": {
+      "orange": { "role": "primary", "displayName": "Naranja de encendido", "canonical": "oklch(56.8% 0.162 40)", "tonalRamp": ["#250000", "#4e0500", "#7b2200", "#aa3e0f", "#d3643b", "#f3906d", "#ffb89a", "#ffdabf"] },
+      "orange-ink": { "role": "primary", "displayName": "Naranja tostado" },
+      "green": { "role": "secondary", "displayName": "Verde en marcha", "canonical": "oklch(61.5% 0.129 151)", "tonalRamp": ["#001200", "#003110", "#0e5328", "#297843", "#469e60", "#78c28a", "#a4e3b2", "#c7ffd3"] },
+      "ink": { "role": "neutral", "displayName": "Tinta", "canonical": "oklch(22.2% 0.002 107)", "tonalRamp": ["#0b0b0a", "#262625", "#454544", "#666665", "#898988", "#aeaead", "#d1d1d0", "#eeeeed"] },
+      "ink-2": { "role": "neutral", "displayName": "Tinta media" },
+      "ink-3": { "role": "neutral", "displayName": "Tinta de etiqueta" },
+      "grey-dot": { "role": "neutral", "displayName": "Gris de punto" },
+      "rule": { "role": "neutral", "displayName": "Regla", "canonical": "oklch(86.8% 0.008 107)", "tonalRamp": ["#0b0b08", "#272722", "#454540", "#666661", "#898984", "#aeaea8", "#d1d1cb", "#efefe9"] },
+      "rule-soft": { "role": "neutral", "displayName": "Regla suave" },
+      "body": { "role": "neutral", "displayName": "Cuerpo", "canonical": "oklch(93.3% 0.005 107)", "tonalRamp": ["#0b0b09", "#272724", "#454542", "#666663", "#898986", "#aeaeaa", "#d1d1cd", "#efefeb"] },
+      "panel": { "role": "neutral", "displayName": "Panel", "canonical": "oklch(97.5% 0.004 106)", "tonalRamp": ["#0b0b09", "#272724", "#454543", "#666664", "#898987", "#aeaeab", "#d1d1ce", "#efefec"] },
+      "white": { "role": "neutral", "displayName": "Blanco" },
+      "dark": { "role": "neutral", "displayName": "Campo oscuro" },
+      "dark-2": { "role": "neutral", "displayName": "Punto apagado" },
+      "dark-ink": { "role": "neutral", "displayName": "Texto sobre oscuro" },
+      "dark-dim": { "role": "neutral", "displayName": "Texto atenuado sobre oscuro" }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Título de cada pantalla y titular de la ilustración de entrada; uno por pantalla." },
+      "body-lg": { "displayName": "Body large", "purpose": "Subtítulo bajo el display, texto de campos de entrada, botón principal grande." },
+      "body": { "displayName": "Body", "purpose": "Texto de trabajo, celdas, pestañas, filtros y botones; cifras tabulares." },
+      "body-sm": { "displayName": "Body small", "purpose": "Ayudas, leyendas, pie de servidor, notas." },
+      "key": { "displayName": "Key", "purpose": "Claves de proyecto en tablas." },
+      "label": { "displayName": "Label", "purpose": "Etiquetas de función en mayúsculas: rótulos de campo, cabeceras de columna, grupos de controles." }
+    },
+    "shadows": [
+      { "name": "outline", "value": "0 0 0 1px #d4d4ce", "purpose": "Contorno de pieza: filtro activo y piezas blancas." },
+      { "name": "piece-selected", "value": "0 1px 2px rgba(0,0,0,.08), 0 0 0 1px #d4d4ce", "purpose": "Pestaña activa de la barra superior." },
+      { "name": "tray", "value": "0 0 0 1px #d4d4ce, 0 8px 24px -16px rgba(0,0,0,.25)", "purpose": "La tabla; única pieza con sombra de distancia." },
+      { "name": "power-key", "value": "0 1px 0 #9a3a13, 0 4px 10px -4px rgba(194,76,28,.6)", "purpose": "Botón principal: canto tostado y halo corto." },
+      { "name": "focus-halo", "value": "0 0 0 3px rgba(194,76,28,.18)", "purpose": "Campo con foco, junto al borde en tinta." },
+      { "name": "focus-ring", "value": "outline: 2px solid #1b1b1a; outline-offset: 3px", "purpose": "Foco de teclado en botones." }
+    ],
+    "motion": [],
+    "breakpoints": []
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "La única acción principal de la pantalla, como tecla de encendido.",
+      "html": "<button class=\"ds-btn-primary\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\" stroke=\"#fff\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M7 1v12M1 7h12\"/></svg>Crear proyecto</button>",
+      "css": ".ds-btn-primary { font: 600 15px 'Schibsted Grotesk', system-ui, sans-serif; border: 0; border-radius: 8px; padding: 12px 20px; display: inline-flex; gap: 10px; align-items: center; cursor: pointer; background: #c24c1c; color: #fff; box-shadow: 0 1px 0 #9a3a13, 0 4px 10px -4px rgba(194,76,28,.6); } .ds-btn-primary:focus-visible { outline: 2px solid #1b1b1a; outline-offset: 3px; }"
+    },
+    {
+      "name": "Primary Button, full width",
+      "kind": "button",
+      "refersTo": "button-primary-large",
+      "description": "Botón de envío de la pantalla de entrada.",
+      "html": "<button class=\"ds-btn-primary-lg\">Entrar<svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" aria-hidden=\"true\"><path d=\"M2 8h11M9 4l4 4-4 4\"/></svg></button>",
+      "css": ".ds-btn-primary-lg { width: 100%; max-width: 420px; height: 52px; border: 0; border-radius: 10px; background: #c24c1c; color: #fff; font: 600 16px 'Schibsted Grotesk', system-ui, sans-serif; display: flex; align-items: center; justify-content: center; gap: 10px; cursor: pointer; box-shadow: 0 1px 0 #9a3a13, 0 6px 14px -6px rgba(194,76,28,.6); } .ds-btn-primary-lg:focus-visible { outline: 2px solid #1b1b1a; outline-offset: 3px; }"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Campo con etiqueta de función e icono de trazo.",
+      "html": "<label class=\"ds-field\"><span class=\"ds-label\">Nombre de usuario</span><span class=\"ds-input\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" aria-hidden=\"true\"><circle cx=\"10\" cy=\"7\" r=\"3.5\"/><path d=\"M3.5 17c1.2-3 3.6-4.5 6.5-4.5s5.3 1.5 6.5 4.5\"/></svg><input placeholder=\"Tu nombre de usuario\"></span></label>",
+      "css": ".ds-field { display: block; max-width: 420px; font-family: 'Schibsted Grotesk', system-ui, sans-serif; } .ds-label { display: block; margin-bottom: 8px; font-size: 11px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: #646460; } .ds-input { display: flex; align-items: center; gap: 10px; height: 50px; padding: 0 14px; border-radius: 8px; border: 1px solid #d4d4ce; background: #fff; color: #646460; } .ds-input:focus-within { border-color: #1b1b1a; box-shadow: 0 0 0 3px rgba(194,76,28,.18); } .ds-input input { flex: 1; border: 0; outline: 0; background: transparent; font: 16px 'Schibsted Grotesk', system-ui, sans-serif; color: #1b1b1a; } .ds-input input::placeholder { color: #646460; }"
+    },
+    {
+      "name": "Top Bar",
+      "kind": "nav",
+      "refersTo": "top-bar",
+      "description": "Barra de control: marca con punto de encendido, pestañas y usuario.",
+      "html": "<div class=\"ds-bar\"><div class=\"ds-brand\"><span class=\"ds-mark\"><i></i></span>Ceiba Work</div><nav class=\"ds-tabs\"><a href=\"#\" aria-current=\"page\">Proyectos</a><a href=\"#\">Miembros</a><a href=\"#\">Organización</a></nav><span class=\"ds-av\">AB</span></div>",
+      "css": ".ds-bar { height: 64px; background: #f7f7f4; border-bottom: 1px solid #d4d4ce; display: grid; grid-template-columns: 240px 1fr auto; align-items: center; padding: 0 32px; font: 15px/1.5 'Schibsted Grotesk', system-ui, sans-serif; color: #1b1b1a; } .ds-brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; letter-spacing: -.01em; } .ds-mark { width: 26px; height: 26px; border-radius: 50%; background: #1b1b1a; display: grid; place-items: center; } .ds-mark i { width: 8px; height: 8px; border-radius: 50%; background: #c24c1c; } .ds-tabs { display: flex; gap: 4px; } .ds-tabs a { padding: 8px 14px; border-radius: 6px; color: #5c5c58; text-decoration: none; font-weight: 500; } .ds-tabs a:hover { color: #1b1b1a; } .ds-tabs a:focus-visible { outline: 2px solid #1b1b1a; outline-offset: 2px; } .ds-tabs a[aria-current] { background: #fff; color: #1b1b1a; box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 0 0 1px #d4d4ce; } .ds-av { width: 34px; height: 34px; border-radius: 50%; background: #d9d9d3; display: grid; place-items: center; font-weight: 600; font-size: 13px; }"
+    },
+    {
+      "name": "Role Filter",
+      "kind": "chip",
+      "refersTo": "filter",
+      "description": "Filas de filtro del raíl con contador; la activa es una pieza blanca.",
+      "html": "<div class=\"ds-rail\" role=\"group\" aria-label=\"Filtrar por mi papel\"><button type=\"button\" class=\"ds-filter\" aria-pressed=\"true\"><span>Todos</span><span>5</span></button><button type=\"button\" class=\"ds-filter\" aria-pressed=\"false\"><span>Miembro</span><span>2</span></button></div>",
+      "css": ".ds-rail { width: 240px; font: 500 15px/1.5 'Schibsted Grotesk', system-ui, sans-serif; } .ds-filter { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-radius: 6px; color: #5c5c58; cursor: pointer; } .ds-filter:hover { color: #1b1b1a; } .ds-filter[aria-pressed=\"true\"] { background: #fff; color: #1b1b1a; box-shadow: 0 0 0 1px #d4d4ce; } .ds-filter span:last-child { color: #646460; font-variant-numeric: tabular-nums; } .ds-filter:focus-visible { outline: 2px solid #1b1b1a; outline-offset: 2px; }"
+    },
+    {
+      "name": "Project Table",
+      "kind": "card",
+      "refersTo": "table",
+      "description": "Bandeja blanca con cabecera de etiquetas de función y filas de 64px.",
+      "html": "<table class=\"ds-table\"><thead><tr><th scope=\"col\">Clave</th><th scope=\"col\">Nombre</th><th scope=\"col\">Tu papel</th><th scope=\"col\"><span class=\"ds-sr\">Acciones</span></th></tr></thead><tbody><tr><th scope=\"row\" class=\"ds-key\">KEY</th><td class=\"ds-name\">Proyecto</td><td><i class=\"ds-dot ds-dot-member\"></i>Miembro</td><td class=\"ds-end\"><a class=\"ds-open\" href=\"#\" aria-label=\"Abrir Proyecto\">Abrir</a></td></tr></tbody></table>",
+      "css": ".ds-table { background: #fff; border-radius: 12px; box-shadow: 0 0 0 1px #d4d4ce, 0 8px 24px -16px rgba(0,0,0,.25); overflow: hidden; font: 15px/1.5 'Schibsted Grotesk', system-ui, sans-serif; color: #1b1b1a; font-variant-numeric: tabular-nums; } .ds-table { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; } .ds-table th, .ds-table td { height: 64px; padding: 0 12px; border-top: 1px solid #ecece8; font-weight: inherit; vertical-align: middle; } .ds-table th:first-child, .ds-table td:first-child { padding-left: 24px; width: 110px; } .ds-table td.ds-end { padding-right: 24px; text-align: right; width: 90px; } .ds-table tbody tr:hover { background: #fbfbf9; } .ds-table thead th { height: 44px; border-top: 0; background: #f7f7f4; font-size: 11px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: #646460; } .ds-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } .ds-key { font-weight: 700; letter-spacing: .04em; } .ds-name { font-weight: 600; } .ds-open { justify-self: end; color: #1b1b1a; font-weight: 600; text-decoration: none; } .ds-open:focus-visible { outline: 2px solid #1b1b1a; outline-offset: 2px; } .ds-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: -1px; } .ds-dot-member { background: #3f9a5b; }"
+    },
+    {
+      "name": "Role Dots with Legend",
+      "kind": "custom",
+      "refersTo": "role-dot-admin",
+      "description": "Indicadores de papel: naranja relleno admin del proyecto, verde relleno miembro, anillo gris hueco solo lectura; siempre con su palabra.",
+      "html": "<div class=\"ds-legend\"><span><i class=\"ds-rd ds-rd-admin\"></i>Admin del proyecto</span><span><i class=\"ds-rd ds-rd-member\"></i>Miembro</span><span><i class=\"ds-rd ds-rd-ro\"></i>Solo lectura</span></div>",
+      "css": ".ds-legend { display: grid; gap: 10px; font: 13px/1.5 'Schibsted Grotesk', system-ui, sans-serif; color: #5c5c58; } .ds-rd { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: -1px; } .ds-rd-admin { background: #c24c1c; } .ds-rd-member { background: #3f9a5b; } .ds-rd-ro { background: transparent; box-shadow: inset 0 0 0 2px #8a8a84; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "El Manual de Ulm",
+    "overview": "Ceiba Work se presenta como el manual de un aparato Braun convertido en herramienta de trabajo: menos, pero mejor. La interfaz se explica sola con etiquetas de función pequeñas en mayúsculas espaciadas y con un punto de color por estado, igual que los indicadores de un equipo de audio. Cada control se gana su sitio; no hay adorno que no diga algo.\n\nEl material es un gris claro mate como carcasa (cuerpo y panel), superficies de trabajo blancas, tinta casi negra y reglas finas de un píxel. La profundidad es la de un objeto industrial: esquinas suavemente redondeadas (6–12px) y sombras cortas y blandas, nunca dramáticas. Un único naranja quemado hace de botón de encendido: marca la acción principal y el punto de la marca, y nada más compite con él. La densidad es de herramienta, no de folleto: filas de tabla de 64px, rejilla con raíl lateral fijo, cifras tabulares.\n\nLa pantalla de entrada admite un campo oscuro casi negro como mitad visual: una ceiba dibujada como rejilla de altavoz (un campo de puntos generado en código, no una imagen rasterizada) con el sol como único punto naranja. Esa ilustración puede sustituirse por una fotografía; la decisión está abierta, así que el campo oscuro es un recurso de la entrada, no del resto del producto. El mundo rechaza de forma explícita el gestor de proyectos por defecto (barra lateral oscura, acento morado, Inter en todo) y el estilo crema y terracota de las herramientas de IA.",
+    "keyCharacteristics": [
+      "Gris mate de carcasa, superficies blancas, tinta casi negra.",
+      "Un naranja con una sola tarea: la acción principal y el punto de encendido de la marca.",
+      "Etiquetas de función en mayúsculas pequeñas y espaciadas, como serigrafía de un aparato.",
+      "Puntos de color como indicadores de estado y de papel, siempre acompañados de texto.",
+      "Una sola familia tipográfica (Schibsted Grotesk) para todo.",
+      "Reglas finas y sombras blandas y cortas; nada flota."
+    ],
+    "rules": [
+      { "name": "La Regla del Botón de Encendido", "body": "El naranja tiene un solo trabajo: la acción principal de la pantalla y el punto de encendido de la marca (incluido el sol de la ilustración). Como punto de papel marca al admin del proyecto, que es la persona que puede actuar sobre él. Una pantalla tiene como mucho una acción principal naranja. Ni enlaces, ni fondos, ni titulares, ni decoración en naranja.", "section": "colors" },
+      { "name": "La Regla del Indicador", "body": "El estado y el papel se dicen con un punto de 10px (8px en notas en línea) más una palabra: naranja relleno = admin del proyecto, verde relleno = miembro, anillo gris hueco = solo lectura; verde también = en marcha. El punto nunca va solo: el texto lleva el significado y el color lo acelera. Donde aparecen los puntos de papel, una leyenda los explica.", "section": "colors" },
+      { "name": "La Regla de la Serigrafía", "body": "Las mayúsculas espaciadas de 11px nombran una función (un campo, una columna, un grupo de controles); no anuncian un titular ni se ponen encima de él como antetítulo.", "section": "typography" },
+      { "name": "La Regla de una Familia", "body": "Schibsted Grotesk para todo. El peso de cada fuente cuenta frente al presupuesto de la interfaz; una segunda familia tiene que justificar su peso.", "section": "typography" },
+      { "name": "La Regla de la Bandeja", "body": "La superficie de trabajo (la tabla) es la única pieza con sombra de distancia; el resto se distingue por tono y contorno.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do reserva el naranja (#c24c1c) para la única acción principal de la pantalla, el punto de la marca y el punto de admin del proyecto.",
+      "Do acompaña cada punto de color con su palabra, y pon una leyenda donde aparezcan los puntos de papel.",
+      "Do nombra campos, columnas y grupos con etiquetas de función de 11px, 600, 0.09em, en mayúsculas.",
+      "Do separa capas por tono (cuerpo #e9e9e5, panel #f7f7f4, blanco) y reglas de 1px antes que por sombras.",
+      "Do usa cifras tabulares en tablas y contadores.",
+      "Do dibuja los iconos como trazos SVG en línea en el color del texto."
+    ],
+    "donts": [
+      "Don't uses una barra lateral oscura, un acento morado ni Inter como fuente única: es el gestor de proyectos por defecto que este mundo rechaza.",
+      "Don't caigas en la casa crema y terracota de las herramientas de IA.",
+      "Don't uses el naranja para enlaces, fondos de sección, titulares o estados de error.",
+      "Don't pongas un antetítulo en mayúsculas encima de un titular; las etiquetas nombran funciones.",
+      "Don't saques el campo oscuro de la pantalla de entrada.",
+      "Don't muestres un punto de estado sin su texto."
+    ]
+  }
+}

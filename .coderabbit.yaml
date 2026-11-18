@@ -6,6 +6,12 @@
 # `inheritance` is for: without it this file would replace them.
 inheritance: true
 reviews:
+  # Third-party design skill vendored by `npx impeccable install` (D32).
+  # It is reported upstream, not patched here, and an update would undo
+  # any local fix; reviewing it only buries findings in our own files.
+  path_filters:
+    - "!.claude/skills/impeccable/**"
+    - "!.claude/agents/impeccable-*.md"
   auto_review:
     enabled: true
     base_branches:
