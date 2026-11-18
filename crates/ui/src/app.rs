@@ -137,6 +137,9 @@ pub struct App {
     /// The attempt to open the project on screen, while it loads.
     opening: Option<Ticket>,
     next_ticket: u64,
+    /// The last ticket given before the current session began: an answer
+    /// to an older attempt belongs to a session that is gone.
+    session_began: u64,
 }
 
 impl App {
@@ -151,6 +154,7 @@ impl App {
             last_opened: None,
             opening: None,
             next_ticket: 0,
+            session_began: 0,
         };
         (app, vec![Command::LoadMe])
     }
@@ -451,6 +455,7 @@ impl App {
             username: me.username.clone(),
             organization: organization.id.clone(),
         };
+        self.session_began = self.next_ticket;
         self.session = Some(Session {
             username: me.username,
             organization,
@@ -462,8 +467,13 @@ impl App {
 
     /// The session ended while in use (`invalid_session`): back to the
     /// login screen, saying why.
-    fn ended(&mut self, error: &GatewayError) -> bool {
-        if self.session.is_none() || error.code() != Some("invalid_session") {
+    /// Only an attempt of the current session can end it: a late answer
+    /// from one before a new sign-in leaves the new session alone.
+    fn ended(&mut self, ticket: Ticket, error: &GatewayError) -> bool {
+        if self.session.is_none()
+            || ticket.0 <= self.session_began
+            || error.code() != Some("invalid_session")
+        {
             return false;
         }
         self.session = None;
@@ -489,7 +499,7 @@ impl App {
             return Vec::new();
         }
         if let Err(error) = &answer
-            && self.ended(error)
+            && self.ended(ticket, error)
         {
             return Vec::new();
         }
@@ -545,7 +555,7 @@ impl App {
             return Vec::new();
         }
         if let Err(error) = &answer
-            && self.ended(error)
+            && self.ended(ticket, error)
         {
             return Vec::new();
         }
@@ -642,7 +652,7 @@ impl App {
         answer: Result<OpenedProject, GatewayError>,
     ) -> Vec<Command> {
         if let Err(error) = &answer
-            && self.ended(error)
+            && self.ended(ticket, error)
         {
             return Vec::new();
         }
@@ -714,7 +724,7 @@ impl App {
 
     fn created(&mut self, ticket: Ticket, answer: Result<ProjectId, GatewayError>) -> Vec<Command> {
         if let Err(error) = &answer
-            && self.ended(error)
+            && self.ended(ticket, error)
         {
             return Vec::new();
         }
@@ -933,6 +943,36 @@ mod tests {
         let commands = app.update(Msg::Navigate(Route::Projects));
         assert!(commands.is_empty());
         assert!(matches!(app.screen(), Screen::NotInOrganization { .. }));
+    }
+
+    #[test]
+    fn a_late_answer_from_an_old_session_does_not_end_the_new_one() {
+        let (mut app, _) = signed_in(Route::Projects);
+        app.update(Msg::JoinPressed);
+        app.update(Msg::JoinCodeChanged("H4NP-7WQC-3MXE".to_owned()));
+        let join = app.update(Msg::JoinSubmitted);
+        let Command::JoinProject(old, ..) = join[0] else {
+            panic!("no join")
+        };
+        // Another call finds the session ended, and the person signs in
+        // again.
+        let list = app.update(Msg::Navigate(Route::Projects));
+        let ticket = list_ticket(&list);
+        app.update(Msg::ProjectsLoaded(
+            ticket,
+            Err(GatewayError::Code("invalid_session".to_owned())),
+        ));
+        assert!(app.session().is_none());
+        app.update(Msg::MeLoaded(Ok(Me {
+            username: "lucia.m".to_owned(),
+            organizations: vec![organization()],
+        })));
+        // The join of the old session answers now.
+        app.update(Msg::Joined(
+            old,
+            Err(GatewayError::Code("invalid_session".to_owned())),
+        ));
+        assert!(app.session().is_some(), "the new session was ended");
     }
 
     #[test]
