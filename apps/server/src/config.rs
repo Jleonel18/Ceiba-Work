@@ -8,6 +8,7 @@
 use std::fmt;
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
+use std::path::PathBuf;
 
 use axum::http::HeaderName;
 
@@ -17,6 +18,7 @@ pub const INSECURE_COOKIES: &str = "CEIBA_INSECURE_COOKIES";
 pub const ALLOWED_ORIGINS: &str = "CEIBA_ALLOWED_ORIGINS";
 pub const CLIENT_IP_HEADER: &str = "CEIBA_CLIENT_IP_HEADER";
 pub const MAX_PASSWORD_CHECKS: &str = "CEIBA_MAX_PASSWORD_CHECKS";
+pub const WEB_DIR: &str = "CEIBA_WEB_DIR";
 
 /// Where the server listens when `CEIBA_LISTEN` is not set: only this
 /// machine, so a fresh install is not exposed before its operator decides.
@@ -60,6 +62,10 @@ pub struct ServerConfig {
     /// `CEIBA_MAX_PASSWORD_CHECKS`: how many passwords may be checked at
     /// the same time. `None` keeps the adapter's default, one per core.
     pub max_password_checks: Option<NonZeroUsize>,
+    /// `CEIBA_WEB_DIR`: the built web interface (`apps/web/dist`), served
+    /// from the same origin as the API (D31). Unset, the server is only the
+    /// API.
+    pub web_dir: Option<PathBuf>,
 }
 
 /// A variable of the environment that stops the server at startup.
@@ -227,6 +233,8 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         allowed_origins,
         client_ip_header,
         max_password_checks,
+        // Whether it holds an interface is checked when the server starts.
+        web_dir: var(WEB_DIR).map(PathBuf::from),
     })
 }
 
@@ -263,6 +271,14 @@ mod tests {
         assert!(config.allowed_origins.is_empty());
         assert_eq!(config.client_ip_header, None);
         assert_eq!(config.max_password_checks, None);
+        assert_eq!(config.web_dir, None);
+    }
+
+    #[test]
+    fn the_web_interface_is_optional() {
+        let config = with_url(&[(WEB_DIR, "/srv/ceiba/web")]).unwrap();
+        assert_eq!(config.web_dir, Some(PathBuf::from("/srv/ceiba/web")));
+        assert_eq!(with_url(&[(WEB_DIR, "")]).unwrap().web_dir, None);
     }
 
     #[test]

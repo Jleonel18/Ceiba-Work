@@ -22,6 +22,7 @@ mod config;
 mod delivery;
 mod hasher;
 mod ports;
+mod web;
 
 use std::fmt;
 use std::future::Future;
@@ -46,11 +47,12 @@ pub use ceiba_integration::{
 };
 pub use config::{
     ALLOWED_ORIGINS, CLIENT_IP_HEADER, ConfigError, DATABASE_URL, DEFAULT_LISTEN, DatabaseUrl,
-    INSECURE_COOKIES, LISTEN, MAX_PASSWORD_CHECKS, ServerConfig, config_from,
+    INSECURE_COOKIES, LISTEN, MAX_PASSWORD_CHECKS, ServerConfig, WEB_DIR, config_from,
 };
 pub use delivery::{DELIVERY_INTERVAL, ReportingHandler, spawn_event_delivery};
 pub use hasher::YieldingPasswordHasher;
 pub use ports::{DeliveryWaker, ServerPorts};
+pub use web::WebInterface;
 
 /// The limit per account (E1-11, D28). The housekeeping must use the same
 /// policy as `LogIn`, since it says when a record is old.
@@ -88,11 +90,25 @@ pub fn http_config(config: &ServerConfig) -> HttpConfig {
 /// Serve it with `into_make_service_with_connect_info::<SocketAddr>()`, as
 /// [`serve`] does: the limit per client address reads the connection's
 /// address from there.
-pub fn app(storage: &PostgresStorage, config: &ServerConfig, waker: DeliveryWaker) -> Router {
-    ceiba_http::router(
+///
+/// With `interface`, the same router also serves the web interface (D31).
+pub fn app(
+    storage: &PostgresStorage,
+    config: &ServerConfig,
+    waker: DeliveryWaker,
+    interface: Option<WebInterface>,
+) -> Router {
+    let api = ceiba_http::router(
         Arc::new(ServerPorts::new(storage, waker)),
         http_config(config),
-    )
+    );
+    match interface {
+        Some(interface) => api.layer(axum::middleware::from_fn_with_state(
+            interface,
+            web::serve_interface,
+        )),
+        None => api,
+    }
 }
 
 /// Forgets the idle login attempts and the known devices unused for a year,
@@ -132,18 +148,25 @@ pub fn spawn_housekeeping(storage: &PostgresStorage) -> JoinHandle<()> {
 
 /// Serves the API on `listener`, with the housekeeping and the delivery of
 /// events (D29) running beside it, until `shutdown` completes; then lets the requests in flight finish.
+///
+/// Fails at once if `CEIBA_WEB_DIR` holds no built interface.
 pub async fn serve(
     listener: TcpListener,
     storage: &PostgresStorage,
     config: &ServerConfig,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
+    let interface = config
+        .web_dir
+        .as_deref()
+        .map(WebInterface::open)
+        .transpose()?;
     let housekeeping = spawn_housekeeping(storage);
     let waker = DeliveryWaker::new();
     let delivery = spawn_event_delivery(storage, waker.clone());
     let served = axum::serve(
         listener,
-        app(storage, config, waker).into_make_service_with_connect_info::<SocketAddr>(),
+        app(storage, config, waker, interface).into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown)
     .await;
@@ -162,6 +185,8 @@ pub enum ServerError {
         address: SocketAddr,
         error: io::Error,
     },
+    /// `CEIBA_WEB_DIR` holds no built interface.
+    WebDir(io::Error),
     Serve(io::Error),
 }
 
@@ -176,6 +201,11 @@ impl fmt::Display for ServerError {
             Self::Listen { address, error } => {
                 write!(formatter, "cannot listen on {address}: {error}")
             }
+            Self::WebDir(error) => write!(
+                formatter,
+                "{WEB_DIR} must be the directory of the built web interface \
+                 (trunk build --release in apps/web): {error}"
+            ),
             Self::Serve(error) => write!(formatter, "the server stopped: {error}"),
         }
     }
@@ -188,6 +218,10 @@ impl std::error::Error for ServerError {}
 ///
 /// Must run on a multi-threaded runtime: see [`YieldingPasswordHasher`].
 pub async fn run(config: ServerConfig) -> Result<(), ServerError> {
+    // Before anything else: a wrong directory is a mistake to fix now.
+    if let Some(dir) = &config.web_dir {
+        WebInterface::open(dir).map_err(ServerError::WebDir)?;
+    }
     let storage = PostgresStorage::connect(config.database_url.expose())
         .await
         .map_err(ServerError::Database)?;
@@ -199,6 +233,12 @@ pub async fn run(config: ServerConfig) -> Result<(), ServerError> {
         })?;
     let address = listener.local_addr().map_err(ServerError::Serve)?;
     println!("ceiba-server: listening on http://{address}");
+    if let Some(dir) = &config.web_dir {
+        println!(
+            "ceiba-server: serving the web interface from {}",
+            dir.display()
+        );
+    }
     let served = serve(listener, &storage, &config, shutdown_signal()).await;
     storage.close().await;
     served.map_err(ServerError::Serve)?;
