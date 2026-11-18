@@ -116,6 +116,7 @@ Característica: La interfaz en español o en inglés
     Entonces la interfaz está en inglés
     Y ve el modal para unirse a un proyecto con su código
     Y el modal sigue abierto con el código escrito
+    Y el filtro «Miembro» sigue elegido
     Y no se envía ninguna petición al servidor al cambiar de idioma
 
   Escenario: Cambiar el idioma no cambia la dirección

@@ -30,6 +30,10 @@ pub async fn perform<G: Gateway, S: Storage>(
             storage.remember_last_opened(&username, &organization, &project);
             return None;
         }
+        Command::RememberLanguage(language) => {
+            storage.remember_language(language);
+            return None;
+        }
         Command::ListProjects(ticket, organization) => {
             Msg::ProjectsLoaded(ticket, gateway.list_projects(&organization).await)
         }

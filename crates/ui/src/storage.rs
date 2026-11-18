@@ -4,6 +4,7 @@
 //! (another browser, cleared site data) only hides «Último abierto».
 
 use crate::gateway::{OrganizationId, ProjectId};
+use crate::language::Language;
 
 /// The browser's own storage. Reads and writes may fail silently: a private
 /// window or blocked site data behaves as an empty storage.
@@ -18,4 +19,10 @@ pub trait Storage {
         organization: &OrganizationId,
         project: &ProjectId,
     );
+
+    /// The language chosen in this browser, by whoever used it (D35).
+    fn language(&self) -> Option<Language>;
+
+    /// Remembers the language just chosen.
+    fn remember_language(&self, language: Language);
 }

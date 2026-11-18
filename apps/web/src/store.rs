@@ -5,7 +5,7 @@ use ceiba_ui::screens::create::CreateDialog;
 use ceiba_ui::screens::join::JoinDialog;
 use ceiba_ui::screens::login::LoginForm;
 use ceiba_ui::screens::projects::ProjectList;
-use ceiba_ui::{App, Command, Msg, Screen, perform};
+use ceiba_ui::{App, Command, Language, Msg, Screen, Storage, perform};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -22,7 +22,8 @@ impl Store {
     /// Starts the interface at the address the page was opened with.
     pub fn start() -> Self {
         let route = address::route(&address::current_path());
-        let (app, commands) = App::start(address::host(), route);
+        let language = Language::choose(BrowserStorage.language(), &preferred_languages());
+        let (app, commands) = App::start(address::host(), route, language);
         let store = Self {
             app: RwSignal::new(app),
         };
@@ -91,4 +92,18 @@ impl Store {
     pub fn create<R: Default>(self, read: impl FnOnce(&CreateDialog) -> R) -> R {
         self.with(|app| app.create_dialog().map(read).unwrap_or_default())
     }
+}
+
+/// The languages the browser prefers, in order (`navigator.languages`).
+fn preferred_languages() -> Vec<String> {
+    web_sys::window()
+        .map(|window| {
+            window
+                .navigator()
+                .languages()
+                .iter()
+                .filter_map(|tag| tag.as_string())
+                .collect()
+        })
+        .unwrap_or_default()
 }
