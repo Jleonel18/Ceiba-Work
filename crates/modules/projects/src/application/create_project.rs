@@ -1,7 +1,8 @@
 use ceiba_kernel::{Clock, IdGenerator};
 
 use super::ports::{
-    CreateProjectOutcome, EventPublisher, OrganizationAccess, ProjectRepository, StorageError,
+    CodeGenerationError, CreateProjectOutcome, EventPublisher, OrganizationAccess,
+    ProjectCodeGenerator, ProjectRepository, StorageError,
 };
 use super::standing::refresh_standing;
 use crate::domain::{
@@ -28,7 +29,21 @@ pub enum CreateProjectError {
     Key(ProjectKeyViolation),
     /// Another project of the organization already has that key.
     KeyTaken,
+    /// No code for the project could be generated (E3-5).
+    CodeGeneration(CodeGenerationError),
     Storage(StorageError),
+}
+
+/// How many codes are tried before giving up when the generated ones are
+/// already taken. With 32^12 possible codes, a second try is already a
+/// rarity.
+pub(super) const CODE_ATTEMPTS: usize = 3;
+
+/// The storage error when every generated code was taken.
+pub(super) fn no_free_code() -> StorageError {
+    StorageError {
+        message: "every generated project code was already taken".to_owned(),
+    }
 }
 
 impl From<StorageError> for CreateProjectError {
@@ -38,22 +53,25 @@ impl From<StorageError> for CreateProjectError {
 }
 
 /// Use case: a member of an organization creates a project in it from a
-/// template and becomes its admin (E2-1).
-pub struct CreateProject<'a, P, O, E, C, G> {
+/// template and becomes its admin (E2-1). The project gets its code, with
+/// which the members of the organization join it (E3-5).
+pub struct CreateProject<'a, P, O, E, C, G, K> {
     projects: &'a P,
     organizations: &'a O,
     events: &'a E,
     clock: &'a C,
     ids: &'a G,
+    codes: &'a K,
 }
 
-impl<'a, P, O, E, C, G> CreateProject<'a, P, O, E, C, G>
+impl<'a, P, O, E, C, G, K> CreateProject<'a, P, O, E, C, G, K>
 where
     P: ProjectRepository,
     O: OrganizationAccess,
     E: EventPublisher,
     C: Clock,
     G: IdGenerator,
+    K: ProjectCodeGenerator,
 {
     pub fn new(
         projects: &'a P,
@@ -61,6 +79,7 @@ where
         events: &'a E,
         clock: &'a C,
         ids: &'a G,
+        codes: &'a K,
     ) -> Self {
         Self {
             projects,
@@ -68,6 +87,7 @@ where
             events,
             clock,
             ids,
+            codes,
         }
     }
 
@@ -93,29 +113,43 @@ where
         let standing =
             refresh_standing(self.projects, self.organizations, actor, organization).await?;
 
-        let (project, admin, event) = Project::create(
-            ProjectId::new(self.ids.generate()),
-            self.ids.generate(),
-            organization,
-            key,
-            name,
-            command.template,
-            actor,
-            standing.admission(),
-            self.clock.now(),
-        );
-        let outcome = self
-            .projects
-            .save_new(&project, &admin, std::slice::from_ref(&event))
-            .await?;
-        match outcome {
-            CreateProjectOutcome::Saved => {}
-            CreateProjectOutcome::KeyTaken => return Err(CreateProjectError::KeyTaken),
-            // Expelled, or readmitted, since its permission was checked.
-            CreateProjectOutcome::NotInOrganization => return Err(CreateProjectError::NotAllowed),
+        let project_id = ProjectId::new(self.ids.generate());
+        let event_id = self.ids.generate();
+        for _ in 0..CODE_ATTEMPTS {
+            let code = self
+                .codes
+                .generate()
+                .map_err(CreateProjectError::CodeGeneration)?;
+            let (project, admin, event) = Project::create(
+                project_id,
+                event_id,
+                organization,
+                key.clone(),
+                name.clone(),
+                command.template,
+                code,
+                actor,
+                standing.admission(),
+                self.clock.now(),
+            );
+            let outcome = self
+                .projects
+                .save_new(&project, &admin, std::slice::from_ref(&event))
+                .await?;
+            match outcome {
+                CreateProjectOutcome::Saved => {
+                    // Best effort: the event is already stored.
+                    let _ = self.events.publish(event).await;
+                    return Ok(project);
+                }
+                CreateProjectOutcome::KeyTaken => return Err(CreateProjectError::KeyTaken),
+                // Expelled, or readmitted, since its permission was checked.
+                CreateProjectOutcome::NotInOrganization => {
+                    return Err(CreateProjectError::NotAllowed);
+                }
+                CreateProjectOutcome::CodeTaken => {}
+            }
         }
-        // Best effort: the event is already stored.
-        let _ = self.events.publish(event).await;
-        Ok(project)
+        Err(CreateProjectError::Storage(no_free_code()))
     }
 }

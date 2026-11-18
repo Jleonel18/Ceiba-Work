@@ -263,9 +263,15 @@ Característica: Entrar en un proyecto con su código
     Cuando "ana" expulsa a "luis" de "Acme" mientras "luis" entra en "Acme" con el código del proyecto "H4NP-7WQC-3MXE"
     Entonces "luis" no es miembro del proyecto "APP"
 
-  Escenario: Si un admin le añade mientras entra con el código, queda con un solo papel
+  Escenario: Dos personas entran a la vez con el código y las dos quedan dentro
+    Cuando "luis" y "sara" entran a la vez en "Acme" con el código del proyecto "H4NP-7WQC-3MXE"
+    Entonces las dos operaciones se aceptan
+    Y "luis" es miembro del proyecto "APP"
+    Y "sara" es miembro del proyecto "APP"
+    Y el proyecto "APP" tiene 3 miembros
+
+  Escenario: Si un admin lo añade mientras entra con el código, queda con un solo papel
     Cuando "luis" entra en "Acme" con el código del proyecto "H4NP-7WQC-3MXE" mientras "marta" lo añade al proyecto "APP" como admin
     Entonces solo una de las dos operaciones se acepta
-    Y la otra operación se rechaza porque el proyecto cambió mientras tanto
     Y el proyecto "APP" tiene 2 miembros
     Y se emite un solo evento "MemberAdded" para "luis"

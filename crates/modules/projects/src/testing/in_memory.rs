@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::poll_fn;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Poll;
@@ -6,11 +6,11 @@ use std::task::Poll;
 use ceiba_kernel::Id;
 
 use crate::application::ports::{
-    CreateProjectOutcome, ProjectRepository, SaveMembersOutcome, StorageError,
+    CreateProjectOutcome, ProjectRepository, SaveCodeOutcome, SaveMembersOutcome, StorageError,
 };
 use crate::domain::{
     AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
-    ProjectEvent, ProjectId, ProjectKey, Role, keeps_an_admin,
+    ProjectCode, ProjectEvent, ProjectId, ProjectKey, Role, keeps_an_admin,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -36,6 +36,26 @@ struct State {
     events: Vec<ProjectEvent>,
     /// This module's copy of who may work in each organization (D25).
     standings: HashMap<(OrganizationId, AccountId), OrganizationStanding>,
+    /// Who an admin removed from each project, so its code does not let
+    /// them in again (E3-5).
+    removed_by_admin: HashSet<(ProjectId, AccountId)>,
+}
+
+impl State {
+    /// Whether another project than `project` has its code.
+    fn code_taken(&self, project: &Project) -> bool {
+        self.projects
+            .iter()
+            .any(|stored| stored.id() != project.id() && stored.code().matches(project.code()))
+    }
+
+    /// Whether `membership` counts under the stored copy of its account's
+    /// standing in `organization`.
+    fn counts(&self, organization: OrganizationId, membership: &Membership) -> bool {
+        self.standings
+            .get(&(organization, membership.account_id()))
+            .is_some_and(|standing| membership.is_valid_under(standing))
+    }
 }
 
 /// Keeps projects, memberships and events in memory instead of a database.
@@ -114,6 +134,9 @@ impl ProjectRepository for InMemoryProjectRepository {
         if taken {
             return Ok(CreateProjectOutcome::KeyTaken);
         }
+        if state.code_taken(project) {
+            return Ok(CreateProjectOutcome::CodeTaken);
+        }
         if state
             .projects
             .iter()
@@ -158,6 +181,25 @@ impl ProjectRepository for InMemoryProjectRepository {
             .iter()
             .find(|project| project.organization_id() == organization && project.key() == key)
             .cloned())
+    }
+
+    async fn find_by_code(&self, code: &ProjectCode) -> Result<Option<Project>, StorageError> {
+        yield_now().await;
+        let state = self.state();
+        Ok(state
+            .projects
+            .iter()
+            .find(|project| project.code().matches(code))
+            .cloned())
+    }
+
+    async fn was_removed_by_admin(
+        &self,
+        project: ProjectId,
+        account: AccountId,
+    ) -> Result<bool, StorageError> {
+        yield_now().await;
+        Ok(self.state().removed_by_admin.contains(&(project, account)))
     }
 
     async fn find_membership(
@@ -305,6 +347,7 @@ impl ProjectRepository for InMemoryProjectRepository {
             stored.key().clone(),
             stored.name().clone(),
             stored.template(),
+            stored.code().clone(),
             stored.next_issue_number(),
             stored.revision(),
             project.members_revision(),
@@ -324,9 +367,69 @@ impl ProjectRepository for InMemoryProjectRepository {
             ) {
                 state.memberships.push(membership.clone());
             }
+            let removal = (membership.project_id(), membership.account_id());
+            match change {
+                MembershipChange::RemovedByAdmin(_) => {
+                    state.removed_by_admin.insert(removal);
+                }
+                MembershipChange::Added(_) => {
+                    state.removed_by_admin.remove(&removal);
+                }
+                _ => {}
+            }
         }
         state.events.extend_from_slice(events);
         Ok(SaveMembersOutcome::Saved)
+    }
+
+    async fn save_code(
+        &self,
+        project: &Project,
+        events: &[ProjectEvent],
+        authority: &Membership,
+    ) -> Result<SaveCodeOutcome, StorageError> {
+        if authority.project_id() != project.id() {
+            return Err(StorageError {
+                message: "the membership belongs to another project".to_owned(),
+            });
+        }
+        yield_now().await;
+        // Check and save under one lock: atomic, as the port requires.
+        let mut state = self.state();
+        let Some(index) = state
+            .projects
+            .iter()
+            .position(|stored| stored.id() == project.id())
+        else {
+            return Ok(SaveCodeOutcome::Stale);
+        };
+        let stored = &state.projects[index];
+        if stored.members_revision().checked_add(1) != Some(project.members_revision()) {
+            return Ok(SaveCodeOutcome::Stale);
+        }
+        if !state.counts(stored.organization_id(), authority) {
+            return Ok(SaveCodeOutcome::AuthorityLost);
+        }
+        if state.code_taken(project) {
+            return Ok(SaveCodeOutcome::CodeTaken);
+        }
+        let stored = &state.projects[index];
+        // Only the code, the members revision and the update instant.
+        state.projects[index] = Project::restore(
+            stored.id(),
+            stored.organization_id(),
+            stored.key().clone(),
+            stored.name().clone(),
+            stored.template(),
+            project.code().clone(),
+            stored.next_issue_number(),
+            stored.revision(),
+            project.members_revision(),
+            stored.created_at(),
+            project.updated_at(),
+        );
+        state.events.extend_from_slice(events);
+        Ok(SaveCodeOutcome::Saved)
     }
 
     async fn save_standing(&self, standing: &OrganizationStanding) -> Result<(), StorageError> {

@@ -295,3 +295,84 @@ fn the_owner_whose_membership_no_longer_counts_takes_over_with_a_new_one() {
         ),
     );
 }
+
+#[test]
+fn a_project_is_found_by_its_code() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(contract::a_project_is_found_by_its_code(
+        &repository,
+        organization_with_member,
+        member_of,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn a_code_taken_in_the_server_stores_nothing() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(contract::a_code_taken_in_the_server_stores_nothing(
+        &repository,
+        organization_with_member,
+        member_of,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn a_new_code_is_read_back_with_its_event() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(contract::a_new_code_is_read_back_with_its_event(
+        &repository,
+        organization_with_member,
+        member_of,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn of_two_new_codes_at_once_only_one_is_saved() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(contract::of_two_new_codes_at_once_only_one_is_saved(
+        &repository,
+        organization_with_member,
+        member_of,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn a_new_code_another_project_has_stores_nothing() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(contract::a_new_code_another_project_has_stores_nothing(
+        &repository,
+        organization_with_member,
+        member_of,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn a_new_code_by_an_actor_whose_membership_no_longer_counts_stores_nothing() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(
+        contract::a_new_code_by_an_actor_whose_membership_no_longer_counts_stores_nothing(
+            &repository,
+            organization_with_member,
+            member_of,
+            stored_event_ids(&repository),
+        ),
+    );
+}
+
+#[test]
+fn a_removal_by_an_admin_is_remembered_until_added_again() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(
+        contract::a_removal_by_an_admin_is_remembered_until_added_again(
+            &repository,
+            organization_with_member,
+            member_of,
+            stored_event_ids(&repository),
+        ),
+    );
+}

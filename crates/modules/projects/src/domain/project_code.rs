@@ -56,6 +56,12 @@ impl ProjectCode {
         Self { symbols }
     }
 
+    /// The symbols alone, in upper case and without separators: how the code
+    /// is stored and searched.
+    pub fn symbols(&self) -> &str {
+        &self.symbols
+    }
+
     /// Whether both codes are the same, taking the same time whether they
     /// differ at the first symbol or at the last.
     pub fn matches(&self, other: &Self) -> bool {

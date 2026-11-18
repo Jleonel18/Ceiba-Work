@@ -3,12 +3,22 @@
 
 use ceiba_kernel::{Clock, IdGenerator};
 
+use super::authorization::{Refusal, authorize};
+use super::create_project::{CODE_ATTEMPTS, no_free_code};
+use super::manage_members::save_and_publish;
 use super::open_project::OpenedProject;
 use super::ports::{
     CodeGenerationError, EventPublisher, OrganizationAccess, ProjectCodeGenerator,
-    ProjectRepository, StorageError,
+    ProjectRepository, SaveCodeOutcome, SaveMembersOutcome, StorageError,
 };
-use crate::domain::{AccountId, OrganizationId, ProjectCode};
+use super::standing::refresh_standing;
+use crate::domain::{
+    AccountId, MembersViolation, OrganizationId, ProjectAction, ProjectCode, ProjectId, Role,
+};
+
+/// How many times joining reads the project again when its members changed
+/// in the meantime, before giving up.
+const JOIN_ATTEMPTS: usize = 3;
 
 /// Why the code of the project was not shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,8 +26,9 @@ pub enum ViewProjectCodeError {
     /// The actor may not work in the organization's projects, or it is not
     /// an admin of the project.
     NotAllowed,
-    /// No project of the organization has that key, or the actor is not a
-    /// member of it: the same answer, so nobody learns which keys exist.
+    /// No project of the organization has that identifier, or the actor is
+    /// not a member of it: the same answer, so nobody learns which projects
+    /// exist.
     NotFound,
     Storage(StorageError),
 }
@@ -25,6 +36,15 @@ pub enum ViewProjectCodeError {
 impl From<StorageError> for ViewProjectCodeError {
     fn from(error: StorageError) -> Self {
         Self::Storage(error)
+    }
+}
+
+impl From<Refusal> for ViewProjectCodeError {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::NotAllowed => Self::NotAllowed,
+            Refusal::NotFound => Self::NotFound,
+        }
     }
 }
 
@@ -46,17 +66,24 @@ where
         }
     }
 
-    /// The code of the project of `organization` with `key` (any case, as
-    /// in `ProjectKey`).
+    /// The code of `project` of `organization`.
     pub async fn execute(
         &self,
         actor: AccountId,
         organization: OrganizationId,
-        key: &str,
+        project: ProjectId,
     ) -> Result<ProjectCode, ViewProjectCodeError> {
-        // Red phase (BDD): signature only. The scenarios of E3-5 must fail here.
-        let _ = (self.projects, self.organizations, actor, organization, key);
-        todo!("show the project code: green iteration of E3-5")
+        // Only those who manage the members may share the way in.
+        let (project, _) = authorize(
+            self.projects,
+            self.organizations,
+            actor,
+            organization,
+            project,
+            ProjectAction::ManageMembers,
+        )
+        .await??;
+        Ok(project.code().clone())
     }
 }
 
@@ -66,8 +93,9 @@ pub enum RegenerateProjectCodeError {
     /// The actor may not work in the organization's projects, or it is not
     /// an admin of the project.
     NotAllowed,
-    /// No project of the organization has that key, or the actor is not a
-    /// member of it: the same answer, so nobody learns which keys exist.
+    /// No project of the organization has that identifier, or the actor is
+    /// not a member of it: the same answer, so nobody learns which projects
+    /// exist.
     NotFound,
     /// The project changed in the meantime; nothing was saved.
     Changed,
@@ -78,6 +106,15 @@ pub enum RegenerateProjectCodeError {
 impl From<StorageError> for RegenerateProjectCodeError {
     fn from(error: StorageError) -> Self {
         Self::Storage(error)
+    }
+}
+
+impl From<Refusal> for RegenerateProjectCodeError {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::NotAllowed => Self::NotAllowed,
+            Refusal::NotFound => Self::NotFound,
+        }
     }
 }
 
@@ -119,27 +156,49 @@ where
         }
     }
 
-    /// `actor` regenerates the code of the project of `organization` with
-    /// `key`, and gets the new one.
+    /// `actor` regenerates the code of `project` of `organization`, and gets
+    /// the new one.
     pub async fn execute(
         &self,
         actor: AccountId,
         organization: OrganizationId,
-        key: &str,
+        project: ProjectId,
     ) -> Result<ProjectCode, RegenerateProjectCodeError> {
-        // Red phase (BDD): signature only. The scenarios of E3-5 must fail here.
-        let _ = (
+        let (project, authority) = authorize(
             self.projects,
             self.organizations,
-            self.events,
-            self.clock,
-            self.ids,
-            self.codes,
             actor,
             organization,
-            key,
-        );
-        todo!("regenerate the project code: green iteration of E3-5")
+            project,
+            ProjectAction::ManageMembers,
+        )
+        .await??;
+        for _ in 0..CODE_ATTEMPTS {
+            let code = self
+                .codes
+                .generate()
+                .map_err(RegenerateProjectCodeError::CodeGeneration)?;
+            let mut changed = project.clone();
+            let event = changed.regenerate_code(code, actor, self.ids.generate(), self.clock.now());
+            match self
+                .projects
+                .save_code(&changed, std::slice::from_ref(&event), &authority)
+                .await?
+            {
+                SaveCodeOutcome::Saved => {
+                    // Best effort: the event is already stored.
+                    let _ = self.events.publish(event).await;
+                    return Ok(changed.code().clone());
+                }
+                SaveCodeOutcome::CodeTaken => {}
+                SaveCodeOutcome::Stale => return Err(RegenerateProjectCodeError::Changed),
+                // Expelled, or readmitted, while the change was in flight.
+                SaveCodeOutcome::AuthorityLost => {
+                    return Err(RegenerateProjectCodeError::NotAllowed);
+                }
+            }
+        }
+        Err(RegenerateProjectCodeError::Storage(no_free_code()))
     }
 }
 
@@ -158,7 +217,8 @@ pub enum JoinProjectWithCodeError {
     /// An admin of the project removed the actor from it (E3-1): only an
     /// admin can add them again.
     Removed,
-    /// The project changed in the meantime; nothing was saved.
+    /// The project kept changing while the actor tried to join, even after
+    /// reading it again; nothing was saved.
     Changed,
     Storage(StorageError),
 }
@@ -211,17 +271,70 @@ where
         organization: OrganizationId,
         code: &str,
     ) -> Result<OpenedProject, JoinProjectWithCodeError> {
-        // Red phase (BDD): signature only. The scenarios of E3-5 must fail here.
-        let _ = (
-            self.projects,
-            self.organizations,
-            self.events,
-            self.clock,
-            self.ids,
-            actor,
-            organization,
-            code,
-        );
-        todo!("join the project with its code: green iteration of E3-5")
+        for _ in 0..JOIN_ATTEMPTS {
+            // The freshest answer of the identity module, kept in this
+            // module's copy; the save checks the copy atomically (D25).
+            let standing =
+                refresh_standing(self.projects, self.organizations, actor, organization).await?;
+            if !standing.may_work() {
+                return Err(JoinProjectWithCodeError::NotAllowed);
+            }
+            // A code of a project of another organization is no code here.
+            let Some(mut project) = (match ProjectCode::parse(code) {
+                Ok(code) => self.projects.find_by_code(&code).await?,
+                Err(_) => None,
+            })
+            .filter(|project| project.organization_id() == organization) else {
+                return Err(JoinProjectWithCodeError::WrongCode);
+            };
+            let members = self.projects.find_memberships(project.id()).await?;
+            let removed_by_admin = self
+                .projects
+                .was_removed_by_admin(project.id(), actor)
+                .await?;
+            let update = project
+                .join_with_code(
+                    &members,
+                    &standing,
+                    removed_by_admin,
+                    self.ids.generate(),
+                    self.clock.now(),
+                )
+                .map_err(|violation| match violation {
+                    MembersViolation::NotInOrganization => JoinProjectWithCodeError::NotAllowed,
+                    MembersViolation::AlreadyMember => JoinProjectWithCodeError::AlreadyMember,
+                    MembersViolation::RemovedByAdmin => JoinProjectWithCodeError::Removed,
+                    // Joining needs no member, removes no admin, revokes
+                    // nothing and gives nobody a role.
+                    MembersViolation::NotMember
+                    | MembersViolation::LastAdmin
+                    | MembersViolation::StillValid
+                    | MembersViolation::SameRole => JoinProjectWithCodeError::Changed,
+                })?;
+            // The actor acts on itself: the save checks its new membership
+            // against the copy, which covers an expulsion in flight.
+            match save_and_publish(self.projects, self.events, &project, update, None).await? {
+                SaveMembersOutcome::Saved => {
+                    return Ok(OpenedProject {
+                        project,
+                        role: Role::Member,
+                    });
+                }
+                SaveMembersOutcome::NotInOrganization => {
+                    return Err(JoinProjectWithCodeError::NotAllowed);
+                }
+                // The members, the code or the admission changed in the
+                // meantime: read everything again and decide again.
+                SaveMembersOutcome::Stale => {}
+                // Joining revokes nothing, removes no admin and has no
+                // authority of its own.
+                SaveMembersOutcome::StillValid
+                | SaveMembersOutcome::AuthorityLost
+                | SaveMembersOutcome::LastAdmin => {
+                    return Err(JoinProjectWithCodeError::Changed);
+                }
+            }
+        }
+        Err(JoinProjectWithCodeError::Changed)
     }
 }

@@ -109,6 +109,7 @@ async fn create_as(
         &world.events,
         &world.clock,
         &world.ids,
+        &world.codes,
     )
     .execute(
         actor,
@@ -1468,7 +1469,7 @@ async fn view_code_as(
     project: &Project,
 ) -> Result<ProjectCode, ViewProjectCodeError> {
     ViewProjectCode::new(&world.projects, &world.organization_access)
-        .execute(actor, project.organization_id(), project.key().as_str())
+        .execute(actor, project.organization_id(), project.id())
         .await
 }
 
@@ -1485,7 +1486,7 @@ async fn regenerate_code_as(
         &world.ids,
         &world.codes,
     )
-    .execute(actor, project.organization_id(), project.key().as_str())
+    .execute(actor, project.organization_id(), project.id())
     .await
     .map_err(MemberRejection::from)
 }
@@ -1564,21 +1565,15 @@ async fn got_new_code(world: &mut ProjectsWorld, code: String) {
     );
 }
 
-/// The code of the project, as one of its admins sees it.
+/// The code of the project, as it is stored.
 #[then(expr = "el código del proyecto {string} es {string}")]
 async fn code_is(world: &mut ProjectsWorld, key: String, code: String) {
     let project = project_with_key(world, &key).await;
-    let admin = world
-        .projects
-        .find_memberships(project.id())
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|membership| membership.role() == Role::Admin)
-        .expect("the project has an admin")
-        .account_id();
-    let viewed = view_code_as(world, admin, &project).await.unwrap();
-    assert!(viewed.matches(&project_code(&code)), "the code is {viewed}");
+    assert!(
+        project.code().matches(&project_code(&code)),
+        "the code is {}",
+        project.code()
+    );
 }
 
 #[given(expr = "que {string} entró en {string} con el código del proyecto {string}")]
@@ -1744,4 +1739,37 @@ async fn joins_while_added(
         add_member_as(world, actor, joining, &project, role_from_text(&role)),
     );
     world.simultaneous_member_operations = vec![joined.map(|_| ()), added];
+}
+
+#[when(
+    expr = "{string} y {string} entran a la vez en {string} con el código del proyecto {string}"
+)]
+async fn join_at_once(
+    world: &mut ProjectsWorld,
+    one: String,
+    other: String,
+    organization_name: String,
+    code: String,
+) {
+    let one = account(world, &one);
+    let other = account(world, &other);
+    let organization = organization(world, &organization_name);
+    // Both read the members before either saves.
+    let (first, second) = futures::join!(
+        join_as(world, one, organization, &code),
+        join_as(world, other, organization, &code),
+    );
+    world.simultaneous_member_operations = vec![first.map(|_| ()), second.map(|_| ())];
+}
+
+#[then("las dos operaciones se aceptan")]
+async fn both_operations_accepted(world: &mut ProjectsWorld) {
+    assert!(
+        world
+            .simultaneous_member_operations
+            .iter()
+            .all(Result::is_ok),
+        "{:?}",
+        world.simultaneous_member_operations
+    );
 }

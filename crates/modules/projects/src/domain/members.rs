@@ -29,6 +29,9 @@ pub enum MembersViolation {
     StillValid,
     /// The member already has that role: nothing changes.
     SameRole,
+    /// An admin of the project removed the account from it (E3-1), so the
+    /// code of the project does not let it in again (E3-5, D33).
+    RemovedByAdmin,
 }
 
 /// One membership to store, change or delete.
@@ -42,9 +45,14 @@ pub enum MembersViolation {
 pub enum MembershipChange {
     Added(Membership),
     RoleChanged(Membership),
-    /// The membership as it was before it was deleted, by an admin or to
-    /// make room for a new one.
+    /// The membership as it was before it was deleted: its own account left,
+    /// or it made room for a new one.
     Removed(Membership),
+    /// The membership as it was before an admin of the project removed
+    /// another account from it (E3-1). Besides deleting it, the storage
+    /// remembers it, so the code of the project does not let that account in
+    /// again; adding it again ([`Self::Added`]) forgets it (E3-5, D33).
+    RemovedByAdmin(Membership),
     /// The membership as it was before it was deleted because it no longer
     /// counts: its account was expelled from the organization, or
     /// readmitted since it was granted.
@@ -57,6 +65,7 @@ impl MembershipChange {
             Self::Added(membership)
             | Self::RoleChanged(membership)
             | Self::Removed(membership)
+            | Self::RemovedByAdmin(membership)
             | Self::Revoked(membership) => membership,
         }
     }
@@ -93,9 +102,9 @@ pub fn members_after(current: &[Membership], changes: &[MembershipChange]) -> Ve
 /// revoked, or given another role.
 pub fn removes_an_admin(current: &[Membership], changes: &[MembershipChange]) -> bool {
     changes.iter().any(|change| match change {
-        MembershipChange::Removed(membership) | MembershipChange::Revoked(membership) => {
-            membership.role() == Role::Admin
-        }
+        MembershipChange::Removed(membership)
+        | MembershipChange::RemovedByAdmin(membership)
+        | MembershipChange::Revoked(membership) => membership.role() == Role::Admin,
         MembershipChange::RoleChanged(membership) => {
             membership.role() != Role::Admin
                 && current.iter().any(|member| {
@@ -172,6 +181,44 @@ impl Project {
         })
     }
 
+    /// The account of `standing` joins the project with its code, as
+    /// `Member` (E3-5, D33), within its current admission in the
+    /// organization; a membership of it that no longer counts is replaced,
+    /// as when an admin adds someone. `removed_by_admin` says whether an
+    /// admin of the project removed it ([`MembershipChange::RemovedByAdmin`]):
+    /// then only an admin can add it again. The event carries the account
+    /// itself as who added it. Whether the code is the project's is checked
+    /// by the use case.
+    pub fn join_with_code(
+        &mut self,
+        members: &[Membership],
+        standing: &OrganizationStanding,
+        removed_by_admin: bool,
+        event_id: Id,
+        now: Timestamp,
+    ) -> Result<MembersUpdate, MembersViolation> {
+        if !standing.may_work() {
+            return Err(MembersViolation::NotInOrganization);
+        }
+        let already = self
+            .membership_in(members, standing.account_id())
+            .is_some_and(|current| current.is_valid_under(standing));
+        if already {
+            return Err(MembersViolation::AlreadyMember);
+        }
+        if removed_by_admin {
+            return Err(MembersViolation::RemovedByAdmin);
+        }
+        self.add_member(
+            members,
+            standing,
+            Role::Member,
+            standing.account_id(),
+            event_id,
+            now,
+        )
+    }
+
     /// An admin of the project removes `account` from it (E3-1), maybe
     /// themselves; never the last admin that counts. `standings` are the
     /// standings of the admins of the project in its organization: an
@@ -197,8 +244,14 @@ impl Project {
         }
         self.touch_members(now);
         let event = Self::removal_event(&removed, removed_by, event_id, now);
+        // Whoever leaves on their own may come back with the code (D33).
+        let change = if account == removed_by {
+            MembershipChange::Removed(removed)
+        } else {
+            MembershipChange::RemovedByAdmin(removed)
+        };
         Ok(MembersUpdate {
-            changes: vec![MembershipChange::Removed(removed)],
+            changes: vec![change],
             events: vec![event],
         })
     }
@@ -397,7 +450,8 @@ mod tests {
 
     use super::*;
     use crate::domain::{
-        OrganizationId, ProjectAction, ProjectId, ProjectKey, ProjectName, ProjectTemplate,
+        OrganizationId, ProjectAction, ProjectCode, ProjectId, ProjectKey, ProjectName,
+        ProjectTemplate,
     };
 
     fn now() -> Timestamp {
@@ -463,6 +517,7 @@ mod tests {
             ProjectKey::new("APP").unwrap(),
             ProjectName::new("Aplicación").unwrap(),
             ProjectTemplate::Scrum,
+            ProjectCode::parse("H4NP-7WQC-3MXE").unwrap(),
             creator.account_id(),
             creator.admission(),
             now(),
@@ -671,13 +726,112 @@ mod tests {
         assert_eq!(project.members_revision(), 3);
         assert_eq!(
             update.changes,
-            vec![MembershipChange::Removed(members[1].clone())]
+            vec![MembershipChange::RemovedByAdmin(members[1].clone())]
         );
         assert!(matches!(
             update.events[..],
             [ProjectEvent::MemberRemoved { account_id, removed_by, .. }]
                 if account_id == luis.account_id() && removed_by == marta.account_id()
         ));
+    }
+
+    #[test]
+    fn whoever_leaves_on_their_own_is_not_removed_by_an_admin() {
+        let acme = Organization::new();
+        let marta = acme.member();
+        let luis = acme.member();
+        let (mut project, mut members) = project_of(&acme, &marta);
+        add(&mut project, &mut members, &luis, Role::Admin);
+
+        let update = project
+            .remove_member(
+                &members,
+                &[marta, luis],
+                marta.account_id(),
+                marta.account_id(),
+                new_id(),
+                later(),
+            )
+            .unwrap();
+
+        assert_eq!(
+            update.changes,
+            vec![MembershipChange::Removed(members[0].clone())]
+        );
+    }
+
+    #[test]
+    fn joining_with_the_code_makes_a_member_added_by_itself() {
+        let acme = Organization::new();
+        let marta = acme.member();
+        let luis = acme.member();
+        let (mut project, members) = project_of(&acme, &marta);
+
+        let update = project
+            .join_with_code(&members, &luis, false, new_id(), later())
+            .unwrap();
+
+        assert_eq!(project.members_revision(), 2);
+        let [MembershipChange::Added(added)] = &update.changes[..] else {
+            panic!("expected an addition: {update:?}");
+        };
+        assert_eq!(added.account_id(), luis.account_id());
+        assert_eq!(added.role(), Role::Member);
+        assert!(matches!(
+            update.events[..],
+            [ProjectEvent::MemberAdded { account_id, added_by, role: Role::Member, .. }]
+                if account_id == luis.account_id() && added_by == luis.account_id()
+        ));
+    }
+
+    #[test]
+    fn the_code_does_not_let_in_who_cannot_work_is_a_member_or_was_removed_by_an_admin() {
+        let acme = Organization::new();
+        let marta = acme.member();
+        let luis = acme.member();
+        let (mut project, mut members) = project_of(&acme, &marta);
+
+        assert_eq!(
+            project.join_with_code(&members, &expelled(&luis), false, new_id(), later()),
+            Err(MembersViolation::NotInOrganization)
+        );
+        assert_eq!(
+            project.join_with_code(&members, &luis, true, new_id(), later()),
+            Err(MembersViolation::RemovedByAdmin)
+        );
+        add(&mut project, &mut members, &luis, Role::ReadOnly);
+        // Already a member: that answer first, whatever happened before.
+        assert_eq!(
+            project.join_with_code(&members, &luis, true, new_id(), later()),
+            Err(MembersViolation::AlreadyMember)
+        );
+        assert_eq!(project.members_revision(), 2);
+    }
+
+    #[test]
+    fn joining_with_the_code_replaces_a_membership_of_before_a_readmission() {
+        let acme = Organization::new();
+        let marta = acme.member();
+        let luis = acme.member();
+        let (mut project, mut members) = project_of(&acme, &marta);
+        add(&mut project, &mut members, &luis, Role::Admin);
+        let before = members[1].clone();
+
+        let again = readmitted(&luis);
+        let update = project
+            .join_with_code(&members, &again, false, new_id(), later())
+            .unwrap();
+
+        let [
+            MembershipChange::Removed(removed),
+            MembershipChange::Added(added),
+        ] = &update.changes[..]
+        else {
+            panic!("expected a removal and an addition: {update:?}");
+        };
+        assert_eq!(removed, &before);
+        assert_eq!(added.role(), Role::Member);
+        assert_eq!(added.admission(), again.admission());
     }
 
     #[test]

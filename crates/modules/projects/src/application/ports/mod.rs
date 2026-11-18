@@ -35,6 +35,25 @@ pub enum CreateProjectOutcome {
     /// the organization ([`OrganizationStanding`]): it may not work there,
     /// or not within the admission it was granted in. Nothing was saved.
     NotInOrganization,
+    /// Another project of the server already has that code (E3-5), so
+    /// nothing was saved: generate another one.
+    CodeTaken,
+}
+
+/// What happened when trying to save a new code of a project (E3-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveCodeOutcome {
+    Saved,
+    /// The members of the project, or its code, changed since it was read:
+    /// nothing was saved.
+    Stale,
+    /// Another project of the server already has that code: nothing was
+    /// saved; generate another one.
+    CodeTaken,
+    /// The membership the actor was authorized with no longer counts under
+    /// this module's copy: it was expelled, or readmitted, after the use
+    /// case checked it. Nothing was saved.
+    AuthorityLost,
 }
 
 /// What happened when trying to save a change of the members of a project.
@@ -82,6 +101,11 @@ pub trait ProjectRepository {
     /// counts under this module's copy of the organization, or the answer
     /// is [`CreateProjectOutcome::NotInOrganization`] and nothing is stored.
     ///
+    /// A code belongs to one project of the whole server (E3-5): a code that
+    /// another project has gets [`CreateProjectOutcome::CodeTaken`] and
+    /// nothing is stored, checked in the same atomic operation. The key is
+    /// checked first.
+    ///
     /// A membership of another project, or one whose role is not
     /// [`crate::domain::Role::Admin`], is an error and stores nothing: a project is never
     /// born without an admin (E3-3).
@@ -103,6 +127,21 @@ pub trait ProjectRepository {
         organization: OrganizationId,
         key: &ProjectKey,
     ) -> impl Future<Output = Result<Option<Project>, StorageError>> + Send;
+
+    /// The project with this code, in any organization (E3-5).
+    fn find_by_code(
+        &self,
+        code: &ProjectCode,
+    ) -> impl Future<Output = Result<Option<Project>, StorageError>> + Send;
+
+    /// Whether an admin of the project removed the account from it
+    /// ([`MembershipChange::RemovedByAdmin`]) and nobody added it again
+    /// since: then its code does not let the account in (E3-5, D33).
+    fn was_removed_by_admin(
+        &self,
+        project: ProjectId,
+        account: AccountId,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
 
     /// The membership of the account in the project, if it has one.
     fn find_membership(
@@ -170,6 +209,11 @@ pub trait ProjectRepository {
     ///
     /// A change of a membership of another project is an error and stores
     /// nothing.
+    ///
+    /// A [`MembershipChange::RemovedByAdmin`] membership is deleted and its
+    /// account remembered as removed by an admin, until a
+    /// [`MembershipChange::Added`] one of the same account and project
+    /// forgets it ([`Self::was_removed_by_admin`], E3-5).
     fn save_members(
         &self,
         project: &Project,
@@ -177,6 +221,27 @@ pub trait ProjectRepository {
         events: &[ProjectEvent],
         authority: Option<&Membership>,
     ) -> impl Future<Output = Result<SaveMembersOutcome, StorageError>> + Send;
+
+    /// Saves the new code of a project that is already stored (E3-5): the
+    /// code, the members revision, the update instant and the events, in one
+    /// transaction. Nothing else of the project is saved.
+    ///
+    /// Optimistic locking, as in [`Self::save_members`]: only when the stored
+    /// project is exactly one members revision behind `project`, or the
+    /// answer is [`SaveCodeOutcome::Stale`]. A code that another project of
+    /// the server has gets [`SaveCodeOutcome::CodeTaken`]. `authority` is the
+    /// membership of the project the actor was authorized with, which must
+    /// still count under this module's copy, or the answer is
+    /// [`SaveCodeOutcome::AuthorityLost`]. All of it is checked in the same
+    /// atomic operation as the save, and nothing is stored unless the answer
+    /// is [`SaveCodeOutcome::Saved`]. A membership of another project is an
+    /// error.
+    fn save_code(
+        &self,
+        project: &Project,
+        events: &[ProjectEvent],
+        authority: &Membership,
+    ) -> impl Future<Output = Result<SaveCodeOutcome, StorageError>> + Send;
 
     /// Stores this module's copy of whether an account may work in an
     /// organization (D25), only if it [supersedes](OrganizationStanding::supersedes)

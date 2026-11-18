@@ -13,7 +13,7 @@ use crate::domain::{
 /// Saves the update and publishes its events once stored. `authority` is
 /// the membership the actor was authorized with, which the storage checks
 /// again in the same atomic save (D25); a reaction has none.
-async fn save_and_publish<P, E>(
+pub(super) async fn save_and_publish<P, E>(
     projects: &P,
     events: &E,
     project: &Project,
@@ -180,7 +180,8 @@ where
                 MembersViolation::NotMember
                 | MembersViolation::LastAdmin
                 | MembersViolation::StillValid
-                | MembersViolation::SameRole => AddProjectMemberError::Changed,
+                | MembersViolation::SameRole
+                | MembersViolation::RemovedByAdmin => AddProjectMemberError::Changed,
             })?;
         let added = update
             .changes
@@ -322,7 +323,8 @@ where
                 MembersViolation::AlreadyMember
                 | MembersViolation::NotInOrganization
                 | MembersViolation::StillValid
-                | MembersViolation::SameRole => RemoveProjectMemberError::Changed,
+                | MembersViolation::SameRole
+                | MembersViolation::RemovedByAdmin => RemoveProjectMemberError::Changed,
             })?;
         match save_and_publish(
             self.projects,
@@ -466,7 +468,8 @@ where
                 // nor revokes anybody.
                 MembersViolation::AlreadyMember
                 | MembersViolation::NotInOrganization
-                | MembersViolation::StillValid => ChangeProjectMemberRoleError::Changed,
+                | MembersViolation::StillValid
+                | MembersViolation::RemovedByAdmin => ChangeProjectMemberRoleError::Changed,
             })?;
         let changed = update
             .changes
@@ -641,7 +644,8 @@ where
                     MembersViolation::LastAdmin
                     | MembersViolation::AlreadyMember
                     | MembersViolation::NotInOrganization
-                    | MembersViolation::SameRole,
+                    | MembersViolation::SameRole
+                    | MembersViolation::RemovedByAdmin,
                 ) => {
                     return Err(RemoveFromOrganizationProjectsError::NoOwner);
                 }
