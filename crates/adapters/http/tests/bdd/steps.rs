@@ -17,6 +17,7 @@ use ceiba_identity::domain::{
     Account, AccountId, OrganizationId, OrganizationMember, OrganizationRole, TeamCode, Username,
 };
 use ceiba_kernel::{Clock, Id, Timestamp};
+use ceiba_projects::domain::ProjectCode;
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 use serde_json::{Value, json};
@@ -1913,4 +1914,53 @@ async fn removes_member(world: &mut HttpWorld, actor: String, username: String, 
         format!("{}/members/{account_id}", project_path(world, &key)),
     );
     world.last = Some(send_from(world, &actor, call).await);
+}
+
+#[given(expr = "que {string} quitó a {string} del proyecto {string}")]
+async fn removed_member(world: &mut HttpWorld, actor: String, username: String, key: String) {
+    let account_id = account_id_text(world, &username).await;
+    let call = Call::new(
+        Method::DELETE,
+        format!("{}/members/{account_id}", project_path(world, &key)),
+    );
+    let answer = send_from(world, &actor, call).await;
+    assert_eq!(answer.status, 204, "{}", answer.text);
+}
+
+// ---------------------------------------------------------------------------
+// The code of a project (E3-5)
+// ---------------------------------------------------------------------------
+
+#[given(expr = "que el próximo código de proyecto generado es {string}")]
+async fn next_project_code(world: &mut HttpWorld, code: String) {
+    world
+        .ports
+        .project_codes
+        .queue(ProjectCode::parse(&code).unwrap());
+}
+
+#[when(expr = "{string} consulta el código del proyecto {string}")]
+async fn views_project_code(world: &mut HttpWorld, username: String, key: String) {
+    let call = Call::new(Method::GET, format!("{}/code", project_path(world, &key)));
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[when(expr = "{string} regenera el código del proyecto {string}")]
+async fn regenerates_project_code(world: &mut HttpWorld, username: String, key: String) {
+    let call = Call::new(Method::POST, format!("{}/code", project_path(world, &key)));
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[then(expr = "la respuesta trae el código del proyecto {string}")]
+async fn answer_has_project_code(world: &mut HttpWorld, code: String) {
+    assert_eq!(last_json(world)["code"], json!(code));
+}
+
+#[when(expr = "{string} entra con el código de proyecto {string}")]
+async fn joins_with_project_code(world: &mut HttpWorld, username: String, code: String) {
+    let call = Call {
+        body: Some(json!({ "code": code })),
+        ..Call::new(Method::POST, format!("{}/join", projects_path(world)))
+    };
+    world.last = Some(send_from(world, &username, call).await);
 }

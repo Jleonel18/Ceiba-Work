@@ -23,10 +23,13 @@ use ceiba_identity::domain::{
     EmailViolation, OrganizationNameViolation, PasswordPolicyViolation, UsernameViolation,
 };
 use ceiba_kernel::Timestamp;
-use ceiba_projects::application::ports::StorageError as ProjectsStorageError;
+use ceiba_projects::application::ports::{
+    CodeGenerationError, StorageError as ProjectsStorageError,
+};
 use ceiba_projects::application::{
-    AddProjectMemberError, ChangeProjectMemberRoleError, CreateProjectError, ListMyProjectsError,
-    ListProjectMembersError, OpenProjectError, RemoveProjectMemberError,
+    AddProjectMemberError, ChangeProjectMemberRoleError, CreateProjectError,
+    JoinProjectWithCodeError, ListMyProjectsError, ListProjectMembersError, OpenProjectError,
+    RegenerateProjectCodeError, RemoveProjectMemberError, ViewProjectCodeError,
 };
 use ceiba_projects::domain::{ProjectKeyViolation, ProjectNameViolation};
 
@@ -58,6 +61,12 @@ impl From<StorageError> for ApiError {
 impl From<ProjectsStorageError> for ApiError {
     fn from(error: ProjectsStorageError) -> Self {
         Self::internal(format!("storage: {}", error.message))
+    }
+}
+
+impl From<CodeGenerationError> for ApiError {
+    fn from(error: CodeGenerationError) -> Self {
+        Self::internal(format!("security: {}", error.message))
     }
 }
 
@@ -334,6 +343,7 @@ impl From<CreateProjectError> for ApiError {
             CreateProjectError::Name(violation) => violation.into(),
             CreateProjectError::Key(violation) => violation.into(),
             CreateProjectError::KeyTaken => conflict("project_key_taken"),
+            CreateProjectError::CodeGeneration(error) => error.into(),
             CreateProjectError::Storage(error) => error.into(),
         }
     }
@@ -406,6 +416,45 @@ impl From<RemoveProjectMemberError> for ApiError {
             RemoveProjectMemberError::LastAdmin => conflict("last_project_admin"),
             RemoveProjectMemberError::Changed => changed_meanwhile(),
             RemoveProjectMemberError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ViewProjectCodeError> for ApiError {
+    fn from(error: ViewProjectCodeError) -> Self {
+        match error {
+            ViewProjectCodeError::NotAllowed => Self::not_allowed(),
+            ViewProjectCodeError::NotFound => project_not_found(),
+            ViewProjectCodeError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<RegenerateProjectCodeError> for ApiError {
+    fn from(error: RegenerateProjectCodeError) -> Self {
+        match error {
+            RegenerateProjectCodeError::NotAllowed => Self::not_allowed(),
+            RegenerateProjectCodeError::NotFound => project_not_found(),
+            RegenerateProjectCodeError::Changed => changed_meanwhile(),
+            RegenerateProjectCodeError::CodeGeneration(error) => error.into(),
+            RegenerateProjectCodeError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<JoinProjectWithCodeError> for ApiError {
+    fn from(error: JoinProjectWithCodeError) -> Self {
+        match error {
+            JoinProjectWithCodeError::NotAllowed => Self::not_allowed(),
+            // The same answer for a code that does not exist, that is of
+            // another organization or that was regenerated (D33).
+            JoinProjectWithCodeError::WrongCode => unprocessable("invalid_project_code"),
+            JoinProjectWithCodeError::AlreadyMember => conflict("already_project_member"),
+            JoinProjectWithCodeError::Removed => {
+                Self::new(StatusCode::FORBIDDEN, "removed_from_project")
+            }
+            JoinProjectWithCodeError::Changed => changed_meanwhile(),
+            JoinProjectWithCodeError::Storage(error) => error.into(),
         }
     }
 }

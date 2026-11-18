@@ -31,6 +31,7 @@ use ceiba_projects::application::{CreateProject, CreateProjectCommand};
 use ceiba_projects::domain::{
     AccountId, OrganizationId, Project, ProjectId, ProjectTemplate, Role,
 };
+use ceiba_security::RandomProjectCodeGenerator;
 use ceiba_server::{
     DATABASE_URL, DeliveryWaker, INSECURE_COOKIES, IdentityOrganizationAccess, ServerConfig,
     config_from,
@@ -424,6 +425,7 @@ async fn team_with_a_project(server: &RunningServer) -> Team {
         &DeliveryWaker::new(),
         &SystemClock,
         &UuidV7Generator::new(SystemClock),
+        &RandomProjectCodeGenerator,
     )
     .execute(
         member,

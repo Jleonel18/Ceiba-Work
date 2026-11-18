@@ -12,7 +12,10 @@ use ceiba_projects::application::ports::{
     EventPublisher as ProjectsEventPublisher, StorageError as ProjectsStorageError,
 };
 use ceiba_projects::domain::ProjectEvent;
-use ceiba_security::{Argon2idPasswordHasher, RandomSessionTokens, RandomTeamCodeGenerator};
+use ceiba_security::{
+    Argon2idPasswordHasher, RandomProjectCodeGenerator, RandomSessionTokens,
+    RandomTeamCodeGenerator,
+};
 use ceiba_storage_sql::postgres::{
     PostgresAccountRepository, PostgresKnownDeviceRepository, PostgresLoginAttemptRepository,
     PostgresOrganizationRepository, PostgresPasswordResetRepository, PostgresProjectRepository,
@@ -84,6 +87,7 @@ pub struct ServerPorts {
     hasher: YieldingPasswordHasher<Argon2idPasswordHasher>,
     tokens: RandomSessionTokens,
     team_codes: RandomTeamCodeGenerator,
+    project_codes: RandomProjectCodeGenerator,
     events: DeliveryWaker,
     clock: SystemClock,
     ids: UuidV7Generator<SystemClock>,
@@ -105,6 +109,7 @@ impl ServerPorts {
             hasher: YieldingPasswordHasher::new(Argon2idPasswordHasher::default()),
             tokens: RandomSessionTokens,
             team_codes: RandomTeamCodeGenerator,
+            project_codes: RandomProjectCodeGenerator,
             events: waker,
             clock: SystemClock,
             ids: UuidV7Generator::new(SystemClock),
@@ -170,6 +175,7 @@ impl ProjectPorts for ServerPorts {
     // The same waker as identity's: any stored event shortens the wait of
     // the delivery (D29).
     type ProjectEvents = DeliveryWaker;
+    type ProjectCodes = RandomProjectCodeGenerator;
 
     fn projects(&self) -> &Self::Projects {
         &self.projects
@@ -179,5 +185,8 @@ impl ProjectPorts for ServerPorts {
     }
     fn project_events(&self) -> &Self::ProjectEvents {
         &self.events
+    }
+    fn project_codes(&self) -> &Self::ProjectCodes {
+        &self.project_codes
     }
 }

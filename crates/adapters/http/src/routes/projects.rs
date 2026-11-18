@@ -1,5 +1,6 @@
-//! `/organizations/{org}/projects`: creating and opening projects and
-//! managing their members (E2-1, E2-2, E3-1, E3-2; D30).
+//! `/organizations/{org}/projects`: creating and opening projects,
+//! managing their members and joining them with their code (E2-1, E2-2,
+//! E3-1, E3-2, E3-5; D30, D33).
 //!
 //! The project and the account go by identifier in the path, which is what
 //! the use cases receive; the adapter never resolves a key or a username.
@@ -8,8 +9,9 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderName, StatusCode};
 use ceiba_projects::application::{
-    AddProjectMember, ChangeProjectMemberRole, CreateProject, CreateProjectCommand, ListMyProjects,
-    ListProjectMembers, OpenProject, RemoveProjectMember,
+    AddProjectMember, ChangeProjectMemberRole, CreateProject, CreateProjectCommand,
+    JoinProjectWithCode, ListMyProjects, ListProjectMembers, OpenProject, RegenerateProjectCode,
+    RemoveProjectMember, ViewProjectCode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +54,7 @@ pub(crate) async fn create<P: ProjectPorts>(
         ports.project_events(),
         ports.clock(),
         ports.ids(),
+        ports.project_codes(),
     )
     .execute(
         wire::project_actor(session.account_id),
@@ -290,4 +293,107 @@ pub(crate) async fn remove_member<P: ProjectPorts>(
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize)]
+pub(crate) struct CodeResponse {
+    /// As it is shared: `H4NP-7WQC-3MXE`.
+    code: String,
+}
+
+/// `GET /organizations/{org}/projects/{project}/code`: an admin of the
+/// project reads its code to share it (E3-5).
+pub(crate) async fn view_code<P: ProjectPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams((organization, project)): PathParams<(String, String)>,
+) -> Result<([(HeaderName, String); 1], Json<CodeResponse>), ApiError> {
+    let organization = wire::project_organization_id(&organization)?;
+    let project = wire::project_id(&project)?;
+    let ports = &*state.ports;
+    let code = ViewProjectCode::new(ports.projects(), ports.organization_access())
+        .execute(
+            wire::project_actor(session.account_id),
+            organization,
+            project,
+        )
+        .await?;
+    Ok((
+        [session::no_store()],
+        Json(CodeResponse {
+            code: code.to_string(),
+        }),
+    ))
+}
+
+/// `POST /organizations/{org}/projects/{project}/code`: an admin of the
+/// project regenerates its code and gets the new one (E3-5).
+pub(crate) async fn regenerate_code<P: ProjectPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams((organization, project)): PathParams<(String, String)>,
+) -> Result<([(HeaderName, String); 1], Json<CodeResponse>), ApiError> {
+    let organization = wire::project_organization_id(&organization)?;
+    let project = wire::project_id(&project)?;
+    let ports = &*state.ports;
+    let code = RegenerateProjectCode::new(
+        ports.projects(),
+        ports.organization_access(),
+        ports.project_events(),
+        ports.clock(),
+        ports.ids(),
+        ports.project_codes(),
+    )
+    .execute(
+        wire::project_actor(session.account_id),
+        organization,
+        project,
+    )
+    .await?;
+    Ok((
+        [session::no_store()],
+        Json(CodeResponse {
+            code: code.to_string(),
+        }),
+    ))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct JoinRequest {
+    /// As the person typed it: any case, with or without the hyphens.
+    code: String,
+}
+
+/// `POST /organizations/{org}/projects/join`: a member of the organization
+/// joins one of its projects with the project's code, as `member` (E3-5).
+/// The answer is the project, as when opening it.
+pub(crate) async fn join<P: ProjectPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams(organization): PathParams<String>,
+    JsonBody(request): JsonBody<JoinRequest>,
+) -> Result<(StatusCode, [(HeaderName, String); 1], Json<ProjectResponse>), ApiError> {
+    let organization = wire::project_organization_id(&organization)?;
+    let ports = &*state.ports;
+    let joined = JoinProjectWithCode::new(
+        ports.projects(),
+        ports.organization_access(),
+        ports.project_events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(
+        wire::project_actor(session.account_id),
+        organization,
+        &request.code,
+    )
+    .await?;
+    let body = ProjectResponse {
+        project_id: wire::id(joined.project.id().as_id()),
+        key: joined.project.key().as_str().to_owned(),
+        name: joined.project.name().as_str().to_owned(),
+        template: wire::project_template(joined.project.template()),
+        role: wire::project_role(joined.role),
+    };
+    Ok((StatusCode::CREATED, [session::no_store()], Json(body)))
 }

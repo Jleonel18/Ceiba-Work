@@ -1,6 +1,6 @@
 [package]
 name = "ceiba-security"
-description = "Security adapters: Argon2id password hashing, session tokens and random team codes."
+description = "Security adapters: Argon2id password hashing, session tokens and random team and project codes."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,6 +13,7 @@ workspace = true
 argon2.workspace = true
 blake2.workspace = true
 ceiba-identity.workspace = true
+ceiba-projects.workspace = true
 getrandom.workspace = true
 
 [dev-dependencies]

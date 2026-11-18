@@ -125,8 +125,16 @@ fn with_session<P: ProjectPorts>() -> Router<AppState<P>> {
             get(projects::list::<P>).post(projects::create::<P>),
         )
         .route(
+            "/organizations/{org}/projects/join",
+            post(projects::join::<P>),
+        )
+        .route(
             "/organizations/{org}/projects/{project}",
             get(projects::open::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/code",
+            get(projects::view_code::<P>).post(projects::regenerate_code::<P>),
         )
         .route(
             "/organizations/{org}/projects/{project}/members",
