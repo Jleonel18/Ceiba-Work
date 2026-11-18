@@ -5,6 +5,7 @@ colors:
   orange: "#c24c1c"
   orange-ink: "#9a3a13"
   green: "#3f9a5b"
+  signal: "#a3262a"
   ink: "#1b1b1a"
   ink-2: "#5c5c58"
   ink-3: "#646460"
@@ -86,12 +87,36 @@ components:
     rounded: "{rounded.md}"
     padding: "0 14px"
     height: "50px"
+  input-code:
+    backgroundColor: "{colors.white}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.md}"
+    padding: "0 14px"
+    height: "50px"
   input-search:
     backgroundColor: "{colors.white}"
     textColor: "{colors.ink}"
     rounded: "{rounded.md}"
     padding: "0 14px"
     height: "44px"
+  button-secondary:
+    backgroundColor: "{colors.white}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    rounded: "{rounded.md}"
+    padding: "12px 20px"
+  dialog:
+    backgroundColor: "{colors.white}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.xl}"
+  dialog-footer:
+    backgroundColor: "{colors.panel}"
+    padding: "16px 32px"
+  notice:
+    backgroundColor: "{colors.panel}"
+    textColor: "{colors.ink-2}"
+    rounded: "{rounded.lg}"
+    padding: "14px 16px"
   tab:
     textColor: "{colors.ink-2}"
     rounded: "{rounded.sm}"
@@ -179,6 +204,7 @@ Una paleta de aparato: neutros cálidos casi sin croma, un naranja de encendido 
 ### Secondary
 
 - **Verde en marcha** (green): estado vivo o correcto (servidor conectado, sesión que dura 30 días) y el punto de papel «miembro». Nunca como acción.
+- **Rojo de señal** (signal): errores, y nada más: el punto de un aviso de error, el texto del error bajo un campo y el borde del campo que no vale. Alcanza 7,3:1 sobre blanco y 6,8:1 sobre el panel. Es más oscuro y más frío que el naranja para no confundirse con la acción principal.
 
 ### Neutral
 
@@ -241,10 +267,11 @@ Sistema híbrido de tonos y sombras cortas. La profundidad principal es tonal: c
 - **Bandeja** (`box-shadow: 0 0 0 1px #d4d4ce, 0 8px 24px -16px rgba(0,0,0,.25)`): la tabla, la superficie de trabajo principal.
 - **Tecla de encendido** (`box-shadow: 0 1px 0 #9a3a13, 0 4px 10px -4px rgba(194,76,28,.6)`): el botón principal; canto tostado de un píxel y un halo naranja corto debajo.
 - **Halo de foco** (`box-shadow: 0 0 0 3px rgba(194,76,28,.18)`): campo de texto con foco, junto al borde en tinta.
+- **Modal** (`box-shadow: 0 0 0 1px #d4d4ce, 0 28px 56px -28px rgba(27,27,26,.45), 0 2px 6px rgba(27,27,26,.06)`): la única pieza que flota de verdad, sobre un velo de tinta al 42 %.
 
 ### Named Rules
 
-**La Regla de la Bandeja.** La superficie de trabajo (la tabla) es la única pieza con sombra de distancia; el resto se distingue por tono y contorno.
+**La Regla de la Bandeja.** La superficie de trabajo (la tabla) es la única pieza en reposo con sombra de distancia; el resto se distingue por tono y contorno. Un modal abierto queda por encima de todo con su propia sombra.
 
 ## Shapes
 
@@ -258,7 +285,9 @@ Una tecla física: sólida, de canto marcado, sin brillo.
 
 - **Shape:** esquinas suaves (8px; 10px en el botón de ancho completo de la entrada).
 - **Primary:** fondo naranja, texto blanco 600, 12px 20px de relleno, icono de trazo blanco opcional a la izquierda (acción) o a la derecha (avance). En la entrada ocupa todo el ancho con 52px de alto.
-- **Hover / Focus:** foco de teclado con contorno de 2px en tinta separado 3px. El hover no está dibujado en los mockups.
+- **Secondary:** fondo blanco, texto en tinta 600, contorno de regla con un canto inferior de un píxel; hover en panel. Para «Cancelar» y acciones de apoyo («Unirme con un código»).
+- **Hover / Focus:** el principal se oscurece a `#b14417`; foco de teclado con contorno de 2px en tinta separado 3px.
+- **Enviando:** el botón principal se aclara (`#cf7651`), queda `aria-disabled`, cambia su texto a la acción en curso («Uniendo…», «Creando…») con un giro de trazo de 14px, y los campos pasan a solo lectura. El giro se detiene con `prefers-reduced-motion`.
 - **Enlace de acción:** texto en tinta 600 sin subrayado («Abrir», «Volver a él»), alineado a la derecha de la fila.
 
 ### Chips / Filters
@@ -281,7 +310,24 @@ Una tecla física: sólida, de canto marcado, sin brillo.
 - **Style:** superficie blanca, borde de regla de 1px, esquinas de 8px, 50px de alto (44px en búsqueda), icono de trazo a la izquierda en ink-3, texto en 16px (15px en búsqueda). Rótulo con etiqueta de función 8px por encima.
 - **Focus:** el borde pasa a tinta con halo de foco de 3px.
 - **Contraseña:** botón de ojo de 32px, esquinas de 6px, foco con contorno en tinta.
-- **Error / Disabled:** por diseñar (errores de inicio de sesión, límites de intentos y servidor ocupado están abiertos).
+- **Error:** borde en rojo de señal y, debajo, el mensaje en rojo de señal 500 de 13px con un punto de 8px. El mensaje nombra el problema y cómo arreglarlo. Se muestra al enviar, no mientras se escribe.
+- **Ayuda:** texto ink-2 de 13px bajo el campo, donde va el error cuando lo hay.
+- **Solo lectura:** fondo de panel y texto ink-2.
+- **Código:** 18px 600, en mayúsculas y con 0.14em de espaciado, para códigos de equipo y de proyecto. La clave del proyecto usa un campo de 200px en 700 y mayúsculas.
+- **Contador:** cifras tabulares ink-3 a la derecha del rótulo («12 / 80»); pasa a rojo de señal al superar el límite.
+
+### Dialogs
+
+Un modal solo para una tarea corta que interrumpe a propósito: unirse a un proyecto, crear un proyecto.
+
+- **Shape:** superficie blanca con esquinas de 12px y sombra de modal, sobre un velo de tinta al 42 %. Ancho fijo según la tarea (480px para un campo, 560px para un formulario).
+- **Cabecera:** título de 24px 600 (-0.02em) con una frase de ayuda ink-2 debajo, y a la derecha un botón ✕ de 32px (trazo de 1.8px).
+- **Cuerpo:** 24px 32px de relleno, 22px entre campos.
+- **Pie:** franja de panel con regla superior; «Cancelar» (secundario) y la acción principal naranja, alineados a la derecha.
+- **Aviso:** caja de panel con contorno de regla y esquinas de 10px: punto de 10px y frase en tinta 600 seguida de la explicación en ink-2. Rojo de señal si es un error, verde si no lo es («Ya eres miembro»).
+- **Movimiento:** entra subiendo 8px en 220ms con curva de salida exponencial; sin movimiento con `prefers-reduced-motion`.
+- **Teclado:** se abre con `showModal()`, el foco va al primer campo, Escape cierra y el foco vuelve al botón que lo abrió.
+- **Opción única:** un grupo de radio se muestra como pieza blanca con contorno en tinta y punto de radio dibujado (plantilla Scrum).
 
 ### Navigation
 
@@ -315,7 +361,8 @@ Campo de puntos tipo rejilla de altavoz en una cuadrícula regular (paso de 13px
 
 - **Don't** uses una barra lateral oscura, un acento morado ni Inter como fuente única: es el gestor de proyectos por defecto que este mundo rechaza.
 - **Don't** caigas en la casa crema y terracota de las herramientas de IA.
-- **Don't** uses el naranja para enlaces, fondos de sección, titulares o estados de error.
+- **Don't** uses el naranja para enlaces, fondos de sección, titulares o estados de error; los errores van en rojo de señal.
+- **Don't** uses el rojo de señal para nada que no sea un error.
 - **Don't** pongas un antetítulo en mayúsculas encima de un titular; las etiquetas nombran funciones.
 - **Don't** saques el campo oscuro de la pantalla de entrada.
 - **Don't** muestres un punto de estado sin su texto.
