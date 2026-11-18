@@ -2,6 +2,7 @@
 //! with the changes of D32: no search, no template or member columns, and
 //! «Unirme con un código» next to «Crear proyecto».
 
+use crate::app::Ticket;
 use crate::gateway::{ProjectId, ProjectRole, ProjectSummary};
 use crate::screens::create::CreateDialog;
 use crate::screens::join::JoinDialog;
@@ -50,6 +51,8 @@ pub enum Dialog {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectList {
     pub(crate) status: ListStatus,
+    /// The load on its way, if any: an answer to an older one is dropped.
+    pub(crate) loading: Option<Ticket>,
     pub(crate) filter: RoleFilter,
     pub(crate) dialog: Option<Dialog>,
     /// The project last opened in this browser, if one is remembered.
@@ -60,6 +63,7 @@ impl Default for ProjectList {
     fn default() -> Self {
         Self {
             status: ListStatus::Loading,
+            loading: None,
             filter: RoleFilter::All,
             dialog: None,
             last_opened: None,

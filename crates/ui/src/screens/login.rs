@@ -1,5 +1,7 @@
 //! Sign in (E1-3), as approved in `docs/mockups/login.html` (D32).
 
+use crate::app::Ticket;
+
 /// A field of the form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoginField {
@@ -35,7 +37,8 @@ pub enum LoginLink {
 pub struct LoginForm {
     pub(crate) username: String,
     pub(crate) password: String,
-    pub(crate) sending: bool,
+    /// The attempt on its way, if any: only its answer counts.
+    pub(crate) pending: Option<Ticket>,
     pub(crate) missing: Option<LoginField>,
     pub(crate) notice: Option<LoginNotice>,
 }
@@ -51,7 +54,7 @@ impl LoginForm {
 
     /// Waiting for the answer: «Entrar» cannot be pressed meanwhile.
     pub fn is_sending(&self) -> bool {
-        self.sending
+        self.pending.is_some()
     }
 
     /// The first empty field, marked when «Entrar» was pressed.

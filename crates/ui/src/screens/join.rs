@@ -1,6 +1,8 @@
 //! The dialog to join a project with its code (E3-5), as approved in
 //! `docs/mockups/unirse-con-codigo.html` (D32).
 
+use crate::app::Ticket;
+
 /// Why the code did not let the person in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JoinNotice {
@@ -18,7 +20,8 @@ pub enum JoinNotice {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JoinDialog {
     pub(crate) code: String,
-    pub(crate) sending: bool,
+    /// The attempt on its way, if any: only its answer counts.
+    pub(crate) pending: Option<Ticket>,
     pub(crate) missing: bool,
     pub(crate) notice: Option<JoinNotice>,
 }
@@ -30,7 +33,7 @@ impl JoinDialog {
     }
 
     pub fn is_sending(&self) -> bool {
-        self.sending
+        self.pending.is_some()
     }
 
     /// «Unirme» was pressed with no code.

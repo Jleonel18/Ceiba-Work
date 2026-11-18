@@ -128,8 +128,8 @@ fn these_projects(world: &mut UiWorld, organization: String, step: &Step) {
         .expect("the third column names whose role it is")
         .to_owned();
     for row in &rows[1..] {
-        world.server.add_project(&organization, &row[0], &row[1]);
-        world.server.with_project(&row[0], |project| {
+        let id = world.server.add_project(&organization, &row[0], &row[1]);
+        world.server.with_project_id(&id, |project| {
             project
                 .members
                 .insert(SOMEONE_ELSE.to_owned(), ProjectRole::Admin);
@@ -142,8 +142,8 @@ fn these_projects(world: &mut UiWorld, organization: String, step: &Step) {
 
 #[given(regex = r#"^que en "([^"]*)" existe el proyecto "([^"]*)" · "([^"]*)"$"#)]
 fn a_project(world: &mut UiWorld, organization: String, key: String, name: String) {
-    world.server.add_project(&organization, &key, &name);
-    world.server.with_project(&key, |project| {
+    let id = world.server.add_project(&organization, &key, &name);
+    world.server.with_project_id(&id, |project| {
         project
             .members
             .insert(SOMEONE_ELSE.to_owned(), ProjectRole::Admin);

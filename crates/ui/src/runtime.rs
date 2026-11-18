@@ -12,9 +12,11 @@ pub async fn perform<G: Gateway, S: Storage>(
     command: Command,
 ) -> Option<Msg> {
     let msg = match command {
-        Command::LogIn { username, password } => {
-            Msg::LoggedIn(gateway.log_in(&username, &password).await)
-        }
+        Command::LogIn {
+            ticket,
+            username,
+            password,
+        } => Msg::LoggedIn(ticket, gateway.log_in(&username, &password).await),
         Command::LoadMe => Msg::MeLoaded(gateway.me().await),
         Command::LoadLastOpened {
             username,
@@ -28,18 +30,18 @@ pub async fn perform<G: Gateway, S: Storage>(
             storage.remember_last_opened(&username, &organization, &project);
             return None;
         }
-        Command::ListProjects(organization) => {
-            Msg::ProjectsLoaded(gateway.list_projects(&organization).await)
+        Command::ListProjects(ticket, organization) => {
+            Msg::ProjectsLoaded(ticket, gateway.list_projects(&organization).await)
         }
-        Command::OpenProject(organization, project) => {
-            let answer = gateway.open_project(&organization, &project).await;
-            Msg::ProjectOpened(project, answer)
+        Command::OpenProject(ticket, organization, project) => {
+            Msg::ProjectOpened(ticket, gateway.open_project(&organization, &project).await)
         }
-        Command::CreateProject(organization, project) => {
-            Msg::Created(gateway.create_project(&organization, &project).await)
-        }
-        Command::JoinProject(organization, code) => {
-            Msg::Joined(gateway.join_project(&organization, &code).await)
+        Command::CreateProject(ticket, organization, project) => Msg::Created(
+            ticket,
+            gateway.create_project(&organization, &project).await,
+        ),
+        Command::JoinProject(ticket, organization, code) => {
+            Msg::Joined(ticket, gateway.join_project(&organization, &code).await)
         }
     };
     Some(msg)

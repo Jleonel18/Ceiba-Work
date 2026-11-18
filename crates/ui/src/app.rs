@@ -40,6 +40,12 @@ pub enum Screen {
     },
 }
 
+/// Names one attempt of a call. The calls run at the same time and their
+/// answers may arrive in any order, so an answer only counts while its
+/// attempt is still the one the screen waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Ticket(u64);
+
 /// Something the person did, or the answer to a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Msg {
@@ -72,19 +78,35 @@ pub enum Msg {
     DialogClosed,
 
     // Answers.
-    LoggedIn(Result<(), GatewayError>),
+    LoggedIn(Ticket, Result<(), GatewayError>),
     MeLoaded(Result<Me, GatewayError>),
     LastOpenedLoaded(Option<ProjectId>),
-    ProjectsLoaded(Result<Vec<ProjectSummary>, GatewayError>),
-    ProjectOpened(ProjectId, Result<OpenedProject, GatewayError>),
-    Joined(Result<OpenedProject, GatewayError>),
-    Created(Result<ProjectId, GatewayError>),
+    ProjectsLoaded(Ticket, Result<Vec<ProjectSummary>, GatewayError>),
+    ProjectOpened(Ticket, Result<OpenedProject, GatewayError>),
+    Joined(Ticket, Result<OpenedProject, GatewayError>),
+    Created(Ticket, Result<ProjectId, GatewayError>),
+}
+
+impl Msg {
+    /// A step the person takes from one page to another, which the address
+    /// bar keeps as a new entry of the history. Everything else, such as a
+    /// redirection or the answer to a call, only corrects the address.
+    pub fn is_step(&self) -> bool {
+        matches!(
+            self,
+            Self::Navigate(_)
+                | Self::OpenPressed(_)
+                | Self::BackToLastOpenedPressed
+                | Self::Created(_, Ok(_))
+        )
+    }
 }
 
 /// Something to carry out outside the state: a call or the browser storage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     LogIn {
+        ticket: Ticket,
         username: String,
         password: String,
     },
@@ -98,10 +120,10 @@ pub enum Command {
         organization: OrganizationId,
         project: ProjectId,
     },
-    ListProjects(OrganizationId),
-    OpenProject(OrganizationId, ProjectId),
-    CreateProject(OrganizationId, NewProject),
-    JoinProject(OrganizationId, String),
+    ListProjects(Ticket, OrganizationId),
+    OpenProject(Ticket, OrganizationId, ProjectId),
+    CreateProject(Ticket, OrganizationId, NewProject),
+    JoinProject(Ticket, OrganizationId, String),
 }
 
 /// The state of the interface.
@@ -112,6 +134,9 @@ pub struct App {
     session: Option<Session>,
     screen: Screen,
     last_opened: Option<ProjectId>,
+    /// The attempt to open the project on screen, while it loads.
+    opening: Option<Ticket>,
+    next_ticket: u64,
 }
 
 impl App {
@@ -124,6 +149,8 @@ impl App {
             session: None,
             screen: Screen::Starting,
             last_opened: None,
+            opening: None,
+            next_ticket: 0,
         };
         (app, vec![Command::LoadMe])
     }
@@ -160,6 +187,11 @@ impl App {
         }
     }
 
+    fn ticket(&mut self) -> Ticket {
+        self.next_ticket += 1;
+        Ticket(self.next_ticket)
+    }
+
     /// Applies a message and answers the commands to carry out.
     pub fn update(&mut self, msg: Msg) -> Vec<Command> {
         match msg {
@@ -186,7 +218,7 @@ impl App {
                 Vec::new()
             }
             Msg::LogInPressed => self.log_in(),
-            Msg::LoggedIn(answer) => self.logged_in(answer),
+            Msg::LoggedIn(ticket, answer) => self.logged_in(ticket, answer),
             Msg::MeLoaded(answer) => self.me_loaded(answer),
             Msg::LastOpenedLoaded(project) => {
                 if let Screen::Projects(list) = &mut self.screen {
@@ -195,7 +227,7 @@ impl App {
                 self.last_opened = project;
                 Vec::new()
             }
-            Msg::ProjectsLoaded(answer) => self.projects_loaded(answer),
+            Msg::ProjectsLoaded(ticket, answer) => self.projects_loaded(ticket, answer),
             Msg::FilterChosen(filter) => {
                 if let Screen::Projects(list) = &mut self.screen {
                     list.filter = filter;
@@ -214,7 +246,7 @@ impl App {
                     None => Vec::new(),
                 }
             }
-            Msg::ProjectOpened(project, answer) => self.project_opened(project, answer),
+            Msg::ProjectOpened(ticket, answer) => self.project_opened(ticket, answer),
             Msg::JoinPressed => {
                 self.open_dialog(Dialog::Join(JoinDialog::default()));
                 Vec::new()
@@ -229,7 +261,7 @@ impl App {
                 Vec::new()
             }
             Msg::JoinSubmitted => self.join(),
-            Msg::Joined(answer) => self.joined(answer),
+            Msg::Joined(ticket, answer) => self.joined(ticket, answer),
             Msg::CreatePressed => {
                 self.open_dialog(Dialog::Create(CreateDialog::default()));
                 Vec::new()
@@ -237,7 +269,12 @@ impl App {
             Msg::CreateNameChanged(name) => {
                 if let Some(dialog) = self.create_dialog_mut() {
                     if !dialog.key_touched {
-                        dialog.key = suggest_key(&name);
+                        let suggested = suggest_key(&name);
+                        // A new key answers an error about the old one.
+                        if suggested != dialog.key {
+                            dialog.key_error = None;
+                        }
+                        dialog.key = suggested;
                     }
                     dialog.name = name;
                     dialog.name_error = None;
@@ -253,14 +290,14 @@ impl App {
                 Vec::new()
             }
             Msg::CreateSubmitted => self.create(),
-            Msg::Created(answer) => self.created(answer),
+            Msg::Created(ticket, answer) => self.created(ticket, answer),
             Msg::DialogClosed => {
                 if let Screen::Projects(list) = &mut self.screen {
                     // A request on its way keeps its dialog: its answer
                     // belongs there.
                     let sending = match &list.dialog {
-                        Some(Dialog::Join(dialog)) => dialog.sending,
-                        Some(Dialog::Create(dialog)) => dialog.sending,
+                        Some(Dialog::Join(dialog)) => dialog.is_sending(),
+                        Some(Dialog::Create(dialog)) => dialog.is_sending(),
                         None => false,
                     };
                     if !sending {
@@ -274,14 +311,19 @@ impl App {
 
     /// Shows the screen of the current route, as far as the session allows.
     fn enter(&mut self) -> Vec<Command> {
+        self.opening = None;
         let Some(session) = &self.session else {
-            // Still finding out whether there is a session: the answer
-            // decides where to go.
-            if self.screen == Screen::Starting {
-                return Vec::new();
-            }
-            if !matches!(self.screen, Screen::Login(_)) {
-                self.screen = Screen::Login(LoginForm::default());
+            match self.screen {
+                // Still finding out whether there is a session: the answer
+                // decides where to go.
+                Screen::Starting => {}
+                // Expelled: moving around changes nothing, and still opens
+                // no project.
+                Screen::NotInOrganization { .. } => {}
+                Screen::Login(_) => {}
+                Screen::Projects(_) | Screen::Project(_) => {
+                    self.screen = Screen::Login(LoginForm::default());
+                }
             }
             return Vec::new();
         };
@@ -293,24 +335,29 @@ impl App {
                 self.enter()
             }
             Route::Projects => {
+                let ticket = self.ticket();
                 self.screen = Screen::Projects(ProjectList {
                     last_opened: self.last_opened.clone(),
+                    loading: Some(ticket),
                     ..ProjectList::default()
                 });
-                vec![Command::ListProjects(organization)]
+                vec![Command::ListProjects(ticket, organization)]
             }
             Route::Project(project) => {
+                let ticket = self.ticket();
+                self.opening = Some(ticket);
                 self.screen = Screen::Project(ProjectView::Loading(project.clone()));
-                vec![Command::OpenProject(organization, project)]
+                vec![Command::OpenProject(ticket, organization, project)]
             }
         }
     }
 
     fn log_in(&mut self) -> Vec<Command> {
+        let ticket = self.ticket();
         let Screen::Login(form) = &mut self.screen else {
             return Vec::new();
         };
-        if form.sending {
+        if form.is_sending() {
             return Vec::new();
         }
         form.missing = if form.username.trim().is_empty() {
@@ -323,18 +370,22 @@ impl App {
         if form.missing.is_some() {
             return Vec::new();
         }
-        form.sending = true;
+        form.pending = Some(ticket);
         form.notice = None;
         vec![Command::LogIn {
+            ticket,
             username: form.username.trim().to_owned(),
             password: form.password.clone(),
         }]
     }
 
-    fn logged_in(&mut self, answer: Result<(), GatewayError>) -> Vec<Command> {
+    fn logged_in(&mut self, ticket: Ticket, answer: Result<(), GatewayError>) -> Vec<Command> {
         let Screen::Login(form) = &mut self.screen else {
             return Vec::new();
         };
+        if form.pending != Some(ticket) {
+            return Vec::new();
+        }
         match answer {
             Ok(()) => {
                 if self.route == Route::Login {
@@ -344,7 +395,7 @@ impl App {
                 vec![Command::LoadMe]
             }
             Err(error) => {
-                form.sending = false;
+                form.pending = None;
                 form.notice = Some(match error.code() {
                     // One notice for every refusal, so it never tells which
                     // it was (D32).
@@ -417,6 +468,7 @@ impl App {
         }
         self.session = None;
         self.last_opened = None;
+        self.opening = None;
         self.route = Route::Login;
         self.screen = Screen::Login(LoginForm {
             notice: Some(LoginNotice::SessionEnded),
@@ -427,14 +479,22 @@ impl App {
 
     fn projects_loaded(
         &mut self,
+        ticket: Ticket,
         answer: Result<Vec<ProjectSummary>, GatewayError>,
     ) -> Vec<Command> {
+        // An older load, replaced by a newer one, changes nothing.
+        let current =
+            matches!(&self.screen, Screen::Projects(list) if list.loading == Some(ticket));
+        if !current {
+            return Vec::new();
+        }
         if let Err(error) = &answer
             && self.ended(error)
         {
             return Vec::new();
         }
         if let Screen::Projects(list) = &mut self.screen {
+            list.loading = None;
             list.status = match answer {
                 Ok(mut projects) => {
                     projects.sort_by(|a, b| a.key.cmp(&b.key));
@@ -446,38 +506,54 @@ impl App {
         Vec::new()
     }
 
-    fn retry(&mut self) -> Vec<Command> {
-        let Some(session) = &self.session else {
+    /// Loads the list again, replacing any load on its way.
+    fn reload_list(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
             return Vec::new();
         };
-        let organization = session.organization.id.clone();
+        let ticket = self.ticket();
         match &mut self.screen {
-            Screen::Projects(list) if list.status == ListStatus::Failed => {
-                list.status = ListStatus::Loading;
-                vec![Command::ListProjects(organization)]
-            }
-            Screen::Project(ProjectView::Failed(project)) => {
-                let project = project.clone();
-                self.screen = Screen::Project(ProjectView::Loading(project.clone()));
-                vec![Command::OpenProject(organization, project)]
+            Screen::Projects(list) => {
+                list.loading = Some(ticket);
+                vec![Command::ListProjects(ticket, organization)]
             }
             _ => Vec::new(),
         }
     }
 
+    fn retry(&mut self) -> Vec<Command> {
+        if let Screen::Projects(list) = &mut self.screen
+            && list.status == ListStatus::Failed
+        {
+            list.status = ListStatus::Loading;
+            return self.reload_list();
+        }
+        if let Screen::Project(ProjectView::Failed(project)) = &self.screen {
+            let project = project.clone();
+            return self.update(Msg::Navigate(Route::Project(project)));
+        }
+        Vec::new()
+    }
+
     fn project_opened(
         &mut self,
-        project: ProjectId,
+        ticket: Ticket,
         answer: Result<OpenedProject, GatewayError>,
     ) -> Vec<Command> {
+        // An earlier attempt, even for the same project, changes nothing.
+        if self.opening != Some(ticket) {
+            return Vec::new();
+        }
         if let Err(error) = &answer
             && self.ended(error)
         {
             return Vec::new();
         }
-        if self.screen != Screen::Project(ProjectView::Loading(project.clone())) {
+        let Screen::Project(ProjectView::Loading(project)) = &self.screen else {
             return Vec::new();
-        }
+        };
+        let project = project.clone();
+        self.opening = None;
         match answer {
             Ok(opened) => {
                 self.screen = Screen::Project(ProjectView::Loaded(opened));
@@ -539,51 +615,68 @@ impl App {
         let Some(organization) = self.organization() else {
             return Vec::new();
         };
+        let ticket = self.ticket();
         let Some(dialog) = self.join_dialog_mut() else {
             return Vec::new();
         };
-        if dialog.sending {
+        if dialog.is_sending() {
             return Vec::new();
         }
         if dialog.code.trim().is_empty() {
             dialog.missing = true;
             return Vec::new();
         }
-        dialog.sending = true;
+        dialog.pending = Some(ticket);
         dialog.notice = None;
         // As written: the server accepts lower case and no dashes (D33).
         vec![Command::JoinProject(
+            ticket,
             organization,
             dialog.code.trim().to_owned(),
         )]
     }
 
-    fn joined(&mut self, answer: Result<OpenedProject, GatewayError>) -> Vec<Command> {
+    fn joined(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<OpenedProject, GatewayError>,
+    ) -> Vec<Command> {
         if let Err(error) = &answer
             && self.ended(error)
         {
             return Vec::new();
         }
-        let Some(organization) = self.organization() else {
-            return Vec::new();
-        };
+        // Only the dialog that sent this attempt hears its answer; another
+        // one opened since keeps what the person wrote there.
+        let own = self
+            .join_dialog_mut()
+            .filter(|dialog| dialog.pending == Some(ticket));
         match answer {
             Ok(_) => {
-                if let Screen::Projects(list) = &mut self.screen {
+                if own.is_some()
+                    && let Screen::Projects(list) = &mut self.screen
+                {
                     list.dialog = None;
-                    list.status = ListStatus::Loading;
                 }
-                vec![Command::ListProjects(organization)]
+                // Joined either way: the list shows it.
+                self.reload_list()
             }
             Err(error) => {
-                if let Some(dialog) = self.join_dialog_mut() {
-                    dialog.sending = false;
-                    dialog.notice = Some(match error.code() {
-                        Some("invalid_project_code") => JoinNotice::WrongCode,
-                        Some("already_project_member") => JoinNotice::AlreadyMember,
-                        Some("removed_from_project") => JoinNotice::Removed,
-                        _ => JoinNotice::Unexpected,
-                    });
+                let Some(dialog) = own else {
+                    return Vec::new();
+                };
+                dialog.pending = None;
+                let notice = match error.code() {
+                    Some("invalid_project_code") => JoinNotice::WrongCode,
+                    Some("already_project_member") => JoinNotice::AlreadyMember,
+                    Some("removed_from_project") => JoinNotice::Removed,
+                    _ => JoinNotice::Unexpected,
+                };
+                dialog.notice = Some(notice);
+                // A retry after an answer that got lost: the person is in,
+                // so the list must show it.
+                if notice == JoinNotice::AlreadyMember {
+                    return self.reload_list();
                 }
                 Vec::new()
             }
@@ -594,10 +687,11 @@ impl App {
         let Some(organization) = self.organization() else {
             return Vec::new();
         };
+        let ticket = self.ticket();
         let Some(dialog) = self.create_dialog_mut() else {
             return Vec::new();
         };
-        if dialog.sending {
+        if dialog.is_sending() {
             return Vec::new();
         }
         dialog.name_error = dialog.name.trim().is_empty().then_some(NameError::Missing);
@@ -605,9 +699,10 @@ impl App {
         if dialog.name_error.is_some() || dialog.key_error.is_some() {
             return Vec::new();
         }
-        dialog.sending = true;
+        dialog.pending = Some(ticket);
         dialog.notice = None;
         vec![Command::CreateProject(
+            ticket,
             organization,
             NewProject {
                 name: dialog.name.clone(),
@@ -617,43 +712,246 @@ impl App {
         )]
     }
 
-    fn created(&mut self, answer: Result<ProjectId, GatewayError>) -> Vec<Command> {
+    fn created(&mut self, ticket: Ticket, answer: Result<ProjectId, GatewayError>) -> Vec<Command> {
         if let Err(error) = &answer
             && self.ended(error)
         {
             return Vec::new();
         }
+        let own = self
+            .create_dialog_mut()
+            .filter(|dialog| dialog.pending == Some(ticket));
+        let Some(dialog) = own else {
+            // The person moved on meanwhile: the new project only appears
+            // in the list, without taking them away from where they went.
+            return match answer {
+                Ok(_) if matches!(self.screen, Screen::Projects(_)) => self.reload_list(),
+                _ => Vec::new(),
+            };
+        };
         match answer {
             // Straight into the new project (D32).
             Ok(project) => self.update(Msg::Navigate(Route::Project(project))),
             Err(error) => {
-                if let Some(dialog) = self.create_dialog_mut() {
-                    dialog.sending = false;
-                    match error.code() {
-                        Some("project_name_missing") => {
-                            dialog.name_error = Some(NameError::Missing)
-                        }
-                        Some("project_name_too_long") => {
-                            dialog.name_error = Some(NameError::TooLong);
-                        }
-                        Some("project_key_too_short") => {
-                            dialog.key_error = Some(KeyError::TooShort)
-                        }
-                        Some("project_key_too_long") => dialog.key_error = Some(KeyError::TooLong),
-                        Some("project_key_invalid_character") => {
-                            dialog.key_error = Some(KeyError::InvalidCharacter);
-                        }
-                        Some("project_key_starts_with_digit") => {
-                            dialog.key_error = Some(KeyError::StartsWithDigit);
-                        }
-                        Some("project_key_taken") => {
-                            dialog.key_error = Some(KeyError::Taken(dialog.key.trim().to_owned()));
-                        }
-                        _ => dialog.notice = Some(CreateNotice::Unexpected),
+                dialog.pending = None;
+                match error.code() {
+                    Some("project_name_missing") => dialog.name_error = Some(NameError::Missing),
+                    Some("project_name_too_long") => {
+                        dialog.name_error = Some(NameError::TooLong);
                     }
+                    Some("project_key_too_short") => dialog.key_error = Some(KeyError::TooShort),
+                    Some("project_key_too_long") => dialog.key_error = Some(KeyError::TooLong),
+                    Some("project_key_invalid_character") => {
+                        dialog.key_error = Some(KeyError::InvalidCharacter);
+                    }
+                    Some("project_key_starts_with_digit") => {
+                        dialog.key_error = Some(KeyError::StartsWithDigit);
+                    }
+                    Some("project_key_taken") => {
+                        dialog.key_error = Some(KeyError::Taken(dialog.key.trim().to_owned()));
+                    }
+                    _ => dialog.notice = Some(CreateNotice::Unexpected),
                 }
                 Vec::new()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The answers that arrive late or out of order. The scenarios run every
+    //! command to its end before the next step; these cases need two calls
+    //! on their way at once.
+
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+    use crate::gateway::ProjectRole;
+
+    fn organization() -> MyOrganization {
+        MyOrganization {
+            id: OrganizationId("org".to_owned()),
+            name: "Taller Norte".to_owned(),
+            expelled: false,
+        }
+    }
+
+    fn project(id: &str, key: &str) -> ProjectSummary {
+        ProjectSummary {
+            id: ProjectId(id.to_owned()),
+            key: key.to_owned(),
+            name: key.to_owned(),
+            role: ProjectRole::Member,
+        }
+    }
+
+    fn opened(id: &str) -> OpenedProject {
+        OpenedProject {
+            id: ProjectId(id.to_owned()),
+            key: id.to_uppercase(),
+            name: id.to_owned(),
+            role: ProjectRole::Member,
+        }
+    }
+
+    /// Signed in at `route`; answers the commands that leaves pending.
+    fn signed_in(route: Route) -> (App, Vec<Command>) {
+        let (mut app, _) = App::start("ceiba.test", route);
+        let commands = app.update(Msg::MeLoaded(Ok(Me {
+            username: "lucia.m".to_owned(),
+            organizations: vec![organization()],
+        })));
+        (app, commands)
+    }
+
+    fn list_ticket(commands: &[Command]) -> Ticket {
+        commands
+            .iter()
+            .find_map(|command| match command {
+                Command::ListProjects(ticket, _) => Some(*ticket),
+                _ => None,
+            })
+            .expect("no list was asked for")
+    }
+
+    fn list(app: &App) -> &ProjectList {
+        match app.screen() {
+            Screen::Projects(list) => list,
+            other => panic!("not on the list: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_older_load_of_the_list_does_not_replace_a_newer_one() {
+        let (mut app, commands) = signed_in(Route::Projects);
+        let first = list_ticket(&commands);
+        app.update(Msg::JoinPressed);
+        app.update(Msg::JoinCodeChanged("H4NP-7WQC-3MXE".to_owned()));
+        let join = app.update(Msg::JoinSubmitted);
+        let Command::JoinProject(ticket, ..) = join[0] else {
+            panic!("no join")
+        };
+        let reload = app.update(Msg::Joined(ticket, Ok(opened("cei"))));
+        let second = list_ticket(&reload);
+        app.update(Msg::ProjectsLoaded(second, Ok(vec![project("cei", "CEI")])));
+        // The first load answers last, without the joined project.
+        app.update(Msg::ProjectsLoaded(first, Ok(vec![])));
+        assert_eq!(list(&app).visible().len(), 1);
+    }
+
+    #[test]
+    fn an_earlier_attempt_to_open_the_same_project_does_not_count() {
+        let (mut app, _) = signed_in(Route::Projects);
+        let first = app.update(Msg::OpenPressed(ProjectId("a".to_owned())));
+        let Command::OpenProject(first, ..) = first[0] else {
+            panic!("no open")
+        };
+        app.update(Msg::Navigate(Route::Projects));
+        let second = app.update(Msg::OpenPressed(ProjectId("a".to_owned())));
+        let Command::OpenProject(second, ..) = second[0] else {
+            panic!("no open")
+        };
+        app.update(Msg::ProjectOpened(
+            first,
+            Err(GatewayError::Code("internal".to_owned())),
+        ));
+        app.update(Msg::ProjectOpened(second, Ok(opened("a"))));
+        assert_eq!(
+            app.screen(),
+            &Screen::Project(ProjectView::Loaded(opened("a")))
+        );
+    }
+
+    #[test]
+    fn a_late_join_leaves_a_newer_create_dialog_alone() {
+        let (mut app, _) = signed_in(Route::Projects);
+        app.update(Msg::JoinPressed);
+        app.update(Msg::JoinCodeChanged("H4NP-7WQC-3MXE".to_owned()));
+        let join = app.update(Msg::JoinSubmitted);
+        let Command::JoinProject(ticket, ..) = join[0] else {
+            panic!("no join")
+        };
+        // The person leaves and comes back while the code is on its way.
+        app.update(Msg::Navigate(Route::Projects));
+        app.update(Msg::CreatePressed);
+        app.update(Msg::CreateNameChanged("Portal".to_owned()));
+        app.update(Msg::Joined(
+            ticket,
+            Err(GatewayError::Code("invalid_project_code".to_owned())),
+        ));
+        let dialog = app.create_dialog().expect("the create dialog closed");
+        assert_eq!(dialog.name(), "Portal");
+        app.update(Msg::Joined(ticket, Ok(opened("cei"))));
+        assert!(app.create_dialog().is_some());
+    }
+
+    #[test]
+    fn a_late_creation_does_not_take_the_person_away() {
+        let (mut app, _) = signed_in(Route::Projects);
+        app.update(Msg::CreatePressed);
+        app.update(Msg::CreateNameChanged("Portal".to_owned()));
+        let create = app.update(Msg::CreateSubmitted);
+        let Command::CreateProject(ticket, ..) = create[0] else {
+            panic!("no creation")
+        };
+        app.update(Msg::Navigate(Route::Project(ProjectId("b".to_owned()))));
+        app.update(Msg::Created(ticket, Ok(ProjectId("new".to_owned()))));
+        assert_eq!(app.route(), &Route::Project(ProjectId("b".to_owned())));
+    }
+
+    #[test]
+    fn already_a_member_reloads_the_list() {
+        let (mut app, _) = signed_in(Route::Projects);
+        app.update(Msg::JoinPressed);
+        app.update(Msg::JoinCodeChanged("H4NP-7WQC-3MXE".to_owned()));
+        let join = app.update(Msg::JoinSubmitted);
+        let Command::JoinProject(ticket, ..) = join[0] else {
+            panic!("no join")
+        };
+        let reload = app.update(Msg::Joined(
+            ticket,
+            Err(GatewayError::Code("already_project_member".to_owned())),
+        ));
+        list_ticket(&reload);
+        assert_eq!(
+            app.join_dialog().and_then(JoinDialog::notice),
+            Some(JoinNotice::AlreadyMember)
+        );
+    }
+
+    #[test]
+    fn moving_around_keeps_the_notice_of_an_expulsion() {
+        let (mut app, _) = App::start("ceiba.test", Route::Projects);
+        app.update(Msg::MeLoaded(Ok(Me {
+            username: "lucia.m".to_owned(),
+            organizations: vec![MyOrganization {
+                expelled: true,
+                ..organization()
+            }],
+        })));
+        let commands = app.update(Msg::Navigate(Route::Projects));
+        assert!(commands.is_empty());
+        assert!(matches!(app.screen(), Screen::NotInOrganization { .. }));
+    }
+
+    #[test]
+    fn a_new_suggestion_clears_the_error_of_the_old_key() {
+        let (mut app, _) = signed_in(Route::Projects);
+        app.update(Msg::CreatePressed);
+        app.update(Msg::CreateNameChanged("Portal".to_owned()));
+        let create = app.update(Msg::CreateSubmitted);
+        let Command::CreateProject(ticket, ..) = create[0] else {
+            panic!("no creation")
+        };
+        app.update(Msg::Created(
+            ticket,
+            Err(GatewayError::Code("project_key_taken".to_owned())),
+        ));
+        app.update(Msg::CreateNameChanged("Portal ".to_owned()));
+        assert!(app.create_dialog().unwrap().key_error().is_some());
+        app.update(Msg::CreateNameChanged("Clientes".to_owned()));
+        assert_eq!(app.create_dialog().unwrap().key(), "CLI");
+        assert_eq!(app.create_dialog().unwrap().key_error(), None);
     }
 }

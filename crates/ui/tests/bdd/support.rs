@@ -96,12 +96,28 @@ impl FakeServer {
         id
     }
 
+    /// The project with `key`, for the steps: their keys never repeat
+    /// across organizations, and two that did would be a mistake there.
     pub fn with_project<R>(&self, key: &str, change: impl FnOnce(&mut FakeProject) -> R) -> R {
+        let mut projects = self.projects.borrow_mut();
+        let mut found = projects.iter_mut().filter(|project| project.key == key);
+        let project = found
+            .next()
+            .unwrap_or_else(|| panic!("no project with key {key:?}"));
+        assert!(found.next().is_none(), "two projects with key {key:?}");
+        change(project)
+    }
+
+    pub fn with_project_id<R>(
+        &self,
+        id: &ProjectId,
+        change: impl FnOnce(&mut FakeProject) -> R,
+    ) -> R {
         let mut projects = self.projects.borrow_mut();
         let project = projects
             .iter_mut()
-            .find(|project| project.key == key)
-            .unwrap_or_else(|| panic!("no project with key {key:?}"));
+            .find(|project| project.id == *id)
+            .unwrap_or_else(|| panic!("no project with id {id:?}"));
         change(project)
     }
 
@@ -278,7 +294,7 @@ impl Gateway for FakeServer {
             return Err(Self::code("project_key_taken"));
         }
         let id = self.add_project(&name, &key, project.name.trim());
-        self.with_project(&key, |created| {
+        self.with_project_id(&id, |created| {
             created.members.insert(username, ProjectRole::Admin);
         });
         Ok(id)

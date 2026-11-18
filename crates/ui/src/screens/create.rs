@@ -5,6 +5,7 @@
 //! in the domain, and the dialog writes the words of each error code the API
 //! answers (D30).
 
+use crate::app::Ticket;
 use crate::gateway::ProjectTemplate;
 
 /// The longest name the domain accepts, for the counter of the field.
@@ -50,7 +51,8 @@ pub struct CreateDialog {
     /// The person wrote the key: the name no longer suggests it.
     pub(crate) key_touched: bool,
     pub(crate) template: ProjectTemplate,
-    pub(crate) sending: bool,
+    /// The attempt on its way, if any: only its answer counts.
+    pub(crate) pending: Option<Ticket>,
     pub(crate) name_error: Option<NameError>,
     pub(crate) key_error: Option<KeyError>,
     pub(crate) notice: Option<CreateNotice>,
@@ -63,7 +65,7 @@ impl Default for CreateDialog {
             key: String::new(),
             key_touched: false,
             template: ProjectTemplate::Scrum,
-            sending: false,
+            pending: None,
             name_error: None,
             key_error: None,
             notice: None,
@@ -86,7 +88,7 @@ impl CreateDialog {
     }
 
     pub fn is_sending(&self) -> bool {
-        self.sending
+        self.pending.is_some()
     }
 
     pub fn name_error(&self) -> Option<NameError> {
@@ -129,7 +131,13 @@ pub fn suggest_key(name: &str) -> String {
         .collect();
     let letters: String = match words.as_slice() {
         [] => String::new(),
-        [word] => word.chars().take(3).collect(),
+        // Digits cannot start a key, so they are skipped before taking the
+        // three letters: «2027Plan» suggests `PLA`.
+        [word] => word
+            .trim_start_matches(|character: char| character.is_ascii_digit())
+            .chars()
+            .take(3)
+            .collect(),
         words => words
             .iter()
             .filter_map(|word| word.chars().next())
@@ -145,9 +153,9 @@ pub fn suggest_key(name: &str) -> String {
 
 /// Articles and prepositions that give no initial to the key, in Spanish
 /// and in English (E13-5).
-const SKIPPED_WORDS: [&str; 16] = [
-    "de", "del", "la", "las", "el", "los", "y", "e", "en", "para", "con", "a", "the", "of", "and",
-    "for",
+const SKIPPED_WORDS: [&str; 21] = [
+    "de", "del", "la", "las", "el", "los", "un", "una", "unos", "unas", "y", "e", "en", "para",
+    "con", "a", "an", "the", "of", "and", "for",
 ];
 
 /// The letter without its accent; the key only takes ASCII (D30).
@@ -181,6 +189,8 @@ mod tests {
         assert_eq!(suggest_key("Infraestructura"), "INF");
         assert_eq!(suggest_key("Año 2027"), "A2");
         assert_eq!(suggest_key("2027 plan"), "P");
+        assert_eq!(suggest_key("2027Plan"), "PLA");
+        assert_eq!(suggest_key("Un Portal de Clientes"), "PC");
         assert_eq!(suggest_key("   "), "");
         assert_eq!(suggest_key("a b c d e f g h i j k l m"), "BCDFGHIJKL");
     }
