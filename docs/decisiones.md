@@ -353,11 +353,80 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Qué comprueba la interfaz:** solo que no falten datos (nombre de usuario, contraseña, código, nombre y clave). Las demás reglas viven en el dominio; la interfaz traduce a palabras cada código de error de la API (D27, D30), así que no se repiten.
 - **Por qué:** así las pruebas son rápidas y deterministas, no dependen de un navegador ni de la versión de Leptos, y el mismo estado servirá para el escritorio, donde el adaptador de `Gateway` llamará al núcleo (S7).
 - **Descartado:** probar con un navegador (Playwright, `wasm-bindgen-test`), que es más lento y frágil para cada escenario; queda para una comprobación de humo de la página ya montada. También se descarta repetir en la interfaz las reglas de la clave y del nombre, que se desincronizarían del dominio.
-- **Dónde vive cada parte:** `crates/ui` no tiene dependencias y no dibuja nada. `apps/web` (`ceiba-web`) tiene las vistas de Leptos, el adaptador HTTP de `Gateway` (`fetch` del navegador, con la cookie del mismo origen), el de `Storage` (`localStorage`), los textos en español y los recursos (estilos, la ilustración de la ceiba como SVG, Schibsted Grotesk). Se compila con `trunk` (D31 dejaba elegir entre `trunk` y `cargo-leptos`; con CSR basta `trunk`). El escritorio (S7) cargará el mismo WASM con otro adaptador de `Gateway`.
+- **Dónde vive cada parte:** `crates/ui` no tiene dependencias y no dibuja nada. `apps/web` (`ceiba-web`) tiene las vistas de Leptos, el adaptador HTTP de `Gateway` (`fetch` del navegador, con la cookie del mismo origen), el de `Storage` (`localStorage`), los textos en español y en inglés (D35) y los recursos (estilos, la ilustración de la ceiba como SVG, Schibsted Grotesk). Se compila con `trunk` (D31 dejaba elegir entre `trunk` y `cargo-leptos`; con CSR basta `trunk`). El escritorio (S7) cargará el mismo WASM con otro adaptador de `Gateway`.
 - **Cómo llega al navegador:** el servidor sirve la carpeta compilada (`CEIBA_WEB_DIR`) en el mismo origen que la API: cada ruta sin extensión que no es de la API recibe `index.html`, y la interfaz decide qué pantalla mostrar. Sin la variable, el servidor es solo la API. Lo sirve un middleware de unas decenas de líneas sobre `tokio::fs`, sin añadir `tower-http`.
 - **Direcciones:** `/login`, `/projects` y `/projects/{id}`, en inglés y con el identificador del proyecto (D30), para que no cambien con el idioma (E13-5) ni con la clave (E2-4).
 - **Textos que no estaban en D32**, para casos que los mockups no dibujan: sin respuesta o con una respuesta inesperada, «**No pudimos hablar con el servidor.** Vuelve a intentarlo en unos segundos.»; un proyecto que no existe o del que ya no se es miembro, «**No encontramos este proyecto.** Puede que no exista o que ya no seas miembro.»; mientras llega la respuesta, «Entrando…», «Uniendo…» y «Creando…».
-- **Pendiente:** la versión móvil de cada pantalla (mockups del product owner; hasta entonces nada se desplaza de lado en pantallas estrechas); las pantallas de registro (E1-2) y de usar un código de un solo uso (E1-6), que ya enlaza el inicio de sesión, con sus propios mockups; cerrar la sesión desde la interfaz; los textos en inglés (E13-5). Los mockups de `docs/mockups/` se quedan como referencia del diseño aprobado mientras falten esas pantallas.
+- **Pendiente:** la versión móvil de cada pantalla (mockups del product owner; hasta entonces nada se desplaza de lado en pantallas estrechas); las pantallas de registro (E1-2) y de usar un código de un solo uso (E1-6), que ya enlaza el inicio de sesión, con sus propios mockups; cerrar la sesión desde la interfaz. Los textos en inglés llegaron con E13-5 (D35). Los mockups de `docs/mockups/` se quedan como referencia del diseño aprobado mientras falten esas pantallas.
+
+## D35 · La interfaz en español o en inglés (E13-5)
+
+- **Decisión** (product owner, 2026-11-18): la interfaz se ve en español o en inglés. La primera vez usa el idioma del navegador; la persona puede cambiarlo cuando quiera con un selector, y este navegador recuerda lo que eligió. No hay más idiomas por ahora.
+- **Idioma al arrancar:** si este navegador ya guardó una elección, se usa esa. Si no, se recorren los idiomas que prefiere el navegador (`navigator.languages`) en su orden y se toma el primero que sea español o inglés, mirando solo la parte principal de la etiqueta (`es-MX` es español, `en-GB` es inglés). Si no prefiere ninguno de los dos, o no dice nada, la interfaz arranca en español, que es el idioma por defecto del producto.
+- **Dónde se guarda:** en el almacenamiento del navegador, por el puerto `Storage`, como «Último abierto» (D32). Es de este navegador y no de la persona: así vale también en el inicio de sesión, antes de saber quién entra, y se conserva al cerrarse o vencer la sesión. No pasa de un dispositivo a otro ni toca el dominio ni la API. Si el almacenamiento falla (ventana privada, datos bloqueados), la interfaz usa el idioma del navegador y el cambio dura hasta recargar la página.
+- **Descartado:** guardarlo en la cuenta (`identity`, las dos bases y la API) para que siga a la persona entre dispositivos. Se puede añadir más adelante sin cambiar lo de aquí: la cuenta mandaría al entrar. También se descarta que quien opera el servidor fije el idioma por defecto (llegará, si hace falta, con los ajustes del servidor de `modelo-datos.md`).
+- **Selector:** un par de botones «ES · EN» con el idioma actual marcado (`aria-pressed`) y el rótulo «Idioma» / «Language» para lectores de pantalla. Está al pie del inicio de sesión, junto al nombre del servidor, en la barra superior, junto a la persona, y en la pantalla de quien ya no pertenece a su organización. Con un modal abierto la página de detrás está inerte, así que el selector se usa antes de abrirlo o después de cerrarlo; aun así, el estado conserva el modal si el idioma cambia. Cada idioma se nombra en su propio idioma («Español», «English») en las dos interfaces. Se dibuja con los componentes que ya tiene `DESIGN.md` (rótulo pequeño en mayúsculas y estado marcado de los filtros), sin mockup propio.
+- **Qué no cambia al cambiar de idioma:** la pantalla, lo que se escribió en los campos, el diálogo abierto, el filtro elegido y el aviso que se ve; solo cambian las palabras. Cambiar de idioma no hace ninguna petición al servidor. Las direcciones (`/login`, `/projects`, `/projects/{id}`) ya están en inglés y no cambian (D34). Los datos (nombres de proyectos, de la organización, claves) no se traducen.
+- **Cómo se construye:** `ceiba-ui` sigue sin textos (D34): solo sabe qué idioma está elegido (`Language`), cómo se elige al arrancar y que cambiarlo se recuerda. Los escenarios comprueban el idioma de la interfaz, no las palabras. Las palabras viven en `apps/web/src/texts.rs` como una tabla por idioma con los mismos campos, de modo que un texto sin traducir no compila; las vistas dejan de llevar texto propio. El atributo `lang` de la página sigue al idioma elegido, para lectores de pantalla y para el corrector del navegador.
+- **Sugerencia de la clave (E2-1):** no depende del idioma de la interfaz: ya salta los artículos y preposiciones de los dos idiomas, porque un nombre puede estar escrito en cualquiera de ellos.
+- **Errores de la API:** no cambian; la API devuelve códigos sin texto y la interfaz los pone en el idioma elegido (D27).
+- **Textos en inglés** (aprobados por el product owner el 2026-11-18). Junto a cada uno, el texto en español ya aprobado (D32, D34) o el que tiene hoy la interfaz:
+
+  | Dónde | Español | Inglés |
+  | --- | --- | --- |
+  | Selector | Idioma | Language |
+  | Inicio de sesión | Ilustración de una ceiba hecha de puntos (texto alternativo) | A ceiba tree drawn as a grid of dots |
+  | | Menos menús. Más trabajo hecho. | Fewer menus. More work done. |
+  | | El gestor de proyectos de tu equipo, en tu propio servidor. | Your team's project manager, on your own server. |
+  | | ¿Primera vez aquí? · Registrarme con el código del equipo | New here? · Sign up with the team code |
+  | | Iniciar sesión | Sign in |
+  | | Entra en {servidor} con tu nombre de usuario. | Sign in to {server} with your username. |
+  | | Nombre de usuario · por ejemplo, lucia.m | Username · for example, lucia.m |
+  | | Contraseña · Tu contraseña | Password · Your password |
+  | | Mostrar contraseña · Ocultar contraseña | Show password · Hide password |
+  | | Escribe tu nombre de usuario. · Escribe tu contraseña. | Enter your username. · Enter your password. |
+  | | La sesión dura 30 días en este dispositivo. | Your session lasts 30 days on this device. |
+  | | Entrar · Entrando… | Sign in · Signing in… |
+  | | ¿Olvidaste tu contraseña? Pide a un admin un código de un solo uso. · Usar un código | Forgot your password? Ask an admin for a one-time code. · Use a code |
+  | | **No pudimos iniciar tu sesión.** Revisa tu nombre de usuario y tu contraseña. Si lo intentaste varias veces, espera unos minutos antes de volver a probar. | **We couldn't sign you in.** Check your username and password. If you tried several times, wait a few minutes before trying again. |
+  | | **El servidor está ocupado.** No es por lo que escribiste: vuelve a intentarlo en unos segundos. | **The server is busy.** It's not because of what you typed: try again in a few seconds. |
+  | | **Tu sesión terminó.** Vuelve a entrar para seguir. | **Your session ended.** Sign in again to continue. |
+  | Cualquier pantalla | **No pudimos hablar con el servidor.** Vuelve a intentarlo en unos segundos. | **We couldn't reach the server.** Try again in a few seconds. |
+  | Expulsado | **Ya no perteneces a {organización}.** Si crees que es un error, habla con un admin de la organización. | **You no longer belong to {organization}.** If you think this is a mistake, talk to an admin of the organization. |
+  | Barra | Secciones · Proyectos | Sections · Projects |
+  | Mis proyectos | Proyectos · Los proyectos de {organización} en los que participas. | Projects · The projects of {organization} you take part in. |
+  | | Unirme con un código · Crear proyecto | Join with a code · Create project |
+  | | Cargando tus proyectos… | Loading your projects… |
+  | | **No pudimos cargar tus proyectos.** Revisa tu conexión y vuelve a intentarlo. · Reintentar | **We couldn't load your projects.** Check your connection and try again. · Retry |
+  | | **Todavía no estás en ningún proyecto.** Crea uno o únete a uno con el código que te dio su admin. | **You're not in any project yet.** Create one, or join one with the code its admin gave you. |
+  | | Mi papel · Todos | My role · All |
+  | | Admin del proyecto · Miembro · Solo lectura | Project admin · Member · Read only |
+  | | Puedes gestionar miembros · Puedes trabajar en él · Solo puedes mirar | You can manage members · You can work in it · You can only look |
+  | | Tus proyectos en {organización} (título de la tabla) · Clave · Nombre · Tu papel · Acciones | Your projects in {organization} · Key · Name · Your role · Actions |
+  | | Abrir · Abrir {proyecto} | Open · Open {project} |
+  | | Último abierto: · Volver a él | Last opened: · Go back to it |
+  | Diálogos | Cerrar · Cancelar | Close · Cancel |
+  | Unirme (E3-5) | **Unirme a un proyecto.** Escribe el código del proyecto. Te lo da un admin del proyecto. | **Join a project.** Enter the project code. A project admin gives it to you. |
+  | | Código del proyecto · Escribe el código del proyecto. | Project code · Enter the project code. |
+  | | Da igual en mayúsculas o minúsculas, con guiones o sin ellos. | Upper or lower case, with or without dashes: either works. |
+  | | Unirme · Uniendo… | Join · Joining… |
+  | | **El código no es correcto.** Revísalo o pide el código actual a un admin del proyecto: puede haberlo cambiado. | **That code isn't right.** Check it, or ask a project admin for the current code: they may have changed it. |
+  | | **Ya eres miembro de este proyecto.** Lo encontrarás en tu lista. | **You're already a member of this project.** You'll find it in your list. |
+  | | **Un admin te quitó de este proyecto.** El código no te deja volver; pide a un admin que te añada otra vez. | **An admin removed you from this project.** The code won't let you back in; ask an admin to add you again. |
+  | Crear (E2-1) | Crear proyecto · Se crea en {organización} y quedas como su admin del proyecto. | Create project · It's created in {organization}, with you as its project admin. |
+  | | Nombre · Clave · Plantilla · Scrum: Sprints, backlog y tablero. | Name · Key · Template · Scrum: Sprints, backlog and board. |
+  | | De 2 a 10 letras o cifras, empezando por una letra. No puede repetirse en {organización}. | 2 to 10 letters or digits, starting with a letter. It can't repeat in {organization}. |
+  | | Escribe el nombre del proyecto. · Escribe la clave del proyecto. | Enter the project name. · Enter the project key. |
+  | | El nombre no puede pasar de 80 caracteres. | The name can't be longer than 80 characters. |
+  | | La clave necesita al menos 2 caracteres. · La clave no puede pasar de 10 caracteres. | The key needs at least 2 characters. · The key can't be longer than 10 characters. |
+  | | La clave solo admite letras sin tilde y cifras. | The key only allows letters A to Z and digits. |
+  | | La clave tiene que empezar por una letra. | The key must start with a letter. |
+  | | Ya hay un proyecto con la clave {clave} en {organización}. | There's already a project with the key {key} in {organization}. |
+  | | Crear proyecto · Creando… | Create project · Creating… |
+  | Proyecto | ← Mis proyectos · Abriendo el proyecto… | ← My projects · Opening the project… |
+  | | **No encontramos este proyecto.** Puede que no exista o que ya no seas miembro. | **We couldn't find this project.** It may not exist, or you may no longer be a member. |
+
+- **Pendiente:** cuando lleguen fechas y números (E4-2, S4), su formato también seguirá el idioma elegido; se decide con esa historia. Los textos de las pantallas que lleguen después se escriben desde el principio en los dos idiomas.
 
 ## Sin decidir
 

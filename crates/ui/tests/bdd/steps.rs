@@ -7,7 +7,7 @@ use ceiba_ui::screens::join::{JoinDialog, JoinNotice};
 use ceiba_ui::screens::login::{LoginField, LoginForm, LoginLink, LoginNotice};
 use ceiba_ui::screens::project::ProjectView;
 use ceiba_ui::screens::projects::{ListStatus, ProjectList, RoleFilter};
-use ceiba_ui::{Msg, Route, Screen};
+use ceiba_ui::{Language, Msg, Route, Screen, Storage};
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 
@@ -244,6 +244,7 @@ fn served_from(world: &mut UiWorld, host: String) {
 
 /// The session ends while the interface is in use.
 #[given(expr = "que su sesión vence")]
+#[when(expr = "su sesión vence mientras usa la interfaz")]
 async fn session_expires(world: &mut UiWorld) {
     if world.app.is_none() {
         world.go(Route::Projects).await;
@@ -431,6 +432,11 @@ fn sees_filters(world: &mut UiWorld, step: &Step) {
 #[then(expr = "el filtro «Todos» está elegido")]
 fn all_chosen(world: &mut UiWorld) {
     assert_eq!(projects(world).filter(), RoleFilter::All);
+}
+
+#[then(regex = r"^el filtro «(.+)» sigue elegido$")]
+fn filter_still_chosen(world: &mut UiWorld, label: String) {
+    assert_eq!(projects(world).filter(), filter(&label));
 }
 
 #[when(regex = r"^elige el filtro «(.+)»$")]
@@ -734,4 +740,76 @@ async fn create_waits(world: &mut UiWorld) {
     );
     world.send(Msg::CreateSubmitted).await;
     world.release().await;
+}
+
+// ---------- the language (E13-5) ----------
+
+fn language(name: &str) -> Language {
+    match name {
+        "español" => Language::Spanish,
+        "inglés" => Language::English,
+        other => panic!("unknown language {other:?}"),
+    }
+}
+
+#[given(expr = "que el navegador prefiere los idiomas {string}")]
+fn browser_prefers(world: &mut UiWorld, languages: String) {
+    world.browser_languages = languages
+        .split(',')
+        .map(|tag| tag.trim().to_owned())
+        .filter(|tag| !tag.is_empty())
+        .collect();
+}
+
+#[given(expr = "que el navegador no dice qué idiomas prefiere")]
+fn browser_prefers_nothing(world: &mut UiWorld) {
+    world.browser_languages.clear();
+}
+
+#[given(regex = r"^que en este navegador se eligió antes el (español|inglés)$")]
+fn chosen_before(world: &mut UiWorld, name: String) {
+    world.storage.remember_language(language(&name));
+}
+
+#[given(expr = "que el almacenamiento del navegador no funciona")]
+fn storage_broken(world: &mut UiWorld) {
+    world.storage.broken.set(true);
+}
+
+#[when(regex = r"^elige el idioma (español|inglés)$")]
+async fn choose_language(world: &mut UiWorld, name: String) {
+    world.calls_before_language = Some(world.server.calls.borrow().len());
+    world.send(Msg::LanguageChosen(language(&name))).await;
+}
+
+#[when(expr = "vuelve a abrir la interfaz en este navegador")]
+async fn reopen(world: &mut UiWorld) {
+    world.reload().await;
+}
+
+#[then(regex = r"^la interfaz está en (español|inglés)$")]
+fn interface_in(world: &mut UiWorld, name: String) {
+    assert_eq!(world.app().language(), language(&name));
+}
+
+#[then(expr = "no se envía ninguna petición al servidor al cambiar de idioma")]
+fn no_request_for_language(world: &mut UiWorld) {
+    let before = world
+        .calls_before_language
+        .expect("the language was never chosen");
+    assert_eq!(world.server.calls.borrow().len(), before);
+    assert!(world.held.is_empty());
+}
+
+#[then(expr = "el navegador no guardó ningún idioma")]
+fn no_language_stored(world: &mut UiWorld) {
+    assert_eq!(world.storage.language(), None);
+}
+
+#[then(expr = "la dirección es la del proyecto {string}")]
+fn address_is_project(world: &mut UiWorld, key: String) {
+    let id = world
+        .server
+        .with_project(&key, |project| project.id.clone());
+    assert_eq!(world.app().route(), &Route::Project(id));
 }

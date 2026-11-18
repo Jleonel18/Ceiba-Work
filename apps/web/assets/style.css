@@ -133,6 +133,17 @@ a { color: inherit; }
 .login .server span { display: flex; align-items: center; gap: 8px; }
 .login .server i { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
 
+/* the language selector (D35): small upper-case labels, the current one
+   marked like a chosen filter */
+.lang { display: inline-flex; gap: 2px; }
+.lang button {
+  border: 0; background: transparent; cursor: pointer; padding: 4px 7px; border-radius: 5px;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.09em; color: var(--ink-3);
+}
+.lang button:hover { color: var(--ink); }
+.lang button[aria-pressed="true"] { background: var(--white); color: var(--ink); box-shadow: 0 0 0 1px var(--rule); }
+.out .lang { margin-top: 24px; }
+
 /* ---------- working screens ---------- */
 .bar {
   height: 64px; background: var(--panel); border-bottom: 1px solid var(--rule);

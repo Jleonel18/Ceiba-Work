@@ -138,7 +138,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E13-2 | —      | Como **usuario del escritorio**, quiero conectarme al servidor del equipo y ver los cambios al instante, también los míos antes de que el servidor confirme. |       |
 | E13-3 | S3–S6  | Como **usuario**, quiero usar el sistema desde el navegador, conectado al servidor.                                                                          |       |
 | E13-4 | —      | Como **quien opera el servidor**, quiero HTTPS, copias diarias automáticas y poder lanzar una copia manual.                                                  |       |
-| E13-5 | S3     | Como **usuario**, quiero la interfaz en español o en inglés.                                                                                                 |       |
+| E13-5 | S3     | Como **usuario**, quiero la interfaz en español o en inglés.                                                                                                 | ✅     |
 
 ### E17 · Automatización
 

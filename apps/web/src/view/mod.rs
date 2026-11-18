@@ -12,7 +12,7 @@ use leptos::prelude::*;
 
 use crate::address;
 use crate::store::Store;
-use crate::texts::Notice;
+use crate::texts::{self, Notice};
 
 /// Which screen is up, to rebuild the page only when it changes and keep
 /// the focus of a field while the person types.
@@ -34,6 +34,13 @@ pub fn Root() -> impl IntoView {
         store.send_from_history(Msg::Navigate(address::route(&address::current_path())));
     });
     on_cleanup(move || back.remove());
+    // The language of the page, for screen readers and the spell checker.
+    Effect::new(move |_| {
+        let tag = store.with(|app| app.language().tag());
+        if let Some(html) = document().document_element() {
+            let _ = html.set_attribute("lang", tag);
+        }
+    });
     let kind = Memo::new(move |_| {
         store.with(|app| match app.screen() {
             Screen::Starting => Kind::Starting,
@@ -76,6 +83,7 @@ pub fn Brand() -> impl IntoView {
 #[component]
 pub fn TopBar() -> impl IntoView {
     let store = store();
+    let t = move || store.texts();
     let username = move || {
         store
             .with(|app| app.session().map(|session| session.username.clone()))
@@ -100,15 +108,16 @@ pub fn TopBar() -> impl IntoView {
     view! {
         <header class="bar">
             <Brand/>
-            <nav class="tabs" aria-label="Secciones">
+            <nav class="tabs" aria-label=move || t().sections>
                 <a href="/projects" aria-current="page" on:click=move |ev: ev::MouseEvent| {
                     if address::plain_click(&ev) {
                         ev.prevent_default();
                         store.send(Msg::Navigate(Route::Projects));
                     }
-                }>"Proyectos"</a>
+                }>{move || t().projects}</a>
             </nav>
             <div class="user">
+                <LanguageSwitch/>
                 <div class="org">
                     <span class="label">{organization}</span>
                     <b>{username}</b>
@@ -119,13 +128,40 @@ pub fn TopBar() -> impl IntoView {
     }
 }
 
-/// A notice: an indicator dot and the sentence (DESIGN.md, «Aviso»).
+/// The language selector: «ES · EN», the current one pressed (D35). Each
+/// language is named in itself, whatever the interface is in.
 #[component]
-pub fn NoticeBox(notice: Notice, dot: &'static str) -> impl IntoView {
+pub fn LanguageSwitch() -> impl IntoView {
+    let store = store();
+    let current = move || store.with(|app| app.language());
+    view! {
+        <div class="lang" role="group" aria-label=move || store.texts().language>
+            {texts::LANGUAGES.into_iter().map(|(language, short, name)| view! {
+                <button
+                    type="button"
+                    lang=language.tag()
+                    aria-label=name
+                    aria-pressed=move || (current() == language).to_string()
+                    on:click=move |_| store.send(Msg::LanguageChosen(language))
+                >
+                    {short}
+                </button>
+            }).collect_view()}
+        </div>
+    }
+}
+
+/// A notice: an indicator dot and the sentence (DESIGN.md, «Aviso»). It
+/// reads its words as the language changes.
+#[component]
+pub fn NoticeBox(
+    notice: impl Fn() -> Notice + Copy + Send + Sync + 'static,
+    dot: &'static str,
+) -> impl IntoView {
     view! {
         <div class="notice" role="alert">
             <i class=dot></i>
-            <span><b>{notice.title}</b>{notice.detail}</span>
+            <span><b>{move || notice().title}</b>{move || notice().detail}</span>
         </div>
     }
 }
@@ -153,6 +189,7 @@ pub fn PlusIcon() -> impl IntoView {
 #[component]
 fn NotInOrganization() -> impl IntoView {
     let store = store();
+    let t = move || store.texts();
     let organization = move || {
         store.with(|app| match app.screen() {
             Screen::NotInOrganization { organization } => organization.clone(),
@@ -163,9 +200,10 @@ fn NotInOrganization() -> impl IntoView {
         <main class="out">
             <Brand/>
             <section>
-                <h1>"Ya no perteneces a " {organization} "."</h1>
-                <p>"Si crees que es un error, habla con un admin de la organización."</p>
+                <h1>{move || t().expelled.0} {organization} {move || t().expelled.1}</h1>
+                <p>{move || t().expelled_detail}</p>
             </section>
+            <LanguageSwitch/>
         </main>
     }
 }

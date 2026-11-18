@@ -12,7 +12,7 @@ mod support;
 
 use std::collections::VecDeque;
 
-use ceiba_ui::{App, Command, Msg, Route, perform};
+use ceiba_ui::{App, Command, Language, Msg, Route, Storage, perform};
 use cucumber::World;
 use support::{FakeServer, MemoryStorage};
 
@@ -23,6 +23,10 @@ pub struct UiWorld {
     pub storage: MemoryStorage,
     /// The address the interface is served from.
     pub host: String,
+    /// The languages the browser prefers, in order (`navigator.languages`).
+    pub browser_languages: Vec<String>,
+    /// How many calls the server had received before the language changed.
+    pub calls_before_language: Option<usize>,
     /// The interface, once the person opened a page.
     pub app: Option<App>,
     /// Commands waiting to be carried out.
@@ -45,6 +49,8 @@ impl Default for UiWorld {
             server: FakeServer::default(),
             storage: MemoryStorage::default(),
             host: "ceiba.tallernorte.local".to_owned(),
+            browser_languages: vec!["es-MX".to_owned(), "es".to_owned()],
+            calls_before_language: None,
             app: None,
             pending: VecDeque::new(),
             slow: false,
@@ -70,10 +76,20 @@ impl UiWorld {
             self.send(Msg::Navigate(route)).await;
             return;
         }
-        let (app, commands) = App::start(self.host.clone(), route);
+        let language = Language::choose(self.storage.language(), &self.browser_languages);
+        let (app, commands) = App::start(self.host.clone(), route, language);
         self.app = Some(app);
         self.pending.extend(commands);
         self.settle().await;
+    }
+
+    /// Opens the interface again in this browser, at the same address, as
+    /// reloading the page does: the server and the storage stay.
+    pub async fn reload(&mut self) {
+        let route = self.app().route().clone();
+        self.app = None;
+        self.pending.clear();
+        self.go(route).await;
     }
 
     /// Something the person did; then whatever the interface asked for runs.

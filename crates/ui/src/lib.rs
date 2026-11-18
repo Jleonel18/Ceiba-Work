@@ -9,11 +9,13 @@
 
 pub mod app;
 pub mod gateway;
+pub mod language;
 pub mod runtime;
 pub mod screens;
 pub mod storage;
 
 pub use app::{App, Command, Msg, Route, Screen, Session, Ticket};
 pub use gateway::Gateway;
+pub use language::Language;
 pub use runtime::perform;
 pub use storage::Storage;

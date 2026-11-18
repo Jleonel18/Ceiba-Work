@@ -4,6 +4,7 @@ use crate::gateway::{
     GatewayError, Me, MyOrganization, NewProject, OpenedProject, OrganizationId, ProjectId,
     ProjectSummary,
 };
+use crate::language::Language;
 use crate::screens::create::{CreateDialog, CreateNotice, KeyError, NameError, suggest_key};
 use crate::screens::join::{JoinDialog, JoinNotice};
 use crate::screens::login::{LoginField, LoginForm, LoginNotice};
@@ -51,6 +52,9 @@ pub struct Ticket(u64);
 pub enum Msg {
     /// Go somewhere: a link, the back button, an address typed by hand.
     Navigate(Route),
+
+    /// The language selector (E13-5).
+    LanguageChosen(Language),
 
     // Sign in (E1-3).
     UsernameChanged(String),
@@ -120,6 +124,7 @@ pub enum Command {
         organization: OrganizationId,
         project: ProjectId,
     },
+    RememberLanguage(Language),
     ListProjects(Ticket, OrganizationId),
     OpenProject(Ticket, OrganizationId, ProjectId),
     CreateProject(Ticket, OrganizationId, NewProject),
@@ -130,6 +135,7 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct App {
     host: String,
+    language: Language,
     route: Route,
     session: Option<Session>,
     screen: Screen,
@@ -144,10 +150,15 @@ pub struct App {
 
 impl App {
     /// Starts the interface at `route`, served from `host` (the name of the
-    /// server the login screen shows, D32).
-    pub fn start(host: impl Into<String>, route: Route) -> (Self, Vec<Command>) {
+    /// server the login screen shows, D32), in `language` (D35).
+    pub fn start(
+        host: impl Into<String>,
+        route: Route,
+        language: Language,
+    ) -> (Self, Vec<Command>) {
         let app = Self {
             host: host.into(),
+            language,
             route,
             session: None,
             screen: Screen::Starting,
@@ -162,6 +173,11 @@ impl App {
     /// The name of the server, from the address the page is served from.
     pub fn host(&self) -> &str {
         &self.host
+    }
+
+    /// The language the interface is in.
+    pub fn language(&self) -> Language {
+        self.language
     }
 
     pub fn route(&self) -> &Route {
@@ -202,6 +218,13 @@ impl App {
             Msg::Navigate(route) => {
                 self.route = route;
                 self.enter()
+            }
+            // Only the words change: the screen and what it holds stay,
+            // and nothing is asked of the server (D35).
+            Msg::LanguageChosen(language) if language == self.language => Vec::new(),
+            Msg::LanguageChosen(language) => {
+                self.language = language;
+                vec![Command::RememberLanguage(language)]
             }
             Msg::UsernameChanged(username) => {
                 if let Screen::Login(form) = &mut self.screen {
@@ -807,7 +830,7 @@ mod tests {
 
     /// Signed in at `route`; answers the commands that leaves pending.
     fn signed_in(route: Route) -> (App, Vec<Command>) {
-        let (mut app, _) = App::start("ceiba.test", route);
+        let (mut app, _) = App::start("ceiba.test", route, Language::Spanish);
         let commands = app.update(Msg::MeLoaded(Ok(Me {
             username: "lucia.m".to_owned(),
             organizations: vec![organization()],
@@ -932,7 +955,7 @@ mod tests {
 
     #[test]
     fn moving_around_keeps_the_notice_of_an_expulsion() {
-        let (mut app, _) = App::start("ceiba.test", Route::Projects);
+        let (mut app, _) = App::start("ceiba.test", Route::Projects, Language::Spanish);
         app.update(Msg::MeLoaded(Ok(Me {
             username: "lucia.m".to_owned(),
             organizations: vec![MyOrganization {

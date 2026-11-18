@@ -4,11 +4,11 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use ceiba_ui::Storage;
 use ceiba_ui::gateway::{
     Gateway, GatewayError, Me, MyOrganization, NewProject, OpenedProject, OrganizationId,
     ProjectId, ProjectRole, ProjectSummary,
 };
+use ceiba_ui::{Language, Storage};
 
 /// The password every account of the scenarios has unless one is given.
 pub const DEFAULT_PASSWORD: &str = "correcta-larga-1";
@@ -332,10 +332,17 @@ impl Gateway for FakeServer {
 #[derive(Debug, Default)]
 pub struct MemoryStorage {
     pub last_opened: RefCell<HashMap<(String, OrganizationId), ProjectId>>,
+    pub language: Cell<Option<Language>>,
+    /// A private window or blocked site data: reads find nothing and
+    /// writes are lost.
+    pub broken: Cell<bool>,
 }
 
 impl Storage for MemoryStorage {
     fn last_opened(&self, username: &str, organization: &OrganizationId) -> Option<ProjectId> {
+        if self.broken.get() {
+            return None;
+        }
         self.last_opened
             .borrow()
             .get(&(username.to_owned(), organization.clone()))
@@ -348,8 +355,24 @@ impl Storage for MemoryStorage {
         organization: &OrganizationId,
         project: &ProjectId,
     ) {
+        if self.broken.get() {
+            return;
+        }
         self.last_opened
             .borrow_mut()
             .insert((username.to_owned(), organization.clone()), project.clone());
+    }
+
+    fn language(&self) -> Option<Language> {
+        if self.broken.get() {
+            return None;
+        }
+        self.language.get()
+    }
+
+    fn remember_language(&self, language: Language) {
+        if !self.broken.get() {
+            self.language.set(Some(language));
+        }
     }
 }
