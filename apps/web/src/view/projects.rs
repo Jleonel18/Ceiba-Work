@@ -8,7 +8,7 @@ use leptos::prelude::*;
 
 use super::dialogs::{CreateProjectDialog, JoinDialog};
 use super::{NoticeBox, PlusIcon, TopBar, store};
-use crate::texts;
+use crate::{address, texts};
 
 /// What the main column shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -179,8 +179,8 @@ fn Table() -> impl IntoView {
                 <tr class="label">
                     <th scope="col">"Clave"</th>
                     <th scope="col">"Nombre"</th>
-                    <th scope="col">"Tu papel"</th>
-                    <th scope="col"><span class="sr-only">"Acciones"</span></th>
+                    <th scope="col" class="role">"Tu papel"</th>
+                    <th scope="col" class="end"><span class="sr-only">"Acciones"</span></th>
                 </tr>
             </thead>
             <tbody>
@@ -195,8 +195,10 @@ fn Table() -> impl IntoView {
                             <td class="role"><i class=texts::role_dot(project.role)></i>{texts::role(project.role)}</td>
                             <td class="end">
                                 <a class="open" href=href aria-label=label on:click=move |ev: leptos::ev::MouseEvent| {
-                                    ev.prevent_default();
-                                    store.send(Msg::OpenPressed(id.clone()));
+                                    if address::plain_click(&ev) {
+                                        ev.prevent_default();
+                                        store.send(Msg::OpenPressed(id.clone()));
+                                    }
                                 }>"Abrir"</a>
                             </td>
                         </tr>

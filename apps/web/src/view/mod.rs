@@ -31,7 +31,7 @@ pub fn Root() -> impl IntoView {
     provide_context(store);
     // The back and forward buttons of the browser.
     let back = window_event_listener(ev::popstate, move |_| {
-        store.send(Msg::Navigate(address::route(&address::current_path())));
+        store.send_from_history(Msg::Navigate(address::route(&address::current_path())));
     });
     on_cleanup(move || back.remove());
     let kind = Memo::new(move |_| {
@@ -61,8 +61,10 @@ pub fn store() -> Store {
 pub fn Brand() -> impl IntoView {
     view! {
         <a class="brand" href="/projects" on:click=move |ev: ev::MouseEvent| {
-            ev.prevent_default();
-            store().send(Msg::Navigate(Route::Projects));
+            if address::plain_click(&ev) {
+                ev.prevent_default();
+                store().send(Msg::Navigate(Route::Projects));
+            }
         }>
             <span class="mark"><i></i></span>
             "Ceiba Work"
@@ -100,8 +102,10 @@ pub fn TopBar() -> impl IntoView {
             <Brand/>
             <nav class="tabs" aria-label="Secciones">
                 <a href="/projects" aria-current="page" on:click=move |ev: ev::MouseEvent| {
-                    ev.prevent_default();
-                    store.send(Msg::Navigate(Route::Projects));
+                    if address::plain_click(&ev) {
+                        ev.prevent_default();
+                        store.send(Msg::Navigate(Route::Projects));
+                    }
                 }>"Proyectos"</a>
             </nav>
             <div class="user">

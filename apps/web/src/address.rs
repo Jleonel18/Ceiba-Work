@@ -36,15 +36,37 @@ pub fn host() -> String {
         .unwrap_or_default()
 }
 
-/// Shows `route` in the address bar, as a new entry of the history.
-pub fn show(route: &Route) {
+/// How a new address reaches the history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entry {
+    /// A step the person took: Back returns to where they were.
+    New,
+    /// A correction of the address that is there (a redirection, the first
+    /// page, the Back button): Back still leaves it.
+    Replace,
+}
+
+/// Shows `route` in the address bar.
+pub fn show(route: &Route, entry: Entry) {
     let path = path(route);
     if current_path() == path {
         return;
     }
     if let Some(history) = web_sys::window().and_then(|window| window.history().ok()) {
-        let _ = history.push_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&path));
+        let state = wasm_bindgen::JsValue::NULL;
+        let _ = match entry {
+            Entry::New => history.push_state_with_url(&state, "", Some(&path)),
+            Entry::Replace => history.replace_state_with_url(&state, "", Some(&path)),
+        };
     }
+}
+
+/// A click the page handles itself: the main button and no modifier key.
+/// With Ctrl, Cmd, Shift or Alt the browser keeps its own action, such as
+/// opening the link in another tab.
+pub fn plain_click(event: &web_sys::MouseEvent) -> bool {
+    event.button() == 0
+        && !(event.ctrl_key() || event.meta_key() || event.shift_key() || event.alt_key())
 }
 
 #[cfg(test)]

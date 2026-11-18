@@ -7,7 +7,7 @@ use leptos::ev;
 use leptos::prelude::*;
 
 use super::{NoticeBox, TopBar, store};
-use crate::texts;
+use crate::{address, texts};
 
 #[component]
 pub fn ProjectScreen() -> impl IntoView {
@@ -22,8 +22,10 @@ pub fn ProjectScreen() -> impl IntoView {
         <TopBar/>
         <main class="project">
             <a class="back" href="/projects" on:click=move |ev: ev::MouseEvent| {
-                ev.prevent_default();
-                store.send(Msg::Navigate(Route::Projects));
+                if address::plain_click(&ev) {
+                    ev.prevent_default();
+                    store.send(Msg::Navigate(Route::Projects));
+                }
             }>"← Mis proyectos"</a>
             {move || match view_state() {
                 Some(ProjectView::Loaded(project)) => view! {

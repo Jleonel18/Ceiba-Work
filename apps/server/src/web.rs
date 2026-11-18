@@ -29,6 +29,9 @@ pub struct WebInterface {
 impl WebInterface {
     /// Fails if `dir` is not a directory with an `index.html`: a typo in
     /// `CEIBA_WEB_DIR` stops the server instead of serving a blank page.
+    ///
+    /// The directory is kept resolved (`canonicalize`), so every file served
+    /// can be checked to really lie inside it.
     pub fn open(dir: &Path) -> io::Result<Self> {
         let index = dir.join(INDEX);
         if !index.is_file() {
@@ -38,8 +41,22 @@ impl WebInterface {
             ));
         }
         Ok(Self {
-            dir: Arc::new(dir.to_path_buf()),
+            dir: Arc::new(dir.canonicalize()?),
         })
+    }
+
+    /// The real path of `relative`, if it is a file inside the directory.
+    /// A symbolic link that leads outside it counts as missing, so a stray
+    /// link in a deployment never serves a file of the machine.
+    async fn resolve(&self, relative: &Path) -> Option<PathBuf> {
+        let real = tokio::fs::canonicalize(self.dir.join(relative))
+            .await
+            .ok()?;
+        let inside = real.starts_with(self.dir.as_path());
+        let file = tokio::fs::metadata(&real)
+            .await
+            .is_ok_and(|metadata| metadata.is_file());
+        (inside && file).then_some(real)
     }
 }
 
@@ -96,18 +113,15 @@ pub async fn serve_interface(
     let Some(relative) = relative_file(path) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let mut file = interface.dir.join(&relative);
-    let is_route = relative.extension().is_none();
-    if !tokio::fs::metadata(&file)
-        .await
-        .is_ok_and(|metadata| metadata.is_file())
-    {
-        if !is_route {
-            return StatusCode::NOT_FOUND.into_response();
-        }
+    let file = match interface.resolve(&relative).await {
+        Some(file) => file,
         // A route of the interface: the page decides what it shows.
-        file = interface.dir.join(INDEX);
-    }
+        None if relative.extension().is_none() => match interface.resolve(Path::new(INDEX)).await {
+            Some(index) => index,
+            None => return StatusCode::NOT_FOUND.into_response(),
+        },
+        None => return StatusCode::NOT_FOUND.into_response(),
+    };
     let body = match tokio::fs::read(&file).await {
         Ok(body) => body,
         Err(_) => return StatusCode::NOT_FOUND.into_response(),
@@ -213,6 +227,29 @@ mod tests {
 
         let (status, body, _) = get_text(router, "/api/v1/me").await;
         assert_eq!((status, body.as_str()), (StatusCode::OK, "api"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_that_leads_outside_is_not_served() {
+        let (dir, router) = interface();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.txt"), "secret").unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("secret.txt"),
+            dir.path().join("export.txt"),
+        )
+        .unwrap();
+        std::fs::create_dir(dir.path().join("fonts")).unwrap();
+        std::fs::write(dir.path().join("fonts/a.woff2"), "font").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("fonts/a.woff2"), dir.path().join("b.woff2"))
+            .unwrap();
+
+        let (status, _, _) = get_text(router.clone(), "/export.txt").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // A link that stays inside is still served.
+        let (status, body, _) = get_text(router, "/b.woff2").await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "font"));
     }
 
     #[test]

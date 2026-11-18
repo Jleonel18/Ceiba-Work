@@ -53,7 +53,7 @@ cargo install trunk --locked
 ```
 
 ```bash
-cd apps/web && trunk build --release
+(cd apps/web && trunk build --release)
 ```
 
 Después, arranca el servidor con `CEIBA_WEB_DIR=apps/web/dist` y abre `http://127.0.0.1:8080`. Para desarrollar con recarga automática, `trunk serve` en `apps/web` sirve la interfaz en `http://127.0.0.1:8081` y reenvía `/api/` al servidor.

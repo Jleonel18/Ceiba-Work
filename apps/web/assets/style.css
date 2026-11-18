@@ -146,7 +146,8 @@ a { color: inherit; }
 .org b { display: block; font-weight: 600; }
 .av { width: 34px; height: 34px; border-radius: 50%; background: #d9d9d3; display: grid; place-items: center; font-weight: 600; font-size: 13px; }
 
-.page { display: grid; grid-template-columns: 240px 1fr; gap: 0 48px; padding: 40px 32px 48px; }
+.page main { min-width: 0; }
+.page { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 0 48px; padding: 40px 32px 48px; }
 .page.alone { grid-template-columns: 1fr; max-width: 880px; }
 .page .side { padding-top: 6px; }
 .page .side h2 { margin-bottom: 12px; }
@@ -170,18 +171,19 @@ h1 { font-size: 40px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.
   width: 100%; background: var(--white); border-radius: 12px;
   box-shadow: 0 0 0 1px var(--rule), 0 8px 24px -16px rgba(0,0,0,.25);
 }
-.table { border-collapse: separate; border-spacing: 0; overflow: hidden; text-align: left; }
+.table { border-collapse: separate; border-spacing: 0; overflow: hidden; text-align: left; table-layout: fixed; }
 .table th, .table td { height: 64px; padding: 0 12px; border-top: 1px solid var(--rule-soft); font-weight: inherit; vertical-align: middle; }
 .table th:first-child, .table td:first-child { padding-left: 24px; width: 110px; }
-.table td.end { padding-right: 24px; text-align: right; width: 90px; }
+.table .end { padding-right: 24px; text-align: right; width: 90px; }
 .table thead th { height: 44px; border-top: 0; background: var(--panel); font-weight: 600; }
 .table tbody tr:hover { background: #fbfbf9; }
 .table .key { font-weight: 700; letter-spacing: 0.04em; }
-.table .name { font-weight: 600; }
+.table .name { font-weight: 600; overflow-wrap: anywhere; }
 .table .role { width: 240px; }
 .tray.loading { padding: 24px; color: var(--ink-3); }
 
 .last, .empty-state { border-radius: 10px; border: 1px dashed var(--rule); color: var(--ink-2); }
+.last span { min-width: 0; overflow-wrap: anywhere; }
 .last { margin-top: 16px; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .last b { color: var(--ink); }
 .empty-state { padding: 40px; display: grid; gap: 6px; justify-items: start; }
@@ -191,6 +193,7 @@ h1 { font-size: 40px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.
 
 /* the project, for now (D32) */
 .project { padding: 40px 32px; max-width: 880px; display: grid; gap: 8px; justify-items: start; }
+.project h1 { overflow-wrap: anywhere; max-width: 100%; }
 .project .back { color: var(--ink-2); text-decoration: none; font-weight: 500; margin-bottom: 24px; }
 .project .back:hover { color: var(--ink); }
 .project .role { color: var(--ink-2); margin-top: 8px; }
@@ -259,7 +262,10 @@ dialog .field .err, dialog .field .help { margin-top: 0; }
   .login .side { padding: 24px 16px; }
   .bar { grid-template-columns: auto 1fr auto; padding: 0 16px; }
   .org { display: none; }
-  .page { grid-template-columns: 1fr; padding: 24px 16px 40px; gap: 24px; }
-  .table .role { width: auto; }
+  .page { grid-template-columns: minmax(0, 1fr); padding: 24px 16px 40px; gap: 24px; }
+  .table th:first-child, .table td:first-child { padding-left: 16px; width: 72px; }
+  .table .end { padding-right: 16px; width: 64px; }
+  .table .role { width: 132px; }
+  .project { padding: 24px 16px; }
   .dlg-head, .dlg-body, .dlg-foot { padding-left: 20px; padding-right: 20px; }
 }

@@ -9,7 +9,7 @@ use ceiba_ui::{App, Command, Msg, Screen, perform};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::address;
+use crate::address::{self, Entry};
 use crate::http::HttpGateway;
 use crate::storage::BrowserStorage;
 
@@ -33,10 +33,25 @@ impl Store {
     /// Something the person did, or an answer: updates the state, shows the
     /// route in the address bar and carries out what it asks for.
     pub fn send(self, msg: Msg) {
+        let entry = if msg.is_step() {
+            Entry::New
+        } else {
+            Entry::Replace
+        };
+        self.apply(msg, entry);
+    }
+
+    /// The Back or Forward button moved through the history: the address
+    /// is already there, so no entry is added.
+    pub fn send_from_history(self, msg: Msg) {
+        self.apply(msg, Entry::Replace);
+    }
+
+    fn apply(self, msg: Msg, entry: Entry) {
         let mut commands = Vec::new();
         self.app.update(|app| commands = app.update(msg));
         let route = self.app.with_untracked(|app| app.route().clone());
-        address::show(&route);
+        address::show(&route, entry);
         self.run(commands);
     }
 
