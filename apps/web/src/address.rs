@@ -48,16 +48,39 @@ pub enum Entry {
 
 /// Shows `route` in the address bar.
 pub fn show(route: &Route, entry: Entry) {
-    let path = path(route);
-    if current_path() == path {
+    let Some(location) = web_sys::window().map(|window| window.location()) else {
         return;
-    }
+    };
+    let current = location.pathname().unwrap_or_default();
+    let rest = format!(
+        "{}{}",
+        location.search().unwrap_or_default(),
+        location.hash().unwrap_or_default()
+    );
+    let Some(path) = new_address(route, &current, &rest) else {
+        return;
+    };
     if let Some(history) = web_sys::window().and_then(|window| window.history().ok()) {
         let state = wasm_bindgen::JsValue::NULL;
         let _ = match entry {
             Entry::New => history.push_state_with_url(&state, "", Some(&path)),
             Entry::Replace => history.replace_state_with_url(&state, "", Some(&path)),
         };
+    }
+}
+
+/// The address to write for `route`, if the bar does not already show it.
+/// A path that already means `route` (`/`, `/projects/`) is only written
+/// the canonical way, and keeps its query and fragment (`rest`); another
+/// page starts without them.
+fn new_address(route: &Route, current: &str, rest: &str) -> Option<String> {
+    let canonical = path(route);
+    if current == canonical {
+        None
+    } else if self::route(current) == *route {
+        Some(format!("{canonical}{rest}"))
+    } else {
+        Some(canonical)
     }
 }
 
@@ -81,5 +104,30 @@ mod tests {
         }
         assert_eq!(super::route("/"), Route::Projects);
         assert_eq!(super::route("/projects/a/b"), Route::Projects);
+    }
+
+    #[test]
+    fn the_canonical_address_is_left_alone() {
+        assert_eq!(new_address(&Route::Projects, "/projects", "?a=1#b"), None);
+    }
+
+    #[test]
+    fn a_path_of_the_same_page_keeps_its_query_and_fragment() {
+        assert_eq!(
+            new_address(&Route::Projects, "/", "?a=1#b").as_deref(),
+            Some("/projects?a=1#b")
+        );
+        assert_eq!(
+            new_address(&Route::Projects, "/projects/a/b", "#top").as_deref(),
+            Some("/projects#top")
+        );
+    }
+
+    #[test]
+    fn another_page_starts_without_them() {
+        assert_eq!(
+            new_address(&Route::Login, "/projects", "?a=1#b").as_deref(),
+            Some("/login")
+        );
     }
 }

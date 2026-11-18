@@ -50,10 +50,15 @@ impl Store {
     }
 
     fn apply(self, msg: Msg, entry: Entry) {
+        // Choosing a language changes only the words: the address bar stays
+        // exactly as it is (D35).
+        let keeps_address = matches!(msg, Msg::LanguageChosen(_));
         let mut commands = Vec::new();
         self.app.update(|app| commands = app.update(msg));
-        let route = self.app.with_untracked(|app| app.route().clone());
-        address::show(&route, entry);
+        if !keeps_address {
+            let route = self.app.with_untracked(|app| app.route().clone());
+            address::show(&route, entry);
+        }
         self.run(commands);
     }
 
