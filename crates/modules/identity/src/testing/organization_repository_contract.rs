@@ -164,6 +164,7 @@ fn ids(events: &[IdentityEvent]) -> Vec<Id> {
 }
 
 pub async fn an_empty_repository_has_no_organization<O: OrganizationRepository>(organizations: &O) {
+    assert!(!organizations.has_any().await.unwrap());
     let id = OrganizationId::new(new_id());
     assert!(organizations.find_by_id(id).await.unwrap().is_none());
     let found = organizations.find_by_team_code(&team_code()).await.unwrap();
@@ -189,6 +190,7 @@ pub async fn founding_stores_the_account_the_organization_and_its_owner<
 ) {
     let ana = founding("ana", "Ceiba Work", team_code());
     found(organizations, &ana).await;
+    assert!(organizations.has_any().await.unwrap());
 
     let account = accounts
         .find_by_id(ana.account.id())

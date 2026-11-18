@@ -172,6 +172,14 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         Ok(RegisterMemberOutcome::Saved)
     }
 
+    async fn has_any(&self) -> Result<bool, StorageError> {
+        let founded: i64 = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM organization)")
+            .fetch_one(&self.pool)
+            .await
+            .map_err(storage_error)?;
+        Ok(founded != 0)
+    }
+
     async fn find_by_id(&self, id: OrganizationId) -> Result<Option<Organization>, StorageError> {
         let row = sqlx::query(
             "SELECT id, name, team_code, revision, created_at, updated_at FROM organization WHERE id = ?1",

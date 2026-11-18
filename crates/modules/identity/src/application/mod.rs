@@ -33,6 +33,7 @@ mod regenerate_team_code;
 mod register_with_team_code;
 mod reset_password;
 mod view_my_account;
+mod view_server_status;
 mod view_team_code;
 
 pub use authenticate::{Authenticate, AuthenticateError, Authenticated};
@@ -63,4 +64,5 @@ pub use reset_password::{
     IssuePasswordReset, IssuePasswordResetError, IssuedPasswordReset,
 };
 pub use view_my_account::{MyAccount, ViewMyAccount};
+pub use view_server_status::{ServerStatus, ViewServerStatus};
 pub use view_team_code::{ViewTeamCode, ViewTeamCodeError};

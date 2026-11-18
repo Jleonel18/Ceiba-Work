@@ -143,6 +143,10 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
         Ok(state.organizations.iter().find(|o| o.id() == id).cloned())
     }
 
+    async fn has_any(&self) -> Result<bool, StorageError> {
+        Ok(!self.state().organizations.is_empty())
+    }
+
     async fn save_organization(
         &self,
         organization: &Organization,
