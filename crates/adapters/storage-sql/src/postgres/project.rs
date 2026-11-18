@@ -1,9 +1,9 @@
 use ceiba_projects::application::ports::{
-    CreateProjectOutcome, ProjectRepository, SaveMembersOutcome, StorageError,
+    CreateProjectOutcome, ProjectRepository, SaveCodeOutcome, SaveMembersOutcome, StorageError,
 };
 use ceiba_projects::domain::{
     AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
-    ProjectEvent, ProjectId, ProjectKey, Role, members_after, removes_an_admin,
+    ProjectCode, ProjectEvent, ProjectId, ProjectKey, Role, members_after, removes_an_admin,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -33,8 +33,8 @@ impl PostgresProjectRepository {
 }
 
 const PROJECT_COLUMNS: &str = "id::text AS id, organization_id::text AS organization_id, key, \
-                               name, template, next_issue_number, revision, members_revision, \
-                               created_at, updated_at";
+                               name, template, code, next_issue_number, revision, \
+                               members_revision, created_at, updated_at";
 
 const MEMBERSHIP_COLUMNS: &str = "project_id::text AS project_id, account_id::text AS account_id, \
                                   role, admission, revision, created_at, updated_at";
@@ -104,6 +104,41 @@ async fn delete_membership(
     Ok(())
 }
 
+/// Remembers that an admin removed the account of `membership` from its
+/// project, so the code does not let it in again (E3-5).
+async fn remember_removal(
+    transaction: &mut Transaction<'_, Postgres>,
+    membership: &Membership,
+) -> Result<(), StorageError> {
+    sqlx::query(
+        "INSERT INTO project_removal (project_id, account_id) VALUES ($1::uuid, $2::uuid)
+         ON CONFLICT (project_id, account_id) DO NOTHING",
+    )
+    .bind(membership.project_id().as_id().to_string())
+    .bind(membership.account_id().as_id().to_string())
+    .execute(&mut **transaction)
+    .await
+    .map_err(project_storage_error)?;
+    Ok(())
+}
+
+/// Forgets that an admin removed the account of `membership` from its
+/// project: it was added again (E3-5).
+async fn forget_removal(
+    transaction: &mut Transaction<'_, Postgres>,
+    membership: &Membership,
+) -> Result<(), StorageError> {
+    sqlx::query(
+        "DELETE FROM project_removal WHERE project_id = $1::uuid AND account_id = $2::uuid",
+    )
+    .bind(membership.project_id().as_id().to_string())
+    .bind(membership.account_id().as_id().to_string())
+    .execute(&mut **transaction)
+    .await
+    .map_err(project_storage_error)?;
+    Ok(())
+}
+
 /// This module's copy of whether `account` may work in `organization`
 /// (`organization_standing`), or [`OrganizationStanding::outsider`] when it
 /// has none.
@@ -151,8 +186,8 @@ impl ProjectRepository for PostgresProjectRepository {
         let inserted = sqlx::query(
             "INSERT INTO project
                  (id, organization_id, key, name, template, next_issue_number, revision,
-                  members_revision, created_at, updated_at)
-             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10)",
+                  members_revision, created_at, updated_at, code)
+             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         )
         .bind(project.id().as_id().to_string())
         .bind(project.organization_id().as_id().to_string())
@@ -164,21 +199,26 @@ impl ProjectRepository for PostgresProjectRepository {
         .bind(i64::from(project.members_revision()))
         .bind(timestamp_to_sql(project.created_at()))
         .bind(timestamp_to_sql(project.updated_at()))
+        .bind(project.code().symbols())
         .execute(&mut *transaction)
         .await;
         match inserted {
             Ok(_) => {}
             Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
                 drop(transaction);
-                // The same identifier twice is a mistake, not a taken key.
-                let found = self
+                // The key is checked first; the same identifier twice is a
+                // mistake, not a taken key or code.
+                if self
                     .find_by_key(project.organization_id(), project.key())
-                    .await?;
-                return if found.is_some() {
-                    Ok(CreateProjectOutcome::KeyTaken)
-                } else {
-                    Err(project_storage_error(error))
-                };
+                    .await?
+                    .is_some()
+                {
+                    return Ok(CreateProjectOutcome::KeyTaken);
+                }
+                if self.find_by_code(project.code()).await?.is_some() {
+                    return Ok(CreateProjectOutcome::CodeTaken);
+                }
+                return Err(project_storage_error(error));
             }
             Err(error) => return Err(project_storage_error(error)),
         }
@@ -231,6 +271,33 @@ impl ProjectRepository for PostgresProjectRepository {
         row.as_ref().map(project_from_row).transpose()
     }
 
+    async fn find_by_code(&self, code: &ProjectCode) -> Result<Option<Project>, StorageError> {
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {PROJECT_COLUMNS} FROM project WHERE code = $1"
+        )))
+        .bind(code.symbols())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(project_storage_error)?;
+        row.as_ref().map(project_from_row).transpose()
+    }
+
+    async fn was_removed_by_admin(
+        &self,
+        project: ProjectId,
+        account: AccountId,
+    ) -> Result<bool, StorageError> {
+        let row = sqlx::query(
+            "SELECT 1 AS removed FROM project_removal WHERE project_id = $1::uuid AND account_id = $2::uuid",
+        )
+        .bind(project.as_id().to_string())
+        .bind(account.as_id().to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(project_storage_error)?;
+        Ok(row.is_some())
+    }
+
     async fn find_membership(
         &self,
         project: ProjectId,
@@ -264,7 +331,7 @@ impl ProjectRepository for PostgresProjectRepository {
         account: AccountId,
     ) -> Result<Vec<(Project, Membership)>, StorageError> {
         let rows = sqlx::query(
-            "SELECT project.id::text AS id, project.organization_id::text AS organization_id, project.key, project.name, project.template, project.next_issue_number, project.revision, project.members_revision, project.created_at, project.updated_at, membership.project_id::text AS project_id, membership.account_id::text AS account_id, membership.role, membership.admission AS membership_admission, membership.revision AS membership_revision, membership.created_at AS membership_created_at, membership.updated_at AS membership_updated_at
+            "SELECT project.id::text AS id, project.organization_id::text AS organization_id, project.key, project.name, project.template, project.code, project.next_issue_number, project.revision, project.members_revision, project.created_at, project.updated_at, membership.project_id::text AS project_id, membership.account_id::text AS account_id, membership.role, membership.admission AS membership_admission, membership.revision AS membership_revision, membership.created_at AS membership_created_at, membership.updated_at AS membership_updated_at
              FROM project
              JOIN membership ON membership.project_id = project.id
              WHERE project.organization_id = $1::uuid AND membership.account_id = $2::uuid",
@@ -410,12 +477,17 @@ impl ProjectRepository for PostgresProjectRepository {
             match change {
                 MembershipChange::Added(membership) => {
                     insert_membership(&mut transaction, membership).await?;
+                    forget_removal(&mut transaction, membership).await?;
                 }
                 MembershipChange::RoleChanged(membership) => {
                     update_membership(&mut transaction, membership).await?;
                 }
                 MembershipChange::Removed(membership) | MembershipChange::Revoked(membership) => {
                     delete_membership(&mut transaction, membership).await?;
+                }
+                MembershipChange::RemovedByAdmin(membership) => {
+                    delete_membership(&mut transaction, membership).await?;
+                    remember_removal(&mut transaction, membership).await?;
                 }
             }
         }
@@ -427,6 +499,58 @@ impl ProjectRepository for PostgresProjectRepository {
         transaction.commit().await.map_err(project_storage_error)?;
         Ok(SaveMembersOutcome::Saved)
     }
+    async fn save_code(
+        &self,
+        project: &Project,
+        events: &[ProjectEvent],
+        authority: &Membership,
+    ) -> Result<SaveCodeOutcome, StorageError> {
+        check_membership_of(project, authority)?;
+        // Leaving this function before `commit` rolls everything back.
+        let mut transaction = self.pool.begin().await.map_err(project_storage_error)?;
+
+        // One statement, so check and save are atomic: the second of two
+        // saves of one members revision finds no row one revision behind,
+        // and the unique code refuses a code that another project has.
+        let updated = sqlx::query(
+            "UPDATE project SET code = $2, members_revision = $3, updated_at = $4
+             WHERE id = $1::uuid AND members_revision = $3 - 1",
+        )
+        .bind(project.id().as_id().to_string())
+        .bind(project.code().symbols())
+        .bind(i64::from(project.members_revision()))
+        .bind(timestamp_to_sql(project.updated_at()))
+        .execute(&mut *transaction)
+        .await;
+        match updated {
+            Ok(result) if result.rows_affected() == 0 => return Ok(SaveCodeOutcome::Stale),
+            Ok(_) => {}
+            Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+                return Ok(SaveCodeOutcome::CodeTaken);
+            }
+            Err(error) => return Err(project_storage_error(error)),
+        }
+
+        // The actor's membership must still count under this module's copy
+        // of the organization, in the same transaction (D25).
+        let standing = stored_standing(
+            &mut transaction,
+            project.organization_id(),
+            authority.account_id(),
+        )
+        .await?;
+        if !authority.is_valid_under(&standing) {
+            return Ok(SaveCodeOutcome::AuthorityLost);
+        }
+        for event in events {
+            insert_event_row(&mut transaction, project_event_row(event))
+                .await
+                .map_err(project_storage_error)?;
+        }
+        transaction.commit().await.map_err(project_storage_error)?;
+        Ok(SaveCodeOutcome::Saved)
+    }
+
     async fn save_standing(&self, standing: &OrganizationStanding) -> Result<(), StorageError> {
         // One statement, so check and save are atomic: a stored standing is
         // only replaced by a greater version.
@@ -490,6 +614,7 @@ fn project_from_row(row: &PgRow) -> Result<Project, StorageError> {
         key: &text(row, "key")?,
         name: &text(row, "name")?,
         template: &text(row, "template")?,
+        code: &text(row, "code")?,
         next_issue_number: integer(row, "next_issue_number")?,
         revision: integer(row, "revision")?,
         members_revision: integer(row, "members_revision")?,
