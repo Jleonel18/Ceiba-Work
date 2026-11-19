@@ -1,12 +1,12 @@
 //! The real implementations of the identity and projects ports the HTTP
 //! adapter calls the use cases with.
 
-use ceiba_http::{IdentityPorts, ProjectPorts};
+use ceiba_http::{IdentityPorts, ProjectPorts, WorkflowPorts};
 use std::sync::Arc;
 
 use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublisher, StorageError};
 use ceiba_identity::domain::IdentityEvent;
-use ceiba_integration::IdentityOrganizationAccess;
+use ceiba_integration::{IdentityOrganizationAccess, ProjectsWorkflowAccess};
 use ceiba_kernel::{SystemClock, UuidV7Generator};
 use ceiba_projects::application::ports::{
     EventPublisher as ProjectsEventPublisher, StorageError as ProjectsStorageError,
@@ -19,7 +19,7 @@ use ceiba_security::{
 use ceiba_storage_sql::postgres::{
     PostgresAccountRepository, PostgresKnownDeviceRepository, PostgresLoginAttemptRepository,
     PostgresOrganizationRepository, PostgresPasswordResetRepository, PostgresProjectRepository,
-    PostgresSessionRepository, PostgresStorage,
+    PostgresSessionRepository, PostgresStorage, PostgresWorkflowRepository,
 };
 use ceiba_workflow::application::ports::{
     EventPublisher as WorkflowEventPublisher, StorageError as WorkflowStorageError,
@@ -83,6 +83,10 @@ impl WorkflowEventPublisher for DeliveryWaker {
 type PostgresOrganizationAccess =
     IdentityOrganizationAccess<PostgresAccountRepository, PostgresOrganizationRepository>;
 
+/// What workflow asks of projects, over the same PostgreSQL repositories.
+type PostgresWorkflowAccess =
+    ProjectsWorkflowAccess<PostgresProjectRepository, PostgresOrganizationAccess>;
+
 /// The server's ports: PostgreSQL, Argon2id kept off the async workers, the
 /// random source of the system and its clock.
 #[derive(Debug)]
@@ -95,6 +99,8 @@ pub struct ServerPorts {
     known_devices: PostgresKnownDeviceRepository,
     projects: PostgresProjectRepository,
     access: PostgresOrganizationAccess,
+    workflows: PostgresWorkflowRepository,
+    workflow_access: PostgresWorkflowAccess,
     hasher: YieldingPasswordHasher<Argon2idPasswordHasher>,
     tokens: RandomSessionTokens,
     team_codes: RandomTeamCodeGenerator,
@@ -117,6 +123,11 @@ impl ServerPorts {
             known_devices: storage.known_devices(),
             projects: storage.projects(),
             access: IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
+            workflows: storage.workflows(),
+            workflow_access: ProjectsWorkflowAccess::new(
+                storage.projects(),
+                IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
+            ),
             hasher: YieldingPasswordHasher::new(Argon2idPasswordHasher::default()),
             tokens: RandomSessionTokens,
             team_codes: RandomTeamCodeGenerator,
@@ -199,5 +210,22 @@ impl ProjectPorts for ServerPorts {
     }
     fn project_codes(&self) -> &Self::ProjectCodes {
         &self.project_codes
+    }
+}
+
+impl WorkflowPorts for ServerPorts {
+    type Workflows = PostgresWorkflowRepository;
+    type WorkflowAccess = PostgresWorkflowAccess;
+    // The same waker: any stored event shortens the wait of the delivery.
+    type WorkflowEvents = DeliveryWaker;
+
+    fn workflows(&self) -> &Self::Workflows {
+        &self.workflows
+    }
+    fn workflow_access(&self) -> &Self::WorkflowAccess {
+        &self.workflow_access
+    }
+    fn workflow_events(&self) -> &Self::WorkflowEvents {
+        &self.events
     }
 }

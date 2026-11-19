@@ -335,6 +335,7 @@ dependencies = [
  "ceiba-integration",
  "ceiba-kernel",
  "ceiba-projects",
+ "ceiba-workflow",
  "cucumber",
  "serde",
  "serde_json",

@@ -8,6 +8,9 @@ use ceiba_projects::application::ports::{
     EventPublisher as ProjectEventPublisher, OrganizationAccess, ProjectCodeGenerator,
     ProjectRepository,
 };
+use ceiba_workflow::application::ports::{
+    EventPublisher as WorkflowEventPublisher, ProjectAccess, WorkflowRepository,
+};
 
 /// The implementations of the identity ports the adapter calls the use
 /// cases with.
@@ -70,4 +73,20 @@ pub trait ProjectPorts: IdentityPorts {
     fn organization_access(&self) -> &Self::Access;
     fn project_events(&self) -> &Self::ProjectEvents;
     fn project_codes(&self) -> &Self::ProjectCodes;
+}
+
+/// The implementations of the ports of the workflow module (D38), on top of
+/// [`ProjectPorts`], for the same reason that one extends
+/// [`IdentityPorts`]: one bundle, one type parameter per handler.
+///
+/// `ProjectAccess` is where workflow meets projects: the composition root
+/// plugs in the bridge of `ceiba-integration` over projects' repositories.
+pub trait WorkflowPorts: ProjectPorts {
+    type Workflows: WorkflowRepository + Send + Sync;
+    type WorkflowAccess: ProjectAccess + Send + Sync;
+    type WorkflowEvents: WorkflowEventPublisher + Send + Sync;
+
+    fn workflows(&self) -> &Self::Workflows;
+    fn workflow_access(&self) -> &Self::WorkflowAccess;
+    fn workflow_events(&self) -> &Self::WorkflowEvents;
 }

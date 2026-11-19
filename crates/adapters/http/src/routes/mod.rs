@@ -16,6 +16,7 @@ mod projects;
 mod server;
 mod sessions;
 mod team_code;
+mod workflow;
 
 use std::sync::Arc;
 
@@ -28,7 +29,7 @@ use crate::config::HttpConfig;
 use crate::error;
 use crate::json::MAX_BODY_BYTES;
 use crate::origin;
-use crate::ports::{IdentityPorts, ProjectPorts};
+use crate::ports::{IdentityPorts, WorkflowPorts};
 use crate::state::AppState;
 use crate::throttle::{self, ClientAddresses, PasswordChecks};
 
@@ -54,7 +55,7 @@ pub const API_PREFIX: &str = "/api/v1";
 ///
 /// Each guard only spends what the ones before it let through: a refused
 /// request never reads a body or occupies a password check.
-pub fn router<P: ProjectPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
+pub fn router<P: WorkflowPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
     let config = Arc::new(config);
     let state = AppState {
         ports,
@@ -109,7 +110,7 @@ fn without_session<P: IdentityPorts>(state: AppState<P>) -> Router<AppState<P>> 
 }
 
 /// The routes that act as the account of the session.
-fn with_session<P: ProjectPorts>() -> Router<AppState<P>> {
+fn with_session<P: WorkflowPorts>() -> Router<AppState<P>> {
     Router::new()
         .route("/sessions", get(sessions::list::<P>))
         .route("/sessions/current", delete(sessions::log_out_current::<P>))
@@ -152,5 +153,33 @@ fn with_session<P: ProjectPorts>() -> Router<AppState<P>> {
         .route(
             "/organizations/{org}/projects/{project}/members/{account}",
             put(projects::change_member_role::<P>).delete(projects::remove_member::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/workflow",
+            get(workflow::show::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/workflow/statuses",
+            post(workflow::add_status::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/workflow/statuses/{status}",
+            delete(workflow::remove_status::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/workflow/statuses/{status}/name",
+            put(workflow::rename_status::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/workflow/statuses/{status}/category",
+            put(workflow::change_category::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/workflow/order",
+            put(workflow::reorder::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/workflow/default-done",
+            put(workflow::set_default_done::<P>),
         )
 }

@@ -32,6 +32,9 @@ use ceiba_projects::application::{
     RegenerateProjectCodeError, RemoveProjectMemberError, ViewProjectCodeError,
 };
 use ceiba_projects::domain::{ProjectKeyViolation, ProjectNameViolation};
+use ceiba_workflow::application::ports::StorageError as WorkflowStorageError;
+use ceiba_workflow::application::{ConfigureWorkflowError, ViewWorkflowError};
+use ceiba_workflow::domain::{StatusNameViolation, WorkflowViolation};
 
 use crate::error::ApiError;
 use crate::throttle::retry_after_seconds;
@@ -460,6 +463,77 @@ impl From<JoinProjectWithCodeError> for ApiError {
             }
             JoinProjectWithCodeError::Changed => changed_meanwhile(),
             JoinProjectWithCodeError::Storage(error) => error.into(),
+        }
+    }
+}
+
+// --- Workflow (E5-1, D38) ---
+
+impl From<WorkflowStorageError> for ApiError {
+    fn from(error: WorkflowStorageError) -> Self {
+        Self::internal(format!("storage: {}", error.message))
+    }
+}
+
+/// The workflow of a project that exists is not prepared yet: the reaction
+/// to `ProjectCreated` has not run (D37). Asking again in a moment works.
+fn workflow_not_prepared() -> ApiError {
+    conflict("workflow_not_prepared")
+}
+
+pub(crate) fn status_not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "status_not_found")
+}
+
+/// A group the workflow does not have: only `to_do`, `in_progress` and
+/// `done`.
+pub(crate) fn unknown_status_category() -> ApiError {
+    unprocessable("unknown_status_category")
+}
+
+impl From<WorkflowViolation> for ApiError {
+    fn from(violation: WorkflowViolation) -> Self {
+        match violation {
+            WorkflowViolation::Name(StatusNameViolation::Empty) => {
+                unprocessable("status_name_missing")
+            }
+            WorkflowViolation::Name(StatusNameViolation::TooLong) => {
+                unprocessable("status_name_too_long")
+            }
+            WorkflowViolation::NameTaken => conflict("status_name_taken"),
+            WorkflowViolation::StatusNotFound => status_not_found(),
+            WorkflowViolation::CategoryLeftEmpty(_) => unprocessable("status_group_left_empty"),
+            WorkflowViolation::IsDefaultDone => unprocessable("default_done_status"),
+            WorkflowViolation::NotDone => unprocessable("status_not_done"),
+            WorkflowViolation::AlreadyDefaultDone => conflict("already_default_done"),
+            WorkflowViolation::SameName => conflict("same_status_name"),
+            WorkflowViolation::SameCategory => conflict("same_status_category"),
+            WorkflowViolation::IncompleteOrder => unprocessable("incomplete_status_order"),
+            WorkflowViolation::SameOrder => conflict("same_status_order"),
+        }
+    }
+}
+
+impl From<ViewWorkflowError> for ApiError {
+    fn from(error: ViewWorkflowError) -> Self {
+        match error {
+            ViewWorkflowError::NotAllowed => Self::not_allowed(),
+            ViewWorkflowError::NotFound => project_not_found(),
+            ViewWorkflowError::NotPrepared => workflow_not_prepared(),
+            ViewWorkflowError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ConfigureWorkflowError> for ApiError {
+    fn from(error: ConfigureWorkflowError) -> Self {
+        match error {
+            ConfigureWorkflowError::NotAllowed => Self::not_allowed(),
+            ConfigureWorkflowError::NotFound => project_not_found(),
+            ConfigureWorkflowError::NotPrepared => workflow_not_prepared(),
+            ConfigureWorkflowError::Violation(violation) => violation.into(),
+            ConfigureWorkflowError::Changed => changed_meanwhile(),
+            ConfigureWorkflowError::Storage(error) => error.into(),
         }
     }
 }
