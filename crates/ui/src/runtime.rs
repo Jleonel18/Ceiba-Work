@@ -41,7 +41,7 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                 .await,
         ),
         Command::LogOut(ticket) => Msg::LoggedOut(ticket, gateway.log_out().await),
-        Command::LoadMe => Msg::MeLoaded(gateway.me().await),
+        Command::LoadMe(ticket) => Msg::MeLoaded(ticket, gateway.me().await),
         Command::LoadSessions(ticket) => Msg::SessionsLoaded(ticket, gateway.list_sessions().await),
         Command::CloseSession(ticket, session) => {
             Msg::SessionClosed(ticket, gateway.close_session(&session).await)

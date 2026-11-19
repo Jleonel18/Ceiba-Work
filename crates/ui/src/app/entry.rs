@@ -31,9 +31,9 @@ impl App {
 
     /// Only the first answer goes on to find out about the session: a
     /// later one, asked again from a screen already shown, keeps it.
-    fn starting_load_me(&self) -> Vec<Command> {
+    fn starting_load_me(&mut self) -> Vec<Command> {
         if matches!(self.screen, Screen::Starting) {
-            vec![Command::LoadMe]
+            vec![self.load_me(false)]
         } else {
             Vec::new()
         }

@@ -178,7 +178,7 @@ pub enum Msg {
     RoleSaved(Ticket, Result<(), GatewayError>),
     MemberRemoved(Ticket, Result<(), GatewayError>),
     LoggedIn(Ticket, Result<(), GatewayError>),
-    MeLoaded(Result<Me, GatewayError>),
+    MeLoaded(Ticket, Result<Me, GatewayError>),
     LastOpenedLoaded(Option<ProjectId>),
     ProjectsLoaded(Ticket, Result<Vec<ProjectSummary>, GatewayError>),
     ProjectOpened(Ticket, Result<OpenedProject, GatewayError>),
@@ -239,7 +239,7 @@ pub enum Command {
     AddProjectMember(Ticket, OrganizationId, ProjectId, ProjectMembership),
     ChangeProjectRole(Ticket, OrganizationId, ProjectId, ProjectMembership),
     RemoveProjectMember(Ticket, OrganizationId, ProjectId, AccountId),
-    LoadMe,
+    LoadMe(Ticket),
     LoadLastOpened {
         username: String,
         organization: OrganizationId,
@@ -269,6 +269,9 @@ pub struct App {
     sign_out_failed: bool,
     /// The sign-out waiting for the server: another press waits for it.
     signing_out: Option<Ticket>,
+    /// The latest question of who is signed in, and whether a sign-in
+    /// just set the session cookie: only its answer counts.
+    loading_me: Option<(Ticket, bool)>,
     route: Route,
     session: Option<Session>,
     screen: Screen,
@@ -296,6 +299,7 @@ impl App {
             founded: None,
             sign_out_failed: false,
             signing_out: None,
+            loading_me: None,
             route,
             session: None,
             screen: Screen::Starting,
@@ -469,7 +473,7 @@ impl App {
             }
             Msg::LogInPressed => self.log_in(),
             Msg::LoggedIn(ticket, answer) => self.logged_in(ticket, answer),
-            Msg::MeLoaded(answer) => self.me_loaded(answer),
+            Msg::MeLoaded(ticket, answer) => self.me_loaded(ticket, answer),
             Msg::LastOpenedLoaded(project) => {
                 if let Screen::Projects(list) = &mut self.screen {
                     list.last_opened.clone_from(&project);
@@ -709,7 +713,7 @@ impl App {
             // it never shows a different person, or nobody, while the
             // cookie opens a session.
             return if answer.is_ok() {
-                vec![Command::LoadMe]
+                vec![self.load_me(true)]
             } else {
                 Vec::new()
             };
@@ -719,7 +723,7 @@ impl App {
             return match answer {
                 Ok(()) => {
                     self.route = Route::Projects;
-                    vec![Command::LoadMe]
+                    vec![self.load_me(true)]
                 }
                 Err(_) => {
                     // The account exists: the login screen lets them in.
@@ -741,7 +745,7 @@ impl App {
                     self.route = Route::Projects;
                 }
                 // The form keeps waiting until the session is known.
-                vec![Command::LoadMe]
+                vec![self.load_me(true)]
             }
             Err(error) => {
                 form.pending = None;
@@ -760,20 +764,47 @@ impl App {
         }
     }
 
-    fn me_loaded(&mut self, answer: Result<Me, GatewayError>) -> Vec<Command> {
+    /// Asks who is signed in; `after_sign_in` when a sign-in has just set
+    /// the session cookie.
+    pub(super) fn load_me(&mut self, after_sign_in: bool) -> Command {
+        let ticket = self.ticket();
+        self.loading_me = Some((ticket, after_sign_in));
+        Command::LoadMe(ticket)
+    }
+
+    fn me_loaded(&mut self, ticket: Ticket, answer: Result<Me, GatewayError>) -> Vec<Command> {
+        // An earlier question, overtaken by a newer one, would show who was
+        // signed in then, not who the cookie opens now.
+        let Some((asked, after_sign_in)) = self.loading_me else {
+            return Vec::new();
+        };
+        if asked != ticket {
+            return Vec::new();
+        }
+        self.loading_me = None;
         let me = match answer {
             Ok(me) => me,
             Err(error) => {
-                let notice = match error.code() {
-                    Some("invalid_session") => None,
-                    _ => Some(LoginNotice::Unexpected),
+                let (notice, uncertain) = match error.code() {
+                    Some("invalid_session") => (None, false),
+                    _ => (Some(LoginNotice::Unexpected), true),
                 };
                 self.session = None;
+                // The cookie a sign-in just set may still open a session
+                // behind a screen that shows nobody: it is closed.
+                let close = if uncertain && after_sign_in {
+                    let ticket = self.ticket();
+                    vec![Command::LogOut(ticket)]
+                } else {
+                    Vec::new()
+                };
                 if self.founded == Some(false) {
-                    return self.enter();
+                    let mut commands = self.enter();
+                    commands.extend(close);
+                    return commands;
                 }
                 self.show_signed_out(notice);
-                return Vec::new();
+                return close;
             }
         };
         // One organization per server for now (E18): the first one the
@@ -1131,6 +1162,19 @@ mod tests {
     use super::*;
     use crate::gateway::ProjectRole;
 
+    /// Answers the question of who is signed in that is on its way, or a
+    /// new one.
+    fn answer_me(app: &mut App, answer: Result<Me, GatewayError>) -> Vec<Command> {
+        let ticket = match app.loading_me {
+            Some((ticket, _)) => ticket,
+            None => match app.load_me(false) {
+                Command::LoadMe(ticket) => ticket,
+                _ => unreachable!(),
+            },
+        };
+        app.update(Msg::MeLoaded(ticket, answer))
+    }
+
     fn organization() -> MyOrganization {
         MyOrganization {
             id: OrganizationId("org".to_owned()),
@@ -1162,12 +1206,15 @@ mod tests {
     /// Signed in at `route`; answers the commands that leaves pending.
     fn signed_in(route: Route) -> (App, Vec<Command>) {
         let (mut app, _) = App::start("ceiba.test", route, Language::Spanish);
-        let commands = app.update(Msg::MeLoaded(Ok(Me {
-            account_id: AccountId("lucia".to_owned()),
-            username: "lucia.m".to_owned(),
-            email: None,
-            organizations: vec![organization()],
-        })));
+        let commands = answer_me(
+            &mut app,
+            Ok(Me {
+                account_id: AccountId("lucia".to_owned()),
+                username: "lucia.m".to_owned(),
+                email: None,
+                organizations: vec![organization()],
+            }),
+        );
         (app, commands)
     }
 
@@ -1289,15 +1336,18 @@ mod tests {
     #[test]
     fn moving_around_keeps_the_notice_of_an_expulsion() {
         let (mut app, _) = App::start("ceiba.test", Route::Projects, Language::Spanish);
-        app.update(Msg::MeLoaded(Ok(Me {
-            account_id: AccountId("lucia".to_owned()),
-            username: "lucia.m".to_owned(),
-            email: None,
-            organizations: vec![MyOrganization {
-                expelled: true,
-                ..organization()
-            }],
-        })));
+        answer_me(
+            &mut app,
+            Ok(Me {
+                account_id: AccountId("lucia".to_owned()),
+                username: "lucia.m".to_owned(),
+                email: None,
+                organizations: vec![MyOrganization {
+                    expelled: true,
+                    ..organization()
+                }],
+            }),
+        );
         let commands = app.update(Msg::Navigate(Route::Projects));
         assert!(commands.is_empty());
         assert!(matches!(app.screen(), Screen::NotInOrganization { .. }));
@@ -1321,12 +1371,15 @@ mod tests {
             Err(GatewayError::Code("invalid_session".to_owned())),
         ));
         assert!(app.session().is_none());
-        app.update(Msg::MeLoaded(Ok(Me {
-            account_id: AccountId("lucia".to_owned()),
-            username: "lucia.m".to_owned(),
-            email: None,
-            organizations: vec![organization()],
-        })));
+        answer_me(
+            &mut app,
+            Ok(Me {
+                account_id: AccountId("lucia".to_owned()),
+                username: "lucia.m".to_owned(),
+                email: None,
+                organizations: vec![organization()],
+            }),
+        );
         // The join of the old session answers now.
         app.update(Msg::Joined(
             old,
@@ -1350,9 +1403,10 @@ mod tests {
     fn a_sign_in_left_behind_still_shows_who_is_signed_in() {
         let (mut app, _) = App::start("ceiba.test", Route::Login, Language::Spanish);
         app.update(Msg::ServerLoaded(Ok(true)));
-        app.update(Msg::MeLoaded(Err(GatewayError::Code(
-            "invalid_session".to_owned(),
-        ))));
+        answer_me(
+            &mut app,
+            Err(GatewayError::Code("invalid_session".to_owned())),
+        );
         app.update(Msg::UsernameChanged("lucia.m".to_owned()));
         app.update(Msg::PasswordChanged("Ceiba-2026!".to_owned()));
         let sent = app.update(Msg::LogInPressed);
@@ -1365,13 +1419,63 @@ mod tests {
         app.update(Msg::Navigate(Route::Login));
         // The first sign-in answers now: its cookie is in the browser.
         let commands = app.update(Msg::LoggedIn(old, Ok(())));
-        assert!(matches!(commands.as_slice(), [Command::LoadMe]));
+        assert!(matches!(commands.as_slice(), [Command::LoadMe(_)]));
         // A refused one changes nothing.
         let commands = app.update(Msg::LoggedIn(
             old,
             Err(GatewayError::Code("invalid_credentials".to_owned())),
         ));
         assert!(commands.is_empty());
+    }
+
+    fn me(username: &str) -> Me {
+        Me {
+            account_id: AccountId(username.to_owned()),
+            username: username.to_owned(),
+            email: None,
+            organizations: vec![organization()],
+        }
+    }
+
+    #[test]
+    fn an_older_answer_of_who_is_signed_in_does_not_replace_a_newer_one() {
+        let (mut app, _) = App::start("ceiba.test", Route::Login, Language::Spanish);
+        app.update(Msg::ServerLoaded(Ok(true)));
+        let Some((first, _)) = app.loading_me else {
+            panic!("nobody asked")
+        };
+        // A sign-in asks again before the first answer arrives.
+        let Command::LoadMe(second) = app.load_me(true) else {
+            panic!("no question")
+        };
+        app.update(Msg::MeLoaded(second, Ok(me("pedro.r"))));
+        app.update(Msg::MeLoaded(first, Ok(me("lucia.m"))));
+        assert_eq!(app.session().unwrap().username, "pedro.r");
+    }
+
+    #[test]
+    fn an_unknown_session_after_signing_in_is_closed() {
+        let (mut app, _) = App::start("ceiba.test", Route::Login, Language::Spanish);
+        app.update(Msg::ServerLoaded(Ok(true)));
+        answer_me(
+            &mut app,
+            Err(GatewayError::Code("invalid_session".to_owned())),
+        );
+        app.update(Msg::UsernameChanged("lucia.m".to_owned()));
+        app.update(Msg::PasswordChanged("Ceiba-2026!".to_owned()));
+        let sent = app.update(Msg::LogInPressed);
+        let Some(Command::LogIn { ticket, .. }) = sent.first() else {
+            panic!("no sign-in")
+        };
+        let asked = app.update(Msg::LoggedIn(*ticket, Ok(())));
+        let [Command::LoadMe(question)] = asked.as_slice() else {
+            panic!("did not ask who is signed in")
+        };
+        // The cookie is set, but who it opens cannot be told: the session
+        // is closed rather than left behind a screen that shows nobody.
+        let commands = app.update(Msg::MeLoaded(*question, Err(GatewayError::Unreachable)));
+        assert!(app.session().is_none());
+        assert!(matches!(commands.as_slice(), [Command::LogOut(_)]));
     }
 
     #[test]
