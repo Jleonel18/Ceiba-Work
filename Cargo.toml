@@ -4,6 +4,7 @@ members = [
     "crates/kernel",
     "crates/integration",
     "crates/modules/identity",
+    "crates/modules/issues",
     "crates/modules/projects",
     "crates/modules/workflow",
     "crates/adapters/http",
@@ -36,6 +37,7 @@ blake2 = "0.11"
 ceiba-http = { path = "crates/adapters/http" }
 ceiba-integration = { path = "crates/integration" }
 ceiba-identity = { path = "crates/modules/identity" }
+ceiba-issues = { path = "crates/modules/issues" }
 ceiba-kernel = { path = "crates/kernel" }
 ceiba-projects = { path = "crates/modules/projects" }
 ceiba-security = { path = "crates/adapters/security" }

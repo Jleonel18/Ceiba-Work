@@ -358,9 +358,21 @@ name = "ceiba-integration"
 version = "0.1.0"
 dependencies = [
  "ceiba-identity",
+ "ceiba-issues",
  "ceiba-kernel",
  "ceiba-projects",
  "ceiba-workflow",
+ "futures",
+]
+
+[[package]]
+name = "ceiba-issues"
+version = "0.1.0"
+dependencies = [
+ "ceiba-issues",
+ "ceiba-kernel",
+ "cucumber",
+ "futures",
 ]
 
 [[package]]
