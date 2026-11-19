@@ -152,6 +152,17 @@ fn main() {
         WorkflowWorld::cucumber()
             // A step without a definition is a failure, not a silent skip.
             .fail_on_skipped()
-            .run_and_exit(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features")),
+            // `@pendiente`: scenarios written before the story that makes
+            // them pass (BDD, CLAUDE.md); that story removes the tag.
+            .filter_run_and_exit(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features"),
+                |feature, _, scenario| {
+                    !feature
+                        .tags
+                        .iter()
+                        .chain(&scenario.tags)
+                        .any(|tag| tag == "pendiente")
+                },
+            ),
     );
 }
