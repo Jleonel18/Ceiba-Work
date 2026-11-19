@@ -359,6 +359,7 @@ dependencies = [
  "ceiba-identity",
  "ceiba-kernel",
  "ceiba-projects",
+ "ceiba-workflow",
 ]
 
 [[package]]
@@ -403,6 +404,7 @@ dependencies = [
  "ceiba-projects",
  "ceiba-security",
  "ceiba-storage-sql",
+ "ceiba-workflow",
  "cucumber",
  "futures",
  "serde_json",
@@ -420,6 +422,7 @@ dependencies = [
  "ceiba-kernel",
  "ceiba-projects",
  "ceiba-storage-sql",
+ "ceiba-workflow",
  "serde_json",
  "sqlx",
  "tempfile",
@@ -447,6 +450,16 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "ceiba-workflow"
+version = "0.1.0"
+dependencies = [
+ "ceiba-kernel",
+ "ceiba-workflow",
+ "cucumber",
+ "futures",
 ]
 
 [[package]]

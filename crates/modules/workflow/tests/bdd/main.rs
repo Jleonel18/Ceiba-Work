@@ -1,0 +1,157 @@
+//! Acceptance tests (BDD) of the workflow module.
+//!
+//! Runs every Gherkin scenario under `tests/features/` against the use cases,
+//! with in-memory adapters instead of a database.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod steps;
+mod support;
+
+use std::collections::HashMap;
+
+use ceiba_kernel::{SystemClock, UuidV7Generator};
+use ceiba_workflow::application::{
+    ConfigureWorkflowError, ProjectCreatedNotice, ViewWorkflowError,
+};
+use ceiba_workflow::domain::{
+    AccountId, OrganizationId, ProjectId, StatusCategory, StatusNameViolation, Workflow,
+    WorkflowViolation,
+};
+use ceiba_workflow::testing::InMemoryWorkflowRepository;
+use cucumber::World;
+use support::{FakeProjectAccess, FixedClock, RecordingEventPublisher};
+
+/// State shared by the steps of one scenario. Cucumber builds a fresh one
+/// per scenario, so scenarios never leak state into each other.
+#[derive(Debug, World)]
+pub struct WorkflowWorld {
+    pub workflows: InMemoryWorkflowRepository,
+    pub access: FakeProjectAccess,
+    pub events: RecordingEventPublisher,
+    pub clock: FixedClock,
+    pub ids: UuidV7Generator<SystemClock>,
+    /// The organization every project of the scenarios belongs to.
+    pub organization: OrganizationId,
+    /// The accounts of the scenario, by username.
+    pub accounts: HashMap<String, AccountId>,
+    /// The projects of the scenario, by key, with the notice their creation
+    /// sent.
+    pub projects: HashMap<String, ProjectCreatedNotice>,
+    /// What the last query of a workflow answered.
+    pub viewed: Option<Result<Workflow, Rejection>>,
+    /// What the last change of a workflow answered.
+    pub changed: Option<Result<Workflow, Rejection>>,
+    /// What the changes attempted at the same time answered.
+    pub simultaneous: Vec<Result<Workflow, Rejection>>,
+}
+
+impl Default for WorkflowWorld {
+    fn default() -> Self {
+        let ids = UuidV7Generator::new(SystemClock);
+        Self {
+            workflows: InMemoryWorkflowRepository::new(),
+            access: FakeProjectAccess::default(),
+            events: RecordingEventPublisher::default(),
+            clock: FixedClock::default(),
+            organization: OrganizationId::new(ceiba_kernel::IdGenerator::generate(&ids)),
+            ids,
+            accounts: HashMap::new(),
+            projects: HashMap::new(),
+            viewed: None,
+            changed: None,
+            simultaneous: Vec::new(),
+        }
+    }
+}
+
+/// Why seeing or changing a workflow was refused, whichever it was: the
+/// scenarios say «la operación se rechaza porque…» for all of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rejection {
+    NotAllowed,
+    NotFound,
+    NotPrepared,
+    Violation(WorkflowViolation),
+    Changed,
+}
+
+impl Rejection {
+    /// The reason as the scenarios word it.
+    pub fn from_words(words: &str) -> Self {
+        use WorkflowViolation as V;
+        match words {
+            "no tiene permiso" => Self::NotAllowed,
+            "el proyecto no se encuentra" => Self::NotFound,
+            "el flujo cambió mientras tanto" => Self::Changed,
+            "ya hay un estado con ese nombre" => Self::Violation(V::NameTaken),
+            "el nombre del estado está vacío" => {
+                Self::Violation(V::Name(StatusNameViolation::Empty))
+            }
+            "el nombre del estado tiene más de 40 caracteres" => {
+                Self::Violation(V::Name(StatusNameViolation::TooLong))
+            }
+            "el estado no se encuentra" => Self::Violation(V::StatusNotFound),
+            "el estado no es del grupo hecho" => Self::Violation(V::NotDone),
+            "es el estado hecho por defecto" => Self::Violation(V::IsDefaultDone),
+            "ya es el estado hecho por defecto" => Self::Violation(V::AlreadyDefaultDone),
+            "el orden no incluye todos los estados" => Self::Violation(V::IncompleteOrder),
+            "el estado ya tiene ese nombre" => Self::Violation(V::SameName),
+            "el estado ya está en ese grupo" => Self::Violation(V::SameCategory),
+            "los estados ya están en ese orden" => Self::Violation(V::SameOrder),
+            "el grupo por hacer se quedaría sin estados" => {
+                Self::Violation(V::CategoryLeftEmpty(StatusCategory::ToDo))
+            }
+            "el grupo en curso se quedaría sin estados" => {
+                Self::Violation(V::CategoryLeftEmpty(StatusCategory::InProgress))
+            }
+            "el grupo hecho se quedaría sin estados" => {
+                Self::Violation(V::CategoryLeftEmpty(StatusCategory::Done))
+            }
+            other => panic!("unknown reason {other:?}"),
+        }
+    }
+}
+
+impl From<ViewWorkflowError> for Rejection {
+    fn from(error: ViewWorkflowError) -> Self {
+        match error {
+            ViewWorkflowError::NotAllowed => Self::NotAllowed,
+            ViewWorkflowError::NotFound => Self::NotFound,
+            ViewWorkflowError::NotPrepared => Self::NotPrepared,
+            ViewWorkflowError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<ConfigureWorkflowError> for Rejection {
+    fn from(error: ConfigureWorkflowError) -> Self {
+        match error {
+            ConfigureWorkflowError::NotAllowed => Self::NotAllowed,
+            ConfigureWorkflowError::NotFound => Self::NotFound,
+            ConfigureWorkflowError::NotPrepared => Self::NotPrepared,
+            ConfigureWorkflowError::Violation(violation) => Self::Violation(violation),
+            ConfigureWorkflowError::Changed => Self::Changed,
+            ConfigureWorkflowError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+/// The project ids of the scenario never collide with another module's:
+/// here they are only identifiers.
+pub fn project_id(world: &WorkflowWorld, key: &str) -> ProjectId {
+    world
+        .projects
+        .get(key)
+        .unwrap_or_else(|| panic!("no project with key {key:?}"))
+        .project
+}
+
+fn main() {
+    futures::executor::block_on(
+        WorkflowWorld::cucumber()
+            // A step without a definition is a failure, not a silent skip.
+            .fail_on_skipped()
+            .run_and_exit(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features")),
+    );
+}

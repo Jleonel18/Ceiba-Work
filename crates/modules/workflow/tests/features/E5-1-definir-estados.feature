@@ -141,6 +141,25 @@ Característica: Definir los estados del flujo
     Cuando "marta" ordena los estados del proyecto "APP" así: "Hecho", "Por hacer"
     Entonces la operación se rechaza porque el orden no incluye todos los estados
 
+  Escenario: Cambiar solo las mayúsculas de un nombre lo renombra
+    Cuando "marta" renombra el estado "En curso" del proyecto "APP" a "EN CURSO"
+    Entonces el flujo del proyecto "APP" tiene el estado "EN CURSO" en el grupo en curso
+
+  Escenario: No se renombra un estado con el nombre de otro
+    Cuando "marta" renombra el estado "En curso" del proyecto "APP" a "hecho"
+    Entonces la operación se rechaza porque ya hay un estado con ese nombre
+
+  Esquema del escenario: Un cambio que no cambia nada se rechaza
+    Cuando "marta" <cambio>
+    Entonces la operación se rechaza porque <motivo>
+    Y no se emite ningún evento del flujo del proyecto "APP"
+
+    Ejemplos:
+      | cambio                                                                       | motivo                            |
+      | renombra el estado "Hecho" del proyecto "APP" a "Hecho"                      | el estado ya tiene ese nombre     |
+      | pasa el estado "En curso" del proyecto "APP" al grupo en curso               | el estado ya está en ese grupo    |
+      | ordena los estados del proyecto "APP" así: "Por hacer", "En curso", "Hecho" | los estados ya están en ese orden |
+
   # Quitar estados
 
   Escenario: El admin del proyecto quita un estado

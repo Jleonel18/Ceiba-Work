@@ -5,6 +5,7 @@ members = [
     "crates/integration",
     "crates/modules/identity",
     "crates/modules/projects",
+    "crates/modules/workflow",
     "crates/adapters/http",
     "crates/adapters/security",
     "crates/adapters/storage-sql",
@@ -41,6 +42,7 @@ ceiba-security = { path = "crates/adapters/security" }
 # No engine here: each crate that uses it picks its own (D5).
 ceiba-storage-sql = { path = "crates/adapters/storage-sql" }
 ceiba-ui = { path = "crates/ui" }
+ceiba-workflow = { path = "crates/modules/workflow" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # No default features: only the engines, runtime and pieces actually used.
