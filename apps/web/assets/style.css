@@ -35,7 +35,6 @@ body {
   font: 15px/1.5 "Schibsted Grotesk", system-ui, sans-serif;
   color: var(--ink);
   background: var(--body);
-  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   caret-color: var(--orange);
 }
@@ -170,7 +169,7 @@ a { color: inherit; }
 }
 .filter:hover { color: var(--ink); }
 .filter[aria-pressed="true"] { background: var(--white); color: var(--ink); box-shadow: 0 0 0 1px var(--rule); }
-.filter span:last-child { color: var(--ink-3); }
+.filter span:last-child { color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .legend { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--rule); display: grid; gap: 10px; font-size: 13px; color: var(--ink-2); }
 
 .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 24px; flex-wrap: wrap; }
@@ -241,7 +240,7 @@ dialog .field { display: grid; gap: 8px; border: 0; padding: 0; min-width: 0; }
 dialog .field legend { margin-bottom: 8px; padding: 0; }
 dialog .field .top { display: flex; justify-content: space-between; align-items: baseline; }
 dialog .field .err, dialog .field .help { margin-top: 0; }
-.count { font-size: 12px; color: var(--ink-3); }
+.count { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .count.over { color: var(--signal); font-weight: 600; }
 .input {
   height: 50px; border-radius: 8px; border: 1px solid var(--rule); background: var(--white);
@@ -338,7 +337,7 @@ dialog .field .err, dialog .field .help { margin-top: 0; }
 
 /* table cells that are not the first column */
 .table .muted { color: var(--ink-2); }
-.table .when { width: 170px; color: var(--ink-2); }
+.table .when { width: 170px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .table .state { width: 150px; }
 .table .orgrole { width: 120px; color: var(--ink-2); }
 .table .act { width: 96px; padding-right: 24px !important; text-align: right; }
