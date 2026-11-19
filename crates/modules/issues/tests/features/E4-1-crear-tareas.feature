@@ -197,6 +197,13 @@ Característica: Crear épicas, historias, tareas, errores y subtareas
     Entonces la operación se rechaza porque la tarea padre no se encuentra
     Y el proyecto "PC" no tiene ninguna tarea
 
+  Escenario: Un padre de otro proyecto no se distingue de uno que no existe, aunque el título no valga
+    # Si no, el error del título delataría que esa tarea existe en otro proyecto.
+    Dado que "marta" creó el proyecto "WEB" con la plantilla Scrum en español
+    Y que "marta" creó en el proyecto "WEB" una tarea de tipo épica con el título "Sitio público"
+    Cuando "marta" crea en el proyecto "PC" una tarea de tipo historia con el título "" y como padre la tarea "WEB-1" del proyecto "WEB"
+    Entonces la operación se rechaza porque la tarea padre no se encuentra
+
   # El estado inicial
 
   Escenario: Una tarea nace en el primer estado del grupo por hacer

@@ -118,11 +118,15 @@ where
             .of(project)
             .await?
             .ok_or(CreateIssueError::NotPrepared)?;
+        // A parent of another project is not found, before any other rule:
+        // otherwise an error of the title would tell that the issue exists
+        // somewhere else (D40).
         let parent = match command.parent {
             Some(parent) => Some(
                 self.issues
                     .find(parent)
                     .await?
+                    .filter(|parent| parent.project_id() == project)
                     .ok_or(IssueViolation::ParentNotFound)?,
             ),
             None => None,
