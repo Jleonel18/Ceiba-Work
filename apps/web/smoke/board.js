@@ -85,7 +85,7 @@ async function inViewport(page, selector, tag) {
       check(scrolls, 'phone: the board scrolls sideways inside itself');
       for (const selector of ['.kcol .grip', '.kcol .more', '.kcol.add > button']) {
         const box = await page.locator(selector).first().boundingBox();
-        check(box && box.height >= 44 && (selector.includes('add') || box.width >= 32), `phone: ${selector} is big enough for a finger (${box && Math.round(box.width)}×${box && Math.round(box.height)})`);
+        check(box && box.width >= 44 && box.height >= 44, `phone: ${selector} is big enough for a finger (${box && Math.round(box.width)}×${box && Math.round(box.height)})`);
       }
     }
 

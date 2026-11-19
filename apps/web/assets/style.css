@@ -571,7 +571,7 @@ a.btn { text-decoration: none; }
   .kanban { scroll-snap-type: x mandatory; }
   .board-tools .groups { gap: 12px; }
   /* fingers: every control of a column is at least 44 × 44 px */
-  .kcol-title .grip { width: 32px; height: 44px; }
+  .kcol-title .grip { width: 44px; height: 44px; margin-left: -16px; }
   .kcol-title .more { width: 44px; height: 44px; margin-right: -6px; }
   .kcol.add > button { height: 56px; }
   .kcol .btn.small { min-height: 44px; }
