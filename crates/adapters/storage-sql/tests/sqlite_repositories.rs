@@ -17,6 +17,7 @@ use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::domain as projects;
 use ceiba_projects::testing::project_repository_contract as project_contract;
 use ceiba_storage_sql::sqlite::SqliteStorage;
+use ceiba_workflow::testing::workflow_repository_contract as workflow_contract;
 use sqlx::SqlitePool;
 use sqlx::sqlite::SqliteConnectOptions;
 use tempfile::TempDir;
@@ -1969,6 +1970,72 @@ async fn project_a_taken_key_is_reported_before_a_taken_code() {
         database.organization_with_member(),
         database.member_of(),
         database.stored_event_ids(),
+    )
+    .await;
+}
+
+// The workflow repository (E5-1, D37).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflow_an_unknown_project_has_no_workflow() {
+    let database = TestDatabase::create().await;
+    workflow_contract::an_unknown_project_has_no_workflow(&database.storage.workflows()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflow_a_new_workflow_is_found_as_it_was_saved() {
+    let database = TestDatabase::create().await;
+    workflow_contract::a_new_workflow_is_found_as_it_was_saved(
+        &database.storage.workflows(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflow_a_project_gets_only_one_workflow() {
+    let database = TestDatabase::create().await;
+    workflow_contract::a_project_gets_only_one_workflow(
+        &database.storage.workflows(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflow_a_change_is_saved_with_its_event() {
+    let database = TestDatabase::create().await;
+    workflow_contract::a_change_is_saved_with_its_event(
+        &database.storage.workflows(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflow_the_order_and_the_default_done_status_are_kept() {
+    let database = TestDatabase::create().await;
+    workflow_contract::the_order_and_the_default_done_status_are_kept(
+        &database.storage.workflows(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflow_a_save_from_a_stale_copy_stores_nothing() {
+    let database = TestDatabase::create().await;
+    workflow_contract::a_save_from_a_stale_copy_stores_nothing(
+        &database.storage.workflows(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflow_of_two_saves_at_the_same_time_only_one_is_stored() {
+    let database = TestDatabase::create().await;
+    workflow_contract::of_two_saves_at_the_same_time_only_one_is_stored(
+        &database.storage.workflows(),
     )
     .await;
 }

@@ -3,7 +3,11 @@
 //! stored events to their subscribers (D29).
 
 use ceiba_identity::domain::{AccountId, IdentityEvent, OrganizationId, OrganizationName};
-use ceiba_kernel::{DeliveryError, Id, PendingEvent, Timestamp};
+use ceiba_kernel::{DeliveryError, Id, Language, PendingEvent, Timestamp};
+use ceiba_projects::domain::{
+    AccountId as ProjectAccountId, OrganizationId as ProjectOrganizationId, ProjectEvent,
+    ProjectId, ProjectKey, ProjectName, ProjectTemplate,
+};
 use serde_json::Value;
 
 use crate::error::delivery_error;
@@ -88,6 +92,66 @@ pub(crate) fn decode_identity_event(
     })
 }
 
+/// Decodes a stored project event. Only `ProjectCreated` has a decoder:
+/// it is the only one a subscriber asks for (D37). A `ProjectCreated`
+/// stored before it carried the language reads as Spanish.
+pub(crate) fn decode_project_event(
+    stored: &StoredEvent,
+) -> Result<PendingEvent<ProjectEvent>, DeliveryError> {
+    let payload: Value = serde_json::from_str(&stored.payload)
+        .map_err(|error| malformed(stored, format!("payload is not JSON: {error}")))?;
+    let event_id = parse_id(&stored.id)
+        .ok_or_else(|| malformed(stored, "identifier is not a UUID".to_owned()))?;
+    let field = |name: &str| -> Result<Id, DeliveryError> {
+        payload
+            .get(name)
+            .and_then(Value::as_str)
+            .and_then(parse_id)
+            .ok_or_else(|| malformed(stored, format!("field {name:?} is not an identifier")))
+    };
+    let text = |name: &str| -> Result<&str, DeliveryError> {
+        payload
+            .get(name)
+            .and_then(Value::as_str)
+            .ok_or_else(|| malformed(stored, format!("field {name:?} is not text")))
+    };
+    let event = match stored.kind.as_str() {
+        "ProjectCreated" => ProjectEvent::ProjectCreated {
+            event_id,
+            project_id: ProjectId::new(field("project_id")?),
+            organization_id: ProjectOrganizationId::new(field("organization_id")?),
+            key: ProjectKey::new(text("key")?)
+                .map_err(|_| malformed(stored, "project key is not valid".to_owned()))?,
+            name: ProjectName::new(text("name")?)
+                .map_err(|_| malformed(stored, "project name is not valid".to_owned()))?,
+            template: match text("template")? {
+                "scrum" => ProjectTemplate::Scrum,
+                other => return Err(malformed(stored, format!("unknown template {other:?}"))),
+            },
+            language: match payload.get("language") {
+                None => Language::Spanish,
+                Some(value) => value
+                    .as_str()
+                    .and_then(|tag| tag.parse().ok())
+                    .ok_or_else(|| malformed(stored, "unknown language".to_owned()))?,
+            },
+            account_id: ProjectAccountId::new(field("account_id")?),
+            occurred_at: stored.occurred_at,
+        },
+        other => {
+            return Err(malformed(
+                stored,
+                format!("no decoder for project event kind {other:?}"),
+            ));
+        }
+    };
+    Ok(PendingEvent {
+        id: event_id,
+        event,
+        attempts: 0,
+    })
+}
+
 fn parse_id(text: &str) -> Option<Id> {
     text.parse().ok()
 }
@@ -104,7 +168,59 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::event_row::event_row;
+    use crate::event_row::{event_row, project_event_row};
+
+    fn project_created(language: Language) -> ProjectEvent {
+        ProjectEvent::ProjectCreated {
+            event_id: new_id(),
+            project_id: ProjectId::new(new_id()),
+            organization_id: ProjectOrganizationId::new(new_id()),
+            key: ProjectKey::new("APP").unwrap(),
+            name: ProjectName::new("Aplicación móvil").unwrap(),
+            template: ProjectTemplate::Scrum,
+            language,
+            account_id: ProjectAccountId::new(new_id()),
+            occurred_at: now(),
+        }
+    }
+
+    fn stored_project_event(event: &ProjectEvent) -> StoredEvent {
+        let row = project_event_row(event);
+        StoredEvent {
+            id: row.id,
+            kind: row.kind.to_owned(),
+            payload: row.payload,
+            occurred_at: row.occurred_at,
+        }
+    }
+
+    #[test]
+    fn a_project_creation_survives_a_round_trip_in_either_language() {
+        for language in [Language::Spanish, Language::English] {
+            let event = project_created(language);
+            let decoded = decode_project_event(&stored_project_event(&event)).unwrap();
+            assert_eq!(decoded.id, event.id());
+            assert_eq!(decoded.event, event);
+        }
+    }
+
+    #[test]
+    fn a_project_creation_stored_without_language_reads_as_spanish() {
+        let mut stored = stored_project_event(&project_created(Language::English));
+        let mut payload: Value = serde_json::from_str(&stored.payload).unwrap();
+        payload.as_object_mut().unwrap().remove("language");
+        stored.payload = payload.to_string();
+        let ProjectEvent::ProjectCreated { language, .. } =
+            decode_project_event(&stored).unwrap().event
+        else {
+            panic!("expected a project creation");
+        };
+        assert_eq!(language, Language::Spanish);
+        // An unknown language is malformed, not Spanish.
+        payload["language"] = Value::from("fr");
+        stored.payload = payload.to_string();
+        assert!(decode_project_event(&stored).is_err());
+    }
 
     fn now() -> Timestamp {
         Timestamp::parse_rfc3339("2026-11-16T15:00:00.123Z").unwrap()

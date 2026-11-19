@@ -21,6 +21,10 @@ use ceiba_storage_sql::postgres::{
     PostgresOrganizationRepository, PostgresPasswordResetRepository, PostgresProjectRepository,
     PostgresSessionRepository, PostgresStorage,
 };
+use ceiba_workflow::application::ports::{
+    EventPublisher as WorkflowEventPublisher, StorageError as WorkflowStorageError,
+};
+use ceiba_workflow::domain::WorkflowEvent;
 
 use tokio::sync::Notify;
 
@@ -63,6 +67,13 @@ impl IdentityEventPublisher for DeliveryWaker {
 
 impl ProjectsEventPublisher for DeliveryWaker {
     async fn publish(&self, _event: ProjectEvent) -> Result<(), ProjectsStorageError> {
+        self.notify.notify_one();
+        Ok(())
+    }
+}
+
+impl WorkflowEventPublisher for DeliveryWaker {
+    async fn publish(&self, _event: WorkflowEvent) -> Result<(), WorkflowStorageError> {
         self.notify.notify_one();
         Ok(())
     }

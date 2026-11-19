@@ -9,12 +9,15 @@ use ceiba_kernel::{
     DeliverPendingEvents, DeliveryError, EventHandler, EventInbox, HandlerError, Subscription,
     SystemClock, UuidV7Generator,
 };
+use ceiba_projects::domain::ProjectEvent;
 use ceiba_storage_sql::postgres::PostgresStorage;
 use tokio::task::JoinHandle;
 
 use crate::ports::DeliveryWaker;
 use crate::report_internal_error;
-use ceiba_integration::{IdentityOrganizationAccess, OrganizationStandingReaction};
+use ceiba_integration::{
+    IdentityOrganizationAccess, OrganizationStandingReaction, ProjectTemplateReaction,
+};
 
 /// The longest delivery waits for a wake-up before looking at the log
 /// again: what bounds the delay of an event stored by another process, or
@@ -59,14 +62,15 @@ where
 /// One pass. Whether the next one should run at once: only when this one
 /// delivered a whole batch, so there may be more. A pass that failed, or
 /// delivered less, waits, so events that keep failing never make it spin.
-async fn pass<I, H>(inbox: &I, handler: &H) -> bool
+async fn pass<E, I, H>(inbox: &I, handler: &H) -> bool
 where
-    I: EventInbox<IdentityEvent> + Sync,
-    H: EventHandler<IdentityEvent> + Sync,
+    E: Send + Sync,
+    I: EventInbox<E> + Sync,
+    H: EventHandler<E> + Sync,
 {
     let batch = ceiba_kernel::DEFAULT_DELIVERY_BATCH;
     let delivered = DeliverPendingEvents::new(inbox, handler, &SystemClock, batch)
-        .execute::<IdentityEvent>()
+        .execute::<E>()
         .await;
     match delivered {
         Ok(report) => report.delivered == batch,
@@ -77,8 +81,9 @@ where
     }
 }
 
-/// Delivers the stored events of identity to the subscribers of this
-/// server, starting with a pass now (which also delivers what was stored
+/// Delivers the stored events of identity and projects to the subscribers
+/// of this server (projects' copy of the organizations, D25; the workflow of
+/// each new project, D37), starting with a pass now (which also delivers what was stored
 /// before this server started), then whenever `waker` is woken or
 /// [`DELIVERY_INTERVAL`] has passed, whichever comes first. A pass that
 /// delivered a whole batch is followed by another at once.
@@ -95,9 +100,19 @@ pub fn spawn_event_delivery(storage: &PostgresStorage, waker: DeliveryWaker) -> 
         SystemClock,
         UuidV7Generator::new(SystemClock),
     ));
+    let workflow = ReportingHandler::new(ProjectTemplateReaction::new(
+        storage.workflows(),
+        waker.clone(),
+        SystemClock,
+        UuidV7Generator::new(SystemClock),
+    ));
     tokio::spawn(async move {
         loop {
-            if pass(&inbox, &standing).await {
+            // Both run every time: one subscriber's backlog never delays
+            // the other.
+            let more_standing = pass::<IdentityEvent, _, _>(&inbox, &standing).await;
+            let more_workflow = pass::<ProjectEvent, _, _>(&inbox, &workflow).await;
+            if more_standing || more_workflow {
                 continue;
             }
             tokio::select! {

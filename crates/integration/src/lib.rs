@@ -9,6 +9,14 @@
 //! - [`OrganizationStandingReaction`] is the subscriber
 //!   [`ORGANIZATION_STANDING`]: it translates the events of identity into
 //!   use cases of projects.
+//! - [`ProjectsWorkflowAccess`] answers the questions of workflow about a
+//!   project with projects' `CheckProjectPermission` (D26, D37).
+//! - [`ProjectTemplateReaction`] is the subscriber [`WORKFLOW_FROM_TEMPLATE`]:
+//!   it prepares the workflow of every new project (D24, D37).
+
+mod workflow;
+
+pub use workflow::{ProjectTemplateReaction, ProjectsWorkflowAccess, WORKFLOW_FROM_TEMPLATE};
 
 use ceiba_identity::application::ports::{
     AccountRepository, OrganizationRepository, StorageError as IdentityStorageError,

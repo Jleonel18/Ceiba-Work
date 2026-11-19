@@ -8,6 +8,7 @@ mod organization;
 mod password_reset;
 mod project;
 mod session;
+mod workflow;
 
 use ceiba_identity::application::ports::StorageError;
 use ceiba_kernel::Timestamp;
@@ -24,6 +25,7 @@ pub use organization::PostgresOrganizationRepository;
 pub use password_reset::PostgresPasswordResetRepository;
 pub use project::PostgresProjectRepository;
 pub use session::PostgresSessionRepository;
+pub use workflow::PostgresWorkflowRepository;
 
 use crate::error::storage_error;
 
@@ -91,6 +93,12 @@ impl PostgresStorage {
 
     pub fn sessions(&self) -> PostgresSessionRepository {
         PostgresSessionRepository::new(self.pool.clone())
+    }
+
+    /// The workflows of each project and their statuses (E5-1). They refer
+    /// to projects and organizations only by their identifiers (D37).
+    pub fn workflows(&self) -> PostgresWorkflowRepository {
+        PostgresWorkflowRepository::new(self.pool.clone())
     }
 
     /// Closes every connection. Dropping the storage closes them too, but in

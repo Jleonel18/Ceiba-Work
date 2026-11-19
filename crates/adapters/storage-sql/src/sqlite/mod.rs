@@ -8,6 +8,7 @@ mod organization;
 mod password_reset;
 mod project;
 mod session;
+mod workflow;
 
 use std::path::Path;
 
@@ -25,6 +26,7 @@ pub use organization::SqliteOrganizationRepository;
 pub use password_reset::SqlitePasswordResetRepository;
 pub use project::SqliteProjectRepository;
 pub use session::SqliteSessionRepository;
+pub use workflow::SqliteWorkflowRepository;
 
 use crate::error::storage_error;
 
@@ -102,6 +104,12 @@ impl SqliteStorage {
 
     pub fn sessions(&self) -> SqliteSessionRepository {
         SqliteSessionRepository::new(self.pool.clone())
+    }
+
+    /// The workflows of each project and their statuses (E5-1). They refer
+    /// to projects and organizations only by their identifiers (D37).
+    pub fn workflows(&self) -> SqliteWorkflowRepository {
+        SqliteWorkflowRepository::new(self.pool.clone())
     }
 
     /// Closes every connection. Dropping the storage closes them too, but in

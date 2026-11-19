@@ -27,6 +27,15 @@ pub(crate) fn into_project_error(
     project_storage_error(error.message)
 }
 
+/// The same, for the ports of the workflow module.
+pub(crate) fn workflow_storage_error(
+    error: impl Display,
+) -> ceiba_workflow::application::ports::StorageError {
+    ceiba_workflow::application::ports::StorageError {
+        message: error.to_string(),
+    }
+}
+
 /// The same, for the event inbox of the kernel (D29).
 pub(crate) fn delivery_error(error: impl Display) -> ceiba_kernel::DeliveryError {
     ceiba_kernel::DeliveryError {
