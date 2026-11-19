@@ -13,9 +13,15 @@
 //!   project with projects' `CheckProjectPermission` (D26, D37).
 //! - [`ProjectTemplateReaction`] is the subscriber [`WORKFLOW_FROM_TEMPLATE`]:
 //!   it prepares the workflow of every new project (D24, D37).
+//! - [`ProjectsIssueAccess`] answers the questions of issues about a project
+//!   with projects' `CheckProjectPermission`, and [`WorkflowInitialStatus`]
+//!   the status a new issue starts in with workflow's `FindInitialStatus`
+//!   (D26, D40).
 
+mod issues;
 mod workflow;
 
+pub use issues::{ProjectsIssueAccess, WorkflowInitialStatus};
 pub use workflow::{ProjectTemplateReaction, ProjectsWorkflowAccess, WORKFLOW_FROM_TEMPLATE};
 
 use ceiba_identity::application::ports::{
