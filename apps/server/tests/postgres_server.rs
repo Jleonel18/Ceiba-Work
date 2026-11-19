@@ -782,4 +782,7 @@ async fn a_new_project_gets_its_workflow_in_the_language_it_was_created_in() {
         .map(|status| status.name().as_str())
         .collect();
     assert_eq!(names, ["To do", "In progress", "Done"]);
+
+    server.stop().await;
+    database.drop().await;
 }

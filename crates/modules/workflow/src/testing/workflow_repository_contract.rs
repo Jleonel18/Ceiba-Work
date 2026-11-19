@@ -223,6 +223,7 @@ pub async fn a_save_from_a_stale_copy_stores_nothing<R: WorkflowRepository>(
 
 pub async fn of_two_saves_at_the_same_time_only_one_is_stored<R: WorkflowRepository>(
     repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
 ) {
     let (workflow, created) = scrum(Language::Spanish);
     repository
@@ -251,7 +252,23 @@ pub async fn of_two_saves_at_the_same_time_only_one_is_stored<R: WorkflowReposit
         repository.save(&first, std::slice::from_ref(&first_event)),
         repository.save(&second, std::slice::from_ref(&second_event)),
     );
-    let mut outcomes = [one.unwrap(), other.unwrap()];
+    let (one, other) = (one.unwrap(), other.unwrap());
+    let mut outcomes = [one, other];
     outcomes.sort_by_key(|outcome| *outcome == SaveOutcome::Stale);
     assert_eq!(outcomes, [SaveOutcome::Saved, SaveOutcome::Stale]);
+
+    // What is stored is the change that was saved, with its event, and
+    // nothing of the one that was not.
+    let (saved, saved_event, lost_event) = if one == SaveOutcome::Saved {
+        (first, first_event, second_event)
+    } else {
+        (second, second_event, first_event)
+    };
+    assert_eq!(
+        repository.find(workflow.project_id()).await.unwrap(),
+        Some(saved)
+    );
+    let stored = stored_event_ids().await;
+    assert!(stored.contains(&saved_event.id()));
+    assert!(!stored.contains(&lost_event.id()));
 }

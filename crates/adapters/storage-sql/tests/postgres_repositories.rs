@@ -2639,6 +2639,7 @@ async fn workflow_of_two_saves_at_the_same_time_only_one_is_stored() {
     };
     workflow_contract::of_two_saves_at_the_same_time_only_one_is_stored(
         &database.storage.workflows(),
+        database.stored_event_ids(),
     )
     .await;
     database.drop().await;

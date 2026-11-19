@@ -62,7 +62,9 @@ fn a_save_from_a_stale_copy_stores_nothing() {
 
 #[test]
 fn of_two_saves_at_the_same_time_only_one_is_stored() {
+    let repository = InMemoryWorkflowRepository::new();
     block_on(contract::of_two_saves_at_the_same_time_only_one_is_stored(
-        &InMemoryWorkflowRepository::new(),
+        &repository,
+        stored_event_ids(&repository),
     ));
 }

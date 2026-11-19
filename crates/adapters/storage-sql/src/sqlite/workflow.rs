@@ -124,29 +124,30 @@ impl WorkflowRepository for SqliteWorkflowRepository {
 
     async fn find(&self, project: ProjectId) -> Result<Option<Workflow>, StorageError> {
         let project = project.as_id().to_string();
-        let Some(row) = sqlx::query(
-            "SELECT project_id, organization_id, default_done, board_mode, revision, created_at,
-                    updated_at
-             FROM workflow WHERE project_id = ?1",
-        )
-        .bind(&project)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(workflow_storage_error)?
-        else {
-            return Ok(None);
-        };
-        let statuses = sqlx::query(
-            "SELECT id, name, category FROM status WHERE project_id = ?1 ORDER BY position",
+        let rows = sqlx::query(
+            "SELECT w.project_id, w.organization_id, w.default_done, w.board_mode, w.revision,
+                    w.created_at, w.updated_at,
+                    s.id AS status_id, s.name AS status_name, s.category AS status_category
+             FROM workflow w
+             LEFT JOIN status s ON s.project_id = w.project_id
+             WHERE w.project_id = ?1
+             ORDER BY s.position",
         )
         .bind(&project)
         .fetch_all(&self.pool)
         .await
-        .map_err(workflow_storage_error)?
-        .iter()
-        .map(status_from_row)
-        .collect::<Result<Vec<_>, _>>()?;
-        workflow_from_row(&row, statuses).map(Some)
+        .map_err(workflow_storage_error)?;
+        // One statement sees one snapshot of the database in both engines:
+        // the workflow and its statuses are always of the same version,
+        // even while another process saves a change.
+        let Some(first) = rows.first() else {
+            return Ok(None);
+        };
+        let statuses = rows
+            .iter()
+            .filter_map(|row| status_from_row(row).transpose())
+            .collect::<Result<Vec<_>, _>>()?;
+        workflow_from_row(first, statuses).map(Some)
     }
 
     async fn save(
@@ -189,12 +190,17 @@ fn text(row: &SqliteRow, column: &str) -> Result<String, StorageError> {
     row.try_get(column).map_err(workflow_storage_error)
 }
 
-fn status_from_row(row: &SqliteRow) -> Result<StatusColumns, StorageError> {
-    Ok(StatusColumns {
-        id: text(row, "id")?,
-        name: text(row, "name")?,
-        category: text(row, "category")?,
-    })
+/// The status of a joined row, or `None` for a workflow without statuses.
+fn status_from_row(row: &SqliteRow) -> Result<Option<StatusColumns>, StorageError> {
+    let id: Option<String> = row.try_get("status_id").map_err(workflow_storage_error)?;
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    Ok(Some(StatusColumns {
+        id,
+        name: text(row, "status_name")?,
+        category: text(row, "status_category")?,
+    }))
 }
 
 fn workflow_from_row(

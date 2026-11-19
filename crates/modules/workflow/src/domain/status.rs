@@ -63,7 +63,15 @@ impl StatusName {
     /// Whether both are the same name for the workflow: equal when case is
     /// ignored («Hecho», «hecho» and «HECHO»).
     pub fn same_as(&self, other: &Self) -> bool {
-        self.0.to_lowercase() == other.0.to_lowercase()
+        self.folded() == other.folded()
+    }
+
+    /// The name with its case folded. Lowercasing alone is not enough: the
+    /// final sigma «ς» and «σ» are both «Σ» in capitals, and «ß» is «SS».
+    /// Going through the capitals first joins them, without a dependency
+    /// for full Unicode case folding.
+    fn folded(&self) -> String {
+        self.0.to_uppercase().to_lowercase()
     }
 }
 
@@ -132,5 +140,16 @@ mod tests {
         let other = StatusName::new("Revisado").unwrap_or_else(|_| unreachable!());
         assert!(done.same_as(&shouted));
         assert!(!done.same_as(&other));
+    }
+
+    #[test]
+    fn names_are_compared_with_their_case_folded() {
+        let name = |text: &str| StatusName::new(text).unwrap_or_else(|_| unreachable!());
+        // Lowercase «Σ» is «σ», never the final «ς»; both are the same letter.
+        assert!(name("Σ").same_as(&name("ς")));
+        assert!(name("ΟΔΟΣ").same_as(&name("οδος")));
+        assert!(name("Straße").same_as(&name("STRASSE")));
+        assert!(name("En curso").same_as(&name("EN CURSO")));
+        assert!(!name("En curso").same_as(&name("En cursos")));
     }
 }
