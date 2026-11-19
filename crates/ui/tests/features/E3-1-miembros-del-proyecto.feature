@@ -109,6 +109,16 @@ Característica: Gestionar los miembros del proyecto desde la interfaz web
     Entonces ve el aviso de que algo salió mal en el proyecto
     Y ve a "pedro.r" en el proyecto con el papel «Solo lectura»
 
+  Escenario: Si su propio cambio de papel se aplicó pero la respuesta se perdió, la página refleja su papel nuevo
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que "pedro.r" está en el proyecto "PC" con el papel «Admin del proyecto»
+    Y que la respuesta a cambiar el papel se pierde
+    Cuando abre el proyecto "PC"
+    Y cambia el papel de "lucia.m" a «Solo lectura»
+    Entonces ve el aviso de que algo salió mal en el proyecto
+    Y ve a "lucia.m" en el proyecto con el papel «Solo lectura»
+    Y ya no gestiona los miembros del proyecto
+
   Escenario: Si otra persona cambió el papel mientras tanto, la lista se vuelve a cargar
     Dado que "lucia.m" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"

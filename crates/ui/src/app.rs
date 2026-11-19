@@ -892,9 +892,10 @@ impl App {
         ticket: Ticket,
         answer: Result<OpenedProject, GatewayError>,
     ) -> Vec<Command> {
-        // An earlier attempt, even for the same project, changes nothing.
+        // An earlier attempt, even for the same project, changes nothing;
+        // the page may have asked for its project again.
         if self.opening != Some(ticket) {
-            return Vec::new();
+            return self.project_refreshed(ticket, answer);
         }
         if let Err(error) = &answer
             && self.ended(ticket, error)

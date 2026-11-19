@@ -1171,3 +1171,11 @@ fn project_unexpected(world: &mut UiWorld) {
         other => panic!("no project on {other:?}"),
     }
 }
+
+#[then(expr = "ya no gestiona los miembros del proyecto")]
+fn no_longer_manages(world: &mut UiWorld) {
+    match world.app().screen() {
+        Screen::Project(ProjectView::Loaded(page)) => assert!(!page.manages()),
+        other => panic!("no project on {other:?}"),
+    }
+}

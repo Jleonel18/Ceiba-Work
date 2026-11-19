@@ -91,6 +91,9 @@ pub struct ProjectPage {
     pub(crate) notice: Option<ProjectNotice>,
     /// A change of role on its way: whose, and the role they had.
     pub(crate) saving: Option<(Ticket, AccountId, ProjectRole)>,
+    /// The project asked for again, to learn one's own role after a change
+    /// of it whose answer did not come.
+    pub(crate) refreshing: Option<Ticket>,
 }
 
 impl ProjectPage {
@@ -107,6 +110,7 @@ impl ProjectPage {
             dialog: None,
             notice: None,
             saving: None,
+            refreshing: None,
         }
     }
 

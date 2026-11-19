@@ -1,7 +1,9 @@
 //! The members of a project and its code (E3-1, E3-2, E3-5; D36).
 
 use super::{App, Command, Msg, Route, Screen, Ticket};
-use crate::gateway::{AccountId, GatewayError, OrganizationMember, ProjectMembership, ProjectRole};
+use crate::gateway::{
+    AccountId, GatewayError, OpenedProject, OrganizationMember, ProjectMembership, ProjectRole,
+};
 use crate::screens::account::Loadable;
 use crate::screens::project::{
     Candidate, ProjectDialog, ProjectMember, ProjectNotice, ProjectPage, ProjectView,
@@ -408,13 +410,68 @@ impl App {
                 // the row: someone else changed it, or the change went
                 // through and only its answer was lost. It comes again
                 // from the server.
-                if !refused {
-                    self.load_project_members()
-                } else {
-                    Vec::new()
+                if refused {
+                    return Vec::new();
                 }
+                let mut commands = self.load_project_members();
+                // One's own role may have changed too: the project is asked
+                // for again, keeping the notice on screen.
+                if my_account == Some(account_id) {
+                    commands.extend(self.refresh_project());
+                }
+                commands
             }
         }
+    }
+
+    fn refresh_project(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        page.refreshing = Some(ticket);
+        vec![Command::OpenProject(
+            ticket,
+            organization,
+            page.project.id.clone(),
+        )]
+    }
+
+    /// The project asked for again by [`Self::refresh_project`]: with
+    /// another role, the page is built again for it, notice included.
+    pub(super) fn project_refreshed(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<OpenedProject, GatewayError>,
+    ) -> Vec<Command> {
+        let asked = self
+            .project_page_mut()
+            .is_some_and(|page| page.refreshing == Some(ticket));
+        if !asked {
+            return Vec::new();
+        }
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        page.refreshing = None;
+        let Ok(opened) = answer else {
+            return Vec::new();
+        };
+        if opened.role == page.project.role {
+            return Vec::new();
+        }
+        let notice = page.notice.take();
+        *page = ProjectPage::new(opened);
+        page.notice = notice;
+        self.load_project_members()
     }
 
     pub(super) fn project_code_regenerated(
