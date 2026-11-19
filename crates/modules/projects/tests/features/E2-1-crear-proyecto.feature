@@ -32,6 +32,15 @@ Característica: Crear un proyecto desde una plantilla
     Entonces el proyecto "APP" tiene el identificador "0196d1c4-6f00-7000-8000-00000000a001"
     Y el evento "ProjectCreated" lleva el momento "2026-11-13T10:00:00Z"
 
+  Esquema del escenario: El evento lleva el idioma en que se creó el proyecto
+    Cuando "ana" crea en "Acme" el proyecto "Aplicación móvil" con la clave "APP" y la plantilla Scrum en <idioma>
+    Entonces el evento "ProjectCreated" lleva el idioma <idioma>
+
+    Ejemplos:
+      | idioma  |
+      | español |
+      | inglés  |
+
   Escenario: La clave se guarda en mayúsculas y sin espacios a los lados
     Cuando "ana" crea en "Acme" el proyecto "Aplicación móvil" con la clave " app2 " y la plantilla Scrum
     Entonces existe en "Acme" el proyecto "APP2" con el nombre "Aplicación móvil"

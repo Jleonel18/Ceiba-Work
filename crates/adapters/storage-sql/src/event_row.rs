@@ -178,6 +178,7 @@ pub(crate) fn project_event_row(event: &ProjectEvent) -> EventRow {
             key,
             name,
             template,
+            language,
             account_id,
             // In their own columns.
             event_id: _,
@@ -188,6 +189,7 @@ pub(crate) fn project_event_row(event: &ProjectEvent) -> EventRow {
             "key": key.as_str(),
             "name": name.as_str(),
             "template": template_to_text(*template),
+            "language": language.as_tag(),
             "account_id": account_id.as_id().to_string(),
         }),
         ProjectEvent::MemberAdded {

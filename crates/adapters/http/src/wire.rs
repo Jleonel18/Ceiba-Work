@@ -3,7 +3,7 @@
 //! snake_case words.
 
 use ceiba_identity::domain::{OrganizationId, OrganizationRole, SessionStatus};
-use ceiba_kernel::{Id, Timestamp};
+use ceiba_kernel::{Id, Language, Timestamp};
 use ceiba_projects::domain::{
     AccountId as ProjectsAccountId, OrganizationId as ProjectsOrganizationId, ProjectId,
     ProjectTemplate, Role as ProjectRole,
@@ -106,6 +106,13 @@ pub(crate) fn project_template(template: ProjectTemplate) -> &'static str {
 }
 
 /// A template as written in a body; another word is `template_not_available`.
+/// The language of a request (D37): `es`, `en`, or Spanish when missing.
+pub(crate) fn parse_language(text: Option<&str>) -> Result<Language, ApiError> {
+    text.map_or(Ok(Language::Spanish), |text| {
+        text.parse().map_err(|_| error_mapping::unknown_language())
+    })
+}
+
 pub(crate) fn parse_project_template(text: &str) -> Result<ProjectTemplate, ApiError> {
     match text {
         "scrum" => Ok(ProjectTemplate::Scrum),

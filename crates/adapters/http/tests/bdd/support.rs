@@ -144,6 +144,12 @@ pub struct RecordingProjectEvents {
     published: Mutex<Vec<ProjectEvent>>,
 }
 
+impl RecordingProjectEvents {
+    pub fn published(&self) -> Vec<ProjectEvent> {
+        self.published.lock().unwrap().clone()
+    }
+}
+
 impl ProjectEventPublisher for RecordingProjectEvents {
     async fn publish(&self, event: ProjectEvent) -> Result<(), ProjectStorageError> {
         self.published.lock().unwrap().push(event);

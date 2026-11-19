@@ -312,6 +312,11 @@ pub(crate) fn template_not_available() -> ApiError {
     unprocessable("template_not_available")
 }
 
+/// A language the product does not speak: only `es` and `en` (D35, D37).
+pub(crate) fn unknown_language() -> ApiError {
+    unprocessable("unknown_language")
+}
+
 pub(crate) fn unknown_project_role() -> ApiError {
     unprocessable("unknown_project_role")
 }

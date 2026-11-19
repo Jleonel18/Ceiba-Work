@@ -175,6 +175,7 @@ struct CreateBody<'a> {
     name: &'a str,
     key: &'a str,
     template: &'static str,
+    language: &'static str,
 }
 
 #[derive(Deserialize)]
@@ -524,6 +525,7 @@ impl Gateway for HttpGateway {
             name: &project.name,
             key: &project.key,
             template: template(project.template),
+            language: project.language.tag(),
         })?;
         let created: CreatedBody = read(&send("POST", &path, Some(body)).await?)?;
         Ok(ProjectId(created.project_id))

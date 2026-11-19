@@ -5,6 +5,8 @@
 //! never imports a domain module: it works with the data below and with the
 //! stable error codes of the API, whose words it writes itself (E13-5).
 
+use crate::language::Language;
+
 /// Identifier of an organization, as the API gives it. Opaque here.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OrganizationId(pub String);
@@ -99,6 +101,9 @@ pub struct NewProject {
     pub name: String,
     pub key: String,
     pub template: ProjectTemplate,
+    /// The language the interface is in: the initial statuses of the
+    /// project are named in it (D37).
+    pub language: Language,
 }
 
 /// The first account and its organization (E1-1).

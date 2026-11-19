@@ -29,6 +29,11 @@ pub(crate) struct CreateRequest {
     /// Read as text so that an unknown template is `template_not_available`
     /// (422), not a malformed body.
     template: String,
+    /// The language the creator uses the interface in, `es` or `en`: the
+    /// initial statuses are named in it (D37). Spanish when missing; read
+    /// as text so that another value is `unknown_language` (422).
+    #[serde(default)]
+    language: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -47,6 +52,7 @@ pub(crate) async fn create<P: ProjectPorts>(
 ) -> Result<(StatusCode, Json<CreatedResponse>), ApiError> {
     let organization = wire::project_organization_id(&organization)?;
     let template = wire::parse_project_template(&request.template)?;
+    let language = wire::parse_language(request.language.as_deref())?;
     let ports = &*state.ports;
     let project = CreateProject::new(
         ports.projects(),
@@ -63,6 +69,7 @@ pub(crate) async fn create<P: ProjectPorts>(
             name: request.name,
             key: request.key,
             template,
+            language,
         },
     )
     .await?;

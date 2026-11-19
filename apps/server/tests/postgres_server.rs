@@ -25,7 +25,7 @@ use ceiba_identity::application::ExpelMember;
 use ceiba_identity::domain::{
     AccountId as IdentityAccountId, OrganizationId as IdentityOrganizationId,
 };
-use ceiba_kernel::{Id, SystemClock, Timestamp, UuidV7Generator};
+use ceiba_kernel::{Id, Language, SystemClock, Timestamp, UuidV7Generator};
 use ceiba_projects::application::ports::ProjectRepository;
 use ceiba_projects::application::{CreateProject, CreateProjectCommand};
 use ceiba_projects::domain::{
@@ -434,6 +434,7 @@ async fn team_with_a_project(server: &RunningServer) -> Team {
             name: "Luis".to_owned(),
             key: "LUIS".to_owned(),
             template: ProjectTemplate::Scrum,
+            language: Language::Spanish,
         },
     )
     .await

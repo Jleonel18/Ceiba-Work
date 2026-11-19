@@ -16,8 +16,8 @@ use ceiba_identity::application::ports::{
 use ceiba_identity::domain::{
     Account, AccountId, OrganizationId, OrganizationMember, OrganizationRole, TeamCode, Username,
 };
-use ceiba_kernel::{Clock, Id, Timestamp};
-use ceiba_projects::domain::ProjectCode;
+use ceiba_kernel::{Clock, Id, Language, Timestamp};
+use ceiba_projects::domain::{ProjectCode, ProjectEvent};
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 use serde_json::{Value, json};
@@ -1689,6 +1689,44 @@ async fn creates_project(
 ) {
     let answer = create_project(world, &username, &name, &key, &template).await;
     world.last = Some(answer);
+}
+
+#[when(
+    expr = "{string} crea el proyecto {string} con la clave {string} y la plantilla {string} en el idioma {string}"
+)]
+async fn creates_project_in(
+    world: &mut HttpWorld,
+    username: String,
+    name: String,
+    key: String,
+    template: String,
+    language: String,
+) {
+    let call = Call {
+        body: Some(json!({
+            "name": name,
+            "key": key,
+            "template": template,
+            "language": language,
+        })),
+        ..Call::new(Method::POST, projects_path(world))
+    };
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[then(expr = "el proyecto se creó en el idioma {string}")]
+async fn created_in_language(world: &mut HttpWorld, tag: String) {
+    let created: Vec<Language> = world
+        .ports
+        .project_events
+        .published()
+        .into_iter()
+        .filter_map(|event| match event {
+            ProjectEvent::ProjectCreated { language, .. } => Some(language),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(created, [tag.parse::<Language>().unwrap()]);
 }
 
 #[given(expr = "que {string} creó el proyecto {string} con la clave {string}")]

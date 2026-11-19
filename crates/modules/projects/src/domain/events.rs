@@ -1,4 +1,4 @@
-use ceiba_kernel::{Id, Timestamp};
+use ceiba_kernel::{Id, Language, Timestamp};
 
 use super::membership::Role;
 use super::project::{ProjectId, ProjectKey, ProjectName};
@@ -21,6 +21,10 @@ pub enum ProjectEvent {
         key: ProjectKey,
         name: ProjectName,
         template: ProjectTemplate,
+        /// The language the creator used the interface in: the data the
+        /// template prepares (the initial statuses) is named in it (D37).
+        /// Events stored before it existed read as Spanish.
+        language: Language,
         /// The creator, now the project's admin.
         account_id: AccountId,
         occurred_at: Timestamp,

@@ -115,6 +115,8 @@ pub struct FakeServer {
     /// Calls the server carries out but whose answer never reaches the
     /// browser: it sees them fail as unreachable.
     pub lost: RefCell<Vec<Call>>,
+    /// The language the last request to create a project carried (D37).
+    pub created_in: RefCell<Option<Language>>,
     next_id: Cell<u32>,
 }
 
@@ -698,6 +700,7 @@ impl Gateway for FakeServer {
         if taken {
             return Err(Self::code("project_key_taken"));
         }
+        *self.created_in.borrow_mut() = Some(project.language);
         let id = self.add_project(&name, &key, project.name.trim());
         self.with_project_id(&id, |created| {
             created.members.insert(username, ProjectRole::Admin);
