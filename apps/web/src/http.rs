@@ -9,6 +9,7 @@ use ceiba_ui::gateway::{
     OrganizationRole, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
     SessionId, SessionInfo, SessionStatus,
 };
+use ceiba_ui::gateway::{BoardStatus, StatusGroup, StatusId, Workflow, WorkflowChange};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::JsCast;
@@ -302,6 +303,53 @@ fn write<T: Serialize>(body: &T) -> Result<String, GatewayError> {
 fn template(template: ProjectTemplate) -> &'static str {
     match template {
         ProjectTemplate::Scrum => "scrum",
+    }
+}
+
+/// The workflow as the API writes it (D38).
+#[derive(Deserialize)]
+struct WorkflowBody {
+    statuses: Vec<StatusBody>,
+    default_done: String,
+}
+
+#[derive(Deserialize)]
+struct StatusBody {
+    status_id: String,
+    name: String,
+    category: String,
+}
+
+impl WorkflowBody {
+    fn workflow(self) -> Result<Workflow, GatewayError> {
+        let statuses = self
+            .statuses
+            .into_iter()
+            .map(|status| {
+                Ok(BoardStatus {
+                    id: StatusId(status.status_id),
+                    name: status.name,
+                    group: match status.category.as_str() {
+                        "to_do" => StatusGroup::ToDo,
+                        "in_progress" => StatusGroup::InProgress,
+                        "done" => StatusGroup::Done,
+                        _ => return Err(unreadable()),
+                    },
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Workflow {
+            statuses,
+            default_done: StatusId(self.default_done),
+        })
+    }
+}
+
+fn group(group: StatusGroup) -> &'static str {
+    match group {
+        StatusGroup::ToDo => "to_do",
+        StatusGroup::InProgress => "in_progress",
+        StatusGroup::Done => "done",
     }
 }
 
@@ -619,5 +667,63 @@ impl Gateway for HttpGateway {
         let path = project_path(organization, project, "/code");
         let body: CodeBody = read(&send("POST", &path, None).await?)?;
         Ok(body.code)
+    }
+
+    async fn workflow(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Workflow, GatewayError> {
+        let path = project_path(organization, project, "/workflow");
+        read::<WorkflowBody>(&send("GET", &path, None).await?)?.workflow()
+    }
+
+    async fn change_workflow(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        change: &WorkflowChange,
+    ) -> Result<Workflow, GatewayError> {
+        let base = project_path(organization, project, "/workflow");
+        let (method, path, body) = match change {
+            WorkflowChange::Add {
+                name,
+                group: chosen,
+            } => (
+                "POST",
+                format!("{base}/statuses"),
+                Some(serde_json::json!({ "name": name, "category": group(*chosen) })),
+            ),
+            WorkflowChange::Rename { status, name } => (
+                "PUT",
+                format!("{base}/statuses/{}/name", status.0),
+                Some(serde_json::json!({ "name": name })),
+            ),
+            WorkflowChange::Regroup {
+                status,
+                group: chosen,
+            } => (
+                "PUT",
+                format!("{base}/statuses/{}/category", status.0),
+                Some(serde_json::json!({ "category": group(*chosen) })),
+            ),
+            WorkflowChange::Reorder(order) => (
+                "PUT",
+                format!("{base}/order"),
+                Some(serde_json::json!({
+                    "statuses": order.iter().map(|status| status.0.as_str()).collect::<Vec<_>>(),
+                })),
+            ),
+            WorkflowChange::Remove(status) => {
+                ("DELETE", format!("{base}/statuses/{}", status.0), None)
+            }
+            WorkflowChange::MakeDefaultDone(status) => (
+                "PUT",
+                format!("{base}/default-done"),
+                Some(serde_json::json!({ "status_id": status.0 })),
+            ),
+        };
+        let body = body.map(|body| body.to_string());
+        read::<WorkflowBody>(&send(method, &path, body).await?)?.workflow()
     }
 }

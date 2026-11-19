@@ -2,6 +2,7 @@
 //! decide nothing (D34).
 
 mod account;
+mod board;
 mod dialogs;
 mod entry;
 mod login;

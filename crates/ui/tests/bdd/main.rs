@@ -7,6 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod board;
 mod screens;
 mod steps;
 mod support;
@@ -39,6 +40,9 @@ pub struct UiWorld {
     /// (sign in, create, join) wait in `held` until the answer arrives.
     pub slow: bool,
     pub held: VecDeque<Command>,
+    /// Waits the interface asked for (`Command::Wait`): they end when the
+    /// scenario says a moment passed.
+    pub waits: VecDeque<Command>,
     /// What the person typed last, to check it is still there.
     pub typed_username: String,
     pub typed_password: String,
@@ -63,6 +67,7 @@ impl Default for UiWorld {
             pending: VecDeque::new(),
             slow: false,
             held: VecDeque::new(),
+            waits: VecDeque::new(),
             typed_username: String::new(),
             typed_password: String::new(),
             typed_code: String::new(),
@@ -126,7 +131,12 @@ impl UiWorld {
                     | Command::LogOut(..)
                     | Command::CloseSession(..)
                     | Command::ChangePassword { .. }
+                    | Command::ChangeWorkflow(..)
             );
+            if let Command::Wait(..) = command {
+                self.waits.push_back(command);
+                continue;
+            }
             if self.slow && changes {
                 self.held.push_back(command);
                 continue;
@@ -138,6 +148,19 @@ impl UiWorld {
                 self.pending.extend(commands);
             }
         }
+    }
+
+    /// A moment passes: every wait the interface asked for ends.
+    pub async fn pass_time(&mut self) {
+        let waits: Vec<Command> = self.waits.drain(..).collect();
+        for wait in waits {
+            if let Command::Wait(ticket, _) = wait {
+                let app = self.app.as_mut().expect("no page was opened");
+                let commands = app.update(Msg::Waited(ticket));
+                self.pending.extend(commands);
+            }
+        }
+        self.settle().await;
     }
 
     /// The answers arrive.

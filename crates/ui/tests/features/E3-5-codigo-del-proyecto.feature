@@ -22,6 +22,7 @@ Característica: Ver y regenerar el código del proyecto desde la interfaz web
   Escenario: El admin del proyecto ve el código y lo copia
     Dado que "lucia.m" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Miembros»
     Entonces ve el código del proyecto "K7PM-XQ4R-9WTD"
     Cuando pulsa «Copiar» en el código del proyecto
     Entonces el portapapeles tiene "K7PM-XQ4R-9WTD"
@@ -30,6 +31,7 @@ Característica: Ver y regenerar el código del proyecto desde la interfaz web
     Dado que "lucia.m" ya inició sesión en el navegador
     Y que el próximo código del proyecto es "M3WX-7QPT-2KRD"
     Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Miembros»
     Y pulsa «Regenerar» en el código del proyecto
     Entonces ve el modal para regenerar el código del proyecto
     Cuando confirma regenerar el código
@@ -38,5 +40,6 @@ Característica: Ver y regenerar el código del proyecto desde la interfaz web
   Escenario: Un miembro no ve el código del proyecto
     Dado que "pedro.r" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Miembros»
     Entonces no ve el código del proyecto
     Y no se envía ninguna petición para ver el código del proyecto

@@ -14,8 +14,12 @@ pub fn route(path: &str) -> Route {
         "/organization" => return Route::Organization,
         _ => {}
     }
-    match path.strip_prefix("/projects/") {
-        Some(id) if !id.is_empty() && !id.contains('/') => Route::Project(ProjectId(id.to_owned())),
+    let Some(rest) = path.strip_prefix("/projects/") else {
+        return Route::Projects;
+    };
+    match rest.split_once('/') {
+        None if !rest.is_empty() => Route::Project(ProjectId(rest.to_owned())),
+        Some((id, "members")) if !id.is_empty() => Route::ProjectMembers(ProjectId(id.to_owned())),
         _ => Route::Projects,
     }
 }
@@ -30,6 +34,7 @@ pub fn path(route: &Route) -> String {
         Route::Organization => "/organization".to_owned(),
         Route::Projects => "/projects".to_owned(),
         Route::Project(project) => format!("/projects/{}", project.0),
+        Route::ProjectMembers(project) => format!("/projects/{}/members", project.0),
     }
 }
 
@@ -119,6 +124,7 @@ mod tests {
             project,
             Route::Account,
             Route::Organization,
+            Route::ProjectMembers(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
         ] {
             assert_eq!(super::route(&path(&route)), route);
         }

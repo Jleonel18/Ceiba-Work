@@ -72,6 +72,14 @@ impl Store {
 
     fn run(self, commands: Vec<Command>) {
         for command in commands {
+            // A wait is the shell's: `perform` has no clock.
+            if let Command::Wait(ticket, millis) = command {
+                set_timeout(
+                    move || self.send(Msg::Waited(ticket)),
+                    std::time::Duration::from_millis(u64::from(millis)),
+                );
+                continue;
+            }
             spawn_local(async move {
                 if let Some(msg) =
                     perform(&HttpGateway, &BrowserStorage, &BrowserClipboard, command).await
@@ -131,6 +139,21 @@ impl Store {
     pub fn organization<R: Default>(self, read: impl FnOnce(&OrganizationPage) -> R) -> R {
         self.with(|app| match app.screen() {
             Screen::Organization(page) => read(page),
+            _ => R::default(),
+        })
+    }
+
+    /// Reads the state without tracking it: for event handlers and what a
+    /// component decides once.
+    pub fn peek<R>(self, read: impl FnOnce(&App) -> R) -> R {
+        self.app.with_untracked(read)
+    }
+
+    /// Reads the project page without tracking it: for event handlers and
+    /// what a component decides once.
+    pub fn peek_project<R: Default>(self, read: impl FnOnce(&ProjectPage) -> R) -> R {
+        self.app.with_untracked(|app| match app.screen() {
+            Screen::Project(ProjectView::Loaded(page)) => read(page),
             _ => R::default(),
         })
     }

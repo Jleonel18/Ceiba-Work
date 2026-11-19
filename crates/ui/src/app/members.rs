@@ -10,7 +10,7 @@ use crate::screens::project::{
 };
 
 impl App {
-    fn project_page_mut(&mut self) -> Option<&mut ProjectPage> {
+    pub(super) fn project_page_mut(&mut self) -> Option<&mut ProjectPage> {
         match &mut self.screen {
             Screen::Project(ProjectView::Loaded(page)) => Some(page),
             _ => None,
@@ -385,8 +385,7 @@ impl App {
                 // One's own role changed what the page lets one do: open it
                 // again with the new role.
                 if my_account == Some(account_id) {
-                    let project = page.project.id.clone();
-                    return self.update(Msg::Navigate(Route::Project(project)));
+                    return self.reopen_project();
                 }
                 // A load that ran meanwhile may have brought the old role
                 // back: the list comes again from the server.
@@ -424,7 +423,7 @@ impl App {
         }
     }
 
-    fn refresh_project(&mut self) -> Vec<Command> {
+    pub(super) fn refresh_project(&mut self) -> Vec<Command> {
         let Some(organization) = self.organization() else {
             return Vec::new();
         };
@@ -466,16 +465,18 @@ impl App {
             // One's own role cannot be told: the project is opened again,
             // which shows the failure and lets it be retried, rather than
             // keep offering what the old role allowed.
-            let project = page.project.id.clone();
-            return self.update(Msg::Navigate(Route::Project(project)));
+            return self.reopen_project();
         };
         if opened.role == page.project.role {
             return Vec::new();
         }
         let notice = page.notice.take();
-        *page = ProjectPage::new(opened);
+        let board_notice = page.board.notice.take();
+        let tab = page.tab;
+        *page = ProjectPage::new(opened, tab);
         page.notice = notice;
-        self.load_project_members()
+        page.board.notice = board_notice;
+        self.load_tab()
     }
 
     pub(super) fn project_code_regenerated(

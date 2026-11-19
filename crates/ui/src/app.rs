@@ -1,6 +1,7 @@
 //! The whole interface as one state machine.
 
 mod account;
+mod board;
 mod entry;
 mod members;
 mod organization;
@@ -8,7 +9,8 @@ mod organization;
 use crate::gateway::{
     AccountId, GatewayError, IssuedResetCode, Me, MyOrganization, NewAccount, NewOrganization,
     NewProject, OpenedProject, OrganizationId, OrganizationMember, ProjectId, ProjectMembership,
-    ProjectRole, ProjectSummary, SessionId, SessionInfo,
+    ProjectRole, ProjectSummary, SessionId, SessionInfo, StatusGroup, StatusId, Workflow,
+    WorkflowChange,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -31,7 +33,10 @@ pub enum Route {
     /// Choose a new password with a one-time code (E1-6).
     PasswordReset,
     Projects,
+    /// A project, on its board (D39).
     Project(ProjectId),
+    /// A project, on its members (D39).
+    ProjectMembers(ProjectId),
     /// «Mi cuenta» (E1-3, E1-4).
     Account,
     /// The tab «Organización» (E1-5 to E1-8).
@@ -117,6 +122,32 @@ pub enum Msg {
     RemoveMemberPressed(AccountId),
     RegenerateProjectCodePressed,
 
+    // The board of a project, where its admin configures the workflow
+    // (E5-1, D39).
+    ColumnMenuOpened(StatusId),
+    ColumnMenuClosed,
+    AddStatusPressed,
+    NewStatusNameTyped(String),
+    NewStatusGroupChosen(StatusGroup),
+    NewStatusSubmitted,
+    NewStatusCancelled,
+    RenamePressed(StatusId),
+    RenameTyped(String),
+    RenameSaved,
+    RenameCancelled,
+    /// A column dropped before another one, or at the end (`None`).
+    ColumnDropped {
+        status: StatusId,
+        before: Option<StatusId>,
+    },
+    MoveLeftPressed(StatusId),
+    MoveRightPressed(StatusId),
+    GroupChosen(StatusId, StatusGroup),
+    MakeDefaultDonePressed(StatusId),
+    RemoveColumnPressed(StatusId),
+    /// The wait of a `Command::Wait` is over.
+    Waited(Ticket),
+
     /// «Reintentar» on a code to share that could not be loaded.
     ReloadCodePressed,
 
@@ -184,6 +215,8 @@ pub enum Msg {
     ProjectOpened(Ticket, Result<OpenedProject, GatewayError>),
     Joined(Ticket, Result<OpenedProject, GatewayError>),
     Created(Ticket, Result<ProjectId, GatewayError>),
+    WorkflowLoaded(Ticket, Result<Workflow, GatewayError>),
+    WorkflowChanged(Ticket, Result<Workflow, GatewayError>),
 }
 
 impl Msg {
@@ -254,6 +287,11 @@ pub enum Command {
     OpenProject(Ticket, OrganizationId, ProjectId),
     CreateProject(Ticket, OrganizationId, NewProject),
     JoinProject(Ticket, OrganizationId, String),
+    LoadWorkflow(Ticket, OrganizationId, ProjectId),
+    ChangeWorkflow(Ticket, OrganizationId, ProjectId, WorkflowChange),
+    /// Wait `millis` milliseconds, then send `Msg::Waited`. The shell does
+    /// it: `perform` has no clock.
+    Wait(Ticket, u32),
 }
 
 /// The state of the interface.
@@ -402,8 +440,12 @@ impl App {
     fn apply(&mut self, msg: Msg) -> Vec<Command> {
         match msg {
             Msg::Navigate(route) => {
-                self.route = route;
                 self.sign_out_failed = false;
+                if let Some(commands) = self.switch_tab(&route) {
+                    self.route = route;
+                    return commands;
+                }
+                self.route = route;
                 self.enter()
             }
             // Only the words change: the screen and what it holds stay,
@@ -485,6 +527,65 @@ impl App {
             Msg::RoleSaved(ticket, answer) => self.role_saved(ticket, answer),
             Msg::MemberRemoved(ticket, answer) => self.member_removed(ticket, answer),
             Msg::DialogConfirmed => self.confirm_dialog(),
+            Msg::ColumnMenuOpened(status) => self.open_column_menu(status),
+            Msg::ColumnMenuClosed => {
+                if let Some(board) = self.board_mut() {
+                    board.menu = None;
+                }
+                Vec::new()
+            }
+            Msg::AddStatusPressed => self.open_new_status(),
+            Msg::NewStatusNameTyped(name) => {
+                if let Some(form) = self.board_mut().and_then(|board| board.adding.as_mut()) {
+                    form.name = name;
+                    form.error = None;
+                }
+                Vec::new()
+            }
+            Msg::NewStatusGroupChosen(group) => {
+                if let Some(form) = self.board_mut().and_then(|board| board.adding.as_mut()) {
+                    form.group = group;
+                }
+                Vec::new()
+            }
+            Msg::NewStatusSubmitted => self.add_status(),
+            Msg::NewStatusCancelled => {
+                if let Some(board) = self.board_mut()
+                    && !board.adding.as_ref().is_some_and(|form| form.is_sending())
+                {
+                    board.adding = None;
+                }
+                Vec::new()
+            }
+            Msg::RenamePressed(status) => self.start_renaming(status),
+            Msg::RenameTyped(name) => {
+                if let Some(renaming) = self.board_mut().and_then(|board| board.renaming.as_mut()) {
+                    renaming.name = name;
+                    renaming.error = None;
+                }
+                Vec::new()
+            }
+            Msg::RenameSaved => self.save_name(),
+            Msg::RenameCancelled => {
+                if let Some(board) = self.board_mut()
+                    && !board
+                        .renaming
+                        .as_ref()
+                        .is_some_and(|renaming| renaming.is_sending())
+                {
+                    board.renaming = None;
+                }
+                Vec::new()
+            }
+            Msg::ColumnDropped { status, before } => self.drop_column(status, before),
+            Msg::MoveLeftPressed(status) => self.move_column(status, false),
+            Msg::MoveRightPressed(status) => self.move_column(status, true),
+            Msg::GroupChosen(status, group) => self.regroup(status, group),
+            Msg::MakeDefaultDonePressed(status) => self.make_default_done(status),
+            Msg::RemoveColumnPressed(status) => self.open_remove_column(status),
+            Msg::Waited(ticket) => self.waited(ticket),
+            Msg::WorkflowLoaded(ticket, answer) => self.workflow_loaded(ticket, answer),
+            Msg::WorkflowChanged(ticket, answer) => self.workflow_changed(ticket, answer),
             Msg::UsernameChanged(username) => {
                 if let Screen::Login(form) = &mut self.screen {
                     form.username = username;
@@ -641,7 +742,7 @@ impl App {
                 });
                 vec![Command::ListProjects(ticket, organization)]
             }
-            Route::Project(project) => {
+            Route::Project(project) | Route::ProjectMembers(project) => {
                 let ticket = self.ticket();
                 self.opening = Some(ticket);
                 self.screen = Screen::Project(ProjectView::Loading(project.clone()));
@@ -966,9 +1067,11 @@ impl App {
             list.status = ListStatus::Loading;
             return self.reload_list();
         }
-        if let Screen::Project(ProjectView::Failed(project)) = &self.screen {
-            let project = project.clone();
-            return self.update(Msg::Navigate(Route::Project(project)));
+        if matches!(self.screen, Screen::Project(ProjectView::Failed(_))) {
+            return self.update(Msg::Navigate(self.route.clone()));
+        }
+        if let Some(commands) = self.retry_board() {
+            return commands;
         }
         self.retry_page()
     }
@@ -995,8 +1098,9 @@ impl App {
         self.opening = None;
         match answer {
             Ok(opened) => {
+                let tab = self.route_tab();
                 self.screen =
-                    Screen::Project(ProjectView::Loaded(Box::new(ProjectPage::new(opened))));
+                    Screen::Project(ProjectView::Loaded(Box::new(ProjectPage::new(opened, tab))));
                 self.last_opened = Some(project.clone());
                 let mut commands = match &self.session {
                     Some(session) => vec![Command::RememberLastOpened {
@@ -1006,7 +1110,7 @@ impl App {
                     }],
                     None => Vec::new(),
                 };
-                commands.extend(self.load_project_members());
+                commands.extend(self.load_tab());
                 commands
             }
             Err(error) => {

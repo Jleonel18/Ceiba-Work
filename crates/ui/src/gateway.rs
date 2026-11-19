@@ -173,6 +173,55 @@ pub struct ProjectMembership {
     pub role: ProjectRole,
 }
 
+/// Identifier of a status of a workflow, as the API gives it. Opaque here.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StatusId(pub String);
+
+/// The group of a status (D38: `to_do`, `in_progress`, `done`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StatusGroup {
+    ToDo,
+    InProgress,
+    Done,
+}
+
+/// A status of the workflow: a column of the board (E5-1, D39).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardStatus {
+    pub id: StatusId,
+    pub name: String,
+    pub group: StatusGroup,
+}
+
+/// The workflow of a project, as the API gives it (D38): its statuses in
+/// the order of the board, and which one is the default done status.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Workflow {
+    pub statuses: Vec<BoardStatus>,
+    pub default_done: StatusId,
+}
+
+/// A change of the workflow (E5-1): one route of the API each (D38).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkflowChange {
+    Add {
+        name: String,
+        group: StatusGroup,
+    },
+    Rename {
+        status: StatusId,
+        name: String,
+    },
+    Regroup {
+        status: StatusId,
+        group: StatusGroup,
+    },
+    /// Every status, in the new order.
+    Reorder(Vec<StatusId>),
+    Remove(StatusId),
+    MakeDefaultDone(StatusId),
+}
+
 /// Why a call failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GatewayError {
@@ -347,4 +396,20 @@ pub trait Gateway {
         organization: &OrganizationId,
         project: &ProjectId,
     ) -> Result<String, GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/workflow` (E5-1, D38).
+    async fn workflow(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Workflow, GatewayError>;
+
+    /// The route of `change` under `/workflow` (E5-1, D38): answers the
+    /// workflow as it was saved.
+    async fn change_workflow(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        change: &WorkflowChange,
+    ) -> Result<Workflow, GatewayError>;
 }

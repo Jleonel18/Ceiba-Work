@@ -137,6 +137,12 @@ impl App {
 
     /// The main button of the open dialog, on any page.
     pub(super) fn confirm_dialog(&mut self) -> Vec<Command> {
+        if self
+            .board_mut()
+            .is_some_and(|board| board.removing.is_some())
+        {
+            return self.remove_column();
+        }
         if matches!(self.screen, Screen::Project(_)) {
             return self.confirm_project_dialog();
         }
@@ -188,6 +194,16 @@ impl App {
     /// Cancel, the close button or Escape: a dialog whose request is on
     /// its way stays, its answer belongs there.
     pub(super) fn close_page_dialog(&mut self) {
+        if let Some(board) = self.board_mut() {
+            board.menu = None;
+            if !board
+                .removing
+                .as_ref()
+                .is_some_and(|removing| removing.is_sending())
+            {
+                board.removing = None;
+            }
+        }
         match &mut self.screen {
             Screen::Organization(page)
                 if page

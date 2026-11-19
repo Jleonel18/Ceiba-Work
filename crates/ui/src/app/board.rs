@@ -1,0 +1,585 @@
+//! The board of a project, where its admin configures the workflow (E5-1,
+//! D39), and the tabs of the project page.
+
+use super::{App, Command, Route, Screen, Ticket};
+use crate::gateway::{GatewayError, StatusGroup, StatusId, Workflow, WorkflowChange};
+use crate::screens::account::Loadable;
+use crate::screens::board::{
+    Board, BoardNotice, NewStatus, PREPARING_ATTEMPTS, PREPARING_WAIT_MS, Removing, Renaming,
+    Shown, StatusNameError,
+};
+use crate::screens::project::{ProjectTab, ProjectView};
+
+impl App {
+    pub(super) fn board_mut(&mut self) -> Option<&mut Board> {
+        self.project_page_mut().map(|page| &mut page.board)
+    }
+
+    /// The tab the current route asks for.
+    pub(super) fn route_tab(&self) -> ProjectTab {
+        match self.route {
+            Route::ProjectMembers(_) => ProjectTab::Members,
+            _ => ProjectTab::Board,
+        }
+    }
+
+    /// Going to the other tab of the project on screen changes the tab, not
+    /// the page: nothing is asked again but what the tab still lacks.
+    pub(super) fn switch_tab(&mut self, route: &Route) -> Option<Vec<Command>> {
+        let (project, tab) = match route {
+            Route::Project(project) => (project, ProjectTab::Board),
+            Route::ProjectMembers(project) => (project, ProjectTab::Members),
+            _ => return None,
+        };
+        let page = self.project_page_mut()?;
+        if page.project.id != *project {
+            return None;
+        }
+        if page.tab == tab {
+            return Some(Vec::new());
+        }
+        page.tab = tab;
+        page.board.menu = None;
+        let needs = match tab {
+            ProjectTab::Board => matches!(page.board.workflow, Loadable::Failed),
+            ProjectTab::Members => {
+                matches!(page.members, Loadable::Loading | Loadable::Failed)
+                    && page.loading.is_none()
+            }
+        };
+        let never_loaded = tab == ProjectTab::Board
+            && page.board.loading.is_none()
+            && page.board.waiting.is_none()
+            && matches!(page.board.workflow, Loadable::Loading);
+        Some(if needs || never_loaded {
+            self.load_tab()
+        } else {
+            Vec::new()
+        })
+    }
+
+    /// Opens the project of the route again, from the server: after a
+    /// change of one's own role, the page is built again for the new one.
+    pub(super) fn reopen_project(&mut self) -> Vec<Command> {
+        self.enter()
+    }
+
+    /// Loads what the tab on screen shows.
+    pub(super) fn load_tab(&mut self) -> Vec<Command> {
+        match self.project_page_mut().map(|page| page.tab) {
+            Some(ProjectTab::Board) => self.load_board(),
+            Some(ProjectTab::Members) => self.load_project_members(),
+            None => Vec::new(),
+        }
+    }
+
+    pub(super) fn load_board(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let project = page.project.id.clone();
+        let board = &mut page.board;
+        board.loading = Some(ticket);
+        board.waiting = None;
+        if board.workflow == Loadable::Failed {
+            board.workflow = Loadable::Loading;
+        }
+        vec![Command::LoadWorkflow(ticket, organization, project)]
+    }
+
+    pub(super) fn workflow_loaded(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<Workflow, GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let wait = self.ticket();
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        if board.loading != Some(ticket) {
+            return Vec::new();
+        }
+        board.loading = None;
+        match answer {
+            Ok(workflow) => {
+                board.workflow = Loadable::Loaded(workflow);
+                board.attempts = 0;
+                if matches!(board.notice, Some(BoardNotice::Preparing { .. })) {
+                    board.notice = None;
+                }
+                Vec::new()
+            }
+            Err(error) if error.code() == Some("workflow_not_prepared") => {
+                // The reaction to `ProjectCreated` has not run yet (D37):
+                // asked again by itself, a few times (D39).
+                board.attempts += 1;
+                let gave_up = board.attempts >= PREPARING_ATTEMPTS;
+                board.notice = Some(BoardNotice::Preparing { gave_up });
+                if gave_up {
+                    return Vec::new();
+                }
+                board.waiting = Some(wait);
+                vec![Command::Wait(wait, PREPARING_WAIT_MS)]
+            }
+            Err(error) if error.code() == Some("project_not_found") => {
+                self.screen = Screen::Project(ProjectView::NotFound);
+                Vec::new()
+            }
+            Err(_) => {
+                board.workflow = Loadable::Failed;
+                Vec::new()
+            }
+        }
+    }
+
+    pub(super) fn waited(&mut self, ticket: Ticket) -> Vec<Command> {
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        if board.waiting != Some(ticket) {
+            return Vec::new();
+        }
+        board.waiting = None;
+        self.load_board()
+    }
+
+    /// «Volver a intentar» after giving up on a board being prepared, or
+    /// on a board that could not be loaded.
+    pub(super) fn retry_board(&mut self) -> Option<Vec<Command>> {
+        let board = self.board_mut()?;
+        let gave_up = board.notice == Some(BoardNotice::Preparing { gave_up: true });
+        if !gave_up && board.workflow != Loadable::Failed {
+            return None;
+        }
+        board.attempts = 0;
+        if gave_up {
+            board.notice = Some(BoardNotice::Preparing { gave_up: false });
+        }
+        Some(self.load_board())
+    }
+
+    /// The board, while its admin may change it and no change is on its way.
+    fn configurable_board(&mut self) -> Option<&mut Board> {
+        let page = self.project_page_mut()?;
+        if !page.configures() || page.board.is_saving() {
+            return None;
+        }
+        Some(&mut page.board)
+    }
+
+    pub(super) fn open_column_menu(&mut self, status: StatusId) -> Vec<Command> {
+        if let Some(board) = self.configurable_board()
+            && board.column(&status).is_some()
+        {
+            board.menu = Some(status);
+        }
+        Vec::new()
+    }
+
+    pub(super) fn open_new_status(&mut self) -> Vec<Command> {
+        if let Some(board) = self.configurable_board()
+            && matches!(board.workflow, Loadable::Loaded(_))
+        {
+            board.menu = None;
+            if board.adding.is_none() {
+                board.adding = Some(NewStatus::new());
+            }
+        }
+        Vec::new()
+    }
+
+    /// Sends a change of the workflow, answered by `Msg::WorkflowChanged`.
+    fn send_change(&mut self, ticket: Ticket, change: WorkflowChange) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        page.board.notice = None;
+        page.board.menu = None;
+        vec![Command::ChangeWorkflow(
+            ticket,
+            organization,
+            page.project.id.clone(),
+            change,
+        )]
+    }
+
+    pub(super) fn add_status(&mut self) -> Vec<Command> {
+        let ticket = self.ticket();
+        let Some(board) = self.configurable_board() else {
+            return Vec::new();
+        };
+        let Some(form) = &mut board.adding else {
+            return Vec::new();
+        };
+        // The interface only checks that the name is not missing (D34).
+        if form.name.trim().is_empty() {
+            form.error = Some(StatusNameError::Missing);
+            return Vec::new();
+        }
+        form.pending = Some(ticket);
+        let change = WorkflowChange::Add {
+            name: form.name.clone(),
+            group: form.group,
+        };
+        self.send_change(ticket, change)
+    }
+
+    pub(super) fn start_renaming(&mut self, status: StatusId) -> Vec<Command> {
+        if let Some(board) = self.configurable_board()
+            && let Some(column) = board.column(&status)
+        {
+            let name = column.name.clone();
+            board.menu = None;
+            board.renaming = Some(Renaming {
+                status,
+                name,
+                error: None,
+                pending: None,
+            });
+        }
+        Vec::new()
+    }
+
+    pub(super) fn save_name(&mut self) -> Vec<Command> {
+        let ticket = self.ticket();
+        let Some(board) = self.configurable_board() else {
+            return Vec::new();
+        };
+        let Some(renaming) = &board.renaming else {
+            return Vec::new();
+        };
+        let current = board
+            .column(&renaming.status)
+            .map(|column| column.name.clone());
+        let Some(renaming) = &mut board.renaming else {
+            return Vec::new();
+        };
+        if renaming.name.trim().is_empty() {
+            renaming.error = Some(StatusNameError::Missing);
+            return Vec::new();
+        }
+        // The same name: nothing to ask.
+        if current.as_deref() == Some(renaming.name.trim()) {
+            board.renaming = None;
+            return Vec::new();
+        }
+        renaming.pending = Some(ticket);
+        let change = WorkflowChange::Rename {
+            status: renaming.status.clone(),
+            name: renaming.name.clone(),
+        };
+        self.send_change(ticket, change)
+    }
+
+    /// Shows a change at once and sends it; it goes back if refused.
+    fn show_change(
+        &mut self,
+        change: WorkflowChange,
+        apply: impl FnOnce(&mut Workflow),
+        left: Option<StatusGroup>,
+    ) -> Vec<Command> {
+        let ticket = self.ticket();
+        let Some(board) = self.configurable_board() else {
+            return Vec::new();
+        };
+        let Loadable::Loaded(workflow) = &mut board.workflow else {
+            return Vec::new();
+        };
+        let before = workflow.clone();
+        apply(workflow);
+        board.shown = Some(Shown {
+            ticket,
+            before,
+            left,
+            default_done: matches!(change, WorkflowChange::MakeDefaultDone(_)),
+        });
+        self.send_change(ticket, change)
+    }
+
+    /// Puts the column `status` before `before` (or at the end), and asks
+    /// for that order, unless it is the order already.
+    fn reorder(&mut self, status: StatusId, before: Option<StatusId>) -> Vec<Command> {
+        let Some(board) = self.configurable_board() else {
+            return Vec::new();
+        };
+        let mut order: Vec<StatusId> = board
+            .columns()
+            .iter()
+            .map(|column| column.id.clone())
+            .collect();
+        let Some(from) = order.iter().position(|id| *id == status) else {
+            return Vec::new();
+        };
+        let moved = order.remove(from);
+        let to = match &before {
+            Some(target) => match order.iter().position(|id| id == target) {
+                Some(index) => index,
+                None => return Vec::new(),
+            },
+            None => order.len(),
+        };
+        order.insert(to, moved);
+        let same = board
+            .columns()
+            .iter()
+            .map(|column| &column.id)
+            .eq(order.iter());
+        if same {
+            board.menu = None;
+            return Vec::new();
+        }
+        let wanted = order.clone();
+        self.show_change(
+            WorkflowChange::Reorder(order),
+            move |workflow| {
+                workflow.statuses.sort_by_key(|column| {
+                    wanted
+                        .iter()
+                        .position(|id| *id == column.id)
+                        .unwrap_or(usize::MAX)
+                });
+            },
+            None,
+        )
+    }
+
+    pub(super) fn drop_column(
+        &mut self,
+        status: StatusId,
+        before: Option<StatusId>,
+    ) -> Vec<Command> {
+        self.reorder(status, before)
+    }
+
+    /// «Mover a la izquierda / a la derecha» from the menu of a column.
+    pub(super) fn move_column(&mut self, status: StatusId, right: bool) -> Vec<Command> {
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        let ids: Vec<StatusId> = board
+            .columns()
+            .iter()
+            .map(|column| column.id.clone())
+            .collect();
+        let Some(index) = ids.iter().position(|id| *id == status) else {
+            return Vec::new();
+        };
+        let before = if right {
+            match ids.get(index + 2) {
+                Some(after_next) => Some(after_next.clone()),
+                None if index + 1 < ids.len() => None,
+                None => return Vec::new(),
+            }
+        } else {
+            match index.checked_sub(1) {
+                Some(previous) => Some(ids[previous].clone()),
+                None => return Vec::new(),
+            }
+        };
+        self.reorder(status, before)
+    }
+
+    pub(super) fn regroup(&mut self, status: StatusId, group: StatusGroup) -> Vec<Command> {
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        let Some(column) = board.column(&status) else {
+            return Vec::new();
+        };
+        let left = column.group;
+        if left == group {
+            board.menu = None;
+            return Vec::new();
+        }
+        let id = status.clone();
+        self.show_change(
+            WorkflowChange::Regroup { status, group },
+            move |workflow| {
+                if let Some(column) = workflow.statuses.iter_mut().find(|column| column.id == id) {
+                    column.group = group;
+                }
+            },
+            Some(left),
+        )
+    }
+
+    pub(super) fn make_default_done(&mut self, status: StatusId) -> Vec<Command> {
+        let offered = self
+            .board_mut()
+            .is_some_and(|board| board.offers_default_done(&status));
+        if !offered {
+            return Vec::new();
+        }
+        let id = status.clone();
+        self.show_change(
+            WorkflowChange::MakeDefaultDone(status),
+            move |workflow| workflow.default_done = id,
+            None,
+        )
+    }
+
+    pub(super) fn open_remove_column(&mut self, status: StatusId) -> Vec<Command> {
+        if let Some(board) = self.configurable_board()
+            && board.can_remove(&status)
+            && let Some(column) = board.column(&status)
+        {
+            let name = column.name.clone();
+            board.menu = None;
+            board.removing = Some(Removing {
+                status,
+                name,
+                pending: None,
+            });
+        }
+        Vec::new()
+    }
+
+    pub(super) fn remove_column(&mut self) -> Vec<Command> {
+        let ticket = self.ticket();
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        let Some(removing) = &mut board.removing else {
+            return Vec::new();
+        };
+        if removing.is_sending() {
+            return Vec::new();
+        }
+        removing.pending = Some(ticket);
+        let change = WorkflowChange::Remove(removing.status.clone());
+        self.send_change(ticket, change)
+    }
+
+    pub(super) fn workflow_changed(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<Workflow, GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        let adding = board
+            .adding
+            .as_ref()
+            .is_some_and(|form| form.pending == Some(ticket));
+        let renaming = board
+            .renaming
+            .as_ref()
+            .is_some_and(|renaming| renaming.pending == Some(ticket));
+        let removing = board
+            .removing
+            .as_ref()
+            .is_some_and(|removing| removing.pending == Some(ticket));
+        let shown = board
+            .shown
+            .as_ref()
+            .filter(|shown| shown.ticket == ticket)
+            .cloned();
+        if !adding && !renaming && !removing && shown.is_none() {
+            return Vec::new();
+        }
+        if adding && let Some(form) = &mut board.adding {
+            form.pending = None;
+        }
+        if renaming && let Some(renaming) = &mut board.renaming {
+            renaming.pending = None;
+        }
+        // The group a removed column leaves, for `status_group_left_empty`.
+        let removed_from = if removing {
+            let removed = board.removing.take();
+            removed
+                .and_then(|removing| board.column(&removing.status))
+                .map(|column| column.group)
+        } else {
+            None
+        };
+        board.shown = None;
+        let error = match answer {
+            Ok(workflow) => {
+                board.workflow = Loadable::Loaded(workflow);
+                if adding {
+                    // Open and empty, to add another one (D39).
+                    board.adding = Some(NewStatus {
+                        group: board
+                            .adding
+                            .as_ref()
+                            .map_or(StatusGroup::InProgress, NewStatus::group),
+                        ..NewStatus::new()
+                    });
+                }
+                if renaming {
+                    board.renaming = None;
+                }
+                if shown.as_ref().is_some_and(|shown| shown.default_done) {
+                    board.notice = Some(BoardNotice::NewDefaultDone);
+                }
+                return Vec::new();
+            }
+            Err(error) => error,
+        };
+        // A refused name stays in its field, with why.
+        if let Some(name_error) = StatusNameError::of(error.code()) {
+            if adding && let Some(form) = &mut board.adding {
+                form.error = Some(name_error);
+                return Vec::new();
+            }
+            if renaming && let Some(renaming) = &mut board.renaming {
+                renaming.error = Some(name_error);
+                return Vec::new();
+            }
+        }
+        // A change shown before the answer goes back.
+        let mut left = removed_from;
+        if let Some(shown) = shown {
+            board.workflow = Loadable::Loaded(shown.before);
+            left = shown.left;
+        }
+        self.board_refused(&error, left)
+    }
+
+    /// Says why a change was refused and asks again for what may have
+    /// changed meanwhile.
+    fn board_refused(&mut self, error: &GatewayError, left: Option<StatusGroup>) -> Vec<Command> {
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let notice = match error.code() {
+            Some("status_group_left_empty") => {
+                BoardNotice::GroupLeftEmpty(left.unwrap_or(StatusGroup::ToDo))
+            }
+            Some("changed_meanwhile" | "status_not_found") => BoardNotice::ChangedMeanwhile,
+            Some("not_allowed") => BoardNotice::NotAllowed,
+            Some(_) => BoardNotice::Unexpected,
+            None => BoardNotice::Unreachable,
+        };
+        page.board.notice = Some(notice);
+        match notice {
+            // The role changed: the project is asked for again, and the
+            // page is built again for the new role.
+            BoardNotice::NotAllowed => {
+                page.board.adding = None;
+                page.board.renaming = None;
+                self.refresh_project()
+            }
+            BoardNotice::ChangedMeanwhile | BoardNotice::Unexpected => self.load_board(),
+            _ => Vec::new(),
+        }
+    }
+}

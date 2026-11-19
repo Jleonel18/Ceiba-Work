@@ -486,3 +486,128 @@ a.btn { text-decoration: none; }
 .codebox .row.hidden-row { display: none; }
 .signout-failed { padding: 16px 32px 0; }
 @media (max-width: 900px) { .signout-failed { padding: 16px 16px 0; } }
+
+/* ---------- the workflow of a project, drawn as its board (E5-1) ---------- */
+/* The group of a status, drawn as how far work has come: empty, half, full.
+   Ink only: orange stays for the main action, green for members. */
+.grp { display: inline-block; width: 12px; height: 12px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 2px var(--ink-2); }
+.grp.doing { background: linear-gradient(90deg, var(--ink-2) 50%, transparent 50%); }
+.grp.done { background: var(--ink-2); }
+
+.board-page { padding: 40px 32px 48px; min-width: 0; }
+.board-page .proj-head { max-width: 1040px; }
+.board-tools { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+.board-tools .groups { display: flex; gap: 20px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); }
+.board-tools .groups span { display: inline-flex; align-items: center; gap: 8px; }
+.board-tools .mode { font-size: 13px; color: var(--ink-2); }
+.board-tools .mode b { color: var(--ink); font-weight: 600; }
+
+/* the columns scroll sideways inside the board, never the page */
+.kanban { display: flex; gap: 12px; align-items: flex-start; overflow-x: auto; padding: 4px 4px 16px; margin: 0 -4px; scroll-snap-type: x proximity; }
+.kcol {
+  flex: 0 0 264px; display: flex; flex-direction: column; border-radius: 12px; background: var(--panel);
+  box-shadow: 0 0 0 1px var(--rule); scroll-snap-align: start; min-height: 420px; position: relative;
+}
+.kcol-head { display: grid; gap: 8px; padding: 12px 10px 12px 12px; border-bottom: 1px solid var(--rule); background: var(--white); border-radius: 12px 12px 0 0; }
+.kcol-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.kcol-title h3 { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kcol-title .n { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.kcol-title .more { margin-left: auto; }
+.kcol-meta { display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 13px; color: var(--ink-2); }
+.grip {
+  width: 20px; height: 28px; border: 0; padding: 0; background: transparent; color: var(--ink-3); cursor: grab;
+  display: grid; place-items: center; border-radius: 4px; flex: none; margin-left: -4px;
+}
+.grip:hover { color: var(--ink); background: var(--panel); }
+.grip:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.kcol-body { flex: 1; padding: 10px; display: grid; align-content: start; gap: 8px; }
+.kcol-empty {
+  border: 1px dashed var(--rule); border-radius: 8px; padding: 18px 12px; text-align: center;
+  font-size: 13px; color: var(--ink-3);
+}
+/* a card as it will look when there are issues (E4-1): only a ghost here */
+.ghost { height: 64px; border-radius: 8px; background: var(--white); box-shadow: 0 0 0 1px var(--rule-soft); opacity: .7; }
+.ghost.short { height: 48px; }
+/* the default done status: a tag in its header */
+.tag {
+  display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 11px;
+  background: var(--panel); box-shadow: 0 0 0 1px var(--rule); font-size: 12px; font-weight: 600; letter-spacing: .02em; white-space: nowrap; color: var(--ink);
+}
+/* renaming in its header */
+.kcol-head .input { height: 36px; font-size: 15px; font-weight: 600; padding: 0 10px; }
+.kcol-head .err { margin: 0; }
+.kcol-head .row { display: flex; gap: 8px; }
+.kcol.editing { box-shadow: 0 0 0 1px var(--ink); }
+/* moving a column: it lifts, and a gap shows where it lands */
+.kcol.lifted { transform: rotate(-1.5deg) translateY(-4px); box-shadow: 0 0 0 1px var(--ink), 0 18px 36px -18px rgba(27,27,26,.45); z-index: 2; cursor: grabbing; }
+.kcol.drop { background: transparent; box-shadow: none; border: 2px dashed var(--grey-dot); min-height: 420px; }
+.kcol.busy .kcol-head { opacity: .55; }
+/* the last column: add a status */
+.kcol.add { background: transparent; box-shadow: none; border: 1px dashed var(--grey-dot); min-height: 0; }
+.kcol.add > button {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 52px; padding: 0 14px; border: 0; background: transparent;
+  color: var(--ink-2); font: 600 15px/1 inherit; font-family: inherit; cursor: pointer; border-radius: 12px; text-align: left;
+}
+.kcol.add > button:hover { color: var(--ink); background: rgba(255,255,255,.5); }
+.kcol.add.is-open { background: var(--white); border: 0; box-shadow: 0 0 0 1px var(--ink); }
+.kcol.add form { display: grid; gap: 12px; padding: 12px; }
+/* the three groups as a compact choice */
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 3px; border-radius: 8px; background: var(--panel); box-shadow: 0 0 0 1px var(--rule); }
+.seg label { display: grid; justify-items: center; gap: 4px; padding: 6px 2px; border-radius: 6px; font-size: 12px; font-weight: 500; color: var(--ink-2); cursor: pointer; text-align: center; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg label:has(input:checked) { background: var(--white); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 0 0 1px var(--rule); }
+.seg label:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: 1px; }
+/* the menu of a column */
+.kcol .menu { position: absolute; top: 46px; right: 6px; }
+.menu .menu-label { padding: 8px 12px 4px; font-size: 11px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-3); }
+.menu .seg { margin: 4px 8px 6px; }
+.menu [role="menuitem"][aria-disabled="true"] { color: var(--ink-3); cursor: not-allowed; }
+.menu [role="menuitem"].danger { color: var(--signal); }
+.menu .why { padding: 0 12px 8px 42px; font-size: 12px; color: var(--ink-3); margin-top: -6px; text-wrap: pretty; }
+@media (max-width: 900px) {
+  .board-page { padding: 24px 16px 40px; }
+  /* one column almost fills the screen; the next one peeks in */
+  .kcol { flex-basis: 82%; min-height: 360px; }
+  .kanban { scroll-snap-type: x mandatory; }
+  .board-tools .groups { gap: 12px; }
+  /* fingers: every control of a column is at least 44 × 44 px */
+  .kcol-title .grip { width: 32px; height: 44px; }
+  .kcol-title .more { width: 44px; height: 44px; margin-right: -6px; }
+  .kcol.add > button { height: 56px; }
+  .kcol .btn.small { min-height: 44px; }
+  .seg label { min-height: 44px; }
+  .menu [role="menuitem"] { height: 48px; }
+  /* the menu of a column never leaves the screen */
+  .kcol .menu { left: 8px; right: 8px; min-width: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kcol.lifted { transform: none; }
+  .kanban { scroll-behavior: auto; }
+}
+
+/* ---------- the board in the build: what only the live page needs (D39) ---------- */
+.board-page .proj-head .ptabs { max-width: none; }
+.board-page .status:empty { display: none; }
+.notice-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.notice-row .notice { flex: 1 1 320px; }
+/* a click outside the menu of a column closes it */
+.menu-scrim { position: fixed; inset: 0; z-index: 4; }
+.kcol .menu { z-index: 5; }
+/* the handle drags, it never scrolls the board */
+.grip { touch-action: none; user-select: none; -webkit-user-select: none; }
+.grip:disabled { cursor: default; opacity: .4; }
+.kanban.dragging, .kanban.dragging * { user-select: none; -webkit-user-select: none; cursor: grabbing; }
+/* where the dragged column would land: a bar before that column */
+.kcol.drop-before::before {
+  content: ""; position: absolute; left: -9px; top: 6px; bottom: 6px; width: 4px; border-radius: 2px; background: var(--ink);
+}
+.kcol.lifted { transition: transform .12s ease-out; }
+/* renaming in the header */
+.kcol-head form.rename { display: grid; gap: 8px; }
+.kcol-head form.rename .row { display: flex; gap: 8px; }
+.kcol.add form .row { display: flex; gap: 8px; }
+.kcol .btn.small .spin { width: 14px; height: 14px; }
+.menu .why { margin: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .kcol.lifted { transition: none; }
+}
