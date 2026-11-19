@@ -210,9 +210,16 @@ pub fn BoardTab() -> impl IntoView {
                 }
                 .into_any()
             }
-            BoardNotice::ChangedMeanwhile => {
-                view! { <NoticeBox notice=move || bt().changed_meanwhile dot="dot signal"/> }.into_any()
+            // If reading the board again failed too, the press reads it once more.
+            BoardNotice::ChangedMeanwhile => view! {
+                <div class="notice-row">
+                    <NoticeBox notice=move || bt().changed_meanwhile dot="dot signal"/>
+                    <button class="btn second small" type="button" on:click=move |_| store.send(Msg::RetryPressed)>
+                        {move || t().retry}
+                    </button>
+                </div>
             }
+            .into_any(),
             BoardNotice::NotAllowed => {
                 view! { <NoticeBox notice=move || t().not_allowed dot="dot signal"/> }.into_any()
             }

@@ -554,6 +554,11 @@ fn board_asked_again(world: &mut UiWorld) {
     assert!(world.server.count(Call::Workflow) >= 2);
 }
 
+#[then(regex = r"^el tablero se ha pedido (\d+) veces$")]
+fn board_asked_times(world: &mut UiWorld, times: usize) {
+    assert_eq!(world.server.count(Call::Workflow), times);
+}
+
 // ---------- group and default done ----------
 
 #[then(regex = r#"^se pide pasar "([^"]*)" al grupo (por hacer|en curso|hecho)$"#)]
