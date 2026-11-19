@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ceiba Work · Flujo del proyecto (E5-1)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="../../apps/web/assets/style.css" />
+    <link rel="stylesheet" href="nuevo.css" />
+    <link rel="stylesheet" href="mock.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <a class="brand" href="#"><span class="mark"><i></i></span><span class="word">Ceiba Work</span></a>
+      <nav class="tabs" aria-label="Secciones"><a href="mis-proyectos.html" aria-current="page">Proyectos</a><a href="organizacion.html">Organización</a></nav>
+      <div class="user">
+        <div class="lang" role="group" aria-label="Idioma"><button type="button" aria-pressed="true">ES</button><button type="button" aria-pressed="false">EN</button></div>
+        <button class="who" type="button" aria-haspopup="menu" aria-expanded="false">
+          <span class="org"><span class="label">Taller Norte</span><b id="me">lucia.m</b></span>
+          <span class="av" aria-hidden="true" id="av">LM</span>
+          <svg class="chev" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="page two">
+      <aside class="side">
+        <div class="block">
+          <h2 class="label" id="board-title">Tablero</h2>
+          <div class="board-preview" id="board" aria-labelledby="board-title"></div>
+          <p class="note">Por sprints. Una columna por estado, en el mismo orden.</p>
+        </div>
+        <div class="block">
+          <h2 class="label">Grupos</h2>
+          <div class="groups">
+            <span><i class="grp"></i><span><b>Por hacer.</b>Nadie la ha empezado.</span></span>
+            <span><i class="grp doing"></i><span><b>En curso.</b>Alguien trabaja en ella.</span></span>
+            <span><i class="grp done"></i><span><b>Hecho.</b>Está terminada.</span></span>
+          </div>
+          <p class="note">Los informes y el tablero miran el grupo, no el nombre. Cada grupo necesita al menos un estado.</p>
+        </div>
+      </aside>
+      <main>
+        <div class="proj-head">
+          <a class="back" href="mis-proyectos.html">← Mis proyectos</a>
+          <h1>Portal de clientes</h1>
+          <p class="meta"><span class="key">PC</span><span>Scrum</span><span id="my-role"><i class="dot admin"></i>Admin del proyecto</span></p>
+          <nav class="ptabs" aria-label="Partes del proyecto"><a href="proyecto-miembros.html">Miembros</a><a href="#" aria-current="page">Flujo</a></nav>
+        </div>
+
+        <section class="section">
+          <div class="section-head">
+            <div><h2>Estados</h2><p id="count">5 estados, en el orden del tablero.</p></div>
+            <button class="btn go" type="button" id="add-btn"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 1v12M1 7h12"/></svg>Añadir estado</button>
+          </div>
+          <div id="status" class="status" role="status"></div>
+          <table class="table flow" id="table">
+            <thead><tr class="label">
+              <th scope="col" class="pos" id="pos-col"><span class="sr-only">Orden</span></th>
+              <th scope="col" class="first">Estado</th>
+              <th scope="col" class="grpcol">Grupo</th>
+              <th scope="col" class="defcol"><span class="sr-only">Hecho por defecto</span></th>
+              <th scope="col" class="act two" id="act-col"><span class="sr-only">Acciones</span></th>
+            </tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <p class="help" id="default-help">El estado <b>hecho por defecto</b> es al que llegan las tareas cuando algo las da por terminadas, como una regla o un commit con #done. No se quita ni cambia de grupo: antes elige otro.</p>
+        </section>
+      </main>
+    </div>
+
+    <div class="scrim" id="scrim" hidden></div>
+    <dialog id="dlg" aria-labelledby="dlg-title" aria-describedby="dlg-help">
+      <form class="confirm" method="dialog" novalidate>
+        <div class="dlg-head">
+          <div><h2 id="dlg-title"></h2><p id="dlg-help"></p></div>
+          <button class="x" type="button" aria-label="Cerrar"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m2 2 10 10M12 2 2 12"/></svg></button>
+        </div>
+        <div class="dlg-body" id="dlg-body"></div>
+        <div class="dlg-foot" id="dlg-foot"></div>
+      </form>
+    </dialog>
+
+    <div class="mock" role="group" aria-label="Estado del mockup">
+      <span>Estado</span>
+      <button type="button" data-s="admin" aria-pressed="true">Admin</button>
+      <button type="button" data-s="member" aria-pressed="false">Miembro</button>
+      <button type="button" data-s="rename" aria-pressed="false">Renombrar</button>
+      <button type="button" data-s="rename-taken" aria-pressed="false">Renombrar: nombre repetido</button>
+      <button type="button" data-s="saving" aria-pressed="false">Cambiando grupo</button>
+      <button type="button" data-s="default" aria-pressed="false">Nuevo hecho por defecto</button>
+      <button type="button" data-s="add" aria-pressed="false">Añadir</button>
+      <button type="button" data-s="add-error" aria-pressed="false">Añadir: errores</button>
+      <button type="button" data-s="remove" aria-pressed="false">Quitar</button>
+      <button type="button" data-s="last" aria-pressed="false">Último del grupo</button>
+      <button type="button" data-s="preparing" aria-pressed="false">Preparando</button>
+      <button type="button" data-s="changed" aria-pressed="false">Cambió mientras tanto</button>
+    </div>
+    <script src="mock.js"></script>
+    <script>
+      const BASE = [["Por hacer", "todo"], ["En curso", "doing"], ["En revisión", "doing"], ["Hecho", "done"], ["Publicado", "done"]];
+      const WORD = { todo: "Por hacer", doing: "En curso", done: "Hecho" };
+      const GRP = { todo: "grp", doing: "grp doing", done: "grp done" };
+      const UP = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m3 7.5 3-3 3 3"/></svg>';
+      const DOWN = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg>';
+      const CHECK = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m2.5 6.5 2.5 2.5 4.5-5"/></svg>';
+      const err = (t) => `<p class="err"><i class="dot sm signal"></i>${t}</p>`;
+      const CANCEL = '<button class="btn second" type="button">Cancelar</button>';
+      const pick = (name, g, busy) => `<span class="grppick"><i class="${GRP[g]}"></i><select class="select" aria-label="Grupo de ${name}"${busy ? ' aria-busy="true" disabled' : ""}>${
+        Object.entries(WORD).map(([k, w]) => `<option value="${k}"${k === g ? " selected" : ""}>${w}</option>`).join("")}</select></span>`;
+      function dialog(title, help, body, foot) {
+        document.getElementById("dlg-title").innerHTML = title;
+        document.getElementById("dlg-help").innerHTML = help;
+        document.getElementById("dlg-body").innerHTML = body;
+        document.getElementById("dlg-foot").innerHTML = foot;
+      }
+      const groupChoices = (chosen) => `<fieldset class="field"><legend class="label">Grupo</legend><div class="choices">
+        <label class="choice"><input type="radio" name="g"${chosen === "todo" ? " checked" : ""} /><span><b><i class="grp"></i>Por hacer</b>Tareas que nadie ha empezado.</span></label>
+        <label class="choice"><input type="radio" name="g"${chosen === "doing" ? " checked" : ""} /><span><b><i class="grp doing"></i>En curso</b>Tareas en las que alguien trabaja.</span></label>
+        <label class="choice"><input type="radio" name="g"${chosen === "done" ? " checked" : ""} /><span><b><i class="grp done"></i>Hecho</b>Tareas terminadas.</span></label>
+      </div></fieldset>`;
+
+      mock((s) => {
+        const member = s === "member";
+        document.getElementById("me").textContent = member ? "sofia.g" : "lucia.m";
+        document.getElementById("av").textContent = member ? "SG" : "LM";
+        document.getElementById("my-role").innerHTML = member ? '<i class="dot member"></i>Miembro' : '<i class="dot admin"></i>Admin del proyecto';
+        document.getElementById("add-btn").hidden = member;
+        document.getElementById("pos-col").hidden = member;
+        document.getElementById("act-col").hidden = member;
+
+        const preparing = s === "preparing";
+        document.getElementById("table").hidden = preparing;
+        document.getElementById("default-help").hidden = preparing || member;
+        document.getElementById("add-btn").hidden = member || preparing;
+
+        const statuses = BASE.map(([n, g]) => s === "saving" && n === "En revisión" ? [n, "done"] : [n, g]);
+        const defaultDone = s === "default" ? "Publicado" : "Hecho";
+        document.getElementById("count").textContent = preparing ? "Se crean con el proyecto, a partir de su plantilla." : `${statuses.length} estados, en el orden del tablero.`;
+
+        document.getElementById("rows").innerHTML = statuses.map(([name, g], i) => {
+          const isDefault = name === defaultDone;
+          const editing = (s === "rename" || s === "rename-taken") && name === "En curso";
+          const pos = member ? "" : `<td class="pos"><span class="updown">
+              <button type="button" aria-label="Subir ${name}"${i === 0 ? " disabled" : ""}>${UP}</button>
+              <button type="button" aria-label="Bajar ${name}"${i === statuses.length - 1 ? " disabled" : ""}>${DOWN}</button></span></td>`;
+          const nameCell = editing
+            ? `<th scope="row" class="first name"><div class="rename">
+                 <input class="input" aria-label="Nuevo nombre de En curso" value="${s === "rename-taken" ? "hecho" : "En curso"}"${s === "rename-taken" ? ' aria-invalid="true"' : ""} maxlength="40" />
+               </div>${s === "rename-taken" ? err("Ya hay un estado con ese nombre.") : ""}</th>`
+            : `<th scope="row" class="first name">${name}</th>`;
+          const grp = member ? `<td class="grpcol"><i class="${GRP[g]}"></i>${WORD[g]}</td>`
+            : `<td class="grpcol">${pick(name, g, s === "saving" && name === "En revisión")}</td>`;
+          const def = isDefault ? `<span class="tag">${CHECK}Hecho por defecto</span>`
+            : (!member && g === "done" ? `<button class="make-default" type="button">Marcar como hecho por defecto</button>` : "");
+          const act = member ? "" : editing
+            ? `<td class="act two"><button class="link-act" type="button">Guardar</button><button class="link-act" type="button">Cancelar</button></td>`
+            : `<td class="act two"><button class="link-act" type="button">Renombrar</button><button class="link-act" type="button"${isDefault ? ' aria-disabled="true" aria-describedby="default-help"' : ""}>Quitar</button></td>`;
+          return `<tr class="${editing ? "editing" : ""}">${pos}${nameCell}${grp}<td class="defcol">${def}</td>${act}</tr>`;
+        }).join("");
+
+        document.getElementById("board").innerHTML = preparing ? "" : statuses.map(([name, g]) =>
+          `<div class="col"><i class="${GRP[g]}"></i><span>${name}</span></div>`).join("");
+
+        notice(
+          s === "last" ? ["signal", "El grupo «Por hacer» necesita al menos un estado.", "Para quitar «Por hacer», añade antes otro estado a ese grupo o pasa otro estado a él."]
+          : s === "default" ? ["ro", "«Publicado» es ahora el estado hecho por defecto.", "«Hecho» sigue en el flujo, en el grupo Hecho."]
+          : s === "preparing" ? ["ro", "Estamos preparando el flujo de este proyecto.", "Tarda solo un momento. Lo volvemos a pedir por ti."]
+          : s === "changed" ? ["signal", "Alguien lo cambió mientras tanto.", "Volvimos a cargar el flujo; inténtalo otra vez."]
+          : null, "status");
+
+        const modal = ["add", "add-error", "remove"].includes(s);
+        document.getElementById("scrim").hidden = !modal;
+        const dlg = document.getElementById("dlg");
+        if (modal) dlg.setAttribute("open", ""); else dlg.removeAttribute("open");
+        if (s === "add" || s === "add-error") {
+          const bad = s === "add-error";
+          dialog("Añadir un estado", "Se añade al final. Después puedes moverlo.",
+            `<div class="field"><div class="top"><label class="label" for="sname">Nombre</label><span class="count">${bad ? "5" : "11"} / 40</span></div>
+               <input class="input" id="sname" value="${bad ? "hecho" : "En revisión"}" maxlength="40"${bad ? ' aria-invalid="true"' : ""} />
+               ${bad ? err("Ya hay un estado con ese nombre.") : '<p class="help">Sin distinguir mayúsculas: «Hecho» y «HECHO» son el mismo nombre.</p>'}</div>
+             ${groupChoices(bad ? "done" : "doing")}`,
+            CANCEL + '<button class="btn go" type="submit">Añadir</button>');
+        }
+        if (s === "remove") dialog("Quitar «En revisión»", "Deja de estar en el flujo y en el tablero.",
+          '<p class="lead">Su columna desaparece del tablero. Si el estado <b>todavía tiene tareas</b>, antes hay que moverlas a otro.</p>',
+          CANCEL + '<button class="btn go" type="submit">Quitar</button>');
+      });
+    </script>
+  </body>
+</html>
