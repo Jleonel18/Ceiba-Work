@@ -252,9 +252,18 @@ impl Board {
         self.notice
     }
 
-    /// A change is on its way: the others wait for its answer.
+    /// The board is asked for again after a change was refused or got no
+    /// answer: what it shows may be out of date until it arrives, so no
+    /// other change is accepted meanwhile.
+    pub fn is_reloading(&self) -> bool {
+        self.loading.is_some() && matches!(self.workflow, Loadable::Loaded(_))
+    }
+
+    /// A change is on its way, or the board is being asked for again: the
+    /// others wait for the answer.
     pub fn is_saving(&self) -> bool {
-        self.shown.is_some()
+        self.is_reloading()
+            || self.shown.is_some()
             || self.adding.as_ref().is_some_and(NewStatus::is_sending)
             || self.renaming.as_ref().is_some_and(Renaming::is_sending)
             || self.removing.as_ref().is_some_and(Removing::is_sending)

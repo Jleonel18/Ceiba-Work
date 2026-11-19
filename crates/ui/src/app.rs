@@ -328,6 +328,10 @@ pub struct App {
     /// The last ticket given before the current session began: an answer
     /// to an older attempt belongs to a session that is gone.
     session_began: u64,
+    /// The changes of a workflow sent and not answered yet, with their
+    /// project (E5-1): the answer of one sent from a page that was left
+    /// still says the board of that project may have changed.
+    sent_changes: Vec<(Ticket, ProjectId)>,
 }
 
 impl App {
@@ -356,6 +360,7 @@ impl App {
             opening: None,
             next_ticket: 0,
             session_began: 0,
+            sent_changes: Vec::new(),
         };
         (app, vec![Command::LoadServer])
     }

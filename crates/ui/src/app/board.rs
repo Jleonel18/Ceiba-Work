@@ -2,7 +2,7 @@
 //! D39), and the tabs of the project page.
 
 use super::{App, Command, Route, Screen, Ticket};
-use crate::gateway::{GatewayError, StatusGroup, StatusId, Workflow, WorkflowChange};
+use crate::gateway::{GatewayError, ProjectId, StatusGroup, StatusId, Workflow, WorkflowChange};
 use crate::screens::account::Loadable;
 use crate::screens::board::{
     Board, BoardNotice, NewStatus, PREPARING_ATTEMPTS, PREPARING_WAIT_MS, Removing, Renaming,
@@ -40,6 +40,16 @@ impl App {
         }
         page.tab = tab;
         page.board.menu = None;
+        // A confirmation not sent yet belongs to the tab left behind: it
+        // must not answer the next «Confirmar» of the other tab.
+        if !page
+            .board
+            .removing
+            .as_ref()
+            .is_some_and(Removing::is_sending)
+        {
+            page.board.removing = None;
+        }
         let needs = match tab {
             ProjectTab::Board => matches!(page.board.workflow, Loadable::Failed),
             ProjectTab::Members => {
@@ -135,7 +145,11 @@ impl App {
                 Vec::new()
             }
             Err(_) => {
-                board.workflow = Loadable::Failed;
+                // A board already shown stays, with the notice that asked
+                // for it again.
+                if !matches!(board.workflow, Loadable::Loaded(_)) {
+                    board.workflow = Loadable::Failed;
+                }
                 Vec::new()
             }
         }
@@ -152,12 +166,28 @@ impl App {
         self.load_board()
     }
 
-    /// «Volver a intentar» after giving up on a board being prepared, or
-    /// on a board that could not be loaded.
+    /// «Volver a intentar» after giving up on a board being prepared, on a
+    /// board that could not be loaded, or on a board shown that could not be
+    /// asked for again after a change (it only asks, never sends it again).
+    /// Only the board on screen: on «Miembros» the page retries its own.
     pub(super) fn retry_board(&mut self) -> Option<Vec<Command>> {
-        let board = self.board_mut()?;
+        let page = self.project_page_mut()?;
+        if page.tab != ProjectTab::Board {
+            return None;
+        }
+        let board = &mut page.board;
         let gave_up = board.notice == Some(BoardNotice::Preparing { gave_up: true });
-        if !gave_up && board.workflow != Loadable::Failed {
+        let stale = matches!(board.workflow, Loadable::Loaded(_))
+            && !board.is_reloading()
+            && matches!(
+                board.notice,
+                Some(
+                    BoardNotice::ChangedMeanwhile
+                        | BoardNotice::Unreachable
+                        | BoardNotice::Unexpected
+                )
+            );
+        if !gave_up && !stale && board.workflow != Loadable::Failed {
             return None;
         }
         board.attempts = 0;
@@ -207,10 +237,16 @@ impl App {
         };
         page.board.notice = None;
         page.board.menu = None;
+        // Remembered with its project: if the page is left before the
+        // answer, the page of the same project that is open then asks again.
+        let project = page.project.id.clone();
+        self.sent_changes
+            .retain(|(sent, _)| sent.0 > self.session_began);
+        self.sent_changes.push((ticket, project.clone()));
         vec![Command::ChangeWorkflow(
             ticket,
             organization,
-            page.project.id.clone(),
+            project,
             change,
         )]
     }
@@ -451,10 +487,11 @@ impl App {
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };
+        let reloading = board.is_reloading();
         let Some(removing) = &mut board.removing else {
             return Vec::new();
         };
-        if removing.is_sending() {
+        if removing.is_sending() || reloading {
             return Vec::new();
         }
         removing.pending = Some(ticket);
@@ -472,6 +509,12 @@ impl App {
         {
             return Vec::new();
         }
+        let sent = self
+            .sent_changes
+            .iter()
+            .position(|(sent, _)| *sent == ticket)
+            .map(|index| self.sent_changes.remove(index).1);
+        let reached_server = !matches!(&answer, Err(error) if error.code().is_some());
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };
@@ -493,7 +536,12 @@ impl App {
             .filter(|shown| shown.ticket == ticket)
             .cloned();
         if !adding && !renaming && !removing && shown.is_none() {
-            return Vec::new();
+            // Sent from a page that is gone: the one of the same project
+            // that is open now may have read the board before it was saved.
+            return match sent {
+                Some(project) if reached_server => self.reload_if_open(&project, ticket),
+                _ => Vec::new(),
+            };
         }
         if adding && let Some(form) = &mut board.adding {
             form.pending = None;
@@ -554,6 +602,21 @@ impl App {
         self.board_refused(&error, left)
     }
 
+    /// Asks again for the board of `project`, if its page is open and no
+    /// change of its own is on its way. A change sent before the current
+    /// session began belongs to another one.
+    fn reload_if_open(&mut self, project: &ProjectId, ticket: Ticket) -> Vec<Command> {
+        if ticket.0 <= self.session_began {
+            return Vec::new();
+        }
+        match self.project_page_mut() {
+            Some(page) if page.project.id == *project && !page.board.is_saving() => {
+                self.load_board()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// Says why a change was refused and asks again for what may have
     /// changed meanwhile.
     fn board_refused(&mut self, error: &GatewayError, left: Option<StatusGroup>) -> Vec<Command> {
@@ -578,7 +641,11 @@ impl App {
                 page.board.renaming = None;
                 self.refresh_project()
             }
-            BoardNotice::ChangedMeanwhile | BoardNotice::Unexpected => self.load_board(),
+            // What may have been saved with the answer lost is read, never
+            // sent again.
+            BoardNotice::ChangedMeanwhile | BoardNotice::Unexpected | BoardNotice::Unreachable => {
+                self.load_board()
+            }
             _ => Vec::new(),
         }
     }

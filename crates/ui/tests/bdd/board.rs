@@ -179,6 +179,36 @@ fn slow_changes(world: &mut UiWorld) {
     world.slow = true;
 }
 
+#[given("que se pierde la respuesta al siguiente cambio del flujo")]
+fn change_answer_lost(world: &mut UiWorld) {
+    world.server.lost.borrow_mut().push(Call::ChangeWorkflow);
+}
+
+#[given("que el servidor no responde a la siguiente lectura del tablero")]
+#[when("el servidor no responde a la siguiente lectura del tablero")]
+fn board_read_unreachable(world: &mut UiWorld) {
+    world
+        .server
+        .fail_next(Call::Workflow, GatewayError::Unreachable);
+}
+
+#[given("que el servidor no responde a la siguiente lectura de los miembros del proyecto")]
+fn members_read_unreachable(world: &mut UiWorld) {
+    world
+        .server
+        .fail_next(Call::ListProjectMembers, GatewayError::Unreachable);
+}
+
+#[when("el servidor tarda en responder la lectura del tablero")]
+fn slow_board_read(world: &mut UiWorld) {
+    world.slow_reads = true;
+}
+
+#[then("el tablero espera su lectura y no deja cambiarlo")]
+fn board_waits_for_read(world: &mut UiWorld) {
+    assert!(board(world).is_saving());
+}
+
 #[given("que el servidor no responde al siguiente cambio del flujo")]
 fn change_unreachable(world: &mut UiWorld) {
     world

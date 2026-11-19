@@ -7,7 +7,7 @@ use crate::screens::account::Loadable;
 use crate::screens::organization::{
     CopyTarget, OrganizationDialog, OrganizationNotice, OrganizationPage, ResetCodeNotice,
 };
-use crate::screens::project::{ProjectDialog, ProjectView};
+use crate::screens::project::{ProjectDialog, ProjectTab, ProjectView};
 
 impl App {
     fn organization_page_mut(&mut self) -> Option<&mut OrganizationPage> {
@@ -137,9 +137,10 @@ impl App {
 
     /// The main button of the open dialog, on any page.
     pub(super) fn confirm_dialog(&mut self) -> Vec<Command> {
+        // The confirmation of a column belongs to the board tab only.
         if self
-            .board_mut()
-            .is_some_and(|board| board.removing.is_some())
+            .project_page_mut()
+            .is_some_and(|page| page.tab == ProjectTab::Board && page.board.removing.is_some())
         {
             return self.remove_column();
         }

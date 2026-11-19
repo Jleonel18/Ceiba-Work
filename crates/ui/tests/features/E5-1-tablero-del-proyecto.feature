@@ -314,3 +314,72 @@ Característica: Configurar el flujo desde el tablero del proyecto
     Y arrastra la columna "Hecho" antes de "En curso"
     Entonces ve el tablero con las columnas "Por hacer", "En curso" y "Hecho"
     Y ve el aviso de que no pudo hablar con el servidor
+
+  Escenario: Si la respuesta se pierde, el tablero se vuelve a pedir y muestra lo que sí se guardó
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que se pierde la respuesta al siguiente cambio del flujo
+    Cuando abre el proyecto "PC"
+    Y arrastra la columna "Hecho" antes de "En curso"
+    Entonces ve el aviso de que no pudo hablar con el servidor
+    Y el tablero se vuelve a pedir
+    Y ve el tablero con las columnas "Por hacer", "Hecho" y "En curso"
+
+  Escenario: Si el servidor sigue sin responder, el aviso se queda y el tablero se puede volver a pedir
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que se pierde la respuesta al siguiente cambio del flujo
+    Cuando abre el proyecto "PC"
+    Y el servidor no responde a la siguiente lectura del tablero
+    Y arrastra la columna "Hecho" antes de "En curso"
+    Entonces ve el aviso de que no pudo hablar con el servidor
+    Y ve el tablero con las columnas "Por hacer", "En curso" y "Hecho"
+    Cuando pulsa «Reintentar»
+    Entonces ve el tablero con las columnas "Por hacer", "Hecho" y "En curso"
+
+  Escenario: Mientras el tablero se vuelve a pedir, no se acepta otro cambio
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que el servidor rechaza el siguiente cambio del flujo con "changed_meanwhile"
+    Cuando abre el proyecto "PC"
+    Y el servidor tarda en responder la lectura del tablero
+    Y arrastra la columna "Hecho" antes de "En curso"
+    Entonces ve el aviso de que alguien cambió el tablero mientras tanto
+    Y el tablero espera su lectura y no deja cambiarlo
+    Cuando arrastra la columna "En curso" antes de "Por hacer"
+    Entonces se envió una sola petición para cambiar el flujo
+    Cuando llega la respuesta
+    Entonces ve el tablero con las columnas "Por hacer", "En curso" y "Hecho"
+
+  Escenario: Al cambiar de pestaña, el modal de quitar una columna no se queda pendiente
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que el flujo del proyecto "PC" también tiene la columna "En revisión" del grupo en curso
+    Cuando abre el proyecto "PC"
+    Y elige «Quitar» en el menú de la columna "En revisión"
+    Y pulsa la pestaña «Miembros»
+    Y pulsa «Quitar» en la fila de "pedro.r"
+    Y confirma quitarlo
+    Entonces ve el aviso de que quitó a "pedro.r" del proyecto
+    Y no se envía ninguna petición para cambiar el flujo
+
+  Escenario: Si se sale del proyecto mientras se renombra, el tablero al volver muestra el nombre nuevo
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que el servidor tarda en responder los cambios del flujo
+    Cuando abre el proyecto "PC"
+    Y elige «Renombrar» en el menú de la columna "En curso"
+    Y escribe "Haciendo" como nuevo nombre
+    Y guarda el nombre
+    Y vuelve a Mis proyectos
+    Y abre el proyecto "PC"
+    Y llega la respuesta
+    Entonces ve el tablero con las columnas "Por hacer", "Haciendo" y "Hecho"
+
+  Escenario: Si ni el tablero ni los miembros se cargan, «Reintentar» en «Miembros» pide los miembros
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que el servidor no responde a la siguiente lectura del tablero
+    Y que el servidor no responde a la siguiente lectura de los miembros del proyecto
+    Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Miembros»
+    Y pulsa «Reintentar»
+    Entonces ve estos miembros del proyecto:
+      | usuario | papel        |
+      | lucia.m | admin        |
+      | pedro.r | miembro      |
+      | sofia.g | solo lectura |

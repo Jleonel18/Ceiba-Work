@@ -192,9 +192,21 @@ impl FakeServer {
         change(account)
     }
 
+    /// A project of the fixtures: its board in Spanish, the default (D37).
     pub fn add_project(&self, organization: &str, key: &str, name: &str) -> ProjectId {
+        self.add_project_in(organization, key, name, Language::Spanish)
+    }
+
+    /// A project whose board comes from the template in `language` (D37).
+    pub fn add_project_in(
+        &self,
+        organization: &str,
+        key: &str,
+        name: &str,
+        language: Language,
+    ) -> ProjectId {
         let id = ProjectId(self.new_id());
-        let workflow = template_workflow(self, Language::Spanish);
+        let workflow = template_workflow(self, language);
         self.projects.borrow_mut().push(FakeProject {
             id: id.clone(),
             organization: organization.to_owned(),
@@ -738,12 +750,10 @@ impl Gateway for FakeServer {
             return Err(Self::code("project_key_taken"));
         }
         *self.created_in.borrow_mut() = Some(project.language);
-        let id = self.add_project(&name, &key, project.name.trim());
         // Its board, in the language it was created in (D37).
-        let workflow = template_workflow(self, project.language);
+        let id = self.add_project_in(&name, &key, project.name.trim(), project.language);
         self.with_project_id(&id, |created| {
             created.members.insert(username, ProjectRole::Admin);
-            created.workflow = Some(workflow);
         });
         Ok(id)
     }
