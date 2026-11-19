@@ -601,8 +601,9 @@ impl Gateway for FakeServer {
         self.with_account(username, |account| {
             account.organizations.insert(name.clone(), true)
         });
-        // Out of every project of the organization too (D25): readmitted,
-        // only an admin adds them back.
+        // Out of every project of the organization too (D25). No admin
+        // removed them from a project, so they are not marked `removed`:
+        // readmitted, the project code lets them in again (D33).
         for project in self.projects.borrow_mut().iter_mut() {
             if project.organization == name {
                 project.members.remove(username);
