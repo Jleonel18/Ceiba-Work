@@ -118,7 +118,7 @@ Esta tabla está en un único sitio, `Role::allows(ProjectAction)`, con una fila
   - su clave es `<clave del proyecto>-<número>` (`PC-1`): el número empieza en 1 en cada proyecto, sube de uno en uno y nunca se reutiliza, tampoco tras un borrado; el contador es de `issues`, una fila por proyecto que se avanza en la misma transacción que el guardado, y una creación rechazada no gasta número. La clave se compone al leer, con la clave actual del proyecto;
   - su título es obligatorio, se guarda sin espacios a los lados y tiene de 1 a 255 caracteres; su descripción es opcional, en Markdown, y se guarda tal como se escribió;
   - nace en el primer estado del grupo «por hacer» del flujo según su orden (D37), también una subtarea, sin heredar el de su padre; si el flujo todavía no está preparado, no se crea («todavía no está preparado»);
-  - nace con quien la crea como informante, las fechas de creación y de última actualización en UTC (la misma) y la revisión 1, y emite `IssueCreated`;
+  - nace con quien la crea como informante, las fechas de creación y de última actualización en UTC (la misma) y la revisión 1, y emite `IssueCreated`; `Issue::create` devuelve un borrador sin número (`IssueDraft`) y el repositorio lo numera con `IssueDraft::numbered` en la misma transacción que lo guarda (D40);
   - una subtarea siempre tiene padre y este no puede ser épica ni otra subtarea; una historia, una tarea o un error pueden tener como padre una épica y solo una épica; el padre existe y es del mismo proyecto (uno de otro proyecto se comporta como uno que no existe);
   - una épica no tiene padre, sprint ni puntos;
   - una subtarea hereda el sprint de su padre;
