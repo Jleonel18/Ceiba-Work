@@ -210,16 +210,25 @@ impl App {
             Ok(()) => true,
             Err(error) => error.code() == Some("invalid_session"),
         };
+        if closed {
+            // Whatever a sign-in sent before this sign-out sets now is a
+            // session the person left behind (see `logged_in`).
+            self.signed_out_at = self.signed_out_at.max(ticket.0);
+        }
         let mut commands = if self.closing == Some(ticket) {
             // A session nobody on screen holds: the screen already shows
             // nobody, so only a failure has something to say, unless a
             // newer sign-in has replaced the cookie since.
             self.closing = None;
             self.sign_out_failed = !closed && self.session.is_none();
-            if closed {
-                self.ask_me_again()
-            } else {
+            if !closed {
                 Vec::new()
+            } else if self.session.is_some() && self.loading_me.is_none() {
+                // A late sign-in replaced the cookie of the session on
+                // screen before it was closed: who is left is asked.
+                vec![self.load_me(false)]
+            } else {
+                self.ask_me_again()
             }
         } else if self.signing_out == Some(ticket) {
             self.signing_out = None;
@@ -235,13 +244,36 @@ impl App {
             return Vec::new();
         };
         // The sign-in that waited for this answer goes now.
-        if self.closing.is_none()
-            && self.signing_out.is_none()
-            && let Some(command) = self.held_sign_in.take()
-        {
-            commands.push(command);
+        if self.closing.is_none() && self.signing_out.is_none() {
+            commands.extend(self.release_sign_in());
         }
         commands
+    }
+
+    /// Sends the held sign-in with a new ticket: it goes after the
+    /// sign-out, so it is not one sent before it.
+    fn release_sign_in(&mut self) -> Option<Command> {
+        let Command::LogIn {
+            ticket: old,
+            username,
+            password,
+            device,
+        } = self.held_sign_in.take()?
+        else {
+            return None;
+        };
+        let ticket = self.ticket();
+        match &mut self.screen {
+            Screen::Login(form) if form.pending == Some(old) => form.pending = Some(ticket),
+            Screen::Entry(form) if form.pending == Some(old) => form.pending = Some(ticket),
+            _ => {}
+        }
+        Some(Command::LogIn {
+            ticket,
+            username,
+            password,
+            device,
+        })
     }
 
     /// «Cerrar sesión», once: a press while the server answers the first
@@ -249,7 +281,11 @@ impl App {
     /// one a sign-in may have left open (see `close_left_session`).
     pub(super) fn log_out(&mut self) -> Vec<Command> {
         if self.session.is_none() {
-            return self.close_left_session();
+            return if self.closing.is_some() {
+                Vec::new()
+            } else {
+                self.close_left_session()
+            };
         }
         if self.signing_out.is_some() {
             return Vec::new();
@@ -261,13 +297,11 @@ impl App {
     }
 
     /// Closes the session a sign-in set the cookie for when the interface
-    /// could not tell whom it opens, and so shows nobody. If the server
-    /// does not confirm it, the screen says the session is still open and
-    /// «Cerrar sesión» tries again.
+    /// could not tell whom it opens, or that the person had already signed
+    /// out of. If the server does not confirm it, the screen says the
+    /// session is still open and «Cerrar sesión» tries again. A newer close
+    /// replaces a waiting one: only the cookie at its time counts.
     pub(super) fn close_left_session(&mut self) -> Vec<Command> {
-        if self.closing.is_some() {
-            return Vec::new();
-        }
         let ticket = self.ticket();
         self.closing = Some(ticket);
         self.sign_out_failed = false;

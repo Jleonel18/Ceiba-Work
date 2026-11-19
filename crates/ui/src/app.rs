@@ -272,6 +272,9 @@ pub struct App {
     /// The closing of a session a sign-in left open while the screen shows
     /// nobody, waiting for the server.
     closing: Option<Ticket>,
+    /// The ticket of the last sign-out the server confirmed: a sign-in sent
+    /// before it is one the person meant to leave behind.
+    signed_out_at: u64,
     /// A sign-in waiting for the sign-out above to be answered.
     held_sign_in: Option<Command>,
     /// The latest question of who is signed in, and whether a sign-in
@@ -306,6 +309,7 @@ impl App {
             signing_out: None,
             closing: None,
             held_sign_in: None,
+            signed_out_at: 0,
             loading_me: None,
             route,
             session: None,
@@ -730,6 +734,17 @@ impl App {
     }
 
     fn logged_in(&mut self, ticket: Ticket, answer: Result<(), GatewayError>) -> Vec<Command> {
+        if answer.is_ok() && ticket.0 < self.signed_out_at {
+            // Sent before a sign-out the server confirmed, it set the
+            // cookie of a session the person left: it is closed rather
+            // than shown, so a shared browser does not open it again.
+            match &mut self.screen {
+                Screen::Login(form) if form.pending == Some(ticket) => form.pending = None,
+                Screen::Entry(form) if form.pending == Some(ticket) => form.pending = None,
+                _ => {}
+            }
+            return self.close_left_session();
+        }
         let current = match &self.screen {
             Screen::Entry(form) => form.pending == Some(ticket),
             Screen::Login(form) => form.pending == Some(ticket),
@@ -1612,7 +1627,45 @@ mod tests {
         assert!(app.update(Msg::LogInPressed).is_empty());
         assert!(matches!(app.screen(), Screen::Login(form) if form.is_sending()));
         let after = app.update(Msg::LoggedOut(close, Ok(())));
-        assert!(matches!(after.as_slice(), [Command::LogIn { .. }]));
+        let [Command::LogIn { ticket, .. }] = after[..] else {
+            panic!("the sign-in did not go")
+        };
+        // Sent after the close, its session is the one to show.
+        let asked = app.update(Msg::LoggedIn(ticket, Ok(())));
+        assert!(matches!(asked.as_slice(), [Command::LoadMe(_)]));
+    }
+
+    #[test]
+    fn a_sign_in_answered_after_a_confirmed_sign_out_is_closed_not_shown() {
+        let (mut app, _) = App::start("ceiba.test", Route::Login, Language::Spanish);
+        app.update(Msg::ServerLoaded(Ok(true)));
+        answer_me(
+            &mut app,
+            Err(GatewayError::Code("invalid_session".to_owned())),
+        );
+        // A's sign-in is sent, and its form left for «Registrarse».
+        app.update(Msg::UsernameChanged("lucia.m".to_owned()));
+        app.update(Msg::PasswordChanged("Ceiba-2026!".to_owned()));
+        let sent = app.update(Msg::LogInPressed);
+        let Some(Command::LogIn { ticket: late, .. }) = sent.first() else {
+            panic!("no sign-in")
+        };
+        let late = *late;
+        // Meanwhile B is signed in, and signs out.
+        answer_me(&mut app, Ok(me("pedro.r")));
+        let [Command::LogOut(out)] = app.update(Msg::LogOutPressed)[..] else {
+            panic!("no sign-out")
+        };
+        app.update(Msg::LoggedOut(out, Ok(())));
+        // A's answer arrives last: the cookie it set is closed.
+        let commands = app.update(Msg::LoggedIn(late, Ok(())));
+        let [Command::LogOut(close)] = commands[..] else {
+            panic!("the late session was not closed")
+        };
+        assert!(app.session().is_none());
+        app.update(Msg::LoggedOut(close, Ok(())));
+        assert!(app.session().is_none());
+        assert!(!app.sign_out_failed());
     }
 
     #[test]
