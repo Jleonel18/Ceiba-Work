@@ -272,6 +272,8 @@ pub struct App {
     /// The closing of a session a sign-in left open while the screen shows
     /// nobody, waiting for the server.
     closing: Option<Ticket>,
+    /// A sign-in waiting for the sign-out above to be answered.
+    held_sign_in: Option<Command>,
     /// The latest question of who is signed in, and whether a sign-in
     /// just set the session cookie: only its answer counts.
     loading_me: Option<(Ticket, bool)>,
@@ -303,6 +305,7 @@ impl App {
             sign_out_failed: false,
             signing_out: None,
             closing: None,
+            held_sign_in: None,
             loading_me: None,
             route,
             session: None,
@@ -372,6 +375,27 @@ impl App {
 
     /// Applies a message and answers the commands to carry out.
     pub fn update(&mut self, msg: Msg) -> Vec<Command> {
+        let commands = self.apply(msg);
+        self.hold_sign_in(commands)
+    }
+
+    /// A sign-in sent while a sign-out waits for the server waits for it
+    /// too: the answer of the sign-out clears the session cookie, and
+    /// arriving last it would clear the one the sign-in just set.
+    fn hold_sign_in(&mut self, commands: Vec<Command>) -> Vec<Command> {
+        if self.closing.is_none() && self.signing_out.is_none() {
+            return commands;
+        }
+        let (held, sent): (Vec<_>, Vec<_>) = commands
+            .into_iter()
+            .partition(|command| matches!(command, Command::LogIn { .. }));
+        if let Some(command) = held.into_iter().last() {
+            self.held_sign_in = Some(command);
+        }
+        sent
+    }
+
+    fn apply(&mut self, msg: Msg) -> Vec<Command> {
         match msg {
             Msg::Navigate(route) => {
                 self.route = route;
@@ -863,6 +887,8 @@ impl App {
         self.last_opened = None;
         self.opening = None;
         self.signing_out = None;
+        // The screen it was sent from is replaced: nothing waits for it.
+        self.held_sign_in = None;
         // A question asked before the attempt that found the session gone
         // would bring it back.
         self.forget_me_asked_before(ticket);
@@ -1570,6 +1596,46 @@ mod tests {
         };
         app.update(Msg::LoggedOut(out, Ok(())));
         app.update(Msg::MeLoaded(question, Ok(me("pedro.r"))));
+        assert!(app.session().is_none());
+        assert!(matches!(app.screen(), Screen::Login(_)));
+    }
+
+    #[test]
+    fn a_sign_in_waits_for_the_close_of_the_session_left_open() {
+        let mut app = signed_out_app();
+        let [Command::LogOut(close)] = sign_in_left_open(&mut app)[..] else {
+            panic!("the session was not closed")
+        };
+        app.update(Msg::UsernameChanged("lucia.m".to_owned()));
+        app.update(Msg::PasswordChanged("Ceiba-2026!".to_owned()));
+        // Sent now, the answer of the close could clear its cookie.
+        assert!(app.update(Msg::LogInPressed).is_empty());
+        assert!(matches!(app.screen(), Screen::Login(form) if form.is_sending()));
+        let after = app.update(Msg::LoggedOut(close, Ok(())));
+        assert!(matches!(after.as_slice(), [Command::LogIn { .. }]));
+    }
+
+    #[test]
+    fn who_is_signed_in_is_asked_again_after_a_confirmed_sign_out() {
+        let (mut app, _) = signed_in(Route::Projects);
+        let [Command::LogOut(out)] = app.update(Msg::LogOutPressed)[..] else {
+            panic!("no sign-out")
+        };
+        // A sign-in whose form is gone asks while the sign-out waits.
+        let Command::LoadMe(during) = app.load_me(true) else {
+            panic!("no question")
+        };
+        let after = app.update(Msg::LoggedOut(out, Ok(())));
+        let [Command::LoadMe(again)] = after[..] else {
+            panic!("did not ask again")
+        };
+        // What was seen before the sign-out does not bring it back.
+        app.update(Msg::MeLoaded(during, Ok(me("lucia.m"))));
+        assert!(app.session().is_none());
+        app.update(Msg::MeLoaded(
+            again,
+            Err(GatewayError::Code("invalid_session".to_owned())),
+        ));
         assert!(app.session().is_none());
         assert!(matches!(app.screen(), Screen::Login(_)));
     }

@@ -210,28 +210,38 @@ impl App {
             Ok(()) => true,
             Err(error) => error.code() == Some("invalid_session"),
         };
-        if self.closing == Some(ticket) {
+        let mut commands = if self.closing == Some(ticket) {
             // A session nobody on screen holds: the screen already shows
             // nobody, so only a failure has something to say, unless a
             // newer sign-in has replaced the cookie since.
             self.closing = None;
             self.sign_out_failed = !closed && self.session.is_none();
             if closed {
-                self.forget_me_asked_before(ticket);
+                self.ask_me_again()
+            } else {
+                Vec::new()
             }
-            return Vec::new();
-        }
-        if self.signing_out != Some(ticket) {
-            return Vec::new();
-        }
-        self.signing_out = None;
-        if closed {
-            self.forget_me_asked_before(ticket);
-            self.logged_out()
+        } else if self.signing_out == Some(ticket) {
+            self.signing_out = None;
+            if closed {
+                let mut commands = self.logged_out();
+                commands.extend(self.ask_me_again());
+                commands
+            } else {
+                self.sign_out_failed = true;
+                Vec::new()
+            }
         } else {
-            self.sign_out_failed = true;
-            Vec::new()
+            return Vec::new();
+        };
+        // The sign-in that waited for this answer goes now.
+        if self.closing.is_none()
+            && self.signing_out.is_none()
+            && let Some(command) = self.held_sign_in.take()
+        {
+            commands.push(command);
         }
+        commands
     }
 
     /// «Cerrar sesión», once: a press while the server answers the first
@@ -264,8 +274,18 @@ impl App {
         vec![Command::LogOut(ticket)]
     }
 
-    /// A question of who is signed in asked before a sign-out the server
-    /// confirmed would bring back the session it closed.
+    /// A question of who is signed in still waiting when a sign-out is
+    /// confirmed may have seen the session before it closed: it is asked
+    /// again, so the answer that counts comes after the sign-out.
+    fn ask_me_again(&mut self) -> Vec<Command> {
+        match self.loading_me {
+            Some((_, after_sign_in)) => vec![self.load_me(after_sign_in)],
+            None => Vec::new(),
+        }
+    }
+
+    /// A question of who is signed in asked before the attempt that found
+    /// the session gone would bring it back.
     pub(super) fn forget_me_asked_before(&mut self, ticket: Ticket) {
         if self.loading_me.is_some_and(|(asked, _)| asked.0 < ticket.0) {
             self.loading_me = None;
