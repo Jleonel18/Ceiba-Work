@@ -478,13 +478,13 @@ impl App {
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };
-        let reloading = board.is_reloading();
+        // Blocked while saving, reading again, or after a failed read again.
+        if board.is_saving() {
+            return Vec::new();
+        }
         let Some(removing) = &mut board.removing else {
             return Vec::new();
         };
-        if removing.is_sending() || reloading {
-            return Vec::new();
-        }
         removing.pending = Some(ticket);
         let change = WorkflowChange::Remove(removing.status.clone());
         self.send_change(ticket, change)

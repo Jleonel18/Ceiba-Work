@@ -412,6 +412,18 @@ Característica: Configurar el flujo desde el tablero del proyecto
     Cuando confirma quitarla
     Entonces se envió una sola petición para cambiar el flujo
 
+  Escenario: Si la lectura tras un cambio ajeno falla, no se confirma quitar una columna
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que el flujo del proyecto "PC" también tiene la columna "En revisión" del grupo en curso
+    Y que el servidor rechaza el siguiente cambio del flujo con "changed_meanwhile"
+    Cuando abre el proyecto "PC"
+    Y elige «Quitar» en el menú de la columna "En revisión"
+    Y el servidor no responde a la siguiente lectura del tablero
+    Y arrastra la columna "Hecho" antes de "En curso"
+    Entonces ve el aviso de que alguien cambió el tablero mientras tanto
+    Cuando confirma quitarla
+    Entonces se envió una sola petición para cambiar el flujo
+
   Escenario: Mientras el tablero se vuelve a pedir, no se acepta otro cambio
     Dado que "lucia.m" ya inició sesión en el navegador
     Y que el servidor rechaza el siguiente cambio del flujo con "changed_meanwhile"
