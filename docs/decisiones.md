@@ -547,6 +547,26 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Almacenamiento:** migración `0018_workflow`, con las tablas `workflow` y `status` (ver `modelo-datos.md`). Se refieren al proyecto, a la organización y a las cuentas solo por su identificador, sin claves foráneas a tablas de otros módulos, como `organization_standing` (D25). Un cambio guarda los estados con su posición en la misma transacción que la revisión y el evento: inserta los nuevos, actualiza los demás y borra los que ya no están. El contrato del repositorio se prueba en memoria, SQLite y PostgreSQL.
 - **Descartado:** traducir los nombres de los estados al mostrarlos, que haría que un estado renombrado por el admin y uno de la plantilla se comportaran distinto; guardar el idioma en el proyecto, que nada más necesita hoy; crear los estados dentro de `projects` (D24).
 
+## D38 · API del flujo (E5-1)
+
+- **Decisión:** la API de proyectos (D30) se amplía con el flujo de cada proyecto, con las mismas reglas: sesión en la cookie, el adaptador autentica y el caso de uso autoriza, errores con código estable y `Cache-Control: no-store` en cada respuesta con el flujo. Todas las rutas cuelgan de `/api/v1/organizations/{org}/projects/{project}/workflow`:
+
+  | Ruta | Caso de uso | Respuesta |
+  | ---- | ----------- | --------- |
+  | `GET /workflow` | `ViewWorkflow` | 200 con el flujo |
+  | `POST /workflow/statuses` `{name, category}` | `ConfigureWorkflow` (añadir) | 201 con el flujo |
+  | `PUT /workflow/statuses/{status}/name` `{name}` | `ConfigureWorkflow` (renombrar) | 200 con el flujo |
+  | `PUT /workflow/statuses/{status}/category` `{category}` | `ConfigureWorkflow` (cambiar de grupo) | 200 con el flujo |
+  | `DELETE /workflow/statuses/{status}` | `ConfigureWorkflow` (quitar) | 200 con el flujo |
+  | `PUT /workflow/order` `{statuses: [id…]}` | `ConfigureWorkflow` (ordenar) | 200 con el flujo |
+  | `PUT /workflow/default-done` `{status_id}` | `ConfigureWorkflow` (hecho por defecto) | 200 con el flujo |
+
+- **El flujo en el JSON:** `{statuses: [{status_id, name, category}], default_done, board: {mode, columns: [{name, statuses: [id…]}]}}`, con los estados en su orden. Los grupos son `to_do`, `in_progress` y `done`; otro valor es `unknown_status_category` (422). El tablero es `sprint` en el MVP. Cada cambio responde con el flujo como quedó guardado, para que la interfaz no tenga que volver a pedirlo.
+- **Rutas separadas para nombre y grupo**, y no un `PATCH` con los dos: cada cambio es una acción del dominio con su propio evento, y una petición con los dos tendría que decidir qué pasa si uno se acepta y el otro no.
+- **Errores nuevos:** `workflow_not_prepared` (409: el proyecto existe pero la reacción a `ProjectCreated` todavía no preparó su flujo, D37; vuelve a pedirlo en un momento), `status_not_found` (404, también para un identificador que no es un UUID), `status_name_missing` y `status_name_too_long` (422), `status_name_taken` (409), `status_group_left_empty` (422), `default_done_status` (422: no se quita ni cambia de grupo el estado hecho por defecto), `status_not_done` (422), `already_default_done`, `same_status_name`, `same_status_category` y `same_status_order` (409, como `same_project_role`), `incomplete_status_order` (422). Como en el resto de la API, quien no es miembro del proyecto recibe `project_not_found` y quien lo es sin el papel, `not_allowed`; dos cambios a la vez, `changed_meanwhile`.
+- **Puertos:** `WorkflowPorts` extiende `ProjectPorts` con el repositorio del flujo, su `ProjectAccess` (el puente de `ceiba-integration` sobre `CheckProjectPermission`) y su publicador de eventos, para que el router siga teniendo un solo parámetro de tipo.
+- **Descartado:** responder 204 a los cambios, que obligaría a la interfaz a pedir el flujo otra vez; 503 con `Retry-After` para el flujo sin preparar, que mezclaría un estado normal de un proyecto recién creado con los límites del servidor (D28).
+
 ## Sin decidir
 
 - Biblioteca de registros para E19 (`tracing` es la propuesta; hay que medir su peso frente al presupuesto de la arquitectura).
