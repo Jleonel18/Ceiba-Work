@@ -672,8 +672,16 @@ impl App {
         } else {
             None
         };
+        // Whether the server is new is still unknown (its answer failed):
+        // «Entrar» asks again, even with nothing typed, since on a new
+        // server nobody has an account yet.
+        let ask = self.founded.is_none();
         if form.missing.is_some() {
-            return Vec::new();
+            return if ask {
+                vec![Command::LoadServer]
+            } else {
+                Vec::new()
+            };
         }
         form.pending = Some(ticket);
         form.notice = None;
@@ -683,9 +691,7 @@ impl App {
             password: form.password.clone(),
             device: self.device.clone(),
         }];
-        // Whether the server is new is still unknown (its answer failed):
-        // a new one leads to founding it instead.
-        if self.founded.is_none() {
+        if ask {
             commands.push(Command::LoadServer);
         }
         commands
