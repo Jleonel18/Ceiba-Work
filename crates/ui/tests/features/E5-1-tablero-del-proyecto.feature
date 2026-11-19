@@ -402,6 +402,16 @@ Característica: Configurar el flujo desde el tablero del proyecto
     Y ve el tablero con las columnas "Por hacer", "Haciendo" y "Hecho"
     Y se envió una sola petición para cambiar el flujo
 
+  Escenario: Si la respuesta de un nombre con espacios se pierde, se reconoce el nombre guardado sin ellos
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que se pierde la respuesta al siguiente cambio del flujo
+    Cuando abre el proyecto "PC"
+    Y elige «Renombrar» en el menú de la columna "En curso"
+    Y escribe "  Haciendo  " como nuevo nombre
+    Y guarda el nombre
+    Entonces no ve ningún aviso en el tablero
+    Y ve el tablero con las columnas "Por hacer", "Haciendo" y "Hecho"
+
   Escenario: Si otra persona renombra una columna y el cambio propio se rechaza, se ve su nombre
     Dado que "lucia.m" ya inició sesión en el navegador
     Y que el servidor rechaza el siguiente cambio del flujo con "changed_meanwhile"

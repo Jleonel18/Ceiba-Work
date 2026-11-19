@@ -232,8 +232,9 @@ impl WorkflowChange {
             Self::Add { name, group } => workflow
                 .statuses
                 .iter()
-                .any(|status| status.name == *name && status.group == *group),
-            Self::Rename { status: id, name } => status(id).is_some_and(|s| s.name == *name),
+                .any(|status| status.name == name.trim() && status.group == *group),
+            // Saved trimmed, as the domain keeps a name.
+            Self::Rename { status: id, name } => status(id).is_some_and(|s| s.name == name.trim()),
             Self::Regroup { status: id, group } => status(id).is_some_and(|s| s.group == *group),
             Self::Reorder(order) => {
                 let read: Vec<&StatusId> = workflow

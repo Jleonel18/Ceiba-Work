@@ -126,10 +126,14 @@ impl App {
                 // longer news. If not, the notice stays to say why the board
                 // went back, even if someone else changed something else.
                 // A change made by someone else always stays told.
+                // Kept until a read shows it or another change replaces it.
                 let saved = board
                     .unanswered
-                    .take()
+                    .as_ref()
                     .is_some_and(|change| change.shows_in(&workflow));
+                if saved {
+                    board.unanswered = None;
+                }
                 let answered = match board.notice {
                     Some(BoardNotice::Preparing { .. }) => true,
                     Some(BoardNotice::Unreachable | BoardNotice::Unexpected) => saved,
@@ -242,6 +246,7 @@ impl App {
         };
         page.board.notice = None;
         page.board.menu = None;
+        page.board.unanswered = None;
         // Remembered with its project: if the page is left before the
         // answer, the page of the same project that is open then asks again.
         let project = page.project.id.clone();
