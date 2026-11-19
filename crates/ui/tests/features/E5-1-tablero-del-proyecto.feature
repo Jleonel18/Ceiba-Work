@@ -380,6 +380,17 @@ Característica: Configurar el flujo desde el tablero del proyecto
     Cuando pulsa «Reintentar»
     Entonces el tablero se ha pedido 2 veces
 
+  Escenario: Si la lectura no muestra el cambio sin respuesta, el aviso se queda aunque otra persona cambiara otra cosa
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que el servidor no responde al siguiente cambio del flujo
+    Cuando abre el proyecto "PC"
+    Y el servidor no responde a la siguiente lectura del tablero
+    Y arrastra la columna "Hecho" antes de "En curso"
+    Y otra persona renombra en el servidor la columna "Hecho" como "Terminado"
+    Y pulsa «Reintentar»
+    Entonces ve el tablero con las columnas "Por hacer", "En curso" y "Terminado"
+    Y ve el aviso de que no pudo hablar con el servidor
+
   Escenario: Si la respuesta de un cambio de nombre se pierde, el tablero muestra el nombre guardado
     Dado que "lucia.m" ya inició sesión en el navegador
     Y que se pierde la respuesta al siguiente cambio del flujo

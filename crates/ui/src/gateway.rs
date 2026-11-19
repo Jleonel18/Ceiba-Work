@@ -222,6 +222,36 @@ pub enum WorkflowChange {
     MakeDefaultDone(StatusId),
 }
 
+impl WorkflowChange {
+    /// Whether `workflow` shows this change done, whatever else changed:
+    /// a read after a change without an answer tells this way whether the
+    /// server saved it.
+    pub fn shows_in(&self, workflow: &Workflow) -> bool {
+        let status = |id: &StatusId| workflow.statuses.iter().find(|status| status.id == *id);
+        match self {
+            Self::Add { name, group } => workflow
+                .statuses
+                .iter()
+                .any(|status| status.name == *name && status.group == *group),
+            Self::Rename { status: id, name } => status(id).is_some_and(|s| s.name == *name),
+            Self::Regroup { status: id, group } => status(id).is_some_and(|s| s.group == *group),
+            Self::Reorder(order) => {
+                let read: Vec<&StatusId> = workflow
+                    .statuses
+                    .iter()
+                    .map(|status| &status.id)
+                    .filter(|id| order.contains(id))
+                    .collect();
+                let asked: Vec<&StatusId> =
+                    order.iter().filter(|id| status(id).is_some()).collect();
+                read == asked
+            }
+            Self::Remove(id) => status(id).is_none(),
+            Self::MakeDefaultDone(id) => workflow.default_done == *id,
+        }
+    }
+}
+
 /// Why a call failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GatewayError {

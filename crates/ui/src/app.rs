@@ -331,7 +331,7 @@ pub struct App {
     /// The changes of a workflow sent and not answered yet, with their
     /// project (E5-1): the answer of one sent from a page that was left
     /// still says the board of that project may have changed.
-    sent_changes: Vec<(Ticket, ProjectId)>,
+    sent_changes: Vec<(Ticket, ProjectId, WorkflowChange)>,
 }
 
 impl App {

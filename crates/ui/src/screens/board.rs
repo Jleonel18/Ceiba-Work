@@ -3,7 +3,7 @@
 //! (D39). The issues on the board come with E4 and E5-4.
 
 use crate::app::Ticket;
-use crate::gateway::{BoardStatus, StatusGroup, StatusId, Workflow};
+use crate::gateway::{BoardStatus, StatusGroup, StatusId, Workflow, WorkflowChange};
 use crate::screens::account::Loadable;
 
 /// How many times the board is asked for again, a moment apart, while the
@@ -166,6 +166,8 @@ pub struct Board {
     /// A change was refused or left unsure and what the board shows may not
     /// be what the server has, until it is read again.
     pub(crate) out_of_date: bool,
+    /// The change that got no answer, until the board is read again.
+    pub(crate) unanswered: Option<WorkflowChange>,
 }
 
 impl Board {
@@ -182,6 +184,7 @@ impl Board {
             shown: None,
             notice: None,
             out_of_date: false,
+            unanswered: None,
         }
     }
 

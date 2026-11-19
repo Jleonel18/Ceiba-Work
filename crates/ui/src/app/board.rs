@@ -121,12 +121,15 @@ impl App {
         board.loading = None;
         match answer {
             Ok(workflow) => {
-                // After a change without an answer the board went back to
-                // its order before it: if the read shows something else, the
-                // change was saved and «no answer» is no longer news. If it
-                // shows the same, the notice stays to say why it went back.
+                // After a change without an answer: if the read shows that
+                // change done, the server saved it and «no answer» is no
+                // longer news. If not, the notice stays to say why the board
+                // went back, even if someone else changed something else.
                 // A change made by someone else always stays told.
-                let saved = board.workflow != Loadable::Loaded(workflow.clone());
+                let saved = board
+                    .unanswered
+                    .take()
+                    .is_some_and(|change| change.shows_in(&workflow));
                 let answered = match board.notice {
                     Some(BoardNotice::Preparing { .. }) => true,
                     Some(BoardNotice::Unreachable | BoardNotice::Unexpected) => saved,
@@ -243,8 +246,9 @@ impl App {
         // answer, the page of the same project that is open then asks again.
         let project = page.project.id.clone();
         self.sent_changes
-            .retain(|(sent, _)| sent.0 > self.session_began);
-        self.sent_changes.push((ticket, project.clone()));
+            .retain(|(sent, _, _)| sent.0 > self.session_began);
+        self.sent_changes
+            .push((ticket, project.clone(), change.clone()));
         vec![Command::ChangeWorkflow(
             ticket,
             organization,
@@ -514,8 +518,11 @@ impl App {
         let sent = self
             .sent_changes
             .iter()
-            .position(|(sent, _)| *sent == ticket)
-            .map(|index| self.sent_changes.remove(index).1);
+            .position(|(sent, _, _)| *sent == ticket)
+            .map(|index| {
+                let (_, project, change) = self.sent_changes.remove(index);
+                (project, change)
+            });
         let reached_server = !matches!(&answer, Err(error) if error.code().is_some());
         let Some(board) = self.board_mut() else {
             return Vec::new();
@@ -541,7 +548,7 @@ impl App {
             // Sent from a page that is gone: the one of the same project
             // that is open now may have read the board before it was saved.
             return match sent {
-                Some(project) if reached_server => self.reload_if_open(&project, ticket),
+                Some((project, _)) if reached_server => self.reload_if_open(&project, ticket),
                 _ => Vec::new(),
             };
         }
@@ -595,6 +602,8 @@ impl App {
                 return Vec::new();
             }
         }
+        // Kept to tell, when the board is read again, whether it was saved.
+        board.unanswered = sent.map(|(_, change)| change);
         // A change shown before the answer goes back.
         let mut left = removed_from;
         if let Some(shown) = shown {
