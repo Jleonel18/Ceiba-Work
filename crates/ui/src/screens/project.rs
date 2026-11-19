@@ -84,6 +84,8 @@ pub struct ProjectPage {
     pub(crate) candidates: Vec<Candidate>,
     pub(crate) code: Option<String>,
     pub(crate) code_loading: Option<Ticket>,
+    /// The project code could not be loaded; it can be retried.
+    pub(crate) code_failed: bool,
     pub(crate) copied: Option<CopyTarget>,
     pub(crate) dialog: Option<ProjectDialog>,
     pub(crate) notice: Option<ProjectNotice>,
@@ -100,6 +102,7 @@ impl ProjectPage {
             candidates: Vec::new(),
             code: None,
             code_loading: None,
+            code_failed: false,
             copied: None,
             dialog: None,
             notice: None,
@@ -123,6 +126,16 @@ impl ProjectPage {
 
     pub fn code(&self) -> Option<&str> {
         self.code.as_deref()
+    }
+
+    /// The project code could not be loaded: «Reintentar» asks for it again.
+    pub fn code_failed(&self) -> bool {
+        self.code_failed
+    }
+
+    /// A change of role is on its way: the others wait for its answer.
+    pub fn is_saving(&self) -> bool {
+        self.saving.is_some()
     }
 
     pub fn copied(&self) -> Option<CopyTarget> {

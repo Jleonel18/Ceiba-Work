@@ -135,8 +135,13 @@ impl App {
                 match (code.as_str(), field_of(&code)) {
                     ("registration_closed", _) => form.notice = Some(EntryNotice::AlreadyFounded),
                     ("invalid_team_code", _) => form.notice = Some(EntryNotice::WrongTeamCode),
-                    (_, Some(field)) => form.error = Some((field, code)),
+                    (_, Some(field)) => form.error = Some((field, code.clone())),
                     _ => form.notice = Some(EntryNotice::Unexpected),
+                }
+                if code == "registration_closed" {
+                    // Someone founded it meanwhile: the notice's links lead
+                    // to signing in now, without reloading.
+                    self.founded = Some(true);
                 }
                 Vec::new()
             }
@@ -175,9 +180,21 @@ impl App {
         Vec::new()
     }
 
-    /// Signed out, whatever the answer: the cookie is the server's to
-    /// forget, and the interface no longer acts as anyone.
-    pub(super) fn logged_out(&mut self) -> Vec<Command> {
+    /// The answer to «Cerrar sesión». Only a sign-out the server confirmed
+    /// (or a session it no longer knows) signs out here: otherwise the
+    /// cookie still opens the session, and a shared browser would keep it.
+    pub(super) fn signed_out(&mut self, answer: Result<(), GatewayError>) -> Vec<Command> {
+        match answer {
+            Ok(()) => self.logged_out(),
+            Err(error) if error.code() == Some("invalid_session") => self.logged_out(),
+            Err(_) => {
+                self.sign_out_failed = true;
+                Vec::new()
+            }
+        }
+    }
+
+    fn logged_out(&mut self) -> Vec<Command> {
         self.session = None;
         self.last_opened = None;
         self.opening = None;

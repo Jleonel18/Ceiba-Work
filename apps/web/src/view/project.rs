@@ -173,6 +173,7 @@ fn Loaded() -> impl IntoView {
                             format!("{before}{}{after}", store.organization_name())
                         }
                         copied=move || store.project(|page| page.copied()) == Some(CopyTarget::ProjectCode)
+                        failed=move || store.project(|page| page.code_failed())
                         target=CopyTarget::ProjectCode
                         regenerate=Msg::RegenerateProjectCodePressed
                     />
@@ -251,7 +252,7 @@ fn MemberRow(member: ProjectMember) -> impl IntoView {
                     <select class="select" aria-label=label aria-busy={
                         let saving = saving.clone();
                         move || saving().to_string()
-                    } disabled=saving.clone()
+                    } disabled=move || store.project(|page| page.is_saving())
                         on:change=move |ev| {
                             if let Some(role) = role_of_value(&event_target_value(&ev)) {
                                 store.send(Msg::RoleChosen(account.clone(), role));

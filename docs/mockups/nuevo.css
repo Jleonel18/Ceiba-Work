@@ -164,7 +164,8 @@ dialog form.confirm { width: 480px; max-width: 100%; }
 @media (max-width: 900px) {
   .login .pair { grid-template-columns: minmax(0, 1fr); }
   .login .top .brand.narrow { display: inline-flex; }
-  .who .org { display: none; }
+  /* hidden from sight, not from screen readers: it names the button */
+  .who .org { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .menu .lang-row { display: flex; }
   .menu { right: 16px !important; left: 16px; }
   .who { padding: 4px; }

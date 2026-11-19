@@ -513,6 +513,19 @@ async fn log_out(world: &mut UiWorld) {
     world.send(Msg::LogOutPressed).await;
 }
 
+#[given(expr = "que el servidor no puede cerrar la sesión")]
+fn log_out_fails(world: &mut UiWorld) {
+    world
+        .server
+        .fail_next(Call::LogOut, GatewayError::Unreachable);
+}
+
+#[then(expr = "ve el aviso de que no se pudo cerrar la sesión")]
+fn sign_out_failed(world: &mut UiWorld) {
+    assert!(world.app().sign_out_failed());
+    assert!(world.app().session().is_some());
+}
+
 #[then(expr = "su sesión ya no vale en el servidor")]
 fn session_gone(world: &mut UiWorld) {
     assert!(world.server.session.borrow().is_none());

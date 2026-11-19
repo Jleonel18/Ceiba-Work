@@ -40,11 +40,7 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                 .log_in(&username, &password, device.as_deref())
                 .await,
         ),
-        Command::LogOut => {
-            // Signed out here whatever the server says (D36).
-            let _ = gateway.log_out().await;
-            Msg::LoggedOut
-        }
+        Command::LogOut => Msg::LoggedOut(gateway.log_out().await),
         Command::LoadMe => Msg::MeLoaded(gateway.me().await),
         Command::LoadSessions(ticket) => Msg::SessionsLoaded(ticket, gateway.list_sessions().await),
         Command::CloseSession(ticket, session) => {
@@ -74,7 +70,10 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::Readmit(ticket, organization, username) => {
             Msg::Readmitted(ticket, gateway.readmit(&organization, &username).await)
         }
-        Command::Copy(target, text) => Msg::Copied(target, clipboard.copy(&text).await),
+        Command::Copy(target, text) => {
+            let copied = clipboard.copy(&text).await;
+            Msg::Copied(target, text, copied)
+        }
         Command::LoadProjectMembers(ticket, organization, project) => {
             // The API gives accounts; the organization gives their names.
             let answer = match gateway.list_project_members(&organization, &project).await {

@@ -80,8 +80,10 @@ impl App {
             && page.code_loading == Some(ticket)
         {
             page.code_loading = None;
-            // Without it the rail shows no code; nothing else depends on it.
-            page.team_code = answer.ok();
+            page.code_failed = answer.is_err();
+            if let Ok(code) = answer {
+                page.team_code = Some(code);
+            }
         }
         Vec::new()
     }
@@ -232,7 +234,15 @@ impl App {
             _ => OrganizationNotice::Unexpected,
         };
         if let Some(page) = self.organization_page_mut() {
-            page.dialog = None;
+            // A dialog whose own request is on its way keeps it: its answer
+            // belongs there, whatever else failed meanwhile.
+            if page
+                .dialog
+                .as_ref()
+                .is_some_and(|dialog| !dialog.is_sending())
+            {
+                page.dialog = None;
+            }
             page.notice = Some(notice);
         }
         self.reload_members()
@@ -349,6 +359,9 @@ impl App {
                     page.dialog = None;
                     page.team_code = Some(code);
                     page.copied = None;
+                    // A load still on its way would bring the old code back.
+                    page.code_loading = None;
+                    page.code_failed = false;
                 }
                 Vec::new()
             }
@@ -358,7 +371,15 @@ impl App {
 
     /// Copies a code on screen to the clipboard.
     pub(super) fn copy(&mut self, target: CopyTarget) -> Vec<Command> {
-        let text = match (&self.screen, target) {
+        match self.copy_text(target) {
+            Some(text) => vec![Command::Copy(target, text)],
+            None => Vec::new(),
+        }
+    }
+
+    /// The code a «Copiar» button copies, as it is on screen now.
+    pub(super) fn copy_text(&self, target: CopyTarget) -> Option<String> {
+        match (&self.screen, target) {
             (Screen::Organization(page), CopyTarget::TeamCode) => page.team_code.clone(),
             (Screen::Organization(page), CopyTarget::ResetCode) => match &page.dialog {
                 Some(OrganizationDialog::ResetCode {
@@ -371,10 +392,31 @@ impl App {
                 page.code.clone()
             }
             _ => None,
+        }
+    }
+
+    /// «Reintentar» on the team code or the project code.
+    pub(super) fn reload_code(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
         };
-        match text {
-            Some(text) => vec![Command::Copy(target, text)],
-            None => Vec::new(),
+        let ticket = self.ticket();
+        match &mut self.screen {
+            Screen::Organization(page) if page.code_failed => {
+                page.code_failed = false;
+                page.code_loading = Some(ticket);
+                vec![Command::LoadTeamCode(ticket, organization)]
+            }
+            Screen::Project(ProjectView::Loaded(page)) if page.code_failed => {
+                page.code_failed = false;
+                page.code_loading = Some(ticket);
+                vec![Command::LoadProjectCode(
+                    ticket,
+                    organization,
+                    page.project.id.clone(),
+                )]
+            }
+            _ => Vec::new(),
         }
     }
 

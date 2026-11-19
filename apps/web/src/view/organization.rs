@@ -12,7 +12,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::dialogs::{CloseButton, Modal};
-use super::{NoticeBox, Spinner, TextNotice, TopBar, store};
+use super::{NoticeBox, Spinner, TextNotice, TopBar, focus_first_item, menu_keys, store};
 use crate::time;
 
 /// Copy and regenerate, under a code to share (E1-8, E3-5).
@@ -22,6 +22,8 @@ pub fn CodeBox(
     code: impl Fn() -> Option<String> + Send + Sync + 'static,
     help: impl Fn() -> String + Send + Sync + 'static,
     copied: impl Fn() -> bool + Send + Sync + 'static,
+    /// It could not be loaded: say so, and offer to ask for it again.
+    failed: impl Fn() -> bool + Send + Sync + Copy + 'static,
     target: CopyTarget,
     regenerate: Msg,
 ) -> impl IntoView {
@@ -33,7 +35,15 @@ pub fn CodeBox(
             <div class="codebox" aria-labelledby="code-title">
                 <span class="code-value">{move || code().unwrap_or_else(|| "····-····-····".to_owned())}</span>
                 <p>{help}</p>
-                <div class="row">
+                {move || failed().then(|| view! {
+                    <p class="err"><i class="dot sm signal"></i>{t().code_failed}</p>
+                    <div class="row">
+                        <button class="btn second small" type="button" on:click=move |_| store.send(Msg::ReloadCodePressed)>
+                            {t().retry}
+                        </button>
+                    </div>
+                })}
+                <div class="row" class:hidden-row=failed>
                     <button class="btn second small" type="button" on:click=move |_| store.send(Msg::CopyPressed(target))>
                         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="4.5" y="4.5" width="8" height="8" rx="1.5"/><path d="M9.5 4.5V2.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>
                         {move || t().copy}
@@ -79,8 +89,17 @@ pub fn OrganizationScreen() -> impl IntoView {
     // The row whose menu is open, and where to draw it.
     let menu = RwSignal::new(None::<(String, f64, f64)>);
     let escape = window_event_listener(ev::keydown, move |ev: ev::KeyboardEvent| {
-        if ev.key() == "Escape" {
+        if ev.key() == "Escape" && menu.with_untracked(Option::is_some) {
+            // Back to the button that opened it.
+            let opener = document()
+                .query_selector(".more[aria-expanded=\"true\"]")
+                .ok()
+                .flatten()
+                .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok());
             menu.set(None);
+            if let Some(opener) = opener {
+                let _ = opener.focus();
+            }
         }
     });
     let outside = window_event_listener(ev::click, move |_| menu.set(None));
@@ -124,6 +143,7 @@ pub fn OrganizationScreen() -> impl IntoView {
                             format!("{before}{}{after}", store.organization_name())
                         }
                         copied=move || store.organization(|page| page.copied()) == Some(CopyTarget::TeamCode)
+                        failed=move || store.organization(|page| page.code_failed())
                         target=CopyTarget::TeamCode
                         regenerate=Msg::RegenerateTeamCodePressed
                     />
@@ -253,6 +273,9 @@ fn Row(
                             _ => None,
                         };
                     });
+                    if menu.with_untracked(Option::is_some) {
+                        focus_first_item(".menu.row");
+                    }
                 }>
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg>
             </button>
@@ -288,8 +311,9 @@ fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
             let code_for = username.clone();
             let expel = username.clone();
             view! {
-                <div class="menu" role="menu" style=format!("top: {top}px; right: {right}px")
-                    on:click=move |ev: ev::MouseEvent| ev.stop_propagation()>
+                <div class="menu row" role="menu" style=format!("top: {top}px; right: {right}px")
+                    on:click=move |ev: ev::MouseEvent| ev.stop_propagation()
+                    on:keydown=move |ev: ev::KeyboardEvent| menu_keys(&ev, ".menu.row")>
                     <button role="menuitem" type="button" on:click=move |_| {
                         menu.set(None);
                         store.send(Msg::ResetCodePressed(code_for.clone()));

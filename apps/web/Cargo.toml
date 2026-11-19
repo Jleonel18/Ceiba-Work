@@ -33,6 +33,7 @@ web-sys = { workspace = true, features = [
     "KeyboardEvent",
     "Location",
     "Navigator",
+    "NodeList",
     "PopStateEvent",
     "Request",
     "RequestCredentials",

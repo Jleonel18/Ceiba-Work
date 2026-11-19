@@ -271,7 +271,6 @@ dialog .field .err, dialog .field .help { margin-top: 0; }
   .login .visual { display: none; }
   .login .side { padding: 24px 16px; }
   .bar { grid-template-columns: auto 1fr auto; padding: 0 16px; }
-  .org { display: none; }
   .page { grid-template-columns: minmax(0, 1fr); padding: 24px 16px 40px; gap: 24px; }
   .table th:first-child, .table td:first-child { padding-left: 16px; width: 72px; }
   .table .end { padding-right: 16px; width: 64px; }
@@ -445,7 +444,8 @@ dialog form.confirm { width: 480px; max-width: 100%; }
 @media (max-width: 900px) {
   .login .pair { grid-template-columns: minmax(0, 1fr); }
   .login .top .brand.narrow { display: inline-flex; }
-  .who .org { display: none; }
+  /* hidden from sight, not from screen readers: it names the button */
+  .who .org { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .menu .lang-row { display: flex; }
   .menu { right: 16px !important; left: 16px; }
   .who { padding: 4px; }
@@ -481,3 +481,6 @@ a.btn { text-decoration: none; }
 .login .form .btn { margin-top: 12px; }
 .menu.person { top: 58px; right: 32px; }
 .copied:empty { display: none; }
+.codebox .row.hidden-row { display: none; }
+.signout-failed { padding: 16px 32px 0; }
+@media (max-width: 900px) { .signout-failed { padding: 16px 16px 0; } }

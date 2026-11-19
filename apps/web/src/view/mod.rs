@@ -12,6 +12,7 @@ mod projects;
 use ceiba_ui::{Msg, Route, Screen};
 use leptos::ev;
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
 
 use crate::address;
 use crate::store::Store;
@@ -128,10 +129,12 @@ pub fn TopBar() -> impl IntoView {
             }
         }
     };
-    // The menu closes with Escape or a click anywhere else.
+    // The menu closes with Escape, the focus back on its button, or with a
+    // click anywhere else.
     let escape = window_event_listener(ev::keydown, move |ev: ev::KeyboardEvent| {
-        if ev.key() == "Escape" {
+        if ev.key() == "Escape" && open.get_untracked() {
             open.set(false);
+            focus(".who");
         }
     });
     let outside = window_event_listener(ev::click, move |_| open.set(false));
@@ -161,6 +164,9 @@ pub fn TopBar() -> impl IntoView {
                     on:click=move |ev: ev::MouseEvent| {
                         ev.stop_propagation();
                         open.update(|open| *open = !*open);
+                        if open.get_untracked() {
+                            focus_first_item(".menu.person");
+                        }
                     }
                 >
                     <span class="org">
@@ -172,7 +178,9 @@ pub fn TopBar() -> impl IntoView {
                 </button>
             </div>
             {move || open.get().then(|| view! {
-                <div class="menu person" role="menu" on:click=move |ev: ev::MouseEvent| ev.stop_propagation()>
+                <div class="menu person" role="menu"
+                    on:click=move |ev: ev::MouseEvent| ev.stop_propagation()
+                    on:keydown=move |ev: ev::KeyboardEvent| menu_keys(&ev, ".menu.person")>
                     <div class="menu-head"><b>{username}</b><span>{email}</span></div>
                     <a role="menuitem" href="/account" on:click=move |ev: ev::MouseEvent| {
                         if address::plain_click(&ev) {
@@ -196,7 +204,72 @@ pub fn TopBar() -> impl IntoView {
                 </div>
             })}
         </header>
+        {move || store.with(|app| app.sign_out_failed()).then(|| view! {
+            <div class="signout-failed">
+                <NoticeBox notice=move || t().sign_out_failed dot="dot signal"/>
+            </div>
+        })}
     }
+}
+
+/// Focuses the first element that matches `selector`, if any.
+pub fn focus(selector: &str) {
+    if let Some(element) = document().query_selector(selector).ok().flatten()
+        && let Ok(element) = element.dyn_into::<web_sys::HtmlElement>()
+    {
+        let _ = element.focus();
+    }
+}
+
+/// Once a menu is drawn, its first option takes the focus (the ARIA
+/// menu-button pattern).
+pub fn focus_first_item(menu: &'static str) {
+    request_animation_frame(move || focus(&format!("{menu} [role=menuitem]")));
+}
+
+/// The arrows, Home and End move the focus between the options of a menu.
+pub fn menu_keys(ev: &ev::KeyboardEvent, menu: &str) {
+    let key = ev.key();
+    if !matches!(key.as_str(), "ArrowDown" | "ArrowUp" | "Home" | "End") {
+        return;
+    }
+    ev.prevent_default();
+    let Ok(items) = document().query_selector_all(&format!("{menu} [role=menuitem]")) else {
+        return;
+    };
+    let items: Vec<web_sys::HtmlElement> = (0..items.length())
+        .filter_map(|index| items.item(index))
+        .filter_map(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
+        .collect();
+    if items.is_empty() {
+        return;
+    }
+    let active = document().active_element();
+    let current = items.iter().position(|item| {
+        active
+            .as_ref()
+            .is_some_and(|active| active.is_same_node(Some(item)))
+    });
+    let last = items.len() - 1;
+    let next = match (key.as_str(), current) {
+        ("Home", _) | ("ArrowDown", None) => 0,
+        ("End", _) | (_, None) => last,
+        ("ArrowDown", Some(index)) => {
+            if index == last {
+                0
+            } else {
+                index + 1
+            }
+        }
+        (_, Some(index)) => {
+            if index == 0 {
+                last
+            } else {
+                index - 1
+            }
+        }
+    };
+    let _ = items[next].focus();
 }
 
 /// The language selector: «ES · EN», the current one pressed (D35). Each

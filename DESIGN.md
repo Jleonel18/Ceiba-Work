@@ -36,7 +36,6 @@ typography:
     fontSize: "15px"
     fontWeight: 400
     lineHeight: 1.5
-    fontFeature: "tnum"
   body-sm:
     fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
     fontSize: "13px"

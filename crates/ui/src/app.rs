@@ -117,6 +117,9 @@ pub enum Msg {
     RemoveMemberPressed(AccountId),
     RegenerateProjectCodePressed,
 
+    /// «Reintentar» on a code to share that could not be loaded.
+    ReloadCodePressed,
+
     /// The main button of the open dialog: confirm, generate, add.
     DialogConfirmed,
 
@@ -153,7 +156,7 @@ pub enum Msg {
     Founded(Ticket, Result<(), GatewayError>),
     Registered(Ticket, Result<(), GatewayError>),
     PasswordReset(Ticket, Result<(), GatewayError>),
-    LoggedOut,
+    LoggedOut(Result<(), GatewayError>),
     SessionsLoaded(Ticket, Result<Vec<SessionInfo>, GatewayError>),
     SessionClosed(Ticket, Result<(), GatewayError>),
     PasswordSaved(Ticket, Result<(), GatewayError>),
@@ -163,7 +166,8 @@ pub enum Msg {
     ResetCodeIssued(Ticket, Result<IssuedResetCode, GatewayError>),
     Expelled(Ticket, Result<(), GatewayError>),
     Readmitted(Ticket, Result<(), GatewayError>),
-    Copied(CopyTarget, bool),
+    /// What was copied, and whether it reached the clipboard.
+    Copied(CopyTarget, String, bool),
     ProjectMembersLoaded(
         Ticket,
         Result<(Vec<ProjectMembership>, Vec<OrganizationMember>), GatewayError>,
@@ -261,6 +265,8 @@ pub struct App {
     device: Option<String>,
     /// Whether the server has an organization; unknown until it answers.
     founded: Option<bool>,
+    /// The server did not confirm the sign-out: the session is still open.
+    sign_out_failed: bool,
     route: Route,
     session: Option<Session>,
     screen: Screen,
@@ -286,6 +292,7 @@ impl App {
             language,
             device: None,
             founded: None,
+            sign_out_failed: false,
             route,
             session: None,
             screen: Screen::Starting,
@@ -307,6 +314,12 @@ impl App {
     /// The name of the server, from the address the page is served from.
     pub fn host(&self) -> &str {
         &self.host
+    }
+
+    /// The last «Cerrar sesión» was not confirmed by the server, so the
+    /// session is still open here (D36).
+    pub fn sign_out_failed(&self) -> bool {
+        self.sign_out_failed
     }
 
     /// The language the interface is in.
@@ -351,6 +364,7 @@ impl App {
         match msg {
             Msg::Navigate(route) => {
                 self.route = route;
+                self.sign_out_failed = false;
                 self.enter()
             }
             // Only the words change: the screen and what it holds stay,
@@ -367,8 +381,12 @@ impl App {
                 self.account_created(ticket, answer)
             }
             Msg::PasswordReset(ticket, answer) => self.password_reset(ticket, answer),
-            Msg::LogOutPressed => vec![Command::LogOut],
-            Msg::LoggedOut => self.logged_out(),
+            Msg::LogOutPressed => {
+                self.sign_out_failed = false;
+                vec![Command::LogOut]
+            }
+            Msg::LoggedOut(answer) => self.signed_out(answer),
+            Msg::ReloadCodePressed => self.reload_code(),
             Msg::SessionsLoaded(ticket, answer) => self.sessions_loaded(ticket, answer),
             Msg::CloseSessionPressed(session) => self.close_session(session),
             Msg::SessionClosed(ticket, answer) => self.session_closed(ticket, answer),
@@ -392,8 +410,10 @@ impl App {
             Msg::ResetCodeIssued(ticket, answer) => self.reset_code_issued(ticket, answer),
             Msg::TeamCodeRegenerated(ticket, answer) => self.team_code_regenerated(ticket, answer),
             Msg::CopyPressed(target) => self.copy(target),
-            Msg::Copied(target, copied) => {
-                if copied {
+            Msg::Copied(target, text, copied) => {
+                // Only if the code copied is still the one on screen: a code
+                // regenerated meanwhile was not copied.
+                if copied && self.copy_text(target).as_deref() == Some(text.as_str()) {
                     match &mut self.screen {
                         Screen::Organization(page) => page.copied = Some(target),
                         Screen::Project(ProjectView::Loaded(page)) => page.copied = Some(target),

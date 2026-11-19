@@ -14,7 +14,15 @@ impl Clipboard for BrowserClipboard {
         let Some(window) = web_sys::window() else {
             return false;
         };
-        let promise = window.navigator().clipboard().write_text(text);
+        let navigator = window.navigator();
+        // An old browser, or a page not served over HTTPS, has none: calling
+        // it would throw before any promise exists.
+        let has_clipboard = js_sys::Reflect::get(&navigator, &"clipboard".into())
+            .is_ok_and(|clipboard| !clipboard.is_undefined() && !clipboard.is_null());
+        if !has_clipboard {
+            return false;
+        }
+        let promise = navigator.clipboard().write_text(text);
         JsFuture::from(promise).await.is_ok()
     }
 }
@@ -28,7 +36,8 @@ pub fn device_name() -> Option<String> {
 /// The browser and the system an user agent says, by the marks each one
 /// leaves; one that says nothing known is «Navegador».
 fn name_of(agent: &str) -> String {
-    let browser = if agent.contains("Edg/") {
+    let browser = if agent.contains("Edg/") || agent.contains("EdgA/") || agent.contains("EdgiOS/")
+    {
         "Edge"
     } else if agent.contains("OPR/") {
         "Opera"
@@ -83,6 +92,14 @@ mod tests {
             (
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
                 "Chrome · macOS",
+            ),
+            (
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36 EdgA/131.0",
+                "Edge · Android",
+            ),
+            (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 EdgiOS/131.0 Mobile/15E148 Safari/605.1.15",
+                "Edge · iPhone",
             ),
             ("curl/8.5", "Navegador"),
         ];

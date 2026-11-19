@@ -230,12 +230,24 @@ impl FakeServer {
         GatewayError::Code(code.to_owned())
     }
 
-    /// The account of the session, or `invalid_session`.
+    /// The account of the session, or `invalid_session`: the session of
+    /// this browser must still be active, as the server checks (E1-3).
     fn signed_in(&self) -> Result<String, GatewayError> {
-        self.session
+        let username = self
+            .session
             .borrow()
             .clone()
-            .ok_or_else(|| Self::code("invalid_session"))
+            .ok_or_else(|| Self::code("invalid_session"))?;
+        let current = self.browser_session.borrow().clone();
+        let active = self.sessions.borrow().iter().any(|session| {
+            Some(&session.id) == current.as_ref()
+                && session.username == username
+                && session.status == SessionStatus::Active
+        });
+        if !active {
+            return Err(Self::code("invalid_session"));
+        }
+        Ok(username)
     }
 
     /// The name of the organization `id`, if the account works in it; one
@@ -586,7 +598,16 @@ impl Gateway for FakeServer {
     ) -> Result<(), GatewayError> {
         self.enter(Call::Expel)?;
         let name = self.managing(organization)?;
-        self.with_account(username, |account| account.organizations.insert(name, true));
+        self.with_account(username, |account| {
+            account.organizations.insert(name.clone(), true)
+        });
+        // Out of every project of the organization too (D25): readmitted,
+        // only an admin adds them back.
+        for project in self.projects.borrow_mut().iter_mut() {
+            if project.organization == name {
+                project.members.remove(username);
+            }
+        }
         Ok(())
     }
 

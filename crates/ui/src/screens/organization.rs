@@ -82,6 +82,8 @@ pub struct OrganizationPage {
     pub(crate) filter: MemberFilter,
     pub(crate) team_code: Option<String>,
     pub(crate) code_loading: Option<Ticket>,
+    /// The team code could not be loaded; it can be retried.
+    pub(crate) code_failed: bool,
     pub(crate) copied: Option<CopyTarget>,
     pub(crate) dialog: Option<OrganizationDialog>,
     pub(crate) notice: Option<OrganizationNotice>,
@@ -98,6 +100,7 @@ impl OrganizationPage {
             filter: MemberFilter::Active,
             team_code: None,
             code_loading: None,
+            code_failed: false,
             copied: None,
             dialog: None,
             notice: None,
@@ -160,6 +163,11 @@ impl OrganizationPage {
 
     pub fn team_code(&self) -> Option<&str> {
         self.team_code.as_deref()
+    }
+
+    /// The team code could not be loaded: «Reintentar» asks for it again.
+    pub fn code_failed(&self) -> bool {
+        self.code_failed
     }
 
     pub fn copied(&self) -> Option<CopyTarget> {

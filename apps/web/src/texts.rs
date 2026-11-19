@@ -188,6 +188,8 @@ pub struct Texts {
 
     // The person's menu and «Mi cuenta» (E1-3, E1-4).
     pub my_account: &'static str,
+    pub sign_out_failed: Notice,
+    pub code_failed: &'static str,
     pub sign_out: &'static str,
     pub person_menu: &'static str,
     /// Between the role and the organization: «Owner de Taller Norte».
@@ -625,6 +627,11 @@ static SPANISH: Texts = Texts {
     wrong_current_password: "La contraseña actual no es correcta.",
 
     my_account: "Mi cuenta",
+    sign_out_failed: Notice {
+        title: "No pudimos cerrar tu sesión.",
+        detail: "Sigue abierta en este navegador. Revisa tu conexión y vuelve a intentarlo.",
+    },
+    code_failed: "No pudimos cargar el código.",
     sign_out: "Cerrar sesión",
     person_menu: "Menú de la persona",
     of: " de ",
@@ -962,6 +969,11 @@ static ENGLISH: Texts = Texts {
     wrong_current_password: "The current password isn't right.",
 
     my_account: "My account",
+    sign_out_failed: Notice {
+        title: "We couldn't sign you out.",
+        detail: "It's still open in this browser. Check your connection and try again.",
+    },
+    code_failed: "We couldn't load the code.",
     sign_out: "Sign out",
     person_menu: "Person menu",
     of: " of ",

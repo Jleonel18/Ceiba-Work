@@ -107,7 +107,10 @@ impl App {
             && page.code_loading == Some(ticket)
         {
             page.code_loading = None;
-            page.code = answer.ok();
+            page.code_failed = answer.is_err();
+            if let Ok(code) = answer {
+                page.code = Some(code);
+            }
         }
         Vec::new()
     }
@@ -383,7 +386,9 @@ impl App {
                     let project = page.project.id.clone();
                     return self.update(Msg::Navigate(Route::Project(project)));
                 }
-                Vec::new()
+                // A load that ran meanwhile may have brought the old role
+                // back: the list comes again from the server.
+                self.load_project_members()
             }
             Err(error) => {
                 if let Loadable::Loaded(members) = &mut page.members
@@ -422,6 +427,9 @@ impl App {
                     page.dialog = None;
                     page.code = Some(code);
                     page.copied = None;
+                    // A load still on its way would bring the old code back.
+                    page.code_loading = None;
+                    page.code_failed = false;
                 }
                 Vec::new()
             }

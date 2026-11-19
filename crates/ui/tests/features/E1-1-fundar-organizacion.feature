@@ -96,3 +96,5 @@ Característica: Fundar la organización desde la interfaz web
     Y escribe la organización "Taller Norte", el nombre de usuario "lucia.m", el correo "lucia@tallernorte.mx" y la contraseña "Ceiba-2026!"
     Y pulsa «Crear la organización»
     Entonces ve el aviso de que el servidor ya tiene organización
+    Cuando vuelve a iniciar sesión
+    Entonces ve la pantalla de inicio de sesión
