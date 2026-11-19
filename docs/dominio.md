@@ -108,7 +108,7 @@ Esta tabla está en un único sitio, `Role::allows(ProjectAction)`, con una fila
 
 ### workflow
 
-- **`Workflow`** — uno por proyecto, con transiciones libres entre estados. Debe tener al menos un estado en cada categoría. Uno de los estados de categoría hecho es el **estado hecho por defecto** (lo usan `#done` y las reglas).
+- **`Workflow`** — uno por proyecto, con transiciones libres entre estados. Debe tener al menos un estado en cada categoría. Uno de los estados de categoría hecho es el **estado hecho por defecto** (lo usan `#done` y las reglas). Nace de la plantilla al recibir `ProjectCreated` y emite `WorkflowCreated`, con quien creó el proyecto como actor (D37).
 - **`Status`** — su nombre tiene de 1 a 40 caracteres, sin espacios a los lados, y no se repite en el flujo sin distinguir mayúsculas. El estado hecho por defecto no se quita ni cambia de grupo. No se puede borrar mientras tenga tareas; hay que moverlas antes (D37). Sus cambios emiten `StatusAdded`, `StatusRenamed`, `StatusCategoryChanged`, `StatusesReordered`, `StatusRemoved` y `DefaultDoneStatusChanged`.
 - **`Board`** — modo `Sprint` o `Kanban`. Cada `BoardColumn` agrupa uno o más estados y puede tener límite de tareas; superarlo no bloquea, solo se marca. Por defecto hay una columna por estado. Pasar de `Sprint` a `Kanban` exige cerrar antes el sprint activo.
 
