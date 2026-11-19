@@ -115,6 +115,11 @@ async function inViewport(page, selector, tag) {
       await page.evaluate(async () => {
         const columns = document.querySelectorAll('.kcol[data-status]');
         const grip = columns[2].querySelector('.grip');
+        // The focus went back to the menu button of the moved column, which
+        // scrolled the board; bring the drop column and the handle into view,
+        // as a person would before dragging.
+        columns[1].scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'instant' });
+        await new Promise((ok) => requestAnimationFrame(() => ok()));
         const target = columns[1].getBoundingClientRect();
         const g = grip.getBoundingClientRect();
         const fire = (type, x, y) => grip.dispatchEvent(new PointerEvent(type, {
@@ -122,8 +127,10 @@ async function inViewport(page, selector, tag) {
         }));
         fire('pointerdown', g.x + 5, g.y + 5);
         await new Promise((ok) => setTimeout(ok, 350));
-        fire('pointermove', target.x + 10, target.y + 100);
-        fire('pointerup', target.x + 10, target.y + 100);
+        // Over the left half of the drop column, away from the edge that
+        // scrolls the board while dragging.
+        fire('pointermove', target.x + 100, target.y + 100);
+        fire('pointerup', target.x + 100, target.y + 100);
       });
     }
     await page.waitForFunction(() => document.querySelectorAll('.kcol[data-status] h3')[1]?.textContent === 'En curso', null, { timeout: 5000 }).catch(() => {});
