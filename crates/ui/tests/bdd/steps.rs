@@ -669,6 +669,11 @@ fn creation_asked(world: &mut UiWorld, name: String, key: String) {
     assert_eq!(created, name);
 }
 
+#[then(regex = r"^la petición para crear el proyecto lleva el idioma (español|inglés)$")]
+fn creation_language(world: &mut UiWorld, name: String) {
+    assert_eq!(*world.server.created_in.borrow(), Some(language(&name)));
+}
+
 #[then(expr = "el proyecto {string} aparece con el papel «Admin del proyecto»")]
 fn appears_as_admin(world: &mut UiWorld, key: String) {
     let list = projects(world);

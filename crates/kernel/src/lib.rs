@@ -9,6 +9,7 @@
 mod clock;
 mod events;
 mod id;
+mod language;
 
 pub use clock::{Clock, InvalidTimestamp, SystemClock, Timestamp};
 pub use events::{
@@ -16,3 +17,4 @@ pub use events::{
     EventInbox, HandlerError, PendingEvent, RetryPolicy, Subscription,
 };
 pub use id::{Id, IdGenerator, InvalidId, UuidV7Generator};
+pub use language::{Language, UnknownLanguage};

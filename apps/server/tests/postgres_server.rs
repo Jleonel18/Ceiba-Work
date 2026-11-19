@@ -25,7 +25,7 @@ use ceiba_identity::application::ExpelMember;
 use ceiba_identity::domain::{
     AccountId as IdentityAccountId, OrganizationId as IdentityOrganizationId,
 };
-use ceiba_kernel::{Id, SystemClock, Timestamp, UuidV7Generator};
+use ceiba_kernel::{Id, Language, SystemClock, Timestamp, UuidV7Generator};
 use ceiba_projects::application::ports::ProjectRepository;
 use ceiba_projects::application::{CreateProject, CreateProjectCommand};
 use ceiba_projects::domain::{
@@ -37,6 +37,8 @@ use ceiba_server::{
     config_from,
 };
 use ceiba_storage_sql::postgres::PostgresStorage;
+use ceiba_workflow::application::ports::WorkflowRepository;
+use ceiba_workflow::domain::ProjectId as WorkflowProjectId;
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -434,6 +436,7 @@ async fn team_with_a_project(server: &RunningServer) -> Team {
             name: "Luis".to_owned(),
             key: "LUIS".to_owned(),
             template: ProjectTemplate::Scrum,
+            language: Language::Spanish,
         },
     )
     .await
@@ -724,6 +727,61 @@ async fn a_project_is_created_shared_and_closed_to_an_expelled_member_through_th
             .is_none()
     })
     .await;
+
+    server.stop().await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_project_gets_its_workflow_in_the_language_it_was_created_in() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let server = RunningServer::start(&database).await;
+    let founded = found(&server).await;
+    assert_eq!(founded.status, 201, "{founded:?}");
+    let organization = founded.json.unwrap()["organization_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let owner_token = log_in(&server, PASSWORD).await.session_cookie();
+
+    let created = server
+        .request(
+            "POST",
+            &format!("/api/v1/organizations/{organization}/projects"),
+            Some(&owner_token),
+            Some(json!({
+                "name": "Web",
+                "key": "WEB",
+                "template": "scrum",
+                "language": "en",
+            })),
+        )
+        .await;
+    assert_eq!(created.status, 201, "{created:?}");
+    let project = WorkflowProjectId::new(
+        created.json.unwrap()["project_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap(),
+    );
+
+    // The reaction of workflow to `ProjectCreated`, delivered from the log
+    // by the server (D29, D37).
+    let workflows = server.storage.workflows();
+    eventually("the workflow of the new project to be prepared", || async {
+        workflows.find(project).await.unwrap().is_some()
+    })
+    .await;
+    let workflow = workflows.find(project).await.unwrap().unwrap();
+    let names: Vec<&str> = workflow
+        .statuses()
+        .iter()
+        .map(|status| status.name().as_str())
+        .collect();
+    assert_eq!(names, ["To do", "In progress", "Done"]);
 
     server.stop().await;
     database.drop().await;

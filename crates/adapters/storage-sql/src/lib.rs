@@ -29,3 +29,5 @@ mod project_row;
 mod session_row;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod workflow_row;

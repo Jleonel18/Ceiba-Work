@@ -17,7 +17,7 @@
 //! `stored_event_ids`: a function of the test that reads, straight from the
 //! storage, the identifiers of every event stored so far.
 
-use ceiba_kernel::{Id, Timestamp};
+use ceiba_kernel::{Id, Language, Timestamp};
 
 use crate::application::ports::{
     CreateProjectOutcome, ProjectRepository, SaveCodeOutcome, SaveMembersOutcome,
@@ -72,6 +72,7 @@ fn creation(organization: OrganizationId, creator: AccountId, key: &str, name: &
         ProjectKey::new(key).unwrap(),
         ProjectName::new(name).unwrap(),
         ProjectTemplate::Scrum,
+        Language::Spanish,
         new_code(),
         creator,
         FIRST,
@@ -1396,6 +1397,7 @@ pub async fn a_code_taken_in_the_server_stores_nothing<R: ProjectRepository>(
         ProjectKey::new("WEB").unwrap(),
         ProjectName::new("Web").unwrap(),
         ProjectTemplate::Scrum,
+        Language::Spanish,
         first.project.code().clone(),
         other_creator,
         FIRST,
@@ -1705,6 +1707,7 @@ pub async fn a_taken_key_is_reported_before_a_taken_code<R: ProjectRepository>(
         ProjectKey::new("APP").unwrap(),
         ProjectName::new("Otra").unwrap(),
         ProjectTemplate::Scrum,
+        Language::Spanish,
         first.project.code().clone(),
         creator,
         FIRST,

@@ -1,12 +1,13 @@
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_kernel::{DeliveryError, EventInbox, Id, PendingEvent, Subscription, Timestamp};
+use ceiba_projects::domain::ProjectEvent;
 use sqlx::{Row, SqlitePool};
 
 use super::{timestamp_from_text, timestamp_to_text};
 use crate::error::delivery_error;
-use crate::event_decode::{StoredEvent, decode_identity_event};
+use crate::event_decode::{StoredEvent, decode_identity_event, decode_project_event};
 
-/// The stored identity events, seen by one subscriber at a time (D29): reads
+/// The stored events of identity and projects, seen by one subscriber at a time (D29): reads
 /// `change_event`, records what each subscriber handled in `event_delivery`
 /// and how long a failed event waits in `event_failure`.
 ///
@@ -23,13 +24,15 @@ impl SqliteEventInbox {
     }
 }
 
-impl EventInbox<IdentityEvent> for SqliteEventInbox {
-    async fn pending(
+impl SqliteEventInbox {
+    /// The pending events of `subscription`, each decoded with `decode`.
+    async fn pending_decoded<E>(
         &self,
         subscription: Subscription,
         limit: usize,
         now: Timestamp,
-    ) -> Result<Vec<PendingEvent<IdentityEvent>>, DeliveryError> {
+        decode: fn(&StoredEvent) -> Result<PendingEvent<E>, DeliveryError>,
+    ) -> Result<Vec<PendingEvent<E>>, DeliveryError> {
         if subscription.kinds.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
@@ -65,7 +68,7 @@ impl EventInbox<IdentityEvent> for SqliteEventInbox {
             .map(|row| {
                 let occurred_at: String = row.try_get("occurred_at").map_err(delivery_error)?;
                 let attempts: i64 = row.try_get("attempts").map_err(delivery_error)?;
-                let mut pending = decode_identity_event(&StoredEvent {
+                let mut pending = decode(&StoredEvent {
                     id: row.try_get("id").map_err(delivery_error)?,
                     kind: row.try_get("kind").map_err(delivery_error)?,
                     payload: row.try_get("payload").map_err(delivery_error)?,
@@ -80,7 +83,7 @@ impl EventInbox<IdentityEvent> for SqliteEventInbox {
             .collect()
     }
 
-    async fn acknowledge(
+    async fn acknowledge_event(
         &self,
         subscriber: &'static str,
         event: Id,
@@ -109,7 +112,7 @@ impl EventInbox<IdentityEvent> for SqliteEventInbox {
         transaction.commit().await.map_err(delivery_error)
     }
 
-    async fn record_failure(
+    async fn record_event_failure(
         &self,
         subscriber: &'static str,
         event: Id,
@@ -130,5 +133,69 @@ impl EventInbox<IdentityEvent> for SqliteEventInbox {
         .await
         .map_err(delivery_error)?;
         Ok(())
+    }
+}
+
+impl EventInbox<IdentityEvent> for SqliteEventInbox {
+    async fn pending(
+        &self,
+        subscription: Subscription,
+        limit: usize,
+        now: Timestamp,
+    ) -> Result<Vec<PendingEvent<IdentityEvent>>, DeliveryError> {
+        self.pending_decoded(subscription, limit, now, decode_identity_event)
+            .await
+    }
+
+    async fn acknowledge(
+        &self,
+        subscriber: &'static str,
+        event: Id,
+        at: Timestamp,
+    ) -> Result<(), DeliveryError> {
+        self.acknowledge_event(subscriber, event, at).await
+    }
+
+    async fn record_failure(
+        &self,
+        subscriber: &'static str,
+        event: Id,
+        attempts: u32,
+        retry_at: Timestamp,
+    ) -> Result<(), DeliveryError> {
+        self.record_event_failure(subscriber, event, attempts, retry_at)
+            .await
+    }
+}
+
+impl EventInbox<ProjectEvent> for SqliteEventInbox {
+    async fn pending(
+        &self,
+        subscription: Subscription,
+        limit: usize,
+        now: Timestamp,
+    ) -> Result<Vec<PendingEvent<ProjectEvent>>, DeliveryError> {
+        self.pending_decoded(subscription, limit, now, decode_project_event)
+            .await
+    }
+
+    async fn acknowledge(
+        &self,
+        subscriber: &'static str,
+        event: Id,
+        at: Timestamp,
+    ) -> Result<(), DeliveryError> {
+        self.acknowledge_event(subscriber, event, at).await
+    }
+
+    async fn record_failure(
+        &self,
+        subscriber: &'static str,
+        event: Id,
+        attempts: u32,
+        retry_at: Timestamp,
+    ) -> Result<(), DeliveryError> {
+        self.record_event_failure(subscriber, event, attempts, retry_at)
+            .await
     }
 }

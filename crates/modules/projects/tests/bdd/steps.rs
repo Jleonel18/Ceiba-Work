@@ -1,7 +1,7 @@
 //! Step definitions: the glue between the Gherkin sentences (Spanish) and
 //! the use cases of the projects module.
 
-use ceiba_kernel::{Id, Timestamp};
+use ceiba_kernel::{Id, Language, Timestamp};
 use ceiba_projects::application::ports::{OrganizationAccess, ProjectRepository};
 use ceiba_projects::application::{
     AddProjectMember, ChangeProjectMemberRole, CheckProjectPermission, CreateProject,
@@ -93,7 +93,7 @@ async fn create(
 ) -> Result<(), CreateProjectError> {
     let actor = account(world, username);
     let organization = organization(world, organization_name);
-    create_as(world, actor, organization, name, key).await
+    create_as(world, actor, organization, name, key, Language::Spanish).await
 }
 
 async fn create_as(
@@ -102,6 +102,7 @@ async fn create_as(
     organization: OrganizationId,
     name: &str,
     key: &str,
+    language: Language,
 ) -> Result<(), CreateProjectError> {
     CreateProject::new(
         &world.projects,
@@ -118,6 +119,7 @@ async fn create_as(
             name: name.to_owned(),
             key: key.to_owned(),
             template: ProjectTemplate::Scrum,
+            language,
         },
     )
     .await
@@ -201,6 +203,53 @@ async fn creates_project(
     world.creation = Some(result);
 }
 
+#[when(
+    expr = "{string} crea en {string} el proyecto {string} con la clave {string} y la plantilla Scrum en {language}"
+)]
+async fn creates_project_in(
+    world: &mut ProjectsWorld,
+    username: String,
+    organization_name: String,
+    name: String,
+    key: String,
+    language: LanguageParam,
+) {
+    let actor = account(world, &username);
+    let organization = organization(world, &organization_name);
+    let result = create_as(world, actor, organization, &name, &key, language.0).await;
+    world.creation = Some(result);
+}
+
+/// A language as the scenarios name it: «español» or «inglés».
+#[derive(Debug, Default, cucumber::Parameter)]
+#[param(name = "language", regex = "español|inglés")]
+struct LanguageParam(Language);
+
+impl std::str::FromStr for LanguageParam {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "español" => Ok(Self(Language::Spanish)),
+            "inglés" => Ok(Self(Language::English)),
+            other => Err(format!("unknown language {other:?}")),
+        }
+    }
+}
+
+#[then(expr = "el evento {string} lleva el idioma {language}")]
+async fn event_language(world: &mut ProjectsWorld, name: String, language: LanguageParam) {
+    let event = only_event(world, &name);
+    let ProjectEvent::ProjectCreated {
+        language: event_language,
+        ..
+    } = event
+    else {
+        panic!("expected a project creation: {event:?}");
+    };
+    assert_eq!(event_language, language.0);
+}
+
 #[when(expr = "{string} y {string} crean a la vez en {string} un proyecto con la clave {string}")]
 async fn create_at_once(
     world: &mut ProjectsWorld,
@@ -213,8 +262,8 @@ async fn create_at_once(
     let other = account(world, &other);
     let organization = organization(world, &organization_name);
     let (first, second) = futures::join!(
-        create_as(world, one, organization, "Una", &key),
-        create_as(world, other, organization, "Otra", &key),
+        create_as(world, one, organization, "Una", &key, Language::Spanish),
+        create_as(world, other, organization, "Otra", &key, Language::Spanish),
     );
     world.simultaneous_creations = vec![first, second];
 }

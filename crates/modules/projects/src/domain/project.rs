@@ -1,4 +1,4 @@
-use ceiba_kernel::{Id, Timestamp};
+use ceiba_kernel::{Id, Language, Timestamp};
 
 use super::events::ProjectEvent;
 use super::membership::{Membership, Role};
@@ -127,7 +127,8 @@ pub struct Project {
 
 impl Project {
     /// A member of `organization_id` creates a project from `template`
-    /// (E2-1) and becomes its admin, within its current admission in the
+    /// (E2-1), in the `language` it uses the interface in (D37), and
+    /// becomes its admin, within its current admission in the
     /// organization (`creator_admission`, D25). Returns the project, the
     /// creator's membership and the event. Whether the creator may create
     /// projects there, whether the key is free in the organization and
@@ -141,6 +142,7 @@ impl Project {
         key: ProjectKey,
         name: ProjectName,
         template: ProjectTemplate,
+        language: Language,
         code: ProjectCode,
         creator: AccountId,
         creator_admission: u32,
@@ -167,6 +169,7 @@ impl Project {
             key,
             name,
             template,
+            language,
             account_id: creator,
             occurred_at: now,
         };
@@ -361,6 +364,7 @@ mod tests {
             ProjectKey::new("APP").unwrap(),
             ProjectName::new("Aplicación").unwrap(),
             ProjectTemplate::Scrum,
+            Language::Spanish,
             ProjectCode::parse("H4NP-7WQC-3MXE").unwrap(),
             creator,
             3,
@@ -418,6 +422,7 @@ mod code_tests {
             ProjectKey::new("APP").unwrap(),
             ProjectName::new("Aplicación").unwrap(),
             ProjectTemplate::Scrum,
+            Language::Spanish,
             ProjectCode::parse("H4NP-7WQC-3MXE").unwrap(),
             admin,
             1,

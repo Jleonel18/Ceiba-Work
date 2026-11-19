@@ -19,6 +19,7 @@ postgres = ["sqlx/postgres", "sqlx/time", "dep:time"]
 ceiba-identity.workspace = true
 ceiba-kernel.workspace = true
 ceiba-projects.workspace = true
+ceiba-workflow.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 time = { workspace = true, optional = true }
@@ -28,5 +29,6 @@ time = { workspace = true, optional = true }
 ceiba-storage-sql = { path = ".", features = ["sqlite", "postgres"] }
 ceiba-identity = { workspace = true, features = ["testing"] }
 ceiba-projects = { workspace = true, features = ["testing"] }
+ceiba-workflow = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 tokio.workspace = true

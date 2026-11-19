@@ -4,9 +4,11 @@
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_kernel::Timestamp;
 use ceiba_projects::domain::ProjectEvent;
+use ceiba_workflow::domain::{Status, WorkflowEvent};
 use serde_json::json;
 
 use crate::project_row::{role_to_text, template_to_text};
+use crate::workflow_row::{category_to_text, workflow_template_to_text};
 
 /// The values of one row of `change_event`.
 pub(crate) struct EventRow {
@@ -178,6 +180,7 @@ pub(crate) fn project_event_row(event: &ProjectEvent) -> EventRow {
             key,
             name,
             template,
+            language,
             account_id,
             // In their own columns.
             event_id: _,
@@ -188,6 +191,7 @@ pub(crate) fn project_event_row(event: &ProjectEvent) -> EventRow {
             "key": key.as_str(),
             "name": name.as_str(),
             "template": template_to_text(*template),
+            "language": language.as_tag(),
             "account_id": account_id.as_id().to_string(),
         }),
         ProjectEvent::MemberAdded {
@@ -238,6 +242,83 @@ pub(crate) fn project_event_row(event: &ProjectEvent) -> EventRow {
             "regenerated_by": regenerated_by.as_id().to_string(),
         }),
     };
+    EventRow {
+        id: event.id().to_string(),
+        kind: event.name(),
+        payload: payload.to_string(),
+        occurred_at: event.occurred_at(),
+    }
+}
+
+fn status_json(status: &Status) -> serde_json::Value {
+    json!({
+        "status_id": status.id().as_id().to_string(),
+        "name": status.name().as_str(),
+        "category": category_to_text(status.category()),
+    })
+}
+
+/// Every workflow event carries its project and its actor; the rest
+/// depends on the event (D37).
+pub(crate) fn workflow_event_row(event: &WorkflowEvent) -> EventRow {
+    let details = match event {
+        WorkflowEvent::WorkflowCreated {
+            template,
+            statuses,
+            default_done,
+            ..
+        } => json!({
+            "template": workflow_template_to_text(*template),
+            "statuses": statuses.iter().map(status_json).collect::<Vec<_>>(),
+            "default_done": default_done.as_id().to_string(),
+        }),
+        WorkflowEvent::StatusAdded {
+            status_id,
+            name,
+            category,
+            ..
+        }
+        | WorkflowEvent::StatusCategoryChanged {
+            status_id,
+            name,
+            category,
+            ..
+        } => json!({
+            "status_id": status_id.as_id().to_string(),
+            "name": name.as_str(),
+            "category": category_to_text(*category),
+        }),
+        WorkflowEvent::StatusRenamed {
+            status_id,
+            from,
+            to,
+            ..
+        } => json!({
+            "status_id": status_id.as_id().to_string(),
+            "from": from.as_str(),
+            "to": to.as_str(),
+        }),
+        WorkflowEvent::StatusesReordered { order, .. } => json!({
+            "order": order.iter().map(|id| id.as_id().to_string()).collect::<Vec<_>>(),
+        }),
+        WorkflowEvent::StatusRemoved {
+            status_id, name, ..
+        }
+        | WorkflowEvent::DefaultDoneStatusChanged {
+            status_id, name, ..
+        } => json!({
+            "status_id": status_id.as_id().to_string(),
+            "name": name.as_str(),
+        }),
+    };
+    let mut payload = json!({
+        "project_id": event.project_id().as_id().to_string(),
+        "account_id": event.actor().as_id().to_string(),
+    });
+    if let (Some(payload), serde_json::Value::Object(details)) = (payload.as_object_mut(), details)
+    {
+        payload.extend(details);
+    }
     EventRow {
         id: event.id().to_string(),
         kind: event.name(),

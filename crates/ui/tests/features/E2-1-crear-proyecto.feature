@@ -30,6 +30,18 @@ Característica: Crear un proyecto desde la interfaz web
 
   # Crear
 
+  Esquema del escenario: La petición lleva el idioma de la interfaz
+    Cuando elige el idioma <idioma>
+    Y pulsa «Crear proyecto»
+    Y escribe el nombre "Portal de clientes" y la clave "PC"
+    Y pulsa «Crear proyecto» en el modal
+    Entonces la petición para crear el proyecto lleva el idioma <idioma>
+
+    Ejemplos:
+      | idioma  |
+      | español |
+      | inglés  |
+
   Escenario: Crear un proyecto lleva a él como admin
     Cuando pulsa «Crear proyecto»
     Y escribe el nombre "Portal de clientes" y la clave "PC"

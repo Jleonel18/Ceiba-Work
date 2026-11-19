@@ -25,6 +25,25 @@ Característica: Usar los proyectos desde el navegador
     Y la respuesta trae el identificador del proyecto y la clave "APP"
     Y "luis" ve el proyecto "APP" entre los suyos con el papel "admin"
 
+  Esquema del escenario: El proyecto se crea en el idioma de la interfaz
+    Cuando "luis" crea el proyecto "Aplicación móvil" con la clave "APP" y la plantilla "scrum" en el idioma "<idioma>"
+    Entonces el servidor responde 201
+    Y el proyecto se creó en el idioma "<idioma>"
+
+    Ejemplos:
+      | idioma |
+      | es     |
+      | en     |
+
+  Escenario: Sin idioma, el proyecto se crea en español
+    Cuando "luis" crea el proyecto "Aplicación móvil" con la clave "APP" y la plantilla "scrum"
+    Entonces el servidor responde 201
+    Y el proyecto se creó en el idioma "es"
+
+  Escenario: Un idioma que el producto no habla se rechaza
+    Cuando "luis" crea el proyecto "Aplicación móvil" con la clave "APP" y la plantilla "scrum" en el idioma "fr"
+    Entonces el servidor responde 422 con el error "unknown_language"
+
   Escenario: Una clave que ya tiene otro proyecto de la organización es un conflicto
     Dado que "luis" creó el proyecto "Aplicación móvil" con la clave "APP"
     Cuando "sara" crea el proyecto "Otra" con la clave "APP" y la plantilla "scrum"

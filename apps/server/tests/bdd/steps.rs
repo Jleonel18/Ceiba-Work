@@ -14,7 +14,8 @@ use ceiba_identity::domain::{
     SessionPolicy, Username,
 };
 use ceiba_kernel::{
-    Clock, DeliverPendingEvents, EventHandler, EventInbox, Id, IdGenerator, Subscription, Timestamp,
+    Clock, DeliverPendingEvents, EventHandler, EventInbox, Id, IdGenerator, Language, Subscription,
+    Timestamp,
 };
 use ceiba_projects::application::ports::ProjectRepository;
 use ceiba_projects::application::{
@@ -290,6 +291,7 @@ async fn created_project(
             name,
             key,
             template: ProjectTemplate::Scrum,
+            language: Language::Spanish,
         },
     )
     .await

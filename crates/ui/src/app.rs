@@ -1130,6 +1130,7 @@ impl App {
             return Vec::new();
         };
         let ticket = self.ticket();
+        let language = self.language;
         let Some(dialog) = self.create_dialog_mut() else {
             return Vec::new();
         };
@@ -1150,6 +1151,7 @@ impl App {
                 name: dialog.name.clone(),
                 key: dialog.key.clone(),
                 template: dialog.template,
+                language,
             },
         )]
     }

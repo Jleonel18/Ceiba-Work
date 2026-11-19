@@ -453,6 +453,7 @@ mod tests {
         OrganizationId, ProjectAction, ProjectCode, ProjectId, ProjectKey, ProjectName,
         ProjectTemplate,
     };
+    use ceiba_kernel::Language;
 
     fn now() -> Timestamp {
         Timestamp::parse_rfc3339("2026-11-13T10:00:00Z").unwrap()
@@ -517,6 +518,7 @@ mod tests {
             ProjectKey::new("APP").unwrap(),
             ProjectName::new("Aplicación").unwrap(),
             ProjectTemplate::Scrum,
+            Language::Spanish,
             ProjectCode::parse("H4NP-7WQC-3MXE").unwrap(),
             creator.account_id(),
             creator.admission(),

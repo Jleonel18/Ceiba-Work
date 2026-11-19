@@ -1,4 +1,4 @@
-use ceiba_kernel::{Clock, IdGenerator};
+use ceiba_kernel::{Clock, IdGenerator, Language};
 
 use super::ports::{
     CodeGenerationError, CreateProjectOutcome, EventPublisher, OrganizationAccess,
@@ -16,6 +16,9 @@ pub struct CreateProjectCommand {
     pub name: String,
     pub key: String,
     pub template: ProjectTemplate,
+    /// The language the creator uses the interface in: the initial
+    /// statuses of the template are named in it (D37).
+    pub language: Language,
 }
 
 /// Why the project was not created.
@@ -127,6 +130,7 @@ where
                 key.clone(),
                 name.clone(),
                 command.template,
+                command.language,
                 code,
                 actor,
                 standing.admission(),
