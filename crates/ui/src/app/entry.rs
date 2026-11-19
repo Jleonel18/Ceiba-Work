@@ -206,23 +206,41 @@ impl App {
         ticket: Ticket,
         answer: Result<(), GatewayError>,
     ) -> Vec<Command> {
+        let closed = match &answer {
+            Ok(()) => true,
+            Err(error) => error.code() == Some("invalid_session"),
+        };
+        if self.closing == Some(ticket) {
+            // A session nobody on screen holds: the screen already shows
+            // nobody, so only a failure has something to say, unless a
+            // newer sign-in has replaced the cookie since.
+            self.closing = None;
+            self.sign_out_failed = !closed && self.session.is_none();
+            if closed {
+                self.forget_me_asked_before(ticket);
+            }
+            return Vec::new();
+        }
         if self.signing_out != Some(ticket) {
             return Vec::new();
         }
         self.signing_out = None;
-        match answer {
-            Ok(()) => self.logged_out(),
-            Err(error) if error.code() == Some("invalid_session") => self.logged_out(),
-            Err(_) => {
-                self.sign_out_failed = true;
-                Vec::new()
-            }
+        if closed {
+            self.forget_me_asked_before(ticket);
+            self.logged_out()
+        } else {
+            self.sign_out_failed = true;
+            Vec::new()
         }
     }
 
     /// «Cerrar sesión», once: a press while the server answers the first
-    /// one would only race it.
+    /// one would only race it. Without a session on screen it closes the
+    /// one a sign-in may have left open (see `close_left_session`).
     pub(super) fn log_out(&mut self) -> Vec<Command> {
+        if self.session.is_none() {
+            return self.close_left_session();
+        }
         if self.signing_out.is_some() {
             return Vec::new();
         }
@@ -230,6 +248,28 @@ impl App {
         self.signing_out = Some(ticket);
         self.sign_out_failed = false;
         vec![Command::LogOut(ticket)]
+    }
+
+    /// Closes the session a sign-in set the cookie for when the interface
+    /// could not tell whom it opens, and so shows nobody. If the server
+    /// does not confirm it, the screen says the session is still open and
+    /// «Cerrar sesión» tries again.
+    pub(super) fn close_left_session(&mut self) -> Vec<Command> {
+        if self.closing.is_some() {
+            return Vec::new();
+        }
+        let ticket = self.ticket();
+        self.closing = Some(ticket);
+        self.sign_out_failed = false;
+        vec![Command::LogOut(ticket)]
+    }
+
+    /// A question of who is signed in asked before a sign-out the server
+    /// confirmed would bring back the session it closed.
+    pub(super) fn forget_me_asked_before(&mut self, ticket: Ticket) {
+        if self.loading_me.is_some_and(|(asked, _)| asked.0 < ticket.0) {
+            self.loading_me = None;
+        }
     }
 
     fn logged_out(&mut self) -> Vec<Command> {

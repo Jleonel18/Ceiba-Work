@@ -269,6 +269,9 @@ pub struct App {
     sign_out_failed: bool,
     /// The sign-out waiting for the server: another press waits for it.
     signing_out: Option<Ticket>,
+    /// The closing of a session a sign-in left open while the screen shows
+    /// nobody, waiting for the server.
+    closing: Option<Ticket>,
     /// The latest question of who is signed in, and whether a sign-in
     /// just set the session cookie: only its answer counts.
     loading_me: Option<(Ticket, bool)>,
@@ -299,6 +302,7 @@ impl App {
             founded: None,
             sign_out_failed: false,
             signing_out: None,
+            closing: None,
             loading_me: None,
             route,
             session: None,
@@ -793,8 +797,7 @@ impl App {
                 // The cookie a sign-in just set may still open a session
                 // behind a screen that shows nobody: it is closed.
                 let close = if uncertain && after_sign_in {
-                    let ticket = self.ticket();
-                    vec![Command::LogOut(ticket)]
+                    self.close_left_session()
                 } else {
                     Vec::new()
                 };
@@ -832,6 +835,8 @@ impl App {
             organization: organization.id.clone(),
         };
         self.session_began = self.next_ticket;
+        // A failed sign-out was about the session this one replaces.
+        self.sign_out_failed = false;
         self.session = Some(Session {
             account_id: me.account_id,
             username: me.username,
@@ -858,6 +863,9 @@ impl App {
         self.last_opened = None;
         self.opening = None;
         self.signing_out = None;
+        // A question asked before the attempt that found the session gone
+        // would bring it back.
+        self.forget_me_asked_before(ticket);
         self.route = Route::Login;
         self.screen = Screen::Login(LoginForm {
             notice: Some(LoginNotice::SessionEnded),
@@ -1476,6 +1484,110 @@ mod tests {
         let commands = app.update(Msg::MeLoaded(*question, Err(GatewayError::Unreachable)));
         assert!(app.session().is_none());
         assert!(matches!(commands.as_slice(), [Command::LogOut(_)]));
+    }
+
+    /// Signs in on the login screen and answers that who is signed in
+    /// cannot be told: the commands that answer carries.
+    fn sign_in_left_open(app: &mut App) -> Vec<Command> {
+        app.update(Msg::UsernameChanged("lucia.m".to_owned()));
+        app.update(Msg::PasswordChanged("Ceiba-2026!".to_owned()));
+        let sent = app.update(Msg::LogInPressed);
+        let Some(Command::LogIn { ticket, .. }) = sent.first() else {
+            panic!("no sign-in")
+        };
+        let asked = app.update(Msg::LoggedIn(*ticket, Ok(())));
+        let [Command::LoadMe(question)] = asked.as_slice() else {
+            panic!("did not ask who is signed in")
+        };
+        app.update(Msg::MeLoaded(*question, Err(GatewayError::Unreachable)))
+    }
+
+    fn signed_out_app() -> App {
+        let (mut app, _) = App::start("ceiba.test", Route::Login, Language::Spanish);
+        app.update(Msg::ServerLoaded(Ok(true)));
+        answer_me(
+            &mut app,
+            Err(GatewayError::Code("invalid_session".to_owned())),
+        );
+        app
+    }
+
+    #[test]
+    fn a_confirmed_close_of_the_session_left_open_keeps_the_login_screen() {
+        let mut app = signed_out_app();
+        let [Command::LogOut(close)] = sign_in_left_open(&mut app)[..] else {
+            panic!("the session was not closed")
+        };
+        let notice = app.screen().clone();
+        assert!(app.update(Msg::LoggedOut(close, Ok(()))).is_empty());
+        assert!(!app.sign_out_failed());
+        assert!(app.session().is_none());
+        // The notice of why nobody is signed in stays.
+        assert_eq!(app.screen(), &notice);
+    }
+
+    #[test]
+    fn a_failed_close_of_the_session_left_open_says_so_and_tries_again() {
+        let mut app = signed_out_app();
+        let [Command::LogOut(close)] = sign_in_left_open(&mut app)[..] else {
+            panic!("the session was not closed")
+        };
+        app.update(Msg::LoggedOut(close, Err(GatewayError::Unreachable)));
+        assert!(app.sign_out_failed());
+        assert!(app.session().is_none());
+        let again = app.update(Msg::LogOutPressed);
+        let [Command::LogOut(retry)] = again[..] else {
+            panic!("did not try again")
+        };
+        // A second press while the server answers only races it.
+        assert!(app.update(Msg::LogOutPressed).is_empty());
+        app.update(Msg::LoggedOut(retry, Ok(())));
+        assert!(!app.sign_out_failed());
+        assert!(matches!(app.screen(), Screen::Login(_)));
+    }
+
+    #[test]
+    fn a_new_sign_in_makes_a_failed_close_of_an_older_session_moot() {
+        let mut app = signed_out_app();
+        let [Command::LogOut(close)] = sign_in_left_open(&mut app)[..] else {
+            panic!("the session was not closed")
+        };
+        answer_me(&mut app, Ok(me("lucia.m")));
+        app.update(Msg::LoggedOut(close, Err(GatewayError::Unreachable)));
+        assert!(!app.sign_out_failed());
+        assert_eq!(app.session().unwrap().username, "lucia.m");
+    }
+
+    #[test]
+    fn who_was_signed_in_before_a_confirmed_sign_out_does_not_come_back() {
+        let (mut app, _) = signed_in(Route::Projects);
+        // A sign-in whose form is gone asks who the cookie opens.
+        let Command::LoadMe(question) = app.load_me(true) else {
+            panic!("no question")
+        };
+        let [Command::LogOut(out)] = app.update(Msg::LogOutPressed)[..] else {
+            panic!("no sign-out")
+        };
+        app.update(Msg::LoggedOut(out, Ok(())));
+        app.update(Msg::MeLoaded(question, Ok(me("pedro.r"))));
+        assert!(app.session().is_none());
+        assert!(matches!(app.screen(), Screen::Login(_)));
+    }
+
+    #[test]
+    fn who_was_signed_in_before_the_session_ended_does_not_come_back() {
+        let (mut app, _) = signed_in(Route::Projects);
+        let Command::LoadMe(question) = app.load_me(true) else {
+            panic!("no question")
+        };
+        let list = app.update(Msg::Navigate(Route::Projects));
+        app.update(Msg::ProjectsLoaded(
+            list_ticket(&list),
+            Err(GatewayError::Code("invalid_session".to_owned())),
+        ));
+        assert!(app.session().is_none());
+        app.update(Msg::MeLoaded(question, Ok(me("pedro.r"))));
+        assert!(app.session().is_none());
     }
 
     #[test]

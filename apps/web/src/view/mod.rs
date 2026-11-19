@@ -310,6 +310,26 @@ pub fn NoticeBox(
     }
 }
 
+/// On the sign-in screens, when the session a sign-in left open could not
+/// be closed: it says so and «Reintentar» closes it again (E1-3).
+#[component]
+pub fn LeftSessionNotice() -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    move || {
+        store
+            .with(|app| app.sign_out_failed() && app.session().is_none())
+            .then(|| view! {
+                <div class="left-session">
+                    <NoticeBox notice=move || t().sign_out_failed dot="dot signal"/>
+                    <button class="btn second" type="button" on:click=move |_| store.send(Msg::LogOutPressed)>
+                        {move || t().retry}
+                    </button>
+                </div>
+            })
+    }
+}
+
 /// A notice whose words carry a value (a person, a device): the title and
 /// the detail are worked out each time the language changes.
 #[component]

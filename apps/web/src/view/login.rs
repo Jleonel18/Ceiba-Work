@@ -6,7 +6,7 @@ use leptos::ev;
 use leptos::prelude::*;
 
 use super::entry::go;
-use super::{LanguageSwitch, NoticeBox, Spinner, store};
+use super::{LanguageSwitch, LeftSessionNotice, NoticeBox, Spinner, store};
 
 #[component]
 pub fn LoginScreen() -> impl IntoView {
@@ -114,6 +114,7 @@ pub fn LoginScreen() -> impl IntoView {
                     </div>
                     <p class="hint"><i></i>{move || t().session_lasts}</p>
                     {notice}
+                    <LeftSessionNotice/>
                     <button class="btn go wide" type="submit" aria-disabled=move || sending().to_string()>
                         {move || if sending() {
                             view! { <Spinner/> {t().entering} }.into_any()

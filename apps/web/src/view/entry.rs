@@ -7,7 +7,7 @@ use ceiba_ui::{Msg, Route};
 use leptos::ev;
 use leptos::prelude::*;
 
-use super::{LanguageSwitch, NoticeBox, Spinner, store};
+use super::{LanguageSwitch, LeftSessionNotice, NoticeBox, Spinner, store};
 use crate::address;
 use crate::texts::{Notice, Texts};
 
@@ -288,6 +288,7 @@ pub fn EntryScreen() -> impl IntoView {
                                 <p class="owner-note"><i class="dot sm admin"></i><span>{move || t().owner_note}</span></p>
                             })}
                             {notice}
+                            <LeftSessionNotice/>
                             <button class="btn go wide" type="submit" aria-disabled=move || sending().to_string()>
                                 {button}
                             </button>
