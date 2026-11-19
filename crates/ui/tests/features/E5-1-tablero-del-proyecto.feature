@@ -320,9 +320,9 @@ Característica: Configurar el flujo desde el tablero del proyecto
     Y que se pierde la respuesta al siguiente cambio del flujo
     Cuando abre el proyecto "PC"
     Y arrastra la columna "Hecho" antes de "En curso"
-    Entonces ve el aviso de que no pudo hablar con el servidor
-    Y el tablero se vuelve a pedir
+    Entonces el tablero se vuelve a pedir
     Y ve el tablero con las columnas "Por hacer", "Hecho" y "En curso"
+    Y no ve ningún aviso en el tablero
 
   Escenario: Si el servidor sigue sin responder, el aviso se queda y el tablero se puede volver a pedir
     Dado que "lucia.m" ya inició sesión en el navegador
@@ -369,12 +369,12 @@ Característica: Configurar el flujo desde el tablero del proyecto
     Cuando arrastra la columna "En curso" antes de "Por hacer"
     Entonces se enviaron 2 peticiones para cambiar el flujo
 
-  Escenario: Si la respuesta se pierde y la lectura funciona, el aviso se queda sin pedir otra lectura
+  Escenario: Si la respuesta se pierde y la lectura funciona, el aviso desaparece sin pedir otra lectura
     Dado que "lucia.m" ya inició sesión en el navegador
     Y que se pierde la respuesta al siguiente cambio del flujo
     Cuando abre el proyecto "PC"
     Y arrastra la columna "Hecho" antes de "En curso"
-    Entonces ve el aviso de que no pudo hablar con el servidor
+    Entonces no ve ningún aviso en el tablero
     Y ve el tablero con las columnas "Por hacer", "Hecho" y "En curso"
     Y el tablero ya no ofrece volver a pedirse
     Cuando pulsa «Reintentar»
@@ -387,7 +387,7 @@ Característica: Configurar el flujo desde el tablero del proyecto
     Y elige «Renombrar» en el menú de la columna "En curso"
     Y escribe "Haciendo" como nuevo nombre
     Y guarda el nombre
-    Entonces ve el aviso de que no pudo hablar con el servidor
+    Entonces no ve ningún aviso en el tablero
     Y ve el tablero con las columnas "Por hacer", "Haciendo" y "Hecho"
     Y se envió una sola petición para cambiar el flujo
 

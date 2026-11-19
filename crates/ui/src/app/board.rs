@@ -121,12 +121,23 @@ impl App {
         board.loading = None;
         match answer {
             Ok(workflow) => {
+                // After a change without an answer the board went back to
+                // its order before it: if the read shows something else, the
+                // change was saved and «no answer» is no longer news. If it
+                // shows the same, the notice stays to say why it went back.
+                // A change made by someone else always stays told.
+                let saved = board.workflow != Loadable::Loaded(workflow.clone());
+                let answered = match board.notice {
+                    Some(BoardNotice::Preparing { .. }) => true,
+                    Some(BoardNotice::Unreachable | BoardNotice::Unexpected) => saved,
+                    _ => false,
+                };
+                if answered {
+                    board.notice = None;
+                }
                 board.workflow = Loadable::Loaded(workflow);
                 board.out_of_date = false;
                 board.attempts = 0;
-                if matches!(board.notice, Some(BoardNotice::Preparing { .. })) {
-                    board.notice = None;
-                }
                 Vec::new()
             }
             Err(error) if error.code() == Some("workflow_not_prepared") => {
