@@ -1319,6 +1319,17 @@ mod tests {
     }
 
     #[test]
+    fn a_late_no_from_the_server_does_not_undo_its_founding() {
+        // Asked twice while unknown: the first answer says founded, the
+        // second, older one says new.
+        let (mut app, _) = signed_in(Route::Projects);
+        app.update(Msg::ServerLoaded(Ok(true)));
+        app.update(Msg::ServerLoaded(Ok(false)));
+        assert_eq!(app.route(), &Route::Projects);
+        assert!(app.session().is_some());
+    }
+
+    #[test]
     fn a_new_suggestion_clears_the_error_of_the_old_key() {
         let (mut app, _) = signed_in(Route::Projects);
         app.update(Msg::CreatePressed);

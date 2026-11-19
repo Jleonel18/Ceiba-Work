@@ -11,6 +11,9 @@ use crate::screens::login::LoginForm;
 impl App {
     pub(super) fn server_loaded(&mut self, answer: Result<bool, GatewayError>) -> Vec<Command> {
         match answer {
+            // A founded server does not become new again: a late «no» from
+            // an earlier question is out of date.
+            Ok(false) if self.founded == Some(true) => Vec::new(),
             Ok(false) => {
                 self.founded = Some(false);
                 self.enter()
