@@ -192,71 +192,89 @@ dialog form.confirm { width: 480px; max-width: 100%; }
   .table.stack .rolepick, .table.stack .select { width: 100%; }
 }
 
-/* ---------- the workflow of a project (E5-1) ---------- */
+/* ---------- the workflow of a project, drawn as its board (E5-1) ---------- */
 /* The group of a status, drawn as how far work has come: empty, half, full.
    Ink only: orange stays for the main action, green for members. */
-.grp { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 8px; vertical-align: -1px; flex: none; box-shadow: inset 0 0 0 2px var(--ink-2); }
+.grp { display: inline-block; width: 12px; height: 12px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 2px var(--ink-2); }
 .grp.doing { background: linear-gradient(90deg, var(--ink-2) 50%, transparent 50%); }
 .grp.done { background: var(--ink-2); }
-.grppick { position: relative; display: inline-block; }
-.grppick .grp { position: absolute; left: 13px; top: 14px; margin: 0; pointer-events: none; }
-.table .pos { width: 72px; padding-left: 16px !important; }
-/* without the order column (read only), the name is the first column */
-.table [hidden] + .first { padding-left: 24px !important; }
-.table .grpcol { width: 200px; }
-.table .defcol { width: 236px; }
-.table .act.two { width: 208px; white-space: nowrap; }
-.table .act .link-act + .link-act { margin-left: 16px; }
-.table .link-act[aria-disabled="true"] { color: var(--ink-3); cursor: not-allowed; text-decoration: none; }
-/* up and down, to order the statuses without dragging */
-.updown { display: inline-flex; gap: 2px; }
-.updown button {
-  width: 26px; height: 26px; border-radius: 6px; border: 0; background: transparent; color: var(--ink-2);
-  display: grid; place-items: center; cursor: pointer;
+
+.board-page { padding: 40px 32px 48px; min-width: 0; }
+.board-page .proj-head { max-width: 1040px; }
+.board-tools { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+.board-tools .groups { display: flex; gap: 20px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); }
+.board-tools .groups span { display: inline-flex; align-items: center; gap: 8px; }
+.board-tools .mode { font-size: 13px; color: var(--ink-2); }
+.board-tools .mode b { color: var(--ink); font-weight: 600; }
+
+/* the columns scroll sideways inside the board, never the page */
+.kanban { display: flex; gap: 12px; align-items: flex-start; overflow-x: auto; padding: 4px 4px 16px; margin: 0 -4px; scroll-snap-type: x proximity; }
+.kcol {
+  flex: 0 0 264px; display: flex; flex-direction: column; border-radius: 12px; background: var(--panel);
+  box-shadow: 0 0 0 1px var(--rule); scroll-snap-align: start; min-height: 420px; position: relative;
 }
-.updown button:hover { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--rule); }
-.updown button:disabled { color: var(--rule); cursor: default; background: transparent; box-shadow: none; }
-.updown button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
-.posnum { display: none; }
-/* the default done status: a tag; the others of the group offer to become it */
+.kcol-head { display: grid; gap: 8px; padding: 12px 10px 12px 12px; border-bottom: 1px solid var(--rule); background: var(--white); border-radius: 12px 12px 0 0; }
+.kcol-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.kcol-title h3 { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kcol-title .n { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.kcol-title .more { margin-left: auto; }
+.kcol-meta { display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 13px; color: var(--ink-2); }
+.grip {
+  width: 20px; height: 28px; border: 0; padding: 0; background: transparent; color: var(--ink-3); cursor: grab;
+  display: grid; place-items: center; border-radius: 4px; flex: none; margin-left: -4px;
+}
+.grip:hover { color: var(--ink); background: var(--panel); }
+.grip:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.kcol-body { flex: 1; padding: 10px; display: grid; align-content: start; gap: 8px; }
+.kcol-empty {
+  border: 1px dashed var(--rule); border-radius: 8px; padding: 18px 12px; text-align: center;
+  font-size: 13px; color: var(--ink-3);
+}
+/* a card as it will look when there are issues (E4-1): only a ghost here */
+.ghost { height: 64px; border-radius: 8px; background: var(--white); box-shadow: 0 0 0 1px var(--rule-soft); opacity: .7; }
+.ghost.short { height: 48px; }
+/* the default done status: a tag in its header */
 .tag {
-  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px;
-  background: var(--panel); box-shadow: 0 0 0 1px var(--rule); font-size: 12px; font-weight: 600; letter-spacing: .02em; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 11px;
+  background: var(--panel); box-shadow: 0 0 0 1px var(--rule); font-size: 12px; font-weight: 600; letter-spacing: .02em; white-space: nowrap; color: var(--ink);
 }
-.tag svg { color: var(--ink); }
-.make-default { font: 500 14px/1.4 inherit; font-family: inherit; color: var(--ink-2); background: none; border: 0; padding: 4px 0; cursor: pointer; text-align: left; white-space: nowrap; }
-.make-default:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--orange); }
-/* renaming in its row */
-.rename { display: flex; gap: 8px; align-items: center; }
-.rename .input { height: 40px; font-size: 15px; font-weight: 600; max-width: 280px; }
-.rename .err { margin: 0; }
-tr.editing { background: #fbfaf6; }
-/* the board as it will look: one column per status, in order */
-.board-preview { display: grid; gap: 6px; }
-.board-preview .col {
-  display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px;
-  background: var(--white); box-shadow: 0 0 0 1px var(--rule); font-size: 14px; font-weight: 500; min-width: 0;
+/* renaming in its header */
+.kcol-head .input { height: 36px; font-size: 15px; font-weight: 600; padding: 0 10px; }
+.kcol-head .err { margin: 0; }
+.kcol-head .row { display: flex; gap: 8px; }
+.kcol.editing { box-shadow: 0 0 0 1px var(--ink); }
+/* moving a column: it lifts, and a gap shows where it lands */
+.kcol.lifted { transform: rotate(-1.5deg) translateY(-4px); box-shadow: 0 0 0 1px var(--ink), 0 18px 36px -18px rgba(27,27,26,.45); z-index: 2; cursor: grabbing; }
+.kcol.drop { background: transparent; box-shadow: none; border: 2px dashed var(--grey-dot); min-height: 420px; }
+.kcol.busy .kcol-head { opacity: .55; }
+/* the last column: add a status */
+.kcol.add { background: transparent; box-shadow: none; border: 1px dashed var(--grey-dot); min-height: 0; }
+.kcol.add > button {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 52px; padding: 0 14px; border: 0; background: transparent;
+  color: var(--ink-2); font: 600 15px/1 inherit; font-family: inherit; cursor: pointer; border-radius: 12px; text-align: left;
 }
-.board-preview .col span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.board-preview .col .n { margin-left: auto; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.side p.note { font-size: 13px; color: var(--ink-2); margin-top: 10px; text-wrap: pretty; }
-.groups { display: grid; gap: 10px; font-size: 14px; color: var(--ink-2); }
-.groups > span { display: flex; align-items: flex-start; }
-.groups b { color: var(--ink); font-weight: 600; margin-right: 4px; }
-.groups .grp { margin-top: 4px; }
-.choice .grp { margin-top: 0; }
+.kcol.add > button:hover { color: var(--ink); background: rgba(255,255,255,.5); }
+.kcol.add.open { background: var(--white); border: 0; box-shadow: 0 0 0 1px var(--ink); }
+.kcol.add form { display: grid; gap: 12px; padding: 12px; }
+/* the three groups as a compact choice */
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 3px; border-radius: 8px; background: var(--panel); box-shadow: 0 0 0 1px var(--rule); }
+.seg label { display: grid; justify-items: center; gap: 4px; padding: 6px 2px; border-radius: 6px; font-size: 12px; font-weight: 500; color: var(--ink-2); cursor: pointer; text-align: center; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg label:has(input:checked) { background: var(--white); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 0 0 1px var(--rule); }
+.seg label:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: 1px; }
+/* the menu of a column */
+.kcol .menu { position: absolute; top: 46px; right: 6px; }
+.menu .menu-label { padding: 8px 12px 4px; font-size: 11px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-3); }
+.menu .seg { margin: 4px 8px 6px; }
+.menu [role="menuitem"][aria-disabled="true"] { color: var(--ink-3); cursor: not-allowed; }
+.menu [role="menuitem"].danger { color: var(--signal); }
+.menu .why { padding: 0 12px 8px 42px; font-size: 12px; color: var(--ink-3); margin-top: -6px; text-wrap: pretty; }
 @media (max-width: 900px) {
-  /* each status stacks: order and name, then group and default below */
-  .table.flow thead { display: none; }
-  .table.flow tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px 12px; padding: 14px 16px; border-top: 1px solid var(--rule-soft); }
-  .table.flow tbody tr:first-child { border-top: 0; }
-  .table.flow th, .table.flow td { height: auto; padding: 0 !important; border: 0; width: auto !important; }
-  .table.flow td.grpcol { grid-column: 2 / -1; grid-row: 2; }
-  .table.flow td.defcol { grid-column: 2 / -1; grid-row: 3; }
-  .table.flow td.defcol:empty { display: none; }
-  .table.flow .act.two { text-align: right; }
-  .table.flow .act .link-act + .link-act { margin-left: 12px; }
-  .table.flow .grppick, .table.flow .select { width: 100%; }
+  .board-page { padding: 24px 16px 40px; }
+  /* one column almost fills the screen; the next one peeks in */
+  .kcol { flex-basis: 82%; min-height: 360px; }
+  .kanban { scroll-snap-type: x mandatory; }
+  .board-tools .groups { gap: 12px; }
 }
 
 /* a link drawn as a button */
