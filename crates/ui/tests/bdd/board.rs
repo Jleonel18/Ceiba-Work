@@ -209,6 +209,45 @@ fn board_waits_for_read(world: &mut UiWorld) {
     assert!(board(world).is_saving());
 }
 
+#[when(regex = r#"^otra persona mueve en el servidor la columna "([^"]*)" antes de "([^"]*)"$"#)]
+fn someone_moves(world: &mut UiWorld, name: String, before: String) {
+    world.server.with_project(KEY, |project| {
+        let statuses = &mut project.workflow.as_mut().expect("a workflow").statuses;
+        let from = statuses
+            .iter()
+            .position(|column| column.name == name)
+            .expect("the column");
+        let moved = statuses.remove(from);
+        let to = statuses
+            .iter()
+            .position(|column| column.name == before)
+            .expect("the column before");
+        statuses.insert(to, moved);
+    });
+}
+
+#[when(regex = r#"^otra persona renombra en el servidor la columna "([^"]*)" como "([^"]*)"$"#)]
+fn someone_renames(world: &mut UiWorld, name: String, new_name: String) {
+    world.server.with_project(KEY, |project| {
+        let statuses = &mut project.workflow.as_mut().expect("a workflow").statuses;
+        let column = statuses
+            .iter_mut()
+            .find(|column| column.name == name)
+            .expect("the column");
+        column.name = new_name;
+    });
+}
+
+#[then("el tablero ofrece volver a pedirse")]
+fn board_offers_retry(world: &mut UiWorld) {
+    assert!(board(world).can_retry());
+}
+
+#[then("el tablero ya no ofrece volver a pedirse")]
+fn board_offers_no_retry(world: &mut UiWorld) {
+    assert!(!board(world).can_retry());
+}
+
 #[given("que el servidor no responde al siguiente cambio del flujo")]
 fn change_unreachable(world: &mut UiWorld) {
     world
@@ -390,6 +429,11 @@ fn one_change_sent(world: &mut UiWorld) {
             .filter(|command| matches!(command, ceiba_ui::Command::ChangeWorkflow(..)))
             .count();
     assert_eq!(sent, 1);
+}
+
+#[then(regex = r"^se enviaron (\d+) peticiones para cambiar el flujo$")]
+fn changes_sent(world: &mut UiWorld, times: usize) {
+    assert_eq!(world.server.count(Call::ChangeWorkflow), times);
 }
 
 // ---------- the menu of a column ----------

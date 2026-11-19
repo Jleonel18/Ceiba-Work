@@ -163,6 +163,9 @@ pub struct Board {
     pub(crate) removing: Option<Removing>,
     pub(crate) shown: Option<Shown>,
     pub(crate) notice: Option<BoardNotice>,
+    /// A change was refused or left unsure and what the board shows may not
+    /// be what the server has, until it is read again.
+    pub(crate) out_of_date: bool,
 }
 
 impl Board {
@@ -178,6 +181,7 @@ impl Board {
             removing: None,
             shown: None,
             notice: None,
+            out_of_date: false,
         }
     }
 
@@ -252,6 +256,18 @@ impl Board {
         self.notice
     }
 
+    /// Whether pressing «Reintentar» asks the board again: it could not be
+    /// loaded, it gave up being prepared, or reading it again after a change
+    /// that left it out of date failed. It never sends a change again.
+    pub fn can_retry(&self) -> bool {
+        self.notice == Some(BoardNotice::Preparing { gave_up: true })
+            || self.workflow == Loadable::Failed
+            || (self.out_of_date
+                && self.loading.is_none()
+                && self.waiting.is_none()
+                && matches!(self.workflow, Loadable::Loaded(_)))
+    }
+
     /// The board is asked for again after a change was refused or got no
     /// answer: what it shows may be out of date until it arrives, so no
     /// other change is accepted meanwhile.
@@ -259,10 +275,11 @@ impl Board {
         self.loading.is_some() && matches!(self.workflow, Loadable::Loaded(_))
     }
 
-    /// A change is on its way, or the board is being asked for again: the
-    /// others wait for the answer.
+    /// A change is on its way, or the board is out of date or being asked
+    /// for again: the others wait for an answer or for the board to be read.
     pub fn is_saving(&self) -> bool {
         self.is_reloading()
+            || (self.out_of_date && matches!(self.workflow, Loadable::Loaded(_)))
             || self.shown.is_some()
             || self.adding.as_ref().is_some_and(NewStatus::is_sending)
             || self.renaming.as_ref().is_some_and(Renaming::is_sending)

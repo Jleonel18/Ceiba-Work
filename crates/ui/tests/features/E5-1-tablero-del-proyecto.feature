@@ -344,9 +344,73 @@ Característica: Configurar el flujo desde el tablero del proyecto
     Entonces ve el aviso de que alguien cambió el tablero mientras tanto
     Y ve el tablero con las columnas "Por hacer", "En curso" y "Hecho"
     Y el tablero se ha pedido 2 veces
-    Cuando pulsa «Reintentar»
+    Y el tablero ofrece volver a pedirse
+    Cuando otra persona mueve en el servidor la columna "Hecho" antes de "Por hacer"
+    Y pulsa «Reintentar»
     Entonces el tablero se ha pedido 3 veces
+    Y ve el tablero con las columnas "Hecho", "Por hacer" y "En curso"
+    Y el tablero ya no ofrece volver a pedirse
     Y se envió una sola petición para cambiar el flujo
+    Cuando arrastra la columna "En curso" antes de "Hecho"
+    Entonces se enviaron 2 peticiones para cambiar el flujo
+    Y ve el tablero con las columnas "En curso", "Hecho" y "Por hacer"
+
+  Escenario: Si la lectura tras un cambio ajeno falla, no se acepta otro cambio hasta releer
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que el servidor rechaza el siguiente cambio del flujo con "changed_meanwhile"
+    Cuando abre el proyecto "PC"
+    Y el servidor no responde a la siguiente lectura del tablero
+    Y arrastra la columna "Hecho" antes de "En curso"
+    Entonces el tablero ofrece volver a pedirse
+    Cuando arrastra la columna "En curso" antes de "Por hacer"
+    Entonces se envió una sola petición para cambiar el flujo
+    Cuando pulsa «Reintentar»
+    Entonces el tablero ya no ofrece volver a pedirse
+    Cuando arrastra la columna "En curso" antes de "Por hacer"
+    Entonces se enviaron 2 peticiones para cambiar el flujo
+
+  Escenario: Si la respuesta se pierde y la lectura funciona, el aviso se queda sin pedir otra lectura
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que se pierde la respuesta al siguiente cambio del flujo
+    Cuando abre el proyecto "PC"
+    Y arrastra la columna "Hecho" antes de "En curso"
+    Entonces ve el aviso de que no pudo hablar con el servidor
+    Y ve el tablero con las columnas "Por hacer", "Hecho" y "En curso"
+    Y el tablero ya no ofrece volver a pedirse
+    Cuando pulsa «Reintentar»
+    Entonces el tablero se ha pedido 2 veces
+
+  Escenario: Si la respuesta de un cambio de nombre se pierde, el tablero muestra el nombre guardado
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que se pierde la respuesta al siguiente cambio del flujo
+    Cuando abre el proyecto "PC"
+    Y elige «Renombrar» en el menú de la columna "En curso"
+    Y escribe "Haciendo" como nuevo nombre
+    Y guarda el nombre
+    Entonces ve el aviso de que no pudo hablar con el servidor
+    Y ve el tablero con las columnas "Por hacer", "Haciendo" y "Hecho"
+    Y se envió una sola petición para cambiar el flujo
+
+  Escenario: Si otra persona renombra una columna y el cambio propio se rechaza, se ve su nombre
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que el servidor rechaza el siguiente cambio del flujo con "changed_meanwhile"
+    Cuando abre el proyecto "PC"
+    Y otra persona renombra en el servidor la columna "En curso" como "Haciendo"
+    Y arrastra la columna "Hecho" antes de "En curso"
+    Entonces ve el aviso de que alguien cambió el tablero mientras tanto
+    Y ve el tablero con las columnas "Por hacer", "Haciendo" y "Hecho"
+
+  Escenario: Mientras el tablero se relee, no se confirma quitar una columna
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que el flujo del proyecto "PC" también tiene la columna "En revisión" del grupo en curso
+    Y que el servidor rechaza el siguiente cambio del flujo con "changed_meanwhile"
+    Cuando abre el proyecto "PC"
+    Y elige «Quitar» en el menú de la columna "En revisión"
+    Y el servidor tarda en responder la lectura del tablero
+    Y arrastra la columna "Hecho" antes de "En curso"
+    Entonces el tablero espera su lectura y no deja cambiarlo
+    Cuando confirma quitarla
+    Entonces se envió una sola petición para cambiar el flujo
 
   Escenario: Mientras el tablero se vuelve a pedir, no se acepta otro cambio
     Dado que "lucia.m" ya inició sesión en el navegador
@@ -396,3 +460,11 @@ Característica: Configurar el flujo desde el tablero del proyecto
       | lucia.m | admin        |
       | pedro.r | miembro      |
       | sofia.g | solo lectura |
+
+  Escenario: Si ni el tablero ni los miembros se cargan, «Reintentar» en «Tablero» pide el tablero
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que el servidor no responde a la siguiente lectura del tablero
+    Y que el servidor no responde a la siguiente lectura de los miembros del proyecto
+    Cuando abre el proyecto "PC"
+    Y pulsa «Reintentar»
+    Entonces ve el tablero con las columnas "Por hacer", "En curso" y "Hecho"

@@ -165,6 +165,9 @@ pub fn BoardTab() -> impl IntoView {
     });
     let notice = move || {
         let notice = store.project(|page| page.board().notice())?;
+        // Only while pressing it would read the board again, never while that
+        // read is on its way or once it arrived.
+        let can_retry = store.project(|page| page.board().can_retry());
         Some(match notice {
             BoardNotice::Preparing { gave_up } => view! {
                 <div class="notice-row">
@@ -214,9 +217,11 @@ pub fn BoardTab() -> impl IntoView {
             BoardNotice::ChangedMeanwhile => view! {
                 <div class="notice-row">
                     <NoticeBox notice=move || bt().changed_meanwhile dot="dot signal"/>
-                    <button class="btn second small" type="button" on:click=move |_| store.send(Msg::RetryPressed)>
-                        {move || t().retry}
-                    </button>
+                    {can_retry.then(|| view! {
+                        <button class="btn second small" type="button" on:click=move |_| store.send(Msg::RetryPressed)>
+                            {move || t().retry}
+                        </button>
+                    })}
                 </div>
             }
             .into_any(),
@@ -227,9 +232,11 @@ pub fn BoardTab() -> impl IntoView {
             BoardNotice::Unreachable | BoardNotice::Unexpected => view! {
                 <div class="notice-row">
                     <NoticeBox notice=move || t().unexpected dot="dot signal"/>
-                    <button class="btn second small" type="button" on:click=move |_| store.send(Msg::RetryPressed)>
-                        {move || t().retry}
-                    </button>
+                    {can_retry.then(|| view! {
+                        <button class="btn second small" type="button" on:click=move |_| store.send(Msg::RetryPressed)>
+                            {move || t().retry}
+                        </button>
+                    })}
                 </div>
             }
             .into_any(),

@@ -122,6 +122,7 @@ impl App {
         match answer {
             Ok(workflow) => {
                 board.workflow = Loadable::Loaded(workflow);
+                board.out_of_date = false;
                 board.attempts = 0;
                 if matches!(board.notice, Some(BoardNotice::Preparing { .. })) {
                     board.notice = None;
@@ -177,17 +178,7 @@ impl App {
         }
         let board = &mut page.board;
         let gave_up = board.notice == Some(BoardNotice::Preparing { gave_up: true });
-        let stale = matches!(board.workflow, Loadable::Loaded(_))
-            && !board.is_reloading()
-            && matches!(
-                board.notice,
-                Some(
-                    BoardNotice::ChangedMeanwhile
-                        | BoardNotice::Unreachable
-                        | BoardNotice::Unexpected
-                )
-            );
-        if !gave_up && !stale && board.workflow != Loadable::Failed {
+        if !board.can_retry() {
             return None;
         }
         board.attempts = 0;
@@ -644,6 +635,7 @@ impl App {
             // What may have been saved with the answer lost is read, never
             // sent again.
             BoardNotice::ChangedMeanwhile | BoardNotice::Unexpected | BoardNotice::Unreachable => {
+                page.board.out_of_date = true;
                 self.load_board()
             }
             _ => Vec::new(),
