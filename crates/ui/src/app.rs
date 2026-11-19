@@ -709,7 +709,7 @@ impl App {
             };
         }
         // The sign-in of a new account (E1-1, E1-2) belongs to its form.
-        if let Screen::Entry(form) = &mut self.screen {
+        if matches!(self.screen, Screen::Entry(_)) {
             return match answer {
                 Ok(()) => {
                     self.route = Route::Projects;
@@ -729,9 +729,6 @@ impl App {
         let Screen::Login(form) = &mut self.screen else {
             return Vec::new();
         };
-        if form.pending != Some(ticket) {
-            return Vec::new();
-        }
         match answer {
             Ok(()) => {
                 if self.route.is_entry() {
