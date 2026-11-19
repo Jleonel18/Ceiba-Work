@@ -13,6 +13,7 @@ mod members;
 mod organizations;
 mod password_resets;
 mod projects;
+mod server;
 mod sessions;
 mod team_code;
 
@@ -64,7 +65,9 @@ pub fn router<P: ProjectPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
         )),
         config: Arc::clone(&config),
     };
-    let api = without_session(state.clone()).merge(with_session::<P>());
+    let api = open::<P>()
+        .merge(without_session(state.clone()))
+        .merge(with_session::<P>());
     Router::new()
         .nest(API_PREFIX, api)
         .fallback(error::route_not_found)
@@ -81,6 +84,12 @@ pub fn router<P: ProjectPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
             config,
             origin::reject_cross_site,
         ))
+}
+
+/// The routes anyone may call that check no password and no secret: they
+/// spend no budget of the client address.
+fn open<P: IdentityPorts>() -> Router<AppState<P>> {
+    Router::new().route("/server", get(server::show::<P>))
 }
 
 /// The routes that need no session. They check a password or a secret, so

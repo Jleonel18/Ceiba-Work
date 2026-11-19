@@ -21,6 +21,31 @@ pub enum ProjectRole {
     ReadOnly,
 }
 
+/// The role of a person in the organization (`owner`, `admin`, `member`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OrganizationRole {
+    Owner,
+    Admin,
+    Member,
+}
+
+impl OrganizationRole {
+    /// The owner and the admins manage the people of the organization (E1-6
+    /// to E1-8). The rule lives in the domain (`OrganizationAction`); the
+    /// interface only uses it to hide what the API would refuse (D36).
+    pub fn manages_members(self) -> bool {
+        matches!(self, Self::Owner | Self::Admin)
+    }
+}
+
+/// Identifier of an account, as the API gives it. Opaque here.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AccountId(pub String);
+
+/// Identifier of a session, as the API gives it. Opaque here.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SessionId(pub String);
+
 /// The template of a project. Scrum is the only one in the MVP (D23).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectTemplate {
@@ -30,7 +55,10 @@ pub enum ProjectTemplate {
 /// The account of the session and where it belongs (`GET /me`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Me {
+    pub account_id: AccountId,
     pub username: String,
+    /// Only the person themselves sees it here.
+    pub email: Option<String>,
     pub organizations: Vec<MyOrganization>,
 }
 
@@ -39,6 +67,7 @@ pub struct Me {
 pub struct MyOrganization {
     pub id: OrganizationId,
     pub name: String,
+    pub role: OrganizationRole,
     /// Expelled from it: still listed, so the interface can say why it
     /// cannot get in.
     pub expelled: bool,
@@ -59,6 +88,8 @@ pub struct OpenedProject {
     pub id: ProjectId,
     pub key: String,
     pub name: String,
+    /// `None` when the answer did not say it (joining a project).
+    pub template: Option<ProjectTemplate>,
     pub role: ProjectRole,
 }
 
@@ -68,6 +99,73 @@ pub struct NewProject {
     pub name: String,
     pub key: String,
     pub template: ProjectTemplate,
+}
+
+/// The first account and its organization (E1-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewOrganization {
+    pub organization_name: String,
+    pub username: String,
+    pub email: String,
+    pub password: String,
+}
+
+/// An account that joins with the team code (E1-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAccount {
+    pub team_code: String,
+    pub username: String,
+    pub email: String,
+    pub password: String,
+}
+
+/// Whether a session can still be used (`GET /sessions`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionStatus {
+    Active,
+    /// Closed by the person.
+    Revoked,
+    Expired,
+}
+
+/// One session of the account, on one device (E1-3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionInfo {
+    pub id: SessionId,
+    /// What the client called the device when it signed in, if anything.
+    pub device: Option<String>,
+    pub status: SessionStatus,
+    /// RFC 3339, in UTC; the view writes it in local time (D36).
+    pub started_at: String,
+    pub expires_at: String,
+    /// The session of this browser.
+    pub current: bool,
+}
+
+/// A person of the organization (E1-5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrganizationMember {
+    pub account_id: AccountId,
+    pub username: String,
+    pub role: OrganizationRole,
+    pub expelled: bool,
+    /// Only to the person themselves, the owner and the admins.
+    pub email: Option<String>,
+}
+
+/// A one-time code just issued for a member (E1-6): shown once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssuedResetCode {
+    pub code: String,
+    /// RFC 3339, in UTC.
+    pub expires_at: String,
+}
+
+/// A person of a project, as the API gives it: an account, not a name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectMembership {
+    pub account_id: AccountId,
+    pub role: ProjectRole,
 }
 
 /// Why a call failed.
@@ -96,9 +194,76 @@ impl GatewayError {
 /// its futures need not be `Send`; the trait is used through generics only.
 #[allow(async_fn_in_trait)]
 pub trait Gateway {
-    /// `POST /sessions` (E1-3). The session itself stays out of reach of
-    /// the page, in its cookie (D27).
-    async fn log_in(&self, username: &str, password: &str) -> Result<(), GatewayError>;
+    /// `GET /server`: whether the server already has an organization
+    /// (D36). No session needed.
+    async fn server_founded(&self) -> Result<bool, GatewayError>;
+
+    /// `POST /organizations` (E1-1). It creates no session.
+    async fn found_organization(&self, organization: &NewOrganization) -> Result<(), GatewayError>;
+
+    /// `POST /accounts` (E1-2). It creates no session.
+    async fn register(&self, account: &NewAccount) -> Result<(), GatewayError>;
+
+    /// `POST /password-resets` (E1-6): a new password with a one-time code.
+    async fn complete_password_reset(&self, code: &str, password: &str)
+    -> Result<(), GatewayError>;
+
+    /// `POST /sessions` (E1-3), naming the device (D36). The session itself
+    /// stays out of reach of the page, in its cookie (D27).
+    async fn log_in(
+        &self,
+        username: &str,
+        password: &str,
+        device: Option<&str>,
+    ) -> Result<(), GatewayError>;
+
+    /// `DELETE /sessions/current` (E1-3).
+    async fn log_out(&self) -> Result<(), GatewayError>;
+
+    /// `GET /sessions` (E1-3).
+    async fn list_sessions(&self) -> Result<Vec<SessionInfo>, GatewayError>;
+
+    /// `DELETE /sessions/{id}` (E1-3).
+    async fn close_session(&self, session: &SessionId) -> Result<(), GatewayError>;
+
+    /// `PUT /account/password` (E1-4): this session stays open.
+    async fn change_password(&self, current: &str, new: &str) -> Result<(), GatewayError>;
+
+    /// `GET /organizations/{org}/members` (E1-5).
+    async fn list_members(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Vec<OrganizationMember>, GatewayError>;
+
+    /// `GET /organizations/{org}/team-code` (E1-8).
+    async fn team_code(&self, organization: &OrganizationId) -> Result<String, GatewayError>;
+
+    /// `POST /organizations/{org}/team-code` (E1-8): answers the new code.
+    async fn regenerate_team_code(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<String, GatewayError>;
+
+    /// `POST /organizations/{org}/members/{username}/password-reset` (E1-6).
+    async fn issue_reset_code(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<IssuedResetCode, GatewayError>;
+
+    /// `POST /organizations/{org}/members/{username}/expulsion` (E1-7).
+    async fn expel(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<(), GatewayError>;
+
+    /// `DELETE /organizations/{org}/members/{username}/expulsion` (E1-7).
+    async fn readmit(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<(), GatewayError>;
 
     /// `GET /me`: who the session belongs to; `invalid_session` without one.
     async fn me(&self) -> Result<Me, GatewayError>;
@@ -130,4 +295,51 @@ pub trait Gateway {
         organization: &OrganizationId,
         code: &str,
     ) -> Result<OpenedProject, GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/members` (E3-1).
+    async fn list_project_members(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<ProjectMembership>, GatewayError>;
+
+    /// `POST /organizations/{org}/projects/{project}/members` (E3-1).
+    async fn add_project_member(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        member: &ProjectMembership,
+    ) -> Result<(), GatewayError>;
+
+    /// `PUT /organizations/{org}/projects/{project}/members/{account}` (E3-2).
+    async fn change_project_role(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        member: &ProjectMembership,
+    ) -> Result<(), GatewayError>;
+
+    /// `DELETE /organizations/{org}/projects/{project}/members/{account}`
+    /// (E3-1): an admin removes someone, maybe themselves.
+    async fn remove_project_member(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        account: &AccountId,
+    ) -> Result<(), GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/code` (E3-5).
+    async fn project_code(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<String, GatewayError>;
+
+    /// `POST /organizations/{org}/projects/{project}/code` (E3-5): answers
+    /// the new code.
+    async fn regenerate_project_code(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<String, GatewayError>;
 }

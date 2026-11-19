@@ -4,8 +4,10 @@
 //! its own to the same origin; the page never sees it.
 
 use ceiba_ui::gateway::{
-    Gateway, GatewayError, Me, MyOrganization, NewProject, OpenedProject, OrganizationId,
-    ProjectId, ProjectRole, ProjectSummary, ProjectTemplate,
+    AccountId, Gateway, GatewayError, IssuedResetCode, Me, MyOrganization, NewAccount,
+    NewOrganization, NewProject, OpenedProject, OrganizationId, OrganizationMember,
+    OrganizationRole, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
+    SessionId, SessionInfo, SessionStatus,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -33,11 +35,48 @@ struct ErrorCode {
 struct LogInBody<'a> {
     username: &'a str,
     password: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device: Option<&'a str>,
+}
+
+#[derive(Deserialize)]
+struct ServerBody {
+    founded: bool,
+}
+
+#[derive(Serialize)]
+struct FoundBody<'a> {
+    username: &'a str,
+    email: &'a str,
+    password: &'a str,
+    organization_name: &'a str,
+}
+
+#[derive(Serialize)]
+struct RegisterBody<'a> {
+    team_code: &'a str,
+    username: &'a str,
+    email: &'a str,
+    password: &'a str,
+}
+
+#[derive(Serialize)]
+struct ResetBody<'a> {
+    code: &'a str,
+    new_password: &'a str,
+}
+
+#[derive(Serialize)]
+struct ChangePasswordBody<'a> {
+    current_password: &'a str,
+    new_password: &'a str,
 }
 
 #[derive(Deserialize)]
 struct MeBody {
+    account_id: String,
     username: String,
+    email: Option<String>,
     organizations: Vec<OrganizationBody>,
 }
 
@@ -45,7 +84,75 @@ struct MeBody {
 struct OrganizationBody {
     id: String,
     name: String,
+    role: String,
     expelled: bool,
+}
+
+#[derive(Deserialize)]
+struct SessionsBody {
+    sessions: Vec<SessionBody>,
+}
+
+#[derive(Deserialize)]
+struct SessionBody {
+    id: String,
+    device: Option<String>,
+    status: String,
+    started_at: String,
+    expires_at: String,
+    current: bool,
+}
+
+#[derive(Deserialize)]
+struct MembersBody {
+    members: Vec<MemberBody>,
+}
+
+#[derive(Deserialize)]
+struct MemberBody {
+    account_id: String,
+    username: String,
+    role: String,
+    expelled: bool,
+    email: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TeamCodeBody {
+    team_code: String,
+}
+
+#[derive(Deserialize)]
+struct IssuedBody {
+    code: String,
+    expires_at: String,
+}
+
+#[derive(Deserialize)]
+struct ProjectMembersBody {
+    members: Vec<ProjectMemberBody>,
+}
+
+#[derive(Deserialize)]
+struct ProjectMemberBody {
+    account_id: String,
+    role: String,
+}
+
+#[derive(Serialize)]
+struct AddMemberBody<'a> {
+    account_id: &'a str,
+    role: &'static str,
+}
+
+#[derive(Serialize)]
+struct RoleBody {
+    role: &'static str,
+}
+
+#[derive(Deserialize)]
+struct CodeBody {
+    code: String,
 }
 
 #[derive(Deserialize)]
@@ -59,6 +166,8 @@ struct ProjectBody {
     key: String,
     name: String,
     role: String,
+    #[serde(default)]
+    template: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -92,6 +201,32 @@ fn role(role: &str) -> Result<ProjectRole, GatewayError> {
     }
 }
 
+fn role_name(role: ProjectRole) -> &'static str {
+    match role {
+        ProjectRole::Admin => "admin",
+        ProjectRole::Member => "member",
+        ProjectRole::ReadOnly => "read_only",
+    }
+}
+
+fn organization_role(role: &str) -> Result<OrganizationRole, GatewayError> {
+    match role {
+        "owner" => Ok(OrganizationRole::Owner),
+        "admin" => Ok(OrganizationRole::Admin),
+        "member" => Ok(OrganizationRole::Member),
+        _ => Err(unreadable()),
+    }
+}
+
+fn session_status(status: &str) -> Result<SessionStatus, GatewayError> {
+    match status {
+        "active" => Ok(SessionStatus::Active),
+        "revoked" => Ok(SessionStatus::Revoked),
+        "expired" => Ok(SessionStatus::Expired),
+        _ => Err(unreadable()),
+    }
+}
+
 impl ProjectBody {
     fn summary(self) -> Result<ProjectSummary, GatewayError> {
         Ok(ProjectSummary {
@@ -105,6 +240,10 @@ impl ProjectBody {
     fn opened(self) -> Result<OpenedProject, GatewayError> {
         Ok(OpenedProject {
             role: role(&self.role)?,
+            template: match self.template.as_deref() {
+                Some("scrum") => Some(ProjectTemplate::Scrum),
+                _ => None,
+            },
             id: ProjectId(self.project_id),
             key: self.key,
             name: self.name,
@@ -165,26 +304,192 @@ fn template(template: ProjectTemplate) -> &'static str {
     }
 }
 
+fn organization_path(organization: &OrganizationId, rest: &str) -> String {
+    format!("/organizations/{}{rest}", organization.0)
+}
+
+fn project_path(organization: &OrganizationId, project: &ProjectId, rest: &str) -> String {
+    format!(
+        "/organizations/{}/projects/{}{rest}",
+        organization.0, project.0
+    )
+}
+
 impl Gateway for HttpGateway {
-    async fn log_in(&self, username: &str, password: &str) -> Result<(), GatewayError> {
-        let body = write(&LogInBody { username, password })?;
+    async fn server_founded(&self) -> Result<bool, GatewayError> {
+        let body: ServerBody = read(&send("GET", "/server", None).await?)?;
+        Ok(body.founded)
+    }
+
+    async fn found_organization(&self, organization: &NewOrganization) -> Result<(), GatewayError> {
+        let body = write(&FoundBody {
+            username: &organization.username,
+            email: &organization.email,
+            password: &organization.password,
+            organization_name: &organization.organization_name,
+        })?;
+        send("POST", "/organizations", Some(body)).await.map(|_| ())
+    }
+
+    async fn register(&self, account: &NewAccount) -> Result<(), GatewayError> {
+        let body = write(&RegisterBody {
+            team_code: &account.team_code,
+            username: &account.username,
+            email: &account.email,
+            password: &account.password,
+        })?;
+        send("POST", "/accounts", Some(body)).await.map(|_| ())
+    }
+
+    async fn complete_password_reset(
+        &self,
+        code: &str,
+        password: &str,
+    ) -> Result<(), GatewayError> {
+        let body = write(&ResetBody {
+            code,
+            new_password: password,
+        })?;
+        send("POST", "/password-resets", Some(body))
+            .await
+            .map(|_| ())
+    }
+
+    async fn log_in(
+        &self,
+        username: &str,
+        password: &str,
+        device: Option<&str>,
+    ) -> Result<(), GatewayError> {
+        let body = write(&LogInBody {
+            username,
+            password,
+            device,
+        })?;
         send("POST", "/sessions", Some(body)).await.map(|_| ())
+    }
+
+    async fn log_out(&self) -> Result<(), GatewayError> {
+        send("DELETE", "/sessions/current", None).await.map(|_| ())
     }
 
     async fn me(&self) -> Result<Me, GatewayError> {
         let body: MeBody = read(&send("GET", "/me", None).await?)?;
         Ok(Me {
+            account_id: AccountId(body.account_id),
             username: body.username,
+            email: body.email,
             organizations: body
                 .organizations
                 .into_iter()
-                .map(|organization| MyOrganization {
-                    id: OrganizationId(organization.id),
-                    name: organization.name,
-                    expelled: organization.expelled,
+                .map(|organization| {
+                    Ok(MyOrganization {
+                        role: organization_role(&organization.role)?,
+                        id: OrganizationId(organization.id),
+                        name: organization.name,
+                        expelled: organization.expelled,
+                    })
                 })
-                .collect(),
+                .collect::<Result<_, GatewayError>>()?,
         })
+    }
+
+    async fn list_sessions(&self) -> Result<Vec<SessionInfo>, GatewayError> {
+        let body: SessionsBody = read(&send("GET", "/sessions", None).await?)?;
+        body.sessions
+            .into_iter()
+            .map(|session| {
+                Ok(SessionInfo {
+                    status: session_status(&session.status)?,
+                    id: SessionId(session.id),
+                    device: session.device,
+                    started_at: session.started_at,
+                    expires_at: session.expires_at,
+                    current: session.current,
+                })
+            })
+            .collect()
+    }
+
+    async fn close_session(&self, session: &SessionId) -> Result<(), GatewayError> {
+        let path = format!("/sessions/{}", session.0);
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn change_password(&self, current: &str, new: &str) -> Result<(), GatewayError> {
+        let body = write(&ChangePasswordBody {
+            current_password: current,
+            new_password: new,
+        })?;
+        send("PUT", "/account/password", Some(body))
+            .await
+            .map(|_| ())
+    }
+
+    async fn list_members(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Vec<OrganizationMember>, GatewayError> {
+        let path = organization_path(organization, "/members");
+        let body: MembersBody = read(&send("GET", &path, None).await?)?;
+        body.members
+            .into_iter()
+            .map(|member| {
+                Ok(OrganizationMember {
+                    role: organization_role(&member.role)?,
+                    account_id: AccountId(member.account_id),
+                    username: member.username,
+                    expelled: member.expelled,
+                    email: member.email,
+                })
+            })
+            .collect()
+    }
+
+    async fn team_code(&self, organization: &OrganizationId) -> Result<String, GatewayError> {
+        let path = organization_path(organization, "/team-code");
+        let body: TeamCodeBody = read(&send("GET", &path, None).await?)?;
+        Ok(body.team_code)
+    }
+
+    async fn regenerate_team_code(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<String, GatewayError> {
+        let path = organization_path(organization, "/team-code");
+        let body: TeamCodeBody = read(&send("POST", &path, None).await?)?;
+        Ok(body.team_code)
+    }
+
+    async fn issue_reset_code(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<IssuedResetCode, GatewayError> {
+        let path = organization_path(organization, &format!("/members/{username}/password-reset"));
+        let body: IssuedBody = read(&send("POST", &path, None).await?)?;
+        Ok(IssuedResetCode {
+            code: body.code,
+            expires_at: body.expires_at,
+        })
+    }
+
+    async fn expel(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<(), GatewayError> {
+        let path = organization_path(organization, &format!("/members/{username}/expulsion"));
+        send("POST", &path, None).await.map(|_| ())
+    }
+
+    async fn readmit(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<(), GatewayError> {
+        let path = organization_path(organization, &format!("/members/{username}/expulsion"));
+        send("DELETE", &path, None).await.map(|_| ())
     }
 
     async fn list_projects(
@@ -233,5 +538,84 @@ impl Gateway for HttpGateway {
         let body = write(&JoinBody { code })?;
         let joined: ProjectBody = read(&send("POST", &path, Some(body)).await?)?;
         joined.opened()
+    }
+
+    async fn list_project_members(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<ProjectMembership>, GatewayError> {
+        let path = project_path(organization, project, "/members");
+        let body: ProjectMembersBody = read(&send("GET", &path, None).await?)?;
+        body.members
+            .into_iter()
+            .map(|member| {
+                Ok(ProjectMembership {
+                    role: role(&member.role)?,
+                    account_id: AccountId(member.account_id),
+                })
+            })
+            .collect()
+    }
+
+    async fn add_project_member(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        member: &ProjectMembership,
+    ) -> Result<(), GatewayError> {
+        let path = project_path(organization, project, "/members");
+        let body = write(&AddMemberBody {
+            account_id: &member.account_id.0,
+            role: role_name(member.role),
+        })?;
+        send("POST", &path, Some(body)).await.map(|_| ())
+    }
+
+    async fn change_project_role(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        member: &ProjectMembership,
+    ) -> Result<(), GatewayError> {
+        let path = project_path(
+            organization,
+            project,
+            &format!("/members/{}", member.account_id.0),
+        );
+        let body = write(&RoleBody {
+            role: role_name(member.role),
+        })?;
+        send("PUT", &path, Some(body)).await.map(|_| ())
+    }
+
+    async fn remove_project_member(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        account: &AccountId,
+    ) -> Result<(), GatewayError> {
+        let path = project_path(organization, project, &format!("/members/{}", account.0));
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn project_code(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<String, GatewayError> {
+        let path = project_path(organization, project, "/code");
+        let body: CodeBody = read(&send("GET", &path, None).await?)?;
+        Ok(body.code)
+    }
+
+    async fn regenerate_project_code(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<String, GatewayError> {
+        let path = project_path(organization, project, "/code");
+        let body: CodeBody = read(&send("POST", &path, None).await?)?;
+        Ok(body.code)
     }
 }

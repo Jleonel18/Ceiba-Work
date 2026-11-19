@@ -240,6 +240,13 @@ impl OrganizationRepository for PostgresOrganizationRepository {
         Ok(RegisterMemberOutcome::Saved)
     }
 
+    async fn has_any(&self) -> Result<bool, StorageError> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM organization)")
+            .fetch_one(&self.pool)
+            .await
+            .map_err(storage_error)
+    }
+
     async fn find_by_id(&self, id: OrganizationId) -> Result<Option<Organization>, StorageError> {
         let row = sqlx::query(
             "SELECT id::text AS id, name, team_code, revision, created_at, updated_at

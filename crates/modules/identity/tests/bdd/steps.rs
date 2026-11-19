@@ -1973,6 +1973,10 @@ impl OrganizationRepository for InterruptedOrganizations<'_> {
         self.inner.find_by_id(id).await
     }
 
+    async fn has_any(&self) -> Result<bool, StorageError> {
+        self.inner.has_any().await
+    }
+
     async fn save_organization(
         &self,
         organization: &Organization,
@@ -2573,4 +2577,21 @@ async fn answer_hides_password(world: &mut IdentityWorld) {
 #[then("no ve ninguna cuenta")]
 async fn sees_no_account(world: &mut IdentityWorld) {
     assert!(my_account(world).is_none());
+}
+
+// ---------- whether the server already has an organization (E1-1, D36) ----------
+
+#[when(expr = "se pregunta si el servidor ya tiene organización")]
+async fn ask_server_status(world: &mut IdentityWorld) {
+    let status = ceiba_identity::application::ViewServerStatus::new(&organizations(world))
+        .execute()
+        .await
+        .unwrap();
+    world.server_status = Some(status);
+}
+
+#[then(regex = r"^la respuesta es que (todavía no|ya la tiene)$")]
+fn server_status_is(world: &mut IdentityWorld, answer: String) {
+    let status = world.server_status.expect("nobody asked about the server");
+    assert_eq!(status.founded, answer == "ya la tiene");
 }

@@ -148,3 +148,15 @@ Característica: Primera cuenta y organización del servidor
       | ana@@ejemplo.com       | no tiene un formato válido |
       | ana@ejem/plo.com       | no tiene un formato válido |
       | ana..lopez@ejemplo.com | no tiene un formato válido |
+
+  # Saber si el servidor ya tiene organización (D36): la interfaz lo pregunta
+  # al arrancar para llevar a fundar solo en un servidor nuevo.
+
+  Escenario: Un servidor nuevo todavía no tiene organización
+    Cuando se pregunta si el servidor ya tiene organización
+    Entonces la respuesta es que todavía no
+
+  Escenario: Después de fundar, el servidor ya tiene organización
+    Dado que "ana" ya creó la primera cuenta
+    Cuando se pregunta si el servidor ya tiene organización
+    Entonces la respuesta es que ya la tiene

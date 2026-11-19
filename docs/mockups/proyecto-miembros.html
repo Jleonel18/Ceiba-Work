@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ceiba Work · Miembros del proyecto (E3-1, E3-2, E3-5)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="../../apps/web/assets/style.css" />
+    <link rel="stylesheet" href="nuevo.css" />
+    <link rel="stylesheet" href="mock.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <a class="brand" href="#"><span class="mark"><i></i></span><span class="word">Ceiba Work</span></a>
+      <nav class="tabs" aria-label="Secciones"><a href="mis-proyectos.html" aria-current="page">Proyectos</a><a href="organizacion.html">Organización</a></nav>
+      <div class="user">
+        <div class="lang" role="group" aria-label="Idioma"><button type="button" aria-pressed="true">ES</button><button type="button" aria-pressed="false">EN</button></div>
+        <button class="who" type="button" aria-haspopup="menu" aria-expanded="false">
+          <span class="org"><span class="label">Taller Norte</span><b id="me">lucia.m</b></span>
+          <span class="av" aria-hidden="true" id="av">LM</span>
+          <svg class="chev" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="page two">
+      <aside class="side">
+        <div class="block" id="code-block">
+          <h2 class="label" id="code-title">Código del proyecto</h2>
+          <div class="codebox" aria-labelledby="code-title">
+            <span class="code-value">K7PM-XQ4R-9WTD</span>
+            <p>Quien sea de Taller Norte y lo tenga entra como miembro. A quien quitaste no le deja volver.</p>
+            <div class="row">
+              <button class="btn second small" type="button"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="4.5" y="4.5" width="8" height="8" rx="1.5"/><path d="M9.5 4.5V2.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>Copiar</button>
+              <button class="btn second small" type="button"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 7a5 5 0 1 1-1.5-3.5M12 1.5v3h-3"/></svg>Regenerar</button>
+            </div>
+          </div>
+        </div>
+        <div class="block">
+          <h2 class="label">Papeles</h2>
+          <div class="legend plain">
+            <span><i class="dot admin"></i>Admin: gestiona miembros</span>
+            <span><i class="dot member"></i>Miembro: trabaja en él</span>
+            <span><i class="dot ro"></i>Solo lectura: solo mira</span>
+          </div>
+        </div>
+      </aside>
+      <main>
+        <div class="proj-head">
+          <a class="back" href="mis-proyectos.html">← Mis proyectos</a>
+          <h1>Portal de clientes</h1>
+          <p class="meta"><span class="key">PC</span><span>Scrum</span><span id="my-role"><i class="dot admin"></i>Admin del proyecto</span></p>
+        </div>
+
+        <section class="section">
+          <div class="section-head">
+            <div><h2>Miembros</h2><p id="count">5 personas en el proyecto.</p></div>
+            <button class="btn go" type="button" id="add-btn"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 1v12M1 7h12"/></svg>Añadir miembro</button>
+          </div>
+          <div id="status" class="status" role="status"></div>
+          <table class="table stack">
+            <thead><tr class="label"><th scope="col" class="first">Nombre de usuario</th><th scope="col" class="role">Papel en el proyecto</th><th scope="col" class="act" id="act-col"><span class="sr-only">Acciones</span></th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </section>
+      </main>
+    </div>
+
+    <div class="scrim" id="scrim" hidden></div>
+    <dialog id="dlg" aria-labelledby="dlg-title" aria-describedby="dlg-help">
+      <form class="confirm" method="dialog" novalidate>
+        <div class="dlg-head">
+          <div><h2 id="dlg-title"></h2><p id="dlg-help"></p></div>
+          <button class="x" type="button" aria-label="Cerrar"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m2 2 10 10M12 2 2 12"/></svg></button>
+        </div>
+        <div class="dlg-body" id="dlg-body"></div>
+        <div class="dlg-foot" id="dlg-foot"></div>
+      </form>
+    </dialog>
+
+    <div class="mock" role="group" aria-label="Estado del mockup">
+      <span>Estado</span>
+      <button type="button" data-s="admin" aria-pressed="true">Admin</button>
+      <button type="button" data-s="member" aria-pressed="false">Miembro</button>
+      <button type="button" data-s="saving" aria-pressed="false">Cambiando papel</button>
+      <button type="button" data-s="last" aria-pressed="false">Último admin</button>
+      <button type="button" data-s="add" aria-pressed="false">Añadir</button>
+      <button type="button" data-s="add-none" aria-pressed="false">Añadir: no hay nadie</button>
+      <button type="button" data-s="remove" aria-pressed="false">Quitar</button>
+      <button type="button" data-s="removed" aria-pressed="false">Quitado</button>
+      <button type="button" data-s="regenerate" aria-pressed="false">Regenerar código</button>
+    </div>
+    <script src="mock.js"></script>
+    <script>
+      const PEOPLE = [["lucia.m", "admin"], ["andres.v", "admin"], ["pedro.r", "member"], ["sofia.g", "member"], ["mateo.c", "ro"]];
+      const WORD = { admin: "Admin del proyecto", member: "Miembro", ro: "Solo lectura" };
+      const pick = (name, role, busy) => `<span class="rolepick"><i class="dot ${role}"></i><select class="select" aria-label="Papel de ${name} en el proyecto"${busy ? ' aria-busy="true" disabled' : ""}>${
+        Object.entries(WORD).map(([k, w]) => `<option value="${k}"${k === role ? " selected" : ""}>${w}</option>`).join("")}</select></span>`;
+      function dialog(title, help, body, foot) {
+        document.getElementById("dlg-title").innerHTML = title;
+        document.getElementById("dlg-help").innerHTML = help;
+        document.getElementById("dlg-body").innerHTML = body;
+        document.getElementById("dlg-foot").innerHTML = foot;
+      }
+      const CANCEL = '<button class="btn second" type="button">Cancelar</button>';
+      mock((s) => {
+        const member = s === "member";
+        const me = member ? "sofia.g" : "lucia.m";
+        document.getElementById("me").textContent = me;
+        document.getElementById("av").textContent = member ? "SG" : "LM";
+        document.getElementById("code-block").hidden = member;
+        document.getElementById("add-btn").hidden = member;
+        document.getElementById("act-col").hidden = member;
+        document.getElementById("my-role").innerHTML = member ? '<i class="dot member"></i>Miembro' : '<i class="dot admin"></i>Admin del proyecto';
+        const people = s === "removed" ? PEOPLE.filter((p) => p[0] !== "pedro.r") : PEOPLE.map((p) => s === "saving" && p[0] === "pedro.r" ? [p[0], "ro"] : p);
+        document.getElementById("count").textContent = `${people.length} personas en el proyecto.`;
+        document.getElementById("rows").innerHTML = people.map(([name, role]) => {
+          const mine = name === me;
+          const cell = member ? `<i class="dot ${role}"></i>${WORD[role]}` : pick(name, role, s === "saving" && name === "pedro.r");
+          const act = member ? "" : `<td class="act"><button class="link-act" type="button">${mine ? "Salir" : "Quitar"}</button></td>`;
+          return `<tr class="${mine ? "mine" : ""}"><th scope="row" class="first name">${name}${mine ? '<span class="you">Tú</span>' : ""}</th><td class="role">${cell}</td>${act}</tr>`;
+        }).join("");
+        notice(s === "last" ? ["signal", "El proyecto necesita al menos un admin.", "Antes de dejar de ser admin o de salir, da el papel de admin a otra persona."]
+          : s === "removed" ? ["ro", "Quitaste a pedro.r del proyecto.", "El código del proyecto no le deja volver; solo un admin puede añadirlo otra vez."] : null, "status");
+
+        const modal = ["add", "add-none", "remove", "regenerate"].includes(s);
+        document.getElementById("scrim").hidden = !modal;
+        const dlg = document.getElementById("dlg");
+        if (modal) dlg.setAttribute("open", ""); else dlg.removeAttribute("open");
+        if (s === "add") dialog("Añadir a Portal de clientes", "Elige a alguien de Taller Norte y su papel en el proyecto.",
+          `<div class="field"><label class="label" for="who">Persona</label>
+             <select class="select full" id="who"><option>valeria.p</option><option>diego.h</option><option>tomas.l</option></select></div>
+           <fieldset class="field"><legend class="label">Papel</legend><div class="choices">
+             <label class="choice"><input type="radio" name="r" /><span><b><i class="dot admin"></i>Admin del proyecto</b>Gestiona miembros y el código del proyecto.</span></label>
+             <label class="choice"><input type="radio" name="r" checked /><span><b><i class="dot member"></i>Miembro</b>Trabaja en el proyecto.</span></label>
+             <label class="choice"><input type="radio" name="r" /><span><b><i class="dot ro"></i>Solo lectura</b>Puede mirarlo, sin cambiar nada.</span></label>
+           </div></fieldset>`,
+          CANCEL + '<button class="btn go" type="submit">Añadir</button>');
+        if (s === "add-none") dialog("Añadir a Portal de clientes", "Elige a alguien de Taller Norte y su papel en el proyecto.",
+          '<div class="notice"><i class="dot member"></i><span><b>Ya están todos.</b>Todas las personas activas de Taller Norte están en este proyecto. Quien se registre con el código del equipo podrá añadirse aquí.</span></div>',
+          '<button class="btn second" type="button">Cerrar</button>');
+        if (s === "remove") dialog("Quitar a pedro.r de Portal de clientes", "Deja de ver y de trabajar en el proyecto.",
+          '<p class="lead">El código del proyecto <b>no le deja volver</b>: solo un admin del proyecto puede añadirlo otra vez. Sigue en Taller Norte.</p>',
+          CANCEL + '<button class="btn go" type="submit">Quitar</button>');
+        if (s === "regenerate") dialog("Regenerar el código del proyecto", "El código actual deja de valer al momento.",
+          '<p class="lead">Nadie sale del proyecto. Quien aún no haya entrado necesitará el <b>código nuevo</b>.</p>',
+          CANCEL + '<button class="btn go" type="submit">Regenerar</button>');
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,196 @@
+/* Ceiba Work · «Manual de Ulm» (D32). Pieces new in the close of S3 (D36),
+   drawn on top of apps/web/assets/style.css so the mockups and the build
+   share one stylesheet. Tokens and components: DESIGN.md. */
+
+[hidden] { display: none !important; }
+
+/* ---------- entry: the split screens (E1-1, E1-2, E1-6) ---------- */
+.login .sub b { color: var(--ink); font-weight: 600; }
+.login .input.code input { font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; font-size: 18px; }
+.login .input.code input::placeholder { font-weight: 500; }
+.login .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 16px; }
+.login .pair .field { min-width: 0; }
+/* on a narrow screen the dark half is gone: the brand moves to the form's top */
+.login .top { align-items: center; }
+.login .top .brand.narrow { display: none; margin-right: auto; color: var(--ink); }
+.login .top .back { color: var(--ink-2); font-weight: 500; }
+.login .top .back:hover { color: var(--ink); }
+.login .rules { font-size: 13px; color: var(--ink-2); margin-top: 8px; text-wrap: pretty; }
+.login .owner-note { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--ink-2); margin: 4px 0 24px; }
+.login .owner-note .dot { margin: 5px 0 0; }
+
+/* ---------- top bar: the person's menu (E1-3) ---------- */
+.who {
+  display: flex; align-items: center; gap: 12px; border: 0; background: transparent; cursor: pointer;
+  padding: 4px 4px 4px 12px; border-radius: 10px; text-align: right;
+}
+.who:hover { background: var(--white); box-shadow: 0 0 0 1px var(--rule); }
+.who[aria-expanded="true"] { background: var(--white); box-shadow: 0 0 0 1px var(--rule); }
+.who .chev { color: var(--ink-3); }
+.menu {
+  position: fixed; z-index: 5; min-width: 240px; padding: 6px; border-radius: 10px; background: var(--white);
+  box-shadow: 0 0 0 1px var(--rule), 0 16px 32px -16px rgba(27,27,26,.35), 0 2px 4px rgba(27,27,26,.05);
+  animation: rise .18s cubic-bezier(.16,1,.3,1);
+}
+.menu .menu-head { padding: 10px 12px 12px; border-bottom: 1px solid var(--rule-soft); margin-bottom: 6px; line-height: 1.3; }
+.menu .menu-head b { display: block; font-weight: 600; }
+.menu .menu-head span { font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.menu [role="menuitem"] {
+  display: flex; align-items: center; gap: 10px; width: 100%; height: 40px; padding: 0 12px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--ink); font-weight: 500; text-decoration: none; cursor: pointer; text-align: left;
+}
+.menu [role="menuitem"]:hover, .menu [role="menuitem"]:focus-visible { background: var(--panel); outline: 0; }
+.menu [role="menuitem"] svg { color: var(--ink-2); flex: none; }
+.menu hr { border: 0; border-top: 1px solid var(--rule-soft); margin: 6px 0; }
+/* on a narrow screen the language selector moves from the bar into the menu */
+.menu .lang-row { display: none; align-items: center; justify-content: space-between; padding: 6px 12px; color: var(--ink-2); font-size: 14px; }
+
+/* ---------- a section inside a working screen ---------- */
+.section { margin-top: 40px; }
+.section:first-of-type { margin-top: 0; }
+.section-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
+.section-head h2 { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; }
+.section-head p { color: var(--ink-2); margin-top: 4px; font-size: 14px; }
+.wide-page { padding: 40px 32px 48px; max-width: 1040px; }
+.page.two main, .wide-page { min-width: 0; }
+
+/* table cells that are not the first column */
+.table .muted { color: var(--ink-2); }
+.table .when { width: 170px; color: var(--ink-2); }
+.table .state { width: 150px; }
+.table .orgrole { width: 120px; color: var(--ink-2); }
+.table .act { width: 96px; padding-right: 24px !important; text-align: right; }
+.table .first { width: auto !important; }
+.table tr.mine { background: #fbfaf6; }
+.table .narrow-role { display: none; font-size: 13px; font-weight: 400; color: var(--ink-2); }
+.table .you { margin-left: 8px; font-size: 11px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-3); }
+.table tr.gone td, .table tr.gone th { color: var(--ink-3); }
+.table tr.gone .name { color: var(--ink-2); }
+
+/* the small button of a row that opens its menu */
+.more {
+  width: 32px; height: 32px; border-radius: 6px; border: 0; background: transparent; color: var(--ink-2);
+  display: inline-grid; place-items: center; cursor: pointer;
+}
+.more:hover, .more[aria-expanded="true"] { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--rule); }
+.more:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+/* a text action at the end of a row: «Cerrar», «Quitar» */
+.link-act { color: var(--ink); font-weight: 600; background: none; border: 0; padding: 6px 0; cursor: pointer; }
+.link-act:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--orange); }
+
+/* ---------- a code to share: team code (E1-8), project code (E3-5) ---------- */
+.codebox {
+  border-radius: 10px; background: var(--white); padding: 16px;
+  box-shadow: 0 0 0 1px var(--rule); display: grid; gap: 12px;
+}
+.codebox .code-value { font-size: 18px; font-weight: 700; letter-spacing: .05em; white-space: nowrap; }
+.codebox .code-value.hidden { color: var(--ink-3); letter-spacing: .3em; }
+.codebox p { font-size: 13px; color: var(--ink-2); text-wrap: pretty; }
+.codebox .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn.small { padding: 7px 10px; font-size: 14px; gap: 7px; border-radius: 6px; }
+.copied { font-size: 13px; color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; }
+.copied .dot { margin: 0; }
+.side .block + .block { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--rule); }
+.side .block h2 { margin-bottom: 12px; }
+.legend.plain { margin: 0; padding: 0; border: 0; }
+
+/* the code shown once (E1-6), in its dialog */
+.secret {
+  border-radius: 10px; background: var(--panel); box-shadow: 0 0 0 1px var(--rule);
+  padding: 20px; display: grid; gap: 8px; justify-items: start;
+}
+.secret .code-value { font-size: 18px; font-weight: 600; letter-spacing: .06em; word-spacing: .35em; line-height: 1.7; overflow-wrap: anywhere; }
+.secret span { font-size: 13px; color: var(--ink-2); }
+
+/* ---------- a form inside a section (E1-4) ---------- */
+.formcard {
+  background: var(--white); border-radius: 12px; padding: 28px 32px; max-width: 560px;
+  box-shadow: 0 0 0 1px var(--rule);
+}
+.formcard .field { display: grid; gap: 8px; margin-bottom: 20px; }
+.formcard .field .err, .formcard .field .help { margin-top: 0; }
+.formcard .foot { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.formcard .notice { margin-bottom: 20px; }
+.pw { position: relative; }
+.pw .input { padding-right: 52px; }
+.pw .eye { position: absolute; right: 9px; top: 9px; border: 0; background: transparent; color: var(--ink-2); display: grid; place-items: center; width: 32px; height: 32px; border-radius: 6px; cursor: pointer; }
+
+/* status above the content: something just happened */
+.status { margin-bottom: 20px; }
+
+/* ---------- the role of a project member, chosen in its row (E3-2) ---------- */
+.select {
+  appearance: none; height: 40px; border-radius: 8px; border: 1px solid var(--rule); background: var(--white);
+  font: inherit; color: var(--ink); padding: 0 36px 0 34px; cursor: pointer; max-width: 100%;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23646460' stroke-width='1.6'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 12px center;
+}
+.select:hover { border-color: var(--grey-dot); }
+.select:focus { outline: 0; border-color: var(--ink); box-shadow: 0 0 0 3px rgba(194,76,28,.18); }
+.select[aria-busy="true"] { color: var(--ink-3); cursor: progress; }
+.rolepick { position: relative; display: inline-block; }
+.rolepick .dot { position: absolute; left: 13px; top: 15px; margin: 0; pointer-events: none; }
+.select.full { width: 100%; height: 50px; padding-left: 14px; font-size: 16px; }
+
+/* the three roles as choices in a dialog (E3-1) */
+.choices { display: grid; gap: 8px; }
+.choice {
+  display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 10px; cursor: pointer;
+  background: var(--white); box-shadow: 0 0 0 1px var(--rule); color: var(--ink-2); font-size: 14px;
+}
+.choice b { display: flex; align-items: center; color: var(--ink); font-weight: 600; font-size: 15px; }
+.choice:has(input:checked) { box-shadow: 0 0 0 1px var(--ink); }
+.choice input { appearance: none; width: 18px; height: 18px; margin: 2px 0 0; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 2px var(--rule); }
+.choice input:checked { box-shadow: inset 0 0 0 2px var(--ink); background: radial-gradient(circle, var(--ink) 0 4px, transparent 4.5px); }
+.choice input:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+
+/* the project's own header (E3-1) */
+.proj-head { margin-bottom: 32px; }
+.proj-head .back { display: inline-block; color: var(--ink-2); text-decoration: none; font-weight: 500; margin-bottom: 20px; }
+.proj-head .back:hover { color: var(--ink); }
+.proj-head h1 { overflow-wrap: anywhere; }
+.proj-head .meta { display: flex; gap: 16px; align-items: center; color: var(--ink-2); margin-top: 10px; flex-wrap: wrap; }
+.proj-head .meta .key { font-weight: 700; letter-spacing: .04em; color: var(--ink); }
+.ptabs { display: flex; gap: 4px; margin-top: 24px; border-bottom: 1px solid var(--rule); }
+.ptabs a { padding: 10px 2px; margin-right: 20px; color: var(--ink-2); text-decoration: none; font-weight: 500; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.ptabs a[aria-current] { color: var(--ink); border-bottom-color: var(--ink); }
+
+/* a dialog that confirms or shows one thing */
+dialog form.confirm { width: 480px; max-width: 100%; }
+.dlg-body .lead { color: var(--ink-2); }
+.dlg-body .lead b { color: var(--ink); font-weight: 600; }
+
+@media (max-width: 900px) {
+  .login .pair { grid-template-columns: minmax(0, 1fr); }
+  .login .top .brand.narrow { display: inline-flex; }
+  /* hidden from sight, not from screen readers: it names the button */
+  .who .org { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .menu .lang-row { display: flex; }
+  .menu { right: 16px !important; left: 16px; }
+  .who { padding: 4px; }
+  .wide-page { padding: 24px 16px 40px; }
+  .table .when, .table .orgrole.wide-only, .table .wide-only { display: none; }
+  .table .state { width: 112px; }
+  .table .act { width: 76px; padding-right: 16px !important; }
+  .table .you { display: block; margin: 2px 0 0; }
+  .table .narrow-role { display: block; }
+  .table .orgrole { display: none; }
+  .bar .brand .word, .bar > .user > .lang { display: none; }
+  .bar { gap: 12px; }
+  .tabs a { padding: 8px 10px; }
+  .formcard { padding: 20px; }
+  .proj-head { margin-bottom: 24px; }
+  .page.two .side { order: 2; }
+  .section-head .btn { width: 100%; }
+  /* a table whose rows stack: name and action, then the role below */
+  .table.stack thead { display: none; }
+  .table.stack tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px 12px; padding: 14px 16px; border-top: 1px solid var(--rule-soft); }
+  .table.stack tbody tr:first-child { border-top: 0; }
+  .table.stack th, .table.stack td { height: auto; padding: 0 !important; border: 0; width: auto !important; }
+  .table.stack td.role { grid-column: 1 / -1; grid-row: 2; }
+  .table.stack .rolepick, .table.stack .select { width: 100%; }
+}
+
+/* a link drawn as a button */
+a.btn { text-decoration: none; }

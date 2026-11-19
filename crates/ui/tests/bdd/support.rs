@@ -1,14 +1,16 @@
-//! Test doubles: a fake system behind the `Gateway` port and the browser
-//! storage in memory.
+//! Test doubles: a fake system behind the `Gateway` port, the browser
+//! storage and the clipboard in memory.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ceiba_ui::gateway::{
-    Gateway, GatewayError, Me, MyOrganization, NewProject, OpenedProject, OrganizationId,
-    ProjectId, ProjectRole, ProjectSummary,
+    AccountId, Gateway, GatewayError, IssuedResetCode, Me, MyOrganization, NewAccount,
+    NewOrganization, NewProject, OpenedProject, OrganizationId, OrganizationMember,
+    OrganizationRole, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
+    SessionId, SessionInfo, SessionStatus,
 };
-use ceiba_ui::{Language, Storage};
+use ceiba_ui::{Clipboard, Language, Storage};
 
 /// The password every account of the scenarios has unless one is given.
 pub const DEFAULT_PASSWORD: &str = "correcta-larga-1";
@@ -16,19 +18,63 @@ pub const DEFAULT_PASSWORD: &str = "correcta-larga-1";
 /// A call of the gateway, to count and to fail on purpose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Call {
+    Server,
+    Found,
+    Register,
+    CompleteReset,
     LogIn,
+    LogOut,
     Me,
+    ListSessions,
+    CloseSession,
+    ChangePassword,
+    ListMembers,
+    TeamCode,
+    RegenerateTeamCode,
+    IssueResetCode,
+    Expel,
+    Readmit,
     ListProjects,
     OpenProject,
     CreateProject,
     JoinProject,
+    ListProjectMembers,
+    AddProjectMember,
+    ChangeProjectRole,
+    RemoveProjectMember,
+    ProjectCode,
+    RegenerateProjectCode,
+}
+
+/// The account of a username, as the fake API names it: `id-<username>`,
+/// so a step can go from one to the other.
+pub fn account_of(username: &str) -> AccountId {
+    AccountId(format!("id-{username}"))
+}
+
+pub fn username_of(account: &AccountId) -> String {
+    account
+        .0
+        .strip_prefix("id-")
+        .unwrap_or(&account.0)
+        .to_owned()
 }
 
 #[derive(Debug, Clone)]
 pub struct FakeAccount {
     pub password: String,
+    pub email: String,
+    pub role: OrganizationRole,
     /// Organization name → expelled.
     pub organizations: BTreeMap<String, bool>,
+}
+
+#[derive(Debug, Clone)]
+pub struct FakeSession {
+    pub id: String,
+    pub username: String,
+    pub device: Option<String>,
+    pub status: SessionStatus,
 }
 
 #[derive(Debug, Clone)]
@@ -49,12 +95,26 @@ pub struct FakeProject {
 #[derive(Debug, Default)]
 pub struct FakeServer {
     pub organizations: RefCell<BTreeMap<String, OrganizationId>>,
+    pub team_codes: RefCell<BTreeMap<String, String>>,
     pub accounts: RefCell<BTreeMap<String, FakeAccount>>,
     pub projects: RefCell<Vec<FakeProject>>,
     /// The account of this browser's session, if it has one.
     pub session: RefCell<Option<String>>,
+    /// The session of this browser among `sessions`.
+    pub browser_session: RefCell<Option<String>>,
+    pub sessions: RefCell<Vec<FakeSession>>,
+    /// One-time codes not used yet → their account.
+    pub reset_codes: RefCell<HashMap<String, String>>,
+    /// The code the last use of a one-time code sent.
+    pub sent_reset_code: RefCell<Option<String>>,
+    pub next_reset_code: RefCell<Option<String>>,
+    pub next_team_code: RefCell<Option<String>>,
+    pub next_project_code: RefCell<Option<String>>,
     pub calls: RefCell<Vec<Call>>,
     pub failures: RefCell<HashMap<Call, GatewayError>>,
+    /// Calls the server carries out but whose answer never reaches the
+    /// browser: it sees them fail as unreachable.
+    pub lost: RefCell<Vec<Call>>,
     next_id: Cell<u32>,
 }
 
@@ -68,6 +128,9 @@ impl FakeServer {
     pub fn add_organization(&self, name: &str) {
         let id = OrganizationId(self.new_id());
         self.organizations.borrow_mut().insert(name.to_owned(), id);
+        self.team_codes
+            .borrow_mut()
+            .insert(name.to_owned(), "AAAA-BBBB-CCCC".to_owned());
     }
 
     pub fn add_account(&self, username: &str, organization: &str, password: &str) {
@@ -76,10 +139,20 @@ impl FakeServer {
             .entry(username.to_owned())
             .or_insert_with(|| FakeAccount {
                 password: password.to_owned(),
+                email: format!("{username}@ejemplo.test"),
+                role: OrganizationRole::Member,
                 organizations: BTreeMap::new(),
             });
         account.password = password.to_owned();
         account.organizations.insert(organization.to_owned(), false);
+    }
+
+    pub fn with_account<R>(&self, username: &str, change: impl FnOnce(&mut FakeAccount) -> R) -> R {
+        let mut accounts = self.accounts.borrow_mut();
+        let account = accounts
+            .get_mut(username)
+            .unwrap_or_else(|| panic!("no account {username:?}"));
+        change(account)
     }
 
     pub fn add_project(&self, organization: &str, key: &str, name: &str) -> ProjectId {
@@ -121,6 +194,20 @@ impl FakeServer {
         change(project)
     }
 
+    /// Opens a session for `username` in this browser, from `device`.
+    pub fn open_session(&self, username: &str, device: Option<&str>) -> String {
+        let id = self.new_id();
+        self.sessions.borrow_mut().push(FakeSession {
+            id: id.clone(),
+            username: username.to_owned(),
+            device: device.map(str::to_owned),
+            status: SessionStatus::Active,
+        });
+        *self.session.borrow_mut() = Some(username.to_owned());
+        *self.browser_session.borrow_mut() = Some(id.clone());
+        id
+    }
+
     /// The next call of this kind fails with `error`, once.
     pub fn fail_next(&self, call: Call, error: GatewayError) {
         self.failures.borrow_mut().insert(call, error);
@@ -142,16 +229,41 @@ impl FakeServer {
         }
     }
 
+    /// The answer to a call already carried out, unless it is lost on its
+    /// way back.
+    fn answer(&self, call: Call) -> Result<(), GatewayError> {
+        let mut lost = self.lost.borrow_mut();
+        match lost.iter().position(|one| *one == call) {
+            Some(index) => {
+                lost.remove(index);
+                Err(GatewayError::Unreachable)
+            }
+            None => Ok(()),
+        }
+    }
+
     fn code(code: &str) -> GatewayError {
         GatewayError::Code(code.to_owned())
     }
 
-    /// The account of the session, or `invalid_session`.
+    /// The account of the session, or `invalid_session`: the session of
+    /// this browser must still be active, as the server checks (E1-3).
     fn signed_in(&self) -> Result<String, GatewayError> {
-        self.session
+        let username = self
+            .session
             .borrow()
             .clone()
-            .ok_or_else(|| Self::code("invalid_session"))
+            .ok_or_else(|| Self::code("invalid_session"))?;
+        let current = self.browser_session.borrow().clone();
+        let active = self.sessions.borrow().iter().any(|session| {
+            Some(&session.id) == current.as_ref()
+                && session.username == username
+                && session.status == SessionStatus::Active
+        });
+        if !active {
+            return Err(Self::code("invalid_session"));
+        }
+        Ok(username)
     }
 
     /// The name of the organization `id`, if the account works in it; one
@@ -175,26 +287,162 @@ impl FakeServer {
         }
     }
 
-    fn opened(project: &FakeProject, role: ProjectRole) -> OpenedProject {
+    /// The signed-in account, its organization's name and its role there.
+    fn acting(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<(String, String, OrganizationRole), GatewayError> {
+        let username = self.signed_in()?;
+        let name = self.organization_of(&username, organization)?;
+        let role = self.accounts.borrow()[&username].role;
+        Ok((username, name, role))
+    }
+
+    /// Like [`Self::acting`], for what only the owner and the admins do.
+    fn managing(&self, organization: &OrganizationId) -> Result<String, GatewayError> {
+        let (username, name, role) = self.acting(organization)?;
+        if !role.manages_members() {
+            return Err(Self::code("not_allowed"));
+        }
+        let _ = username;
+        Ok(name)
+    }
+
+    fn opened(project: &FakeProject, role: ProjectRole, template: bool) -> OpenedProject {
         OpenedProject {
             id: project.id.clone(),
             key: project.key.clone(),
             name: project.name.clone(),
+            template: template.then_some(ProjectTemplate::Scrum),
             role,
         }
+    }
+
+    fn taken(&self, username: &str, email: &str) -> Result<(), GatewayError> {
+        let accounts = self.accounts.borrow();
+        if accounts.contains_key(username) {
+            return Err(Self::code("username_taken"));
+        }
+        if accounts.values().any(|account| account.email == email) {
+            return Err(Self::code("email_taken"));
+        }
+        Ok(())
+    }
+
+    /// The project of the organization, with the signed-in account's role.
+    fn project_role(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<(String, ProjectRole), GatewayError> {
+        let (username, name, _) = self.acting(organization)?;
+        let projects = self.projects.borrow();
+        let found = projects
+            .iter()
+            .find(|candidate| candidate.id == *project && candidate.organization == name)
+            .ok_or_else(|| Self::code("project_not_found"))?;
+        let role = found
+            .members
+            .get(&username)
+            .copied()
+            .ok_or_else(|| Self::code("project_not_found"))?;
+        Ok((username, role))
+    }
+
+    fn administering(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<String, GatewayError> {
+        let (username, role) = self.project_role(organization, project)?;
+        if role != ProjectRole::Admin {
+            return Err(Self::code("not_allowed"));
+        }
+        Ok(username)
+    }
+
+    fn generated(next: &RefCell<Option<String>>, fallback: String) -> String {
+        next.borrow_mut().take().unwrap_or(fallback)
     }
 }
 
 /// Codes are compared as the server does: upper case, without dashes.
 fn normalized_code(code: &str) -> String {
     code.chars()
-        .filter(|character| *character != '-')
+        .filter(|character| *character != '-' && !character.is_whitespace())
         .flat_map(char::to_uppercase)
         .collect()
 }
 
 impl Gateway for FakeServer {
-    async fn log_in(&self, username: &str, password: &str) -> Result<(), GatewayError> {
+    async fn server_founded(&self) -> Result<bool, GatewayError> {
+        self.enter(Call::Server)?;
+        Ok(!self.organizations.borrow().is_empty())
+    }
+
+    async fn found_organization(&self, organization: &NewOrganization) -> Result<(), GatewayError> {
+        self.enter(Call::Found)?;
+        if !self.organizations.borrow().is_empty() {
+            return Err(Self::code("registration_closed"));
+        }
+        self.add_organization(&organization.organization_name);
+        self.add_account(
+            &organization.username,
+            &organization.organization_name,
+            &organization.password,
+        );
+        self.with_account(&organization.username, |account| {
+            account.email = organization.email.clone();
+            account.role = OrganizationRole::Owner;
+        });
+        Ok(())
+    }
+
+    async fn register(&self, account: &NewAccount) -> Result<(), GatewayError> {
+        self.enter(Call::Register)?;
+        let wanted = normalized_code(&account.team_code);
+        let organization = self
+            .team_codes
+            .borrow()
+            .iter()
+            .find(|(_, code)| normalized_code(code) == wanted)
+            .map(|(name, _)| name.clone())
+            .ok_or_else(|| Self::code("invalid_team_code"))?;
+        self.taken(&account.username, &account.email)?;
+        self.add_account(&account.username, &organization, &account.password);
+        self.with_account(&account.username, |created| {
+            created.email = account.email.clone();
+        });
+        Ok(())
+    }
+
+    async fn complete_password_reset(
+        &self,
+        code: &str,
+        password: &str,
+    ) -> Result<(), GatewayError> {
+        *self.sent_reset_code.borrow_mut() = Some(code.to_owned());
+        self.enter(Call::CompleteReset)?;
+        let username = self
+            .reset_codes
+            .borrow_mut()
+            .remove(code)
+            .ok_or_else(|| Self::code("invalid_reset_code"))?;
+        self.with_account(&username, |account| account.password = password.to_owned());
+        for session in self.sessions.borrow_mut().iter_mut() {
+            if session.username == username && session.status == SessionStatus::Active {
+                session.status = SessionStatus::Revoked;
+            }
+        }
+        Ok(())
+    }
+
+    async fn log_in(
+        &self,
+        username: &str,
+        password: &str,
+        device: Option<&str>,
+    ) -> Result<(), GatewayError> {
         self.enter(Call::LogIn)?;
         let matches = self
             .accounts
@@ -204,7 +452,20 @@ impl Gateway for FakeServer {
         if !matches {
             return Err(Self::code("invalid_credentials"));
         }
-        *self.session.borrow_mut() = Some(username.to_owned());
+        self.open_session(username, device);
+        Ok(())
+    }
+
+    async fn log_out(&self) -> Result<(), GatewayError> {
+        self.enter(Call::LogOut)?;
+        if let Some(current) = self.browser_session.borrow_mut().take() {
+            for session in self.sessions.borrow_mut().iter_mut() {
+                if session.id == current {
+                    session.status = SessionStatus::Revoked;
+                }
+            }
+        }
+        *self.session.borrow_mut() = None;
         Ok(())
     }
 
@@ -217,17 +478,167 @@ impl Gateway for FakeServer {
             .get(&username)
             .ok_or_else(|| Self::code("invalid_session"))?;
         Ok(Me {
+            account_id: account_of(&username),
             username: username.clone(),
+            email: Some(account.email.clone()),
             organizations: account
                 .organizations
                 .iter()
                 .map(|(name, expelled)| MyOrganization {
                     id: organizations[name].clone(),
                     name: name.clone(),
+                    role: account.role,
                     expelled: *expelled,
                 })
                 .collect(),
         })
+    }
+
+    async fn list_sessions(&self) -> Result<Vec<SessionInfo>, GatewayError> {
+        self.enter(Call::ListSessions)?;
+        let username = self.signed_in()?;
+        let current = self.browser_session.borrow().clone();
+        let mut sessions: Vec<SessionInfo> = self
+            .sessions
+            .borrow()
+            .iter()
+            .filter(|session| session.username == username)
+            .map(|session| SessionInfo {
+                id: SessionId(session.id.clone()),
+                device: session.device.clone(),
+                status: session.status,
+                started_at: "2026-11-18T09:12:00Z".to_owned(),
+                expires_at: "2026-12-18T09:12:00Z".to_owned(),
+                current: Some(&session.id) == current.as_ref(),
+            })
+            .collect();
+        // Active first, as the API gives them.
+        sessions.sort_by_key(|session| session.status != SessionStatus::Active);
+        Ok(sessions)
+    }
+
+    async fn close_session(&self, session: &SessionId) -> Result<(), GatewayError> {
+        self.enter(Call::CloseSession)?;
+        let username = self.signed_in()?;
+        let mut sessions = self.sessions.borrow_mut();
+        let found = sessions
+            .iter_mut()
+            .find(|one| one.id == session.0 && one.username == username)
+            .ok_or_else(|| Self::code("session_not_found"))?;
+        found.status = SessionStatus::Revoked;
+        Ok(())
+    }
+
+    async fn change_password(&self, current: &str, new: &str) -> Result<(), GatewayError> {
+        self.enter(Call::ChangePassword)?;
+        let username = self.signed_in()?;
+        let right = self.accounts.borrow()[&username].password == current;
+        if !right {
+            return Err(Self::code("wrong_current_password"));
+        }
+        self.with_account(&username, |account| account.password = new.to_owned());
+        let mine = self.browser_session.borrow().clone();
+        for session in self.sessions.borrow_mut().iter_mut() {
+            if session.username == username
+                && Some(&session.id) != mine.as_ref()
+                && session.status == SessionStatus::Active
+            {
+                session.status = SessionStatus::Revoked;
+            }
+        }
+        Ok(())
+    }
+
+    async fn list_members(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Vec<OrganizationMember>, GatewayError> {
+        self.enter(Call::ListMembers)?;
+        let (me, name, role) = self.acting(organization)?;
+        let manages = role.manages_members();
+        Ok(self
+            .accounts
+            .borrow()
+            .iter()
+            .filter_map(|(username, account)| {
+                let expelled = *account.organizations.get(&name)?;
+                (manages || !expelled).then(|| OrganizationMember {
+                    account_id: account_of(username),
+                    username: username.clone(),
+                    role: account.role,
+                    expelled,
+                    email: (manages || *username == me).then(|| account.email.clone()),
+                })
+            })
+            .collect())
+    }
+
+    async fn team_code(&self, organization: &OrganizationId) -> Result<String, GatewayError> {
+        self.enter(Call::TeamCode)?;
+        let name = self.managing(organization)?;
+        Ok(self.team_codes.borrow()[&name].clone())
+    }
+
+    async fn regenerate_team_code(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<String, GatewayError> {
+        self.enter(Call::RegenerateTeamCode)?;
+        let name = self.managing(organization)?;
+        let code = Self::generated(&self.next_team_code, "ZZZZ-YYYY-XXXX".to_owned());
+        self.team_codes.borrow_mut().insert(name, code.clone());
+        Ok(code)
+    }
+
+    async fn issue_reset_code(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<IssuedResetCode, GatewayError> {
+        self.enter(Call::IssueResetCode)?;
+        self.managing(organization)?;
+        let code = Self::generated(&self.next_reset_code, self.new_id());
+        self.reset_codes
+            .borrow_mut()
+            .insert(code.clone(), username.to_owned());
+        Ok(IssuedResetCode {
+            code,
+            expires_at: "2026-11-19T10:42:00Z".to_owned(),
+        })
+    }
+
+    async fn expel(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::Expel)?;
+        let name = self.managing(organization)?;
+        self.with_account(username, |account| {
+            account.organizations.insert(name.clone(), true)
+        });
+        // Out of every project of the organization too (D25). No admin
+        // removed them from a project, so they are not marked `removed`:
+        // readmitted, the project code lets them in again (D33).
+        for project in self.projects.borrow_mut().iter_mut() {
+            if project.organization == name {
+                project.members.remove(username);
+            }
+        }
+        Ok(())
+    }
+
+    async fn readmit(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::Readmit)?;
+        let name = self.managing(organization)?;
+        self.with_account(username, |account| {
+            account.organizations.insert(name, false)
+        });
+        Ok(())
     }
 
     async fn list_projects(
@@ -261,19 +672,13 @@ impl Gateway for FakeServer {
         project: &ProjectId,
     ) -> Result<OpenedProject, GatewayError> {
         self.enter(Call::OpenProject)?;
-        let username = self.signed_in()?;
-        let name = self.organization_of(&username, organization)?;
-        self.projects
-            .borrow()
+        let (_, role) = self.project_role(organization, project)?;
+        let projects = self.projects.borrow();
+        let found = projects
             .iter()
-            .find(|candidate| candidate.id == *project && candidate.organization == name)
-            .and_then(|found| {
-                found
-                    .members
-                    .get(&username)
-                    .map(|role| Self::opened(found, *role))
-            })
-            .ok_or_else(|| Self::code("project_not_found"))
+            .find(|candidate| candidate.id == *project)
+            .ok_or_else(|| Self::code("project_not_found"))?;
+        Ok(Self::opened(found, role, true))
     }
 
     async fn create_project(
@@ -324,7 +729,135 @@ impl Gateway for FakeServer {
             return Err(Self::code("removed_from_project"));
         }
         project.members.insert(username, ProjectRole::Member);
-        Ok(Self::opened(project, ProjectRole::Member))
+        Ok(Self::opened(project, ProjectRole::Member, false))
+    }
+
+    async fn list_project_members(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<ProjectMembership>, GatewayError> {
+        self.enter(Call::ListProjectMembers)?;
+        self.project_role(organization, project)?;
+        Ok(self.with_project_id(project, |found| {
+            found
+                .members
+                .iter()
+                .map(|(username, role)| ProjectMembership {
+                    account_id: account_of(username),
+                    role: *role,
+                })
+                .collect()
+        }))
+    }
+
+    async fn add_project_member(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        member: &ProjectMembership,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::AddProjectMember)?;
+        self.administering(organization, project)?;
+        let username = username_of(&member.account_id);
+        self.with_project_id(project, |found| {
+            if found.members.contains_key(&username) {
+                return Err(Self::code("already_project_member"));
+            }
+            found.removed.remove(&username);
+            found.members.insert(username, member.role);
+            Ok(())
+        })
+    }
+
+    async fn change_project_role(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        member: &ProjectMembership,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::ChangeProjectRole)?;
+        self.administering(organization, project)?;
+        let username = username_of(&member.account_id);
+        self.with_project_id(project, |found| {
+            let current = *found
+                .members
+                .get(&username)
+                .ok_or_else(|| Self::code("project_member_not_found"))?;
+            let admins = found
+                .members
+                .values()
+                .filter(|role| **role == ProjectRole::Admin)
+                .count();
+            if current == ProjectRole::Admin && member.role != ProjectRole::Admin && admins == 1 {
+                return Err(Self::code("last_project_admin"));
+            }
+            found.members.insert(username, member.role);
+            Ok(())
+        })?;
+        self.answer(Call::ChangeProjectRole)
+    }
+
+    async fn remove_project_member(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        account: &AccountId,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::RemoveProjectMember)?;
+        let actor = self.administering(organization, project)?;
+        let username = username_of(account);
+        self.with_project_id(project, |found| {
+            let current = *found
+                .members
+                .get(&username)
+                .ok_or_else(|| Self::code("project_member_not_found"))?;
+            let admins = found
+                .members
+                .values()
+                .filter(|role| **role == ProjectRole::Admin)
+                .count();
+            if current == ProjectRole::Admin && admins == 1 {
+                return Err(Self::code("last_project_admin"));
+            }
+            found.members.remove(&username);
+            if username != actor {
+                found.removed.insert(username);
+            }
+            Ok(())
+        })
+    }
+
+    async fn project_code(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<String, GatewayError> {
+        self.enter(Call::ProjectCode)?;
+        self.administering(organization, project)?;
+        Ok(self.with_project_id(project, |found| {
+            found
+                .code
+                // One code per project, as on the server: a shared one
+                // would let a code open another project.
+                .get_or_insert_with(|| {
+                    let id = self.new_id();
+                    format!("QQQQ-WWWW-{}", &id[id.len() - 4..])
+                })
+                .clone()
+        }))
+    }
+
+    async fn regenerate_project_code(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<String, GatewayError> {
+        self.enter(Call::RegenerateProjectCode)?;
+        self.administering(organization, project)?;
+        let code = Self::generated(&self.next_project_code, "RRRR-TTTT-YYYY".to_owned());
+        self.with_project_id(project, |found| found.code = Some(code.clone()));
+        Ok(code)
     }
 }
 
@@ -374,5 +907,18 @@ impl Storage for MemoryStorage {
         if !self.broken.get() {
             self.language.set(Some(language));
         }
+    }
+}
+
+/// The clipboard, in memory.
+#[derive(Debug, Default)]
+pub struct MemoryClipboard {
+    pub text: RefCell<Option<String>>,
+}
+
+impl Clipboard for MemoryClipboard {
+    async fn copy(&self, text: &str) -> bool {
+        *self.text.borrow_mut() = Some(text.to_owned());
+        true
     }
 }

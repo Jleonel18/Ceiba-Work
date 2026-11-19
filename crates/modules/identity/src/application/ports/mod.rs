@@ -182,6 +182,10 @@ pub trait OrganizationRepository {
         id: OrganizationId,
     ) -> impl Future<Output = Result<Option<Organization>, StorageError>> + Send;
 
+    /// Whether the server already has an organization (D36): the interface
+    /// asks before anyone signs in, to offer founding only on a new server.
+    fn has_any(&self) -> impl Future<Output = Result<bool, StorageError>> + Send;
+
     /// Saves the changes of an organization that is already stored, with
     /// the events they produced, in one transaction. Its members are not
     /// touched.

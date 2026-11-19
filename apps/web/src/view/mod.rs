@@ -1,14 +1,18 @@
 //! The views: they read the state of the `Store` and send it messages; they
 //! decide nothing (D34).
 
+mod account;
 mod dialogs;
+mod entry;
 mod login;
+mod organization;
 mod project;
 mod projects;
 
 use ceiba_ui::{Msg, Route, Screen};
 use leptos::ev;
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
 
 use crate::address;
 use crate::store::Store;
@@ -20,6 +24,9 @@ use crate::texts::{self, Notice};
 enum Kind {
     Starting,
     Login,
+    Entry(ceiba_ui::screens::entry::EntryKind),
+    Account,
+    Organization,
     Projects,
     Project,
     NotInOrganization,
@@ -45,6 +52,9 @@ pub fn Root() -> impl IntoView {
         store.with(|app| match app.screen() {
             Screen::Starting => Kind::Starting,
             Screen::Login(_) => Kind::Login,
+            Screen::Entry(form) => Kind::Entry(form.kind()),
+            Screen::Account(_) => Kind::Account,
+            Screen::Organization(_) => Kind::Organization,
             Screen::Projects(_) => Kind::Projects,
             Screen::Project(_) => Kind::Project,
             Screen::NotInOrganization { .. } => Kind::NotInOrganization,
@@ -53,6 +63,9 @@ pub fn Root() -> impl IntoView {
     move || match kind.get() {
         Kind::Starting => view! { <div class="starting" aria-busy="true"></div> }.into_any(),
         Kind::Login => view! { <login::LoginScreen/> }.into_any(),
+        Kind::Entry(_) => view! { <entry::EntryScreen/> }.into_any(),
+        Kind::Account => view! { <account::AccountScreen/> }.into_any(),
+        Kind::Organization => view! { <organization::OrganizationScreen/> }.into_any(),
         Kind::Projects => view! { <projects::ProjectsScreen/> }.into_any(),
         Kind::Project => view! { <project::ProjectScreen/> }.into_any(),
         Kind::NotInOrganization => view! { <NotInOrganization/> }.into_any(),
@@ -74,29 +87,29 @@ pub fn Brand() -> impl IntoView {
             }
         }>
             <span class="mark"><i></i></span>
-            "Ceiba Work"
+            <span class="word">"Ceiba Work"</span>
         </a>
     }
 }
 
-/// The control strip of the working screens.
+/// The control strip of the working screens: the brand, the tabs, the
+/// language and the person's menu (D36).
 #[component]
 pub fn TopBar() -> impl IntoView {
     let store = store();
     let t = move || store.texts();
+    let open = RwSignal::new(false);
     let username = move || {
         store
             .with(|app| app.session().map(|session| session.username.clone()))
             .unwrap_or_default()
     };
-    let organization = move || {
+    let email = move || {
         store
-            .with(|app| {
-                app.session()
-                    .map(|session| session.organization.name.clone())
-            })
+            .with(|app| app.session().and_then(|session| session.email.clone()))
             .unwrap_or_default()
     };
+    let organization = move || store.organization_name();
     let initials = move || {
         username()
             .split(['.', '_', '-', ' '])
@@ -105,27 +118,158 @@ pub fn TopBar() -> impl IntoView {
             .collect::<String>()
             .to_uppercase()
     };
+    let on_organization = move || store.with(|app| matches!(app.screen(), Screen::Organization(_)));
+    let on_projects =
+        move || store.with(|app| matches!(app.screen(), Screen::Projects(_) | Screen::Project(_)));
+    let tab = move |route: Route| {
+        move |ev: ev::MouseEvent| {
+            if address::plain_click(&ev) {
+                ev.prevent_default();
+                store.send(Msg::Navigate(route.clone()));
+            }
+        }
+    };
+    // The menu closes with Escape, the focus back on its button, or with a
+    // click anywhere else.
+    let escape = window_event_listener(ev::keydown, move |ev: ev::KeyboardEvent| {
+        if ev.key() == "Escape" && open.get_untracked() {
+            open.set(false);
+            focus(".who");
+        }
+    });
+    let outside = window_event_listener(ev::click, move |_| open.set(false));
+    on_cleanup(move || {
+        escape.remove();
+        outside.remove();
+    });
     view! {
         <header class="bar">
             <Brand/>
             <nav class="tabs" aria-label=move || t().sections>
-                <a href="/projects" aria-current="page" on:click=move |ev: ev::MouseEvent| {
-                    if address::plain_click(&ev) {
-                        ev.prevent_default();
-                        store.send(Msg::Navigate(Route::Projects));
-                    }
-                }>{move || t().projects}</a>
+                <a href="/projects" aria-current=move || on_projects().then_some("page") on:click=tab(Route::Projects)>
+                    {move || t().projects}
+                </a>
+                <a href="/organization" aria-current=move || on_organization().then_some("page") on:click=tab(Route::Organization)>
+                    {move || t().organization}
+                </a>
             </nav>
             <div class="user">
                 <LanguageSwitch/>
-                <div class="org">
-                    <span class="label">{organization}</span>
-                    <b>{username}</b>
-                </div>
-                <span class="av" aria-hidden="true">{initials}</span>
+                <button
+                    class="who"
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-label=move || t().person_menu
+                    aria-expanded=move || open.get().to_string()
+                    on:click=move |ev: ev::MouseEvent| {
+                        ev.stop_propagation();
+                        open.update(|open| *open = !*open);
+                        if open.get_untracked() {
+                            focus_first_item(".menu.person");
+                        }
+                    }
+                >
+                    <span class="org">
+                        <span class="label">{organization}</span>
+                        <b>{username}</b>
+                    </span>
+                    <span class="av" aria-hidden="true">{initials}</span>
+                    <svg class="chev" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg>
+                </button>
             </div>
+            {move || open.get().then(|| view! {
+                <div class="menu person" role="menu"
+                    on:click=move |ev: ev::MouseEvent| ev.stop_propagation()
+                    on:keydown=move |ev: ev::KeyboardEvent| menu_keys(&ev, ".menu.person")>
+                    <div class="menu-head"><b>{username}</b><span>{email}</span></div>
+                    <a role="menuitem" href="/account" on:click=move |ev: ev::MouseEvent| {
+                        if address::plain_click(&ev) {
+                            ev.prevent_default();
+                            open.set(false);
+                            store.send(Msg::Navigate(Route::Account));
+                        }
+                    }>
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="5.5" r="3"/><path d="M2.5 14c1-2.6 3-3.9 5.5-3.9s4.5 1.3 5.5 3.9"/></svg>
+                        {move || t().my_account}
+                    </a>
+                    <div class="lang-row"><span>{move || t().language}</span><LanguageSwitch/></div>
+                    <hr/>
+                    <button role="menuitem" type="button" on:click=move |_| {
+                        open.set(false);
+                        store.send(Msg::LogOutPressed);
+                    }>
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 2.5H3.5v11H6M10 5l3 3-3 3M13 8H6"/></svg>
+                        {move || t().sign_out}
+                    </button>
+                </div>
+            })}
         </header>
+        {move || store.with(|app| app.sign_out_failed()).then(|| view! {
+            <div class="signout-failed">
+                <NoticeBox notice=move || t().sign_out_failed dot="dot signal"/>
+            </div>
+        })}
     }
+}
+
+/// Focuses the first element that matches `selector`, if any.
+pub fn focus(selector: &str) {
+    if let Some(element) = document().query_selector(selector).ok().flatten()
+        && let Ok(element) = element.dyn_into::<web_sys::HtmlElement>()
+    {
+        let _ = element.focus();
+    }
+}
+
+/// Once a menu is drawn, its first option takes the focus (the ARIA
+/// menu-button pattern).
+pub fn focus_first_item(menu: &'static str) {
+    request_animation_frame(move || focus(&format!("{menu} [role=menuitem]")));
+}
+
+/// The arrows, Home and End move the focus between the options of a menu.
+pub fn menu_keys(ev: &ev::KeyboardEvent, menu: &str) {
+    let key = ev.key();
+    if !matches!(key.as_str(), "ArrowDown" | "ArrowUp" | "Home" | "End") {
+        return;
+    }
+    ev.prevent_default();
+    let Ok(items) = document().query_selector_all(&format!("{menu} [role=menuitem]")) else {
+        return;
+    };
+    let items: Vec<web_sys::HtmlElement> = (0..items.length())
+        .filter_map(|index| items.item(index))
+        .filter_map(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
+        .collect();
+    if items.is_empty() {
+        return;
+    }
+    let active = document().active_element();
+    let current = items.iter().position(|item| {
+        active
+            .as_ref()
+            .is_some_and(|active| active.is_same_node(Some(item)))
+    });
+    let last = items.len() - 1;
+    let next = match (key.as_str(), current) {
+        ("Home", _) | ("ArrowDown", None) => 0,
+        ("End", _) | (_, None) => last,
+        ("ArrowDown", Some(index)) => {
+            if index == last {
+                0
+            } else {
+                index + 1
+            }
+        }
+        (_, Some(index)) => {
+            if index == 0 {
+                last
+            } else {
+                index - 1
+            }
+        }
+    };
+    let _ = items[next].focus();
 }
 
 /// The language selector: «ES · EN», the current one pressed (D35). Each
@@ -162,6 +306,42 @@ pub fn NoticeBox(
         <div class="notice" role="alert">
             <i class=dot></i>
             <span><b>{move || notice().title}</b>{move || notice().detail}</span>
+        </div>
+    }
+}
+
+/// On the sign-in screens, when the session a sign-in left open could not
+/// be closed: it says so and «Reintentar» closes it again (E1-3).
+#[component]
+pub fn LeftSessionNotice() -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    move || {
+        store
+            .with(|app| app.sign_out_failed() && app.session().is_none())
+            .then(|| view! {
+                <div class="left-session">
+                    <NoticeBox notice=move || t().sign_out_failed dot="dot signal"/>
+                    <button class="btn second" type="button" on:click=move |_| store.send(Msg::LogOutPressed)>
+                        {move || t().retry}
+                    </button>
+                </div>
+            })
+    }
+}
+
+/// A notice whose words carry a value (a person, a device): the title and
+/// the detail are worked out each time the language changes.
+#[component]
+pub fn TextNotice(
+    title: impl Fn() -> String + Send + Sync + 'static,
+    detail: impl Fn() -> String + Send + Sync + 'static,
+    dot: &'static str,
+) -> impl IntoView {
+    view! {
+        <div class="notice" role="alert">
+            <i class=dot></i>
+            <span><b>{title}</b>{detail}</span>
         </div>
     }
 }

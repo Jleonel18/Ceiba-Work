@@ -19,7 +19,7 @@ const OPENER: &str = "data-dialog-opener";
 /// A modal `<dialog>`: opened with `showModal()`, so the page behind is
 /// inert and Escape closes it; the focus goes back to what opened it.
 #[component]
-fn Modal(title_id: &'static str, help_id: &'static str, children: Children) -> impl IntoView {
+pub fn Modal(title_id: &'static str, help_id: &'static str, children: Children) -> impl IntoView {
     let store = store();
     let dialog = NodeRef::<html::Dialog>::new();
     // The element that opened the dialog gets a mark, so the cleanup can
@@ -71,7 +71,7 @@ fn Modal(title_id: &'static str, help_id: &'static str, children: Children) -> i
 }
 
 #[component]
-fn CloseButton() -> impl IntoView {
+pub fn CloseButton() -> impl IntoView {
     let store = store();
     view! {
         <button class="x" type="button" aria-label=move || store.texts().close on:click=move |_| store.send(Msg::DialogClosed)>

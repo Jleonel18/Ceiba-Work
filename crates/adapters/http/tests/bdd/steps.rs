@@ -1964,3 +1964,36 @@ async fn joins_with_project_code(world: &mut HttpWorld, username: String, code: 
     };
     world.last = Some(send_from(world, &username, call).await);
 }
+
+// ---------------------------------------------------------------------------
+// Whether the server already has an organization (E1-1, D36)
+// ---------------------------------------------------------------------------
+
+#[when(expr = "alguien pregunta desde el navegador si el servidor ya tiene organización")]
+async fn ask_server_status(world: &mut HttpWorld) {
+    let answer = send(&world.app, Call::new(Method::GET, "/server")).await;
+    world.last = Some(answer);
+}
+
+#[then(regex = r"^la respuesta dice que el servidor (no )?está fundado$")]
+async fn server_status_says(world: &mut HttpWorld, not: String) {
+    let answer = last(world);
+    assert_eq!(
+        answer.json,
+        Some(json!({ "founded": not.is_empty() })),
+        "{}",
+        answer.text
+    );
+}
+
+#[when(
+    expr = "alguien pregunta {int} veces desde la misma dirección si el servidor ya tiene organización"
+)]
+async fn ask_server_status_many_times(world: &mut HttpWorld, times: usize) {
+    world.simultaneous.clear();
+    for _ in 0..times {
+        let call = from_address(Call::new(Method::GET, "/server"), address("203.0.113.9"));
+        let answer = send(&world.app, call).await;
+        world.simultaneous.push(answer);
+    }
+}

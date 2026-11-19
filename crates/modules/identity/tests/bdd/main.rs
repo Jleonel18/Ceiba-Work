@@ -101,6 +101,8 @@ pub struct IdentityWorld {
     pub my_organizations: Option<Vec<OrganizationSummary>>,
     /// Result of the last query of one's own account (E13-3).
     pub my_account: Option<Option<ceiba_identity::application::MyAccount>>,
+    /// Result of the last question about the server (D36).
+    pub server_status: Option<ceiba_identity::application::ServerStatus>,
 }
 
 /// Why founding an organization (E1-1) or registering with a team code

@@ -36,7 +36,6 @@ typography:
     fontSize: "15px"
     fontWeight: 400
     lineHeight: 1.5
-    fontFeature: "tnum"
   body-sm:
     fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
     fontSize: "13px"
@@ -236,7 +235,8 @@ Una paleta de aparato: neutros cálidos casi sin croma, un naranja de encendido 
 
 - **Display** (600, 40px, 1.05, -0.03em): el título de cada pantalla («Iniciar sesión», «Proyectos») y el titular de la ilustración de entrada. Uno por pantalla.
 - **Body large** (400, 16px, 1.5): subtítulo bajo el display, texto que se escribe en los campos de la entrada, texto del botón principal grande.
-- **Body** (400–600, 15px, 1.5, cifras tabulares): texto de trabajo, celdas de tabla (nombre en 600), pestañas y filtros (500), botones (600).
+- **Body** (400–600, 15px, 1.5): texto de trabajo, celdas de tabla (nombre en 600), pestañas y filtros (500), botones (600).
+- **Section** (600, 22px, -0.02em): el título de una sección dentro de una pantalla de trabajo («Sesiones», «Miembros»).
 - **Body small** (400, 13–14px): ayudas, leyendas, pie de servidor, notas.
 - **Key** (700, 15px, 0.04em): claves de proyecto en tablas (por ejemplo `CEI`).
 - **Label** (600, 11px, 0.09em, MAYÚSCULAS): etiquetas de función: rótulos de campo, cabeceras de columna, encabezado del raíl de filtros, nombre de la organización sobre el usuario.
@@ -254,7 +254,9 @@ Las pantallas de trabajo tienen una barra superior de 64px (panel, regla inferio
 
 La entrada es una partición 50/50: a la izquierda el campo oscuro con la ilustración, la marca arriba a 40/48px y el titular abajo; a la derecha el formulario centrado con un ancho máximo de 420px, el enlace de registro arriba a la derecha y el pie de servidor e idioma abajo.
 
-El ritmo de espaciado se mueve en pasos de 4px con preferencia por 8, 12, 20, 24, 32, 40 y 48. Las tablas usan columnas de ancho fijo para los datos cortos y una columna flexible para el nombre. Los mockups están dibujados a 1440×900; el comportamiento en móvil está por decidir.
+El ritmo de espaciado se mueve en pasos de 4px con preferencia por 8, 12, 20, 24, 32, 40 y 48. Las tablas usan columnas de ancho fijo para los datos cortos y una columna flexible para el nombre. Los mockups están dibujados a 1440×900 y se adaptan a pantallas estrechas (D36).
+
+**Móvil** (por debajo de 900px): la entrada pierde la mitad oscura y lleva la marca arriba del formulario; la barra superior deja solo el punto de la marca, las pestañas y el avatar, y el selector de idioma pasa al menú de la persona; las tablas esconden las columnas secundarias (correo, fechas) y el papel en la organización pasa bajo el nombre; la tabla de miembros del proyecto apila cada fila (nombre y acción arriba, el selector de papel debajo); el raíl va después del contenido; el botón principal de una sección ocupa todo el ancho. Nada se desplaza de lado.
 
 ## Elevation & Depth
 
@@ -334,6 +336,25 @@ Un modal solo para una tarea corta que interrumpe a propósito: unirse a un proy
 - **Barra superior:** panel de 64px con regla inferior; marca a la izquierda, pestañas en el centro, organización (etiqueta) y usuario (600) con avatar circular de 34px a la derecha.
 - **Pestañas:** texto ink-2 500, 8px 14px, esquinas de 6px; la activa es una pieza blanca con sombra de pieza seleccionada y texto en tinta.
 
+### Menús
+
+- **Menú de la persona:** el avatar de la barra es un botón (con su organización, su nombre y una flecha) que abre un menú: cabecera con nombre y correo, «Mi cuenta», el idioma (solo en móvil) y «Cerrar sesión». Superficie blanca, esquinas de 10px, contorno de regla y sombra corta; filas de 40px con icono de trazo en ink-2; hover en panel.
+- **Menú de fila:** el mismo menú, abierto desde el botón «más» de una fila (32px, tres puntos dibujados), con las acciones de esa persona. Se cierra con Escape o al pulsar fuera.
+- **Acción de texto de fila:** texto en tinta 600, sin subrayado, con subrayado naranja al pasar («Cerrar», «Quitar», «Salir», «Readmitir»).
+
+### Códigos para compartir
+
+- **Caja de código** (código del equipo, código del proyecto): pieza blanca con contorno de regla en el raíl; el código en 18px 700 sin cortar, una frase de ayuda en 13px y los botones secundarios pequeños «Copiar» y «Regenerar»; «Copiado» con punto verde tras copiar.
+- **Código que se ve una vez** (código de un solo uso): dentro de su modal, caja de panel con el código en 18px 600 en grupos de 8 y su vencimiento debajo.
+
+### Secciones y formularios de trabajo
+
+- **Sección:** título Section con una frase ink-2 debajo y su acción a la derecha; 40px entre secciones.
+- **Formulario de sección** (cambiar la contraseña): pieza blanca con contorno de regla, 28px 32px de relleno y como mucho 560px de ancho; los campos son los de los modales.
+- **Selector de papel:** `select` nativo de 40px con el punto del papel elegido a la izquierda; se guarda al elegirlo y vuelve al anterior si se rechaza.
+- **Opciones con punto:** en un modal, cada papel es una pieza blanca con radio dibujado, punto y palabra, y su descripción debajo; la elegida lleva contorno en tinta.
+- **Tabla apilada:** en móvil, cada fila de la tabla de miembros del proyecto se apila en dos líneas.
+
 ### Indicadores de papel y estado (signature)
 
 Punto de 10px junto a la palabra del papel, separado 8px: naranja relleno (admin del proyecto), verde relleno (miembro), anillo gris hueco de 2px (solo lectura). Las notas de estado usan un punto verde de 8px. El raíl de filtros cierra con una leyenda que explica cada punto con lo que la persona puede hacer.
@@ -354,7 +375,7 @@ Campo de puntos tipo rejilla de altavoz en una cuadrícula regular (paso de 13px
 - **Do** acompaña cada punto de color con su palabra, y pon una leyenda donde aparezcan los puntos de papel.
 - **Do** nombra campos, columnas y grupos con etiquetas de función de 11px, 600, 0.09em, en mayúsculas.
 - **Do** separa capas por tono (cuerpo #e9e9e5, panel #f7f7f4, blanco) y reglas de 1px antes que por sombras.
-- **Do** usa cifras tabulares en tablas y contadores.
+- **Do** usa cifras tabulares solo donde hay cifras alineadas: contadores, fechas de tabla, recuentos de filtros. En el texto corrido ensanchan los puntos y las comas («lucia . m»).
 - **Do** dibuja los iconos como trazos SVG en línea en el color del texto.
 
 ### Don't:
