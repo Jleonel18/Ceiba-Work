@@ -1,15 +1,19 @@
-//! The page of one project: its header and its members (E3-1, E3-2), with
-//! its code for the admin (E3-5), as approved in
-//! `docs/mockups/proyecto-miembros.html` (D36). The board comes with S4.
+//! The page of one project: its header and two tabs (D39). «Tablero» is its
+//! board (E5-1, `docs/mockups/proyecto-flujo.html`, in `board.rs`);
+//! «Miembros», its members (E3-1, E3-2), with its code for the admin
+//! (E3-5), as approved in `docs/mockups/proyecto-miembros.html` (D36).
 
 use ceiba_ui::gateway::{AccountId, ProjectRole, ProjectTemplate};
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::organization::CopyTarget;
-use ceiba_ui::screens::project::{ProjectDialog, ProjectMember, ProjectNotice, ProjectView};
+use ceiba_ui::screens::project::{
+    ProjectDialog, ProjectMember, ProjectNotice, ProjectTab, ProjectView,
+};
 use ceiba_ui::{Msg, Route, Screen};
 use leptos::ev;
 use leptos::prelude::*;
 
+use super::board::BoardTab;
 use super::dialogs::{CloseButton, Modal};
 use super::organization::{CodeBox, ConfirmFoot};
 use super::{NoticeBox, PlusIcon, TextNotice, TopBar, store};
@@ -97,8 +101,25 @@ pub fn ProjectScreen() -> impl IntoView {
 #[component]
 fn Loaded() -> impl IntoView {
     let store = store();
+    let tab = Memo::new(move |_| store.project(|page| Some(page.tab())));
+    move || match tab.get() {
+        Some(ProjectTab::Members) => view! { <MembersTab/> }.into_any(),
+        _ => view! {
+            <main class="board-page">
+                <ProjectHead/>
+                <BoardTab/>
+            </main>
+        }
+        .into_any(),
+    }
+}
+
+/// The header of a project and its tabs, links to their own addresses
+/// (`/projects/{id}` and `/projects/{id}/members`, D39).
+#[component]
+fn ProjectHead() -> impl IntoView {
+    let store = store();
     let t = move || store.texts();
-    let manages = move || store.project(|page| page.manages());
     let project = move || store.project(|page| Some(page.project().clone()));
     let name = move || project().map(|project| project.name).unwrap_or_default();
     let key = move || project().map(|project| project.key).unwrap_or_default();
@@ -114,6 +135,55 @@ fn Loaded() -> impl IntoView {
                 ProjectTemplate::Scrum => "Scrum",
             })
     };
+    let tab = move || store.project(|page| Some(page.tab()));
+    let link = move |which: ProjectTab| {
+        let id = project()
+            .map(|project| project.id)
+            .unwrap_or(ceiba_ui::gateway::ProjectId(String::new()));
+        match which {
+            ProjectTab::Board => Route::Project(id),
+            ProjectTab::Members => Route::ProjectMembers(id),
+        }
+    };
+    let tab_link = move |which: ProjectTab, label: fn(&texts::Texts) -> &'static str| {
+        view! {
+            <a href=move || address::path(&link(which))
+                aria-current=move || (tab() == Some(which)).then_some("page")
+                on:click=move |ev: ev::MouseEvent| {
+                    if address::plain_click(&ev) {
+                        ev.prevent_default();
+                        store.send(Msg::Navigate(link(which)));
+                    }
+                }>{move || label(t())}</a>
+        }
+    };
+    view! {
+        <div class="proj-head">
+            <a class="back" href="/projects" on:click=move |ev: ev::MouseEvent| {
+                if address::plain_click(&ev) {
+                    ev.prevent_default();
+                    store.send(Msg::Navigate(Route::Projects));
+                }
+            }>{move || t().back_to_projects}</a>
+            <h1>{name}</h1>
+            <p class="meta">
+                <span class="key">{key}</span>
+                {move || template().map(|template| view! { <span>{template}</span> })}
+                <span><i class=move || texts::role_dot(my_role())></i>{move || t().role(my_role())}</span>
+            </p>
+            <nav class="ptabs" aria-label=move || t().board.tabs_label>
+                {tab_link(ProjectTab::Board, |t| t.board.tab_board)}
+                {tab_link(ProjectTab::Members, |t| t.board.tab_members)}
+            </nav>
+        </div>
+    }
+}
+
+#[component]
+fn MembersTab() -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let manages = move || store.project(|page| page.manages());
     let count = move || {
         store
             .project(|page| page.members().loaded().map(Vec::len))
@@ -188,20 +258,7 @@ fn Loaded() -> impl IntoView {
                 </div>
             </aside>
             <main>
-                <div class="proj-head">
-                    <a class="back" href="/projects" on:click=move |ev: ev::MouseEvent| {
-                        if address::plain_click(&ev) {
-                            ev.prevent_default();
-                            store.send(Msg::Navigate(Route::Projects));
-                        }
-                    }>{move || t().back_to_projects}</a>
-                    <h1>{name}</h1>
-                    <p class="meta">
-                        <span class="key">{key}</span>
-                        {move || template().map(|template| view! { <span>{template}</span> })}
-                        <span><i class=move || texts::role_dot(my_role())></i>{move || t().role(my_role())}</span>
-                    </p>
-                </div>
+                <ProjectHead/>
                 <section class="section">
                     <div class="section-head">
                         <div><h2>{move || t().members}</h2><p>{count}</p></div>
@@ -225,7 +282,8 @@ fn MemberRow(member: ProjectMember) -> impl IntoView {
     let store = store();
     let t = move || store.texts();
     let manages = move || store.project(|page| page.manages());
-    let mine = store.with(|app| {
+    // Whose row it is does not change while the row is on screen.
+    let mine = store.peek(|app| {
         app.session()
             .is_some_and(|session| session.account_id == member.account_id)
     });

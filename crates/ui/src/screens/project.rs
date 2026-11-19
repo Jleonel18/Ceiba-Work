@@ -1,10 +1,13 @@
-//! The page of one project: its header and its members (E3-1, E3-2), with
-//! the project code for its admin (E3-5), as approved in
-//! `docs/mockups/proyecto-miembros.html` (D36). The board comes with S4.
+//! The page of one project: its header and two tabs (D39). «Tablero» is
+//! its board, where the admin configures the workflow (E5-1,
+//! `docs/mockups/proyecto-flujo.html`); «Miembros», its members (E3-1,
+//! E3-2) with the project code for its admin (E3-5), as approved in
+//! `docs/mockups/proyecto-miembros.html` (D36).
 
 use crate::app::Ticket;
 use crate::gateway::{AccountId, OpenedProject, ProjectId, ProjectRole};
 use crate::screens::account::Loadable;
+use crate::screens::board::Board;
 use crate::screens::organization::CopyTarget;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,9 +78,18 @@ impl ProjectDialog {
     }
 }
 
+/// The tab of the project on screen (D39).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectTab {
+    Board,
+    Members,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectPage {
     pub(crate) project: OpenedProject,
+    pub(crate) tab: ProjectTab,
+    pub(crate) board: Board,
     pub(crate) members: Loadable<Vec<ProjectMember>>,
     pub(crate) loading: Option<Ticket>,
     /// The active people of the organization not in the project.
@@ -97,9 +109,11 @@ pub struct ProjectPage {
 }
 
 impl ProjectPage {
-    pub(crate) fn new(project: OpenedProject) -> Self {
+    pub(crate) fn new(project: OpenedProject, tab: ProjectTab) -> Self {
         Self {
             project,
+            tab,
+            board: Board::new(),
             members: Loadable::Loading,
             loading: None,
             candidates: Vec::new(),
@@ -116,6 +130,20 @@ impl ProjectPage {
 
     pub fn project(&self) -> &OpenedProject {
         &self.project
+    }
+
+    pub fn tab(&self) -> ProjectTab {
+        self.tab
+    }
+
+    pub fn board(&self) -> &Board {
+        &self.board
+    }
+
+    /// The admin of the project configures its workflow; the rule lives in
+    /// the domain (`ProjectAction::ConfigureProject`, D26).
+    pub fn configures(&self) -> bool {
+        self.project.role == ProjectRole::Admin
     }
 
     /// The admin of the project manages its members and its code; the rule

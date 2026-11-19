@@ -5,8 +5,9 @@ Característica: Gestionar los miembros del proyecto desde la interfaz web
   quiero añadir y quitar miembros del proyecto y dar a cada uno su papel
   (admin, miembro o solo lectura).
 
-  Se hace en la página del proyecto, en la sección «Miembros»
-  (docs/mockups/proyecto-miembros.html, D36). La API da identificadores de
+  Se hace en la página del proyecto, en la pestaña «Miembros»
+  (docs/mockups/proyecto-miembros.html, D36); al abrir el proyecto se ve
+  su tablero (D39). La API da identificadores de
   cuenta; la interfaz los nombra con los miembros de la organización.
 
   Antecedentes:
@@ -29,6 +30,7 @@ Característica: Gestionar los miembros del proyecto desde la interfaz web
   Escenario: Cualquier miembro del proyecto ve quién está en él y con qué papel
     Dado que "sofia.g" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Miembros»
     Entonces ve estos miembros del proyecto:
       | usuario | papel        |
       | lucia.m | admin        |
@@ -42,6 +44,7 @@ Característica: Gestionar los miembros del proyecto desde la interfaz web
   Escenario: El admin añade a alguien de la organización con el papel elegido
     Dado que "lucia.m" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Miembros»
     Y pulsa «Añadir miembro»
     Entonces puede elegir entre "andres.v" y "valeria.p"
     Y el papel elegido es «Miembro»
@@ -54,6 +57,7 @@ Característica: Gestionar los miembros del proyecto desde la interfaz web
     Dado que "lucia.m" ya inició sesión en el navegador
     Y que "andres.v" y "valeria.p" ya están en el proyecto "PC"
     Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Miembros»
     Y pulsa «Añadir miembro»
     Entonces ve dentro del modal el aviso de que ya están todos
 
@@ -62,6 +66,7 @@ Característica: Gestionar los miembros del proyecto desde la interfaz web
   Escenario: El admin quita a alguien tras confirmarlo
     Dado que "lucia.m" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Miembros»
     Y pulsa «Quitar» en la fila de "pedro.r"
     Entonces ve el modal para quitar a "pedro.r" del proyecto
     Cuando confirma quitarlo
@@ -71,6 +76,7 @@ Característica: Gestionar los miembros del proyecto desde la interfaz web
   Escenario: El último admin no puede salir del proyecto
     Dado que "lucia.m" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Miembros»
     Y pulsa «Salir» en la fila de "lucia.m"
     Y confirma quitarlo
     Entonces ve el aviso de que el proyecto necesita al menos un admin
@@ -80,6 +86,7 @@ Característica: Gestionar los miembros del proyecto desde la interfaz web
     Dado que "andres.v" está en el proyecto "PC" con el papel «Admin del proyecto»
     Y que "andres.v" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Miembros»
     Y pulsa «Salir» en la fila de "andres.v"
     Y confirma quitarlo
     Entonces ve Mis proyectos de "Taller Norte"
@@ -90,6 +97,7 @@ Característica: Gestionar los miembros del proyecto desde la interfaz web
   Escenario: El admin cambia el papel en la propia fila
     Dado que "lucia.m" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Miembros»
     Y cambia el papel de "pedro.r" a «Solo lectura»
     Entonces ve a "pedro.r" en el proyecto con el papel «Solo lectura»
     Y "pedro.r" tiene el papel «Solo lectura» en el servidor
@@ -97,6 +105,7 @@ Característica: Gestionar los miembros del proyecto desde la interfaz web
   Escenario: Si el cambio de papel se rechaza, la fila vuelve al papel anterior
     Dado que "lucia.m" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Miembros»
     Y cambia el papel de "lucia.m" a «Miembro»
     Entonces ve el aviso de que el proyecto necesita al menos un admin
     Y ve a "lucia.m" en el proyecto con el papel «Admin del proyecto»
@@ -105,6 +114,7 @@ Característica: Gestionar los miembros del proyecto desde la interfaz web
     Dado que "lucia.m" ya inició sesión en el navegador
     Y que la respuesta a cambiar el papel se pierde
     Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Miembros»
     Y cambia el papel de "pedro.r" a «Solo lectura»
     Entonces ve el aviso de que algo salió mal en el proyecto
     Y ve a "pedro.r" en el proyecto con el papel «Solo lectura»
@@ -114,6 +124,7 @@ Característica: Gestionar los miembros del proyecto desde la interfaz web
     Y que "pedro.r" está en el proyecto "PC" con el papel «Admin del proyecto»
     Y que la respuesta a cambiar el papel se pierde
     Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Miembros»
     Y cambia el papel de "lucia.m" a «Solo lectura»
     Entonces ve el aviso de que algo salió mal en el proyecto
     Y ve a "lucia.m" en el proyecto con el papel «Solo lectura»
@@ -124,6 +135,7 @@ Característica: Gestionar los miembros del proyecto desde la interfaz web
     Y que "pedro.r" está en el proyecto "PC" con el papel «Admin del proyecto»
     Y que la respuesta a cambiar el papel se pierde
     Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Miembros»
     Y la próxima vez que pida el proyecto el servidor falla
     Y cambia el papel de "lucia.m" a «Solo lectura»
     Entonces ve a "lucia.m" en el proyecto con el papel «Solo lectura»
@@ -132,6 +144,7 @@ Característica: Gestionar los miembros del proyecto desde la interfaz web
   Escenario: Si otra persona cambió el papel mientras tanto, la lista se vuelve a cargar
     Dado que "lucia.m" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Miembros»
     Dado que "pedro.r" está en el proyecto "PC" con el papel «Solo lectura»
     Y que el servidor responde a cambiar el papel con el error "changed_meanwhile"
     Cuando cambia el papel de "pedro.r" a «Admin del proyecto»

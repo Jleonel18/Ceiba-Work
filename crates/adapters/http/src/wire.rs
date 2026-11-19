@@ -9,6 +9,11 @@ use ceiba_projects::domain::{
     ProjectTemplate, Role as ProjectRole,
 };
 
+use ceiba_workflow::domain::{
+    AccountId as WorkflowAccountId, BoardMode, OrganizationId as WorkflowOrganizationId,
+    ProjectId as WorkflowProjectId, StatusCategory, StatusId,
+};
+
 use crate::error::ApiError;
 use crate::error_mapping;
 
@@ -105,7 +110,6 @@ pub(crate) fn project_template(template: ProjectTemplate) -> &'static str {
     }
 }
 
-/// A template as written in a body; another word is `template_not_available`.
 /// The language of a request (D37): `es`, `en`, or Spanish when missing.
 pub(crate) fn parse_language(text: Option<&str>) -> Result<Language, ApiError> {
     text.map_or(Ok(Language::Spanish), |text| {
@@ -113,10 +117,60 @@ pub(crate) fn parse_language(text: Option<&str>) -> Result<Language, ApiError> {
     })
 }
 
+/// A template as written in a body; another word is `template_not_available`.
 pub(crate) fn parse_project_template(text: &str) -> Result<ProjectTemplate, ApiError> {
     match text {
         "scrum" => Ok(ProjectTemplate::Scrum),
         _ => Err(error_mapping::template_not_available()),
+    }
+}
+
+/// The same organization, project and actor, for the use cases of
+/// workflow, which have their own identifier types (D37).
+pub(crate) fn workflow_place(
+    organization: &str,
+    project: &str,
+    actor: ceiba_identity::domain::AccountId,
+) -> Result<(WorkflowAccountId, WorkflowOrganizationId, WorkflowProjectId), ApiError> {
+    let organization = organization_id(organization)?;
+    let project = project_id(project)?;
+    Ok((
+        WorkflowAccountId::new(actor.as_id()),
+        WorkflowOrganizationId::new(organization.as_id()),
+        WorkflowProjectId::new(project.as_id()),
+    ))
+}
+
+/// The status of a path such as `.../workflow/statuses/{status}`, or of a
+/// body. Text that is not a UUID is answered like a status the workflow
+/// does not have.
+pub(crate) fn status_id(text: &str) -> Result<StatusId, ApiError> {
+    text.parse::<Id>()
+        .map(StatusId::new)
+        .map_err(|_| error_mapping::status_not_found())
+}
+
+pub(crate) fn status_category(category: StatusCategory) -> &'static str {
+    match category {
+        StatusCategory::ToDo => "to_do",
+        StatusCategory::InProgress => "in_progress",
+        StatusCategory::Done => "done",
+    }
+}
+
+/// A group as written in a body; another word is `unknown_status_category`.
+pub(crate) fn parse_status_category(text: &str) -> Result<StatusCategory, ApiError> {
+    match text {
+        "to_do" => Ok(StatusCategory::ToDo),
+        "in_progress" => Ok(StatusCategory::InProgress),
+        "done" => Ok(StatusCategory::Done),
+        _ => Err(error_mapping::unknown_status_category()),
+    }
+}
+
+pub(crate) fn board_mode(mode: BoardMode) -> &'static str {
+    match mode {
+        BoardMode::Sprint => "sprint",
     }
 }
 

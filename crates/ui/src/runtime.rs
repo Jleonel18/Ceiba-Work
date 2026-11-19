@@ -143,6 +143,18 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::JoinProject(ticket, organization, code) => {
             Msg::Joined(ticket, gateway.join_project(&organization, &code).await)
         }
+        Command::LoadWorkflow(ticket, organization, project) => {
+            Msg::WorkflowLoaded(ticket, gateway.workflow(&organization, &project).await)
+        }
+        Command::ChangeWorkflow(ticket, organization, project, change) => Msg::WorkflowChanged(
+            ticket,
+            gateway
+                .change_workflow(&organization, &project, &change)
+                .await,
+        ),
+        // A wait is the shell's: it sends `Msg::Waited` once the time has
+        // passed (`Command::Wait`).
+        Command::Wait(..) => return None,
     };
     Some(msg)
 }

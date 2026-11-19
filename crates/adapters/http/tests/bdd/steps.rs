@@ -2035,3 +2035,290 @@ async fn ask_server_status_many_times(world: &mut HttpWorld, times: usize) {
         world.simultaneous.push(answer);
     }
 }
+
+// --- The workflow of a project (E5-1, D38) ---
+
+fn workflow_path(world: &HttpWorld, key: &str) -> String {
+    format!("{}/workflow", project_path(world, key))
+}
+
+/// The workflow of the project as it is stored now.
+async fn stored_workflow(world: &HttpWorld, key: &str) -> ceiba_workflow::domain::Workflow {
+    use ceiba_workflow::application::ports::WorkflowRepository;
+    let id: Id = world.projects[key].parse().unwrap();
+    world
+        .ports
+        .workflows
+        .find(ceiba_workflow::domain::ProjectId::new(id))
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("the project {key:?} has no workflow"))
+}
+
+/// The identifier of the status with that exact name.
+async fn status_id_of(world: &HttpWorld, key: &str, name: &str) -> String {
+    stored_workflow(world, key)
+        .await
+        .statuses()
+        .iter()
+        .find(|status| status.name().as_str() == name)
+        .unwrap_or_else(|| panic!("no status {name:?}"))
+        .id()
+        .as_id()
+        .to_string()
+}
+
+/// Every quoted text of a list such as `"A", "B" y "C"`, in order.
+fn quoted_list(list: &str) -> Vec<String> {
+    list.split('"')
+        .enumerate()
+        .filter(|(index, _)| index % 2 == 1)
+        .map(|(_, text)| text.to_owned())
+        .collect()
+}
+
+/// The statuses of the last answer: name, group and whether it is the
+/// default done status.
+fn answered_statuses(world: &HttpWorld) -> Vec<(String, String, bool)> {
+    let answer = world.last.as_ref().expect("no answer");
+    let json = answer
+        .json
+        .as_ref()
+        .unwrap_or_else(|| panic!("{}", answer.text));
+    let default_done = json["default_done"].as_str().unwrap();
+    json["statuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|status| {
+            (
+                status["name"].as_str().unwrap().to_owned(),
+                status["category"].as_str().unwrap().to_owned(),
+                status["status_id"].as_str().unwrap() == default_done,
+            )
+        })
+        .collect()
+}
+
+#[given(expr = "que el flujo del proyecto {string} ya está preparado")]
+async fn workflow_prepared(world: &mut HttpWorld, key: String) {
+    use ceiba_integration::ProjectTemplateReaction;
+    use ceiba_kernel::{EventHandler, SystemClock, UuidV7Generator};
+    let id: Id = world.projects[&key].parse().unwrap();
+    let created = world
+        .ports
+        .project_events
+        .published()
+        .into_iter()
+        .find(|event| {
+            matches!(event, ProjectEvent::ProjectCreated { .. }) && event.project_id().as_id() == id
+        })
+        .expect("the project was created");
+    // What the delivery of the server does with `ProjectCreated` (D37).
+    let reaction = ProjectTemplateReaction::new(
+        world.ports.workflows.clone(),
+        crate::support::RecordingWorkflowEvents::default(),
+        SystemClock,
+        UuidV7Generator::new(SystemClock),
+    );
+    reaction.handle(&created).await.unwrap();
+}
+
+#[when(expr = "{string} consulta el flujo del proyecto {string}")]
+async fn views_workflow(world: &mut HttpWorld, username: String, key: String) {
+    let call = Call::new(Method::GET, workflow_path(world, &key));
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+async fn add_status(
+    world: &mut HttpWorld,
+    username: &str,
+    key: &str,
+    name: &str,
+    category: &str,
+) -> Answer {
+    let call = Call {
+        body: Some(json!({ "name": name, "category": category })),
+        ..Call::new(
+            Method::POST,
+            format!("{}/statuses", workflow_path(world, key)),
+        )
+    };
+    send_from(world, username, call).await
+}
+
+#[given(
+    expr = "que {string} añadió al flujo del proyecto {string} el estado {string} en el grupo {string}"
+)]
+async fn added_status(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    name: String,
+    category: String,
+) {
+    let answer = add_status(world, &username, &key, &name, &category).await;
+    assert_eq!(answer.status, 201, "{}", answer.text);
+}
+
+#[when(
+    expr = "{string} añade al flujo del proyecto {string} el estado {string} en el grupo {string}"
+)]
+async fn adds_status(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    name: String,
+    category: String,
+) {
+    world.last = Some(add_status(world, &username, &key, &name, &category).await);
+}
+
+async fn put_status(
+    world: &mut HttpWorld,
+    username: &str,
+    key: &str,
+    status: &str,
+    what: &str,
+    body: Value,
+) {
+    let path = format!("{}/statuses/{status}/{what}", workflow_path(world, key));
+    let call = Call {
+        body: Some(body),
+        ..Call::new(Method::PUT, path)
+    };
+    world.last = Some(send_from(world, username, call).await);
+}
+
+#[when(expr = "{string} renombra el estado {string} del proyecto {string} a {string}")]
+async fn renames_status(
+    world: &mut HttpWorld,
+    username: String,
+    from: String,
+    key: String,
+    to: String,
+) {
+    let status = status_id_of(world, &key, &from).await;
+    put_status(
+        world,
+        &username,
+        &key,
+        &status,
+        "name",
+        json!({ "name": to }),
+    )
+    .await;
+}
+
+#[when(expr = "{string} renombra un estado que no existe del proyecto {string} a {string}")]
+async fn renames_missing_status(world: &mut HttpWorld, username: String, key: String, to: String) {
+    let status = Id::new_v7(Timestamp::UNIX_EPOCH).to_string();
+    put_status(
+        world,
+        &username,
+        &key,
+        &status,
+        "name",
+        json!({ "name": to }),
+    )
+    .await;
+}
+
+#[when(expr = "{string} pasa el estado {string} del proyecto {string} al grupo {string}")]
+async fn regroups_status(
+    world: &mut HttpWorld,
+    username: String,
+    name: String,
+    key: String,
+    category: String,
+) {
+    let status = status_id_of(world, &key, &name).await;
+    let body = json!({ "category": category });
+    put_status(world, &username, &key, &status, "category", body).await;
+}
+
+#[when(regex = r#"^"([^"]+)" ordena los estados del proyecto "([^"]+)" así: (.+)$"#)]
+async fn reorders_statuses(world: &mut HttpWorld, username: String, key: String, list: String) {
+    let mut order = Vec::new();
+    for name in quoted_list(&list) {
+        order.push(status_id_of(world, &key, &name).await);
+    }
+    let call = Call {
+        body: Some(json!({ "statuses": order })),
+        ..Call::new(Method::PUT, format!("{}/order", workflow_path(world, &key)))
+    };
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[when(expr = "{string} quita el estado {string} del proyecto {string}")]
+async fn removes_status(world: &mut HttpWorld, username: String, name: String, key: String) {
+    let status = status_id_of(world, &key, &name).await;
+    let path = format!("{}/statuses/{status}", workflow_path(world, &key));
+    world.last = Some(send_from(world, &username, Call::new(Method::DELETE, path)).await);
+}
+
+#[when(expr = "{string} marca el estado {string} del proyecto {string} como hecho por defecto")]
+async fn marks_default_done(world: &mut HttpWorld, username: String, name: String, key: String) {
+    let status = status_id_of(world, &key, &name).await;
+    let call = Call {
+        body: Some(json!({ "status_id": status })),
+        ..Call::new(
+            Method::PUT,
+            format!("{}/default-done", workflow_path(world, &key)),
+        )
+    };
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[then(expr = "la respuesta trae estos estados:")]
+async fn answer_has_statuses(world: &mut HttpWorld, step: &Step) {
+    let table = step.table.as_ref().expect("a table");
+    let expected: Vec<(String, String, bool)> = table
+        .rows
+        .iter()
+        .skip(1)
+        .map(|row| (row[0].clone(), row[1].clone(), row[2] == "sí"))
+        .collect();
+    assert_eq!(answered_statuses(world), expected);
+}
+
+#[then(regex = r"^la respuesta trae los estados (.+)$")]
+async fn answer_has_names(world: &mut HttpWorld, list: String) {
+    let names: Vec<String> = answered_statuses(world)
+        .into_iter()
+        .map(|(name, _, _)| name)
+        .collect();
+    assert_eq!(names, quoted_list(&list));
+}
+
+#[then(regex = r#"^la respuesta trae un tablero "([^"]+)" con las columnas (.+)$"#)]
+async fn answer_has_board(world: &mut HttpWorld, mode: String, list: String) {
+    let json = world.last.as_ref().unwrap().json.clone().unwrap();
+    assert_eq!(json["board"]["mode"], mode.as_str());
+    let columns: Vec<String> = json["board"]["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|column| column["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(columns, quoted_list(&list));
+}
+
+#[then(expr = "en la respuesta el estado {string} está en el grupo {string}")]
+async fn answer_status_group(world: &mut HttpWorld, name: String, category: String) {
+    let found = answered_statuses(world)
+        .into_iter()
+        .find(|(status, _, _)| *status == name)
+        .unwrap_or_else(|| panic!("no status {name:?}"));
+    assert_eq!(found.1, category);
+}
+
+#[then(expr = "en la respuesta el estado hecho por defecto es {string}")]
+async fn answer_default_done(world: &mut HttpWorld, name: String) {
+    let done: Vec<String> = answered_statuses(world)
+        .into_iter()
+        .filter(|(_, _, default)| *default)
+        .map(|(status, _, _)| status)
+        .collect();
+    assert_eq!(done, [name]);
+}

@@ -7,6 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod board;
 mod screens;
 mod steps;
 mod support;
@@ -38,7 +39,13 @@ pub struct UiWorld {
     /// «El servidor tarda en responder»: the requests that change something
     /// (sign in, create, join) wait in `held` until the answer arrives.
     pub slow: bool,
+    /// «El servidor tarda en responder la lectura del tablero»: the reads of
+    /// the workflow wait in `held` too.
+    pub slow_reads: bool,
     pub held: VecDeque<Command>,
+    /// Waits the interface asked for (`Command::Wait`): they end when the
+    /// scenario says a moment passed.
+    pub waits: VecDeque<Command>,
     /// What the person typed last, to check it is still there.
     pub typed_username: String,
     pub typed_password: String,
@@ -62,7 +69,9 @@ impl Default for UiWorld {
             app: None,
             pending: VecDeque::new(),
             slow: false,
+            slow_reads: false,
             held: VecDeque::new(),
+            waits: VecDeque::new(),
             typed_username: String::new(),
             typed_password: String::new(),
             typed_code: String::new(),
@@ -126,8 +135,14 @@ impl UiWorld {
                     | Command::LogOut(..)
                     | Command::CloseSession(..)
                     | Command::ChangePassword { .. }
+                    | Command::ChangeWorkflow(..)
             );
-            if self.slow && changes {
+            if let Command::Wait(..) = command {
+                self.waits.push_back(command);
+                continue;
+            }
+            let reads = matches!(command, Command::LoadWorkflow(..));
+            if (self.slow && changes) || (self.slow_reads && reads) {
                 self.held.push_back(command);
                 continue;
             }
@@ -140,9 +155,23 @@ impl UiWorld {
         }
     }
 
+    /// A moment passes: every wait the interface asked for ends.
+    pub async fn pass_time(&mut self) {
+        let waits: Vec<Command> = self.waits.drain(..).collect();
+        for wait in waits {
+            if let Command::Wait(ticket, _) = wait {
+                let app = self.app.as_mut().expect("no page was opened");
+                let commands = app.update(Msg::Waited(ticket));
+                self.pending.extend(commands);
+            }
+        }
+        self.settle().await;
+    }
+
     /// The answers arrive.
     pub async fn release(&mut self) {
         self.slow = false;
+        self.slow_reads = false;
         self.pending.extend(self.held.drain(..));
         self.settle().await;
     }

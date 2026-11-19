@@ -783,6 +783,29 @@ async fn a_new_project_gets_its_workflow_in_the_language_it_was_created_in() {
         .collect();
     assert_eq!(names, ["To do", "In progress", "Done"]);
 
+    // The same workflow through the API (D38).
+    let shown = server
+        .request(
+            "GET",
+            &format!(
+                "/api/v1/organizations/{organization}/projects/{}/workflow",
+                project.as_id()
+            ),
+            Some(&owner_token),
+            None,
+        )
+        .await;
+    assert_eq!(shown.status, 200, "{shown:?}");
+    let shown = shown.json.unwrap();
+    let names: Vec<&str> = shown["statuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|status| status["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["To do", "In progress", "Done"]);
+    assert_eq!(shown["board"]["mode"], "sprint");
+
     server.stop().await;
     database.drop().await;
 }

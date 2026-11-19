@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use ceiba_http::{IdentityPorts, ProjectPorts};
+use ceiba_http::{IdentityPorts, ProjectPorts, WorkflowPorts};
 use ceiba_identity::application::ports::{
     AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SecurityError, StorageError,
     TeamCodeGenerator,
@@ -19,7 +19,7 @@ use ceiba_identity::testing::{
     InMemoryKnownDeviceRepository, InMemoryLoginAttemptRepository, InMemoryOrganizationRepository,
     InMemoryPasswordResetRepository, InMemorySessionRepository,
 };
-use ceiba_integration::IdentityOrganizationAccess;
+use ceiba_integration::{IdentityOrganizationAccess, ProjectsWorkflowAccess};
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
 use ceiba_projects::application::ports::{
     CodeGenerationError, EventPublisher as ProjectEventPublisher, ProjectCodeGenerator,
@@ -27,6 +27,11 @@ use ceiba_projects::application::ports::{
 };
 use ceiba_projects::domain::{ProjectCode, ProjectEvent};
 use ceiba_projects::testing::InMemoryProjectRepository;
+use ceiba_workflow::application::ports::{
+    EventPublisher as WorkflowEventPublisher, StorageError as WorkflowStorageError,
+};
+use ceiba_workflow::domain::WorkflowEvent;
+use ceiba_workflow::testing::InMemoryWorkflowRepository;
 
 /// The message of the storage failure the scenarios provoke: it must reach
 /// whoever runs the server, never the client.
@@ -156,6 +161,23 @@ impl ProjectEventPublisher for RecordingProjectEvents {
         Ok(())
     }
 }
+
+/// Remembers every published event of workflow.
+#[derive(Debug, Default)]
+pub struct RecordingWorkflowEvents {
+    published: Mutex<Vec<WorkflowEvent>>,
+}
+
+impl WorkflowEventPublisher for RecordingWorkflowEvents {
+    async fn publish(&self, event: WorkflowEvent) -> Result<(), WorkflowStorageError> {
+        self.published.lock().unwrap().push(event);
+        Ok(())
+    }
+}
+
+/// What workflow asks of projects: the bridge of `ceiba-integration` over
+/// the same in-memory projects the API uses.
+pub type TestWorkflowAccess = ProjectsWorkflowAccess<InMemoryProjectRepository, TestAccess>;
 
 /// What projects asks of identity: the bridge of `ceiba-integration` over
 /// the same in-memory accounts and organizations the API uses.
@@ -332,6 +354,9 @@ pub struct TestPorts {
     pub access: TestAccess,
     pub project_events: RecordingProjectEvents,
     pub project_codes: QueuedProjectCodeGenerator,
+    pub workflows: InMemoryWorkflowRepository,
+    pub workflow_access: TestWorkflowAccess,
+    pub workflow_events: RecordingWorkflowEvents,
 }
 
 impl Default for TestPorts {
@@ -340,6 +365,8 @@ impl Default for TestPorts {
         let organizations = accounts.inner.organizations();
         let password_resets = accounts.inner.password_resets();
         let access = IdentityOrganizationAccess::new(accounts.inner.clone(), organizations.clone());
+        let projects = InMemoryProjectRepository::default();
+        let workflow_access = ProjectsWorkflowAccess::new(projects.clone(), access.clone());
         Self {
             accounts,
             organizations,
@@ -353,10 +380,13 @@ impl Default for TestPorts {
             events: RecordingEventPublisher::default(),
             clock: FixedClock::default(),
             ids: NewIds,
-            projects: InMemoryProjectRepository::default(),
+            projects,
             access,
             project_events: RecordingProjectEvents::default(),
             project_codes: QueuedProjectCodeGenerator::default(),
+            workflows: InMemoryWorkflowRepository::new(),
+            workflow_access,
+            workflow_events: RecordingWorkflowEvents::default(),
         }
     }
 }
@@ -430,5 +460,21 @@ impl ProjectPorts for TestPorts {
     }
     fn project_codes(&self) -> &Self::ProjectCodes {
         &self.project_codes
+    }
+}
+
+impl WorkflowPorts for TestPorts {
+    type Workflows = InMemoryWorkflowRepository;
+    type WorkflowAccess = TestWorkflowAccess;
+    type WorkflowEvents = RecordingWorkflowEvents;
+
+    fn workflows(&self) -> &Self::Workflows {
+        &self.workflows
+    }
+    fn workflow_access(&self) -> &Self::WorkflowAccess {
+        &self.workflow_access
+    }
+    fn workflow_events(&self) -> &Self::WorkflowEvents {
+        &self.workflow_events
     }
 }

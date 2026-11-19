@@ -309,6 +309,62 @@ pub struct Texts {
     pub regenerate_project_title: &'static str,
     pub regenerate_project_lead: &'static str,
     pub project_members_failed: Notice,
+
+    // The board of a project (E5-1, D39).
+    pub board: BoardTexts,
+}
+
+/// The words of the board of a project (E5-1, D39).
+#[derive(Debug)]
+pub struct BoardTexts {
+    pub tab_board: &'static str,
+    pub tab_members: &'static str,
+    pub tabs_label: &'static str,
+    pub groups_label: &'static str,
+    pub to_do: &'static str,
+    pub in_progress: &'static str,
+    pub done: &'static str,
+    /// Before and after the word «sprints».
+    pub mode: (&'static str, &'static str, &'static str),
+    pub columns_label: &'static str,
+    pub default_done: &'static str,
+    pub no_issues: &'static str,
+    /// Around the name of the status.
+    pub move_column: Around,
+    pub options_of: Around,
+    pub group_of: Around,
+    pub rename: &'static str,
+    pub group: &'static str,
+    pub move_left: &'static str,
+    pub move_right: &'static str,
+    pub make_default: &'static str,
+    pub remove: &'static str,
+    pub why_not_remove: &'static str,
+    /// Around the name of the status.
+    pub new_name_of: Around,
+    pub save: &'static str,
+    pub add_status: &'static str,
+    pub new_status: &'static str,
+    pub add: &'static str,
+    /// Around the name of the status.
+    pub remove_title: Around,
+    pub remove_help: &'static str,
+    /// Before and after «todavía tiene tareas», and the bold words.
+    pub remove_lead: (&'static str, &'static str, &'static str),
+    pub name_missing: &'static str,
+    pub name_taken: &'static str,
+    pub name_too_long: &'static str,
+    /// Around the group, and the detail.
+    pub group_left_empty: (&'static str, &'static str, &'static str),
+    /// Around the name of the status, and the detail.
+    pub new_default_done: (&'static str, &'static str, &'static str),
+    pub preparing: Notice,
+    pub try_again: &'static str,
+    pub changed_meanwhile: Notice,
+    pub failed: Notice,
+    pub loading: &'static str,
+    pub adding: &'static str,
+    pub saving: &'static str,
 }
 
 /// The words of `language`.
@@ -423,6 +479,25 @@ impl Texts {
             SessionStatus::Revoked => self.session_closed,
             SessionStatus::Expired => self.session_expired,
         }
+    }
+}
+
+impl BoardTexts {
+    pub fn group(&self, group: ceiba_ui::gateway::StatusGroup) -> &'static str {
+        match group {
+            ceiba_ui::gateway::StatusGroup::ToDo => self.to_do,
+            ceiba_ui::gateway::StatusGroup::InProgress => self.in_progress,
+            ceiba_ui::gateway::StatusGroup::Done => self.done,
+        }
+    }
+}
+
+/// The class of the mark of each group (D39): empty, half, full.
+pub fn group_mark(group: ceiba_ui::gateway::StatusGroup) -> &'static str {
+    match group {
+        ceiba_ui::gateway::StatusGroup::ToDo => "grp",
+        ceiba_ui::gateway::StatusGroup::InProgress => "grp doing",
+        ceiba_ui::gateway::StatusGroup::Done => "grp done",
     }
 }
 
@@ -775,6 +850,74 @@ static SPANISH: Texts = Texts {
         title: "No pudimos cargar los miembros.",
         detail: "Revisa tu conexión y vuelve a intentarlo.",
     },
+    board: BoardTexts {
+        tab_board: "Tablero",
+        tab_members: "Miembros",
+        tabs_label: "Partes del proyecto",
+        groups_label: "Grupos",
+        to_do: "Por hacer",
+        in_progress: "En curso",
+        done: "Hecho",
+        mode: (
+            "Tablero por ",
+            "sprints",
+            " · cada columna es un estado del flujo",
+        ),
+        columns_label: "Estados del flujo, en orden",
+        default_done: "Hecho por defecto",
+        no_issues: "Sin tareas",
+        move_column: ("Mover ", ""),
+        options_of: ("Opciones de ", ""),
+        group_of: ("Grupo ", ""),
+        rename: "Renombrar",
+        group: "Grupo",
+        move_left: "Mover a la izquierda",
+        move_right: "Mover a la derecha",
+        make_default: "Marcar como hecho por defecto",
+        remove: "Quitar",
+        why_not_remove: "Es el estado hecho por defecto: antes marca otro.",
+        new_name_of: ("Nuevo nombre de ", ""),
+        save: "Guardar",
+        add_status: "Añadir estado",
+        new_status: "Nuevo estado",
+        add: "Añadir",
+        remove_title: ("Quitar la columna «", "»"),
+        remove_help: "El estado deja de estar en el flujo.",
+        remove_lead: (
+            "Si la columna ",
+            "todavía tiene tareas",
+            ", antes hay que moverlas a otra.",
+        ),
+        name_missing: "Escribe un nombre.",
+        name_taken: "Ya hay un estado con ese nombre.",
+        name_too_long: "El nombre es demasiado largo: como mucho 40 caracteres.",
+        group_left_empty: (
+            "El grupo «",
+            "» necesita al menos un estado.",
+            "Añade antes otra columna a ese grupo o pasa otra a él.",
+        ),
+        new_default_done: (
+            "«",
+            "» es ahora el estado hecho por defecto.",
+            "Ahí llegan las tareas cuando algo las da por terminadas, como una regla o un commit con #done.",
+        ),
+        preparing: Notice {
+            title: "Estamos preparando el tablero de este proyecto.",
+            detail: "Sus columnas salen de la plantilla Scrum. Tarda solo un momento; lo volvemos a pedir por ti.",
+        },
+        try_again: "Volver a intentar",
+        changed_meanwhile: Notice {
+            title: "Alguien cambió el tablero mientras tanto.",
+            detail: "Volvimos a cargarlo; inténtalo otra vez.",
+        },
+        failed: Notice {
+            title: "No pudimos cargar el tablero.",
+            detail: "Revisa tu conexión y vuelve a intentarlo.",
+        },
+        loading: "Cargando el tablero…",
+        adding: "Añadiendo…",
+        saving: "Guardando…",
+    },
 };
 
 /// Approved by the product owner with D35.
@@ -1116,5 +1259,73 @@ static ENGLISH: Texts = Texts {
     project_members_failed: Notice {
         title: "We couldn't load the members.",
         detail: "Check your connection and try again.",
+    },
+    board: BoardTexts {
+        tab_board: "Board",
+        tab_members: "Members",
+        tabs_label: "Parts of the project",
+        groups_label: "Groups",
+        to_do: "To do",
+        in_progress: "In progress",
+        done: "Done",
+        mode: (
+            "",
+            "Sprint",
+            " board · each column is a status of the workflow",
+        ),
+        columns_label: "Statuses of the workflow, in order",
+        default_done: "Default done",
+        no_issues: "No issues",
+        move_column: ("Move ", ""),
+        options_of: ("Options for ", ""),
+        group_of: ("Group ", ""),
+        rename: "Rename",
+        group: "Group",
+        move_left: "Move left",
+        move_right: "Move right",
+        make_default: "Make default done",
+        remove: "Remove",
+        why_not_remove: "It is the default done status: make another one default first.",
+        new_name_of: ("New name for ", ""),
+        save: "Save",
+        add_status: "Add status",
+        new_status: "New status",
+        add: "Add",
+        remove_title: ("Remove the column «", "»"),
+        remove_help: "The status leaves the workflow.",
+        remove_lead: (
+            "If the column ",
+            "still has issues",
+            ", move them to another one first.",
+        ),
+        name_missing: "Enter a name.",
+        name_taken: "There is already a status with that name.",
+        name_too_long: "The name is too long: 40 characters at most.",
+        group_left_empty: (
+            "The group «",
+            "» needs at least one status.",
+            "Add another column to that group first, or move one into it.",
+        ),
+        new_default_done: (
+            "«",
+            "» is now the default done status.",
+            "Issues land there when something marks them finished, such as a rule or a commit with #done.",
+        ),
+        preparing: Notice {
+            title: "We are preparing this project's board.",
+            detail: "Its columns come from the Scrum template. It only takes a moment; we will ask again for you.",
+        },
+        try_again: "Try again",
+        changed_meanwhile: Notice {
+            title: "Someone changed the board meanwhile.",
+            detail: "We reloaded it; try again.",
+        },
+        failed: Notice {
+            title: "We could not load the board.",
+            detail: "Check your connection and try again.",
+        },
+        loading: "Loading the board…",
+        adding: "Adding…",
+        saving: "Saving…",
     },
 };

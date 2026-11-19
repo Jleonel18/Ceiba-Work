@@ -10,6 +10,7 @@ use ceiba_ui::gateway::{
     OrganizationRole, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
     SessionId, SessionInfo, SessionStatus,
 };
+use ceiba_ui::gateway::{BoardStatus, StatusGroup, StatusId, Workflow, WorkflowChange};
 use ceiba_ui::{Clipboard, Language, Storage};
 
 /// The password every account of the scenarios has unless one is given.
@@ -44,6 +45,8 @@ pub enum Call {
     RemoveProjectMember,
     ProjectCode,
     RegenerateProjectCode,
+    Workflow,
+    ChangeWorkflow,
 }
 
 /// The account of a username, as the fake API names it: `id-<username>`,
@@ -87,6 +90,36 @@ pub struct FakeProject {
     pub members: HashMap<String, ProjectRole>,
     /// Removed by an admin: the code does not let them back in (D33).
     pub removed: HashSet<String>,
+    /// Its workflow: the columns of its board (E5-1). `None` while the
+    /// server is still preparing it (D37).
+    pub workflow: Option<Workflow>,
+}
+
+/// The columns of the Scrum template, named in `language` (D37).
+pub fn template_workflow(server: &FakeServer, language: Language) -> Workflow {
+    let names = match language {
+        Language::Spanish => ["Por hacer", "En curso", "Hecho"],
+        Language::English => ["To do", "In progress", "Done"],
+    };
+    let groups = [
+        StatusGroup::ToDo,
+        StatusGroup::InProgress,
+        StatusGroup::Done,
+    ];
+    let statuses: Vec<BoardStatus> = names
+        .iter()
+        .zip(groups)
+        .map(|(name, group)| BoardStatus {
+            id: StatusId(server.new_id()),
+            name: (*name).to_owned(),
+            group,
+        })
+        .collect();
+    let default_done = statuses[2].id.clone();
+    Workflow {
+        statuses,
+        default_done,
+    }
 }
 
 /// The system as the API shows it, kept in memory. It answers the stable
@@ -117,6 +150,8 @@ pub struct FakeServer {
     pub lost: RefCell<Vec<Call>>,
     /// The language the last request to create a project carried (D37).
     pub created_in: RefCell<Option<Language>>,
+    /// Every change of a workflow asked for, refused or not (E5-1).
+    pub workflow_changes: RefCell<Vec<WorkflowChange>>,
     next_id: Cell<u32>,
 }
 
@@ -157,8 +192,21 @@ impl FakeServer {
         change(account)
     }
 
+    /// A project of the fixtures: its board in Spanish, the default (D37).
     pub fn add_project(&self, organization: &str, key: &str, name: &str) -> ProjectId {
+        self.add_project_in(organization, key, name, Language::Spanish)
+    }
+
+    /// A project whose board comes from the template in `language` (D37).
+    pub fn add_project_in(
+        &self,
+        organization: &str,
+        key: &str,
+        name: &str,
+        language: Language,
+    ) -> ProjectId {
         let id = ProjectId(self.new_id());
+        let workflow = template_workflow(self, language);
         self.projects.borrow_mut().push(FakeProject {
             id: id.clone(),
             organization: organization.to_owned(),
@@ -167,6 +215,7 @@ impl FakeServer {
             code: None,
             members: HashMap::new(),
             removed: HashSet::new(),
+            workflow: Some(workflow),
         });
         id
     }
@@ -701,7 +750,8 @@ impl Gateway for FakeServer {
             return Err(Self::code("project_key_taken"));
         }
         *self.created_in.borrow_mut() = Some(project.language);
-        let id = self.add_project(&name, &key, project.name.trim());
+        // Its board, in the language it was created in (D37).
+        let id = self.add_project_in(&name, &key, project.name.trim(), project.language);
         self.with_project_id(&id, |created| {
             created.members.insert(username, ProjectRole::Admin);
         });
@@ -861,6 +911,82 @@ impl Gateway for FakeServer {
         let code = Self::generated(&self.next_project_code, "RRRR-TTTT-YYYY".to_owned());
         self.with_project_id(project, |found| found.code = Some(code.clone()));
         Ok(code)
+    }
+
+    async fn workflow(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Workflow, GatewayError> {
+        self.enter(Call::Workflow)?;
+        self.project_role(organization, project)?;
+        self.with_project_id(project, |found| {
+            found
+                .workflow
+                .clone()
+                .ok_or_else(|| Self::code("workflow_not_prepared"))
+        })
+    }
+
+    /// Applies the change without the rules of the domain, which the
+    /// scenarios try with [`FakeServer::fail_next`] (D34).
+    async fn change_workflow(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        change: &WorkflowChange,
+    ) -> Result<Workflow, GatewayError> {
+        self.workflow_changes.borrow_mut().push(change.clone());
+        self.enter(Call::ChangeWorkflow)?;
+        self.administering(organization, project)?;
+        let new_id = StatusId(self.new_id());
+        let saved = self.with_project_id(project, |found| {
+            let workflow = found
+                .workflow
+                .as_mut()
+                .ok_or_else(|| Self::code("workflow_not_prepared"))?;
+            let position = |status: &StatusId, workflow: &Workflow| {
+                workflow
+                    .statuses
+                    .iter()
+                    .position(|column| column.id == *status)
+                    .ok_or_else(|| Self::code("status_not_found"))
+            };
+            match change {
+                WorkflowChange::Add { name, group } => workflow.statuses.push(BoardStatus {
+                    id: new_id,
+                    name: name.trim().to_owned(),
+                    group: *group,
+                }),
+                WorkflowChange::Rename { status, name } => {
+                    let index = position(status, workflow)?;
+                    workflow.statuses[index].name = name.trim().to_owned();
+                }
+                WorkflowChange::Regroup { status, group } => {
+                    let index = position(status, workflow)?;
+                    workflow.statuses[index].group = *group;
+                }
+                WorkflowChange::Reorder(order) => {
+                    let mut reordered = Vec::new();
+                    for status in order {
+                        let index = position(status, workflow)?;
+                        reordered.push(workflow.statuses[index].clone());
+                    }
+                    workflow.statuses = reordered;
+                }
+                WorkflowChange::Remove(status) => {
+                    let index = position(status, workflow)?;
+                    workflow.statuses.remove(index);
+                }
+                WorkflowChange::MakeDefaultDone(status) => {
+                    position(status, workflow)?;
+                    workflow.default_done = status.clone();
+                }
+            }
+            Ok(workflow.clone())
+        })?;
+        self.answer(Call::ChangeWorkflow)?;
+        Ok(saved)
     }
 }
 

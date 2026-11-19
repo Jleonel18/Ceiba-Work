@@ -118,6 +118,10 @@ pub fn page_dialog_closed(world: &UiWorld) {
         Screen::Organization(page) => assert!(page.dialog().is_none(), "a dialog is open"),
         Screen::Project(ProjectView::Loaded(page)) => {
             assert!(page.dialog().is_none(), "a dialog is open");
+            assert!(
+                page.board().removing().is_none(),
+                "a column is being removed"
+            );
         }
         _ => {}
     }
