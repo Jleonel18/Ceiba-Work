@@ -20,6 +20,7 @@ use ceiba_workflow::domain::{
 };
 use ceiba_workflow::testing::InMemoryWorkflowRepository;
 use cucumber::World;
+use cucumber::tag::Ext as _;
 use support::{FakeProjectAccess, FixedClock, RecordingEventPublisher};
 
 /// State shared by the steps of one scenario. Cucumber builds a fresh one
@@ -148,20 +149,34 @@ pub fn project_id(world: &WorkflowWorld, key: &str) -> ProjectId {
 }
 
 fn main() {
+    // `--name` and `--tags` would replace the filter below instead of
+    // narrowing it, so they are taken out and applied inside it.
+    let mut cli = cucumber::cli::Opts::<_, _, _, cucumber::cli::Empty>::parsed();
+    let by_name = cli.re_filter.take();
+    let by_tags = cli.tags_filter.take();
     futures::executor::block_on(
         WorkflowWorld::cucumber()
             // A step without a definition is a failure, not a silent skip.
             .fail_on_skipped()
+            .with_cli(cli)
             // `@pendiente`: scenarios written before the story that makes
             // them pass (BDD, CLAUDE.md); that story removes the tag.
             .filter_run_and_exit(
                 concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features"),
-                |feature, _, scenario| {
-                    !feature
-                        .tags
-                        .iter()
-                        .chain(&scenario.tags)
-                        .any(|tag| tag == "pendiente")
+                move |feature, rule, scenario| {
+                    let tags = || {
+                        feature
+                            .tags
+                            .iter()
+                            .chain(rule.iter().flat_map(|rule| &rule.tags))
+                            .chain(&scenario.tags)
+                    };
+                    let chosen = match (&by_name, &by_tags) {
+                        (Some(name), _) => name.is_match(&scenario.name),
+                        (None, Some(tags_filter)) => tags_filter.eval(tags()),
+                        (None, None) => true,
+                    };
+                    chosen && !tags().any(|tag| tag == "pendiente")
                 },
             ),
     );
