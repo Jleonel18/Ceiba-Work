@@ -83,7 +83,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 
 | ID   | Sprint | Historia                                                                                                                                                               | Hecha |
 | ---- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| E5-1 | S4     | Como **admin del proyecto**, quiero definir los estados del flujo, cada uno con su grupo (por hacer, en curso, hecho), y marcar cuál es el estado «hecho» por defecto. |       |
+| E5-1 | S4     | Como **admin del proyecto**, quiero definir los estados del flujo, cada uno con su grupo (por hacer, en curso, hecho), y marcar cuál es el estado «hecho» por defecto. | ✅     |
 | E5-2 | —      | Como **admin del proyecto**, quiero poner un límite de tareas por columna y que se marque en rojo al pasarse.                                                          |       |
 | E5-3 | —      | Como **admin del proyecto**, quiero elegir entre tablero por sprint y Kanban continuo.                                                                                 |       |
 | E5-4 | S6     | Como **miembro**, quiero arrastrar tarjetas para cambiar su estado y su orden.                                                                                         |       |

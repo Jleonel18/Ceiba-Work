@@ -147,7 +147,7 @@
         if (!member) {
           const adding = s === "add" || s === "add-error";
           cols.push(adding
-            ? `<section class="kcol add open" aria-label="Añadir un estado"><form novalidate>
+            ? `<section class="kcol add is-open" aria-label="Añadir un estado"><form novalidate>
                  <label class="label" for="new-name">Nuevo estado</label>
                  <input class="input" id="new-name" value="${s === "add-error" ? "hecho" : "Bloqueado"}" maxlength="40"${s === "add-error" ? ' aria-invalid="true"' : ""} />
                  ${s === "add-error" ? err("Ya hay un estado con ese nombre.") : ""}
@@ -159,7 +159,7 @@
         document.getElementById("board").innerHTML = preparing ? "" : cols.join("");
         // Opening the new column brings it into view, as the build will.
         const board = document.getElementById("board");
-        const active = board.querySelector(".kcol.add.open, .kcol .menu, .kcol.editing");
+        const active = board.querySelector(".kcol.add.is-open, .kcol .menu, .kcol.editing");
         const column = active && (active.closest(".kcol") || active);
         board.scrollLeft = column ? column.offsetLeft - board.offsetLeft - 4 : 0;
         document.getElementById("mode").hidden = preparing;

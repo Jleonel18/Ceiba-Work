@@ -254,7 +254,7 @@ dialog form.confirm { width: 480px; max-width: 100%; }
   color: var(--ink-2); font: 600 15px/1 inherit; font-family: inherit; cursor: pointer; border-radius: 12px; text-align: left;
 }
 .kcol.add > button:hover { color: var(--ink); background: rgba(255,255,255,.5); }
-.kcol.add.open { background: var(--white); border: 0; box-shadow: 0 0 0 1px var(--ink); }
+.kcol.add.is-open { background: var(--white); border: 0; box-shadow: 0 0 0 1px var(--ink); }
 .kcol.add form { display: grid; gap: 12px; padding: 12px; }
 /* the three groups as a compact choice */
 .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 3px; border-radius: 8px; background: var(--panel); box-shadow: 0 0 0 1px var(--rule); }
