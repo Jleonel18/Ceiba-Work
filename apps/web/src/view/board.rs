@@ -216,9 +216,16 @@ pub fn BoardTab() -> impl IntoView {
             BoardNotice::NotAllowed => {
                 view! { <NoticeBox notice=move || t().not_allowed dot="dot signal"/> }.into_any()
             }
-            BoardNotice::Unreachable | BoardNotice::Unexpected => {
-                view! { <NoticeBox notice=move || t().unexpected dot="dot signal"/> }.into_any()
+            // The press only reads the board again; it never re-sends the change.
+            BoardNotice::Unreachable | BoardNotice::Unexpected => view! {
+                <div class="notice-row">
+                    <NoticeBox notice=move || t().unexpected dot="dot signal"/>
+                    <button class="btn second small" type="button" on:click=move |_| store.send(Msg::RetryPressed)>
+                        {move || t().retry}
+                    </button>
+                </div>
             }
+            .into_any(),
         })
     };
     let body = move || {
@@ -514,6 +521,14 @@ fn GroupChoice(
     }
 }
 
+/// Once a column menu is closed, the focus goes back to the button that
+/// opened it (the ARIA menu-button pattern). The column is found by its
+/// status, since a move changes its position; the focus waits for the redraw.
+fn focus_column_more(status: &StatusId) {
+    let selector = format!(".kcol[data-status=\"{}\"] .more", status.0);
+    request_animation_frame(move || focus(&selector));
+}
+
 #[component]
 fn ColumnMenu(status: StatusId, name: String, group: StatusGroup) -> impl IntoView {
     let store = store();
@@ -527,10 +542,11 @@ fn ColumnMenu(status: StatusId, name: String, group: StatusGroup) -> impl IntoVi
     let can_right = board(|board, status| board.can_move_right(status));
     let offers_default = board(|board, status| board.offers_default_done(status));
     let can_remove = board(|board, status| board.can_remove(status));
+    let owner = StoredValue::new(status.clone());
     let send_if = move |allowed: bool, msg: Msg| {
         if allowed {
             store.send(msg);
-            focus(".kcol .more[aria-expanded=false]");
+            focus_column_more(&owner.get_value());
         }
     };
     let (rename, left, right, default, remove, regroup) = (
@@ -549,6 +565,7 @@ fn ColumnMenu(status: StatusId, name: String, group: StatusGroup) -> impl IntoVi
             on:keydown=move |ev: ev::KeyboardEvent| {
                 if ev.key() == "Escape" {
                     store.send(Msg::ColumnMenuClosed);
+                    focus_column_more(&owner.get_value());
                     return;
                 }
                 menu_keys(&ev, "#column-menu");
