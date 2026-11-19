@@ -9,10 +9,12 @@
 
 mod authorization;
 mod configure;
+mod initial_status;
 pub mod ports;
 mod prepare;
 mod view;
 
 pub use configure::{ConfigureWorkflow, ConfigureWorkflowError, WorkflowChange};
+pub use initial_status::FindInitialStatus;
 pub use prepare::{PrepareProjectWorkflow, ProjectCreatedNotice};
 pub use view::{ViewWorkflow, ViewWorkflowError};

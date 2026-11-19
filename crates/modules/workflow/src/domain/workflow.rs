@@ -172,6 +172,17 @@ impl Workflow {
         self.statuses.iter().find(|status| status.id() == id)
     }
 
+    /// The status a new issue starts in: the first status of the to-do
+    /// group, in the order of the workflow, wherever it is in the list
+    /// (D40). Every workflow has one, since no group is ever left empty.
+    pub fn initial_status(&self) -> &Status {
+        self.statuses
+            .iter()
+            .find(|status| status.category() == StatusCategory::ToDo)
+            // The invariant: every group has at least one status.
+            .unwrap_or_else(|| unreachable!("a workflow without a to-do status"))
+    }
+
     pub fn default_done(&self) -> StatusId {
         self.default_done
     }
@@ -467,6 +478,27 @@ mod tests {
             .find(|status| status.name().as_str() == name)
             .unwrap()
             .id()
+    }
+
+    #[test]
+    fn a_new_issue_starts_in_the_first_to_do_status_in_order() {
+        let mut workflow = scrum(Language::Spanish);
+        assert_eq!(workflow.initial_status().name().as_str(), "Por hacer");
+        workflow
+            .add_status(
+                StatusId::new(new_id()),
+                "Pendiente",
+                StatusCategory::ToDo,
+                change(),
+            )
+            .unwrap();
+        // Added at the end: «Por hacer» still comes first.
+        assert_eq!(workflow.initial_status().name().as_str(), "Por hacer");
+        let order =
+            ["En curso", "Pendiente", "Por hacer", "Hecho"].map(|name| id_of(&workflow, name));
+        workflow.reorder(&order, change()).unwrap();
+        // Not the first status, but the first of the to-do group.
+        assert_eq!(workflow.initial_status().name().as_str(), "Pendiente");
     }
 
     fn names(workflow: &Workflow) -> Vec<&str> {
