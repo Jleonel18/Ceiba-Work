@@ -7,6 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod screens;
 mod steps;
 mod support;
 
@@ -14,13 +15,16 @@ use std::collections::VecDeque;
 
 use ceiba_ui::{App, Command, Language, Msg, Route, Storage, perform};
 use cucumber::World;
-use support::{FakeServer, MemoryStorage};
+use support::{FakeServer, MemoryClipboard, MemoryStorage};
 
 /// State shared by the steps of one scenario.
 #[derive(Debug, World)]
 pub struct UiWorld {
     pub server: FakeServer,
     pub storage: MemoryStorage,
+    pub clipboard: MemoryClipboard,
+    /// What the browser is called, if the scenario names it.
+    pub device: Option<String>,
     /// The address the interface is served from.
     pub host: String,
     /// The languages the browser prefers, in order (`navigator.languages`).
@@ -41,6 +45,8 @@ pub struct UiWorld {
     pub typed_code: String,
     pub typed_name: String,
     pub typed_key: String,
+    /// What the person typed in an entry form, field by field.
+    pub typed_entry: Vec<(ceiba_ui::screens::entry::EntryField, String)>,
 }
 
 impl Default for UiWorld {
@@ -48,6 +54,8 @@ impl Default for UiWorld {
         Self {
             server: FakeServer::default(),
             storage: MemoryStorage::default(),
+            clipboard: MemoryClipboard::default(),
+            device: None,
             host: "ceiba.tallernorte.local".to_owned(),
             browser_languages: vec!["es-MX".to_owned(), "es".to_owned()],
             calls_before_language: None,
@@ -60,6 +68,7 @@ impl Default for UiWorld {
             typed_code: String::new(),
             typed_name: String::new(),
             typed_key: String::new(),
+            typed_entry: Vec::new(),
         }
     }
 }
@@ -77,7 +86,10 @@ impl UiWorld {
             return;
         }
         let language = Language::choose(self.storage.language(), &self.browser_languages);
-        let (app, commands) = App::start(self.host.clone(), route, language);
+        let (mut app, commands) = App::start(self.host.clone(), route, language);
+        if let Some(device) = &self.device {
+            app = app.on_device(device.clone());
+        }
         self.app = Some(app);
         self.pending.extend(commands);
         self.settle().await;
@@ -106,13 +118,18 @@ impl UiWorld {
         while let Some(command) = self.pending.pop_front() {
             let changes = matches!(
                 command,
-                Command::LogIn { .. } | Command::CreateProject(..) | Command::JoinProject(..)
+                Command::LogIn { .. }
+                    | Command::Found(..)
+                    | Command::Register(..)
+                    | Command::CreateProject(..)
+                    | Command::JoinProject(..)
             );
             if self.slow && changes {
                 self.held.push_back(command);
                 continue;
             }
-            if let Some(msg) = perform(&self.server, &self.storage, command).await {
+            if let Some(msg) = perform(&self.server, &self.storage, &self.clipboard, command).await
+            {
                 let app = self.app.as_mut().expect("no page was opened");
                 let commands = app.update(msg);
                 self.pending.extend(commands);

@@ -8,6 +8,7 @@
 //! tested natively, without a browser, against a fake gateway.
 
 pub mod app;
+pub mod clipboard;
 pub mod gateway;
 pub mod language;
 pub mod runtime;
@@ -15,6 +16,7 @@ pub mod screens;
 pub mod storage;
 
 pub use app::{App, Command, Msg, Route, Screen, Session, Ticket};
+pub use clipboard::Clipboard;
 pub use gateway::Gateway;
 pub use language::Language;
 pub use runtime::perform;

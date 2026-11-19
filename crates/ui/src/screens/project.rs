@@ -1,14 +1,144 @@
-//! The screen of one project. For now only its key and name, with a way
-//! back to «Mis proyectos»; the board comes with S4 (D32).
+//! The page of one project: its header and its members (E3-1, E3-2), with
+//! the project code for its admin (E3-5), as approved in
+//! `docs/mockups/proyecto-miembros.html` (D36). The board comes with S4.
 
-use crate::gateway::{OpenedProject, ProjectId};
+use crate::app::Ticket;
+use crate::gateway::{AccountId, OpenedProject, ProjectId, ProjectRole};
+use crate::screens::account::Loadable;
+use crate::screens::organization::CopyTarget;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectView {
     Loading(ProjectId),
-    Loaded(OpenedProject),
+    Loaded(Box<ProjectPage>),
     /// It does not exist, or the person is not a member (D24).
     NotFound,
     /// No answer; it can be retried.
     Failed(ProjectId),
+}
+
+/// A person of the project, with the name the organization gives them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectMember {
+    pub account_id: AccountId,
+    pub username: String,
+    pub role: ProjectRole,
+}
+
+/// A person of the organization who can be added (E3-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub account_id: AccountId,
+    pub username: String,
+}
+
+/// A notice above the members.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectNotice {
+    /// Removed by the admin looking: the person's name.
+    Removed(String),
+    /// `last_project_admin`.
+    LastAdmin,
+    /// `changed_meanwhile`: the members were loaded again.
+    ChangedMeanwhile,
+    Unexpected,
+}
+
+/// The dialog open on the page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectDialog {
+    /// Choose someone of the organization and their role.
+    Add {
+        candidates: Vec<Candidate>,
+        chosen: Option<AccountId>,
+        role: ProjectRole,
+        pending: Option<Ticket>,
+    },
+    /// Confirm removing someone, maybe oneself.
+    Remove {
+        account_id: AccountId,
+        username: String,
+        pending: Option<Ticket>,
+    },
+    RegenerateCode {
+        pending: Option<Ticket>,
+    },
+}
+
+impl ProjectDialog {
+    pub fn is_sending(&self) -> bool {
+        match self {
+            Self::Add { pending, .. }
+            | Self::Remove { pending, .. }
+            | Self::RegenerateCode { pending } => pending.is_some(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectPage {
+    pub(crate) project: OpenedProject,
+    pub(crate) members: Loadable<Vec<ProjectMember>>,
+    pub(crate) loading: Option<Ticket>,
+    /// The active people of the organization not in the project.
+    pub(crate) candidates: Vec<Candidate>,
+    pub(crate) code: Option<String>,
+    pub(crate) code_loading: Option<Ticket>,
+    pub(crate) copied: Option<CopyTarget>,
+    pub(crate) dialog: Option<ProjectDialog>,
+    pub(crate) notice: Option<ProjectNotice>,
+    /// A change of role on its way: whose, and the role they had.
+    pub(crate) saving: Option<(Ticket, AccountId, ProjectRole)>,
+}
+
+impl ProjectPage {
+    pub(crate) fn new(project: OpenedProject) -> Self {
+        Self {
+            project,
+            members: Loadable::Loading,
+            loading: None,
+            candidates: Vec::new(),
+            code: None,
+            code_loading: None,
+            copied: None,
+            dialog: None,
+            notice: None,
+            saving: None,
+        }
+    }
+
+    pub fn project(&self) -> &OpenedProject {
+        &self.project
+    }
+
+    /// The admin of the project manages its members and its code; the rule
+    /// lives in the domain (`ProjectAction::ManageMembers`).
+    pub fn manages(&self) -> bool {
+        self.project.role == ProjectRole::Admin
+    }
+
+    pub fn members(&self) -> &Loadable<Vec<ProjectMember>> {
+        &self.members
+    }
+
+    pub fn code(&self) -> Option<&str> {
+        self.code.as_deref()
+    }
+
+    pub fn copied(&self) -> Option<CopyTarget> {
+        self.copied
+    }
+
+    pub fn dialog(&self) -> Option<&ProjectDialog> {
+        self.dialog.as_ref()
+    }
+
+    pub fn notice(&self) -> Option<&ProjectNotice> {
+        self.notice.as_ref()
+    }
+
+    /// Whose role is being saved.
+    pub fn saving(&self) -> Option<&AccountId> {
+        self.saving.as_ref().map(|(_, account, _)| account)
+    }
 }

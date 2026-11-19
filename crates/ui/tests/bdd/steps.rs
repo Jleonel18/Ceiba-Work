@@ -228,7 +228,9 @@ fn nobody_signed_in(world: &mut UiWorld) {
 
 #[given(expr = "que {string} ya inició sesión en el navegador")]
 fn signed_in(world: &mut UiWorld, username: String) {
-    *world.server.session.borrow_mut() = Some(username);
+    world
+        .server
+        .open_session(&username, Some("Firefox · Linux"));
 }
 
 #[given(expr = "que {string} ya inició sesión en un navegador donde no abrió ningún proyecto")]
@@ -330,6 +332,10 @@ fn one_login_request(world: &mut UiWorld) {
 
 #[then(regex = r"^el campo «(.+)» queda señalado como obligatorio$")]
 fn login_field_required(world: &mut UiWorld, field: String) {
+    if !matches!(world.app().screen(), Screen::Login(_)) {
+        crate::screens::field_required(world, &field);
+        return;
+    }
     let expected = match field.as_str() {
         "Nombre de usuario" => LoginField::Username,
         "Contraseña" => LoginField::Password,
@@ -463,7 +469,8 @@ async fn press_open(world: &mut UiWorld, key: String) {
 #[then(regex = r#"^ve el proyecto "([^"]*)" · "([^"]*)"$"#)]
 fn sees_project(world: &mut UiWorld, key: String, name: String) {
     match world.app().screen() {
-        Screen::Project(ProjectView::Loaded(project)) => {
+        Screen::Project(ProjectView::Loaded(page)) => {
+            let project = page.project();
             assert_eq!(
                 (project.key.as_str(), project.name.as_str()),
                 (key.as_str(), name.as_str())
@@ -538,6 +545,7 @@ fn dialog_closed(world: &mut UiWorld) {
         world.app().create_dialog().is_none(),
         "the create dialog is open"
     );
+    crate::screens::page_dialog_closed(world);
 }
 
 // ---------- join with a code (E3-5) ----------

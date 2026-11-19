@@ -1,0 +1,188 @@
+//! Founding the organization, signing up, the one-time code and signing
+//! out (E1-1, E1-2, E1-6, E1-3; D36).
+
+use super::{App, Command, Route, Screen, Ticket};
+use crate::gateway::{GatewayError, NewAccount, NewOrganization};
+use crate::screens::entry::{
+    EntryField, EntryForm, EntryKind, EntryNotice, compact_code, field_of,
+};
+use crate::screens::login::LoginForm;
+
+impl App {
+    pub(super) fn server_loaded(&mut self, answer: Result<bool, GatewayError>) -> Vec<Command> {
+        // Without an answer the server is taken as founded: the login
+        // screen says what it can, and a new server still refuses nothing.
+        let founded = answer.unwrap_or(true);
+        self.founded = Some(founded);
+        if founded {
+            vec![Command::LoadMe]
+        } else {
+            self.enter()
+        }
+    }
+
+    fn entry_form_mut(&mut self) -> Option<&mut EntryForm> {
+        match &mut self.screen {
+            Screen::Entry(form) => Some(form),
+            _ => None,
+        }
+    }
+
+    pub(super) fn entry_changed(&mut self, field: EntryField, value: String) -> Vec<Command> {
+        if let Some(form) = self.entry_form_mut()
+            && !form.is_sending()
+        {
+            *form.value_mut(field) = value;
+            if form.missing == Some(field) {
+                form.missing = None;
+            }
+            if form
+                .error
+                .as_ref()
+                .is_some_and(|(about, _)| *about == field)
+            {
+                form.error = None;
+            }
+        }
+        Vec::new()
+    }
+
+    pub(super) fn entry_submitted(&mut self) -> Vec<Command> {
+        let ticket = self.ticket();
+        let Some(form) = self.entry_form_mut() else {
+            return Vec::new();
+        };
+        if form.is_sending() || form.done {
+            return Vec::new();
+        }
+        // Only that nothing is missing: the rules live in the domain (D34).
+        form.missing = form
+            .kind
+            .fields()
+            .iter()
+            .copied()
+            .find(|field| form.value(*field).trim().is_empty());
+        if form.missing.is_some() {
+            return Vec::new();
+        }
+        form.pending = Some(ticket);
+        form.error = None;
+        form.notice = None;
+        let username = form.username.trim().to_owned();
+        let email = form.email.trim().to_owned();
+        let password = form.password.clone();
+        let command = match form.kind {
+            EntryKind::Setup => Command::Found(
+                ticket,
+                NewOrganization {
+                    organization_name: form.organization_name.trim().to_owned(),
+                    username,
+                    email,
+                    password,
+                },
+            ),
+            EntryKind::Register => Command::Register(
+                ticket,
+                NewAccount {
+                    team_code: form.team_code.trim().to_owned(),
+                    username,
+                    email,
+                    password,
+                },
+            ),
+            EntryKind::PasswordReset => Command::CompletePasswordReset {
+                ticket,
+                code: compact_code(&form.reset_code),
+                password,
+            },
+        };
+        vec![command]
+    }
+
+    /// The account of `Found` or `Register` was created, or not.
+    pub(super) fn account_created(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<(), GatewayError>,
+    ) -> Vec<Command> {
+        let next = self.ticket();
+        let device = self.device.clone();
+        let Some(form) = self.entry_form_mut() else {
+            return Vec::new();
+        };
+        if form.pending != Some(ticket) {
+            return Vec::new();
+        }
+        match answer {
+            Ok(()) => {
+                let founded = form.kind == EntryKind::Setup;
+                // In with the same data, so the session is open (D36).
+                form.pending = Some(next);
+                let command = Command::LogIn {
+                    ticket: next,
+                    username: form.username.trim().to_owned(),
+                    password: form.password.clone(),
+                    device,
+                };
+                if founded {
+                    self.founded = Some(true);
+                }
+                vec![command]
+            }
+            Err(error) => {
+                form.pending = None;
+                let code = error.code().unwrap_or_default().to_owned();
+                match (code.as_str(), field_of(&code)) {
+                    ("registration_closed", _) => form.notice = Some(EntryNotice::AlreadyFounded),
+                    ("invalid_team_code", _) => form.notice = Some(EntryNotice::WrongTeamCode),
+                    (_, Some(field)) => form.error = Some((field, code)),
+                    _ => form.notice = Some(EntryNotice::Unexpected),
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    pub(super) fn password_reset(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<(), GatewayError>,
+    ) -> Vec<Command> {
+        let Some(form) = self.entry_form_mut() else {
+            return Vec::new();
+        };
+        if form.pending != Some(ticket) {
+            return Vec::new();
+        }
+        form.pending = None;
+        match answer {
+            Ok(()) => {
+                form.done = true;
+                form.password.clear();
+                form.reset_code.clear();
+            }
+            Err(error) => {
+                let code = error.code().unwrap_or_default().to_owned();
+                match (code.as_str(), field_of(&code)) {
+                    ("invalid_reset_code", _) => form.notice = Some(EntryNotice::InvalidResetCode),
+                    (_, Some(EntryField::Password)) => {
+                        form.error = Some((EntryField::Password, code));
+                    }
+                    _ => form.notice = Some(EntryNotice::Unexpected),
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    /// Signed out, whatever the answer: the cookie is the server's to
+    /// forget, and the interface no longer acts as anyone.
+    pub(super) fn logged_out(&mut self) -> Vec<Command> {
+        self.session = None;
+        self.last_opened = None;
+        self.opening = None;
+        self.route = Route::Login;
+        self.screen = Screen::Login(LoginForm::default());
+        Vec::new()
+    }
+}

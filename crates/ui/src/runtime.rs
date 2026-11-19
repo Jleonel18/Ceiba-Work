@@ -1,23 +1,120 @@
 //! Carries out the commands of the screens.
 
 use crate::app::{Command, Msg};
+use crate::clipboard::Clipboard;
 use crate::gateway::Gateway;
 use crate::storage::Storage;
 
 /// Runs one command and answers the message that reports its outcome, if
-/// it has one (remembering a project answers nothing).
-pub async fn perform<G: Gateway, S: Storage>(
+/// it has one (remembering something answers nothing).
+pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
     gateway: &G,
     storage: &S,
+    clipboard: &C,
     command: Command,
 ) -> Option<Msg> {
     let msg = match command {
+        Command::LoadServer => Msg::ServerLoaded(gateway.server_founded().await),
+        Command::Found(ticket, organization) => {
+            Msg::Founded(ticket, gateway.found_organization(&organization).await)
+        }
+        Command::Register(ticket, account) => {
+            Msg::Registered(ticket, gateway.register(&account).await)
+        }
+        Command::CompletePasswordReset {
+            ticket,
+            code,
+            password,
+        } => Msg::PasswordReset(
+            ticket,
+            gateway.complete_password_reset(&code, &password).await,
+        ),
         Command::LogIn {
             ticket,
             username,
             password,
-        } => Msg::LoggedIn(ticket, gateway.log_in(&username, &password).await),
+            device,
+        } => Msg::LoggedIn(
+            ticket,
+            gateway
+                .log_in(&username, &password, device.as_deref())
+                .await,
+        ),
+        Command::LogOut => {
+            // Signed out here whatever the server says (D36).
+            let _ = gateway.log_out().await;
+            Msg::LoggedOut
+        }
         Command::LoadMe => Msg::MeLoaded(gateway.me().await),
+        Command::LoadSessions(ticket) => Msg::SessionsLoaded(ticket, gateway.list_sessions().await),
+        Command::CloseSession(ticket, session) => {
+            Msg::SessionClosed(ticket, gateway.close_session(&session).await)
+        }
+        Command::ChangePassword {
+            ticket,
+            current,
+            new,
+        } => Msg::PasswordSaved(ticket, gateway.change_password(&current, &new).await),
+        Command::LoadMembers(ticket, organization) => {
+            Msg::MembersLoaded(ticket, gateway.list_members(&organization).await)
+        }
+        Command::LoadTeamCode(ticket, organization) => {
+            Msg::TeamCodeLoaded(ticket, gateway.team_code(&organization).await)
+        }
+        Command::RegenerateTeamCode(ticket, organization) => {
+            Msg::TeamCodeRegenerated(ticket, gateway.regenerate_team_code(&organization).await)
+        }
+        Command::IssueResetCode(ticket, organization, username) => Msg::ResetCodeIssued(
+            ticket,
+            gateway.issue_reset_code(&organization, &username).await,
+        ),
+        Command::Expel(ticket, organization, username) => {
+            Msg::Expelled(ticket, gateway.expel(&organization, &username).await)
+        }
+        Command::Readmit(ticket, organization, username) => {
+            Msg::Readmitted(ticket, gateway.readmit(&organization, &username).await)
+        }
+        Command::Copy(target, text) => Msg::Copied(target, clipboard.copy(&text).await),
+        Command::LoadProjectMembers(ticket, organization, project) => {
+            // The API gives accounts; the organization gives their names.
+            let answer = match gateway.list_project_members(&organization, &project).await {
+                Ok(memberships) => gateway
+                    .list_members(&organization)
+                    .await
+                    .map(|people| (memberships, people)),
+                Err(error) => Err(error),
+            };
+            Msg::ProjectMembersLoaded(ticket, answer)
+        }
+        Command::LoadProjectCode(ticket, organization, project) => {
+            Msg::ProjectCodeLoaded(ticket, gateway.project_code(&organization, &project).await)
+        }
+        Command::RegenerateProjectCode(ticket, organization, project) => {
+            Msg::ProjectCodeRegenerated(
+                ticket,
+                gateway
+                    .regenerate_project_code(&organization, &project)
+                    .await,
+            )
+        }
+        Command::AddProjectMember(ticket, organization, project, member) => Msg::MemberAdded(
+            ticket,
+            gateway
+                .add_project_member(&organization, &project, &member)
+                .await,
+        ),
+        Command::ChangeProjectRole(ticket, organization, project, member) => Msg::RoleSaved(
+            ticket,
+            gateway
+                .change_project_role(&organization, &project, &member)
+                .await,
+        ),
+        Command::RemoveProjectMember(ticket, organization, project, account) => Msg::MemberRemoved(
+            ticket,
+            gateway
+                .remove_project_member(&organization, &project, &account)
+                .await,
+        ),
         Command::LoadLastOpened {
             username,
             organization,

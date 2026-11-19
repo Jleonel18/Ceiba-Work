@@ -1,0 +1,102 @@
+//! «Mi cuenta» (E1-3, E1-4): the sessions of each device and the change of
+//! password, as approved in `docs/mockups/mi-cuenta.html` (D36).
+
+use crate::app::Ticket;
+use crate::gateway::{SessionId, SessionInfo};
+
+/// Something that loads from the system and can fail.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Loadable<T> {
+    #[default]
+    Loading,
+    /// No answer; it can be retried.
+    Failed,
+    Loaded(T),
+}
+
+impl<T> Loadable<T> {
+    pub fn loaded(&self) -> Option<&T> {
+        match self {
+            Self::Loaded(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+/// A field of the change of password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasswordField {
+    Current,
+    New,
+}
+
+/// A notice of the sessions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionNotice {
+    /// The session of another device was closed; its name, if it had one.
+    Closed(Option<String>),
+    Unexpected,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountPage {
+    pub(crate) sessions: Loadable<Vec<SessionInfo>>,
+    pub(crate) loading: Option<Ticket>,
+    pub(crate) closing: Option<(Ticket, SessionId)>,
+    pub(crate) session_notice: Option<SessionNotice>,
+    pub(crate) current: String,
+    pub(crate) new: String,
+    pub(crate) pending: Option<Ticket>,
+    pub(crate) missing: Option<PasswordField>,
+    pub(crate) error: Option<(PasswordField, String)>,
+    pub(crate) password_notice: Option<PasswordNotice>,
+}
+
+/// A notice of the change of password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasswordNotice {
+    Changed,
+    Unexpected,
+}
+
+impl AccountPage {
+    pub fn sessions(&self) -> &Loadable<Vec<SessionInfo>> {
+        &self.sessions
+    }
+
+    /// The session being closed, while its answer is on its way.
+    pub fn closing(&self) -> Option<&SessionId> {
+        self.closing.as_ref().map(|(_, id)| id)
+    }
+
+    pub fn session_notice(&self) -> Option<&SessionNotice> {
+        self.session_notice.as_ref()
+    }
+
+    pub fn current_password(&self) -> &str {
+        &self.current
+    }
+
+    pub fn new_password(&self) -> &str {
+        &self.new
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn missing(&self) -> Option<PasswordField> {
+        self.missing
+    }
+
+    pub fn error(&self, field: PasswordField) -> Option<&str> {
+        self.error
+            .as_ref()
+            .filter(|(about, _)| *about == field)
+            .map(|(_, code)| code.as_str())
+    }
+
+    pub fn password_notice(&self) -> Option<PasswordNotice> {
+        self.password_notice
+    }
+}
