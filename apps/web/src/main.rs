@@ -3,10 +3,12 @@
 //! same origin as its API (D27).
 
 mod address;
+mod browser;
 mod http;
 mod storage;
 mod store;
 mod texts;
+mod time;
 mod view;
 
 fn main() {

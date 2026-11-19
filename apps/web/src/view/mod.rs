@@ -1,8 +1,11 @@
 //! The views: they read the state of the `Store` and send it messages; they
 //! decide nothing (D34).
 
+mod account;
 mod dialogs;
+mod entry;
 mod login;
+mod organization;
 mod project;
 mod projects;
 
@@ -20,6 +23,9 @@ use crate::texts::{self, Notice};
 enum Kind {
     Starting,
     Login,
+    Entry(ceiba_ui::screens::entry::EntryKind),
+    Account,
+    Organization,
     Projects,
     Project,
     NotInOrganization,
@@ -45,6 +51,9 @@ pub fn Root() -> impl IntoView {
         store.with(|app| match app.screen() {
             Screen::Starting => Kind::Starting,
             Screen::Login(_) => Kind::Login,
+            Screen::Entry(form) => Kind::Entry(form.kind()),
+            Screen::Account(_) => Kind::Account,
+            Screen::Organization(_) => Kind::Organization,
             Screen::Projects(_) => Kind::Projects,
             Screen::Project(_) => Kind::Project,
             Screen::NotInOrganization { .. } => Kind::NotInOrganization,
@@ -53,6 +62,9 @@ pub fn Root() -> impl IntoView {
     move || match kind.get() {
         Kind::Starting => view! { <div class="starting" aria-busy="true"></div> }.into_any(),
         Kind::Login => view! { <login::LoginScreen/> }.into_any(),
+        Kind::Entry(_) => view! { <entry::EntryScreen/> }.into_any(),
+        Kind::Account => view! { <account::AccountScreen/> }.into_any(),
+        Kind::Organization => view! { <organization::OrganizationScreen/> }.into_any(),
         Kind::Projects => view! { <projects::ProjectsScreen/> }.into_any(),
         Kind::Project => view! { <project::ProjectScreen/> }.into_any(),
         Kind::NotInOrganization => view! { <NotInOrganization/> }.into_any(),
@@ -74,29 +86,29 @@ pub fn Brand() -> impl IntoView {
             }
         }>
             <span class="mark"><i></i></span>
-            "Ceiba Work"
+            <span class="word">"Ceiba Work"</span>
         </a>
     }
 }
 
-/// The control strip of the working screens.
+/// The control strip of the working screens: the brand, the tabs, the
+/// language and the person's menu (D36).
 #[component]
 pub fn TopBar() -> impl IntoView {
     let store = store();
     let t = move || store.texts();
+    let open = RwSignal::new(false);
     let username = move || {
         store
             .with(|app| app.session().map(|session| session.username.clone()))
             .unwrap_or_default()
     };
-    let organization = move || {
+    let email = move || {
         store
-            .with(|app| {
-                app.session()
-                    .map(|session| session.organization.name.clone())
-            })
+            .with(|app| app.session().and_then(|session| session.email.clone()))
             .unwrap_or_default()
     };
+    let organization = move || store.organization_name();
     let initials = move || {
         username()
             .split(['.', '_', '-', ' '])
@@ -105,25 +117,84 @@ pub fn TopBar() -> impl IntoView {
             .collect::<String>()
             .to_uppercase()
     };
+    let on_organization = move || store.with(|app| matches!(app.screen(), Screen::Organization(_)));
+    let on_projects =
+        move || store.with(|app| matches!(app.screen(), Screen::Projects(_) | Screen::Project(_)));
+    let tab = move |route: Route| {
+        move |ev: ev::MouseEvent| {
+            if address::plain_click(&ev) {
+                ev.prevent_default();
+                store.send(Msg::Navigate(route.clone()));
+            }
+        }
+    };
+    // The menu closes with Escape or a click anywhere else.
+    let escape = window_event_listener(ev::keydown, move |ev: ev::KeyboardEvent| {
+        if ev.key() == "Escape" {
+            open.set(false);
+        }
+    });
+    let outside = window_event_listener(ev::click, move |_| open.set(false));
+    on_cleanup(move || {
+        escape.remove();
+        outside.remove();
+    });
     view! {
         <header class="bar">
             <Brand/>
             <nav class="tabs" aria-label=move || t().sections>
-                <a href="/projects" aria-current="page" on:click=move |ev: ev::MouseEvent| {
-                    if address::plain_click(&ev) {
-                        ev.prevent_default();
-                        store.send(Msg::Navigate(Route::Projects));
-                    }
-                }>{move || t().projects}</a>
+                <a href="/projects" aria-current=move || on_projects().then_some("page") on:click=tab(Route::Projects)>
+                    {move || t().projects}
+                </a>
+                <a href="/organization" aria-current=move || on_organization().then_some("page") on:click=tab(Route::Organization)>
+                    {move || t().organization}
+                </a>
             </nav>
             <div class="user">
                 <LanguageSwitch/>
-                <div class="org">
-                    <span class="label">{organization}</span>
-                    <b>{username}</b>
-                </div>
-                <span class="av" aria-hidden="true">{initials}</span>
+                <button
+                    class="who"
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-label=move || t().person_menu
+                    aria-expanded=move || open.get().to_string()
+                    on:click=move |ev: ev::MouseEvent| {
+                        ev.stop_propagation();
+                        open.update(|open| *open = !*open);
+                    }
+                >
+                    <span class="org">
+                        <span class="label">{organization}</span>
+                        <b>{username}</b>
+                    </span>
+                    <span class="av" aria-hidden="true">{initials}</span>
+                    <svg class="chev" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg>
+                </button>
             </div>
+            {move || open.get().then(|| view! {
+                <div class="menu person" role="menu" on:click=move |ev: ev::MouseEvent| ev.stop_propagation()>
+                    <div class="menu-head"><b>{username}</b><span>{email}</span></div>
+                    <a role="menuitem" href="/account" on:click=move |ev: ev::MouseEvent| {
+                        if address::plain_click(&ev) {
+                            ev.prevent_default();
+                            open.set(false);
+                            store.send(Msg::Navigate(Route::Account));
+                        }
+                    }>
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="5.5" r="3"/><path d="M2.5 14c1-2.6 3-3.9 5.5-3.9s4.5 1.3 5.5 3.9"/></svg>
+                        {move || t().my_account}
+                    </a>
+                    <div class="lang-row"><span>{move || t().language}</span><LanguageSwitch/></div>
+                    <hr/>
+                    <button role="menuitem" type="button" on:click=move |_| {
+                        open.set(false);
+                        store.send(Msg::LogOutPressed);
+                    }>
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 2.5H3.5v11H6M10 5l3 3-3 3M13 8H6"/></svg>
+                        {move || t().sign_out}
+                    </button>
+                </div>
+            })}
         </header>
     }
 }
@@ -162,6 +233,22 @@ pub fn NoticeBox(
         <div class="notice" role="alert">
             <i class=dot></i>
             <span><b>{move || notice().title}</b>{move || notice().detail}</span>
+        </div>
+    }
+}
+
+/// A notice whose words carry a value (a person, a device): the title and
+/// the detail are worked out each time the language changes.
+#[component]
+pub fn TextNotice(
+    title: impl Fn() -> String + Send + Sync + 'static,
+    detail: impl Fn() -> String + Send + Sync + 'static,
+    dot: &'static str,
+) -> impl IntoView {
+    view! {
+        <div class="notice" role="alert">
+            <i class=dot></i>
+            <span><b>{title}</b>{detail}</span>
         </div>
     }
 }

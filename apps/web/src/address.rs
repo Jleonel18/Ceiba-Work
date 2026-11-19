@@ -5,8 +5,14 @@ use ceiba_ui::gateway::ProjectId;
 
 pub fn route(path: &str) -> Route {
     let path = path.trim_end_matches('/');
-    if path == "/login" {
-        return Route::Login;
+    match path {
+        "/login" => return Route::Login,
+        "/setup" => return Route::Setup,
+        "/register" => return Route::Register,
+        "/password-reset" => return Route::PasswordReset,
+        "/account" => return Route::Account,
+        "/organization" => return Route::Organization,
+        _ => {}
     }
     match path.strip_prefix("/projects/") {
         Some(id) if !id.is_empty() && !id.contains('/') => Route::Project(ProjectId(id.to_owned())),
@@ -17,6 +23,11 @@ pub fn route(path: &str) -> Route {
 pub fn path(route: &Route) -> String {
     match route {
         Route::Login => "/login".to_owned(),
+        Route::Setup => "/setup".to_owned(),
+        Route::Register => "/register".to_owned(),
+        Route::PasswordReset => "/password-reset".to_owned(),
+        Route::Account => "/account".to_owned(),
+        Route::Organization => "/organization".to_owned(),
         Route::Projects => "/projects".to_owned(),
         Route::Project(project) => format!("/projects/{}", project.0),
     }
@@ -99,7 +110,16 @@ mod tests {
     #[test]
     fn paths_and_routes_match() {
         let project = Route::Project(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned()));
-        for route in [Route::Login, Route::Projects, project] {
+        for route in [
+            Route::Login,
+            Route::Setup,
+            Route::Register,
+            Route::PasswordReset,
+            Route::Projects,
+            project,
+            Route::Account,
+            Route::Organization,
+        ] {
             assert_eq!(super::route(&path(&route)), route);
         }
         assert_eq!(super::route("/"), Route::Projects);

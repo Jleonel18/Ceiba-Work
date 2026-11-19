@@ -440,6 +440,7 @@ name = "ceiba-web"
 version = "0.1.0"
 dependencies = [
  "ceiba-ui",
+ "js-sys",
  "leptos",
  "serde",
  "serde_json",

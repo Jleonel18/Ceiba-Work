@@ -1,15 +1,20 @@
 //! Ties the state of `ceiba-ui` to Leptos: one signal holds the `App`, every
 //! event of a view becomes a `Msg`, and the commands run in the background.
 
+use ceiba_ui::screens::account::AccountPage;
 use ceiba_ui::screens::create::CreateDialog;
+use ceiba_ui::screens::entry::EntryForm;
 use ceiba_ui::screens::join::JoinDialog;
 use ceiba_ui::screens::login::LoginForm;
+use ceiba_ui::screens::organization::OrganizationPage;
+use ceiba_ui::screens::project::{ProjectPage, ProjectView};
 use ceiba_ui::screens::projects::ProjectList;
 use ceiba_ui::{App, Command, Language, Msg, Screen, Storage, perform};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::address::{self, Entry};
+use crate::browser::{self, BrowserClipboard};
 use crate::http::HttpGateway;
 use crate::storage::BrowserStorage;
 use crate::texts::{self, Texts};
@@ -24,7 +29,10 @@ impl Store {
     pub fn start() -> Self {
         let route = address::route(&address::current_path());
         let language = Language::choose(BrowserStorage.language(), &preferred_languages());
-        let (app, commands) = App::start(address::host(), route, language);
+        let (mut app, commands) = App::start(address::host(), route, language);
+        if let Some(device) = browser::device_name() {
+            app = app.on_device(device);
+        }
         let store = Self {
             app: RwSignal::new(app),
         };
@@ -65,7 +73,9 @@ impl Store {
     fn run(self, commands: Vec<Command>) {
         for command in commands {
             spawn_local(async move {
-                if let Some(msg) = perform(&HttpGateway, &BrowserStorage, command).await {
+                if let Some(msg) =
+                    perform(&HttpGateway, &BrowserStorage, &BrowserClipboard, command).await
+                {
                     self.send(msg);
                 }
             });
@@ -102,6 +112,43 @@ impl Store {
 
     pub fn create<R: Default>(self, read: impl FnOnce(&CreateDialog) -> R) -> R {
         self.with(|app| app.create_dialog().map(read).unwrap_or_default())
+    }
+
+    pub fn entry<R: Default>(self, read: impl FnOnce(&EntryForm) -> R) -> R {
+        self.with(|app| match app.screen() {
+            Screen::Entry(form) => read(form),
+            _ => R::default(),
+        })
+    }
+
+    pub fn account<R: Default>(self, read: impl FnOnce(&AccountPage) -> R) -> R {
+        self.with(|app| match app.screen() {
+            Screen::Account(page) => read(page),
+            _ => R::default(),
+        })
+    }
+
+    pub fn organization<R: Default>(self, read: impl FnOnce(&OrganizationPage) -> R) -> R {
+        self.with(|app| match app.screen() {
+            Screen::Organization(page) => read(page),
+            _ => R::default(),
+        })
+    }
+
+    pub fn project<R: Default>(self, read: impl FnOnce(&ProjectPage) -> R) -> R {
+        self.with(|app| match app.screen() {
+            Screen::Project(ProjectView::Loaded(page)) => read(page),
+            _ => R::default(),
+        })
+    }
+
+    /// The name of the organization of the session.
+    pub fn organization_name(self) -> String {
+        self.with(|app| {
+            app.session()
+                .map(|session| session.organization.name.clone())
+                .unwrap_or_default()
+        })
     }
 }
 

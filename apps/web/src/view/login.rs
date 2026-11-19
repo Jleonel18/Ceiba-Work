@@ -1,10 +1,11 @@
 //! Sign in (E1-3), as approved in `docs/mockups/login.html` (D32).
 
-use ceiba_ui::Msg;
 use ceiba_ui::screens::login::{LoginField, LoginNotice};
+use ceiba_ui::{Msg, Route};
 use leptos::ev;
 use leptos::prelude::*;
 
+use super::entry::go;
 use super::{LanguageSwitch, NoticeBox, Spinner, store};
 
 #[component]
@@ -40,9 +41,9 @@ pub fn LoginScreen() -> impl IntoView {
             </section>
             <section class="side">
                 <div class="top">
+                    <span class="brand narrow"><span class="mark"><i></i></span>"Ceiba Work"</span>
                     <span>{move || t().first_time}</span>
-                    // E1-2: the registration screen comes with its own mockup.
-                    <a href="/register">{move || t().register}</a>
+                    <a href="/register" on:click=go(Route::Register)>{move || t().register}</a>
                 </div>
                 <form on:submit=submit novalidate>
                     <h1>{move || t().sign_in_title}</h1>
@@ -128,8 +129,7 @@ pub fn LoginScreen() -> impl IntoView {
                     <div class="alt">
                         <span>
                             {move || t().forgot_password}
-                            // E1-6: the screen to use the code comes with its own mockup.
-                            <a href="/password-reset">{move || t().use_code}</a>
+                            <a href="/password-reset" on:click=go(Route::PasswordReset)>{move || t().use_code}</a>
                         </span>
                     </div>
                 </form>
