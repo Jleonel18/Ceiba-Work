@@ -40,7 +40,8 @@ Característica: Cerrar la sesión y ver mis sesiones desde la interfaz web
     Y elige «Cerrar sesión»
     Y elige «Cerrar sesión»
     Y llega la respuesta
-    Entonces ve la pantalla de inicio de sesión
+    Entonces se envía una sola petición para cerrar la sesión
+    Y ve la pantalla de inicio de sesión
     Y su sesión ya no vale en el servidor
 
   Escenario: Desde el menú se llega a Mi cuenta

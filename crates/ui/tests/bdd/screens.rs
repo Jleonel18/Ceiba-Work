@@ -1143,3 +1143,8 @@ fn unexpected_notice(world: &mut UiWorld) {
         Some(&OrganizationNotice::Unexpected)
     );
 }
+
+#[then(expr = "se envía una sola petición para cerrar la sesión")]
+fn one_log_out(world: &mut UiWorld) {
+    assert_eq!(world.server.count(Call::LogOut), 1);
+}
