@@ -159,7 +159,9 @@
         document.getElementById("board").innerHTML = preparing ? "" : cols.join("");
         // Opening the new column brings it into view, as the build will.
         const board = document.getElementById("board");
-        board.scrollLeft = s === "add" || s === "add-error" ? board.scrollWidth : 0;
+        const active = board.querySelector(".kcol.add.open, .kcol .menu, .kcol.editing");
+        const column = active && (active.closest(".kcol") || active);
+        board.scrollLeft = column ? column.offsetLeft - board.offsetLeft - 4 : 0;
         document.getElementById("mode").hidden = preparing;
 
         notice(

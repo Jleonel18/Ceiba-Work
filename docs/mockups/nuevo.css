@@ -275,6 +275,19 @@ dialog form.confirm { width: 480px; max-width: 100%; }
   .kcol { flex-basis: 82%; min-height: 360px; }
   .kanban { scroll-snap-type: x mandatory; }
   .board-tools .groups { gap: 12px; }
+  /* fingers: every control of a column is at least 44 × 44 px */
+  .kcol-title .grip { width: 32px; height: 44px; }
+  .kcol-title .more { width: 44px; height: 44px; margin-right: -6px; }
+  .kcol.add > button { height: 56px; }
+  .kcol .btn.small { min-height: 44px; }
+  .seg label { min-height: 44px; }
+  .menu [role="menuitem"] { height: 48px; }
+  /* the menu of a column never leaves the screen */
+  .kcol .menu { left: 8px; right: 8px; min-width: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kcol.lifted { transform: none; }
+  .kanban { scroll-behavior: auto; }
 }
 
 /* a link drawn as a button */

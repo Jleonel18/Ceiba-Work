@@ -567,6 +567,39 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Puertos:** `WorkflowPorts` extiende `ProjectPorts` con el repositorio del flujo, su `ProjectAccess` (el puente de `ceiba-integration` sobre `CheckProjectPermission`) y su publicador de eventos, para que el router siga teniendo un solo parámetro de tipo.
 - **Descartado:** responder 204 a los cambios, que obligaría a la interfaz a pedir el flujo otra vez; 503 con `Retry-After` para el flujo sin preparar, que mezclaría un estado normal de un proyecto recién creado con los límites del servidor (D28).
 
+## D39 · El tablero como pantalla del flujo (E5-1)
+
+- **Decisión** (product owner, 2026-11-19): el flujo se configura sobre el tablero mismo, como en un Kanban, y no en una lista aparte. Mockup aprobado: `docs/mockups/proyecto-flujo.html`. Se descartó una primera propuesta con una tabla de estados y flechas para ordenar, porque no parecía un Kanban.
+- **Pestañas del proyecto:** «Tablero» y «Miembros», en ese orden. Abrir un proyecto lleva al tablero (`/projects/{id}`); los miembros pasan a `/projects/{id}/members`. Los escenarios de la interfaz de E3-1 y E3-5 abren antes la pestaña «Miembros».
+- **Cada estado es una columna**, en el orden del flujo. Su cabecera lleva la marca del grupo (un círculo vacío, medio o lleno, sin color: el naranja queda para la acción principal y el verde para los miembros), el nombre, el número de tareas (E4) y la etiqueta «Hecho por defecto». Una leyenda sobre el tablero explica las tres marcas, y la marca lleva su nombre para lectores de pantalla.
+- **Lo que hace el admin del proyecto**, sobre la columna:
+  - **Mover:** arrastrando la columna por su asa. Mientras se arrastra, la columna se levanta y se ve el hueco donde va a caer. Al soltarla, el tablero muestra el orden nuevo en el acto y lo guarda; si el servidor lo rechaza, las columnas vuelven a su sitio con un aviso. Soltarla en su mismo sitio no pregunta al servidor. Para el teclado y los lectores de pantalla, el menú de la columna tiene «Mover a la izquierda» y «Mover a la derecha» (no disponibles en la primera y en la última).
+  - **Renombrar:** desde el menú, la cabecera pasa a un campo con «Guardar» y «Cancelar» (Intro guarda, Escape cancela). Guardar el mismo nombre no pregunta al servidor.
+  - **Grupo** y **hecho por defecto:** desde el menú. «Marcar como hecho por defecto» solo aparece en las columnas del grupo hecho que no lo son ya.
+  - **Quitar:** desde el menú, con un modal que lo confirma. En la columna hecho por defecto no está disponible y el menú dice por qué.
+  - **Añadir:** la última columna, «+ Añadir estado», se abre en su sitio con el nombre y el grupo (en curso, de entrada). Al añadir, la columna nueva aparece antes de ella y el formulario sigue abierto y vacío, para añadir varias seguidas, como «Añadir otra lista» en Trello. Al abrirlo, el tablero se desplaza hasta él.
+- **Quien no es admin** ve el mismo tablero sin asas, sin menús y sin la columna de añadir.
+- **Respuestas del servidor:** mientras llega una respuesta, el control que la pidió espera y no se envía dos veces. Los errores del nombre se ven bajo su campo; los demás, en un aviso sobre el tablero. `workflow_not_prepared` muestra «Estamos preparando el tablero» y la interfaz lo vuelve a pedir sola cada 2 segundos, hasta 5 veces; si sigue sin estar, el aviso ofrece «Volver a intentar». `not_allowed` vuelve a pedir el proyecto, que se ve ya sin controles; `changed_meanwhile`, el tablero.
+- **Teléfono y ordenador (experiencia y diseño adaptable):** en el ordenador las columnas miden 264 px y se ven varias a la vez; en el teléfono (hasta 900 px) cada una ocupa el 82 % del ancho y la siguiente asoma, con desplazamiento lateral que se ajusta a cada columna (`scroll-snap`). Solo se desplaza el tablero, nunca la página. Los controles táctiles miden al menos 44 × 44 px en el teléfono. Arrastrar funciona con ratón, con el dedo (manteniendo pulsada el asa, para no confundirlo con desplazar el tablero) y, con el teclado, desde el menú. El menú de la columna no se sale de la pantalla en el teléfono. El tablero respeta `prefers-reduced-motion`: sin la inclinación al arrastrar.
+- **Cómo se comprueba:** los escenarios de `ceiba-ui` comprueban el estado y las peticiones (D34). La parte visual y adaptable la comprueba una prueba de humo en el navegador (Playwright, D34) sobre la página montada, a 1280 × 800 y a 390 × 844: la página no se desplaza de lado, el tablero sí; los controles táctiles miden lo debido en el teléfono, y el menú y el formulario de añadir quedan dentro de la pantalla.
+- **Arrastrar tarjetas** sigue siendo E5-4 (S6); hasta E4-1 las columnas dicen «Sin tareas». Las tarjetas grises del mockup solo muestran cómo se verá con tareas.
+- **Textos** (español aprobado con el mockup; inglés propuesto, D35):
+
+  | Dónde | Español | Inglés |
+  | ----- | ------- | ------ |
+  | Pestañas | Tablero · Miembros | Board · Members |
+  | Leyenda | Por hacer · En curso · Hecho | To do · In progress · Done |
+  | Modo | Tablero por **sprints** · cada columna es un estado del flujo | **Sprint** board · each column is a status of the workflow |
+  | Columna | Hecho por defecto · Sin tareas · Mover {estado} · Opciones de {estado} | Default done · No issues · Move {status} · Options for {status} |
+  | Menú | Renombrar · Grupo · Mover a la izquierda · Mover a la derecha · Marcar como hecho por defecto · Quitar · Es el estado hecho por defecto: antes marca otro. | Rename · Group · Move left · Move right · Make default done · Remove · It is the default done status: make another one default first. |
+  | Renombrar | Nuevo nombre de {estado} · Guardar · Cancelar | New name for {status} · Save · Cancel |
+  | Añadir | + Añadir estado · Nuevo estado · Añadir · Cancelar | + Add status · New status · Add · Cancel |
+  | Quitar | **Quitar la columna «{estado}»** · El estado deja de estar en el flujo. · Si la columna **todavía tiene tareas**, antes hay que moverlas a otra. · Quitar | **Remove the column «{status}»** · The status leaves the workflow. · If the column **still has issues**, move them to another one first. · Remove |
+  | Errores del nombre | Escribe un nombre. · Ya hay un estado con ese nombre. · El nombre es demasiado largo: como mucho 40 caracteres. | Enter a name. · There is already a status with that name. · The name is too long: 40 characters at most. |
+  | Avisos | **El grupo «{grupo}» necesita al menos un estado.** Añade antes otra columna a ese grupo o pasa otra a él. · **«{estado}» es ahora el estado hecho por defecto.** Ahí llegan las tareas cuando algo las da por terminadas, como una regla o un commit con #done. · **Estamos preparando el tablero de este proyecto.** Sus columnas salen de la plantilla Scrum. Tarda solo un momento; lo volvemos a pedir por ti. · Volver a intentar · **Alguien cambió el tablero mientras tanto.** Volvimos a cargarlo; inténtalo otra vez. | **The group «{group}» needs at least one status.** Add another column to that group first, or move one into it. · **«{status}» is now the default done status.** Issues land there when something marks them finished, such as a rule or a commit with #done. · **We are preparing this project's board.** Its columns come from the Scrum template. It only takes a moment; we will ask again for you. · Try again · **Someone changed the board meanwhile.** We reloaded it; try again. |
+
+  Los demás errores reutilizan los textos que ya existen: `not_allowed` («Tu papel ya no te deja hacer esto»), sin respuesta («No pudimos hablar con el servidor») y `project_not_found`.
+
 ## Sin decidir
 
 - Biblioteca de registros para E19 (`tracing` es la propuesta; hay que medir su peso frente al presupuesto de la arquitectura).
