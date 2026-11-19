@@ -119,6 +119,16 @@ Característica: Gestionar los miembros del proyecto desde la interfaz web
     Y ve a "lucia.m" en el proyecto con el papel «Solo lectura»
     Y ya no gestiona los miembros del proyecto
 
+  Escenario: Si tampoco se pudo volver a pedir el proyecto, se abre de nuevo
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que "pedro.r" está en el proyecto "PC" con el papel «Admin del proyecto»
+    Y que la respuesta a cambiar el papel se pierde
+    Cuando abre el proyecto "PC"
+    Y la próxima vez que pida el proyecto el servidor falla
+    Y cambia el papel de "lucia.m" a «Solo lectura»
+    Entonces ve a "lucia.m" en el proyecto con el papel «Solo lectura»
+    Y ya no gestiona los miembros del proyecto
+
   Escenario: Si otra persona cambió el papel mientras tanto, la lista se vuelve a cargar
     Dado que "lucia.m" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"

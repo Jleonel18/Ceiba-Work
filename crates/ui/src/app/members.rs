@@ -463,7 +463,11 @@ impl App {
         };
         page.refreshing = None;
         let Ok(opened) = answer else {
-            return Vec::new();
+            // One's own role cannot be told: the project is opened again,
+            // which shows the failure and lets it be retried, rather than
+            // keep offering what the old role allowed.
+            let project = page.project.id.clone();
+            return self.update(Msg::Navigate(Route::Project(project)));
         };
         if opened.role == page.project.role {
             return Vec::new();

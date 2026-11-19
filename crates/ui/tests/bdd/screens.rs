@@ -1179,3 +1179,10 @@ fn no_longer_manages(world: &mut UiWorld) {
         other => panic!("no project on {other:?}"),
     }
 }
+
+#[when(expr = "la próxima vez que pida el proyecto el servidor falla")]
+fn opening_fails_once(world: &mut UiWorld) {
+    world
+        .server
+        .fail_next(Call::OpenProject, GatewayError::Unreachable);
+}
