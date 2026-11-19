@@ -268,7 +268,7 @@ impl App {
                 }
                 self.reload_members()
             }
-            Err(error) => self.organization_failed(&error),
+            Err(error) => self.dialog_failed(&error),
         }
     }
 
@@ -365,8 +365,18 @@ impl App {
                 }
                 Vec::new()
             }
-            Err(error) => self.organization_failed(&error),
+            Err(error) => self.dialog_failed(&error),
         }
+    }
+
+    /// The open dialog's own request failed: it closes, so the notice on
+    /// the page can be read and the action tried again.
+    fn dialog_failed(&mut self, error: &GatewayError) -> Vec<Command> {
+        if let Some(page) = self.organization_page_mut() {
+            page.dialog = None;
+            page.copied = None;
+        }
+        self.organization_failed(error)
     }
 
     /// Copies a code on screen to the clipboard.

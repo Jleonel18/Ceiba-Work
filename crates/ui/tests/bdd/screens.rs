@@ -231,7 +231,7 @@ fn next_project_code(world: &mut UiWorld, code: String) {
 }
 
 #[given(
-    regex = r#"^que el servidor responde a (fundar la organización|usar el código|cambiar la contraseña|expulsar|generar el código) con el error "([a-z_]+)"$"#
+    regex = r#"^que el servidor responde a (fundar la organización|usar el código|cambiar la contraseña|expulsar|generar el código|regenerar el código) con el error "([a-z_]+)"$"#
 )]
 fn call_fails(world: &mut UiWorld, call: String, code: String) {
     let call = match call.as_str() {
@@ -240,6 +240,7 @@ fn call_fails(world: &mut UiWorld, call: String, code: String) {
         "cambiar la contraseña" => Call::ChangePassword,
         "expulsar" => Call::Expel,
         "generar el código" => Call::IssueResetCode,
+        "regenerar el código" => Call::RegenerateTeamCode,
         other => panic!("unknown call {other:?}"),
     };
     world.server.fail_next(call, GatewayError::Code(code));
@@ -1128,4 +1129,17 @@ fn sees_project_code(world: &mut UiWorld, code: String) {
 fn no_project_code(world: &mut UiWorld) {
     let page = project(world);
     assert!(!page.manages() && page.code().is_none());
+}
+
+#[when(expr = "llega la respuesta")]
+async fn answer_arrives(world: &mut UiWorld) {
+    world.release().await;
+}
+
+#[then(expr = "ve el aviso de que algo salió mal")]
+fn unexpected_notice(world: &mut UiWorld) {
+    assert_eq!(
+        organization(world).notice(),
+        Some(&OrganizationNotice::Unexpected)
+    );
 }

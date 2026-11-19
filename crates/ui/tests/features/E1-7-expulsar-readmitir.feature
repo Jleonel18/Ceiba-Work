@@ -52,5 +52,9 @@ Característica: Expulsar y readmitir desde la interfaz web
     Cuando abre la pestaña Organización
     Y elige «Expulsar» en la fila de "pedro.r"
     Y confirma la expulsión
-    Entonces ve el aviso de que alguien lo cambió mientras tanto
+    Entonces el modal se cierra
+    Y ve el aviso de que alguien lo cambió mientras tanto
     Y los miembros se vuelven a cargar
+    Cuando elige «Expulsar» en la fila de "pedro.r"
+    Y confirma la expulsión
+    Entonces "pedro.r" está expulsado de "Taller Norte" en el servidor

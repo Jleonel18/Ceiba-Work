@@ -33,6 +33,16 @@ Característica: Ver y regenerar el código del equipo desde la interfaz web
     Entonces el modal se cierra
     Y ve el código del equipo "Q2RT-8MKX-5HNP"
 
+  Escenario: Si no se pudo regenerar, el modal se cierra con un aviso y el código sigue
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que el servidor responde a regenerar el código con el error "internal"
+    Cuando abre la pestaña Organización
+    Y pulsa «Regenerar» en el código del equipo
+    Y confirma regenerar el código
+    Entonces el modal se cierra
+    Y ve el aviso de que algo salió mal
+    Y ve el código del equipo "H4NP-7WQC-3MXE"
+
   Escenario: Cancelar deja el código como estaba
     Dado que "lucia.m" ya inició sesión en el navegador
     Cuando abre la pestaña Organización

@@ -183,7 +183,15 @@ impl App {
     /// The answer to «Cerrar sesión». Only a sign-out the server confirmed
     /// (or a session it no longer knows) signs out here: otherwise the
     /// cookie still opens the session, and a shared browser would keep it.
-    pub(super) fn signed_out(&mut self, answer: Result<(), GatewayError>) -> Vec<Command> {
+    pub(super) fn signed_out(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<(), GatewayError>,
+    ) -> Vec<Command> {
+        if self.signing_out != Some(ticket) {
+            return Vec::new();
+        }
+        self.signing_out = None;
         match answer {
             Ok(()) => self.logged_out(),
             Err(error) if error.code() == Some("invalid_session") => self.logged_out(),
@@ -194,8 +202,21 @@ impl App {
         }
     }
 
+    /// «Cerrar sesión», once: a press while the server answers the first
+    /// one would only race it.
+    pub(super) fn log_out(&mut self) -> Vec<Command> {
+        if self.signing_out.is_some() {
+            return Vec::new();
+        }
+        let ticket = self.ticket();
+        self.signing_out = Some(ticket);
+        self.sign_out_failed = false;
+        vec![Command::LogOut(ticket)]
+    }
+
     fn logged_out(&mut self) -> Vec<Command> {
         self.session = None;
+        self.signing_out = None;
         self.last_opened = None;
         self.opening = None;
         self.route = Route::Login;

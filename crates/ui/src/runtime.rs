@@ -40,7 +40,7 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                 .log_in(&username, &password, device.as_deref())
                 .await,
         ),
-        Command::LogOut => Msg::LoggedOut(gateway.log_out().await),
+        Command::LogOut(ticket) => Msg::LoggedOut(ticket, gateway.log_out().await),
         Command::LoadMe => Msg::MeLoaded(gateway.me().await),
         Command::LoadSessions(ticket) => Msg::SessionsLoaded(ticket, gateway.list_sessions().await),
         Command::CloseSession(ticket, session) => {

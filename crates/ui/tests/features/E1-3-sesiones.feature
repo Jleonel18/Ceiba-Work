@@ -32,6 +32,17 @@ Característica: Cerrar la sesión y ver mis sesiones desde la interfaz web
     Entonces ve el aviso de que no se pudo cerrar la sesión
     Y ve Mis proyectos de "Taller Norte"
 
+  Escenario: Pulsar «Cerrar sesión» otra vez mientras responde no envía otro cierre
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que tiene abierto Mis proyectos
+    Y que el servidor tarda en responder
+    Cuando abre el menú de la persona
+    Y elige «Cerrar sesión»
+    Y elige «Cerrar sesión»
+    Y llega la respuesta
+    Entonces ve la pantalla de inicio de sesión
+    Y su sesión ya no vale en el servidor
+
   Escenario: Desde el menú se llega a Mi cuenta
     Dado que "lucia.m" ya inició sesión en el navegador
     Y que tiene abierto Mis proyectos

@@ -123,6 +123,7 @@ impl UiWorld {
                     | Command::Register(..)
                     | Command::CreateProject(..)
                     | Command::JoinProject(..)
+                    | Command::LogOut(..)
             );
             if self.slow && changes {
                 self.held.push_back(command);

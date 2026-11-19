@@ -156,7 +156,7 @@ pub enum Msg {
     Founded(Ticket, Result<(), GatewayError>),
     Registered(Ticket, Result<(), GatewayError>),
     PasswordReset(Ticket, Result<(), GatewayError>),
-    LoggedOut(Result<(), GatewayError>),
+    LoggedOut(Ticket, Result<(), GatewayError>),
     SessionsLoaded(Ticket, Result<Vec<SessionInfo>, GatewayError>),
     SessionClosed(Ticket, Result<(), GatewayError>),
     PasswordSaved(Ticket, Result<(), GatewayError>),
@@ -218,7 +218,7 @@ pub enum Command {
         password: String,
         device: Option<String>,
     },
-    LogOut,
+    LogOut(Ticket),
     LoadSessions(Ticket),
     CloseSession(Ticket, SessionId),
     ChangePassword {
@@ -267,6 +267,8 @@ pub struct App {
     founded: Option<bool>,
     /// The server did not confirm the sign-out: the session is still open.
     sign_out_failed: bool,
+    /// The sign-out waiting for the server: another press waits for it.
+    signing_out: Option<Ticket>,
     route: Route,
     session: Option<Session>,
     screen: Screen,
@@ -293,6 +295,7 @@ impl App {
             device: None,
             founded: None,
             sign_out_failed: false,
+            signing_out: None,
             route,
             session: None,
             screen: Screen::Starting,
@@ -381,11 +384,8 @@ impl App {
                 self.account_created(ticket, answer)
             }
             Msg::PasswordReset(ticket, answer) => self.password_reset(ticket, answer),
-            Msg::LogOutPressed => {
-                self.sign_out_failed = false;
-                vec![Command::LogOut]
-            }
-            Msg::LoggedOut(answer) => self.signed_out(answer),
+            Msg::LogOutPressed => self.log_out(),
+            Msg::LoggedOut(ticket, answer) => self.signed_out(ticket, answer),
             Msg::ReloadCodePressed => self.reload_code(),
             Msg::SessionsLoaded(ticket, answer) => self.sessions_loaded(ticket, answer),
             Msg::CloseSessionPressed(session) => self.close_session(session),
@@ -798,6 +798,7 @@ impl App {
         self.session = None;
         self.last_opened = None;
         self.opening = None;
+        self.signing_out = None;
         self.route = Route::Login;
         self.screen = Screen::Login(LoginForm {
             notice: Some(LoginNotice::SessionEnded),
