@@ -1351,7 +1351,7 @@ async fn asks_permission_in_another_organization(
 
 #[then(expr = "la respuesta es que {}")]
 async fn permission_answer(world: &mut ProjectsWorld, answer: String) {
-    let permission = world.permission.expect("the permission was asked");
+    let permission = world.permission.clone().expect("the permission was asked");
     match answer.as_str() {
         "puede" => assert!(
             matches!(permission, ProjectPermission::Allowed { .. }),
@@ -1366,13 +1366,11 @@ async fn permission_answer(world: &mut ProjectsWorld, answer: String) {
 // `{}`, not `{word}`: a role may have several words («solo lectura»).
 #[then(expr = "la respuesta dice que su papel es {}")]
 async fn permission_role(world: &mut ProjectsWorld, role: String) {
-    let permission = world.permission.expect("the permission was asked");
-    assert_eq!(
-        permission,
-        ProjectPermission::Allowed {
-            role: role_from_text(&role)
-        }
-    );
+    let permission = world.permission.clone().expect("the permission was asked");
+    let ProjectPermission::Allowed { role: actual, .. } = permission else {
+        panic!("not allowed: {permission:?}");
+    };
+    assert_eq!(actual, role_from_text(&role));
 }
 
 #[when(expr = "{string} se quita del proyecto {string} a la vez que {string} se baja a miembro")]
