@@ -124,6 +124,8 @@ impl UiWorld {
                     | Command::CreateProject(..)
                     | Command::JoinProject(..)
                     | Command::LogOut(..)
+                    | Command::CloseSession(..)
+                    | Command::ChangePassword { .. }
             );
             if self.slow && changes {
                 self.held.push_back(command);

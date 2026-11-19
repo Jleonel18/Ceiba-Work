@@ -12,7 +12,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::dialogs::{CloseButton, Modal};
-use super::{NoticeBox, Spinner, TextNotice, TopBar, focus_first_item, menu_keys, store};
+use super::{NoticeBox, Spinner, TextNotice, TopBar, focus, focus_first_item, menu_keys, store};
 use crate::time;
 
 /// Copy and regenerate, under a code to share (E1-8, E3-5).
@@ -92,7 +92,7 @@ pub fn OrganizationScreen() -> impl IntoView {
         if ev.key() == "Escape" && menu.with_untracked(Option::is_some) {
             // Back to the button that opened it.
             let opener = document()
-                .query_selector(".more[aria-expanded=\"true\"]")
+                .query_selector(OPENER)
                 .ok()
                 .flatten()
                 .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok());
@@ -301,6 +301,9 @@ fn Row(
     }
 }
 
+/// The button of the row whose menu is open.
+const OPENER: &str = ".more[aria-expanded=\"true\"]";
+
 /// The menu of a row: a one-time code or expelling the person.
 #[component]
 fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
@@ -315,6 +318,9 @@ fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
                     on:click=move |ev: ev::MouseEvent| ev.stop_propagation()
                     on:keydown=move |ev: ev::KeyboardEvent| menu_keys(&ev, ".menu.row")>
                     <button role="menuitem" type="button" on:click=move |_| {
+                        // The dialog gives the focus back to what had it:
+                        // the row's button, not this option that goes away.
+                        focus(OPENER);
                         menu.set(None);
                         store.send(Msg::ResetCodePressed(code_for.clone()));
                     }>
@@ -323,6 +329,9 @@ fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
                     </button>
                     <hr/>
                     <button role="menuitem" type="button" on:click=move |_| {
+                        // The dialog gives the focus back to what had it:
+                        // the row's button, not this option that goes away.
+                        focus(OPENER);
                         menu.set(None);
                         store.send(Msg::ExpelPressed(expel.clone()));
                     }>

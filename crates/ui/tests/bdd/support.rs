@@ -821,7 +821,12 @@ impl Gateway for FakeServer {
         Ok(self.with_project_id(project, |found| {
             found
                 .code
-                .get_or_insert_with(|| "QQQQ-WWWW-EEEE".to_owned())
+                // One code per project, as on the server: a shared one
+                // would let a code open another project.
+                .get_or_insert_with(|| {
+                    let id = self.new_id();
+                    format!("QQQQ-WWWW-{}", &id[id.len() - 4..])
+                })
                 .clone()
         }))
     }

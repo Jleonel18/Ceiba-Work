@@ -100,3 +100,12 @@ Característica: Gestionar los miembros del proyecto desde la interfaz web
     Y cambia el papel de "lucia.m" a «Miembro»
     Entonces ve el aviso de que el proyecto necesita al menos un admin
     Y ve a "lucia.m" en el proyecto con el papel «Admin del proyecto»
+
+  Escenario: Si otra persona cambió el papel mientras tanto, la lista se vuelve a cargar
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Dado que "pedro.r" está en el proyecto "PC" con el papel «Solo lectura»
+    Y que el servidor responde a cambiar el papel con el error "changed_meanwhile"
+    Cuando cambia el papel de "pedro.r" a «Admin del proyecto»
+    Entonces ve el aviso de que alguien lo cambió mientras tanto
+    Y ve a "pedro.r" en el proyecto con el papel «Solo lectura»

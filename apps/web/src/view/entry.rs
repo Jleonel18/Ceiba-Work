@@ -189,7 +189,9 @@ pub fn EntryScreen() -> impl IntoView {
         .entry(|form| Some(form.kind()))
         .unwrap_or(EntryKind::Setup);
     let sending = move || store.entry(|form| form.is_sending());
-    let done = move || store.entry(|form| form.is_done());
+    // Only a change of `done` rebuilds the form: a keystroke must keep
+    // the focus and the shown password where they are.
+    let done = Memo::new(move |_| store.entry(|form| form.is_done()));
     let submit = move |ev: ev::SubmitEvent| {
         ev.prevent_default();
         store.send(Msg::EntrySubmitted);
@@ -264,7 +266,7 @@ pub fn EntryScreen() -> impl IntoView {
                     <span class="brand narrow"><span class="mark"><i></i></span>"Ceiba Work"</span>
                     {top}
                 </div>
-                {move || if done() {
+                {move || if done.get() {
                     view! {
                         <div class="form">
                             <h1>{move || t().reset_done.title}</h1>

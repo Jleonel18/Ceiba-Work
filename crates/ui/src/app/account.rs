@@ -74,12 +74,13 @@ impl App {
         let Some(page) = self.account_page_mut() else {
             return Vec::new();
         };
-        let Some((pending, session)) = page.closing.clone() else {
-            return Vec::new();
+        let Some((_, session)) = page
+            .closing
+            .clone()
+            .filter(|(pending, _)| *pending == ticket)
+        else {
+            return self.left_meanwhile(ticket, answer.is_ok());
         };
-        if pending != ticket {
-            return Vec::new();
-        }
         page.closing = None;
         match answer {
             Ok(()) => {
@@ -149,6 +150,18 @@ impl App {
         }]
     }
 
+    /// The answer to a request sent from an earlier visit to «Mi cuenta»:
+    /// the list on screen may have been loaded before it took effect, so
+    /// a success loads it again. An answer from another session changes
+    /// nothing.
+    fn left_meanwhile(&mut self, ticket: Ticket, succeeded: bool) -> Vec<Command> {
+        if succeeded && ticket.0 > self.session_began {
+            self.reload_sessions()
+        } else {
+            Vec::new()
+        }
+    }
+
     pub(super) fn password_saved(
         &mut self,
         ticket: Ticket,
@@ -163,7 +176,7 @@ impl App {
             return Vec::new();
         };
         if page.pending != Some(ticket) {
-            return Vec::new();
+            return self.left_meanwhile(ticket, answer.is_ok());
         }
         page.pending = None;
         match answer {

@@ -73,6 +73,19 @@ Característica: Cerrar la sesión y ver mis sesiones desde la interfaz web
     Y pulsa «Cerrar» en la sesión "Safari · iPhone"
     Entonces ve el aviso de que se cerró la sesión "Safari · iPhone"
     Y la sesión "Safari · iPhone" aparece cerrada
+
+  Escenario: Si sale de Mi cuenta y vuelve mientras se cierra una sesión, la lista se actualiza
+    Dado que "lucia.m" tiene estas sesiones:
+      | dispositivo     | estado | este navegador |
+      | Firefox · Linux | activa | sí             |
+      | Safari · iPhone | activa | no             |
+    Y que el servidor tarda en responder
+    Cuando abre Mi cuenta
+    Y pulsa «Cerrar» en la sesión "Safari · iPhone"
+    Y abre Mis proyectos
+    Y abre Mi cuenta
+    Y llega la respuesta
+    Entonces la sesión "Safari · iPhone" aparece cerrada
     Y sigue en Mi cuenta
 
   Escenario: Al iniciar sesión, la interfaz da el nombre del dispositivo

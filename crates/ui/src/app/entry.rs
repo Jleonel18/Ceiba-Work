@@ -10,14 +10,18 @@ use crate::screens::login::LoginForm;
 
 impl App {
     pub(super) fn server_loaded(&mut self, answer: Result<bool, GatewayError>) -> Vec<Command> {
-        // Without an answer the server is taken as founded: the login
-        // screen says what it can, and a new server still refuses nothing.
-        let founded = answer.unwrap_or(true);
-        self.founded = Some(founded);
-        if founded {
-            vec![Command::LoadMe]
-        } else {
-            self.enter()
+        match answer {
+            Ok(false) => {
+                self.founded = Some(false);
+                self.enter()
+            }
+            Ok(true) => {
+                self.founded = Some(true);
+                vec![Command::LoadMe]
+            }
+            // Without an answer it stays unknown: the login screen says
+            // what it can, and going to /setup again asks once more.
+            Err(_) => vec![Command::LoadMe],
         }
     }
 

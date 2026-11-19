@@ -231,7 +231,7 @@ fn next_project_code(world: &mut UiWorld, code: String) {
 }
 
 #[given(
-    regex = r#"^que el servidor responde a (fundar la organización|usar el código|cambiar la contraseña|expulsar|generar el código|regenerar el código) con el error "([a-z_]+)"$"#
+    regex = r#"^que el servidor responde a (fundar la organización|usar el código|cambiar la contraseña|expulsar|generar el código|regenerar el código|cambiar el papel) con el error "([a-z_]+)"$"#
 )]
 fn call_fails(world: &mut UiWorld, call: String, code: String) {
     let call = match call.as_str() {
@@ -241,6 +241,7 @@ fn call_fails(world: &mut UiWorld, call: String, code: String) {
         "expulsar" => Call::Expel,
         "generar el código" => Call::IssueResetCode,
         "regenerar el código" => Call::RegenerateTeamCode,
+        "cambiar el papel" => Call::ChangeProjectRole,
         other => panic!("unknown call {other:?}"),
     };
     world.server.fail_next(call, GatewayError::Code(code));
@@ -1147,4 +1148,11 @@ fn unexpected_notice(world: &mut UiWorld) {
 #[then(expr = "se envía una sola petición para cerrar la sesión")]
 fn one_log_out(world: &mut UiWorld) {
     assert_eq!(world.server.count(Call::LogOut), 1);
+}
+
+#[given(expr = "que el servidor falla una vez al decir si tiene organización")]
+fn server_status_fails(world: &mut UiWorld) {
+    world
+        .server
+        .fail_next(Call::Server, GatewayError::Unreachable);
 }

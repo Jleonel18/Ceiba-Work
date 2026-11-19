@@ -398,12 +398,19 @@ impl App {
                 {
                     member.role = previous;
                 }
+                let changed = error.code() == Some("changed_meanwhile");
                 page.notice = Some(match error.code() {
                     Some("last_project_admin") => ProjectNotice::LastAdmin,
                     Some("changed_meanwhile") => ProjectNotice::ChangedMeanwhile,
                     _ => ProjectNotice::Unexpected,
                 });
-                Vec::new()
+                // Someone else changed the list: it comes again from the
+                // server, as the notice says.
+                if changed {
+                    self.load_project_members()
+                } else {
+                    Vec::new()
+                }
             }
         }
     }

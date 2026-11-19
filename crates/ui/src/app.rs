@@ -579,6 +579,12 @@ impl App {
                 // Expelled: moving around changes nothing, and still opens
                 // no project.
                 Screen::NotInOrganization { .. } => {}
+                // Whether the server is new is still unknown (its answer
+                // failed): asked again, it may still lead to founding it.
+                _ if self.route == Route::Setup && self.founded.is_none() => {
+                    self.show_signed_out(None);
+                    return vec![Command::LoadServer];
+                }
                 _ => self.show_signed_out(None),
             }
             return Vec::new();

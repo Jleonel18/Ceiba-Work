@@ -33,6 +33,14 @@ Característica: Fundar la organización desde la interfaz web
     Cuando abre la pantalla para fundar la organización
     Entonces ve la pantalla de inicio de sesión
 
+  Escenario: Si no se supo si el servidor es nuevo, volver a fundar lo pregunta otra vez
+    Dado un servidor sin organización
+    Y que el servidor falla una vez al decir si tiene organización
+    Cuando abre la pantalla para fundar la organización
+    Entonces ve la pantalla de inicio de sesión
+    Cuando abre la pantalla para fundar la organización
+    Entonces ve la pantalla para fundar la organización
+
   # Fundar
 
   Escenario: Fundar crea la organización y abre Mis proyectos con la sesión abierta
