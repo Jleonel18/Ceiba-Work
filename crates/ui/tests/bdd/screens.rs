@@ -1156,3 +1156,18 @@ fn server_status_fails(world: &mut UiWorld) {
         .server
         .fail_next(Call::Server, GatewayError::Unreachable);
 }
+
+#[given(expr = "que la respuesta a cambiar el papel se pierde")]
+fn role_answer_lost(world: &mut UiWorld) {
+    world.server.lost.borrow_mut().push(Call::ChangeProjectRole);
+}
+
+#[then(expr = "ve el aviso de que algo salió mal en el proyecto")]
+fn project_unexpected(world: &mut UiWorld) {
+    match world.app().screen() {
+        Screen::Project(ProjectView::Loaded(page)) => {
+            assert_eq!(page.notice(), Some(&ProjectNotice::Unexpected));
+        }
+        other => panic!("no project on {other:?}"),
+    }
+}

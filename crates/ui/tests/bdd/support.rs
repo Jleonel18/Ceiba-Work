@@ -112,6 +112,9 @@ pub struct FakeServer {
     pub next_project_code: RefCell<Option<String>>,
     pub calls: RefCell<Vec<Call>>,
     pub failures: RefCell<HashMap<Call, GatewayError>>,
+    /// Calls the server carries out but whose answer never reaches the
+    /// browser: it sees them fail as unreachable.
+    pub lost: RefCell<Vec<Call>>,
     next_id: Cell<u32>,
 }
 
@@ -222,6 +225,19 @@ impl FakeServer {
         self.calls.borrow_mut().push(call);
         match self.failures.borrow_mut().remove(&call) {
             Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    /// The answer to a call already carried out, unless it is lost on its
+    /// way back.
+    fn answer(&self, call: Call) -> Result<(), GatewayError> {
+        let mut lost = self.lost.borrow_mut();
+        match lost.iter().position(|one| *one == call) {
+            Some(index) => {
+                lost.remove(index);
+                Err(GatewayError::Unreachable)
+            }
             None => Ok(()),
         }
     }
@@ -778,7 +794,8 @@ impl Gateway for FakeServer {
             }
             found.members.insert(username, member.role);
             Ok(())
-        })
+        })?;
+        self.answer(Call::ChangeProjectRole)
     }
 
     async fn remove_project_member(

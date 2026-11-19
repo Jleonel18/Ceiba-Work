@@ -101,6 +101,14 @@ Característica: Gestionar los miembros del proyecto desde la interfaz web
     Entonces ve el aviso de que el proyecto necesita al menos un admin
     Y ve a "lucia.m" en el proyecto con el papel «Admin del proyecto»
 
+  Escenario: Si el cambio de papel se aplicó pero su respuesta se perdió, la fila muestra el del servidor
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Y que la respuesta a cambiar el papel se pierde
+    Cuando abre el proyecto "PC"
+    Y cambia el papel de "pedro.r" a «Solo lectura»
+    Entonces ve el aviso de que algo salió mal en el proyecto
+    Y ve a "pedro.r" en el proyecto con el papel «Solo lectura»
+
   Escenario: Si otra persona cambió el papel mientras tanto, la lista se vuelve a cargar
     Dado que "lucia.m" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"

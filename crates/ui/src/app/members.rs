@@ -398,15 +398,17 @@ impl App {
                 {
                     member.role = previous;
                 }
-                let changed = error.code() == Some("changed_meanwhile");
+                let refused = error.code() == Some("last_project_admin");
                 page.notice = Some(match error.code() {
                     Some("last_project_admin") => ProjectNotice::LastAdmin,
                     Some("changed_meanwhile") => ProjectNotice::ChangedMeanwhile,
                     _ => ProjectNotice::Unexpected,
                 });
-                // Someone else changed the list: it comes again from the
-                // server, as the notice says.
-                if changed {
+                // Unless the server refused it, the list may differ from
+                // the row: someone else changed it, or the change went
+                // through and only its answer was lost. It comes again
+                // from the server.
+                if !refused {
                     self.load_project_members()
                 } else {
                     Vec::new()
