@@ -692,11 +692,24 @@ impl App {
     }
 
     fn logged_in(&mut self, ticket: Ticket, answer: Result<(), GatewayError>) -> Vec<Command> {
+        let current = match &self.screen {
+            Screen::Entry(form) => form.pending == Some(ticket),
+            Screen::Login(form) => form.pending == Some(ticket),
+            _ => false,
+        };
+        if !current {
+            // A sign-in whose form is gone still set the session cookie:
+            // the interface finds out who the browser is signed in as, so
+            // it never shows a different person, or nobody, while the
+            // cookie opens a session.
+            return if answer.is_ok() {
+                vec![Command::LoadMe]
+            } else {
+                Vec::new()
+            };
+        }
         // The sign-in of a new account (E1-1, E1-2) belongs to its form.
         if let Screen::Entry(form) = &mut self.screen {
-            if form.pending != Some(ticket) {
-                return Vec::new();
-            }
             return match answer {
                 Ok(()) => {
                     self.route = Route::Projects;
@@ -1327,6 +1340,34 @@ mod tests {
         app.update(Msg::ServerLoaded(Ok(false)));
         assert_eq!(app.route(), &Route::Projects);
         assert!(app.session().is_some());
+    }
+
+    #[test]
+    fn a_sign_in_left_behind_still_shows_who_is_signed_in() {
+        let (mut app, _) = App::start("ceiba.test", Route::Login, Language::Spanish);
+        app.update(Msg::ServerLoaded(Ok(true)));
+        app.update(Msg::MeLoaded(Err(GatewayError::Code(
+            "invalid_session".to_owned(),
+        ))));
+        app.update(Msg::UsernameChanged("lucia.m".to_owned()));
+        app.update(Msg::PasswordChanged("Ceiba-2026!".to_owned()));
+        let sent = app.update(Msg::LogInPressed);
+        let Some(Command::LogIn { ticket: old, .. }) = sent.first() else {
+            panic!("no sign-in")
+        };
+        let old = *old;
+        // The person goes to sign up and back: a new, empty form.
+        app.update(Msg::Navigate(Route::Register));
+        app.update(Msg::Navigate(Route::Login));
+        // The first sign-in answers now: its cookie is in the browser.
+        let commands = app.update(Msg::LoggedIn(old, Ok(())));
+        assert!(matches!(commands.as_slice(), [Command::LoadMe]));
+        // A refused one changes nothing.
+        let commands = app.update(Msg::LoggedIn(
+            old,
+            Err(GatewayError::Code("invalid_credentials".to_owned())),
+        ));
+        assert!(commands.is_empty());
     }
 
     #[test]
