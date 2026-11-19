@@ -136,6 +136,17 @@ impl FakeWorkflows {
             .push((status, group));
     }
 
+    /// The identifier of the status of the project with that name.
+    pub fn status_named(&self, project: ProjectId, name: &str) -> Option<StatusId> {
+        self.workflows
+            .lock()
+            .unwrap()
+            .get(&project)?
+            .iter()
+            .find(|(status, _)| status.name == name)
+            .map(|(status, _)| status.id)
+    }
+
     /// Puts the statuses in the order of the names.
     pub fn reorder(&self, project: ProjectId, names: &[String]) {
         let mut workflows = self.workflows.lock().unwrap();

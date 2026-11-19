@@ -31,7 +31,8 @@ pub trait IssueRepository {
     /// advanced counter and the event. Either all three are stored or none,
     /// so a failed creation spends no number; of two creations at the same
     /// time in the same project, each gets its own number. The counter only
-    /// grows: a number is never given twice.
+    /// grows: a number is never given twice. A draft whose identifier is
+    /// already stored is an error, and nothing is stored.
     fn create(
         &self,
         draft: IssueDraft,

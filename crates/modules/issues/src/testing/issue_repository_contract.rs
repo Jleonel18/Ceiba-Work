@@ -81,13 +81,12 @@ pub async fn a_new_issue_is_found_as_it_was_created<R: IssueRepository>(
     stored_event_ids: impl AsyncFn() -> Vec<Id>,
 ) {
     let project = Project::new();
-    let (issue, event) = repository
-        .create(project.draft(IssueType::Story, "Iniciar sesión con correo", None))
-        .await
-        .unwrap();
-    assert_eq!(issue.number(), IssueNumber::FIRST);
-    assert_eq!(issue.description(), Some("Como **usuario**\n\n- Uno\n"));
-    assert_eq!(event.issue_id(), issue.id());
+    let draft = project.draft(IssueType::Story, "Iniciar sesión con correo", None);
+    // What the domain makes of the draft: every field must survive.
+    let (expected, expected_event) = draft.clone().numbered(IssueNumber::FIRST);
+    let (issue, event) = repository.create(draft).await.unwrap();
+    assert_eq!(issue, expected);
+    assert_eq!(event, expected_event);
     let found = repository.find(issue.id()).await.unwrap();
     assert_eq!(found, Some(issue));
     assert!(stored_event_ids().await.contains(&event.id()));
@@ -123,6 +122,24 @@ pub async fn each_project_numbers_its_issues_from_one<R: IssueRepository>(reposi
         numbers.push(issue.number());
     }
     assert_eq!(numbers, [number(1), number(2), number(1), number(3)]);
+}
+
+pub async fn a_failed_creation_spends_no_number<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let draft = project.draft(IssueType::Task, "Publicar la aplicación", None);
+    repository.create(draft.clone()).await.unwrap();
+    let stored = stored_event_ids().await;
+    // The same issue again: its identifier is already stored.
+    assert!(repository.create(draft).await.is_err());
+    assert_eq!(stored_event_ids().await, stored);
+    let (next, _) = repository
+        .create(project.draft(IssueType::Task, "Escribir la guía", None))
+        .await
+        .unwrap();
+    assert_eq!(next.number(), number(2));
 }
 
 pub async fn two_creations_at_the_same_time_get_consecutive_numbers<R: IssueRepository>(

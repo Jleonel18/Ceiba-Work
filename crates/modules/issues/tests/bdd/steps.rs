@@ -404,8 +404,14 @@ async fn in_status(world: &mut IssuesWorld, key: String, name: String) {
         status_name,
         ..
     } = created_event(world, &key);
-    // Until E4-3 an issue stays in the status it started in.
-    assert_eq!(issue.status_id(), status_id);
+    // The status of the workflow with that name, not just what the event
+    // says. Until E4-3 an issue stays in the status it started in.
+    let expected = world
+        .workflows
+        .status_named(issue.project_id(), &name)
+        .unwrap_or_else(|| panic!("the workflow has no status {name:?}"));
+    assert_eq!(issue.status_id(), expected);
+    assert_eq!(status_id, expected);
     assert_eq!(status_name, name);
 }
 

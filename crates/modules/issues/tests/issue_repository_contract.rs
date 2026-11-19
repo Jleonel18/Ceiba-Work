@@ -39,6 +39,15 @@ fn each_project_numbers_its_issues_from_one() {
 }
 
 #[test]
+fn a_failed_creation_spends_no_number() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(contract::a_failed_creation_spends_no_number(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
 fn two_creations_at_the_same_time_get_consecutive_numbers() {
     let repository = InMemoryIssueRepository::new();
     block_on(
