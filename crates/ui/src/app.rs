@@ -677,12 +677,18 @@ impl App {
         }
         form.pending = Some(ticket);
         form.notice = None;
-        vec![Command::LogIn {
+        let mut commands = vec![Command::LogIn {
             ticket,
             username: form.username.trim().to_owned(),
             password: form.password.clone(),
             device: self.device.clone(),
-        }]
+        }];
+        // Whether the server is new is still unknown (its answer failed):
+        // a new one leads to founding it instead.
+        if self.founded.is_none() {
+            commands.push(Command::LoadServer);
+        }
+        commands
     }
 
     fn logged_in(&mut self, ticket: Ticket, answer: Result<(), GatewayError>) -> Vec<Command> {

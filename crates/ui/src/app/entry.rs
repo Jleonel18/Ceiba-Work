@@ -17,11 +17,22 @@ impl App {
             }
             Ok(true) => {
                 self.founded = Some(true);
-                vec![Command::LoadMe]
+                self.starting_load_me()
             }
             // Without an answer it stays unknown: the login screen says
-            // what it can, and going to /setup again asks once more.
-            Err(_) => vec![Command::LoadMe],
+            // what it can, and going to /setup or pressing «Entrar» asks
+            // once more.
+            Err(_) => self.starting_load_me(),
+        }
+    }
+
+    /// Only the first answer goes on to find out about the session: a
+    /// later one, asked again from a screen already shown, keeps it.
+    fn starting_load_me(&self) -> Vec<Command> {
+        if matches!(self.screen, Screen::Starting) {
+            vec![Command::LoadMe]
+        } else {
+            Vec::new()
         }
     }
 
