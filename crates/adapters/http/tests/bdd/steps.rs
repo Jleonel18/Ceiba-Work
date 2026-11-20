@@ -2700,7 +2700,11 @@ async fn edits_issue(
     issue_key: String,
     body: String,
 ) {
-    let path = format!("{}/{}", issues_path(world, &key), issue_id_of(world, &issue_key));
+    let path = format!(
+        "{}/{}",
+        issues_path(world, &key),
+        issue_id_of(world, &issue_key)
+    );
     send_edit(world, &username, path, body).await;
 }
 
@@ -2732,7 +2736,10 @@ async fn answer_priority(world: &mut HttpWorld, priority: String, points: u32) {
 
 #[then(expr = "la tarea de la respuesta tiene la épica {string}")]
 async fn answer_epic(world: &mut HttpWorld, key: String) {
-    assert_eq!(last_json(world)["parent_id"], json!(issue_id_of(world, &key)));
+    assert_eq!(
+        last_json(world)["parent_id"],
+        json!(issue_id_of(world, &key))
+    );
 }
 
 #[then(expr = "la tarea de la respuesta tiene las etiquetas {string} y {string}")]

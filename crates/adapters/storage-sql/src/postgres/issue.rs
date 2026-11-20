@@ -16,8 +16,7 @@ use crate::error::issue_storage_error;
 use crate::event_row::issue_event_row;
 use crate::issue_row::{
     IssueColumns, RetirementColumns, count_from_column, date_to_text, issue_from_columns,
-    number_from_column, priority_to_text, retirement_from_columns,
-    type_to_text,
+    number_from_column, priority_to_text, retirement_from_columns, type_to_text,
 };
 
 const ISSUE_COLUMNS: &str = "id::text AS id, project_id::text AS project_id, \
