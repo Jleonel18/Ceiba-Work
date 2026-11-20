@@ -185,12 +185,12 @@ pub(crate) fn parse_issue_type(text: &str) -> Result<IssueType, ApiError> {
     }
 }
 
-/// The parent of a new issue. Text that is not a UUID is answered like a
-/// parent that does not exist (D43).
-pub(crate) fn parent_issue_id(text: &str) -> Result<IssueId, ApiError> {
-    text.parse::<Id>()
-        .map(IssueId::new)
-        .map_err(|_| error_mapping::parent_not_found())
+/// The parent of a new issue. Text that is not a UUID becomes the nil UUID,
+/// which no issue has (identifiers are UUID v7): the use case answers it
+/// like a parent that does not exist, after the permission and the workflow
+/// (D40, D43), so whoever is not a member learns nothing from it.
+pub(crate) fn parent_issue_id(text: &str) -> IssueId {
+    IssueId::new(text.parse::<Id>().unwrap_or(Id::NIL))
 }
 
 /// The status of a path such as `.../workflow/statuses/{status}`, or of a
