@@ -31,6 +31,10 @@ struct State {
     failing_save: Option<String>,
     /// Another change of this project is saved right before the next save.
     change_before_save: Option<ProjectId>,
+    /// Right after the next save, a status it left retiring comes back to
+    /// the workflow, as the reaction to `StatusRetiring` would bring it back
+    /// for a mark with issues (D42), by this actor.
+    cancel_after_save: Option<crate::domain::AccountId>,
 }
 
 /// Workflow repository kept in memory, for tests. Clones share the same
@@ -63,6 +67,14 @@ impl InMemoryWorkflowRepository {
     /// stores nothing, as when the database is down.
     pub fn fail_next_save(&self, message: &str) {
         self.state().failing_save = Some(message.to_owned());
+    }
+
+    /// Right after the next save, every status it left retiring comes back
+    /// to the workflow, with its `StatusRetirementCancelled`: the reaction to
+    /// `StatusRetiring` ran before the request could read the workflow
+    /// again (D42).
+    pub fn cancel_after_next_save(&self, actor: crate::domain::AccountId) {
+        self.state().cancel_after_save = Some(actor);
     }
 
     /// Another change of the workflow of the project is saved right before
@@ -140,6 +152,7 @@ impl WorkflowRepository for InMemoryWorkflowRepository {
             state.change_before_save = None;
             Self::bump(&mut state, workflow.project_id());
         }
+        let cancel = state.cancel_after_save.take();
         let Some(stored) = state
             .workflows
             .iter_mut()
@@ -153,7 +166,26 @@ impl WorkflowRepository for InMemoryWorkflowRepository {
             return Ok(SaveOutcome::Stale);
         }
         *stored = workflow.clone();
+        let mut cancelled = Vec::new();
+        if let Some(actor) = cancel {
+            let retiring: Vec<_> = stored
+                .statuses()
+                .iter()
+                .filter_map(|status| status.retiring().map(|mark| (status.id(), mark)))
+                .collect();
+            for (status, mark) in retiring {
+                let change = crate::domain::Change {
+                    event_id: Id::new_v7(stored.updated_at()),
+                    actor,
+                    now: stored.updated_at(),
+                };
+                if let Ok(event) = stored.cancel_removal(status, mark, change) {
+                    cancelled.push(event);
+                }
+            }
+        }
         state.events.extend_from_slice(events);
+        state.events.extend(cancelled);
         Ok(SaveOutcome::Saved)
     }
 }
