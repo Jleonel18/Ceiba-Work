@@ -2882,7 +2882,9 @@ mod issue_races {
         );
         match answers[0] {
             RetireAnswer::Retired => assert_eq!(created, 0, "issues created in a retired status"),
-            RetireAnswer::HasIssues => assert!(created > 0, "no issue, yet it had issues"),
+            // An issue was stored before the decision, and «has issues»
+            // lets every later one in too.
+            RetireAnswer::HasIssues => assert_eq!(created, 10, "every creation goes in"),
             RetireAnswer::Superseded => panic!("no other mark was decided"),
         }
         database.drop().await;
