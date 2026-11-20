@@ -29,7 +29,6 @@ Característica: No se quita desde el navegador un estado que tiene tareas
     Entonces el servidor responde 409 con el error "status_has_issues"
     Y el flujo del proyecto "APP" sigue teniendo el estado "En revisión"
 
-  @pendiente
   Escenario: Un estado con tareas vuelve al flujo sin quedarse retirándose
     Dado que hay una tarea en el estado "En revisión" del proyecto "APP"
     Cuando "luis" quita el estado "En revisión" del proyecto "APP"
@@ -39,24 +38,21 @@ Característica: No se quita desde el navegador un estado que tiene tareas
   Escenario: Un estado sin tareas se quita y queda retirado
     Cuando "luis" quita el estado "En revisión" del proyecto "APP"
     Entonces el servidor responde 200
-    Y issues tiene reservado el estado quitado del proyecto "APP"
+    Y issues tiene retirado el estado quitado del proyecto "APP"
 
-  @pendiente
   Escenario: Un estado que se quedó retirándose se ve así en el flujo
     Dado que el estado "En revisión" del proyecto "APP" se quedó retirándose
-    Cuando "sara" consulta el flujo del proyecto "APP"
+    Cuando "luis" consulta el flujo del proyecto "APP"
     Entonces el servidor responde 200
     Y en el flujo del proyecto "APP" el estado "En revisión" tiene "retiring" a true
     Y en el flujo del proyecto "APP" el estado "En curso" tiene "retiring" a false
 
-  @pendiente
   Escenario: Volver a quitar un estado retirándose lo termina
     Dado que el estado "En revisión" del proyecto "APP" se quedó retirándose
     Cuando "luis" quita el estado "En revisión" del proyecto "APP"
     Entonces el servidor responde 200
     Y el flujo del proyecto "APP" ya no tiene el estado "En revisión"
 
-  @pendiente
   Escenario: Un estado retirándose no se renombra
     Dado que el estado "En revisión" del proyecto "APP" se quedó retirándose
     Cuando "luis" renombra el estado "En revisión" del proyecto "APP" a "Revisión"

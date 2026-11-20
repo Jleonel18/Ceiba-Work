@@ -179,10 +179,9 @@ impl WorkflowEventPublisher for RecordingWorkflowEvents {
     }
 }
 
-/// What workflow asks of issues before removing a status: the bridge of
-/// `ceiba-integration` over in-memory issues, on the clock of the API
-/// (D41).
-pub type TestStatusRetirement = IssuesStatusRetirement<InMemoryIssueRepository, FixedClock, NewIds>;
+/// What workflow asks of issues while removing a status: the bridge of
+/// `ceiba-integration` over in-memory issues (D42).
+pub type TestStatusRetirement = IssuesStatusRetirement<InMemoryIssueRepository>;
 
 /// What workflow asks of projects: the bridge of `ceiba-integration` over
 /// the same in-memory projects the API uses.
@@ -380,7 +379,7 @@ impl Default for TestPorts {
         let workflow_access = ProjectsWorkflowAccess::new(projects.clone(), access.clone());
         let clock = FixedClock::default();
         let issues = InMemoryIssueRepository::new();
-        let status_retirement = IssuesStatusRetirement::new(issues.clone(), clock.clone(), NewIds);
+        let status_retirement = IssuesStatusRetirement::new(issues.clone());
         Self {
             accounts,
             organizations,
