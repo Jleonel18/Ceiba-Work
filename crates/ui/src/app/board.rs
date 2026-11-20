@@ -5,8 +5,8 @@ use super::{App, Command, Route, Screen, Ticket};
 use crate::gateway::{GatewayError, ProjectId, StatusGroup, StatusId, Workflow, WorkflowChange};
 use crate::screens::account::Loadable;
 use crate::screens::board::{
-    Board, BoardNotice, NewStatus, PREPARING_ATTEMPTS, PREPARING_WAIT_MS, RETIRING_READS, Removing,
-    Renaming, Shown, StatusNameError,
+    Board, BoardNotice, NewStatus, PREPARING_ATTEMPTS, PREPARING_WAIT_MS, Removing, Renaming,
+    Shown, StatusNameError,
 };
 use crate::screens::project::{ProjectTab, ProjectView};
 
@@ -145,19 +145,12 @@ impl App {
                 board.workflow = Loadable::Loaded(workflow);
                 board.out_of_date = false;
                 board.attempts = 0;
-                if !board.has_retiring() {
-                    board.retiring_reads = 0;
-                    return Vec::new();
-                }
-                // A column being removed: the server ends a removal left
-                // halfway in a moment, so the board is asked for again a
-                // few times (D42).
-                if board.retiring_reads >= RETIRING_READS {
-                    return Vec::new();
-                }
-                board.retiring_reads += 1;
-                board.waiting = Some(wait);
-                vec![Command::Wait(wait, PREPARING_WAIT_MS)]
+                board.drop_stale_editors();
+                board
+                    .poll_retiring(wait)
+                    .map(|(wait, millis)| Command::Wait(wait, millis))
+                    .into_iter()
+                    .collect()
             }
             Err(error) if error.code() == Some("workflow_not_prepared") => {
                 // The reaction to `ProjectCreated` has not run yet (D37):
@@ -194,6 +187,12 @@ impl App {
             return Vec::new();
         }
         board.waiting = None;
+        // A change on its way answers with the workflow, and asks again
+        // from there if a column is still being removed: a read now could
+        // arrive after it and bring back what it changed (D42).
+        if board.is_saving() {
+            return Vec::new();
+        }
         self.load_board()
     }
 
@@ -573,6 +572,7 @@ impl App {
                 (project, change)
             });
         let reached_server = !matches!(&answer, Err(error) if error.code().is_some());
+        let wait = self.ticket();
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };
@@ -617,9 +617,13 @@ impl App {
             None
         };
         board.shown = None;
+        // A read started before this answer would bring back what it changed.
+        board.loading = None;
         let error = match answer {
             Ok(workflow) => {
                 board.workflow = Loadable::Loaded(workflow);
+                board.drop_stale_editors();
+                let polling = board.poll_retiring(wait);
                 if adding {
                     // Open and empty, to add another one (D39).
                     board.adding = Some(NewStatus {
@@ -636,7 +640,10 @@ impl App {
                 if shown.as_ref().is_some_and(|shown| shown.default_done) {
                     board.notice = Some(BoardNotice::NewDefaultDone);
                 }
-                return Vec::new();
+                return polling
+                    .map(|(wait, millis)| Command::Wait(wait, millis))
+                    .into_iter()
+                    .collect();
             }
             Err(error) => error,
         };

@@ -232,12 +232,12 @@ pub async fn a_retired_status_refuses_every_creation<R: IssueRepository>(
     let project = Project::new();
     assert_eq!(retire(repository, &project, 2).await, RetireAnswer::Retired);
     let stored = stored_event_ids().await;
-    let outcome = repository
-        .create(project.draft(IssueType::Task, "Tarea", None))
-        .await
-        .unwrap();
+    let draft = project.draft(IssueType::Task, "Tarea", None);
+    let refused = draft.id();
+    let outcome = repository.create(draft).await.unwrap();
     assert_eq!(outcome, CreateOutcome::StatusRetired);
     assert_eq!(stored_event_ids().await, stored);
+    assert_eq!(repository.find(refused).await.unwrap(), None);
     // The same mark gets the same answer, and «retired» never changes.
     assert_eq!(retire(repository, &project, 2).await, RetireAnswer::Retired);
     assert_eq!(retire(repository, &project, 5).await, RetireAnswer::Retired);

@@ -1051,3 +1051,15 @@ async fn no_event(world: &mut WorkflowWorld, name: String) {
         .collect();
     assert!(events.is_empty(), "{events:?}");
 }
+
+#[given(
+    expr = "que la reacción a «StatusRetiring» devuelve el estado {string} al flujo justo después de que {string} lo marque"
+)]
+async fn reaction_cancels_first(world: &mut WorkflowWorld, _name: String, username: String) {
+    // The reaction runs on the server right after the mark is saved, before
+    // the request reads the workflow again: as `workflow.status-retirement`
+    // does, it asks issues for the mark (which has issues) and brings the
+    // status back.
+    let actor = account(world, &username);
+    world.workflows.cancel_after_next_save(actor);
+}

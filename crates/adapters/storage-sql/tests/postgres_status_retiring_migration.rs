@@ -14,7 +14,10 @@ use ceiba_kernel::Id;
 use ceiba_storage_sql::postgres::PostgresStorage;
 use ceiba_workflow::application::ports::WorkflowRepository;
 use ceiba_workflow::domain::ProjectId;
-use sqlx::{AssertSqlSafe, PgPool};
+use std::str::FromStr;
+
+use sqlx::postgres::PgConnectOptions;
+use sqlx::{AssertSqlSafe, ConnectOptions as _, PgPool};
 
 const BEFORE_RETIRING: i64 = 19;
 const AT: &str = "2026-11-20T10:00:00.000Z";
@@ -46,16 +49,17 @@ async fn the_marks_of_d41_become_decisions() {
         eprintln!("skipped: set CEIBA_TEST_POSTGRES_URL to run the PostgreSQL tests");
         return;
     };
-    let admin = PgPool::connect(&admin_url).await.unwrap();
+    let admin_options = PgConnectOptions::from_str(&admin_url).unwrap();
+    let admin = PgPool::connect_with(admin_options.clone()).await.unwrap();
     // The name is generated here, never taken from outside.
     let name = format!("ceiba_retiring_{}", new_id().to_string().replace('-', ""));
     sqlx::query(AssertSqlSafe(format!("CREATE DATABASE {name}")))
         .execute(&admin)
         .await
         .unwrap();
-    let (server, _database) = admin_url.rsplit_once('/').unwrap();
-    let url = format!("{server}/{name}");
-    let pool = PgPool::connect(&url).await.unwrap();
+    // Only the database changes: the host, a Unix socket included, stays.
+    let options = admin_options.database(&name);
+    let pool = PgPool::connect_with(options.clone()).await.unwrap();
     sqlx::migrate!("migrations/postgres")
         .run_to(BEFORE_RETIRING, &pool)
         .await
@@ -106,7 +110,9 @@ async fn the_marks_of_d41_become_decisions() {
     mark(&pool, project, doing, false, false).await;
     pool.close().await;
 
-    let storage = PostgresStorage::connect(&url).await.unwrap();
+    let storage = PostgresStorage::connect(options.to_url_lossy().as_str())
+        .await
+        .unwrap();
     let issues = storage.issues();
     let decision = |status: Id| {
         let issues = issues.clone();

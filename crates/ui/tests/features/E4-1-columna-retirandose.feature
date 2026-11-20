@@ -81,3 +81,24 @@ Característica: Una columna que se está quitando se ve en el tablero
     Y guarda el nombre
     Entonces ve el aviso de que el estado se está quitando
     Y la columna "En curso" lleva la etiqueta «Retirándose»
+
+  # Hallazgos de la revisión del PR #42.
+
+  Escenario: Mientras se termina de quitar una columna, el tablero no se vuelve a pedir
+    Dado que el servidor tarda en responder los cambios del flujo
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y elige «Terminar de quitar» en el menú de la columna "Revisión"
+    Y pasa un momento
+    Entonces el tablero se ha pedido 1 veces
+    Cuando llegan las respuestas del servidor
+    Entonces ve el tablero con las columnas "Por hacer", "En curso" y "Hecho"
+
+  Escenario: Si la columna que se renombra empieza a quitarse, el editor se cierra
+    Dado que el servidor responde que el estado "En curso" se está retirando al renombrarlo
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y elige «Renombrar» en el menú de la columna "En curso"
+    Y escribe "Haciendo" como nuevo nombre
+    Y guarda el nombre
+    Entonces ninguna columna se está renombrando

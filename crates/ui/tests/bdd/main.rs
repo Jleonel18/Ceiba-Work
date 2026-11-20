@@ -43,6 +43,8 @@ pub struct UiWorld {
     /// the workflow wait in `held` too.
     pub slow_reads: bool,
     pub held: VecDeque<Command>,
+    /// The column whose removal the person finished (D42).
+    pub finishing: Option<ceiba_ui::gateway::StatusId>,
     /// Waits the interface asked for (`Command::Wait`): they end when the
     /// scenario says a moment passed.
     pub waits: VecDeque<Command>,
@@ -71,6 +73,7 @@ impl Default for UiWorld {
             slow: false,
             slow_reads: false,
             held: VecDeque::new(),
+            finishing: None,
             waits: VecDeque::new(),
             typed_username: String::new(),
             typed_password: String::new(),

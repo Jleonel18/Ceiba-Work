@@ -67,6 +67,17 @@ Característica: Quitar un estado pasa por «retirándose»
     Y no se emite el evento "StatusRemoved"
     Y no se emite el evento "StatusRetirementCancelled"
 
+  # Hallazgo de la revisión del PR #42: la reacción a «StatusRetiring» puede
+  # deshacer la retirada antes de que la petición vuelva a leer el flujo. La
+  # petición pregunta entonces a issues por su marca, que responde lo mismo.
+  Escenario: Si la reacción devuelve el estado al flujo antes que la petición, la petición responde que tiene tareas
+    Dado que issues tiene tareas en el estado "Pendiente" del proyecto "APP"
+    Y que la reacción a «StatusRetiring» devuelve el estado "Pendiente" al flujo justo después de que "marta" lo marque
+    Cuando "marta" quita el estado "Pendiente" del proyecto "APP"
+    Entonces la operación se rechaza porque el estado tiene tareas
+    Y el estado "Pendiente" del proyecto "APP" no se está retirando
+    Y no se emite el evento "StatusRemoved"
+
   # Mientras se retira
 
   Escenario: Un estado retirándose no es el estado inicial de las tareas nuevas
