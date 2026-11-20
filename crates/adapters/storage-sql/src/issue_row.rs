@@ -1,10 +1,10 @@
-//! How issues and the marks of retired statuses are written to and read
-//! from their rows, shared by both engines (E4-1, D40, D41).
+//! How issues and the decisions about retiring statuses are written to and
+//! read from their rows, shared by both engines (E4-1, D40, D42).
 
 use ceiba_issues::application::ports::StorageError;
 use ceiba_issues::domain::{
     AccountId, Issue, IssueId, IssueNumber, IssueTitle, IssueType, OrganizationId, ProjectId,
-    Reservation, ReservationId, StatusId, StatusRetirement,
+    RetirementDecision, RetirementMark, StatusId, StatusRetirement,
 };
 use ceiba_kernel::{Id, Timestamp};
 
@@ -105,32 +105,34 @@ pub(crate) fn issue_from_columns(columns: IssueColumns) -> Result<Issue, Storage
 pub(crate) struct RetirementColumns {
     pub project_id: String,
     pub status_id: String,
-    pub reservation_id: Option<String>,
-    pub reserved_until: Option<Timestamp>,
-    pub stale_before: Option<Timestamp>,
+    pub mark_revision: i64,
     pub retired: bool,
 }
 
 pub(crate) fn retirement_from_columns(
     columns: RetirementColumns,
 ) -> Result<StatusRetirement, StorageError> {
-    let reservation = match (columns.reservation_id, columns.reserved_until) {
-        (Some(id), Some(until)) => Some(Reservation {
-            id: ReservationId::new(id_from_text(&id, "reservation")?),
-            until,
-        }),
-        (None, None) => None,
-        _ => {
-            return Err(issue_storage_error(
-                "a stored reservation has an identifier without a lease, or a lease without one",
-            ));
-        }
+    let mark = u32::try_from(columns.mark_revision).map_err(|_| {
+        issue_storage_error(format!(
+            "stored retirement mark {} is not valid",
+            columns.mark_revision
+        ))
+    })?;
+    let decision = if columns.retired {
+        RetirementDecision::Retired
+    } else {
+        RetirementDecision::HasIssues
     };
     Ok(StatusRetirement::restore(
         ProjectId::new(id_from_text(&columns.project_id, "project")?),
         StatusId::new(id_from_text(&columns.status_id, "status")?),
-        reservation,
-        columns.stale_before,
-        columns.retired,
+        RetirementMark::new(mark),
+        decision,
     ))
+}
+
+/// The issues of the status, as both engines count them.
+pub(crate) fn count_from_column(count: i64) -> Result<u64, StorageError> {
+    u64::try_from(count)
+        .map_err(|_| issue_storage_error(format!("counted {count} issues in a status")))
 }

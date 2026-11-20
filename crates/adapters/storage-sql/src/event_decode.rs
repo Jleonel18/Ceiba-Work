@@ -9,8 +9,8 @@ use ceiba_projects::domain::{
     ProjectId, ProjectKey, ProjectName, ProjectTemplate,
 };
 use ceiba_workflow::domain::{
-    AccountId as WorkflowAccountId, ProjectId as WorkflowProjectId, StatusId, StatusName,
-    WorkflowEvent,
+    AccountId as WorkflowAccountId, ProjectId as WorkflowProjectId, RetirementMark, StatusId,
+    StatusName, WorkflowEvent,
 };
 use serde_json::Value;
 
@@ -157,8 +157,8 @@ pub(crate) fn decode_project_event(
 }
 
 /// Decodes a stored workflow event. Only the kinds a subscriber asks for
-/// have a decoder: `StatusRemoved`, for the retirement of the status in
-/// issues (D41). Any other kind is an error, never a panic.
+/// have a decoder: `StatusRetiring`, for the reaction that ends a removal
+/// left halfway (D42). Any other kind is an error, never a panic.
 pub(crate) fn decode_workflow_event(
     stored: &StoredEvent,
 ) -> Result<PendingEvent<WorkflowEvent>, DeliveryError> {
@@ -174,17 +174,23 @@ pub(crate) fn decode_workflow_event(
             .ok_or_else(|| malformed(stored, format!("field {name:?} is not an identifier")))
     };
     let event = match stored.kind.as_str() {
-        "StatusRemoved" => {
+        "StatusRetiring" => {
             let name = payload
                 .get("name")
                 .and_then(Value::as_str)
                 .ok_or_else(|| malformed(stored, "field \"name\" is not text".to_owned()))?;
-            WorkflowEvent::StatusRemoved {
+            let mark = payload
+                .get("mark")
+                .and_then(Value::as_u64)
+                .and_then(|mark| u32::try_from(mark).ok())
+                .ok_or_else(|| malformed(stored, "field \"mark\" is not a revision".to_owned()))?;
+            WorkflowEvent::StatusRetiring {
                 event_id,
                 project_id: WorkflowProjectId::new(field("project_id")?),
                 status_id: StatusId::new(field("status_id")?),
                 name: StatusName::new(name)
                     .map_err(|_| malformed(stored, "status name is not valid".to_owned()))?,
+                mark: RetirementMark::new(mark),
                 account_id: WorkflowAccountId::new(field("account_id")?),
                 occurred_at: stored.occurred_at,
             }
@@ -246,13 +252,14 @@ mod tests {
     }
 
     #[test]
-    fn a_removed_status_survives_a_round_trip() {
+    fn a_retiring_status_survives_a_round_trip() {
         use crate::event_row::workflow_event_row;
-        let event = WorkflowEvent::StatusRemoved {
+        let event = WorkflowEvent::StatusRetiring {
             event_id: new_id(),
             project_id: WorkflowProjectId::new(new_id()),
             status_id: StatusId::new(new_id()),
             name: StatusName::new("En revisión").unwrap(),
+            mark: RetirementMark::new(7),
             account_id: WorkflowAccountId::new(new_id()),
             occurred_at: now(),
         };

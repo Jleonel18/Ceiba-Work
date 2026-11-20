@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::time::Duration;
 
 use ceiba_workflow::application::ports::{
     SaveNewOutcome, SaveOutcome, StorageError, WorkflowRepository,
@@ -10,7 +9,6 @@ use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
 use super::account::insert_event_row;
 use super::{timestamp_from_text, timestamp_to_text};
-use crate::WORKFLOW_SAVE_LIMIT;
 use crate::error::workflow_storage_error;
 use crate::event_row::workflow_event_row;
 use crate::workflow_row::{
@@ -23,21 +21,11 @@ use crate::workflow_row::{
 #[derive(Debug, Clone)]
 pub struct SqliteWorkflowRepository {
     pool: SqlitePool,
-    save_limit: Duration,
 }
 
 impl SqliteWorkflowRepository {
     pub(super) fn new(pool: SqlitePool) -> Self {
-        Self {
-            pool,
-            save_limit: WORKFLOW_SAVE_LIMIT,
-        }
-    }
-
-    /// The same repository, with another limit for the save of a change
-    /// instead of [`WORKFLOW_SAVE_LIMIT`]: for the tests of the limit.
-    pub fn with_save_limit(self, save_limit: Duration) -> Self {
-        Self { save_limit, ..self }
+        Self { pool }
     }
 }
 
@@ -67,11 +55,11 @@ async fn save_statuses(
     }
     for (position, status) in positioned(workflow) {
         sqlx::query(
-            "INSERT INTO status (id, project_id, name, category, position)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO status (id, project_id, name, category, position, retiring_since)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (id) DO UPDATE
                  SET name = excluded.name, category = excluded.category,
-                     position = excluded.position
+                     position = excluded.position, retiring_since = excluded.retiring_since
                  WHERE status.project_id = excluded.project_id",
         )
         .bind(status.id().as_id().to_string())
@@ -79,6 +67,7 @@ async fn save_statuses(
         .bind(status.name().as_str())
         .bind(category_to_text(status.category()))
         .bind(position)
+        .bind(status.retiring().map(|mark| i64::from(mark.revision())))
         .execute(&mut **transaction)
         .await
         .map_err(workflow_storage_error)?;
@@ -139,7 +128,8 @@ impl WorkflowRepository for SqliteWorkflowRepository {
         let rows = sqlx::query(
             "SELECT w.project_id, w.organization_id, w.default_done, w.board_mode, w.revision,
                     w.created_at, w.updated_at,
-                    s.id AS status_id, s.name AS status_name, s.category AS status_category
+                    s.id AS status_id, s.name AS status_name, s.category AS status_category,
+                    s.retiring_since AS status_retiring_since
              FROM workflow w
              LEFT JOIN status s ON s.project_id = w.project_id
              WHERE w.project_id = ?1
@@ -163,27 +153,6 @@ impl WorkflowRepository for SqliteWorkflowRepository {
     }
 
     async fn save(
-        &self,
-        workflow: &Workflow,
-        events: &[WorkflowEvent],
-    ) -> Result<SaveOutcome, StorageError> {
-        // Past the limit the save is dropped before its commit, which rolls
-        // the transaction back: a removal never commits after its
-        // reservation expires (D41). Dropped while committing, the outcome
-        // is unknown, and the error says so to the use case, which then
-        // releases nothing.
-        tokio::time::timeout(self.save_limit, self.save_within_limit(workflow, events))
-            .await
-            .unwrap_or_else(|_| {
-                Err(workflow_storage_error(
-                    "the save of the workflow went past its time limit and was rolled back",
-                ))
-            })
-    }
-}
-
-impl SqliteWorkflowRepository {
-    async fn save_within_limit(
         &self,
         workflow: &Workflow,
         events: &[WorkflowEvent],
@@ -233,6 +202,9 @@ fn status_from_row(row: &SqliteRow) -> Result<Option<StatusColumns>, StorageErro
         id,
         name: text(row, "status_name")?,
         category: text(row, "status_category")?,
+        retiring_since: row
+            .try_get("status_retiring_since")
+            .map_err(workflow_storage_error)?,
     }))
 }
 

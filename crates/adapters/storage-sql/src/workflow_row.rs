@@ -4,8 +4,8 @@
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_workflow::application::ports::StorageError;
 use ceiba_workflow::domain::{
-    BoardMode, OrganizationId, ProjectId, Status, StatusCategory, StatusId, StatusName, Workflow,
-    WorkflowTemplate,
+    BoardMode, OrganizationId, ProjectId, RetirementMark, Status, StatusCategory, StatusId,
+    StatusName, Workflow, WorkflowTemplate,
 };
 
 use crate::error::workflow_storage_error;
@@ -71,6 +71,8 @@ pub(crate) struct StatusColumns {
     pub id: String,
     pub name: String,
     pub category: String,
+    /// The mark of its removal, while it is being removed (D42).
+    pub retiring_since: Option<i64>,
 }
 
 /// Rebuilds a workflow from its row and the rows of its statuses, already
@@ -82,7 +84,19 @@ pub(crate) fn workflow_from_columns(
     let statuses = statuses
         .into_iter()
         .map(|status| {
-            Ok(Status::new(
+            let retiring = status
+                .retiring_since
+                .map(|revision| {
+                    u32::try_from(revision)
+                        .map(RetirementMark::new)
+                        .map_err(|_| {
+                            workflow_storage_error(format!(
+                                "stored retirement mark {revision} is not valid"
+                            ))
+                        })
+                })
+                .transpose()?;
+            Ok(Status::restore(
                 StatusId::new(id_from_text(&status.id, "status")?),
                 StatusName::new(&status.name).map_err(|violation| {
                     workflow_storage_error(format!(
@@ -91,6 +105,7 @@ pub(crate) fn workflow_from_columns(
                     ))
                 })?,
                 category_from_text(&status.category)?,
+                retiring,
             ))
         })
         .collect::<Result<Vec<_>, StorageError>>()?;

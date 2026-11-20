@@ -303,7 +303,20 @@ pub(crate) fn workflow_event_row(event: &WorkflowEvent) -> EventRow {
         WorkflowEvent::StatusesReordered { order, .. } => json!({
             "order": order.iter().map(|id| id.as_id().to_string()).collect::<Vec<_>>(),
         }),
+        WorkflowEvent::StatusRetiring {
+            status_id,
+            name,
+            mark,
+            ..
+        } => json!({
+            "status_id": status_id.as_id().to_string(),
+            "name": name.as_str(),
+            "mark": mark.revision(),
+        }),
         WorkflowEvent::StatusRemoved {
+            status_id, name, ..
+        }
+        | WorkflowEvent::StatusRetirementCancelled {
             status_id, name, ..
         }
         | WorkflowEvent::DefaultDoneStatusChanged {
