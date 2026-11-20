@@ -57,3 +57,37 @@ fn two_creations_at_the_same_time_get_consecutive_numbers() {
         ),
     );
 }
+
+#[test]
+fn a_status_with_issues_is_not_reserved() {
+    block_on(contract::a_status_with_issues_is_not_reserved(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn a_reserved_status_refuses_creations_until_released() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(
+        contract::a_reserved_status_refuses_creations_until_released(
+            &repository,
+            stored_event_ids(&repository),
+        ),
+    );
+}
+
+#[test]
+fn a_confirmed_retirement_is_permanent() {
+    block_on(contract::a_confirmed_retirement_is_permanent(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn a_reservation_and_a_creation_at_the_same_time_never_both_win() {
+    block_on(
+        contract::a_reservation_and_a_creation_at_the_same_time_never_both_win(
+            &InMemoryIssueRepository::new(),
+        ),
+    );
+}

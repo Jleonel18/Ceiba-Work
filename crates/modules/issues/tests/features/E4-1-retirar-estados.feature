@@ -1,5 +1,5 @@
 # language: es
-@E4-1 @pendiente
+@E4-1
 Característica: Ninguna tarea nace en un estado que se está quitando
   Como admin del proyecto
   quiero que, al quitar un estado, ninguna tarea creada en ese instante

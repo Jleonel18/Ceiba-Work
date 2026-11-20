@@ -2,7 +2,7 @@
 //! in-memory issue repository lives in `ceiba_issues::testing`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use ceiba_issues::application::ports::{
     EventPublisher, InitialStatus, IssueAction, ProjectAccess, ProjectPermission, StorageError,
@@ -117,12 +117,30 @@ pub enum Group {
 /// statuses in order, each with its group. Answers the first status of the
 /// to-do group, as the query of that module does; its rules are that
 /// module's business, and its own scenarios check them (E5-1).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct FakeWorkflows {
     workflows: Mutex<HashMap<ProjectId, Vec<(Status, Group)>>>,
+    /// The clock of the scenario, so a read of the workflow can take time.
+    clock: FixedClock,
+    /// When set, the next read of the workflow answers at this instant: the
+    /// clock jumps to it while the read is under way.
+    answers_at: Mutex<Option<Timestamp>>,
 }
 
 impl FakeWorkflows {
+    pub fn new(clock: FixedClock) -> Self {
+        Self {
+            workflows: Mutex::default(),
+            clock,
+            answers_at: Mutex::default(),
+        }
+    }
+
+    /// The next read of the workflow takes until `instant`.
+    pub fn answer_next_read_at(&self, instant: Timestamp) {
+        *self.answers_at.lock().unwrap() = Some(instant);
+    }
+
     pub fn prepare(&self, project: ProjectId, statuses: Vec<(Status, Group)>) {
         self.workflows.lock().unwrap().insert(project, statuses);
     }
@@ -163,6 +181,9 @@ impl FakeWorkflows {
 
 impl InitialStatus for FakeWorkflows {
     async fn of(&self, project: ProjectId) -> Result<Option<Status>, StorageError> {
+        if let Some(instant) = self.answers_at.lock().unwrap().take() {
+            self.clock.set(instant);
+        }
         Ok(self
             .workflows
             .lock()
@@ -186,16 +207,18 @@ pub fn status(ids: &QueuedIdGenerator, name: &str) -> Status {
     }
 }
 
-/// A clock the scenarios set.
-#[derive(Debug)]
+/// A clock the scenarios set. Clones share the same time.
+#[derive(Debug, Clone)]
 pub struct FixedClock {
-    now: Mutex<Timestamp>,
+    now: Arc<Mutex<Timestamp>>,
 }
 
 impl Default for FixedClock {
     fn default() -> Self {
         Self {
-            now: Mutex::new(Timestamp::parse_rfc3339("2026-11-19T09:00:00Z").unwrap()),
+            now: Arc::new(Mutex::new(
+                Timestamp::parse_rfc3339("2026-11-19T09:00:00Z").unwrap(),
+            )),
         }
     }
 }

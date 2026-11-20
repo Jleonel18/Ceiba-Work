@@ -1,8 +1,8 @@
 use ceiba_kernel::{Clock, IdGenerator};
 
 use super::ports::{
-    EventPublisher, InitialStatus, IssueAction, IssueRepository, ProjectAccess, ProjectPermission,
-    StorageError,
+    CreateOutcome, EventPublisher, InitialStatus, IssueAction, IssueRepository, ProjectAccess,
+    ProjectPermission, StorageError,
 };
 use crate::domain::{
     AccountId, Creation, Issue, IssueId, IssueKey, IssueType, IssueViolation, NewIssue,
@@ -33,6 +33,10 @@ pub enum CreateIssueError {
     NotPrepared,
     /// The issue breaks a rule of the domain.
     Violation(IssueViolation),
+    /// The status the issue would start in is being removed from the
+    /// workflow, or was, since the workflow was read: the workflow changed
+    /// meanwhile (D41). Read it again and retry.
+    WorkflowChanged,
     Storage(StorageError),
 }
 
@@ -113,6 +117,10 @@ where
             ProjectPermission::NotAllowed => return Err(CreateIssueError::NotAllowed),
             ProjectPermission::NotFound => return Err(CreateIssueError::NotFound),
         };
+        // The instant of the read is taken before asking for the workflow,
+        // never after: a slow read of the old workflow must not land after
+        // the barrier of a status being removed (D41).
+        let read_at = self.clock.now();
         let status = self
             .statuses
             .of(project)
@@ -149,7 +157,10 @@ where
                 now: self.clock.now(),
             },
         )?;
-        let (issue, event) = self.issues.create(draft).await?;
+        let (issue, event) = match self.issues.create(draft, read_at).await? {
+            CreateOutcome::Created(created) => *created,
+            CreateOutcome::StatusRetired => return Err(CreateIssueError::WorkflowChanged),
+        };
         // Already stored with the issue; telling the others is best effort,
         // as in the other modules.
         let _ = self.events.publish(event).await;

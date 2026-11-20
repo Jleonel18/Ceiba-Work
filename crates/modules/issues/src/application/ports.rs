@@ -11,9 +11,11 @@
 
 use std::future::Future;
 
+use ceiba_kernel::Timestamp;
+
 use crate::domain::{
     AccountId, Issue, IssueDraft, IssueEvent, IssueId, OrganizationId, ProjectId, ProjectKey,
-    Status,
+    Reservation, ReservationId, ReservationRefusal, Status, StatusId, StatusRetirement,
 };
 
 /// Failure of the storage behind a port (database down, disk full...).
@@ -22,7 +24,31 @@ pub struct StorageError {
     pub message: String,
 }
 
-/// Where the issues live.
+/// What storing a new issue did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CreateOutcome {
+    /// Boxed: the issue is much larger than the other answer.
+    Created(Box<(Issue, IssueEvent)>),
+    /// The status of the issue is being removed from the workflow, or was,
+    /// for a creation that read the workflow when it did (D41): nothing was
+    /// stored and no number was spent.
+    StatusRetired,
+}
+
+/// What asking to retire a status did (D41).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReserveOutcome {
+    /// The status had no issues and is now reserved.
+    Reserved(Reservation),
+    /// Some issue of the project that is seen is in the status.
+    HasIssues,
+    Refused(ReservationRefusal),
+}
+
+/// Where the issues live, and the marks of the statuses being removed from
+/// the workflow (D41): both in the same store, so that counting the issues
+/// of a status and marking it, or storing an issue and looking at the mark
+/// of its status, happen in one transaction.
 pub trait IssueRepository {
     /// Stores a new issue with the next number of its project, and the
     /// event it emits, in one transaction (D40): takes the number from the
@@ -33,16 +59,60 @@ pub trait IssueRepository {
     /// time in the same project, each gets its own number. The counter only
     /// grows: a number is never given twice. A draft whose identifier is
     /// already stored is an error, and nothing is stored.
+    ///
+    /// In the same transaction it looks at the mark of the status of the
+    /// issue: if the mark refuses a creation that read the workflow at
+    /// `read_at` ([`StatusRetirement::refuses`]), nothing is stored (D41).
+    /// Reserving a status and creating an issue in the same project never
+    /// run at the same time: the second sees what the first stored.
     fn create(
         &self,
         draft: IssueDraft,
-    ) -> impl Future<Output = Result<(Issue, IssueEvent), StorageError>> + Send;
+        read_at: Timestamp,
+    ) -> impl Future<Output = Result<CreateOutcome, StorageError>> + Send;
 
     /// The issue with that identifier, whatever its project.
     fn find(
         &self,
         issue: IssueId,
     ) -> impl Future<Output = Result<Option<Issue>, StorageError>> + Send;
+
+    /// Retires the status if no issue of the project that is seen is in it,
+    /// in one atomic operation: counts them and, if there are none, reserves
+    /// the mark of the status with [`StatusRetirement::reserved`] or
+    /// [`StatusRetirement::reserve`] (D41).
+    fn reserve_retirement(
+        &self,
+        project: ProjectId,
+        status: StatusId,
+        reservation: ReservationId,
+        now: Timestamp,
+    ) -> impl Future<Output = Result<ReserveOutcome, StorageError>> + Send;
+
+    /// Releases that reservation of the status with
+    /// [`StatusRetirement::release`]. Without a mark it does nothing.
+    fn release_retirement(
+        &self,
+        project: ProjectId,
+        status: StatusId,
+        reservation: ReservationId,
+        now: Timestamp,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// The status was removed: makes its mark permanent with
+    /// [`StatusRetirement::confirm`], creating it if there was none.
+    fn confirm_retirement(
+        &self,
+        project: ProjectId,
+        status: StatusId,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// The mark of the status, if it has one.
+    fn find_retirement(
+        &self,
+        project: ProjectId,
+        status: StatusId,
+    ) -> impl Future<Output = Result<Option<StatusRetirement>, StorageError>> + Send;
 }
 
 /// What an issue lets an account do, as the projects module decides it

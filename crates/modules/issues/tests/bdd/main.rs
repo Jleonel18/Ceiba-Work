@@ -10,7 +10,9 @@ mod support;
 
 use std::collections::HashMap;
 
-use ceiba_issues::application::{CreateIssueError, CreatedIssue};
+use ceiba_issues::application::{
+    CreateIssueError, CreatedIssue, ReserveStatusRetirementError, ReservedRetirement,
+};
 use ceiba_issues::domain::{AccountId, IssueViolation, OrganizationId, ProjectId, TitleViolation};
 use ceiba_issues::testing::InMemoryIssueRepository;
 use cucumber::World;
@@ -42,17 +44,22 @@ pub struct IssuesWorld {
     pub created: Option<Result<CreatedIssue, Rejection>>,
     /// What the creations attempted at the same time answered.
     pub simultaneous: Vec<Result<CreatedIssue, Rejection>>,
+    /// The reservations granted, in order (D41).
+    pub reservations: Vec<ReservedRetirement>,
+    /// What the last request to retire a status answered.
+    pub reserved: Option<Result<ReservedRetirement, ReserveStatusRetirementError>>,
 }
 
 impl Default for IssuesWorld {
     fn default() -> Self {
         let ids = QueuedIdGenerator::default();
+        let clock = FixedClock::default();
         Self {
             issues: InMemoryIssueRepository::new(),
             access: FakeProjectAccess::default(),
-            workflows: FakeWorkflows::default(),
+            workflows: FakeWorkflows::new(clock.clone()),
             events: RecordingEventPublisher::default(),
-            clock: FixedClock::default(),
+            clock,
             organization: OrganizationId::new(ids.fresh()),
             ids,
             accounts: HashMap::new(),
@@ -60,6 +67,8 @@ impl Default for IssuesWorld {
             projects: HashMap::new(),
             created: None,
             simultaneous: Vec::new(),
+            reservations: Vec::new(),
+            reserved: None,
         }
     }
 }
@@ -71,6 +80,7 @@ pub enum Rejection {
     NotAllowed,
     NotFound,
     NotPrepared,
+    WorkflowChanged,
     Violation(IssueViolation),
 }
 
@@ -82,6 +92,7 @@ impl Rejection {
             "no tiene permiso" => Self::NotAllowed,
             "el proyecto no se encuentra" => Self::NotFound,
             "el flujo del proyecto todavía no está preparado" => Self::NotPrepared,
+            "el flujo cambió mientras tanto" => Self::WorkflowChanged,
             "el título está vacío" => Self::Violation(V::Title(TitleViolation::Empty)),
             "el título tiene más de 255 caracteres" => {
                 Self::Violation(V::Title(TitleViolation::TooLong))
@@ -106,6 +117,7 @@ impl From<CreateIssueError> for Rejection {
             CreateIssueError::NotAllowed => Self::NotAllowed,
             CreateIssueError::NotFound => Self::NotFound,
             CreateIssueError::NotPrepared => Self::NotPrepared,
+            CreateIssueError::WorkflowChanged => Self::WorkflowChanged,
             CreateIssueError::Violation(violation) => Self::Violation(violation),
             CreateIssueError::Storage(error) => panic!("storage failed: {error:?}"),
         }
