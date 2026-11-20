@@ -124,6 +124,14 @@ Característica: Ninguna tarea nace en un estado que se está quitando
     Entonces la operación se rechaza porque el flujo cambió mientras tanto
     Y el proyecto "PC" no tiene ninguna tarea
 
+  Escenario: El instante de lectura es el de antes de pedir el flujo, no el de recibirlo
+    Dado que se reservó el estado "Por hacer" del proyecto "PC"
+    Y que el reloj marca "2026-11-20T10:00:20Z"
+    Y que se liberó la reserva del estado "Por hacer" del proyecto "PC"
+    Cuando "luis" crea en el proyecto "PC" una tarea de tipo tarea con el título "Publicar la aplicación" empezando a leer el flujo el "2026-11-20T10:00:15Z", recibiéndolo el "2026-11-20T10:00:25Z" y guardándola el "2026-11-20T10:00:30Z"
+    Entonces la operación se rechaza porque el flujo cambió mientras tanto
+    Y el proyecto "PC" no tiene ninguna tarea
+
   # Secuencia del hallazgo de la revisión del PR #41: una eliminación se
   # confirma con la primera reserva y «StatusRemoved» tarda en llegar; otra
   # eliminación que leyó el flujo antiguo sustituye la reserva caducada,
