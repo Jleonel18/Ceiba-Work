@@ -138,6 +138,9 @@ impl Rejection {
             }
             "hay más de 10 etiquetas" => Self::Violation(V::Label(LabelViolation::TooMany)),
             "la etiqueta está repetida" => Self::Violation(V::Label(LabelViolation::Repeated)),
+            "las etiquetas no llevan comas" => {
+                Self::Violation(V::Label(LabelViolation::InvalidCharacter))
+            }
             other => panic!("unknown reason {other:?}"),
         }
     }

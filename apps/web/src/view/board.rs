@@ -978,9 +978,20 @@ fn type_class(issue_type: IssueType) -> &'static str {
 /// (D44). Opening and moving it come with E4-2, E4-3 and E5-4.
 #[component]
 fn IssueCard(issue: BoardIssue, parent: Option<String>) -> impl IntoView {
+    let store = store();
+    let opened = issue.id.clone();
+    let typed = issue.id.clone();
+    let label = format!("{} · {}", issue.key, issue.title);
     let issue_type = issue.issue_type;
     view! {
-        <article class="card" aria-label=format!("{} · {}", issue.key, issue.title)>
+        <article class="card" role="button" tabindex="0" aria-label=label
+            on:click=move |_| store.send(Msg::IssueOpened(opened.clone()))
+            on:keydown=move |ev: ev::KeyboardEvent| {
+                if ev.key() == "Enter" || ev.key() == " " {
+                    ev.prevent_default();
+                    store.send(Msg::IssueOpened(typed.clone()));
+                }
+            }>
             <div class="card-top">
                 <span class="key">{issue.key.clone()}</span>
                 <span class=type_class(issue_type)>{move || type_name(issue_type)}</span>
@@ -1177,6 +1188,7 @@ fn edit_error_text(error: IssueEditError) -> &'static str {
         IssueEditError::LabelTooLong => bt().label_too_long,
         IssueEditError::TooManyLabels => bt().too_many_labels,
         IssueEditError::LabelRepeated => bt().label_repeated,
+        IssueEditError::LabelInvalidCharacter => bt().label_invalid_character,
         IssueEditError::StartAfterDue => bt().start_after_due,
         IssueEditError::InvalidDate => bt().invalid_date,
     }
@@ -1279,7 +1291,7 @@ fn IssuePanelDialog() -> impl IntoView {
                         {move || issue().map(|issue| issue.title).unwrap_or_default()}
                     </p>
                 </div>
-                <CloseButton/>
+                <CloseButton close=Msg::IssuePanelClosed/>
             </div>
             <div class="dlg-body">
                 <p class="panel-status">

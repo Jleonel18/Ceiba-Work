@@ -23,8 +23,8 @@ const ISSUE_COLUMNS: &str = "id::text AS id, project_id::text AS project_id, \
                              organization_id::text AS organization_id, number, type, title, \
                              description, status_id::text AS status_id, \
                              parent_id::text AS parent_id, assignee_id::text AS assignee_id, \
-                             priority, points, start_date::text AS start_date, \
-                             due_date::text AS due_date, reporter_id::text AS reporter_id, \
+                             priority, points, to_char(start_date, 'YYYY-MM-DD') AS start_date, \
+                             to_char(due_date, 'YYYY-MM-DD') AS due_date, reporter_id::text AS reporter_id, \
                              revision, created_at, updated_at";
 
 const RETIREMENT_COLUMNS: &str = "project_id::text AS project_id, status_id::text AS status_id, \
@@ -81,8 +81,7 @@ fn instant(value: OffsetDateTime) -> Result<Timestamp, StorageError> {
 }
 
 fn points_of(row: &PgRow, column: &str) -> Result<Option<i64>, StorageError> {
-    row.try_get::<Option<i32>, _>(column)
-        .map(|points| points.map(i64::from))
+    row.try_get::<Option<i64>, _>(column)
         .map_err(issue_storage_error)
 }
 
@@ -124,7 +123,7 @@ fn retirement_from_row(row: &PgRow) -> Result<StatusRetirement, StorageError> {
 
 /// The labels of each issue of the project, by issue identifier (E4-2).
 async fn labels_of_project(
-    pool: &PgPool,
+    transaction: &mut Transaction<'_, Postgres>,
     project: ProjectId,
 ) -> Result<HashMap<String, Vec<String>>, StorageError> {
     let rows = sqlx::query(
@@ -134,7 +133,7 @@ async fn labels_of_project(
          ORDER BY l.issue_id, l.label COLLATE \"C\"",
     )
     .bind(project.as_id().to_string())
-    .fetch_all(pool)
+    .fetch_all(&mut **transaction)
     .await
     .map_err(issue_storage_error)?;
     let mut labels: HashMap<String, Vec<String>> = HashMap::new();
@@ -148,12 +147,15 @@ async fn labels_of_project(
 }
 
 /// The labels of one issue (E4-2).
-async fn labels_of_issue(pool: &PgPool, issue: IssueId) -> Result<Vec<String>, StorageError> {
+async fn labels_of_issue(
+    transaction: &mut Transaction<'_, Postgres>,
+    issue: IssueId,
+) -> Result<Vec<String>, StorageError> {
     let rows = sqlx::query(
         "SELECT label FROM issue_label WHERE issue_id = $1::uuid ORDER BY label COLLATE \"C\"",
     )
     .bind(issue.as_id().to_string())
-    .fetch_all(pool)
+    .fetch_all(&mut **transaction)
     .await
     .map_err(issue_storage_error)?;
     rows.iter().map(|row| text(row, "label")).collect()
@@ -224,11 +226,7 @@ async fn insert_issue(
     transaction: &mut Transaction<'_, Postgres>,
     issue: &Issue,
 ) -> Result<(), StorageError> {
-    let points = issue
-        .points()
-        .map(|points| i32::try_from(points.get()))
-        .transpose()
-        .map_err(issue_storage_error)?;
+    let points = issue.points().map(|points| i64::from(points.get()));
     sqlx::query(
         "INSERT INTO issue
              (id, project_id, organization_id, number, type, title, description, status_id,
@@ -299,14 +297,23 @@ impl IssueRepository for PostgresIssueRepository {
     }
 
     async fn list(&self, project: ProjectId) -> Result<Vec<Issue>, StorageError> {
+        // One snapshot for the issues and their labels: an edit stored
+        // between both reads cannot give an issue the labels of another
+        // revision (E4-2).
+        let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .execute(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?;
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ISSUE_COLUMNS} FROM issue WHERE project_id = $1::uuid ORDER BY number"
         )))
         .bind(project.as_id().to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *transaction)
         .await
         .map_err(issue_storage_error)?;
-        let mut labels = labels_of_project(&self.pool, project).await?;
+        let mut labels = labels_of_project(&mut transaction, project).await?;
+        transaction.commit().await.map_err(issue_storage_error)?;
         rows.iter()
             .map(|row| {
                 let id = text(row, "id")?;
@@ -317,17 +324,23 @@ impl IssueRepository for PostgresIssueRepository {
     }
 
     async fn find(&self, issue: IssueId) -> Result<Option<Issue>, StorageError> {
+        let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .execute(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?;
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ISSUE_COLUMNS} FROM issue WHERE id = $1::uuid"
         )))
         .bind(issue.as_id().to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *transaction)
         .await
         .map_err(issue_storage_error)?;
         let Some(row) = row else {
             return Ok(None);
         };
-        let labels = labels_of_issue(&self.pool, issue).await?;
+        let labels = labels_of_issue(&mut transaction, issue).await?;
+        transaction.commit().await.map_err(issue_storage_error)?;
         issue_from_row(&row, labels).map(Some)
     }
 
@@ -338,11 +351,7 @@ impl IssueRepository for PostgresIssueRepository {
         events: &[IssueEvent],
     ) -> Result<SavedEdit, StorageError> {
         let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
-        let points = issue
-            .points()
-            .map(|points| i32::try_from(points.get()))
-            .transpose()
-            .map_err(issue_storage_error)?;
+        let points = issue.points().map(|points| i64::from(points.get()));
         let updated = sqlx::query(
             "UPDATE issue
              SET title = $1, description = $2, parent_id = $3::uuid, assignee_id = $4::uuid,

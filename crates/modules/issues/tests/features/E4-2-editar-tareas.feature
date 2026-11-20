@@ -10,9 +10,9 @@ Característica: Editar los campos de una tarea
   (D26), como crear. El asignado tiene que poder escribir en el proyecto; la
   épica sigue las mismas reglas que al crear (D40).
 
-  Cada campo que cambia sube la revisión de la tarea y emite su
-  `IssueFieldChanged`; un cambio que no cambia nada no sube la revisión ni
-  emite eventos. La edición se guarda solo si la tarea sigue en la revisión
+  Cada campo que cambia emite su `IssueFieldChanged`, y la edición que
+  cambia algo sube la revisión una sola vez, aunque cambie varios campos; una
+  que no cambia nada no sube la revisión ni emite eventos. La edición se guarda solo si la tarea sigue en la revisión
   desde la que se hizo: de dos ediciones desde la misma revisión, una se
   guarda y la otra recibe «la tarea cambió mientras tanto».
 
@@ -84,6 +84,12 @@ Característica: Editar los campos de una tarea
   Escenario: Se rechazan más de 10 etiquetas
     Cuando "luis" edita la tarea "PC-2" y le pone 11 etiquetas
     Entonces la operación se rechaza porque hay más de 10 etiquetas
+
+  Escenario: Una etiqueta con coma se rechaza
+    # La interfaz separa las etiquetas con comas: una que las lleve no se
+    # podría volver a escribir sin partirla.
+    Cuando "luis" edita la tarea "PC-2" y le pone las etiquetas "backend, urgente"
+    Entonces la operación se rechaza porque las etiquetas no llevan comas
 
   Escenario: Se rechaza una etiqueta de más de 32 caracteres
     Cuando "luis" edita la tarea "PC-2" y le pone una etiqueta de 33 caracteres

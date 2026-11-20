@@ -632,6 +632,7 @@ pub enum IssueEditError {
     LabelTooLong,
     TooManyLabels,
     LabelRepeated,
+    LabelInvalidCharacter,
     StartAfterDue,
     InvalidDate,
 }
@@ -643,9 +644,11 @@ impl IssueEditError {
             Self::ParentMissing | Self::ParentNoLongerFits => EditField::Parent,
             Self::AssigneeNotAllowed => EditField::Assignee,
             Self::EpicWithPoints | Self::PointsInvalid => EditField::Points,
-            Self::LabelEmpty | Self::LabelTooLong | Self::TooManyLabels | Self::LabelRepeated => {
-                EditField::Labels
-            }
+            Self::LabelEmpty
+            | Self::LabelTooLong
+            | Self::TooManyLabels
+            | Self::LabelRepeated
+            | Self::LabelInvalidCharacter => EditField::Labels,
             Self::StartAfterDue | Self::InvalidDate => EditField::Dates,
         }
     }
@@ -670,6 +673,7 @@ impl IssueEditError {
             Some("label_too_long") => Some(Self::LabelTooLong),
             Some("too_many_labels") => Some(Self::TooManyLabels),
             Some("label_repeated") => Some(Self::LabelRepeated),
+            Some("label_invalid_character") => Some(Self::LabelInvalidCharacter),
             Some("start_after_due") => Some(Self::StartAfterDue),
             Some("invalid_date") => Some(Self::InvalidDate),
             _ => None,
@@ -692,6 +696,9 @@ pub enum IssueEditNotice {
 /// The edit form of an issue (E4-2): the values as they are typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueEditForm {
+    /// The revision of the issue when the form opened: the edit is made
+    /// from it, whatever a later read of the issues says (E4-2).
+    pub(crate) revision: u64,
     pub(crate) title: String,
     pub(crate) description: String,
     pub(crate) assignee: Option<AccountId>,
@@ -713,6 +720,7 @@ impl IssueEditForm {
     /// The form that shows the issue as it is.
     pub(crate) fn of(issue: &BoardIssue) -> Self {
         Self {
+            revision: issue.revision,
             title: issue.title.clone(),
             description: issue.description.clone().unwrap_or_default(),
             assignee: issue.assignee.clone(),
@@ -729,6 +737,10 @@ impl IssueEditForm {
             notice: None,
             pending: None,
         }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn title(&self) -> &str {

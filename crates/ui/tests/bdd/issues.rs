@@ -616,6 +616,14 @@ fn panel_still_editing(world: &mut UiWorld) {
     assert!(panel(world).is_editing());
 }
 
+#[then("ve bajo las etiquetas que una etiqueta no puede llevar comas")]
+fn sees_label_comma_error(world: &mut UiWorld) {
+    assert_eq!(
+        edit_form(world).error(),
+        Some(IssueEditError::LabelInvalidCharacter)
+    );
+}
+
 #[then("ve bajo los puntos que una épica no lleva puntos")]
 fn sees_epic_points_error(world: &mut UiWorld) {
     assert_eq!(

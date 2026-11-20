@@ -53,6 +53,7 @@ Característica: Editar los campos de una tarea desde el navegador
       | {"revision": 1, "title": "   "}                                        | 422    | issue_title_missing |
       | {"revision": 1, "title": "Algo", "priority": "urgent"}                 | 422    | unknown_priority    |
       | {"revision": 1, "title": "Algo", "labels": ["a", "A"]}                 | 422    | label_repeated      |
+      | {"revision": 1, "title": "Algo", "labels": ["a,b"]}                    | 422    | label_invalid_character |
       | {"revision": 1, "title": "Algo", "labels": ["<33 letras>"]}            | 422    | label_too_long      |
       | {"revision": 1, "title": "Algo", "start_date": "31/12/2026"}           | 422    | invalid_date        |
       | {"revision": 1, "title": "Algo", "start_date": "2026-12-31", "due_date": "2026-12-01"} | 422 | start_after_due |

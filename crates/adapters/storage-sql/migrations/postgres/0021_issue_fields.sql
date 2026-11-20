@@ -5,7 +5,7 @@
 ALTER TABLE issue ADD COLUMN assignee_id uuid;
 ALTER TABLE issue ADD COLUMN priority text
     CHECK (priority IN ('lowest', 'low', 'medium', 'high', 'highest'));
-ALTER TABLE issue ADD COLUMN points integer CHECK (points >= 0);
+ALTER TABLE issue ADD COLUMN points bigint CHECK (points >= 0);
 ALTER TABLE issue ADD COLUMN start_date date;
 ALTER TABLE issue ADD COLUMN due_date date;
 ALTER TABLE issue ADD CONSTRAINT issue_dates_ordered

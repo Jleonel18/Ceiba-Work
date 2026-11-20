@@ -95,6 +95,16 @@ Característica: Editar los campos de una tarea desde el tablero
     Y las tareas se han pedido 2 veces
     Y se envió una sola petición para editar la tarea
 
+  Escenario: Una etiqueta con coma se rechaza
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Y que el servidor rechaza la siguiente edición de una tarea con "label_invalid_character"
+    Cuando abre el proyecto "PC"
+    Y abre la tarea "PC-2"
+    Y pulsa «Editar» en la tarea
+    Y escribe en las etiquetas "backend, urgente"
+    Y pulsa «Guardar» en la tarea
+    Entonces ve bajo las etiquetas que una etiqueta no puede llevar comas
+
   Escenario: Quien solo lee no edita
     Dado que "sofia.g" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"

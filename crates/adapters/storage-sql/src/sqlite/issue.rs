@@ -101,7 +101,7 @@ fn retirement_from_row(row: &SqliteRow) -> Result<StatusRetirement, StorageError
 
 /// The labels of each issue of the project, by issue identifier (E4-2).
 async fn labels_of_project(
-    pool: &SqlitePool,
+    transaction: &mut Transaction<'_, Sqlite>,
     project: ProjectId,
 ) -> Result<HashMap<String, Vec<String>>, StorageError> {
     let rows = sqlx::query(
@@ -111,7 +111,7 @@ async fn labels_of_project(
          ORDER BY l.issue_id, l.label COLLATE NOCASE",
     )
     .bind(project.as_id().to_string())
-    .fetch_all(pool)
+    .fetch_all(&mut **transaction)
     .await
     .map_err(issue_storage_error)?;
     let mut labels: HashMap<String, Vec<String>> = HashMap::new();
@@ -125,12 +125,15 @@ async fn labels_of_project(
 }
 
 /// The labels of one issue (E4-2).
-async fn labels_of_issue(pool: &SqlitePool, issue: IssueId) -> Result<Vec<String>, StorageError> {
+async fn labels_of_issue(
+    transaction: &mut Transaction<'_, Sqlite>,
+    issue: IssueId,
+) -> Result<Vec<String>, StorageError> {
     let rows = sqlx::query(
         "SELECT label FROM issue_label WHERE issue_id = ?1 ORDER BY label COLLATE NOCASE",
     )
     .bind(issue.as_id().to_string())
-    .fetch_all(pool)
+    .fetch_all(&mut **transaction)
     .await
     .map_err(issue_storage_error)?;
     rows.iter().map(|row| text(row, "label")).collect()
@@ -264,14 +267,19 @@ impl IssueRepository for SqliteIssueRepository {
     }
 
     async fn list(&self, project: ProjectId) -> Result<Vec<Issue>, StorageError> {
+        // One transaction for the issues and their labels: an edit stored
+        // between both reads cannot give an issue the labels of another
+        // revision (E4-2). The first read takes the snapshot.
+        let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ISSUE_COLUMNS} FROM issue WHERE project_id = ?1 ORDER BY number"
         )))
         .bind(project.as_id().to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *transaction)
         .await
         .map_err(issue_storage_error)?;
-        let mut labels = labels_of_project(&self.pool, project).await?;
+        let mut labels = labels_of_project(&mut transaction, project).await?;
+        transaction.commit().await.map_err(issue_storage_error)?;
         rows.iter()
             .map(|row| {
                 let id = text(row, "id")?;
@@ -282,17 +290,19 @@ impl IssueRepository for SqliteIssueRepository {
     }
 
     async fn find(&self, issue: IssueId) -> Result<Option<Issue>, StorageError> {
+        let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ISSUE_COLUMNS} FROM issue WHERE id = ?1"
         )))
         .bind(issue.as_id().to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *transaction)
         .await
         .map_err(issue_storage_error)?;
         let Some(row) = row else {
             return Ok(None);
         };
-        let labels = labels_of_issue(&self.pool, issue).await?;
+        let labels = labels_of_issue(&mut transaction, issue).await?;
+        transaction.commit().await.map_err(issue_storage_error)?;
         issue_from_row(&row, labels).map(Some)
     }
 

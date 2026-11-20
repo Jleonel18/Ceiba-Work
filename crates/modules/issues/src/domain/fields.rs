@@ -148,6 +148,11 @@ impl Label {
         if text.chars().count() > MAX_LABEL_CHARS {
             return Err(LabelViolation::TooLong);
         }
+        // A comma separates labels in the interface; a label that carried
+        // one could not be written back without splitting it (E4-2).
+        if text.contains(',') {
+            return Err(LabelViolation::InvalidCharacter);
+        }
         Ok(Self(text.to_owned()))
     }
 
@@ -176,6 +181,8 @@ pub enum LabelViolation {
     TooMany,
     /// The same label twice, ignoring case.
     Repeated,
+    /// A comma: the interface separates labels with them (E4-2).
+    InvalidCharacter,
 }
 
 /// The labels of an issue, in the order they were given, without repeats
@@ -193,7 +200,7 @@ impl Labels {
             let label = Label::new(text)?;
             if labels
                 .iter()
-                .any(|kept| kept.as_str().eq_ignore_ascii_case(label.as_str()))
+                .any(|kept| kept.as_str().to_lowercase() == label.as_str().to_lowercase())
             {
                 return Err(LabelViolation::Repeated);
             }

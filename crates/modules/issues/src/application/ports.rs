@@ -81,7 +81,9 @@ pub trait IssueRepository {
 
     /// Stores the issue as it was edited and its events, in one
     /// transaction, only if the stored issue is still at
-    /// `expected_revision` (E4-2): of two edits made from the same
+    /// `expected_revision` (E4-2). It is called only with an issue whose
+    /// edit changed something and whose revision is one past the stored
+    /// one; an edit that changes nothing never gets here: of two edits made from the same
     /// revision, exactly one is stored and the other answers
     /// [`SavedEdit::Stale`]. The labels of the issue are replaced by the
     /// ones it carries, and the events are stored with it; either all of

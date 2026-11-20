@@ -507,6 +507,10 @@ impl App {
         }
         let error = match answer {
             Ok(issue) => {
+                // A read started before the edit would show the issue as it
+                // was before it: it is left behind and the issues are asked
+                // again (E4-2).
+                let stale = page.board.issues_loading.take().is_some();
                 if let Loadable::Loaded(issues) = &mut page.board.issues
                     && let Some(known) = issues.iter_mut().find(|known| known.id == issue.id)
                 {
@@ -515,7 +519,11 @@ impl App {
                 if let Some(panel) = page.board.panel.as_mut() {
                     panel.form = None;
                 }
-                return Vec::new();
+                return if stale {
+                    self.load_issues()
+                } else {
+                    Vec::new()
+                };
             }
             Err(error) => error,
         };

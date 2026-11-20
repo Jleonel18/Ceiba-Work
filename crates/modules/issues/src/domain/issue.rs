@@ -380,7 +380,6 @@ impl Issue {
             self.parent_id.map(|parent| parent.as_id().to_string()),
             parent_id.map(|parent| parent.as_id().to_string()),
         );
-        change(IssueField::Labels, self.labels.joined(), labels.joined());
         change(
             IssueField::StartDate,
             self.start_date.map(|date| date.to_string()),
@@ -391,6 +390,15 @@ impl Issue {
             self.due_date.map(|date| date.to_string()),
             due_date.map(|date| date.to_string()),
         );
+        // Compared as collections, not as one text: two different sets
+        // could read the same once joined (E4-2).
+        if self.labels != labels {
+            changes.push(FieldChange {
+                field: IssueField::Labels,
+                old: self.labels.joined(),
+                new: labels.joined(),
+            });
+        }
 
         if changes.is_empty() {
             return Ok(EditOutcome {
@@ -754,9 +762,9 @@ mod tests {
                 IssueField::Priority,
                 IssueField::Points,
                 IssueField::Parent,
-                IssueField::Labels,
                 IssueField::StartDate,
                 IssueField::DueDate,
+                IssueField::Labels,
             ]
         );
     }
@@ -816,6 +824,18 @@ mod tests {
             later(),
         );
         assert_eq!(outcome, Err(IssueViolation::Date(DateViolation::Malformed)));
+    }
+
+    #[test]
+    fn a_label_with_a_comma_is_refused() {
+        let labels = vec!["backend, urgente".to_owned()];
+        assert_eq!(Labels::new(&labels), Err(LabelViolation::InvalidCharacter));
+    }
+
+    #[test]
+    fn labels_repeat_without_distinguishing_case_even_with_accents() {
+        let labels = vec!["ÁREA".to_owned(), "área".to_owned()];
+        assert_eq!(Labels::new(&labels), Err(LabelViolation::Repeated));
     }
 
     #[test]

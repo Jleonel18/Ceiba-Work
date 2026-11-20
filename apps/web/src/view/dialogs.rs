@@ -83,10 +83,11 @@ pub fn Modal(
 }
 
 #[component]
-pub fn CloseButton() -> impl IntoView {
+pub fn CloseButton(#[prop(optional)] close: Option<Msg>) -> impl IntoView {
     let store = store();
+    let closed = close.clone();
     view! {
-        <button class="x" type="button" aria-label=move || store.texts().close on:click=move |_| store.send(Msg::DialogClosed)>
+        <button class="x" type="button" aria-label=move || store.texts().close on:click=move |_| store.send(closed.clone().unwrap_or(Msg::DialogClosed))>
             <svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                 <path d="m2 2 10 10M12 2 2 12"/>
             </svg>

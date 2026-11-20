@@ -585,6 +585,9 @@ impl From<IssueViolation> for ApiError {
             IssueViolation::Label(LabelViolation::TooLong) => unprocessable("label_too_long"),
             IssueViolation::Label(LabelViolation::TooMany) => unprocessable("too_many_labels"),
             IssueViolation::Label(LabelViolation::Repeated) => unprocessable("label_repeated"),
+            IssueViolation::Label(LabelViolation::InvalidCharacter) => {
+                unprocessable("label_invalid_character")
+            }
             IssueViolation::Date(DateViolation::Malformed) => unprocessable("invalid_date"),
         }
     }
