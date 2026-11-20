@@ -11,7 +11,7 @@ mod support;
 use std::collections::HashMap;
 
 use ceiba_issues::application::ports::StorageError;
-use ceiba_issues::application::{CreateIssueError, CreatedIssue};
+use ceiba_issues::application::{CreateIssueError, KeyedIssue, ListIssuesError};
 use ceiba_issues::domain::{
     AccountId, IssueViolation, OrganizationId, ProjectId, RetireAnswer, TitleViolation,
 };
@@ -42,9 +42,11 @@ pub struct IssuesWorld {
     /// The projects of the scenario, by key.
     pub projects: HashMap<String, ProjectId>,
     /// What the last creation answered.
-    pub created: Option<Result<CreatedIssue, Rejection>>,
+    pub created: Option<Result<KeyedIssue, Rejection>>,
+    /// What the last query of the issues of a project answered (D43).
+    pub listed: Option<Result<Vec<KeyedIssue>, Rejection>>,
     /// What the creations attempted at the same time answered.
-    pub simultaneous: Vec<Result<CreatedIssue, Rejection>>,
+    pub simultaneous: Vec<Result<KeyedIssue, Rejection>>,
     /// What the last request to retire a status answered (D42).
     pub retired: Option<Result<RetireAnswer, StorageError>>,
 }
@@ -65,6 +67,7 @@ impl Default for IssuesWorld {
             elsewhere: HashMap::new(),
             projects: HashMap::new(),
             created: None,
+            listed: None,
             simultaneous: Vec::new(),
             retired: None,
         }
@@ -105,6 +108,16 @@ impl Rejection {
             }
             "la tarea padre no se encuentra" => Self::Violation(V::ParentNotFound),
             other => panic!("unknown reason {other:?}"),
+        }
+    }
+}
+
+impl From<ListIssuesError> for Rejection {
+    fn from(error: ListIssuesError) -> Self {
+        match error {
+            ListIssuesError::NotAllowed => Self::NotAllowed,
+            ListIssuesError::NotFound => Self::NotFound,
+            ListIssuesError::Storage(error) => panic!("storage failed: {error:?}"),
         }
     }
 }

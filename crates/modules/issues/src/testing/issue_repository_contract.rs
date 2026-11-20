@@ -167,6 +167,21 @@ pub async fn two_creations_at_the_same_time_get_consecutive_numbers<R: IssueRepo
     assert!(stored.contains(&other_event.id()));
 }
 
+pub async fn a_project_lists_its_issues_by_number<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let other = Project::new();
+    assert!(repository.list(project.id).await.unwrap().is_empty());
+    let (epic, _) = created(repository, project.draft(IssueType::Epic, "Acceso", None)).await;
+    created(repository, other.draft(IssueType::Task, "De otro", None)).await;
+    let (story, _) = created(
+        repository,
+        project.draft(IssueType::Story, "Iniciar sesión", Some(&epic)),
+    )
+    .await;
+    let listed = repository.list(project.id).await.unwrap();
+    assert_eq!(listed, vec![epic, story]);
+}
+
 // Retiring statuses (D42)
 
 fn mark(revision: u32) -> RetirementMark {

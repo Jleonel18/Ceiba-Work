@@ -2093,6 +2093,12 @@ async fn issue_two_creations_at_the_same_time_get_consecutive_numbers() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn issue_a_project_lists_its_issues_by_number() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_project_lists_its_issues_by_number(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn issue_a_status_with_issues_is_kept_in_the_workflow() {
     let database = TestDatabase::create().await;
     issue_contract::a_status_with_issues_is_kept_in_the_workflow(&database.storage.issues()).await;

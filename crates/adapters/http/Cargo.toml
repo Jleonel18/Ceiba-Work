@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 axum.workspace = true
 ceiba-identity.workspace = true
+ceiba-issues.workspace = true
 ceiba-kernel.workspace = true
 ceiba-projects.workspace = true
 ceiba-workflow.workspace = true

@@ -11,6 +11,11 @@ use crate::clock::{Clock, Timestamp};
 pub struct Id(Uuid);
 
 impl Id {
+    /// The nil UUID. No generated identifier is ever nil (they are UUID v7),
+    /// so it stands for «none of them», e.g. a reference that could not be
+    /// read and must be found by nobody.
+    pub const NIL: Self = Self(Uuid::nil());
+
     /// Builds a UUID version 7: the instant in the high bits, so identifiers
     /// sort by creation time, followed by random bits.
     pub fn new_v7(now: Timestamp) -> Self {

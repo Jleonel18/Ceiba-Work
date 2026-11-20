@@ -8,6 +8,7 @@
 
 mod account;
 mod accounts;
+mod issues;
 mod me;
 mod members;
 mod organizations;
@@ -29,7 +30,7 @@ use crate::config::HttpConfig;
 use crate::error;
 use crate::json::MAX_BODY_BYTES;
 use crate::origin;
-use crate::ports::{IdentityPorts, WorkflowPorts};
+use crate::ports::{IdentityPorts, IssuePorts};
 use crate::state::AppState;
 use crate::throttle::{self, ClientAddresses, PasswordChecks};
 
@@ -55,7 +56,7 @@ pub const API_PREFIX: &str = "/api/v1";
 ///
 /// Each guard only spends what the ones before it let through: a refused
 /// request never reads a body or occupies a password check.
-pub fn router<P: WorkflowPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
+pub fn router<P: IssuePorts>(ports: Arc<P>, config: HttpConfig) -> Router {
     let config = Arc::new(config);
     let state = AppState {
         ports,
@@ -110,7 +111,7 @@ fn without_session<P: IdentityPorts>(state: AppState<P>) -> Router<AppState<P>> 
 }
 
 /// The routes that act as the account of the session.
-fn with_session<P: WorkflowPorts>() -> Router<AppState<P>> {
+fn with_session<P: IssuePorts>() -> Router<AppState<P>> {
     Router::new()
         .route("/sessions", get(sessions::list::<P>))
         .route("/sessions/current", delete(sessions::log_out_current::<P>))
@@ -153,6 +154,10 @@ fn with_session<P: WorkflowPorts>() -> Router<AppState<P>> {
         .route(
             "/organizations/{org}/projects/{project}/members/{account}",
             put(projects::change_member_role::<P>).delete(projects::remove_member::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/issues",
+            get(issues::list::<P>).post(issues::create::<P>),
         )
         .route(
             "/organizations/{org}/projects/{project}/workflow",

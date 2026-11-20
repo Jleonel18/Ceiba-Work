@@ -57,6 +57,13 @@ pub trait IssueRepository {
         draft: IssueDraft,
     ) -> impl Future<Output = Result<CreateOutcome, StorageError>> + Send;
 
+    /// Every issue of the project that is seen (not the deleted ones,
+    /// E4-8), by number (D43).
+    fn list(
+        &self,
+        project: ProjectId,
+    ) -> impl Future<Output = Result<Vec<Issue>, StorageError>> + Send;
+
     /// The issue with that identifier, whatever its project.
     fn find(
         &self,
@@ -88,6 +95,8 @@ pub trait IssueRepository {
 /// from its table of permissions (D26).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IssueAction {
+    /// See the issues of the project: `ProjectAction::ViewProject` (D43).
+    View,
     /// Create, edit and move issues: `ProjectAction::WriteIssues`.
     Write,
 }

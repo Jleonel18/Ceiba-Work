@@ -3,6 +3,10 @@ use ceiba_identity::application::ports::{
     OrganizationRepository, PasswordHasher, PasswordResetRepository, SessionRepository,
     SessionTokens, TeamCodeGenerator,
 };
+use ceiba_issues::application::ports::{
+    EventPublisher as IssueEventPublisher, InitialStatus, IssueRepository,
+    ProjectAccess as IssueAccess,
+};
 use ceiba_kernel::{Clock, IdGenerator};
 use ceiba_projects::application::ports::{
     EventPublisher as ProjectEventPublisher, OrganizationAccess, ProjectCodeGenerator,
@@ -95,4 +99,23 @@ pub trait WorkflowPorts: ProjectPorts {
     fn workflow_access(&self) -> &Self::WorkflowAccess;
     fn status_retirement(&self) -> &Self::StatusRetirement;
     fn workflow_events(&self) -> &Self::WorkflowEvents;
+}
+
+/// The implementations of the ports of the issues module (D43), on top of
+/// [`WorkflowPorts`], for the same reason: one bundle, one type parameter
+/// per handler.
+///
+/// `IssueAccess` and `InitialStatus` are where issues meets projects and
+/// workflow: the composition root plugs in the bridges of
+/// `ceiba-integration` over their repositories.
+pub trait IssuePorts: WorkflowPorts {
+    type Issues: IssueRepository + Send + Sync;
+    type IssueAccess: IssueAccess + Send + Sync;
+    type InitialStatus: InitialStatus + Send + Sync;
+    type IssueEvents: IssueEventPublisher + Send + Sync;
+
+    fn issues(&self) -> &Self::Issues;
+    fn issue_access(&self) -> &Self::IssueAccess;
+    fn initial_status(&self) -> &Self::InitialStatus;
+    fn issue_events(&self) -> &Self::IssueEvents;
 }

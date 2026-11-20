@@ -56,6 +56,7 @@ where
         action: IssueAction,
     ) -> Result<ProjectPermission, StorageError> {
         let action = match action {
+            IssueAction::View => ProjectAction::ViewProject,
             IssueAction::Write => ProjectAction::WriteIssues,
         };
         let answer = CheckProjectPermission::new(&self.projects, &self.organizations)

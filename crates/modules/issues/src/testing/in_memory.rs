@@ -110,6 +110,11 @@ impl IssueRepository for InMemoryIssueRepository {
         Ok(CreateOutcome::Created(Box::new((issue, event))))
     }
 
+    async fn list(&self, project: ProjectId) -> Result<Vec<Issue>, StorageError> {
+        yield_now().await;
+        Ok(self.issues_of(project))
+    }
+
     async fn find(&self, issue: IssueId) -> Result<Option<Issue>, StorageError> {
         yield_now().await;
         Ok(self

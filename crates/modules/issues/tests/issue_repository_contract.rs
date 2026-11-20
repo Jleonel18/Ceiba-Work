@@ -59,6 +59,13 @@ fn two_creations_at_the_same_time_get_consecutive_numbers() {
 }
 
 #[test]
+fn a_project_lists_its_issues_by_number() {
+    block_on(contract::a_project_lists_its_issues_by_number(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
 fn a_status_with_issues_is_kept_in_the_workflow() {
     block_on(contract::a_status_with_issues_is_kept_in_the_workflow(
         &InMemoryIssueRepository::new(),

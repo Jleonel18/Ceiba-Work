@@ -39,5 +39,5 @@ mod throttle;
 mod wire;
 
 pub use config::{HttpConfig, InternalErrorHook};
-pub use ports::{IdentityPorts, ProjectPorts, WorkflowPorts};
+pub use ports::{IdentityPorts, IssuePorts, ProjectPorts, WorkflowPorts};
 pub use routes::{API_PREFIX, router};

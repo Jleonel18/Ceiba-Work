@@ -22,6 +22,9 @@ use ceiba_identity::application::{
 use ceiba_identity::domain::{
     EmailViolation, OrganizationNameViolation, PasswordPolicyViolation, UsernameViolation,
 };
+use ceiba_issues::application::ports::StorageError as IssueStorageError;
+use ceiba_issues::application::{CreateIssueError, ListIssuesError};
+use ceiba_issues::domain::{IssueViolation, TitleViolation};
 use ceiba_kernel::Timestamp;
 use ceiba_projects::application::ports::{
     CodeGenerationError, StorageError as ProjectsStorageError,
@@ -541,6 +544,64 @@ impl From<ConfigureWorkflowError> for ApiError {
             // Move its issues first (E4-3, D40, D42).
             ConfigureWorkflowError::StatusHasIssues => conflict("status_has_issues"),
             ConfigureWorkflowError::Storage(error) => error.into(),
+        }
+    }
+}
+
+// --- Issues (E4-1, D43) ---
+
+impl From<IssueStorageError> for ApiError {
+    fn from(error: IssueStorageError) -> Self {
+        Self::internal(format!("storage: {}", error.message))
+    }
+}
+
+/// A type of issue the API does not know: only `epic`, `story`, `task`,
+/// `bug` and `subtask`.
+pub(crate) fn unknown_issue_type() -> ApiError {
+    unprocessable("unknown_issue_type")
+}
+
+/// The parent is not an issue of the project (or not a UUID): one of
+/// another project is not found either (D40).
+pub(crate) fn parent_not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "parent_not_found")
+}
+
+impl From<IssueViolation> for ApiError {
+    fn from(violation: IssueViolation) -> Self {
+        match violation {
+            IssueViolation::Title(TitleViolation::Empty) => unprocessable("issue_title_missing"),
+            IssueViolation::Title(TitleViolation::TooLong) => unprocessable("issue_title_too_long"),
+            IssueViolation::SubtaskWithoutParent => unprocessable("subtask_without_parent"),
+            IssueViolation::SubtaskParentNotAllowed => unprocessable("subtask_parent_not_allowed"),
+            IssueViolation::EpicWithParent => unprocessable("epic_with_parent"),
+            IssueViolation::ParentNotEpic => unprocessable("parent_not_epic"),
+            IssueViolation::ParentNotFound => parent_not_found(),
+        }
+    }
+}
+
+impl From<CreateIssueError> for ApiError {
+    fn from(error: CreateIssueError) -> Self {
+        match error {
+            CreateIssueError::NotAllowed => Self::not_allowed(),
+            CreateIssueError::NotFound => project_not_found(),
+            CreateIssueError::NotPrepared => workflow_not_prepared(),
+            CreateIssueError::Violation(violation) => violation.into(),
+            // Its initial status was retired meanwhile (D42).
+            CreateIssueError::WorkflowChanged => changed_meanwhile(),
+            CreateIssueError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ListIssuesError> for ApiError {
+    fn from(error: ListIssuesError) -> Self {
+        match error {
+            ListIssuesError::NotAllowed => Self::not_allowed(),
+            ListIssuesError::NotFound => project_not_found(),
+            ListIssuesError::Storage(error) => error.into(),
         }
     }
 }

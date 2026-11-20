@@ -1,7 +1,9 @@
 //! Step definitions of the scenarios of the issues module (E4-1).
 
 use ceiba_issues::application::ports::IssueRepository;
-use ceiba_issues::application::{CreateIssue, CreateIssueCommand, CreatedIssue, RetireStatus};
+use ceiba_issues::application::{
+    CreateIssue, CreateIssueCommand, KeyedIssue, ListIssues, RetireStatus,
+};
 use ceiba_issues::domain::{
     AccountId, Issue, IssueEvent, IssueId, IssueType, OrganizationId, ProjectId, RetireAnswer,
     RetirementMark, StatusId, StatusRetirement,
@@ -111,7 +113,7 @@ async fn create_as(
     actor: AccountId,
     key: &str,
     command: CreateIssueCommand,
-) -> Result<CreatedIssue, Rejection> {
+) -> Result<KeyedIssue, Rejection> {
     let project = project_id(world, key);
     CreateIssue::new(
         &world.issues,
@@ -157,7 +159,7 @@ async fn create(
     key: &str,
     issue_type: &str,
     rest: &str,
-) -> Result<CreatedIssue, Rejection> {
+) -> Result<KeyedIssue, Rejection> {
     let actor = account(world, username);
     retire_while_reading(world, key, rest);
     let command = command(world, issue_type, rest);
@@ -494,6 +496,13 @@ async fn no_issues(world: &mut IssuesWorld, key: String) {
 
 #[then(regex = r"^la operación se rechaza porque (.+)$")]
 async fn rejected(world: &mut IssuesWorld, reason: String) {
+    if let Some(listed) = &world.listed {
+        match listed {
+            Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
+            Ok(issues) => panic!("{} issues were listed; expected: {reason}", issues.len()),
+        }
+        return;
+    }
     match world.created.as_ref().expect("no operation was attempted") {
         Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
         Ok(created) => panic!("the issue {} was created; expected: {reason}", created.key),
@@ -727,4 +736,60 @@ async fn if_retired(world: &mut IssuesWorld) {
             Some(Rejection::WorkflowChanged)
         );
     }
+}
+
+// Listing the issues of a project (D43)
+
+#[when(expr = "{string} consulta las tareas del proyecto {string}")]
+async fn lists(world: &mut IssuesWorld, username: String, key: String) {
+    let actor = account(world, &username);
+    let project = project_id(world, &key);
+    let listed = ListIssues::new(&world.issues, &world.access)
+        .execute(actor, organization_of(world, actor), project)
+        .await
+        .map_err(Rejection::from);
+    world.listed = Some(listed);
+}
+
+fn listed(world: &IssuesWorld) -> &[KeyedIssue] {
+    match world.listed.as_ref().expect("no issues were asked for") {
+        Ok(issues) => issues,
+        Err(rejection) => panic!("the issues were refused: {rejection:?}"),
+    }
+}
+
+fn type_words(issue_type: IssueType) -> &'static str {
+    match issue_type {
+        IssueType::Epic => "épica",
+        IssueType::Story => "historia",
+        IssueType::Task => "tarea",
+        IssueType::Bug => "error",
+        IssueType::Subtask => "subtarea",
+    }
+}
+
+#[then(expr = "ve estas tareas:")]
+async fn sees_issues(world: &mut IssuesWorld, step: &Step) {
+    let rows = step.table.as_ref().expect("a table").rows.clone();
+    let seen: Vec<Vec<String>> = listed(world)
+        .iter()
+        .map(|listed| {
+            let status = world
+                .workflows
+                .name_of(listed.issue.project_id(), listed.issue.status_id())
+                .unwrap_or_else(|| "?".to_owned());
+            vec![
+                listed.key.to_string(),
+                type_words(listed.issue.issue_type()).to_owned(),
+                listed.issue.title().as_str().to_owned(),
+                status,
+            ]
+        })
+        .collect();
+    assert_eq!(seen, rows[1..].to_vec());
+}
+
+#[then(expr = "no ve ninguna tarea")]
+async fn sees_no_issues(world: &mut IssuesWorld) {
+    assert!(listed(world).is_empty());
 }
