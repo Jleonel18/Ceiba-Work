@@ -1,18 +1,15 @@
 //! The bridges of the issues module: what it asks projects and workflow
-//! about a project (D26, D40), what workflow asks it before removing a
-//! status, and its reaction to the removal (D41).
+//! about a project (D26, D40), and what workflow asks it while removing a
+//! status (D42).
 
+use ceiba_issues::application::RetireStatus;
 use ceiba_issues::application::ports::{
     InitialStatus, IssueAction, IssueRepository, ProjectAccess, ProjectPermission, StorageError,
 };
-use ceiba_issues::application::{
-    ConfirmStatusRetirement, ReleaseStatusRetirement, ReserveStatusRetirement,
-    ReserveStatusRetirementError,
-};
 use ceiba_issues::domain::{
-    AccountId, OrganizationId, ProjectId, ProjectKey, ReservationId, Status, StatusId,
+    AccountId, OrganizationId, ProjectId, ProjectKey, RetireAnswer, RetirementMark, Status,
+    StatusId,
 };
-use ceiba_kernel::{Clock, EventHandler, HandlerError, IdGenerator, Subscription};
 use ceiba_projects::application::ports::{OrganizationAccess, ProjectRepository};
 use ceiba_projects::application::{CheckProjectPermission, ProjectPermission as ProjectsAnswer};
 use ceiba_projects::domain::{
@@ -21,17 +18,10 @@ use ceiba_projects::domain::{
 };
 use ceiba_workflow::application::FindInitialStatus;
 use ceiba_workflow::application::ports::{
-    Retirement, RetirementId, RetirementReservation, StatusRetirement,
-    StorageError as WorkflowStorageError, WorkflowRepository,
+    Retirement, StatusRetirement, StorageError as WorkflowStorageError, WorkflowRepository,
 };
 use ceiba_workflow::domain::{
-    ProjectId as WorkflowProjectId, StatusId as WorkflowStatusId, WorkflowEvent,
-};
-
-/// The reaction of issues to the removal of a status (D41).
-pub const STATUS_RETIREMENT: Subscription = Subscription {
-    name: "issues.status-retirement",
-    kinds: &["StatusRemoved"],
+    ProjectId as WorkflowProjectId, RetirementMark as WorkflowMark, StatusId as WorkflowStatusId,
 };
 
 /// Issues' [`ProjectAccess`] over projects' `CheckProjectPermission`: the
@@ -119,119 +109,44 @@ where
     }
 }
 
-fn workflow_error(error: StorageError) -> WorkflowStorageError {
-    WorkflowStorageError {
-        message: error.message,
-    }
-}
-
-fn issues_place(project: WorkflowProjectId, status: WorkflowStatusId) -> (ProjectId, StatusId) {
-    (
-        ProjectId::new(project.as_id()),
-        StatusId::new(status.as_id()),
-    )
-}
-
-/// Workflow's [`StatusRetirement`] over issues' retirement use cases
-/// (D41): the issues count the issues of the status and reserve it in one
-/// atomic operation.
+/// Workflow's [`StatusRetirement`] over issues' `RetireStatus` (D42): the
+/// issues module counts the issues of the status and decides for the mark in
+/// one atomic operation.
 #[derive(Debug, Clone)]
-pub struct IssuesStatusRetirement<R, C, G> {
-    issues: R,
-    clock: C,
-    ids: G,
-}
-
-impl<R, C, G> IssuesStatusRetirement<R, C, G> {
-    pub fn new(issues: R, clock: C, ids: G) -> Self {
-        Self { issues, clock, ids }
-    }
-}
-
-impl<R, C, G> StatusRetirement for IssuesStatusRetirement<R, C, G>
-where
-    R: IssueRepository + Sync,
-    C: Clock + Sync,
-    G: IdGenerator + Sync,
-{
-    async fn reserve(
-        &self,
-        project: WorkflowProjectId,
-        status: WorkflowStatusId,
-    ) -> Result<Retirement, WorkflowStorageError> {
-        let (project, status) = issues_place(project, status);
-        let answer = ReserveStatusRetirement::new(&self.issues, &self.clock, &self.ids)
-            .execute(project, status)
-            .await;
-        Ok(match answer {
-            Ok(reserved) => Retirement::Reserved(RetirementReservation {
-                id: RetirementId::new(reserved.reservation.as_id()),
-                until: reserved.until,
-            }),
-            Err(ReserveStatusRetirementError::HasIssues) => Retirement::HasIssues,
-            Err(ReserveStatusRetirementError::Changed) => Retirement::Changed,
-            Err(ReserveStatusRetirementError::Storage(error)) => {
-                return Err(workflow_error(error));
-            }
-        })
-    }
-
-    async fn release(
-        &self,
-        project: WorkflowProjectId,
-        status: WorkflowStatusId,
-        reservation: RetirementId,
-    ) -> Result<(), WorkflowStorageError> {
-        let (project, status) = issues_place(project, status);
-        ReleaseStatusRetirement::new(&self.issues, &self.clock)
-            .execute(project, status, ReservationId::new(reservation.as_id()))
-            .await
-            .map_err(workflow_error)
-    }
-}
-
-/// The subscriber [`STATUS_RETIREMENT`]: with `StatusRemoved`, the mark of
-/// the status becomes permanent. Repeating it changes nothing (D29).
-#[derive(Debug)]
-pub struct StatusRetirementReaction<R> {
+pub struct IssuesStatusRetirement<R> {
     issues: R,
 }
 
-impl<R> StatusRetirementReaction<R> {
+impl<R> IssuesStatusRetirement<R> {
     pub fn new(issues: R) -> Self {
         Self { issues }
     }
 }
 
-impl<R> EventHandler<WorkflowEvent> for StatusRetirementReaction<R>
+impl<R> StatusRetirement for IssuesStatusRetirement<R>
 where
     R: IssueRepository + Sync,
 {
-    fn subscription(&self) -> Subscription {
-        STATUS_RETIREMENT
-    }
-
-    async fn handle(&self, event: &WorkflowEvent) -> Result<(), HandlerError> {
-        let WorkflowEvent::StatusRemoved {
-            project_id,
-            status_id,
-            ..
-        } = event
-        else {
-            // Not an event this subscriber asked for.
-            return Ok(());
-        };
-        let (project, status) = issues_place(*project_id, *status_id);
-        ConfirmStatusRetirement::new(&self.issues)
-            .execute(project, status)
+    async fn retire(
+        &self,
+        project: WorkflowProjectId,
+        status: WorkflowStatusId,
+        mark: WorkflowMark,
+    ) -> Result<Retirement, WorkflowStorageError> {
+        let answer = RetireStatus::new(&self.issues)
+            .execute(
+                ProjectId::new(project.as_id()),
+                StatusId::new(status.as_id()),
+                RetirementMark::new(mark.revision()),
+            )
             .await
-            .map_err(|error| HandlerError {
-                message: format!(
-                    "{} {}: storage failed: {}",
-                    event.name(),
-                    event.id(),
-                    error.message
-                ),
-            })
+            .map_err(|error| WorkflowStorageError {
+                message: error.message,
+            })?;
+        Ok(match answer {
+            RetireAnswer::Retired => Retirement::Retired,
+            RetireAnswer::HasIssues => Retirement::HasIssues,
+            RetireAnswer::Superseded => Retirement::Superseded,
+        })
     }
 }
