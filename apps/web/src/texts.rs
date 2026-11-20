@@ -367,6 +367,8 @@ pub struct BoardTexts {
     /// `status_has_issues` and `status_retiring` (D42).
     pub has_issues: Notice,
     pub retiring_notice: Notice,
+    /// An issue in a column the board could not read yet (D44).
+    pub unknown_column: Notice,
     // The issues on the board (E4-1, D44).
     pub new_issue: &'static str,
     pub new_issue_help: &'static str,
@@ -954,6 +956,10 @@ static SPANISH: Texts = Texts {
             title: "Este estado se está quitando.",
             detail: "Volvimos a cargar el tablero; en un momento deja de estar.",
         },
+        unknown_column: Notice {
+            title: "Hay tareas en una columna que todavía no vemos.",
+            detail: "Alguien cambió el tablero; vuelve a intentarlo para verla.",
+        },
         new_issue: "Nueva tarea",
         new_issue_help: "Nace en el primer estado por hacer del flujo.",
         issue_type: "Tipo",
@@ -1404,6 +1410,10 @@ static ENGLISH: Texts = Texts {
         retiring_notice: Notice {
             title: "This status is being removed.",
             detail: "We reloaded the board; it will be gone in a moment.",
+        },
+        unknown_column: Notice {
+            title: "Some issues are in a column we can't see yet.",
+            detail: "Someone changed the board; try again to see it.",
         },
         new_issue: "New issue",
         new_issue_help: "It starts in the first to-do status of the workflow.",

@@ -3,7 +3,7 @@
 
 use ceiba_ui::gateway::{BoardIssue, GatewayError, IssueId, IssueType, NewIssue, StatusId};
 use ceiba_ui::screens::board::{
-    Board, IssueFormNotice, IssueTitleError, NewIssueForm, ParentError,
+    Board, BoardNotice, IssueFormNotice, IssueTitleError, NewIssueForm, ParentError,
 };
 use ceiba_ui::screens::project::{ProjectPage, ProjectView};
 use ceiba_ui::{Msg, Screen};
@@ -96,6 +96,38 @@ fn project_issues(world: &mut UiWorld, key: String, step: &Step) {
             project.next_issue = number + 1;
         }
     });
+}
+
+#[when(regex = r#"^otra persona crea en el servidor la tarea "([^"]*)" en la columna "([^"]*)"$"#)]
+fn someone_creates(world: &mut UiWorld, key: String, column: String) {
+    let id = IssueId(world.server.new_id());
+    world.server.with_project("PC", |project| {
+        let status = project
+            .workflow
+            .as_ref()
+            .expect("a workflow")
+            .statuses
+            .iter()
+            .find(|candidate| candidate.name == column)
+            .map(|candidate| candidate.id.clone())
+            .expect("the column");
+        let number = project.next_issue;
+        project.next_issue += 1;
+        project.issues.push(BoardIssue {
+            id,
+            key,
+            number,
+            issue_type: IssueType::Task,
+            title: "Tarea de otra persona".to_owned(),
+            status,
+            parent: None,
+        });
+    });
+}
+
+#[then("ve el aviso de que hay tareas en una columna que todavía no ve")]
+fn sees_unknown_column(world: &mut UiWorld) {
+    assert_eq!(board(world).notice(), Some(BoardNotice::UnknownColumn));
 }
 
 #[given("que el servidor no responde a la siguiente lectura de las tareas")]

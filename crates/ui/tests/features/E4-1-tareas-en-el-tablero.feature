@@ -316,3 +316,34 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Y llegan las respuestas del servidor
     Entonces ve el tablero con las columnas "Bandeja", "Por hacer", "En curso" y "Hecho"
     Y la columna "Bandeja" tiene la tarjeta "PC-1"
+
+  Escenario: Un nombre rechazado mientras se espera no deja la tarea sin columna
+    Dado que el servidor no responde a la siguiente lectura de las tareas
+    Y que el servidor tarda en responder los cambios del flujo
+    Y que el servidor rechaza el siguiente cambio del flujo con "status_name_taken"
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y otra persona añade en el servidor la columna "Bandeja" por hacer delante de "Por hacer"
+    Y otra persona crea en el servidor la tarea "PC-1" en la columna "Bandeja"
+    Y elige «Renombrar» en el menú de la columna "En curso"
+    Y escribe "Hecho" como nuevo nombre
+    Y guarda el nombre
+    Y pulsa «Volver a intentar» en el aviso de las tareas
+    Y llegan las respuestas del servidor
+    Entonces ve el tablero con las columnas "Bandeja", "Por hacer", "En curso" y "Hecho"
+    Y la columna "Bandeja" tiene la tarjeta "PC-1"
+
+  Escenario: Si no llega el tablero con la columna nueva, se avisa y se puede reintentar
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y otra persona añade en el servidor la columna "Bandeja" por hacer delante de "Por hacer"
+    Y el servidor no responde a la siguiente lectura del tablero
+    Y pulsa «Nueva tarea»
+    Y escribe el título "Publicar la aplicación"
+    Y pulsa «Crear» en el modal de la tarea
+    Entonces ve el aviso de que hay tareas en una columna que todavía no ve
+    Y el tablero ofrece volver a pedirse
+    Cuando pulsa «Reintentar»
+    Entonces ve el tablero con las columnas "Bandeja", "Por hacer", "En curso" y "Hecho"
+    Y la columna "Bandeja" tiene la tarjeta "PC-1"
+    Y no ve ningún aviso en el tablero

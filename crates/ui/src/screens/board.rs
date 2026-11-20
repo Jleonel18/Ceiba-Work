@@ -63,6 +63,9 @@ pub enum BoardNotice {
     HasIssues,
     /// `status_retiring`: someone is removing that column (D42).
     Retiring,
+    /// An issue is in a status the board could not read yet (D44):
+    /// «Reintentar» reads the board again.
+    UnknownColumn,
     /// No answer.
     Unreachable,
     Unexpected,
@@ -537,6 +540,22 @@ impl Board {
     /// read again.
     pub(crate) fn is_busy(&self) -> bool {
         self.loading.is_some() || self.is_sending()
+    }
+
+    /// The board could not show the column of an issue: it is out of date
+    /// until a read shows it, and «Reintentar» asks for it (D44).
+    pub(crate) fn mark_unknown_column(&mut self) {
+        self.out_of_date = true;
+        self.notice = Some(BoardNotice::UnknownColumn);
+    }
+
+    /// An issue is in a status that is not among the columns (D44).
+    pub(crate) fn has_unknown_statuses(&self) -> bool {
+        matches!(self.workflow, Loadable::Loaded(_))
+            && self
+                .issues()
+                .iter()
+                .any(|issue| self.column(&issue.status).is_none())
     }
 
     pub(crate) fn is_sending(&self) -> bool {

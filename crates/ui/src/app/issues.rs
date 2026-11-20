@@ -4,7 +4,9 @@
 use super::{App, Command, Screen, Ticket};
 use crate::gateway::{BoardIssue, GatewayError, IssueType, NewIssue, ProjectId};
 use crate::screens::account::Loadable;
-use crate::screens::board::{IssueFormNotice, IssueTitleError, NewIssueForm, ParentError};
+use crate::screens::board::{
+    BoardNotice, IssueFormNotice, IssueTitleError, NewIssueForm, ParentError,
+};
 use crate::screens::project::ProjectView;
 
 /// Reads of the workflow in a row for an issue in a status it lacks.
@@ -278,15 +280,16 @@ impl App {
         if board.is_sending() || !matches!(board.workflow, Loadable::Loaded(_)) {
             return Vec::new();
         }
-        let unknown = board
-            .issues()
-            .iter()
-            .any(|issue| board.column(&issue.status).is_none());
-        if !unknown {
+        if !board.has_unknown_statuses() {
             board.unknown_reads = 0;
+            if board.notice == Some(BoardNotice::UnknownColumn) {
+                board.notice = None;
+            }
             return Vec::new();
         }
         if board.unknown_reads >= UNKNOWN_READS {
+            // Said, with «Reintentar», instead of asking again by itself.
+            board.mark_unknown_column();
             return Vec::new();
         }
         board.unknown_reads += 1;

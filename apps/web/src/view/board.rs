@@ -232,10 +232,14 @@ pub fn BoardTab() -> impl IntoView {
             }
             // The board is read again after these; if that read fails, the
             // press reads it once more, as with a change meanwhile.
-            BoardNotice::HasIssues | BoardNotice::Retiring => view! {
+            BoardNotice::HasIssues | BoardNotice::Retiring | BoardNotice::UnknownColumn => view! {
                 <div class="notice-row">
                     <NoticeBox
-                        notice=move || if notice == BoardNotice::HasIssues { bt().has_issues } else { bt().retiring_notice }
+                        notice=move || match notice {
+                            BoardNotice::HasIssues => bt().has_issues,
+                            BoardNotice::Retiring => bt().retiring_notice,
+                            _ => bt().unknown_column,
+                        }
                         dot="dot signal"/>
                     {can_retry.then(|| view! {
                         <button class="btn second small" type="button" on:click=move |_| store.send(Msg::RetryPressed)>

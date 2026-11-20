@@ -187,6 +187,10 @@ impl App {
                     board.workflow = Loadable::Failed;
                     return Vec::new();
                 }
+                // An issue still has no column: said, with «Reintentar» (D44).
+                if board.has_unknown_statuses() {
+                    board.mark_unknown_column();
+                }
                 board
                     .poll_retiring(wait)
                     .map(|(wait, millis)| Command::Wait(wait, millis))
@@ -206,6 +210,15 @@ impl App {
         if board.waiting.is_some() || board.is_busy() {
             return Vec::new();
         }
+        // An issue that arrived in an unknown status while the change was
+        // on its way is checked now (D44).
+        let reading = self.read_unknown_statuses();
+        if !reading.is_empty() {
+            return reading;
+        }
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
         board
             .poll_retiring(wait)
             .map(|(wait, millis)| Command::Wait(wait, millis))
@@ -245,6 +258,7 @@ impl App {
             return None;
         }
         board.attempts = 0;
+        board.unknown_reads = 0;
         if gave_up {
             board.notice = Some(BoardNotice::Preparing { gave_up: false });
         }
