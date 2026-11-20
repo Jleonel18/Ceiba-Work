@@ -104,10 +104,13 @@ Característica: No se quita un estado mientras tenga tareas
     Entonces el flujo del proyecto "APP" tiene 3 estados
     Y no se liberó la reserva
 
+  # Con 30 segundos de plazo al empezar, un guardado de 31 segundos se
+  # confirmaría a las 10:01:01, un segundo después de que venza la reserva.
+  # El límite de 10 segundos lo corta antes: no se confirma.
   Escenario: Si el plazo vencería entre la comprobación y la confirmación, el guardado no se confirma
     Dado que issues concede la reserva del estado "Pendiente" del proyecto "APP" hasta el "2026-11-20T10:01:00Z"
     Y que el reloj marca "2026-11-20T10:00:30Z" al guardar
-    Y que la transacción de guardar el flujo del proyecto "APP" tarda más de 10 segundos
+    Y que la transacción de guardar el flujo del proyecto "APP" tardaría 31 segundos sin el límite
     Cuando "marta" quita el estado "Pendiente" del proyecto "APP"
     Entonces la operación falla por la base
     Y el flujo del proyecto "APP" tiene 4 estados
