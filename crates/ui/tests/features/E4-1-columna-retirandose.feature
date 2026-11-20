@@ -102,3 +102,25 @@ Característica: Una columna que se está quitando se ve en el tablero
     Y escribe "Haciendo" como nuevo nombre
     Y guarda el nombre
     Entonces ninguna columna se está renombrando
+
+  Escenario: Si una lectura automática falla, el tablero se vuelve a pedir
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y el servidor no responde a la siguiente lectura del tablero
+    Y pasa un momento
+    Y el servidor termina de quitar el estado "Revisión" del proyecto "PC"
+    Y pasa un momento
+    Entonces ve el tablero con las columnas "Por hacer", "En curso" y "Hecho"
+
+  Escenario: Un nombre rechazado mientras una columna se está quitando no detiene las lecturas
+    Dado que el servidor tarda en responder los cambios del flujo
+    Y que el servidor rechaza el siguiente cambio del flujo con "status_name_taken"
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y elige «Renombrar» en el menú de la columna "En curso"
+    Y escribe "Hecho" como nuevo nombre
+    Y guarda el nombre
+    Y pasa un momento
+    Y llegan las respuestas del servidor
+    Y pasa un momento
+    Entonces el tablero se ha pedido 2 veces
