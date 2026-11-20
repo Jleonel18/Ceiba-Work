@@ -175,6 +175,12 @@ impl IssueDraft {
         self.project_id
     }
 
+    /// The status the issue starts in, whose mark the repository looks at
+    /// when it stores it (D41).
+    pub fn status_id(&self) -> StatusId {
+        self.status.id
+    }
+
     /// The issue with its number, and the `IssueCreated` event to store
     /// with it.
     pub fn numbered(self, number: IssueNumber) -> (Issue, IssueEvent) {

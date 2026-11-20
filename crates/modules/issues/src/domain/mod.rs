@@ -6,6 +6,7 @@
 mod events;
 mod issue;
 mod references;
+mod retirement;
 mod title;
 
 pub use events::IssueEvent;
@@ -14,4 +15,7 @@ pub use issue::{
     NewIssue,
 };
 pub use references::{AccountId, OrganizationId, ProjectId, ProjectKey, Status, StatusId};
+pub use retirement::{
+    RESERVATION_LEASE, Reservation, ReservationId, ReservationRefusal, StatusRetirement,
+};
 pub use title::{IssueTitle, TitleViolation};
