@@ -14,8 +14,10 @@ Característica: Quitar un estado pasa por «retirándose»
   tareas». Al final, con «retirado», `workflow` quita el estado; con «tiene
   tareas», lo devuelve al flujo. Ningún paso depende de un plazo.
 
-  Si el proceso se detiene a mitad, el estado se queda «retirándose», y
-  volver a quitarlo termina lo empezado con la decisión que ya tomó `issues`.
+  Si el proceso se detiene a mitad, el estado se queda «retirándose» un
+  momento: la reacción a `StatusRetiring` (suscriptor
+  `workflow.status-retirement`) termina lo empezado con la decisión que ya
+  tomó `issues`, y volver a quitarlo hace lo mismo en el acto.
 
   Antecedentes:
     Dado que "marta" creó el proyecto "APP" con la plantilla Scrum en español
@@ -163,12 +165,11 @@ Característica: Quitar un estado pasa por «retirándose»
     Y se emite el evento "StatusRetirementCancelled" del proyecto "APP" por "marta" para "Pendiente"
 
   @pendiente
-  Escenario: Si el proceso despierta después de que otro admin terminara, no cambia nada
+  Escenario: Si el proceso despierta después de que otra petición terminara, responde el flujo sin quitarlo dos veces
     Dado que el proceso de "marta" se detiene después de que issues retire el estado "Pendiente" del proyecto "APP"
     Y que "marta" vuelve a quitar el estado "Pendiente" del proyecto "APP" desde otra pestaña
     Cuando el proceso de "marta" despierta y termina de quitar el estado
-    Entonces la operación se rechaza porque el flujo cambió mientras tanto
-    Y el flujo del proyecto "APP" tiene 3 estados
+    Entonces el flujo del proyecto "APP" tiene 3 estados
     Y se emite una sola vez el evento "StatusRemoved"
 
   @pendiente
@@ -184,3 +185,46 @@ Característica: Quitar un estado pasa por «retirándose»
     Y que "marta" quitó el estado "Pendiente" del proyecto "APP"
     Cuando "marta" quita el estado "Pendiente" del proyecto "APP"
     Entonces el flujo del proyecto "APP" tiene 3 estados
+
+  # Recuperación automática: la reacción a «StatusRetiring»
+
+  @pendiente
+  Escenario: La reacción a «StatusRetiring» termina una retirada que se quedó a medias
+    Dado que el proceso de "marta" se detuvo después de marcar el estado "Pendiente" del proyecto "APP"
+    Cuando se entrega el evento "StatusRetiring" del estado "Pendiente" del proyecto "APP"
+    Entonces el flujo del proyecto "APP" tiene 3 estados
+    Y se emite el evento "StatusRemoved" del proyecto "APP" por "marta" para "Pendiente"
+
+  @pendiente
+  Escenario: La reacción a «StatusRetiring» devuelve al flujo un estado con tareas
+    Dado que issues tiene tareas en el estado "Pendiente" del proyecto "APP"
+    Y que el proceso de "marta" se detuvo después de marcar el estado "Pendiente" del proyecto "APP"
+    Cuando se entrega el evento "StatusRetiring" del estado "Pendiente" del proyecto "APP"
+    Entonces el estado "Pendiente" del proyecto "APP" no se está retirando
+    Y se emite el evento "StatusRetirementCancelled" del proyecto "APP" por "marta" para "Pendiente"
+
+  @pendiente
+  Escenario: Entregar otra vez «StatusRetiring» de una retirada ya terminada no cambia nada
+    Dado que "marta" quitó el estado "Pendiente" del proyecto "APP"
+    Cuando se entrega otra vez el evento "StatusRetiring" del estado "Pendiente" del proyecto "APP"
+    Entonces el flujo del proyecto "APP" tiene 3 estados
+    Y se emite una sola vez el evento "StatusRemoved"
+    Y no se pidió otra vez a issues retirar el estado "Pendiente"
+
+  @pendiente
+  Escenario: Una reacción de una marca antigua no toca una retirada más reciente
+    Dado que issues tiene tareas en el estado "Pendiente" del proyecto "APP"
+    Y que "marta" quitó el estado "Pendiente" del proyecto "APP"
+    Y que issues ya no tiene tareas en el estado "Pendiente" del proyecto "APP"
+    Y que el proceso de "marta" se detuvo después de marcar otra vez el estado "Pendiente" del proyecto "APP"
+    Cuando se entrega el primer evento "StatusRetiring" del estado "Pendiente" del proyecto "APP"
+    Entonces el estado "Pendiente" del proyecto "APP" se está retirando
+    Y no se emite el evento "StatusRemoved"
+
+  @pendiente
+  Escenario: Si la reacción falla, el evento queda pendiente para reintentarlo
+    Dado que el proceso de "marta" se detuvo después de marcar el estado "Pendiente" del proyecto "APP"
+    Y que la base de issues falla al retirar el estado "Pendiente" del proyecto "APP"
+    Cuando se entrega el evento "StatusRetiring" del estado "Pendiente" del proyecto "APP"
+    Entonces la reacción falla por la base
+    Y el estado "Pendiente" del proyecto "APP" se está retirando

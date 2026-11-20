@@ -1,0 +1,87 @@
+# language: es
+@E4-1 @E13-3
+Característica: Una columna que se está quitando se ve en el tablero
+  Como miembro del proyecto
+  quiero ver qué columna se está quitando,
+  para no contar con ella ni intentar cambiarla mientras tanto.
+
+  Quitar un estado pasa por «retirándose» (D42). Normalmente dura un
+  instante; si el proceso que lo quitaba se detuvo, el servidor lo termina
+  solo en un momento, o el admin lo termina desde el menú de la columna. El
+  flujo de la API marca esos estados con `retiring`.
+
+  Antecedentes:
+    Dado la organización "Taller Norte"
+    Y que en "Taller Norte" están estas personas:
+      | usuario | papel   |
+      | lucia.m | owner   |
+      | pedro.r | miembro |
+    Y que en "Taller Norte" existe el proyecto "PC" · "Portal de clientes" con estos miembros:
+      | usuario | papel en el proyecto |
+      | lucia.m | admin                |
+      | pedro.r | miembro              |
+    Y que el flujo del proyecto "PC" tiene estas columnas:
+      | estado    | grupo     |
+      | Por hacer | por hacer |
+      | En curso  | en curso  |
+      | Revisión  | en curso  |
+      | Hecho     | hecho     |
+    Y que el estado hecho por defecto del proyecto "PC" es "Hecho"
+    Y que el estado "Revisión" del proyecto "PC" se está retirando
+
+  @pendiente
+  Escenario: La columna que se está quitando lleva la etiqueta «Retirándose»
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Entonces ve el tablero con las columnas "Por hacer", "En curso", "Revisión" y "Hecho"
+    Y la columna "Revisión" lleva la etiqueta «Retirándose»
+    Y la columna "En curso" no lleva la etiqueta «Retirándose»
+
+  @pendiente
+  Escenario: El admin solo puede terminar de quitar una columna que se está quitando
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y abre el menú de la columna "Revisión"
+    Entonces el menú solo ofrece «Terminar de quitar»
+    Y la columna "Revisión" no se puede arrastrar
+
+  @pendiente
+  Escenario: Terminar de quitar una columna no pide confirmación
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y elige «Terminar de quitar» en el menú de la columna "Revisión"
+    Entonces se pidió al servidor quitar el estado "Revisión"
+    Y ve el tablero con las columnas "Por hacer", "En curso" y "Hecho"
+
+  @pendiente
+  Escenario: Si la columna tenía tareas, vuelve al tablero con el aviso
+    Dado que el servidor responde que el estado "Revisión" tiene tareas al quitarlo
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y elige «Terminar de quitar» en el menú de la columna "Revisión"
+    Entonces ve el aviso de que la columna todavía tiene tareas
+    Y la columna "Revisión" no lleva la etiqueta «Retirándose»
+
+  @pendiente
+  Escenario: Mientras una columna se está quitando, el tablero se vuelve a pedir solo
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y el servidor termina de quitar el estado "Revisión" del proyecto "PC"
+    Y pasa un momento
+    Entonces ve el tablero con las columnas "Por hacer", "En curso" y "Hecho"
+
+  @pendiente
+  Escenario: Tras cinco lecturas con la columna todavía quitándose, el tablero deja de pedirlo
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y pasan seis momentos
+    Entonces el tablero se pidió 6 veces
+    Y la columna "Revisión" lleva la etiqueta «Retirándose»
+
+  @pendiente
+  Escenario: Si otra persona empieza a quitar una columna, un cambio sobre ella se explica
+    Dado que el servidor responde que el estado "En curso" se está retirando al renombrarlo
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y renombra la columna "En curso" a "Haciendo"
+    Entonces ve el aviso de que el estado se está quitando
