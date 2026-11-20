@@ -69,6 +69,10 @@ Característica: Crear y ver las tareas de un proyecto desde el navegador
     Cuando "ana" crea en el proyecto "APP" una tarea con el cuerpo {"type": "task", "title": "   "}
     Entonces el servidor responde 404 con el error "project_not_found"
 
+  Escenario: Quien no es miembro no averigua nada aunque el padre no sea un UUID
+    Cuando "ana" crea en el proyecto "APP" una tarea con el cuerpo {"type": "task", "title": "Algo", "parent_id": "no-es-uuid"}
+    Entonces el servidor responde 404 con el error "project_not_found"
+
   Escenario: Quien solo lee no crea tareas
     Dado que "luis" cambió el papel de "sara" en el proyecto "APP" a "read_only"
     Cuando "sara" crea en el proyecto "APP" una tarea de tipo "task" con el título "Publicar la aplicación"

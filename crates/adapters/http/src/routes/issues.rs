@@ -86,7 +86,8 @@ pub(crate) struct NewIssueRequest {
     title: String,
     /// Markdown, as it was written: `""` is kept apart from no description.
     description: Option<String>,
-    /// Read as text so that one that is not a UUID is `parent_not_found`.
+    /// Read as text so that one that is not a UUID is `parent_not_found`,
+    /// after the permission (D43).
     parent_id: Option<String>,
 }
 
@@ -100,11 +101,7 @@ pub(crate) async fn create<P: IssuePorts>(
     let (actor, organization, project) =
         wire::issue_place(&organization, &project, session.account_id)?;
     let issue_type = wire::parse_issue_type(&request.issue_type)?;
-    let parent = request
-        .parent_id
-        .as_deref()
-        .map(wire::parent_issue_id)
-        .transpose()?;
+    let parent = request.parent_id.as_deref().map(wire::parent_issue_id);
     let ports = &*state.ports;
     let created = CreateIssue::new(
         ports.issues(),

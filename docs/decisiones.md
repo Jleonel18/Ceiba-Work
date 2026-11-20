@@ -734,7 +734,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
   - y los que ya existen: `workflow_not_prepared` (409, D38), `changed_meanwhile` (409: el estado inicial se retiró mientras tanto, D42), `project_not_found`, `not_allowed`.
 
   La descripción no tiene límite propio: el del cuerpo de la petición (64 KB, D27) la acota.
-- **Orden de las comprobaciones:** primero se lee el cuerpo. Un JSON inválido o un `type` desconocido se rechazan antes de llamar al caso de uso, como `unknown_status_category` (D38), porque son la forma de la petición y no reglas del dominio. Después va el orden de `CreateIssue` (D40): quien no es miembro recibe `project_not_found` aunque el título no valga.
+- **Orden de las comprobaciones:** primero se lee el cuerpo. Un JSON inválido o un `type` desconocido se rechazan antes de llamar al caso de uso, como `unknown_status_category` (D38), porque son la forma de la petición y no reglas del dominio. Después va el orden de `CreateIssue` (D40): quien no es miembro recibe `project_not_found` aunque el título no valga. Un `parent_id` que no es un UUID no se rechaza al leer el cuerpo: pasa como el UUID nulo, que ninguna tarea tiene, y el caso de uso lo responde `parent_not_found` en su turno, después del permiso y del flujo (hallazgo de la revisión del PR #43).
 - **Puertos:** `IssuePorts` extiende `WorkflowPorts` con el repositorio de tareas, su `ProjectAccess` (`ProjectsIssueAccess`), su estado inicial (`WorkflowInitialStatus`) y su publicador de eventos. Así el router sigue teniendo un solo parámetro de tipo (D38).
 - **Descartado:**
   - mandar el nombre del estado en cada tarea, que se quedaría viejo al renombrarlo;
