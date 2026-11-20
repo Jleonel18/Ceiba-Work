@@ -154,11 +154,14 @@ impl App {
                 board.out_of_date = false;
                 board.attempts = 0;
                 board.drop_stale_editors();
-                board
+                let mut commands: Vec<Command> = board
                     .poll_retiring(wait)
                     .map(|(wait, millis)| Command::Wait(wait, millis))
                     .into_iter()
-                    .collect()
+                    .collect();
+                // It may have been read before a status an issue is in.
+                commands.extend(self.read_unknown_statuses());
+                commands
             }
             Err(error) if error.code() == Some("workflow_not_prepared") => {
                 // The reaction to `ProjectCreated` has not run yet (D37):
@@ -671,10 +674,12 @@ impl App {
                 if shown.as_ref().is_some_and(|shown| shown.default_done) {
                     board.notice = Some(BoardNotice::NewDefaultDone);
                 }
-                return polling
+                let mut commands: Vec<Command> = polling
                     .map(|(wait, millis)| Command::Wait(wait, millis))
                     .into_iter()
                     .collect();
+                commands.extend(self.read_unknown_statuses());
+                return commands;
             }
             Err(error) => error,
         };

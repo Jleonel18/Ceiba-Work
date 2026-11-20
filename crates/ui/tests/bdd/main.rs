@@ -48,6 +48,9 @@ pub struct UiWorld {
     /// are read when asked, and their answer waits in `held_answers`, so it
     /// arrives with what the server had then.
     pub slow_issue_reads: bool,
+    /// «La lectura del tablero llega tarde con lo que el servidor tenía»:
+    /// the same for the reads of the workflow.
+    pub slow_workflow_answers: bool,
     pub held_answers: VecDeque<Msg>,
     /// The column whose removal the person finished (D42).
     pub finishing: Option<ceiba_ui::gateway::StatusId>,
@@ -80,6 +83,7 @@ impl Default for UiWorld {
             slow_reads: false,
             held: VecDeque::new(),
             slow_issue_reads: false,
+            slow_workflow_answers: false,
             held_answers: VecDeque::new(),
             finishing: None,
             waits: VecDeque::new(),
@@ -161,9 +165,12 @@ impl UiWorld {
                 continue;
             }
             let issue_read = matches!(command, Command::LoadIssues(..));
+            let workflow_read = matches!(command, Command::LoadWorkflow(..));
             if let Some(msg) = perform(&self.server, &self.storage, &self.clipboard, command).await
             {
-                if self.slow_issue_reads && issue_read {
+                if (self.slow_issue_reads && issue_read)
+                    || (self.slow_workflow_answers && workflow_read)
+                {
                     self.held_answers.push_back(msg);
                     continue;
                 }
@@ -192,6 +199,7 @@ impl UiWorld {
         self.slow = false;
         self.slow_reads = false;
         self.slow_issue_reads = false;
+        self.slow_workflow_answers = false;
         let answers: Vec<Msg> = self.held_answers.drain(..).collect();
         for msg in answers {
             let app = self.app.as_mut().expect("no page was opened");

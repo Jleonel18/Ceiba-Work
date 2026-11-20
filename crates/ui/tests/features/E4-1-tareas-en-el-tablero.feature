@@ -302,3 +302,17 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Entonces ve el tablero con las columnas "Bandeja", "Por hacer", "En curso" y "Hecho"
     Y la columna "Bandeja" tiene la tarjeta "PC-1"
     Y el tablero se ha pedido 2 veces
+
+  Escenario: Una lectura del tablero anterior al estado nuevo no deja la tarea sin columna
+    Dado que el servidor rechaza la siguiente creación de una tarea con "changed_meanwhile"
+    Y que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y la lectura del tablero llega tarde con lo que el servidor tenía
+    Y pulsa «Nueva tarea»
+    Y escribe el título "Publicar la aplicación"
+    Y pulsa «Crear» en el modal de la tarea
+    Y otra persona añade en el servidor la columna "Bandeja" por hacer delante de "Por hacer"
+    Y pulsa «Crear» en el modal de la tarea
+    Y llegan las respuestas del servidor
+    Entonces ve el tablero con las columnas "Bandeja", "Por hacer", "En curso" y "Hecho"
+    Y la columna "Bandeja" tiene la tarjeta "PC-1"

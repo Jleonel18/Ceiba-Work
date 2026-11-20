@@ -7,6 +7,9 @@ use crate::screens::account::Loadable;
 use crate::screens::board::{IssueFormNotice, IssueTitleError, NewIssueForm, ParentError};
 use crate::screens::project::ProjectView;
 
+/// Reads of the workflow in a row for an issue in a status it lacks.
+const UNKNOWN_READS: u8 = 2;
+
 impl App {
     /// Asks for the issues of the project open. A read already on its way
     /// is left behind: it may have started before what this one is asked
@@ -264,24 +267,30 @@ impl App {
     }
 
     /// An issue in a status the board does not show yet (someone added it
-    /// meanwhile): the workflow is read again, unless something is on its
-    /// way (D44).
-    fn read_unknown_statuses(&mut self) -> Vec<Command> {
+    /// meanwhile): the workflow is read again (D44). A read already on its
+    /// way may have started before that status, so it is left behind; only
+    /// a change on its way is waited for, as it answers with the workflow.
+    /// At most two reads in a row, so a status that never comes is no loop.
+    pub(super) fn read_unknown_statuses(&mut self) -> Vec<Command> {
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };
-        if board.is_busy() || !matches!(board.workflow, Loadable::Loaded(_)) {
+        if board.is_sending() || !matches!(board.workflow, Loadable::Loaded(_)) {
             return Vec::new();
         }
         let unknown = board
             .issues()
             .iter()
             .any(|issue| board.column(&issue.status).is_none());
-        if unknown {
-            self.load_workflow()
-        } else {
-            Vec::new()
+        if !unknown {
+            board.unknown_reads = 0;
+            return Vec::new();
         }
+        if board.unknown_reads >= UNKNOWN_READS {
+            return Vec::new();
+        }
+        board.unknown_reads += 1;
+        self.load_workflow()
     }
 
     /// Reads the issues again if the board of `project` is open in the

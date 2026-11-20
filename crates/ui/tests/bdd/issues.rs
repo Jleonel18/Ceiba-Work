@@ -128,6 +128,11 @@ fn slow_issue_reads(world: &mut UiWorld) {
     world.slow_issue_reads = true;
 }
 
+#[when("la lectura del tablero llega tarde con lo que el servidor tenía")]
+fn stale_workflow_answers(world: &mut UiWorld) {
+    world.slow_workflow_answers = true;
+}
+
 // ---------- seeing them ----------
 
 fn cards(world: &UiWorld, column: &str) -> Vec<String> {

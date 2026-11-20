@@ -264,6 +264,9 @@ pub struct Board {
     pub(crate) attempts: u8,
     /// How many times it was asked again while a column is being removed.
     pub(crate) retiring_reads: u8,
+    /// Reads of the workflow asked for because an issue was in a status the
+    /// board did not have (D44): at most two in a row, never a loop.
+    pub(crate) unknown_reads: u8,
     pub(crate) menu: Option<StatusId>,
     pub(crate) adding: Option<NewStatus>,
     pub(crate) renaming: Option<Renaming>,
@@ -292,6 +295,7 @@ impl Board {
             waiting: None,
             attempts: 0,
             retiring_reads: 0,
+            unknown_reads: 0,
             menu: None,
             adding: None,
             renaming: None,
@@ -535,7 +539,7 @@ impl Board {
         self.loading.is_some() || self.is_sending()
     }
 
-    fn is_sending(&self) -> bool {
+    pub(crate) fn is_sending(&self) -> bool {
         self.shown.is_some()
             || self.adding.as_ref().is_some_and(NewStatus::is_sending)
             || self.renaming.as_ref().is_some_and(Renaming::is_sending)
