@@ -11,7 +11,9 @@
 
 use std::future::Future;
 
-use crate::domain::{AccountId, OrganizationId, ProjectId, Workflow, WorkflowEvent};
+use ceiba_kernel::{Id, Timestamp};
+
+use crate::domain::{AccountId, OrganizationId, ProjectId, StatusId, Workflow, WorkflowEvent};
 
 /// Failure of the storage behind a port (database down, disk full...).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,5 +119,60 @@ pub trait EventPublisher {
     fn publish(
         &self,
         event: WorkflowEvent,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+}
+
+/// Identifier of one reservation of a status, given by the issues module.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RetirementId(Id);
+
+impl RetirementId {
+    pub fn new(id: Id) -> Self {
+        Self(id)
+    }
+
+    pub fn as_id(&self) -> Id {
+        self.0
+    }
+}
+
+/// The status is reserved for its removal until `until`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetirementReservation {
+    pub id: RetirementId,
+    pub until: Timestamp,
+}
+
+/// The answer of the issues module when asked to retire a status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retirement {
+    /// No issue is in the status, and no issue will go into it while the
+    /// reservation holds.
+    Reserved(RetirementReservation),
+    /// Some issue of the project that is seen is in the status.
+    HasIssues,
+    /// Another removal of the status is under way, or it already happened.
+    Changed,
+}
+
+/// Whether a status may be removed because no issue is in it, and the
+/// guarantee that none goes into it while it is removed (D41). Issues
+/// belong to the issues module, so this module asks it through this port;
+/// the composition root implements it with that module's use cases. It
+/// counts the issues and reserves the status in one atomic operation.
+pub trait StatusRetirement {
+    fn reserve(
+        &self,
+        project: ProjectId,
+        status: StatusId,
+    ) -> impl Future<Output = Result<Retirement, StorageError>> + Send;
+
+    /// The removal was not saved: issues may go into the status again. Only
+    /// that reservation is released.
+    fn release(
+        &self,
+        project: ProjectId,
+        status: StatusId,
+        reservation: RetirementId,
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
 }

@@ -17,6 +17,7 @@ ceiba-projects.workspace = true
 ceiba-workflow.workspace = true
 
 [dev-dependencies]
+ceiba-issues = { workspace = true, features = ["testing"] }
 ceiba-projects = { workspace = true, features = ["testing"] }
 ceiba-workflow = { workspace = true, features = ["testing"] }
 futures.workspace = true

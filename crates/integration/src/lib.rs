@@ -17,11 +17,18 @@
 //!   with projects' `CheckProjectPermission`, and [`WorkflowInitialStatus`]
 //!   the status a new issue starts in with workflow's `FindInitialStatus`
 //!   (D26, D40).
+//! - [`IssuesStatusRetirement`] answers whether workflow may remove a status
+//!   with issues' retirement use cases, and [`StatusRetirementReaction`] is
+//!   the subscriber [`STATUS_RETIREMENT`]: it makes the retirement of a
+//!   removed status permanent (D41).
 
 mod issues;
 mod workflow;
 
-pub use issues::{ProjectsIssueAccess, WorkflowInitialStatus};
+pub use issues::{
+    IssuesStatusRetirement, ProjectsIssueAccess, STATUS_RETIREMENT, StatusRetirementReaction,
+    WorkflowInitialStatus,
+};
 pub use workflow::{ProjectTemplateReaction, ProjectsWorkflowAccess, WORKFLOW_FROM_TEMPLATE};
 
 use ceiba_identity::application::ports::{
