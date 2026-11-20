@@ -252,8 +252,10 @@ erDiagram
   STATUS_RETIREMENT {
     uuid project_id PK
     uuid status_id PK
-    uuid reservation_id "null si es definitiva"
-    timestamp reserved_until "null si es definitiva"
+    uuid reservation_id "null sin reserva en curso"
+    timestamp reserved_until "null sin reserva en curso"
+    timestamp stale_before "lecturas anteriores no valen"
+    bool retired "definitiva"
   }
   ISSUE_LABEL {
     uuid issue_id PK, FK
@@ -345,7 +347,7 @@ erDiagram
 
 Notas:
 
-- `ISSUE (project_id, number)` es único. La clave visible `APP-12` se compone al leer, por eso cambiar la clave del proyecto no toca las tareas. El contador de numeración es del módulo `issues`, no de `projects` (D40): `ISSUE_COUNTER` (`project_id` PK, `next_number`) tiene una fila por proyecto, creada con su primera tarea, que se avanza en la misma transacción que inserta la tarea. `ISSUE.title` tiene de 1 a 255 caracteres y `ISSUE.reporter_id` es quien la creó. Las tablas y su migración se confirman en la parte 2 de E4-1. `STATUS_RETIREMENT` es la marca de `issues` de que un estado se está quitando o ya se quitó (D41): con `reservation_id` y `reserved_until` es una reserva que caduca; sin ellos, definitiva. Se refiere al estado y al proyecto solo por su identificador, sin claves foráneas a tablas de `workflow`.
+- `ISSUE (project_id, number)` es único. La clave visible `APP-12` se compone al leer, por eso cambiar la clave del proyecto no toca las tareas. El contador de numeración es del módulo `issues`, no de `projects` (D40): `ISSUE_COUNTER` (`project_id` PK, `next_number`) tiene una fila por proyecto, creada con su primera tarea, que se avanza en la misma transacción que inserta la tarea. `ISSUE.title` tiene de 1 a 255 caracteres y `ISSUE.reporter_id` es quien la creó. Las tablas y su migración se confirman en la parte 2 de E4-1. `STATUS_RETIREMENT` es la marca de `issues` de que un estado se está quitando o ya se quitó (D41): con `reservation_id` y `reserved_until` lleva una reserva que caduca; `stale_before` es la barrera: una creación que leyó el flujo antes no se guarda; `retired` la vuelve definitiva. La fila no se borra. Se refiere al estado y al proyecto solo por su identificador, sin claves foráneas a tablas de `workflow`.
 - `ACCOUNT.email` es único y se guarda en minúsculas. Las cuentas creadas antes de que fuera obligatorio lo tienen vacío (`NULL`), que no choca con el índice único (D8).
 - En `SESSION`, `created_at` es el momento en que empezó la sesión.
 - `PASSWORD_RESET` guarda los códigos de un solo uso para restablecer una contraseña (E1-6): solo el hash del código, quién lo generó y la versión de credencial de la cuenta en ese momento. `created_at` es cuando se generó; una vez usado (`used_at`), la fila no vuelve a cambiar.
