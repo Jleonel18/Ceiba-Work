@@ -122,6 +122,12 @@ fn slow_issues(world: &mut UiWorld) {
     world.slow = true;
 }
 
+#[given("que el servidor tarda en responder la lectura de las tareas")]
+#[when("el servidor tarda en responder la lectura de las tareas")]
+fn slow_issue_reads(world: &mut UiWorld) {
+    world.slow_issue_reads = true;
+}
+
 // ---------- seeing them ----------
 
 fn cards(world: &UiWorld, column: &str) -> Vec<String> {

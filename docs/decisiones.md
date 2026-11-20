@@ -766,6 +766,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
   - **`not_allowed`:** el modal se cierra y se vuelve a pedir el proyecto, que se ve ya sin el botón.
   - **Sin respuesta:** el modal sigue abierto con lo escrito y un aviso. Nunca se reenvía solo, porque el servidor pudo crearla; se vuelven a pedir las tareas para que se vea si llegó.
   - Mientras se crea, «Crear» espera y no se envía dos veces.
+- **Lecturas que se cruzan con una creación:** solo cuenta la lectura de las tareas pedida la última; pedirlas mientras otra lectura viene en camino deja atrás la anterior. Al crear, una lectura que ya venía en camino se descarta (empezó antes y no traería la tarea) y se pide otra; la tarea creada se añade a las que se ven sin repetirse. Si la respuesta llega cuando la página que la envió ya se dejó, el tablero del mismo proyecto abierto entonces, en la misma sesión, vuelve a pedir las tareas sin tocar un modal abierto allí (como los cambios del flujo, D39).
 - **Textos** (español; inglés propuesto, D35):
 
   | Dónde | Español | Inglés |

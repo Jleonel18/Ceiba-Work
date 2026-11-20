@@ -44,6 +44,11 @@ pub struct UiWorld {
     /// the workflow wait in `held` too.
     pub slow_reads: bool,
     pub held: VecDeque<Command>,
+    /// «El servidor tarda en responder la lectura de las tareas»: the issues
+    /// are read when asked, and their answer waits in `held_answers`, so it
+    /// arrives with what the server had then.
+    pub slow_issue_reads: bool,
+    pub held_answers: VecDeque<Msg>,
     /// The column whose removal the person finished (D42).
     pub finishing: Option<ceiba_ui::gateway::StatusId>,
     /// Waits the interface asked for (`Command::Wait`): they end when the
@@ -74,6 +79,8 @@ impl Default for UiWorld {
             slow: false,
             slow_reads: false,
             held: VecDeque::new(),
+            slow_issue_reads: false,
+            held_answers: VecDeque::new(),
             finishing: None,
             waits: VecDeque::new(),
             typed_username: String::new(),
@@ -151,8 +158,13 @@ impl UiWorld {
                 self.held.push_back(command);
                 continue;
             }
+            let issue_read = matches!(command, Command::LoadIssues(..));
             if let Some(msg) = perform(&self.server, &self.storage, &self.clipboard, command).await
             {
+                if self.slow_issue_reads && issue_read {
+                    self.held_answers.push_back(msg);
+                    continue;
+                }
                 let app = self.app.as_mut().expect("no page was opened");
                 let commands = app.update(msg);
                 self.pending.extend(commands);
@@ -177,6 +189,13 @@ impl UiWorld {
     pub async fn release(&mut self) {
         self.slow = false;
         self.slow_reads = false;
+        self.slow_issue_reads = false;
+        let answers: Vec<Msg> = self.held_answers.drain(..).collect();
+        for msg in answers {
+            let app = self.app.as_mut().expect("no page was opened");
+            let commands = app.update(msg);
+            self.pending.extend(commands);
+        }
         self.pending.extend(self.held.drain(..));
         self.settle().await;
     }

@@ -237,3 +237,57 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Y cancela el modal de la tarea
     Entonces el modal de la tarea se cierra
     Y no se envía ninguna petición para crear una tarea
+
+  # --- Lecturas que se cruzan con una creación (revisión del PR #44) ---
+
+  Escenario: Una lectura de las tareas que llega tarde no quita la tarea recién creada
+    Dado que el servidor tarda en responder la lectura de las tareas
+    Y que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y pulsa «Nueva tarea»
+    Y escribe el título "Publicar la aplicación"
+    Y pulsa «Crear» en el modal de la tarea
+    Y llegan las respuestas del servidor
+    Entonces la columna "Por hacer" tiene la tarjeta "PC-1"
+
+  Escenario: Con las tareas a la vista, una lectura anterior a la creación no la borra ni la repite
+    Dado que el servidor rechaza la siguiente creación de una tarea con "changed_meanwhile"
+    Y que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y el servidor tarda en responder la lectura de las tareas
+    Y pulsa «Nueva tarea»
+    Y escribe el título "Publicar la aplicación"
+    Y pulsa «Crear» en el modal de la tarea
+    Y pulsa «Crear» en el modal de la tarea
+    Entonces la columna "Por hacer" tiene la tarjeta "PC-1"
+    Cuando llegan las respuestas del servidor
+    Entonces la columna "Por hacer" tiene la tarjeta "PC-1"
+
+  Escenario: Pedir las tareas mientras ya se están leyendo vuelve a pedirlas
+    Dado que el servidor rechaza la siguiente creación de una tarea con "changed_meanwhile"
+    Y que el servidor no responde a la siguiente creación de una tarea
+    Y que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y el servidor tarda en responder la lectura de las tareas
+    Y pulsa «Nueva tarea»
+    Y escribe el título "Publicar la aplicación"
+    Y pulsa «Crear» en el modal de la tarea
+    Y pulsa «Crear» en el modal de la tarea
+    Entonces las tareas se han pedido 3 veces
+    Cuando llegan las respuestas del servidor
+    Entonces la columna "Por hacer" tiene la tarjeta "PC-1"
+
+  Escenario: Una tarea creada desde una página que se dejó aparece en el tablero abierto
+    Dado que el servidor tarda en responder la creación de tareas
+    Y que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y pulsa «Nueva tarea»
+    Y escribe el título "Publicar la aplicación"
+    Y pulsa «Crear» en el modal de la tarea
+    Y pulsa la pestaña «Organización»
+    Y abre el proyecto "PC"
+    Y pulsa «Nueva tarea»
+    Y escribe el título "Otra tarea"
+    Y llegan las respuestas del servidor
+    Entonces la columna "Por hacer" tiene la tarjeta "PC-1"
+    Y el modal de la tarea conserva el título "Otra tarea"

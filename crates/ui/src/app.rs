@@ -348,6 +348,9 @@ pub struct App {
     /// project (E5-1): the answer of one sent from a page that was left
     /// still says the board of that project may have changed.
     sent_changes: Vec<(Ticket, ProjectId, WorkflowChange)>,
+    /// The issues sent to be created and not answered yet, with their
+    /// project (E4-1, D44), for the same reason.
+    sent_issues: Vec<(Ticket, ProjectId)>,
 }
 
 impl App {
@@ -377,6 +380,7 @@ impl App {
             next_ticket: 0,
             session_began: 0,
             sent_changes: Vec::new(),
+            sent_issues: Vec::new(),
         };
         (app, vec![Command::LoadServer])
     }

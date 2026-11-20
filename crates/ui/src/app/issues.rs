@@ -2,14 +2,15 @@
 //! creates one (E4-1, D44).
 
 use super::{App, Command, Screen, Ticket};
-use crate::gateway::{BoardIssue, GatewayError, IssueType, NewIssue};
+use crate::gateway::{BoardIssue, GatewayError, IssueType, NewIssue, ProjectId};
 use crate::screens::account::Loadable;
 use crate::screens::board::{IssueFormNotice, IssueTitleError, NewIssueForm, ParentError};
 use crate::screens::project::ProjectView;
 
 impl App {
-    /// Asks for the issues of the project open, unless they are on their
-    /// way.
+    /// Asks for the issues of the project open. A read already on its way
+    /// is left behind: it may have started before what this one is asked
+    /// for, so only the newest answer is taken.
     pub(super) fn load_issues(&mut self) -> Vec<Command> {
         let Some(organization) = self.organization() else {
             return Vec::new();
@@ -19,11 +20,7 @@ impl App {
             return Vec::new();
         };
         let project = page.project.id.clone();
-        let board = &mut page.board;
-        if board.issues_loading.is_some() {
-            return Vec::new();
-        }
-        board.issues_loading = Some(ticket);
+        page.board.issues_loading = Some(ticket);
         vec![Command::LoadIssues(ticket, organization, project)]
     }
 
@@ -154,6 +151,11 @@ impl App {
                 .clone()
                 .filter(|_| form.issue_type != IssueType::Epic),
         };
+        // Remembered with its project: if the page is left before the
+        // answer, the board of that project open then reads the issues.
+        self.sent_issues
+            .retain(|(sent, _)| sent.0 > self.session_began);
+        self.sent_issues.push((ticket, project.clone()));
         vec![Command::CreateIssue(ticket, organization, project, issue)]
     }
 
@@ -167,29 +169,56 @@ impl App {
         {
             return Vec::new();
         }
+        let sent = self
+            .sent_issues
+            .iter()
+            .position(|(sent, _)| *sent == ticket)
+            .map(|index| self.sent_issues.remove(index).1);
+        // Created, or maybe created: the server did not answer.
+        let may_exist = !matches!(&answer, Err(error) if error.code().is_some());
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };
-        let Some(form) = board
+        let owned = board
             .creating
-            .as_mut()
-            .filter(|form| form.pending == Some(ticket))
-        else {
-            return Vec::new();
-        };
-        form.pending = None;
+            .as_ref()
+            .is_some_and(|form| form.pending == Some(ticket));
+        if !owned {
+            // Sent from a page that is gone: the board of the same project
+            // open now may have read its issues before it was created. A
+            // form opened there since is not touched.
+            return match sent {
+                Some(project) if may_exist => self.reload_issues_if_open(&project, ticket),
+                _ => Vec::new(),
+            };
+        }
         let error = match answer {
             Ok(issue) => {
                 board.creating = None;
                 board.created = Some(issue.key.clone());
-                if let Loadable::Loaded(issues) = &mut board.issues {
-                    issues.push(issue);
-                    issues.sort_by_key(|issue| issue.number);
-                }
-                return Vec::new();
+                // A read started before this answer would not bring it.
+                let stale = board.issues_loading.take().is_some();
+                let shown = match &mut board.issues {
+                    Loadable::Loaded(issues) => {
+                        issues.retain(|known| known.id != issue.id);
+                        issues.push(issue);
+                        issues.sort_by_key(|issue| issue.number);
+                        true
+                    }
+                    _ => false,
+                };
+                return if stale || !shown {
+                    self.load_issues()
+                } else {
+                    Vec::new()
+                };
             }
             Err(error) => error,
         };
+        let Some(form) = board.creating.as_mut() else {
+            return Vec::new();
+        };
+        form.pending = None;
         match error.code() {
             Some("issue_title_missing") => form.title_error = Some(IssueTitleError::Missing),
             Some("issue_title_too_long") => form.title_error = Some(IssueTitleError::TooLong),
@@ -229,5 +258,17 @@ impl App {
             }
         }
         Vec::new()
+    }
+
+    /// Reads the issues again if the board of `project` is open in the
+    /// session that sent `ticket`.
+    fn reload_issues_if_open(&mut self, project: &ProjectId, ticket: Ticket) -> Vec<Command> {
+        if ticket.0 <= self.session_began {
+            return Vec::new();
+        }
+        match self.project_page_mut() {
+            Some(page) if page.project.id == *project => self.load_issues(),
+            _ => Vec::new(),
+        }
     }
 }
