@@ -150,6 +150,12 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
             ticket,
             gateway.create_issue(&organization, &project, &issue).await,
         ),
+        Command::EditIssue(ticket, organization, project, issue, edit) => Msg::IssueEdited(
+            ticket,
+            gateway
+                .edit_issue(&organization, &project, &issue, &edit)
+                .await,
+        ),
         Command::LoadWorkflow(ticket, organization, project) => {
             Msg::WorkflowLoaded(ticket, gateway.workflow(&organization, &project).await)
         }

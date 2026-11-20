@@ -10,8 +10,8 @@ use ceiba_ui::gateway::{
     SessionId, SessionInfo, SessionStatus,
 };
 use ceiba_ui::gateway::{
-    BoardIssue, BoardStatus, IssueId, IssueType, NewIssue, StatusGroup, StatusId, Workflow,
-    WorkflowChange,
+    BoardIssue, BoardStatus, IssueEdit, IssueId, IssueType, NewIssue, Priority, StatusGroup,
+    StatusId, Workflow, WorkflowChange,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -762,6 +762,33 @@ impl Gateway for HttpGateway {
         });
         read::<IssueBody>(&send("POST", &path, Some(body.to_string())).await?)?.issue()
     }
+
+    async fn edit_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        edit: &IssueEdit,
+    ) -> Result<BoardIssue, GatewayError> {
+        let path = format!(
+            "{}/{}",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        let body = serde_json::json!({
+            "revision": edit.revision,
+            "title": edit.title,
+            "description": edit.description,
+            "parent_id": edit.parent.as_ref().map(|parent| parent.0.as_str()),
+            "assignee_id": edit.assignee.as_ref().map(|account| account.0.as_str()),
+            "priority": edit.priority.map(priority_text),
+            "points": edit.points,
+            "labels": edit.labels,
+            "start_date": edit.start_date,
+            "due_date": edit.due_date,
+        });
+        read::<IssueBody>(&send("PUT", &path, Some(body.to_string())).await?)?.issue()
+    }
 }
 
 /// The issues as the API writes them (D43).
@@ -778,8 +805,18 @@ struct IssueBody {
     #[serde(rename = "type")]
     issue_type: String,
     title: String,
+    #[serde(default)]
+    description: Option<String>,
     status_id: String,
     parent_id: Option<String>,
+    assignee_id: Option<String>,
+    priority: Option<String>,
+    points: Option<u32>,
+    #[serde(default)]
+    labels: Vec<String>,
+    start_date: Option<String>,
+    due_date: Option<String>,
+    revision: u64,
 }
 
 impl IssueBody {
@@ -792,16 +829,33 @@ impl IssueBody {
             "subtask" => IssueType::Subtask,
             _ => return Err(unreadable()),
         };
+        let priority = self
+            .priority
+            .as_deref()
+            .map(|word| Priority::parse(word).ok_or_else(unreadable))
+            .transpose()?;
         Ok(BoardIssue {
             id: IssueId(self.issue_id),
             key: self.key,
             number: self.number,
             issue_type,
             title: self.title,
+            description: self.description,
             status: StatusId(self.status_id),
             parent: self.parent_id.map(IssueId),
+            assignee: self.assignee_id.map(AccountId),
+            priority,
+            points: self.points,
+            labels: self.labels,
+            start_date: self.start_date,
+            due_date: self.due_date,
+            revision: self.revision,
         })
     }
+}
+
+fn priority_text(priority: Priority) -> &'static str {
+    priority.as_str()
 }
 
 fn issue_type_text(issue_type: IssueType) -> &'static str {

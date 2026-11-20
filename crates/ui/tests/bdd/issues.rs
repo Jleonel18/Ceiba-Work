@@ -1,9 +1,12 @@
 //! Step definitions of the issues on the board: seeing them in their
 //! columns and creating them (E4-1, D44).
 
-use ceiba_ui::gateway::{BoardIssue, GatewayError, IssueId, IssueType, NewIssue, StatusId};
+use ceiba_ui::gateway::{
+    BoardIssue, GatewayError, IssueEdit, IssueId, IssueType, NewIssue, Priority, StatusId,
+};
 use ceiba_ui::screens::board::{
-    Board, BoardNotice, IssueFormNotice, IssueTitleError, NewIssueForm, ParentError,
+    Board, BoardNotice, IssueEditError, IssueEditForm, IssueEditNotice, IssueFormNotice,
+    IssuePanel, IssueTitleError, NewIssueForm, ParentError,
 };
 use ceiba_ui::screens::project::{ProjectPage, ProjectView};
 use ceiba_ui::{Msg, Screen};
@@ -90,8 +93,16 @@ fn project_issues(world: &mut UiWorld, key: String, step: &Step) {
                 number,
                 issue_type: issue_type(&row[1]),
                 title: row[2].clone(),
+                description: None,
                 status,
                 parent,
+                assignee: None,
+                priority: None,
+                points: None,
+                labels: Vec::new(),
+                start_date: None,
+                due_date: None,
+                revision: 1,
             });
             project.next_issue = number + 1;
         }
@@ -119,8 +130,16 @@ fn someone_creates(world: &mut UiWorld, key: String, column: String) {
             number,
             issue_type: IssueType::Task,
             title: "Tarea de otra persona".to_owned(),
+            description: None,
             status,
             parent: None,
+            assignee: None,
+            priority: None,
+            points: None,
+            labels: Vec::new(),
+            start_date: None,
+            due_date: None,
+            revision: 1,
         });
     });
 }
@@ -431,4 +450,207 @@ fn form_notice(world: &mut UiWorld, words: String) {
 #[then("la tarea se está creando")]
 fn is_creating(world: &mut UiWorld) {
     assert!(form(world).is_sending());
+}
+
+// ---------- editing them (E4-2) ----------
+
+fn panel(world: &UiWorld) -> &IssuePanel {
+    board(world)
+        .panel()
+        .expect("the panel of an issue is not open")
+}
+
+fn edit_form(world: &UiWorld) -> &IssueEditForm {
+    panel(world).form().expect("the issue is not being edited")
+}
+
+fn priority_of(words: &str) -> Priority {
+    match words {
+        "más baja" => Priority::Lowest,
+        "baja" => Priority::Low,
+        "media" => Priority::Medium,
+        "alta" => Priority::High,
+        "más alta" => Priority::Highest,
+        other => panic!("unknown priority {other:?}"),
+    }
+}
+
+fn last_edit(world: &UiWorld) -> (IssueId, IssueEdit) {
+    world
+        .server
+        .edit_requests
+        .borrow()
+        .last()
+        .cloned()
+        .expect("no edit was asked for")
+}
+
+#[given(expr = "que el servidor rechaza la siguiente edición de una tarea con {string}")]
+fn refuses_next_edit(world: &mut UiWorld, code: String) {
+    world
+        .server
+        .fail_next(Call::EditIssue, GatewayError::Code(code));
+}
+
+#[given("que el servidor no responde a la siguiente edición de una tarea")]
+fn edit_answer_lost(world: &mut UiWorld) {
+    world.server.lost.borrow_mut().push(Call::EditIssue);
+}
+
+#[when(regex = r#"^abre la tarea "([^"]*)"$"#)]
+async fn opens_issue(world: &mut UiWorld, key: String) {
+    let id = issue(world, &key).id.clone();
+    world.send(Msg::IssueOpened(id)).await;
+}
+
+#[then(regex = r#"^ve el panel de la tarea "([^"]*)" con el título "([^"]*)"$"#)]
+fn sees_panel(world: &mut UiWorld, key: String, title: String) {
+    let id = issue(world, &key).id.clone();
+    assert_eq!(panel(world).issue(), &id);
+    let shown = board(world)
+        .issue(&id)
+        .expect("the issue on the board")
+        .title
+        .clone();
+    assert_eq!(shown, title);
+}
+
+#[then("el panel ofrece editar")]
+fn offers_edit(world: &mut UiWorld) {
+    assert!(page(world).writes());
+}
+
+#[then("el panel no ofrece editar")]
+fn offers_no_edit(world: &mut UiWorld) {
+    assert!(!page(world).writes());
+}
+
+#[when("pulsa «Editar» en la tarea")]
+async fn presses_edit(world: &mut UiWorld) {
+    world.send(Msg::IssueEditPressed).await;
+}
+
+#[when(expr = "cambia el título a {string}")]
+async fn changes_title(world: &mut UiWorld, title: String) {
+    world.send(Msg::IssueTitleTyped(title)).await;
+}
+
+#[when(expr = "elige la prioridad {string}")]
+async fn chooses_priority(world: &mut UiWorld, words: String) {
+    world
+        .send(Msg::IssuePriorityChosen(Some(priority_of(&words))))
+        .await;
+}
+
+#[when(expr = "escribe en los puntos {string}")]
+async fn types_points(world: &mut UiWorld, points: String) {
+    world.send(Msg::IssuePointsTyped(points)).await;
+}
+
+#[when(expr = "elige la épica {string}")]
+async fn chooses_epic(world: &mut UiWorld, key: String) {
+    let id = issue(world, &key).id.clone();
+    world.send(Msg::IssueParentChosen(Some(id))).await;
+}
+
+#[when(expr = "escribe en las etiquetas {string}")]
+async fn types_labels(world: &mut UiWorld, labels: String) {
+    world.send(Msg::IssueLabelsTyped(labels)).await;
+}
+
+#[when(expr = "escribe el inicio {string}")]
+async fn types_start(world: &mut UiWorld, date: String) {
+    world.send(Msg::IssueStartDateTyped(date)).await;
+}
+
+#[when(expr = "escribe el vencimiento {string}")]
+async fn types_due(world: &mut UiWorld, date: String) {
+    world.send(Msg::IssueDueDateTyped(date)).await;
+}
+
+#[when("pulsa «Guardar» en la tarea")]
+async fn saves_edit(world: &mut UiWorld) {
+    world.send(Msg::IssueEditSubmitted).await;
+}
+
+#[then(
+    regex = r#"^se pide editar la tarea "([^"]*)" con prioridad "([^"]*)", (\d+) puntos, la épica "([^"]*)", las etiquetas "([^"]*)" y "([^"]*)", inicio "([^"]*)" y vencimiento "([^"]*)"$"#
+)]
+#[allow(clippy::too_many_arguments)]
+fn edited_fields(
+    world: &mut UiWorld,
+    key: String,
+    priority: String,
+    points: u32,
+    epic: String,
+    one: String,
+    other: String,
+    start: String,
+    due: String,
+) {
+    let (issue_id, edit) = last_edit(world);
+    assert_eq!(issue_id, issue(world, &key).id);
+    assert_eq!(edit.priority, Some(priority_of(&priority)));
+    assert_eq!(edit.points, Some(points));
+    assert_eq!(edit.parent, Some(issue(world, &epic).id.clone()));
+    assert_eq!(edit.labels, [one, other]);
+    assert_eq!(edit.start_date.as_deref(), Some(start.as_str()));
+    assert_eq!(edit.due_date.as_deref(), Some(due.as_str()));
+}
+
+#[then(regex = r#"^el panel muestra la tarea con el título "([^"]*)" en la revisión (\d+)$"#)]
+fn panel_shows_saved(world: &mut UiWorld, title: String, revision: u64) {
+    let id = panel(world).issue().clone();
+    let shown = board(world).issue(&id).expect("the issue on the board");
+    assert_eq!(shown.title, title);
+    assert_eq!(shown.revision, revision);
+}
+
+#[then("el panel ya no está editando")]
+fn panel_is_reading(world: &mut UiWorld) {
+    assert!(!panel(world).is_editing());
+}
+
+#[then("el panel sigue abierto y editando")]
+fn panel_still_editing(world: &mut UiWorld) {
+    assert!(panel(world).is_editing());
+}
+
+#[then("ve bajo los puntos que una épica no lleva puntos")]
+fn sees_epic_points_error(world: &mut UiWorld) {
+    assert_eq!(
+        edit_form(world).error(),
+        Some(IssueEditError::EpicWithPoints)
+    );
+}
+
+#[then("el panel avisa de que alguien cambió la tarea")]
+fn sees_changed_meanwhile(world: &mut UiWorld) {
+    assert_eq!(
+        edit_form(world).notice(),
+        Some(IssueEditNotice::ChangedMeanwhile)
+    );
+}
+
+#[then("el panel avisa de que no sabemos si se guardó")]
+fn sees_unreachable(world: &mut UiWorld) {
+    assert_eq!(
+        edit_form(world).notice(),
+        Some(IssueEditNotice::Unreachable)
+    );
+}
+
+#[then(expr = "el panel conserva el título {string}")]
+fn edit_keeps_title(world: &mut UiWorld, title: String) {
+    assert_eq!(edit_form(world).title(), title);
+}
+
+#[then("se envió una sola petición para editar la tarea")]
+fn one_edit_sent(world: &mut UiWorld) {
+    let held = world
+        .held
+        .iter()
+        .filter(|command| matches!(command, ceiba_ui::Command::EditIssue(..)))
+        .count();
+    assert_eq!(world.server.edit_requests.borrow().len() + held, 1);
 }

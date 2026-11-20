@@ -2,9 +2,14 @@
 //! creates one (E4-1, D44).
 
 use super::{App, Command, Screen, Ticket};
-use crate::gateway::{BoardIssue, GatewayError, IssueType, NewIssue, ProjectId};
+use crate::gateway::{
+    BoardIssue, GatewayError, IssueEdit, IssueId, IssueType, NewIssue, ProjectId,
+};
 use crate::screens::account::Loadable;
-use crate::screens::board::{IssueFormNotice, IssueTitleError, NewIssueForm, ParentError};
+use crate::screens::board::{
+    IssueEditError, IssueEditForm, IssueEditNotice, IssueFormNotice, IssuePanel, IssueTitleError,
+    NewIssueForm, ParentError,
+};
 use crate::screens::project::ProjectView;
 
 /// Reads of the workflow in a row for an issue in a status it lacks.
@@ -311,6 +316,257 @@ impl App {
         match self.project_page_mut() {
             Some(page) if page.project.id == *project => self.load_issues(),
             _ => Vec::new(),
+        }
+    }
+
+    // The panel of an issue (E4-2)
+
+    /// Opens the panel of an issue; only one modal at a time. The members are
+    /// read if they are not yet, for the names of the assignees.
+    pub(super) fn open_issue_panel(&mut self, issue: IssueId) -> Vec<Command> {
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        if page.board.creating.is_some() {
+            return Vec::new();
+        }
+        page.board.panel = Some(IssuePanel::view(issue));
+        let members_loaded = matches!(page.members, Loadable::Loaded(_));
+        let loading = page.loading.is_some();
+        if members_loaded || loading {
+            Vec::new()
+        } else {
+            self.load_project_members()
+        }
+    }
+
+    /// Closes the panel, unless an edit is on its way.
+    pub(super) fn close_issue_panel(&mut self) -> Vec<Command> {
+        if let Some(board) = self.board_mut()
+            && !board
+                .panel
+                .as_ref()
+                .and_then(IssuePanel::form)
+                .is_some_and(|form| form.is_sending())
+        {
+            board.panel = None;
+        }
+        Vec::new()
+    }
+
+    /// Starts editing the issue of the panel, if the person may write in the
+    /// project (D44, E4-2).
+    pub(super) fn start_editing_issue(&mut self) -> Vec<Command> {
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        if !page.writes() {
+            return Vec::new();
+        }
+        let Some(issue_id) = page.board.panel.as_ref().map(|panel| panel.issue.clone()) else {
+            return Vec::new();
+        };
+        let Some(issue) = page.board.issue(&issue_id).cloned() else {
+            return Vec::new();
+        };
+        if let Some(panel) = page.board.panel.as_mut() {
+            panel.form = Some(IssueEditForm::of(&issue));
+        }
+        Vec::new()
+    }
+
+    /// Leaves the edit form without saving: the panel shows the issue again.
+    pub(super) fn cancel_editing_issue(&mut self) -> Vec<Command> {
+        if let Some(panel) = self.board_mut().and_then(|board| board.panel.as_mut())
+            && !panel.form.as_ref().is_some_and(|form| form.is_sending())
+        {
+            panel.form = None;
+        }
+        Vec::new()
+    }
+
+    /// Changes the edit form while nothing is on its way.
+    pub(super) fn edit_issue_form(
+        &mut self,
+        edit: impl FnOnce(&mut IssueEditForm),
+    ) -> Vec<Command> {
+        if let Some(form) = self
+            .board_mut()
+            .and_then(|board| board.panel.as_mut())
+            .and_then(|panel| panel.form.as_mut())
+            .filter(|form| !form.is_sending())
+        {
+            edit(form);
+        }
+        Vec::new()
+    }
+
+    /// Checks what the interface checks without asking, and sends the edit once
+    /// (E4-2).
+    pub(super) fn submit_issue_edit(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let project = page.project.id.clone();
+        let Some(issue_id) = page.board.panel.as_ref().map(|panel| panel.issue.clone()) else {
+            return Vec::new();
+        };
+        let Some(issue) = page.board.issue(&issue_id).cloned() else {
+            return Vec::new();
+        };
+        let Some(form) = page
+            .board
+            .panel
+            .as_mut()
+            .and_then(|panel| panel.form.as_mut())
+        else {
+            return Vec::new();
+        };
+        if form.pending.is_some() {
+            return Vec::new();
+        }
+        form.notice = None;
+        form.error = None;
+        if form.title.trim().is_empty() {
+            form.error = Some(IssueEditError::TitleMissing);
+        }
+        if form.error.is_none() {
+            form.error = form.points_value().err();
+        }
+        if form.error.is_none() && issue.issue_type == IssueType::Subtask && form.parent.is_none() {
+            form.error = Some(IssueEditError::ParentMissing);
+        }
+        if form.error.is_some() {
+            return Vec::new();
+        }
+        let points = form.points_value().ok().flatten();
+        let edit = IssueEdit {
+            revision: issue.revision,
+            title: form.title.trim().to_owned(),
+            description: (!form.description.is_empty()).then(|| form.description.clone()),
+            parent: form.parent.clone(),
+            assignee: form.assignee.clone(),
+            priority: form.priority,
+            points,
+            labels: form.labels_value(),
+            start_date: IssueEditForm::date_value(&form.start_date),
+            due_date: IssueEditForm::date_value(&form.due_date),
+        };
+        form.pending = Some(ticket);
+        self.sent_edits
+            .retain(|(sent, _)| sent.0 > self.session_began);
+        self.sent_edits.push((ticket, project.clone()));
+        vec![Command::EditIssue(
+            ticket,
+            organization,
+            project,
+            issue_id,
+            edit,
+        )]
+    }
+
+    pub(super) fn issue_edited(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<BoardIssue, GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let sent = self
+            .sent_edits
+            .iter()
+            .position(|(sent, _)| *sent == ticket)
+            .map(|index| self.sent_edits.remove(index).1);
+        let may_exist = answer
+            .as_ref()
+            .err()
+            .is_none_or(GatewayError::outcome_unknown);
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let owned = page
+            .board
+            .panel
+            .as_ref()
+            .and_then(IssuePanel::form)
+            .is_some_and(|form| form.pending == Some(ticket));
+        if !owned {
+            // Sent from a page that is gone: the board of the same project open
+            // now may show the issue as it was before the edit.
+            return match sent {
+                Some(project) if may_exist => self.reload_issues_if_open(&project, ticket),
+                _ => Vec::new(),
+            };
+        }
+        let error = match answer {
+            Ok(issue) => {
+                if let Loadable::Loaded(issues) = &mut page.board.issues
+                    && let Some(known) = issues.iter_mut().find(|known| known.id == issue.id)
+                {
+                    *known = issue;
+                }
+                if let Some(panel) = page.board.panel.as_mut() {
+                    panel.form = None;
+                }
+                return Vec::new();
+            }
+            Err(error) => error,
+        };
+        let Some(panel) = page.board.panel.as_mut() else {
+            return Vec::new();
+        };
+        let Some(form) = panel.form.as_mut() else {
+            return Vec::new();
+        };
+        form.pending = None;
+        // It may have been saved: never sent again by itself; the issues are
+        // read to show it if it was.
+        if error.outcome_unknown() {
+            form.notice = Some(match error {
+                GatewayError::Unreachable => IssueEditNotice::Unreachable,
+                GatewayError::Code(_) => IssueEditNotice::Unexpected,
+            });
+            return self.load_issues();
+        }
+        match error.code() {
+            // The role changed: the project is asked for again, and the panel
+            // goes with it.
+            Some("not_allowed") => {
+                page.board.panel = None;
+                self.refresh_project()
+            }
+            // Another edit won: the issues are read again, with what was typed
+            // kept, so the person can try again.
+            Some("changed_meanwhile") => {
+                form.notice = Some(IssueEditNotice::ChangedMeanwhile);
+                self.load_issues()
+            }
+            Some("project_not_found") => {
+                self.screen = Screen::Project(ProjectView::NotFound);
+                Vec::new()
+            }
+            Some("issue_not_found") => {
+                page.board.panel = None;
+                self.load_issues()
+            }
+            code => {
+                form.error = IssueEditError::of(code);
+                if form.error == Some(IssueEditError::ParentNoLongerFits) {
+                    form.parent = None;
+                    return self.load_issues();
+                }
+                if form.error.is_none() {
+                    form.notice = Some(IssueEditNotice::Unexpected);
+                }
+                Vec::new()
+            }
         }
     }
 }

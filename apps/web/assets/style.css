@@ -628,3 +628,22 @@ a.btn { text-decoration: none; }
 @media (prefers-reduced-motion: reduce) {
   .kcol.lifted { transition: none; }
 }
+
+/* The panel of an issue (E4-2): a dialog on the right, as tall as the
+   window. The body scrolls inside it; the page behind stays put. */
+dialog.issue-panel {
+  margin: 0 0 0 auto;
+  height: 100dvh;
+  max-height: 100dvh;
+  width: min(440px, 100vw);
+  border-radius: 0;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+dialog.issue-panel .dlg-head { padding-top: 24px; }
+dialog.issue-panel .dlg-body { overflow-y: auto; }
+.panel-status { font-size: 12px; color: var(--ink-2); text-transform: uppercase; letter-spacing: .06em; }
+.facts { display: grid; gap: 14px; }
+.facts .label { display: block; margin-bottom: 2px; }
+.facts p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.edit-issue { display: grid; gap: 18px; }

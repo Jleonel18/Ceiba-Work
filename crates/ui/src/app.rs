@@ -8,10 +8,10 @@ mod members;
 mod organization;
 
 use crate::gateway::{
-    AccountId, BoardIssue, GatewayError, IssueId, IssueType, IssuedResetCode, Me, MyOrganization,
-    NewAccount, NewIssue, NewOrganization, NewProject, OpenedProject, OrganizationId,
-    OrganizationMember, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, SessionId,
-    SessionInfo, StatusGroup, StatusId, Workflow, WorkflowChange,
+    AccountId, BoardIssue, GatewayError, IssueEdit, IssueId, IssueType, IssuedResetCode, Me,
+    MyOrganization, NewAccount, NewIssue, NewOrganization, NewProject, OpenedProject,
+    OrganizationId, OrganizationMember, Priority, ProjectId, ProjectMembership, ProjectRole,
+    ProjectSummary, SessionId, SessionInfo, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -155,6 +155,21 @@ pub enum Msg {
     NewIssueParentChosen(Option<IssueId>),
     NewIssueSubmitted,
     NewIssueCancelled,
+    /// The panel of an issue (E4-2): open it, close it, or edit it.
+    IssueOpened(IssueId),
+    IssuePanelClosed,
+    IssueEditPressed,
+    IssueEditCancelled,
+    IssueTitleTyped(String),
+    IssueDescriptionTyped(String),
+    IssueAssigneeChosen(Option<AccountId>),
+    IssuePriorityChosen(Option<Priority>),
+    IssuePointsTyped(String),
+    IssueParentChosen(Option<IssueId>),
+    IssueLabelsTyped(String),
+    IssueStartDateTyped(String),
+    IssueDueDateTyped(String),
+    IssueEditSubmitted,
     /// «Terminar de quitar» on a column being removed (D42).
     FinishRemovalPressed(StatusId),
     /// The wait of a `Command::Wait` is over.
@@ -231,6 +246,7 @@ pub enum Msg {
     WorkflowChanged(Ticket, Result<Workflow, GatewayError>),
     IssuesLoaded(Ticket, Result<Vec<BoardIssue>, GatewayError>),
     IssueCreated(Ticket, Result<BoardIssue, GatewayError>),
+    IssueEdited(Ticket, Result<BoardIssue, GatewayError>),
 }
 
 impl Msg {
@@ -305,6 +321,7 @@ pub enum Command {
     ChangeWorkflow(Ticket, OrganizationId, ProjectId, WorkflowChange),
     LoadIssues(Ticket, OrganizationId, ProjectId),
     CreateIssue(Ticket, OrganizationId, ProjectId, NewIssue),
+    EditIssue(Ticket, OrganizationId, ProjectId, IssueId, IssueEdit),
     /// Wait `millis` milliseconds, then send `Msg::Waited`. The shell does
     /// it: `perform` has no clock.
     Wait(Ticket, u32),
@@ -351,6 +368,9 @@ pub struct App {
     /// The issues sent to be created and not answered yet, with their
     /// project (E4-1, D44), for the same reason.
     sent_issues: Vec<(Ticket, ProjectId)>,
+    /// The edits of an issue sent and not answered yet, with their project
+    /// (E4-2), for the same reason.
+    sent_edits: Vec<(Ticket, ProjectId)>,
 }
 
 impl App {
@@ -381,6 +401,7 @@ impl App {
             session_began: 0,
             sent_changes: Vec::new(),
             sent_issues: Vec::new(),
+            sent_edits: Vec::new(),
         };
         (app, vec![Command::LoadServer])
     }
@@ -630,6 +651,46 @@ impl App {
             }),
             Msg::NewIssueSubmitted => self.submit_new_issue(),
             Msg::NewIssueCancelled => self.close_new_issue(),
+            Msg::IssueOpened(issue) => self.open_issue_panel(issue),
+            Msg::IssuePanelClosed => self.close_issue_panel(),
+            Msg::IssueEditPressed => self.start_editing_issue(),
+            Msg::IssueEditCancelled => self.cancel_editing_issue(),
+            Msg::IssueTitleTyped(title) => self.edit_issue_form(|form| {
+                form.title = title;
+                form.error = None;
+            }),
+            Msg::IssueDescriptionTyped(description) => {
+                self.edit_issue_form(|form| form.description = description)
+            }
+            Msg::IssueAssigneeChosen(assignee) => self.edit_issue_form(|form| {
+                form.assignee = assignee;
+                form.error = None;
+            }),
+            Msg::IssuePriorityChosen(priority) => {
+                self.edit_issue_form(|form| form.priority = priority)
+            }
+            Msg::IssuePointsTyped(points) => self.edit_issue_form(|form| {
+                form.points = points;
+                form.error = None;
+            }),
+            Msg::IssueParentChosen(parent) => self.edit_issue_form(|form| {
+                form.parent = parent;
+                form.error = None;
+            }),
+            Msg::IssueLabelsTyped(labels) => self.edit_issue_form(|form| {
+                form.labels = labels;
+                form.error = None;
+            }),
+            Msg::IssueStartDateTyped(date) => self.edit_issue_form(|form| {
+                form.start_date = date;
+                form.error = None;
+            }),
+            Msg::IssueDueDateTyped(date) => self.edit_issue_form(|form| {
+                form.due_date = date;
+                form.error = None;
+            }),
+            Msg::IssueEditSubmitted => self.submit_issue_edit(),
+            Msg::IssueEdited(ticket, answer) => self.issue_edited(ticket, answer),
             Msg::UsernameChanged(username) => {
                 if let Screen::Login(form) = &mut self.screen {
                     form.username = username;

@@ -19,8 +19,19 @@ const OPENER: &str = "data-dialog-opener";
 /// A modal `<dialog>`: opened with `showModal()`, so the page behind is
 /// inert and Escape closes it; the focus goes back to what opened it.
 #[component]
-pub fn Modal(title_id: &'static str, help_id: &'static str, children: Children) -> impl IntoView {
+pub fn Modal(
+    title_id: &'static str,
+    help_id: &'static str,
+    /// A class for the dialog, such as the side panel of an issue (E4-2).
+    #[prop(optional)]
+    class: Option<&'static str>,
+    /// What closing it sends; `Msg::DialogClosed` by default.
+    #[prop(optional)]
+    close: Option<Msg>,
+    children: Children,
+) -> impl IntoView {
     let store = store();
+    let closed = close.clone();
     let dialog = NodeRef::<html::Dialog>::new();
     // The element that opened the dialog gets a mark, so the cleanup can
     // find it again: browser objects cannot be kept across it.
@@ -56,13 +67,14 @@ pub fn Modal(title_id: &'static str, help_id: &'static str, children: Children) 
     view! {
         <dialog
             node_ref=dialog
+            class=class
             aria-labelledby=title_id
             aria-describedby=help_id
             on:cancel=move |ev: ev::Event| {
                 // Escape: the state decides, so a request on its way keeps
                 // its dialog.
                 ev.prevent_default();
-                store.send(Msg::DialogClosed);
+                store.send(closed.clone().unwrap_or(Msg::DialogClosed));
             }
         >
             {children()}
