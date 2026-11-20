@@ -373,6 +373,28 @@ pub(crate) fn issue_event_row(event: &IssueEvent) -> EventRow {
             "parent_id": parent_id.map(|parent| parent.as_id().to_string()),
             "account_id": account_id.as_id().to_string(),
         }),
+        // Only the changed field and its two values (E4-2).
+        IssueEvent::IssueFieldChanged {
+            organization_id,
+            project_id,
+            issue_id,
+            revision,
+            field,
+            old_value,
+            new_value,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "project_id": project_id.as_id().to_string(),
+            "issue_id": issue_id.as_id().to_string(),
+            "revision": revision,
+            "field": field.as_str(),
+            "old_value": old_value,
+            "new_value": new_value,
+            "account_id": account_id.as_id().to_string(),
+        }),
     };
     EventRow {
         id: event.id().to_string(),

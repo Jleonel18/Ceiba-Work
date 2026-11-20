@@ -2128,3 +2128,25 @@ async fn issue_a_retirement_and_a_creation_at_the_same_time_never_both_win() {
     )
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_edited_issue_keeps_every_field() {
+    let database = TestDatabase::create().await;
+    issue_contract::an_edited_issue_keeps_every_field(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_edit_from_another_revision_is_stale() {
+    let database = TestDatabase::create().await;
+    issue_contract::an_edit_from_another_revision_is_stale(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_edit_stores_its_events_with_the_issue() {
+    let database = TestDatabase::create().await;
+    issue_contract::an_edit_stores_its_events_with_the_issue(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
