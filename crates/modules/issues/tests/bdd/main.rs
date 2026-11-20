@@ -45,6 +45,9 @@ pub struct IssuesWorld {
     pub created: Option<Result<KeyedIssue, Rejection>>,
     /// What the last query of the issues of a project answered (D43).
     pub listed: Option<Result<Vec<KeyedIssue>, Rejection>>,
+    /// Which of the two answers above came last, so «la operación se
+    /// rechaza…» checks the most recent operation.
+    pub last: Option<LastOperation>,
     /// What the creations attempted at the same time answered.
     pub simultaneous: Vec<Result<KeyedIssue, Rejection>>,
     /// What the last request to retire a status answered (D42).
@@ -68,10 +71,18 @@ impl Default for IssuesWorld {
             projects: HashMap::new(),
             created: None,
             listed: None,
+            last: None,
             simultaneous: Vec::new(),
             retired: None,
         }
     }
+}
+
+/// The operation that answered last: a creation or a query of the issues.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastOperation {
+    Created,
+    Listed,
 }
 
 /// Why creating an issue was refused: the scenarios say «la operación se

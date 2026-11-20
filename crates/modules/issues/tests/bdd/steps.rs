@@ -13,7 +13,7 @@ use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 
 use crate::support::{Group, Role, status};
-use crate::{IssuesWorld, Rejection, project_id};
+use crate::{IssuesWorld, LastOperation, Rejection, project_id};
 
 fn account(world: &mut IssuesWorld, username: &str) -> AccountId {
     let id = world.ids.fresh();
@@ -163,7 +163,11 @@ async fn create(
     let actor = account(world, username);
     retire_while_reading(world, key, rest);
     let command = command(world, issue_type, rest);
-    create_as(world, actor, key, command).await
+    let result = create_as(world, actor, key, command).await;
+    // The effects belong to this creation: if it ended before reading the
+    // workflow, a later creation must not meet them.
+    world.workflows.forget_read_effects();
+    result
 }
 
 /// «… y, mientras lee el flujo, se retira el estado "S" con la marca N y el
@@ -339,6 +343,7 @@ async fn creates(
 ) {
     let result = create(world, &username, &key, &issue_type, &rest).await;
     world.created = Some(result);
+    world.last = Some(LastOperation::Created);
 }
 
 #[when(expr = "{string} y {string} crean a la vez una tarea en el proyecto {string}")]
@@ -496,8 +501,8 @@ async fn no_issues(world: &mut IssuesWorld, key: String) {
 
 #[then(regex = r"^la operación se rechaza porque (.+)$")]
 async fn rejected(world: &mut IssuesWorld, reason: String) {
-    if let Some(listed) = &world.listed {
-        match listed {
+    if world.last == Some(LastOperation::Listed) {
+        match world.listed.as_ref().expect("no issues were asked for") {
             Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
             Ok(issues) => panic!("{} issues were listed; expected: {reason}", issues.len()),
         }
@@ -677,6 +682,7 @@ async fn retire_and_create_at_once(
     );
     world.retired = Some(retired);
     world.created = Some(created);
+    world.last = Some(LastOperation::Created);
 }
 
 fn answer(world: &IssuesWorld) -> RetireAnswer {
@@ -749,6 +755,7 @@ async fn lists(world: &mut IssuesWorld, username: String, key: String) {
         .await
         .map_err(Rejection::from);
     world.listed = Some(listed);
+    world.last = Some(LastOperation::Listed);
 }
 
 fn listed(world: &IssuesWorld) -> &[KeyedIssue] {

@@ -218,6 +218,17 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Y se envió una sola petición para crear una tarea
     Y las tareas se han pedido 2 veces
 
+  Escenario: Una respuesta que no se puede leer tampoco se reenvía y las tareas se vuelven a pedir
+    Dado que el servidor rechaza la siguiente creación de una tarea con "unreadable_response"
+    Y que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y pulsa «Nueva tarea»
+    Y escribe el título "Publicar la aplicación"
+    Y pulsa «Crear» en el modal de la tarea
+    Entonces el modal de la tarea avisa de que algo falló
+    Y se envió una sola petición para crear una tarea
+    Y las tareas se han pedido 2 veces
+
   Escenario: Mientras se crea, «Crear» espera y no se envía dos veces
     Dado que el servidor tarda en responder la creación de tareas
     Y que "pedro.r" ya inició sesión en el navegador

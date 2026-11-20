@@ -416,12 +416,13 @@ fn no_parent_chosen(world: &mut UiWorld) {
 }
 
 #[then(
-    regex = r"^el modal de la tarea avisa de que (el tablero cambió mientras tanto|el tablero se está preparando|no hubo respuesta)$"
+    regex = r"^el modal de la tarea avisa de que (el tablero cambió mientras tanto|el tablero se está preparando|no hubo respuesta|algo falló)$"
 )]
 fn form_notice(world: &mut UiWorld, words: String) {
     let expected = match words.as_str() {
         "el tablero cambió mientras tanto" => IssueFormNotice::ChangedMeanwhile,
         "el tablero se está preparando" => IssueFormNotice::Preparing,
+        "algo falló" => IssueFormNotice::Unexpected,
         _ => IssueFormNotice::Unreachable,
     };
     assert_eq!(form(world).notice(), Some(expected));

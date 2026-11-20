@@ -181,7 +181,10 @@ impl App {
             .position(|(sent, _)| *sent == ticket)
             .map(|index| self.sent_issues.remove(index).1);
         // Created, or maybe created: the server did not answer.
-        let may_exist = !matches!(&answer, Err(error) if error.code().is_some());
+        let may_exist = answer
+            .as_ref()
+            .err()
+            .is_none_or(GatewayError::outcome_unknown);
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };
@@ -229,6 +232,15 @@ impl App {
             return Vec::new();
         };
         form.pending = None;
+        // It may have been created: never sent again by itself; the issues
+        // are read to show it if it was.
+        if error.outcome_unknown() {
+            form.notice = Some(match error {
+                GatewayError::Unreachable => IssueFormNotice::Unreachable,
+                GatewayError::Code(_) => IssueFormNotice::Unexpected,
+            });
+            return self.load_issues();
+        }
         match error.code() {
             Some("issue_title_missing") => form.title_error = Some(IssueTitleError::Missing),
             Some("issue_title_too_long") => form.title_error = Some(IssueTitleError::TooLong),
@@ -259,13 +271,7 @@ impl App {
             Some("project_not_found") => {
                 self.screen = Screen::Project(ProjectView::NotFound);
             }
-            Some(_) => form.notice = Some(IssueFormNotice::Unexpected),
-            // It may have been created: never sent again by itself; the
-            // issues are read to show it if it was.
-            None => {
-                form.notice = Some(IssueFormNotice::Unreachable);
-                return self.load_issues();
-            }
+            Some(_) | None => form.notice = Some(IssueFormNotice::Unexpected),
         }
         Vec::new()
     }

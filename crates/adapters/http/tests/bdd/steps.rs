@@ -2412,12 +2412,12 @@ async fn retiring_flag(world: &mut HttpWorld, key: String, name: String, retirin
         .find(|status| status.name().as_str() == name)
         .unwrap_or_else(|| panic!("no status {name:?}"));
     assert_eq!(status.is_retiring(), retiring);
-    // When the answer carries the workflow, it says the same.
-    if let Some(statuses) = last(world)
-        .json
-        .as_ref()
-        .and_then(|json| json["statuses"].as_array())
-    {
+    // A successful answer carries the workflow and says the same; a refused
+    // removal (409) carries only the error, so the store alone is checked.
+    if last(world).status == 200 {
+        let statuses = last_json(world)["statuses"]
+            .as_array()
+            .expect("the answer carries the statuses");
         let shown = statuses
             .iter()
             .find(|shown| shown["name"] == json!(name))

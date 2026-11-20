@@ -169,6 +169,12 @@ impl FakeWorkflows {
         statuses.insert(0, (status, Group::ToDo));
     }
 
+    /// Drops the effects scheduled for the next read when no read met them.
+    pub fn forget_read_effects(&self) {
+        self.retire_during_read.lock().unwrap().take();
+        self.answers_at.lock().unwrap().take();
+    }
+
     /// The next read of the workflow takes until `instant`.
     pub fn answer_next_read_at(&self, instant: Timestamp) {
         *self.answers_at.lock().unwrap() = Some(instant);

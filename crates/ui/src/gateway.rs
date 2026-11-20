@@ -332,6 +332,15 @@ impl GatewayError {
             Self::Unreachable => None,
         }
     }
+
+    /// Whether the call may have been carried out: no answer, or an answer
+    /// the interface could not read (the system may have stored it).
+    pub fn outcome_unknown(&self) -> bool {
+        match self {
+            Self::Code(code) => code == "unreadable_response",
+            Self::Unreachable => true,
+        }
+    }
 }
 
 /// The calls the screens need. One adapter per way of reaching the system.
