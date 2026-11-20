@@ -5,11 +5,13 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use ceiba_issues::application::ports::{
-    EventPublisher, InitialStatus, IssueAction, ProjectAccess, ProjectPermission, StorageError,
+    EventPublisher, InitialStatus, IssueAction, IssueRepository as _, ProjectAccess,
+    ProjectPermission, StorageError,
 };
 use ceiba_issues::domain::{
-    AccountId, IssueEvent, OrganizationId, ProjectId, ProjectKey, Status, StatusId,
+    AccountId, IssueEvent, OrganizationId, ProjectId, ProjectKey, RetirementMark, Status, StatusId,
 };
+use ceiba_issues::testing::InMemoryIssueRepository;
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
 
 /// Remembers every published event so the steps can assert on them.
@@ -125,6 +127,9 @@ pub struct FakeWorkflows {
     /// When set, the next read of the workflow answers at this instant: the
     /// clock jumps to it while the read is under way.
     answers_at: Mutex<Option<Timestamp>>,
+    /// When set, the status is retired while the next read is under way.
+    retire_during_read:
+        Mutex<Option<(InMemoryIssueRepository, ProjectId, StatusId, RetirementMark)>>,
 }
 
 impl FakeWorkflows {
@@ -133,7 +138,34 @@ impl FakeWorkflows {
             workflows: Mutex::default(),
             clock,
             answers_at: Mutex::default(),
+            retire_during_read: Mutex::default(),
         }
+    }
+
+    /// While the next read of the workflow is under way, the workflow module
+    /// marks the status and the issues module retires it (D42): the read
+    /// still offers the status.
+    pub fn retire_during_next_read(
+        &self,
+        issues: InMemoryIssueRepository,
+        project: ProjectId,
+        status: StatusId,
+        mark: RetirementMark,
+    ) {
+        *self.retire_during_read.lock().unwrap() = Some((issues, project, status, mark));
+    }
+
+    /// The status becomes the first of the to-do group, as if the statuses
+    /// before it were removed.
+    pub fn make_initial(&self, project: ProjectId, name: &str) {
+        let mut workflows = self.workflows.lock().unwrap();
+        let statuses = workflows.get_mut(&project).expect("a prepared workflow");
+        let index = statuses
+            .iter()
+            .position(|(status, _)| status.name == name)
+            .unwrap_or_else(|| panic!("no status {name:?}"));
+        let (status, _) = statuses.remove(index);
+        statuses.insert(0, (status, Group::ToDo));
     }
 
     /// The next read of the workflow takes until `instant`.
@@ -181,11 +213,21 @@ impl FakeWorkflows {
 
 impl InitialStatus for FakeWorkflows {
     async fn of(&self, project: ProjectId) -> Result<Option<Status>, StorageError> {
+        let answer = self.read(project);
+        let retiring = self.retire_during_read.lock().unwrap().take();
+        if let Some((issues, project, status, mark)) = retiring {
+            issues.retire(project, status, mark).await.unwrap();
+        }
         if let Some(instant) = self.answers_at.lock().unwrap().take() {
             self.clock.set(instant);
         }
-        Ok(self
-            .workflows
+        Ok(answer)
+    }
+}
+
+impl FakeWorkflows {
+    fn read(&self, project: ProjectId) -> Option<Status> {
+        self.workflows
             .lock()
             .unwrap()
             .get(&project)
@@ -195,7 +237,7 @@ impl InitialStatus for FakeWorkflows {
                     .find(|(_, group)| *group == Group::ToDo)
                     .map(|(status, _)| status.clone())
                     .expect("a workflow always has a to-do status")
-            }))
+            })
     }
 }
 

@@ -11,11 +11,9 @@
 
 use std::future::Future;
 
-use ceiba_kernel::Timestamp;
-
 use crate::domain::{
     AccountId, Issue, IssueDraft, IssueEvent, IssueId, OrganizationId, ProjectId, ProjectKey,
-    Reservation, ReservationId, ReservationRefusal, Status, StatusId, StatusRetirement,
+    RetireAnswer, RetirementMark, Status, StatusId, StatusRetirement,
 };
 
 /// Failure of the storage behind a port (database down, disk full...).
@@ -29,26 +27,15 @@ pub struct StorageError {
 pub enum CreateOutcome {
     /// Boxed: the issue is much larger than the other answer.
     Created(Box<(Issue, IssueEvent)>),
-    /// The status of the issue is being removed from the workflow, or was,
-    /// for a creation that read the workflow when it did (D41): nothing was
-    /// stored and no number was spent.
+    /// The status of the issue was retired (D42): nothing was stored and no
+    /// number was spent.
     StatusRetired,
 }
 
-/// What asking to retire a status did (D41).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReserveOutcome {
-    /// The status had no issues and is now reserved.
-    Reserved(Reservation),
-    /// Some issue of the project that is seen is in the status.
-    HasIssues,
-    Refused(ReservationRefusal),
-}
-
-/// Where the issues live, and the marks of the statuses being removed from
-/// the workflow (D41): both in the same store, so that counting the issues
-/// of a status and marking it, or storing an issue and looking at the mark
-/// of its status, happen in one transaction.
+/// Where the issues live, and the decisions about the statuses being
+/// removed from the workflow (D42): both in the same store, so that
+/// counting the issues of a status and deciding, or storing an issue and
+/// looking at the decision about its status, happen in one transaction.
 pub trait IssueRepository {
     /// Stores a new issue with the next number of its project, and the
     /// event it emits, in one transaction (D40): takes the number from the
@@ -60,15 +47,14 @@ pub trait IssueRepository {
     /// grows: a number is never given twice. A draft whose identifier is
     /// already stored is an error, and nothing is stored.
     ///
-    /// In the same transaction it looks at the mark of the status of the
-    /// issue: if the mark refuses a creation that read the workflow at
-    /// `read_at` ([`StatusRetirement::refuses`]), nothing is stored (D41).
-    /// Reserving a status and creating an issue in the same project never
+    /// In the same transaction it looks at the decision about the status of
+    /// the issue: if it does not admit issues
+    /// ([`StatusRetirement::admits_issues`]), nothing is stored (D42).
+    /// Retiring a status and creating an issue in the same project never
     /// run at the same time: the second sees what the first stored.
     fn create(
         &self,
         draft: IssueDraft,
-        read_at: Timestamp,
     ) -> impl Future<Output = Result<CreateOutcome, StorageError>> + Send;
 
     /// The issue with that identifier, whatever its project.
@@ -77,37 +63,20 @@ pub trait IssueRepository {
         issue: IssueId,
     ) -> impl Future<Output = Result<Option<Issue>, StorageError>> + Send;
 
-    /// Retires the status if no issue of the project that is seen is in it,
-    /// in one atomic operation: counts them and, if there are none, reserves
-    /// the mark of the status with [`StatusRetirement::reserved`] or
-    /// [`StatusRetirement::reserve`] (D41).
-    fn reserve_retirement(
+    /// Retires the status for `mark` if no issue of the project that is seen
+    /// is in it, in one atomic operation (D42): if the stored decision
+    /// settles the request ([`StatusRetirement::settles`]) it answers that
+    /// and changes nothing; otherwise it counts the issues of the status,
+    /// stores [`StatusRetirement::decide`] in place of the previous decision
+    /// and answers it.
+    fn retire(
         &self,
         project: ProjectId,
         status: StatusId,
-        reservation: ReservationId,
-        now: Timestamp,
-    ) -> impl Future<Output = Result<ReserveOutcome, StorageError>> + Send;
+        mark: RetirementMark,
+    ) -> impl Future<Output = Result<RetireAnswer, StorageError>> + Send;
 
-    /// Releases that reservation of the status with
-    /// [`StatusRetirement::release`]. Without a mark it does nothing.
-    fn release_retirement(
-        &self,
-        project: ProjectId,
-        status: StatusId,
-        reservation: ReservationId,
-        now: Timestamp,
-    ) -> impl Future<Output = Result<(), StorageError>> + Send;
-
-    /// The status was removed: makes its mark permanent with
-    /// [`StatusRetirement::confirm`], creating it if there was none.
-    fn confirm_retirement(
-        &self,
-        project: ProjectId,
-        status: StatusId,
-    ) -> impl Future<Output = Result<(), StorageError>> + Send;
-
-    /// The mark of the status, if it has one.
+    /// The decision about the status, if there is one.
     fn find_retirement(
         &self,
         project: ProjectId,

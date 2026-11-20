@@ -1,14 +1,10 @@
 //! Step definitions of the scenarios of the issues module (E4-1).
 
 use ceiba_issues::application::ports::IssueRepository;
-use ceiba_issues::application::{
-    ConfirmStatusRetirement, CreateIssue, CreateIssueCommand, CreatedIssue,
-    ReleaseStatusRetirement, ReserveStatusRetirement, ReserveStatusRetirementError,
-    ReservedRetirement,
-};
+use ceiba_issues::application::{CreateIssue, CreateIssueCommand, CreatedIssue, RetireStatus};
 use ceiba_issues::domain::{
-    AccountId, Issue, IssueEvent, IssueId, IssueType, OrganizationId, ProjectId, StatusId,
-    StatusRetirement,
+    AccountId, Issue, IssueEvent, IssueId, IssueType, OrganizationId, ProjectId, RetireAnswer,
+    RetirementMark, StatusId, StatusRetirement,
 };
 use ceiba_kernel::Timestamp;
 use cucumber::gherkin::Step;
@@ -163,24 +159,38 @@ async fn create(
     rest: &str,
 ) -> Result<CreatedIssue, Rejection> {
     let actor = account(world, username);
-    timed_read(world, rest);
+    retire_while_reading(world, key, rest);
     let command = command(world, issue_type, rest);
     create_as(world, actor, key, command).await
 }
 
-/// «… leyendo el flujo el "T1" y guardándola el "T2"»: the creation starts
-/// at T1 and the read of the workflow answers at T2. «… empezando a leer el
-/// flujo el "T1", recibiéndolo el "T2" y guardándola el "T3"»: it starts at
-/// T1 and the read answers at T2, later than the barrier (D41).
-fn timed_read(world: &IssuesWorld, rest: &str) {
-    let texts = quoted(rest);
-    let instant = |index: usize| Timestamp::parse_rfc3339(&texts[index]).unwrap();
-    let timed =
-        rest.contains(" leyendo el flujo el ") || rest.contains(" empezando a leer el flujo el ");
-    if timed {
-        world.clock.set(instant(1));
-        world.workflows.answer_next_read_at(instant(2));
-    }
+/// «… y, mientras lee el flujo, se retira el estado "S" con la marca N y el
+/// reloj pasa a "T"»: the workflow module marks the status and the issues
+/// module retires it while the read is under way, which still offers it,
+/// and the creation reaches its save at T (D42).
+fn retire_while_reading(world: &IssuesWorld, key: &str, rest: &str) {
+    const RETIRING: &str = ", mientras lee el flujo, se retira el estado ";
+    let Some((_, retiring)) = rest.split_once(RETIRING) else {
+        return;
+    };
+    let texts = quoted(retiring);
+    let mark: u32 = retiring
+        .split(" con la marca ")
+        .nth(1)
+        .and_then(|after| after.split_whitespace().next())
+        .unwrap()
+        .parse()
+        .unwrap();
+    let (project, status) = status_of(world, &texts[0], key);
+    world.workflows.retire_during_next_read(
+        world.issues.clone(),
+        project,
+        status,
+        RetirementMark::new(mark),
+    );
+    world
+        .workflows
+        .answer_next_read_at(Timestamp::parse_rfc3339(&texts[1]).unwrap());
 }
 
 fn published(world: &IssuesWorld, name: &str) -> Vec<IssueEvent> {
@@ -579,7 +589,7 @@ async fn no_event(world: &mut IssuesWorld, name: String) {
     );
 }
 
-// Retiring statuses (D41)
+// Retiring statuses (D42)
 
 fn status_of(world: &IssuesWorld, name: &str, key: &str) -> (ProjectId, StatusId) {
     let project = project_id(world, key);
@@ -590,103 +600,56 @@ fn status_of(world: &IssuesWorld, name: &str, key: &str) -> (ProjectId, StatusId
     (project, status)
 }
 
-async fn reserve(
-    world: &mut IssuesWorld,
-    name: &str,
-    key: &str,
-) -> Result<ReservedRetirement, ReserveStatusRetirementError> {
+async fn retire(world: &IssuesWorld, name: &str, key: &str, mark: u32) -> RetireAnswer {
     let (project, status) = status_of(world, name, key);
-    let result = ReserveStatusRetirement::new(&world.issues, &world.clock, &world.ids)
-        .execute(project, status)
-        .await;
-    if let Ok(reserved) = result {
-        world.reservations.push(reserved);
-    }
-    result
-}
-
-async fn release(world: &IssuesWorld, name: &str, key: &str, reservation: ReservedRetirement) {
-    let (project, status) = status_of(world, name, key);
-    ReleaseStatusRetirement::new(&world.issues, &world.clock)
-        .execute(project, status, reservation.reservation)
+    RetireStatus::new(&world.issues)
+        .execute(project, status, RetirementMark::new(mark))
         .await
-        .unwrap();
+        .unwrap()
 }
 
-async fn confirm(world: &IssuesWorld, name: &str, key: &str) {
+async fn decision(world: &IssuesWorld, name: &str, key: &str) -> StatusRetirement {
     let (project, status) = status_of(world, name, key);
-    ConfirmStatusRetirement::new(&world.issues)
-        .execute(project, status)
+    world
+        .issues
+        .find_retirement(project, status)
         .await
-        .unwrap();
+        .unwrap()
+        .expect("no decision about the status")
 }
 
-async fn mark(world: &IssuesWorld, name: &str, key: &str) -> Option<StatusRetirement> {
-    let (project, status) = status_of(world, name, key);
-    world.issues.find_retirement(project, status).await.unwrap()
+#[when(expr = "se pide retirar el estado {string} del proyecto {string} con la marca {int}")]
+async fn asks_to_retire(world: &mut IssuesWorld, name: String, key: String, mark: u32) {
+    world.retired = Some(Ok(retire(world, &name, &key, mark).await));
 }
 
-fn last_reservation(world: &IssuesWorld) -> ReservedRetirement {
-    *world
-        .reservations
-        .last()
-        .expect("no reservation was granted")
+#[given(expr = "que se pidió retirar el estado {string} del proyecto {string} con la marca {int}")]
+async fn asked_to_retire(world: &mut IssuesWorld, name: String, key: String, mark: u32) {
+    retire(world, &name, &key, mark).await;
 }
 
-fn reserve_rejection(words: &str) -> ReserveStatusRetirementError {
-    match words {
-        "el estado tiene tareas" => ReserveStatusRetirementError::HasIssues,
-        "el flujo cambió mientras tanto" => ReserveStatusRetirementError::Changed,
-        other => panic!("unknown reason {other:?}"),
-    }
+#[given(expr = "que se retiró el estado {string} del proyecto {string} con la marca {int}")]
+async fn retired(world: &mut IssuesWorld, name: String, key: String, mark: u32) {
+    assert_eq!(
+        retire(world, &name, &key, mark).await,
+        RetireAnswer::Retired
+    );
 }
 
-#[given(
-    regex = r#"^que se (?:reservó|volvió a reservar) el estado "([^"]+)" del proyecto "([^"]+)"$"#
-)]
-async fn reserved(world: &mut IssuesWorld, name: String, key: String) {
-    reserve(world, &name, &key).await.unwrap();
-}
-
-#[when(expr = "se pide retirar el estado {string} del proyecto {string}")]
-async fn asks_to_retire(world: &mut IssuesWorld, name: String, key: String) {
-    world.reserved = Some(reserve(world, &name, &key).await);
-}
-
-#[given(expr = "que se liberó la reserva del estado {string} del proyecto {string}")]
-#[when(expr = "se libera la reserva del estado {string} del proyecto {string}")]
-async fn releases(world: &mut IssuesWorld, name: String, key: String) {
-    release(world, &name, &key, last_reservation(world)).await;
-}
-
-#[when(expr = "se libera la primera reserva del estado {string} del proyecto {string}")]
-async fn releases_first(world: &mut IssuesWorld, name: String, key: String) {
-    let first = *world.reservations.first().expect("no reservation");
-    release(world, &name, &key, first).await;
-}
-
-#[given(
-    regex = r#"^que se recibió el evento "StatusRemoved" del estado "([^"]+)" del proyecto "([^"]+)"$"#
-)]
-#[when(
-    regex = r#"^se recibe (?:otra vez )?el evento "StatusRemoved" del estado "([^"]+)" del proyecto "([^"]+)"$"#
-)]
-async fn status_removed(world: &mut IssuesWorld, name: String, key: String) {
-    confirm(world, &name, &key).await;
-}
-
-#[when(expr = "el reloj marca {string}")]
-async fn clock_now(world: &mut IssuesWorld, instant: String) {
-    world.clock.set(Timestamp::parse_rfc3339(&instant).unwrap());
+#[given(expr = "que el estado inicial del proyecto {string} pasa a ser {string}")]
+async fn initial_becomes(world: &mut IssuesWorld, key: String, name: String) {
+    let project = project_id(world, &key);
+    world.workflows.make_initial(project, &name);
 }
 
 #[when(
-    regex = r#"^se pide retirar el estado "([^"]+)" del proyecto "([^"]+)" a la vez que "([^"]+)" crea en él una tarea$"#
+    regex = r#"^se pide retirar el estado "([^"]+)" del proyecto "([^"]+)" con la marca (\d+) a la vez que "([^"]+)" crea en él una tarea$"#
 )]
 async fn retire_and_create_at_once(
     world: &mut IssuesWorld,
     name: String,
     key: String,
+    mark: u32,
     username: String,
 ) {
     let actor = account(world, &username);
@@ -697,107 +660,68 @@ async fn retire_and_create_at_once(
         description: None,
         parent: None,
     };
-    let retirement = ReserveStatusRetirement::new(&world.issues, &world.clock, &world.ids);
+    let retirement = RetireStatus::new(&world.issues);
     // Both are on their way before either is stored.
-    let (reserved, created) = futures::join!(
-        retirement.execute(project, status),
+    let (retired, created) = futures::join!(
+        retirement.execute(project, status, RetirementMark::new(mark)),
         create_as(world, actor, &key, command),
     );
-    world.reserved = Some(reserved);
+    world.retired = Some(retired);
     world.created = Some(created);
 }
 
-#[then(expr = "se concede la reserva del estado {string} del proyecto {string} hasta el {string}")]
-async fn granted(world: &mut IssuesWorld, name: String, key: String, until: String) {
-    let until = Timestamp::parse_rfc3339(&until).unwrap();
-    let reserved = world
-        .reserved
+fn answer(world: &IssuesWorld) -> RetireAnswer {
+    world
+        .retired
         .clone()
         .expect("no retirement was asked")
-        .unwrap_or_else(|error| panic!("the reservation was refused: {error:?}"));
-    assert_eq!(reserved.until, until);
-    let held = mark(world, &name, &key)
-        .await
-        .and_then(|mark| mark.reservation());
-    assert_eq!(
-        held.map(|held| (held.id, held.until)),
-        Some((reserved.reservation, until))
-    );
+        .unwrap_or_else(|error| panic!("the retirement failed: {error:?}"))
 }
 
-#[then(expr = "es una reserva distinta de la anterior")]
-async fn another_reservation(world: &mut IssuesWorld) {
-    let count = world.reservations.len();
-    assert!(count >= 2, "{:?}", world.reservations);
-    assert_ne!(
-        world.reservations[count - 1].reservation,
-        world.reservations[count - 2].reservation
-    );
+#[then(expr = "el estado {string} del proyecto {string} queda retirado con la marca {int}")]
+async fn stays_retired(world: &mut IssuesWorld, name: String, key: String, mark: u32) {
+    assert_eq!(answer(world), RetireAnswer::Retired);
+    let decision = decision(world, &name, &key).await;
+    assert_eq!(decision.mark(), RetirementMark::new(mark));
+    assert!(!decision.admits_issues(), "{decision:?}");
 }
 
-#[then(regex = r"^la reserva se rechaza porque (.+)$")]
-async fn reservation_refused(world: &mut IssuesWorld, reason: String) {
-    match world.reserved.clone().expect("no retirement was asked") {
-        Err(error) => assert_eq!(error, reserve_rejection(&reason)),
-        Ok(reserved) => panic!("the status was reserved: {reserved:?}; expected: {reason}"),
-    }
+#[then(expr = "el estado {string} del proyecto {string} queda con tareas para la marca {int}")]
+async fn stays_with_issues(world: &mut IssuesWorld, name: String, key: String, mark: u32) {
+    let decision = decision(world, &name, &key).await;
+    assert_eq!(decision.mark(), RetirementMark::new(mark));
+    assert!(decision.admits_issues(), "{decision:?}");
 }
 
-#[then(expr = "el estado {string} del proyecto {string} no está retirado")]
-async fn not_retired(world: &mut IssuesWorld, name: String, key: String) {
-    if let Some(mark) = mark(world, &name, &key).await {
-        assert!(
-            !mark.is_retired() && mark.reservation().is_none(),
-            "{mark:?}"
-        );
-    }
-}
-
-#[then(expr = "el estado {string} del proyecto {string} sigue reservado hasta el {string}")]
-async fn still_reserved(world: &mut IssuesWorld, name: String, key: String, until: String) {
-    let held = mark(world, &name, &key)
-        .await
-        .and_then(|mark| mark.reservation());
-    assert_eq!(
-        held.map(|held| held.until),
-        Some(Timestamp::parse_rfc3339(&until).unwrap())
-    );
-}
-
-#[then(expr = "el estado {string} del proyecto {string} está retirado para siempre")]
-async fn retired_for_good(world: &mut IssuesWorld, name: String, key: String) {
-    let mark = mark(world, &name, &key)
-        .await
-        .expect("the status has no mark");
-    assert!(mark.is_retired(), "{mark:?}");
-    assert!(mark.reservation().is_none(), "{mark:?}");
+#[then(regex = r"^la retirada se rechaza porque (.+)$")]
+async fn retirement_refused(world: &mut IssuesWorld, reason: String) {
+    let expected = match reason.as_str() {
+        "el estado tiene tareas" => RetireAnswer::HasIssues,
+        "la marca es antigua" => RetireAnswer::Superseded,
+        other => panic!("unknown reason {other:?}"),
+    };
+    assert_eq!(answer(world), expected);
 }
 
 #[then(expr = "solo una de las dos operaciones sale adelante")]
 async fn only_one_wins(world: &mut IssuesWorld) {
-    let reserved = world.reserved.as_ref().expect("no retirement").is_ok();
+    let retired = answer(world) == RetireAnswer::Retired;
     let created = world.created.as_ref().expect("no creation").is_ok();
-    assert!(
-        reserved != created,
-        "reserved: {reserved}, created: {created}"
-    );
+    assert!(retired != created, "retired: {retired}, created: {created}");
 }
 
-#[then(expr = "si la tarea se creó, la reserva se rechazó porque el estado tiene tareas")]
+#[then(expr = "si la tarea se creó, la retirada se rechazó porque el estado tiene tareas")]
 async fn if_created(world: &mut IssuesWorld) {
     if world.created.as_ref().is_some_and(Result::is_ok) {
-        assert_eq!(
-            world.reserved.clone().expect("no retirement").err(),
-            Some(ReserveStatusRetirementError::HasIssues)
-        );
+        assert_eq!(answer(world), RetireAnswer::HasIssues);
     }
 }
 
 #[then(
-    expr = "si la reserva se concedió, la creación se rechazó porque el flujo cambió mientras tanto"
+    expr = "si el estado se retiró, la creación se rechazó porque el flujo cambió mientras tanto"
 )]
-async fn if_reserved(world: &mut IssuesWorld) {
-    if world.reserved.as_ref().is_some_and(Result::is_ok) {
+async fn if_retired(world: &mut IssuesWorld) {
+    if answer(world) == RetireAnswer::Retired {
         assert_eq!(
             world.created.clone().expect("no creation").err(),
             Some(Rejection::WorkflowChanged)

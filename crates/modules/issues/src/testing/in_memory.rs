@@ -5,12 +5,10 @@ use std::task::Poll;
 
 use ceiba_kernel::Id;
 
-use ceiba_kernel::Timestamp;
-
-use crate::application::ports::{CreateOutcome, IssueRepository, ReserveOutcome, StorageError};
+use crate::application::ports::{CreateOutcome, IssueRepository, StorageError};
 use crate::domain::{
-    Issue, IssueDraft, IssueEvent, IssueId, IssueNumber, ProjectId, ReservationId, StatusId,
-    StatusRetirement,
+    Issue, IssueDraft, IssueEvent, IssueId, IssueNumber, ProjectId, RetireAnswer, RetirementMark,
+    StatusId, StatusRetirement,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -35,7 +33,7 @@ struct State {
     /// The next number of each project that has issues (D40).
     counters: HashMap<ProjectId, IssueNumber>,
     events: Vec<IssueEvent>,
-    /// The marks of the statuses being removed, or removed (D41).
+    /// The decisions about the statuses being removed (D42).
     retirements: HashMap<(ProjectId, StatusId), StatusRetirement>,
 }
 
@@ -80,19 +78,15 @@ impl InMemoryIssueRepository {
 }
 
 impl IssueRepository for InMemoryIssueRepository {
-    async fn create(
-        &self,
-        draft: IssueDraft,
-        read_at: Timestamp,
-    ) -> Result<CreateOutcome, StorageError> {
+    async fn create(&self, draft: IssueDraft) -> Result<CreateOutcome, StorageError> {
         yield_now().await;
-        // One lock for the mark, the counter, the issue and the event: one
-        // transaction, never at the same time as a reservation.
+        // One lock for the decision, the counter, the issue and the event:
+        // one transaction, never at the same time as a retirement.
         let mut state = self.state();
         let refused = state
             .retirements
             .get(&(draft.project_id(), draft.status_id()))
-            .is_some_and(|mark| mark.refuses(read_at));
+            .is_some_and(|decision| !decision.admits_issues());
         if refused {
             return Ok(CreateOutcome::StatusRetired);
         }
@@ -126,64 +120,31 @@ impl IssueRepository for InMemoryIssueRepository {
             .cloned())
     }
 
-    async fn reserve_retirement(
+    async fn retire(
         &self,
         project: ProjectId,
         status: StatusId,
-        reservation: ReservationId,
-        now: Timestamp,
-    ) -> Result<ReserveOutcome, StorageError> {
+        mark: RetirementMark,
+    ) -> Result<RetireAnswer, StorageError> {
         yield_now().await;
-        // Counting and marking under one lock: one atomic operation.
+        // Counting and deciding under one lock: one atomic operation.
         let mut state = self.state();
-        let has_issues = state
+        if let Some(answer) = state
+            .retirements
+            .get(&(project, status))
+            .and_then(|decision| decision.settles(mark))
+        {
+            return Ok(answer);
+        }
+        let issues = state
             .issues
             .iter()
-            .any(|issue| issue.project_id() == project && issue.status_id() == status);
-        if has_issues {
-            return Ok(ReserveOutcome::HasIssues);
-        }
-        let outcome = match state.retirements.get_mut(&(project, status)) {
-            Some(mark) => match mark.reserve(reservation, now) {
-                Ok(reserved) => ReserveOutcome::Reserved(reserved),
-                Err(refusal) => ReserveOutcome::Refused(refusal),
-            },
-            None => {
-                let (mark, reserved) =
-                    StatusRetirement::reserved(project, status, reservation, now);
-                state.retirements.insert((project, status), mark);
-                ReserveOutcome::Reserved(reserved)
-            }
-        };
-        Ok(outcome)
-    }
-
-    async fn release_retirement(
-        &self,
-        project: ProjectId,
-        status: StatusId,
-        reservation: ReservationId,
-        now: Timestamp,
-    ) -> Result<(), StorageError> {
-        yield_now().await;
-        if let Some(mark) = self.state().retirements.get_mut(&(project, status)) {
-            mark.release(reservation, now);
-        }
-        Ok(())
-    }
-
-    async fn confirm_retirement(
-        &self,
-        project: ProjectId,
-        status: StatusId,
-    ) -> Result<(), StorageError> {
-        yield_now().await;
-        self.state()
-            .retirements
-            .entry((project, status))
-            .or_insert_with(|| StatusRetirement::retired(project, status))
-            .confirm();
-        Ok(())
+            .filter(|issue| issue.project_id() == project && issue.status_id() == status)
+            .count() as u64;
+        let decision = StatusRetirement::decide(project, status, mark, issues);
+        let answer = decision.decision().into();
+        state.retirements.insert((project, status), decision);
+        Ok(answer)
     }
 
     async fn find_retirement(

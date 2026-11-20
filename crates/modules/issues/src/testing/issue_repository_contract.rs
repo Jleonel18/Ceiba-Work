@@ -9,10 +9,11 @@
 
 use ceiba_kernel::{Id, Timestamp};
 
-use crate::application::ports::{CreateOutcome, IssueRepository, ReserveOutcome};
+use crate::application::ports::{CreateOutcome, IssueRepository};
 use crate::domain::{
     AccountId, Creation, Issue, IssueDraft, IssueEvent, IssueId, IssueNumber, IssueType, NewIssue,
-    OrganizationId, ProjectId, ProjectKey, ReservationId, ReservationRefusal, Status, StatusId,
+    OrganizationId, ProjectId, ProjectKey, RetireAnswer, RetirementDecision, RetirementMark,
+    Status, StatusId, StatusRetirement,
 };
 
 fn now() -> Timestamp {
@@ -69,7 +70,7 @@ impl Project {
 
 /// Stores the draft, read with the workflow just now, and expects it stored.
 async fn created<R: IssueRepository>(repository: &R, draft: IssueDraft) -> (Issue, IssueEvent) {
-    match repository.create(draft, now()).await.unwrap() {
+    match repository.create(draft).await.unwrap() {
         CreateOutcome::Created(created) => *created,
         CreateOutcome::StatusRetired => panic!("the status of the issue is not retired"),
     }
@@ -137,7 +138,7 @@ pub async fn a_failed_creation_spends_no_number<R: IssueRepository>(
     created(repository, draft.clone()).await;
     let stored = stored_event_ids().await;
     // The same issue again: its identifier is already stored.
-    assert!(repository.create(draft, now()).await.is_err());
+    assert!(repository.create(draft).await.is_err());
     assert_eq!(stored_event_ids().await, stored);
     let (next, _) = created(
         repository,
@@ -166,156 +167,112 @@ pub async fn two_creations_at_the_same_time_get_consecutive_numbers<R: IssueRepo
     assert!(stored.contains(&other_event.id()));
 }
 
-// Retiring statuses (D41)
+// Retiring statuses (D42)
 
-fn at(text: &str) -> Timestamp {
-    Timestamp::parse_rfc3339(text).unwrap()
+fn mark(revision: u32) -> RetirementMark {
+    RetirementMark::new(revision)
 }
 
-fn reservation() -> ReservationId {
-    ReservationId::new(new_id())
-}
-
-async fn reserve<R: IssueRepository>(
+async fn retire<R: IssueRepository>(
     repository: &R,
     project: &Project,
-    id: ReservationId,
-    now: &str,
-) -> ReserveOutcome {
+    revision: u32,
+) -> RetireAnswer {
     repository
-        .reserve_retirement(project.id, project.status.id, id, at(now))
+        .retire(project.id, project.status.id, mark(revision))
         .await
         .unwrap()
 }
 
-pub async fn a_status_with_issues_is_not_reserved<R: IssueRepository>(repository: &R) {
-    let project = Project::new();
-    created(repository, project.draft(IssueType::Task, "Tarea", None)).await;
-    let outcome = reserve(repository, &project, reservation(), "2026-11-20T10:00:00Z").await;
-    assert_eq!(outcome, ReserveOutcome::HasIssues);
-    let mark = repository
+async fn decision<R: IssueRepository>(repository: &R, project: &Project) -> StatusRetirement {
+    repository
         .find_retirement(project.id, project.status.id)
         .await
-        .unwrap();
-    assert_eq!(mark, None);
+        .unwrap()
+        .expect("a decision about the status")
 }
 
-pub async fn a_reserved_status_refuses_creations_until_released<R: IssueRepository>(
+pub async fn a_status_with_issues_is_kept_in_the_workflow<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    created(repository, project.draft(IssueType::Task, "Tarea", None)).await;
+    assert_eq!(
+        retire(repository, &project, 2).await,
+        RetireAnswer::HasIssues
+    );
+    let kept = decision(repository, &project).await;
+    assert_eq!(kept.mark(), mark(2));
+    assert_eq!(kept.decision(), RetirementDecision::HasIssues);
+    // Issues keep going into it.
+    let outcome = repository
+        .create(project.draft(IssueType::Task, "Otra", None))
+        .await
+        .unwrap();
+    assert!(matches!(outcome, CreateOutcome::Created(..)), "{outcome:?}");
+}
+
+pub async fn a_retired_status_refuses_every_creation<R: IssueRepository>(
     repository: &R,
     stored_event_ids: impl AsyncFn() -> Vec<Id>,
 ) {
     let project = Project::new();
-    let id = reservation();
-    let ReserveOutcome::Reserved(reserved) =
-        reserve(repository, &project, id, "2026-11-20T10:00:00Z").await
-    else {
-        panic!("the status has no issues");
-    };
-    assert_eq!(reserved.until, at("2026-11-20T10:01:00Z"));
-    // Another reservation of the status, while the first holds.
-    let busy = reserve(repository, &project, reservation(), "2026-11-20T10:00:30Z").await;
-    assert_eq!(busy, ReserveOutcome::Refused(ReservationRefusal::Busy));
+    assert_eq!(retire(repository, &project, 2).await, RetireAnswer::Retired);
     let stored = stored_event_ids().await;
-    let draft = project.draft(IssueType::Task, "Tarea", None);
     let outcome = repository
-        .create(draft.clone(), at("2026-11-20T10:00:10Z"))
+        .create(project.draft(IssueType::Task, "Tarea", None))
         .await
         .unwrap();
     assert_eq!(outcome, CreateOutcome::StatusRetired);
     assert_eq!(stored_event_ids().await, stored);
-    repository
-        .release_retirement(
-            project.id,
-            project.status.id,
-            id,
-            at("2026-11-20T10:00:20Z"),
-        )
-        .await
-        .unwrap();
-    // A read before the release stays refused; a later one creates, and
-    // the refused creation spent no number.
-    let stale = repository
-        .create(draft.clone(), at("2026-11-20T10:00:15Z"))
-        .await
-        .unwrap();
-    assert_eq!(stale, CreateOutcome::StatusRetired);
-    let CreateOutcome::Created(created) = repository
-        .create(draft, at("2026-11-20T10:00:25Z"))
-        .await
-        .unwrap()
-    else {
-        panic!("the reservation was released");
+    // The same mark gets the same answer, and «retired» never changes.
+    assert_eq!(retire(repository, &project, 2).await, RetireAnswer::Retired);
+    assert_eq!(retire(repository, &project, 5).await, RetireAnswer::Retired);
+    assert_eq!(decision(repository, &project).await.mark(), mark(2));
+    // The refused creation spent no number: another status of the project
+    // gets the first one.
+    let other = Project {
+        status: Status {
+            id: StatusId::new(new_id()),
+            name: "En curso".to_owned(),
+        },
+        ..project
     };
-    assert_eq!(created.0.number(), number(1));
-    let mark = repository
-        .find_retirement(project.id, project.status.id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(mark.reservation(), None);
-    assert_eq!(mark.stale_before(), Some(at("2026-11-20T10:00:20Z")));
+    let (issue, _) = created(repository, other.draft(IssueType::Task, "Tarea", None)).await;
+    assert_eq!(issue.number(), number(1));
 }
 
-pub async fn a_confirmed_retirement_is_permanent<R: IssueRepository>(repository: &R) {
+pub async fn the_latest_mark_decides<R: IssueRepository>(repository: &R) {
     let project = Project::new();
-    let id = reservation();
-    reserve(repository, &project, id, "2026-11-20T10:00:00Z").await;
-    for _ in 0..2 {
-        repository
-            .confirm_retirement(project.id, project.status.id)
-            .await
-            .unwrap();
-    }
-    repository
-        .release_retirement(
-            project.id,
-            project.status.id,
-            id,
-            at("2026-11-20T10:00:10Z"),
-        )
-        .await
-        .unwrap();
-    let outcome = repository
-        .create(
-            project.draft(IssueType::Task, "Tarea", None),
-            at("2026-11-20T11:00:00Z"),
-        )
-        .await
-        .unwrap();
-    assert_eq!(outcome, CreateOutcome::StatusRetired);
-    let mark = repository
-        .find_retirement(project.id, project.status.id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(mark.is_retired());
-    // A status removed without a mark gets one too.
-    let other = Project::new();
-    repository
-        .confirm_retirement(other.id, other.status.id)
-        .await
-        .unwrap();
-    let mark = repository
-        .find_retirement(other.id, other.status.id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(mark.is_retired());
+    created(repository, project.draft(IssueType::Task, "Tarea", None)).await;
+    assert_eq!(
+        retire(repository, &project, 5).await,
+        RetireAnswer::HasIssues
+    );
+    // A request of an older mark, from a removal undone meanwhile.
+    assert_eq!(
+        retire(repository, &project, 2).await,
+        RetireAnswer::Superseded
+    );
+    assert_eq!(decision(repository, &project).await.mark(), mark(5));
+    // A later removal of the status counts again and replaces the decision.
+    assert_eq!(
+        retire(repository, &project, 8).await,
+        RetireAnswer::HasIssues
+    );
+    assert_eq!(decision(repository, &project).await.mark(), mark(8));
 }
 
-pub async fn a_reservation_and_a_creation_at_the_same_time_never_both_win<R: IssueRepository>(
+pub async fn a_retirement_and_a_creation_at_the_same_time_never_both_win<R: IssueRepository>(
     repository: &R,
 ) {
     let project = Project::new();
-    let now = "2026-11-20T10:00:00Z";
-    let (reserved, created) = futures::join!(
-        reserve(repository, &project, reservation(), now),
-        repository.create(project.draft(IssueType::Task, "Tarea", None), at(now)),
+    let (retired, created) = futures::join!(
+        retire(repository, &project, 2),
+        repository.create(project.draft(IssueType::Task, "Tarea", None)),
     );
     let created = matches!(created.unwrap(), CreateOutcome::Created(..));
-    match reserved {
-        ReserveOutcome::Reserved(_) => assert!(!created, "both won"),
-        ReserveOutcome::HasIssues => assert!(created),
-        ReserveOutcome::Refused(refusal) => panic!("refused: {refusal:?}"),
+    match retired {
+        RetireAnswer::Retired => assert!(!created, "both won"),
+        RetireAnswer::HasIssues => assert!(created),
+        RetireAnswer::Superseded => panic!("no other mark was decided"),
     }
 }
