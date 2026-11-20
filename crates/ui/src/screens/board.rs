@@ -525,7 +525,18 @@ impl Board {
     pub fn is_saving(&self) -> bool {
         self.is_reloading()
             || (self.out_of_date && matches!(self.workflow, Loadable::Loaded(_)))
-            || self.shown.is_some()
+            || self.is_sending()
+    }
+
+    /// A change is on its way, or a read of the board: an automatic read
+    /// waits for it (D42). A board out of date with nothing on its way is
+    /// read again.
+    pub(crate) fn is_busy(&self) -> bool {
+        self.loading.is_some() || self.is_sending()
+    }
+
+    fn is_sending(&self) -> bool {
+        self.shown.is_some()
             || self.adding.as_ref().is_some_and(NewStatus::is_sending)
             || self.renaming.as_ref().is_some_and(Renaming::is_sending)
             || self.removing.as_ref().is_some_and(Removing::is_sending)
