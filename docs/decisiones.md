@@ -619,7 +619,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Autorización:** `issues` pregunta el permiso con su puerto `ProjectAccess`, que la raíz de composición implementa con `CheckProjectPermission` (D26), con las mismas respuestas: quien no es miembro del proyecto (o es de otra organización, o el proyecto no existe) recibe «no se encuentra»; quien lo es sin `WriteIssues`, «no tiene permiso»; y quien ya no puede trabajar en la organización, «no tiene permiso», como en el resto de módulos (D25). La autorización va antes que cualquier validación de lo enviado: quien no es miembro recibe «no se encuentra» aunque el título o el padre no valgan. El caso de uso recibe actor y organización. **Autorización — margen aceptado** (product owner, 2026-11-19, issue #39): `issues` acepta el mismo margen que `workflow` en D37: el guardado no vuelve a preguntar el permiso. Si a alguien le bajan el papel o lo expulsan entre la pregunta y el guardado, la tarea se guarda como si la hubiera creado un instante antes. Motivo: se deshace eliminando la tarea, y guardar una copia de los papeles del proyecto añadiría tablas, migraciones y reacciones alimentadas por eventos para un margen de milisegundos. Si un permiso futuro lo exige, el módulo guardará su propia copia de los papeles del proyecto, alimentada por los eventos de miembros, como `projects` hace con la organización (D25).
 - **Almacenamiento** (confirmado en la parte 2): la migración `0019_issues`, con las tablas `issue` (según `modelo-datos.md`, solo con las columnas de esta historia; las de E4-2 y las siguientes llegan con ellas) e `issue_counter`. Se refieren al proyecto, a la organización, al estado y a las cuentas solo por su identificador, sin claves foráneas a tablas de otros módulos, como `status` en D37. El padre sí es una clave foránea a `issue`, de su mismo módulo. Un único guardado inserta la tarea, avanza el contador y escribe el evento. El contrato del repositorio se prueba en memoria, SQLite y PostgreSQL.
 - **Cambios a la vez:** no hay nada que detectar con la revisión: una tarea nace con la revisión 1 y la revisión empieza a servir con la primera edición (E4-2).
-- **Por partes** (como E13-3 en D27): **1)** el módulo `issues` con su dominio, `CreateIssue`, el repositorio en memoria con su contrato y los escenarios de `E4-1-crear-tareas.feature` en verde, más los puentes de `ceiba-integration` para sus dos puertos; **2)** almacenamiento en SQLite y PostgreSQL (migración, contador y contrato en los tres), retirar `next_issue_number` de `projects`, y la regla de no quitar un estado con tareas con la reserva de D41 (`StatusRetirement` en `workflow`, la reserva y su marca en `issues`, el servidor los conecta y se quita `@pendiente` de los escenarios de las dos), que va aquí porque la raíz de composición necesita un repositorio de tareas real para responder; **3)** la API de tareas (D43); **4)** las pantallas (crear tareas desde el tablero, que hoy dice «Sin tareas»). La historia está hecha al cerrar la parte 4.
+- **Por partes** (como E13-3 en D27): **1)** el módulo `issues` con su dominio, `CreateIssue`, el repositorio en memoria con su contrato y los escenarios de `E4-1-crear-tareas.feature` en verde, más los puentes de `ceiba-integration` para sus dos puertos; **2)** almacenamiento en SQLite y PostgreSQL (migración, contador y contrato en los tres), retirar `next_issue_number` de `projects`, y la regla de no quitar un estado con tareas con la reserva de D41 (`StatusRetirement` en `workflow`, la reserva y su marca en `issues`, el servidor los conecta y se quita `@pendiente` de los escenarios de las dos), que va aquí porque la raíz de composición necesita un repositorio de tareas real para responder; **3)** la API de tareas (D43); **4)** las pantallas (crear tareas desde el tablero, que hoy dice «Sin tareas», D44). La historia está hecha al cerrar la parte 4.
 - **Cómo se numera sin que el dominio toque la base** (parte 1): `Issue::create` comprueba las reglas y devuelve un borrador sin número (`IssueDraft`). El puerto `IssueRepository::create` recibe el borrador, toma el número del contador del proyecto dentro de su transacción y lo numera con `IssueDraft::numbered`, una función pura del dominio que devuelve la tarea y su `IssueCreated`; después guarda los tres (tarea, contador y evento). Así el número nunca se conoce fuera de la transacción que lo gasta, y el adaptador no decide ninguna regla.
 - **La clave del proyecto** (parte 1): `issues` la necesita para el evento y para mostrar las claves, y no importa el dominio de `projects`. Su puerto `ProjectAccess` la recibe con la respuesta: «puede» lleva la clave actual del proyecto, que `CheckProjectPermission` ya lee al autorizar (D26), sin una segunda consulta. La tarea guarda solo su número.
 - **El estado inicial** (parte 1): `workflow` expone la consulta `FindInitialStatus` (sin autorización, como `CheckProjectPermission`: quien la llama ya autorizó), que responde con `Workflow::initial_status`, el primer estado del grupo por hacer según el orden, o nada si el flujo no está preparado. El puente `WorkflowInitialStatus` de `ceiba-integration` la usa para el puerto `InitialStatus` de `issues`, y `ProjectsIssueAccess` usa `CheckProjectPermission` con `WriteIssues` para su `ProjectAccess`. `IssueCreated` lleva el identificador del estado y el nombre que tenía al crear la tarea, para que la actividad lo muestre sin leer el flujo.
@@ -741,6 +741,46 @@ Fecha de esta ronda: 10 de noviembre de 2026.
   - el padre por su clave (`PC-1`), que cambia con la clave del proyecto;
   - responder 204 al crear;
   - paginar ya.
+
+## D44 · Las tareas en el tablero (E4-1, parte 4)
+
+- **Decisión** (por delegación del product owner, 2026-11-20): las tareas se crean y se ven en el tablero del proyecto (D39), sin pantalla aparte. No hay mockup propio: la tarjeta sustituye a la tarjeta gris de `docs/mockups/proyecto-flujo.html` y sigue la dirección visual de D32.
+- **Las tarjetas:**
+  - Cada columna muestra las tareas de su estado, por número. Su cabecera lleva cuántas hay, como en el mockup, y una columna sin ninguna dice «Sin tareas».
+  - La tarjeta lleva la clave (`PC-3`, en monoespaciada), el tipo con su nombre y el título, en dos líneas como mucho. Una subtarea muestra la clave de su padre.
+  - Abrir una tarea y moverla llegan con E4-2, E4-3 y E5-4. Por eso la tarjeta todavía no es un enlace ni se arrastra.
+  - El tablero pide el flujo y las tareas a la vez (D43). Si las tareas no llegan, las columnas se ven igual y un aviso ofrece «Volver a intentar», que pide solo las tareas.
+- **Crear:**
+  - Quien puede escribir en el proyecto (admin y miembro, `WriteIssues`) ve el botón «Nueva tarea» sobre el tablero. Quien solo lee no lo ve. La regla vive en el dominio; la interfaz solo esconde lo que la API rechazaría (D36).
+  - El botón abre un modal con:
+    - **Tipo**: Épica, Historia, Tarea (marcado de entrada), Error y Subtarea.
+    - **Título**: obligatorio, hasta 255 caracteres.
+    - **Descripción**: opcional, en Markdown, guardada tal como se escribe.
+    - **Padre**, según el tipo: para historia, tarea o error, una épica del proyecto o «Sin épica»; para una subtarea, una historia, tarea o error del proyecto, obligatorio; una épica no tiene padre y no ve el campo. Al cambiar de tipo se borra un padre que ya no vale.
+  - La interfaz solo comprueba dos cosas sin preguntar al servidor: que el título no esté vacío y que una subtarea tenga padre. Las demás reglas las responde la API con su código (D43).
+- **Respuestas:**
+  - **Al crear:** el modal se cierra, la tarjeta aparece en su columna y un aviso dice «Se creó la tarea PC-3.».
+  - **Errores del título o del padre:** se ven bajo su campo. Un padre que ya no vale (`parent_not_found`, `parent_not_epic`, `subtask_parent_not_allowed`) vuelve a pedir las tareas.
+  - **`changed_meanwhile`** (el estado inicial se estaba quitando, D42): el modal sigue abierto con lo escrito y su aviso, y se vuelven a pedir el tablero y las tareas para que el admin pueda reintentar.
+  - **`workflow_not_prepared`:** el aviso del modal dice que el tablero se está preparando.
+  - **`not_allowed`:** el modal se cierra y se vuelve a pedir el proyecto, que se ve ya sin el botón.
+  - **Sin respuesta:** el modal sigue abierto con lo escrito y un aviso. Nunca se reenvía solo, porque el servidor pudo crearla; se vuelven a pedir las tareas para que se vea si llegó.
+  - Mientras se crea, «Crear» espera y no se envía dos veces.
+- **Textos** (español; inglés propuesto, D35):
+
+  | Dónde | Español | Inglés |
+  | ----- | ------- | ------ |
+  | Botón | Nueva tarea | New issue |
+  | Modal | Nueva tarea · Nace en el primer estado por hacer del flujo. · Tipo · Título · Descripción (opcional, admite Markdown) · Padre · Sin épica · Crear · Creando… · Cancelar | New issue · It starts in the first to-do status of the workflow. · Type · Title · Description (optional, Markdown) · Parent · No epic · Create · Creating… · Cancel |
+  | Tipos | Épica · Historia · Tarea · Error · Subtarea | Epic · Story · Task · Bug · Subtask |
+  | Errores | Escribe un título. · El título es demasiado largo: como mucho 255 caracteres. · Elige la tarea padre. · Esa tarea padre ya no vale; elige otra. | Enter a title. · The title is too long: 255 characters at most. · Choose the parent issue. · That parent no longer fits; choose another. |
+  | Avisos | **Se creó la tarea {clave}.** · **Alguien cambió el tablero mientras tanto.** Volvimos a cargarlo; inténtalo otra vez. · **No pudimos cargar las tareas.** · **Estamos preparando el tablero.** Vuelve a intentarlo en un momento. | **{key} was created.** · **Someone changed the board meanwhile.** We reloaded it; try again. · **We could not load the issues.** · **We are preparing the board.** Try again in a moment. |
+
+- **Cómo se comprueba:** escenarios de `ceiba-ui` sobre el estado y las peticiones (D34). La prueba de humo del navegador (D39) queda como está; no cubre el modal nuevo.
+- **Descartado:**
+  - crear desde cada columna, porque toda tarea nace en el primer estado por hacer (D40) y el botón de una columna engañaría;
+  - una pantalla aparte de tareas, que llega con el backlog (E6-4);
+  - reenviar solo una creación sin respuesta, que podría duplicarla.
 
 ## Sin decidir
 
