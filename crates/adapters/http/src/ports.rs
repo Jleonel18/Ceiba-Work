@@ -9,7 +9,7 @@ use ceiba_projects::application::ports::{
     ProjectRepository,
 };
 use ceiba_workflow::application::ports::{
-    EventPublisher as WorkflowEventPublisher, ProjectAccess, WorkflowRepository,
+    EventPublisher as WorkflowEventPublisher, ProjectAccess, StatusRetirement, WorkflowRepository,
 };
 
 /// The implementations of the identity ports the adapter calls the use
@@ -81,12 +81,18 @@ pub trait ProjectPorts: IdentityPorts {
 ///
 /// `ProjectAccess` is where workflow meets projects: the composition root
 /// plugs in the bridge of `ceiba-integration` over projects' repositories.
+///
+/// `StatusRetirement` is where workflow meets issues: before removing a
+/// status, the bridge of `ceiba-integration` asks issues to reserve it if
+/// it has no issues (D41).
 pub trait WorkflowPorts: ProjectPorts {
     type Workflows: WorkflowRepository + Send + Sync;
     type WorkflowAccess: ProjectAccess + Send + Sync;
+    type StatusRetirement: StatusRetirement + Send + Sync;
     type WorkflowEvents: WorkflowEventPublisher + Send + Sync;
 
     fn workflows(&self) -> &Self::Workflows;
     fn workflow_access(&self) -> &Self::WorkflowAccess;
+    fn status_retirement(&self) -> &Self::StatusRetirement;
     fn workflow_events(&self) -> &Self::WorkflowEvents;
 }

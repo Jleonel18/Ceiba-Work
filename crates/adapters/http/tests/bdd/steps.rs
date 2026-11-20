@@ -2322,3 +2322,112 @@ async fn answer_default_done(world: &mut HttpWorld, name: String) {
         .collect();
     assert_eq!(done, [name]);
 }
+
+// Removing a status with issues (E4-1, D41)
+
+/// The project and the status, as the issues module refers to them.
+async fn issues_place(
+    world: &HttpWorld,
+    key: &str,
+    name: &str,
+) -> (
+    ceiba_issues::domain::ProjectId,
+    ceiba_issues::domain::StatusId,
+) {
+    let project: Id = world.projects[key].parse().unwrap();
+    let status: Id = status_id_of(world, key, name).await.parse().unwrap();
+    (
+        ceiba_issues::domain::ProjectId::new(project),
+        ceiba_issues::domain::StatusId::new(status),
+    )
+}
+
+#[given(expr = "que hay una tarea en el estado {string} del proyecto {string}")]
+async fn issue_in_status(world: &mut HttpWorld, name: String, key: String) {
+    use ceiba_issues::application::ports::{CreateOutcome, IssueRepository};
+    use ceiba_issues::domain::{
+        AccountId, Creation, Issue, IssueId, IssueType, NewIssue, OrganizationId, ProjectKey,
+        Status,
+    };
+    // The API of issues comes with part 3 of E4-1: the issue is stored
+    // directly, in the status, as its use case would store it.
+    let (project, status) = issues_place(world, &key, &name).await;
+    let now = world.ports.clock.now();
+    let draft = Issue::create(
+        NewIssue {
+            id: IssueId::new(Id::new_v7(now)),
+            project_id: project,
+            organization_id: OrganizationId::new(Id::new_v7(now)),
+            project_key: &ProjectKey::new(&key),
+            issue_type: IssueType::Task,
+            title: "Publicar la aplicación",
+            description: None,
+            parent: None,
+            status: &Status { id: status, name },
+        },
+        Creation {
+            event_id: Id::new_v7(now),
+            actor: AccountId::new(Id::new_v7(now)),
+            now,
+        },
+    )
+    .unwrap();
+    let outcome = world.ports.issues.create(draft, now).await.unwrap();
+    assert!(matches!(outcome, CreateOutcome::Created(_)));
+}
+
+#[given(expr = "que otro admin está quitando el estado {string} del proyecto {string}")]
+async fn removing_elsewhere(world: &mut HttpWorld, name: String, key: String) {
+    use ceiba_issues::application::ports::{IssueRepository, ReserveOutcome};
+    use ceiba_issues::domain::ReservationId;
+    let (project, status) = issues_place(world, &key, &name).await;
+    let now = world.ports.clock.now();
+    let outcome = world
+        .ports
+        .issues
+        .reserve_retirement(project, status, ReservationId::new(Id::new_v7(now)), now)
+        .await
+        .unwrap();
+    assert!(matches!(outcome, ReserveOutcome::Reserved(_)));
+}
+
+#[then(expr = "el flujo del proyecto {string} sigue teniendo el estado {string}")]
+async fn still_has_status(world: &mut HttpWorld, key: String, name: String) {
+    let workflow = stored_workflow(world, &key).await;
+    assert!(
+        workflow
+            .statuses()
+            .iter()
+            .any(|status| status.name().as_str() == name),
+        "{name:?} is no longer in the workflow"
+    );
+}
+
+#[then(expr = "issues tiene reservado el estado quitado del proyecto {string}")]
+async fn removed_status_reserved(world: &mut HttpWorld, key: String) {
+    use ceiba_issues::application::ports::IssueRepository;
+    let project: Id = world.projects[&key].parse().unwrap();
+    let removed = world
+        .ports
+        .workflows
+        .stored_events()
+        .into_iter()
+        .find_map(|event| match event {
+            ceiba_workflow::domain::WorkflowEvent::StatusRemoved { status_id, .. } => {
+                Some(status_id)
+            }
+            _ => None,
+        })
+        .expect("no StatusRemoved");
+    let mark = world
+        .ports
+        .issues
+        .find_retirement(
+            ceiba_issues::domain::ProjectId::new(project),
+            ceiba_issues::domain::StatusId::new(removed.as_id()),
+        )
+        .await
+        .unwrap()
+        .expect("the removed status has no mark");
+    assert!(mark.reservation().is_some(), "{mark:?}");
+}

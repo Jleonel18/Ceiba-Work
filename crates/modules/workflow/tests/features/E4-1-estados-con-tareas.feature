@@ -1,5 +1,5 @@
 # language: es
-@E4-1 @pendiente
+@E4-1
 Característica: No se quita un estado mientras tenga tareas
   Como admin del proyecto
   quiero que el flujo no pierda un estado que todavía tiene tareas,

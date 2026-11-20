@@ -27,6 +27,8 @@ async fn yield_now() {
 struct State {
     workflows: Vec<Workflow>,
     events: Vec<WorkflowEvent>,
+    /// The next save fails with this message, as a database would.
+    failing_save: Option<String>,
 }
 
 /// Workflow repository kept in memory, for tests. Clones share the same
@@ -53,6 +55,34 @@ impl InMemoryWorkflowRepository {
     /// The identifiers of every stored event.
     pub fn stored_event_ids(&self) -> Vec<Id> {
         self.state().events.iter().map(WorkflowEvent::id).collect()
+    }
+
+    /// The next [`WorkflowRepository::save`] fails with this message and
+    /// stores nothing: the database is down, or the transaction went past
+    /// its time limit and was rolled back (D41).
+    pub fn fail_next_save(&self, message: &str) {
+        self.state().failing_save = Some(message.to_owned());
+    }
+
+    /// Another change of the workflow of the project was saved: its stored
+    /// revision goes up, so a save of the revision read before is stale.
+    pub fn change_meanwhile(&self, project: ProjectId) {
+        let mut state = self.state();
+        let stored = state
+            .workflows
+            .iter_mut()
+            .find(|stored| stored.project_id() == project)
+            .expect("a stored workflow");
+        *stored = Workflow::restore(
+            stored.project_id(),
+            stored.organization_id(),
+            stored.statuses().to_vec(),
+            stored.default_done(),
+            stored.board_mode(),
+            stored.revision() + 1,
+            stored.created_at(),
+            stored.updated_at(),
+        );
     }
 }
 
@@ -93,6 +123,9 @@ impl WorkflowRepository for InMemoryWorkflowRepository {
     ) -> Result<SaveOutcome, StorageError> {
         yield_now().await;
         let mut state = self.state();
+        if let Some(message) = state.failing_save.take() {
+            return Err(StorageError { message });
+        }
         let Some(stored) = state
             .workflows
             .iter_mut()

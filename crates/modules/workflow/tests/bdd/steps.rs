@@ -1,6 +1,7 @@
 //! Step definitions of the scenarios of the workflow module (E5-1).
 
 use ceiba_kernel::{IdGenerator, Language, Timestamp};
+use ceiba_workflow::application::ports::WorkflowRepository as _;
 use ceiba_workflow::application::{
     ConfigureWorkflow, PrepareProjectWorkflow, ProjectCreatedNotice, ViewWorkflow, WorkflowChange,
 };
@@ -116,6 +117,7 @@ async fn configure_as(
     ConfigureWorkflow::new(
         &world.workflows,
         &world.access,
+        &world.issues,
         &world.events,
         &world.clock,
         &world.ids,
@@ -398,6 +400,7 @@ async fn regroups(
     world.changed = Some(configure(world, &username, &key, change).await);
 }
 
+#[given(regex = r#"^que "([^"]+)" ordenó los estados del proyecto "([^"]+)" así: (.+)$"#)]
 #[when(regex = r#"^"([^"]+)" ordena los estados del proyecto "([^"]+)" así: (.+)$"#)]
 async fn reorders(world: &mut WorkflowWorld, username: String, key: String, list: String) {
     let mut order = Vec::new();
@@ -411,6 +414,7 @@ async fn reorders(world: &mut WorkflowWorld, username: String, key: String, list
 #[when(regex = r#"^"([^"]+)" quita el estado "([^"]*)" del proyecto "([^"]+)"$"#)]
 async fn removes(world: &mut WorkflowWorld, username: String, name: String, key: String) {
     let status = status_named(world, &key, &name).await;
+    world.removing = Some((project_id(world, &key), status, name));
     let change = WorkflowChange::RemoveStatus { status };
     world.changed = Some(configure(world, &username, &key, change).await);
 }
@@ -622,4 +626,123 @@ async fn no_change_event(world: &mut WorkflowWorld, key: String) {
         })
         .collect();
     assert!(changes.is_empty(), "{changes:?}");
+}
+
+// Statuses with issues (D40, D41)
+
+#[given(
+    regex = r#"^que "([^"]+)" creó en el proyecto "([^"]+)" una tarea de tipo \S+ con el título "[^"]*"$"#
+)]
+async fn created_issue(world: &mut WorkflowWorld, _username: String, key: String) {
+    // A new issue starts in the first status of the to-do group (D40).
+    let project = project_id(world, &key);
+    let workflow = world.workflows.find(project).await.unwrap().unwrap();
+    world
+        .issues
+        .add_issue(project, workflow.initial_status().id());
+}
+
+#[given(
+    expr = "que issues tiene reservado el estado {string} del proyecto {string} por otra operación"
+)]
+async fn reserved_elsewhere(world: &mut WorkflowWorld, name: String, key: String) {
+    let status = status_named(world, &key, &name).await;
+    let project = project_id(world, &key);
+    world.issues.reserved_by_someone_else(project, status);
+}
+
+#[given(
+    expr = "que issues concede la reserva del estado {string} del proyecto {string} hasta el {string}"
+)]
+async fn grants_until(world: &mut WorkflowWorld, _name: String, _key: String, until: String) {
+    world
+        .issues
+        .grant_next_until(Timestamp::parse_rfc3339(&until).unwrap());
+}
+
+#[given(expr = "que el reloj marca {string} al guardar")]
+async fn clock_at_save(world: &mut WorkflowWorld, instant: String) {
+    world.clock.set(Timestamp::parse_rfc3339(&instant).unwrap());
+}
+
+#[given(
+    expr = "que otro admin cambia el flujo del proyecto {string} justo después de que {string} reserve el estado {string}"
+)]
+async fn changed_after_reserving(
+    world: &mut WorkflowWorld,
+    key: String,
+    _username: String,
+    _name: String,
+) {
+    let project = project_id(world, &key);
+    world.issues.change_workflow_after_reserving(project);
+}
+
+#[given(
+    expr = "que la transacción de guardar el flujo del proyecto {string} tardaría 31 segundos sin el límite"
+)]
+async fn save_too_slow(world: &mut WorkflowWorld, _key: String) {
+    // The adapter rolls back a transaction that is not committed within its
+    // limit of 10 seconds (D41); its own contract checks the limit.
+    world
+        .workflows
+        .fail_next_save("the transaction went past its time limit");
+}
+
+#[given(expr = "que la base falla al guardar el flujo del proyecto {string}")]
+async fn save_fails(world: &mut WorkflowWorld, _key: String) {
+    world.workflows.fail_next_save("the database is down");
+}
+
+#[then(expr = "la operación falla por la base")]
+async fn storage_failed(world: &mut WorkflowWorld) {
+    let outcome = world.changed.as_ref().expect("no operation was attempted");
+    assert_eq!(outcome.as_ref().err(), Some(&Rejection::Storage));
+}
+
+#[then(expr = "se pidió a issues retirar el estado {string} del proyecto {string}")]
+async fn asked_to_retire(world: &mut WorkflowWorld, name: String, key: String) {
+    let (project, status, removed) = world.removing.clone().expect("no status was removed");
+    assert_eq!(
+        (removed.as_str(), project),
+        (name.as_str(), project_id(world, &key))
+    );
+    assert_eq!(world.issues.asked(), [(project, status)]);
+}
+
+#[then(expr = "no se pidió a issues retirar ningún estado")]
+async fn nothing_asked(world: &mut WorkflowWorld) {
+    let asked = world.issues.asked();
+    assert!(asked.is_empty(), "{asked:?}");
+}
+
+#[then(expr = "no se liberó la reserva")]
+async fn not_released(world: &mut WorkflowWorld) {
+    assert_eq!(
+        world.issues.granted().len(),
+        1,
+        "no reservation was granted"
+    );
+    let released = world.issues.released();
+    assert!(released.is_empty(), "{released:?}");
+}
+
+#[then(expr = "se liberó la reserva del estado {string} del proyecto {string}")]
+async fn released(world: &mut WorkflowWorld, name: String, key: String) {
+    let status = status_named(world, &key, &name).await;
+    let project = project_id(world, &key);
+    let granted = world.issues.granted();
+    assert_eq!(granted.len(), 1, "{granted:?}");
+    assert_eq!(world.issues.released(), [(project, status, granted[0])]);
+}
+
+#[then(expr = "no se emite el evento {string}")]
+async fn no_event(world: &mut WorkflowWorld, name: String) {
+    let events: Vec<WorkflowEvent> = world
+        .events
+        .published()
+        .into_iter()
+        .filter(|event| event.name() == name)
+        .collect();
+    assert!(events.is_empty(), "{events:?}");
 }

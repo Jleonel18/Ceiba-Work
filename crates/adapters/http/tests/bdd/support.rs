@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use ceiba_http::{IdentityPorts, ProjectPorts, WorkflowPorts};
@@ -19,7 +19,10 @@ use ceiba_identity::testing::{
     InMemoryKnownDeviceRepository, InMemoryLoginAttemptRepository, InMemoryOrganizationRepository,
     InMemoryPasswordResetRepository, InMemorySessionRepository,
 };
-use ceiba_integration::{IdentityOrganizationAccess, ProjectsWorkflowAccess};
+use ceiba_integration::{
+    IdentityOrganizationAccess, IssuesStatusRetirement, ProjectsWorkflowAccess,
+};
+use ceiba_issues::testing::InMemoryIssueRepository;
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
 use ceiba_projects::application::ports::{
     CodeGenerationError, EventPublisher as ProjectEventPublisher, ProjectCodeGenerator,
@@ -37,16 +40,17 @@ use ceiba_workflow::testing::InMemoryWorkflowRepository;
 /// whoever runs the server, never the client.
 pub const STORAGE_FAILURE: &str = "connection to 10.0.0.5:5432 refused (secret-detail)";
 
-/// A clock stopped at the instant the scenario sets.
-#[derive(Debug)]
+/// A clock stopped at the instant the scenario sets. Clones share the same
+/// time.
+#[derive(Debug, Clone)]
 pub struct FixedClock {
-    now: Mutex<Timestamp>,
+    now: Arc<Mutex<Timestamp>>,
 }
 
 impl Default for FixedClock {
     fn default() -> Self {
         Self {
-            now: Mutex::new(Timestamp::UNIX_EPOCH),
+            now: Arc::new(Mutex::new(Timestamp::UNIX_EPOCH)),
         }
     }
 }
@@ -174,6 +178,11 @@ impl WorkflowEventPublisher for RecordingWorkflowEvents {
         Ok(())
     }
 }
+
+/// What workflow asks of issues before removing a status: the bridge of
+/// `ceiba-integration` over in-memory issues, on the clock of the API
+/// (D41).
+pub type TestStatusRetirement = IssuesStatusRetirement<InMemoryIssueRepository, FixedClock, NewIds>;
 
 /// What workflow asks of projects: the bridge of `ceiba-integration` over
 /// the same in-memory projects the API uses.
@@ -356,6 +365,8 @@ pub struct TestPorts {
     pub project_codes: QueuedProjectCodeGenerator,
     pub workflows: InMemoryWorkflowRepository,
     pub workflow_access: TestWorkflowAccess,
+    pub issues: InMemoryIssueRepository,
+    pub status_retirement: TestStatusRetirement,
     pub workflow_events: RecordingWorkflowEvents,
 }
 
@@ -367,6 +378,9 @@ impl Default for TestPorts {
         let access = IdentityOrganizationAccess::new(accounts.inner.clone(), organizations.clone());
         let projects = InMemoryProjectRepository::default();
         let workflow_access = ProjectsWorkflowAccess::new(projects.clone(), access.clone());
+        let clock = FixedClock::default();
+        let issues = InMemoryIssueRepository::new();
+        let status_retirement = IssuesStatusRetirement::new(issues.clone(), clock.clone(), NewIds);
         Self {
             accounts,
             organizations,
@@ -378,7 +392,7 @@ impl Default for TestPorts {
             tokens: FakeSessionTokens::default(),
             team_codes: QueuedTeamCodeGenerator::default(),
             events: RecordingEventPublisher::default(),
-            clock: FixedClock::default(),
+            clock,
             ids: NewIds,
             projects,
             access,
@@ -386,6 +400,8 @@ impl Default for TestPorts {
             project_codes: QueuedProjectCodeGenerator::default(),
             workflows: InMemoryWorkflowRepository::new(),
             workflow_access,
+            issues,
+            status_retirement,
             workflow_events: RecordingWorkflowEvents::default(),
         }
     }
@@ -466,6 +482,7 @@ impl ProjectPorts for TestPorts {
 impl WorkflowPorts for TestPorts {
     type Workflows = InMemoryWorkflowRepository;
     type WorkflowAccess = TestWorkflowAccess;
+    type StatusRetirement = TestStatusRetirement;
     type WorkflowEvents = RecordingWorkflowEvents;
 
     fn workflows(&self) -> &Self::Workflows {
@@ -473,6 +490,9 @@ impl WorkflowPorts for TestPorts {
     }
     fn workflow_access(&self) -> &Self::WorkflowAccess {
         &self.workflow_access
+    }
+    fn status_retirement(&self) -> &Self::StatusRetirement {
+        &self.status_retirement
     }
     fn workflow_events(&self) -> &Self::WorkflowEvents {
         &self.workflow_events

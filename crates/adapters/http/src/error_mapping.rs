@@ -533,6 +533,8 @@ impl From<ConfigureWorkflowError> for ApiError {
             ConfigureWorkflowError::NotPrepared => workflow_not_prepared(),
             ConfigureWorkflowError::Violation(violation) => violation.into(),
             ConfigureWorkflowError::Changed => changed_meanwhile(),
+            // Move its issues first (E4-3, D40, D41).
+            ConfigureWorkflowError::StatusHasIssues => conflict("status_has_issues"),
             ConfigureWorkflowError::Storage(error) => error.into(),
         }
     }

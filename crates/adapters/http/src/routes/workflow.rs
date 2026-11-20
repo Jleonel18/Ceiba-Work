@@ -99,6 +99,7 @@ async fn change<P: WorkflowPorts>(
     let workflow = ConfigureWorkflow::new(
         ports.workflows(),
         ports.workflow_access(),
+        ports.status_retirement(),
         ports.workflow_events(),
         ports.clock(),
         ports.ids(),

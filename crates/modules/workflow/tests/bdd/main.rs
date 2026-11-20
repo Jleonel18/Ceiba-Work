@@ -15,13 +15,13 @@ use ceiba_workflow::application::{
     ConfigureWorkflowError, ProjectCreatedNotice, ViewWorkflowError,
 };
 use ceiba_workflow::domain::{
-    AccountId, OrganizationId, ProjectId, StatusCategory, StatusNameViolation, Workflow,
+    AccountId, OrganizationId, ProjectId, StatusCategory, StatusId, StatusNameViolation, Workflow,
     WorkflowViolation,
 };
 use ceiba_workflow::testing::InMemoryWorkflowRepository;
 use cucumber::World;
 use cucumber::tag::Ext as _;
-use support::{FakeProjectAccess, FixedClock, RecordingEventPublisher};
+use support::{FakeIssues, FakeProjectAccess, FixedClock, RecordingEventPublisher};
 
 /// State shared by the steps of one scenario. Cucumber builds a fresh one
 /// per scenario, so scenarios never leak state into each other.
@@ -29,6 +29,7 @@ use support::{FakeProjectAccess, FixedClock, RecordingEventPublisher};
 pub struct WorkflowWorld {
     pub workflows: InMemoryWorkflowRepository,
     pub access: FakeProjectAccess,
+    pub issues: FakeIssues,
     pub events: RecordingEventPublisher,
     pub clock: FixedClock,
     pub ids: UuidV7Generator<SystemClock>,
@@ -45,16 +46,21 @@ pub struct WorkflowWorld {
     pub changed: Option<Result<Workflow, Rejection>>,
     /// What the changes attempted at the same time answered.
     pub simultaneous: Vec<Result<Workflow, Rejection>>,
+    /// The status the last removal was about, with its name.
+    pub removing: Option<(ProjectId, StatusId, String)>,
 }
 
 impl Default for WorkflowWorld {
     fn default() -> Self {
         let ids = UuidV7Generator::new(SystemClock);
+        let workflows = InMemoryWorkflowRepository::new();
+        let clock = FixedClock::default();
         Self {
-            workflows: InMemoryWorkflowRepository::new(),
+            issues: FakeIssues::new(clock.clone(), workflows.clone()),
+            workflows,
             access: FakeProjectAccess::default(),
             events: RecordingEventPublisher::default(),
-            clock: FixedClock::default(),
+            clock,
             organization: OrganizationId::new(ceiba_kernel::IdGenerator::generate(&ids)),
             ids,
             accounts: HashMap::new(),
@@ -62,6 +68,7 @@ impl Default for WorkflowWorld {
             viewed: None,
             changed: None,
             simultaneous: Vec::new(),
+            removing: None,
         }
     }
 }
@@ -75,6 +82,9 @@ pub enum Rejection {
     NotPrepared,
     Violation(WorkflowViolation),
     Changed,
+    StatusHasIssues,
+    /// The storage failed: the reason is not something a person decides.
+    Storage,
 }
 
 impl Rejection {
@@ -85,6 +95,7 @@ impl Rejection {
             "no tiene permiso" => Self::NotAllowed,
             "el proyecto no se encuentra" => Self::NotFound,
             "el flujo cambió mientras tanto" => Self::Changed,
+            "el estado tiene tareas" => Self::StatusHasIssues,
             "ya hay un estado con ese nombre" => Self::Violation(V::NameTaken),
             "el nombre del estado está vacío" => {
                 Self::Violation(V::Name(StatusNameViolation::Empty))
@@ -133,7 +144,8 @@ impl From<ConfigureWorkflowError> for Rejection {
             ConfigureWorkflowError::NotPrepared => Self::NotPrepared,
             ConfigureWorkflowError::Violation(violation) => Self::Violation(violation),
             ConfigureWorkflowError::Changed => Self::Changed,
-            ConfigureWorkflowError::Storage(error) => panic!("storage failed: {error:?}"),
+            ConfigureWorkflowError::StatusHasIssues => Self::StatusHasIssues,
+            ConfigureWorkflowError::Storage(_) => Self::Storage,
         }
     }
 }
