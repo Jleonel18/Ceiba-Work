@@ -170,13 +170,36 @@ impl App {
             }
             Err(_) => {
                 // A board already shown stays, with the notice that asked
-                // for it again.
+                // for it again; while a column is being removed it is read
+                // again, within the same reads (D42).
                 if !matches!(board.workflow, Loadable::Loaded(_)) {
                     board.workflow = Loadable::Failed;
+                    return Vec::new();
                 }
-                Vec::new()
+                board
+                    .poll_retiring(wait)
+                    .map(|(wait, millis)| Command::Wait(wait, millis))
+                    .into_iter()
+                    .collect()
             }
         }
+    }
+
+    /// After a change that did not read the board: while a column is being
+    /// removed, it is asked for again (D42).
+    fn keep_polling(&mut self) -> Vec<Command> {
+        let wait = self.ticket();
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        if board.loading.is_some() || board.waiting.is_some() || board.is_saving() {
+            return Vec::new();
+        }
+        board
+            .poll_retiring(wait)
+            .map(|(wait, millis)| Command::Wait(wait, millis))
+            .into_iter()
+            .collect()
     }
 
     pub(super) fn waited(&mut self, ticket: Ticket) -> Vec<Command> {
@@ -651,11 +674,11 @@ impl App {
         if let Some(name_error) = StatusNameError::of(error.code()) {
             if adding && let Some(form) = &mut board.adding {
                 form.error = Some(name_error);
-                return Vec::new();
+                return self.keep_polling();
             }
             if renaming && let Some(renaming) = &mut board.renaming {
                 renaming.error = Some(name_error);
-                return Vec::new();
+                return self.keep_polling();
             }
         }
         // Kept to tell, when the board is read again, whether it was saved.
@@ -722,7 +745,7 @@ impl App {
                 page.board.out_of_date = true;
                 self.load_board()
             }
-            _ => Vec::new(),
+            _ => self.keep_polling(),
         }
     }
 }
