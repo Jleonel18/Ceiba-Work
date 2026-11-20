@@ -82,9 +82,9 @@ pub trait ProjectPorts: IdentityPorts {
 /// `ProjectAccess` is where workflow meets projects: the composition root
 /// plugs in the bridge of `ceiba-integration` over projects' repositories.
 ///
-/// `StatusRetirement` is where workflow meets issues: before removing a
-/// status, the bridge of `ceiba-integration` asks issues to reserve it if
-/// it has no issues (D41).
+/// `StatusRetirement` is where workflow meets issues: once a status is
+/// marked as retiring, the bridge of `ceiba-integration` asks issues to
+/// retire it for that mark if it has no issues (D42).
 pub trait WorkflowPorts: ProjectPorts {
     type Workflows: WorkflowRepository + Send + Sync;
     type WorkflowAccess: ProjectAccess + Send + Sync;

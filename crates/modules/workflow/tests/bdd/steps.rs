@@ -733,7 +733,7 @@ async fn mark(world: &mut WorkflowWorld, username: &str, key: &str, name: &str) 
     let event = workflow.begin_removal(status, change).unwrap();
     let saved = world
         .workflows
-        .save(&workflow, &[event.clone()])
+        .save(&workflow, std::slice::from_ref(&event))
         .await
         .unwrap();
     assert_eq!(saved, SaveOutcome::Saved);

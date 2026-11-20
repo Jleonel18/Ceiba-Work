@@ -97,8 +97,8 @@ impl PostgresStorage {
         PostgresSessionRepository::new(self.pool.clone())
     }
 
-    /// The issues of each project, their numbers and the marks of the
-    /// statuses being removed (E4-1, D40, D41). They refer to projects,
+    /// The issues of each project, their numbers and the decisions about
+    /// the statuses being removed (E4-1, D40, D42). They refer to projects,
     /// organizations, statuses and accounts only by their identifiers.
     pub fn issues(&self) -> PostgresIssueRepository {
         PostgresIssueRepository::new(self.pool.clone())

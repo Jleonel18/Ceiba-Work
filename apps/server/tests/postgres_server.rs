@@ -818,7 +818,7 @@ async fn a_new_project_gets_its_workflow_in_the_language_it_was_created_in() {
 
 /// A founded organization with one project whose workflow is prepared, and
 /// a status "Review" added to it through the API: what the tests of
-/// removing statuses start from (D41).
+/// removing statuses start from (D42).
 struct ProjectWithReview {
     organization: String,
     project: WorkflowProjectId,
