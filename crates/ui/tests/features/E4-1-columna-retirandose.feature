@@ -124,3 +124,14 @@ Característica: Una columna que se está quitando se ve en el tablero
     Y llegan las respuestas del servidor
     Y pasa un momento
     Entonces el tablero se ha pedido 2 veces
+
+  Escenario: Tras un aviso, una lectura que falla no detiene las lecturas automáticas
+    Dado que el servidor responde que el estado "En curso" se está retirando al renombrarlo
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y elige «Renombrar» en el menú de la columna "En curso"
+    Y escribe "Haciendo" como nuevo nombre
+    Y el servidor no responde a la siguiente lectura del tablero
+    Y guarda el nombre
+    Y pasa un momento
+    Entonces el tablero se ha pedido 3 veces
