@@ -3,14 +3,15 @@
 mod account;
 mod board;
 mod entry;
+mod issues;
 mod members;
 mod organization;
 
 use crate::gateway::{
-    AccountId, GatewayError, IssuedResetCode, Me, MyOrganization, NewAccount, NewOrganization,
-    NewProject, OpenedProject, OrganizationId, OrganizationMember, ProjectId, ProjectMembership,
-    ProjectRole, ProjectSummary, SessionId, SessionInfo, StatusGroup, StatusId, Workflow,
-    WorkflowChange,
+    AccountId, BoardIssue, GatewayError, IssueId, IssueType, IssuedResetCode, Me, MyOrganization,
+    NewAccount, NewIssue, NewOrganization, NewProject, OpenedProject, OrganizationId,
+    OrganizationMember, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, SessionId,
+    SessionInfo, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -145,6 +146,15 @@ pub enum Msg {
     GroupChosen(StatusId, StatusGroup),
     MakeDefaultDonePressed(StatusId),
     RemoveColumnPressed(StatusId),
+    /// The issues on the board (E4-1, D44).
+    RetryIssuesPressed,
+    NewIssuePressed,
+    NewIssueTypeChosen(IssueType),
+    NewIssueTitleTyped(String),
+    NewIssueDescriptionTyped(String),
+    NewIssueParentChosen(Option<IssueId>),
+    NewIssueSubmitted,
+    NewIssueCancelled,
     /// «Terminar de quitar» on a column being removed (D42).
     FinishRemovalPressed(StatusId),
     /// The wait of a `Command::Wait` is over.
@@ -219,6 +229,8 @@ pub enum Msg {
     Created(Ticket, Result<ProjectId, GatewayError>),
     WorkflowLoaded(Ticket, Result<Workflow, GatewayError>),
     WorkflowChanged(Ticket, Result<Workflow, GatewayError>),
+    IssuesLoaded(Ticket, Result<Vec<BoardIssue>, GatewayError>),
+    IssueCreated(Ticket, Result<BoardIssue, GatewayError>),
 }
 
 impl Msg {
@@ -291,6 +303,8 @@ pub enum Command {
     JoinProject(Ticket, OrganizationId, String),
     LoadWorkflow(Ticket, OrganizationId, ProjectId),
     ChangeWorkflow(Ticket, OrganizationId, ProjectId, WorkflowChange),
+    LoadIssues(Ticket, OrganizationId, ProjectId),
+    CreateIssue(Ticket, OrganizationId, ProjectId, NewIssue),
     /// Wait `millis` milliseconds, then send `Msg::Waited`. The shell does
     /// it: `perform` has no clock.
     Wait(Ticket, u32),
@@ -334,6 +348,9 @@ pub struct App {
     /// project (E5-1): the answer of one sent from a page that was left
     /// still says the board of that project may have changed.
     sent_changes: Vec<(Ticket, ProjectId, WorkflowChange)>,
+    /// The issues sent to be created and not answered yet, with their
+    /// project (E4-1, D44), for the same reason.
+    sent_issues: Vec<(Ticket, ProjectId)>,
 }
 
 impl App {
@@ -363,6 +380,7 @@ impl App {
             next_ticket: 0,
             session_began: 0,
             sent_changes: Vec::new(),
+            sent_issues: Vec::new(),
         };
         (app, vec![Command::LoadServer])
     }
@@ -594,6 +612,24 @@ impl App {
             Msg::Waited(ticket) => self.waited(ticket),
             Msg::WorkflowLoaded(ticket, answer) => self.workflow_loaded(ticket, answer),
             Msg::WorkflowChanged(ticket, answer) => self.workflow_changed(ticket, answer),
+            Msg::IssuesLoaded(ticket, answer) => self.issues_loaded(ticket, answer),
+            Msg::IssueCreated(ticket, answer) => self.issue_created(ticket, answer),
+            Msg::RetryIssuesPressed => self.load_issues(),
+            Msg::NewIssuePressed => self.open_new_issue(),
+            Msg::NewIssueTypeChosen(issue_type) => self.choose_issue_type(issue_type),
+            Msg::NewIssueTitleTyped(title) => self.edit_new_issue(|form| {
+                form.title = title;
+                form.title_error = None;
+            }),
+            Msg::NewIssueDescriptionTyped(description) => {
+                self.edit_new_issue(|form| form.description = description)
+            }
+            Msg::NewIssueParentChosen(parent) => self.edit_new_issue(|form| {
+                form.parent = parent;
+                form.parent_error = None;
+            }),
+            Msg::NewIssueSubmitted => self.submit_new_issue(),
+            Msg::NewIssueCancelled => self.close_new_issue(),
             Msg::UsernameChanged(username) => {
                 if let Screen::Login(form) = &mut self.screen {
                     form.username = username;

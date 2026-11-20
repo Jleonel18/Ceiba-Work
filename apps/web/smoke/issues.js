@@ -1,0 +1,94 @@
+// Browser smoke test of the issues on the board (E4-1, D44), on the mounted
+// page, at the width of a computer (1280 × 800) and of a phone (390 × 844).
+//
+// It checks what the scenarios of `ceiba-ui` cannot: that the modal of a new
+// issue opens, stays inside the screen and creates the issue against the
+// real server, that the card shows up in the first to-do column with its
+// key, and that a subtask shows its parent.
+//
+// Needs a server on a new, empty database, serving the built interface, as
+// `board.js` does (see there); it founds the organization itself, so it runs
+// once per database.
+const { chromium } = require('playwright');
+
+const BASE = 'http://127.0.0.1:8080';
+const OUT = process.argv[2] || '.';
+const failures = [];
+const check = (ok, what) => { if (!ok) failures.push(what); console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); };
+
+// The keys of the cards of a column, in order.
+const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .card .key`).allInnerTexts();
+
+(async () => {
+  const browser = await chromium.launch();
+  const api = await browser.newContext();
+  let r = await api.request.post(`${BASE}/api/v1/organizations`, { data: {
+    organization_name: 'Taller Norte', username: 'lucia.m', email: 'lucia@example.com', password: 'Clave-segura-1',
+  } });
+  check(r.status() === 201, `found the organization (${r.status()})`);
+  const org = (await r.json()).organization_id;
+
+  for (const [tag, options] of [
+    ['computer', { viewport: { width: 1280, height: 800 }, locale: 'es-ES' }],
+    ['phone', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'es-ES' }],
+  ]) {
+    const context = await browser.newContext(options);
+    r = await context.request.post(`${BASE}/api/v1/sessions`, { data: { username: 'lucia.m', password: 'Clave-segura-1' } });
+    check(r.status() === 201 || r.status() === 200, `${tag}: sign in (${r.status()})`);
+    const key = tag === 'computer' ? 'PC' : 'MOV';
+    r = await context.request.post(`${BASE}/api/v1/organizations/${org}/projects`, { data: {
+      name: `Portal ${tag}`, key, template: 'scrum', language: 'es',
+    } });
+    check(r.status() === 201, `${tag}: create the project (${r.status()})`);
+    const project = (await r.json()).project_id;
+
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${BASE}/projects/${project}`);
+    await page.waitForSelector('.kcol[data-status]', { timeout: 15000 });
+    // The workflow is prepared by a reaction: wait for its columns.
+    check((await page.locator('.kcol .kcol-empty').count()) === 3, `${tag}: every column says it has no issues`);
+
+    // An epic, then a story under it, then a subtask of the story.
+    for (const [type, title, parent] of [
+      ['Épica', 'Acceso', null],
+      ['Historia', 'Iniciar sesión con correo', `${key}-1`],
+      ['Subtarea', 'Pantalla de acceso', `${key}-2`],
+    ]) {
+      await page.getByRole('button', { name: 'Nueva tarea' }).click();
+      await page.waitForSelector('dialog[open] #issue-title-input');
+      await page.locator('dialog[open] .seg.types label', { hasText: type }).click();
+      await page.fill('#issue-title-input', title);
+      if (parent) {
+        const value = await page.locator('#issue-parent option', { hasText: parent }).getAttribute('value');
+        await page.selectOption('#issue-parent', value);
+      }
+      if (type === 'Subtarea') {
+        const box = await page.locator('dialog[open]').boundingBox();
+        const viewport = page.viewportSize();
+        check(box.x >= 0 && box.x + box.width <= viewport.width, `${tag}: the modal is inside the screen`);
+        await page.screenshot({ path: `${OUT}/issues-modal-${tag}.png` });
+      }
+      await page.locator('dialog[open] button[type=submit]').click();
+      await page.waitForSelector('dialog[open]', { state: 'detached' });
+    }
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 3);
+    check(JSON.stringify(await cards(page, 'Por hacer')) === JSON.stringify([`${key}-1`, `${key}-2`, `${key}-3`]), `${tag}: the cards are in «Por hacer», by number`);
+    check((await page.locator('.card', { hasText: `${key}-3` }).locator('.card-parent').innerText()).includes(`${key}-2`), `${tag}: the subtask shows its parent`);
+    check((await page.locator('.notice').first().innerText()).includes(`${key}-3`), `${tag}: the notice tells the issue created`);
+    const width = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+    check(width, `${tag}: the page does not scroll sideways`);
+    await page.screenshot({ path: `${OUT}/issues-board-${tag}.png` });
+
+    // After reading again, the issues are still there.
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 3);
+    check(true, `${tag}: the issues survive a reload`);
+    check(errors.length === 0, `${tag}: no errors on the page ${errors.join(' | ')}`);
+    await context.close();
+  }
+  await browser.close();
+  console.log(failures.length ? `\n${failures.length} failed` : '\nall passed');
+  process.exit(failures.length ? 1 : 0);
+})();

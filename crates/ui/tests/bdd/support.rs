@@ -10,7 +10,9 @@ use ceiba_ui::gateway::{
     OrganizationRole, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
     SessionId, SessionInfo, SessionStatus,
 };
-use ceiba_ui::gateway::{BoardStatus, StatusGroup, StatusId, Workflow, WorkflowChange};
+use ceiba_ui::gateway::{
+    BoardIssue, BoardStatus, IssueId, NewIssue, StatusGroup, StatusId, Workflow, WorkflowChange,
+};
 use ceiba_ui::{Clipboard, Language, Storage};
 
 /// The password every account of the scenarios has unless one is given.
@@ -47,6 +49,8 @@ pub enum Call {
     RegenerateProjectCode,
     Workflow,
     ChangeWorkflow,
+    ListIssues,
+    CreateIssue,
 }
 
 /// The account of a username, as the fake API names it: `id-<username>`,
@@ -93,6 +97,10 @@ pub struct FakeProject {
     /// Its workflow: the columns of its board (E5-1). `None` while the
     /// server is still preparing it (D37).
     pub workflow: Option<Workflow>,
+    /// Its issues, by number (E4-1, D43).
+    pub issues: Vec<BoardIssue>,
+    /// The next number of an issue.
+    pub next_issue: u32,
 }
 
 /// The columns of the Scrum template, named in `language` (D37).
@@ -151,6 +159,8 @@ pub struct FakeServer {
     pub lost: RefCell<Vec<Call>>,
     /// The language the last request to create a project carried (D37).
     pub created_in: RefCell<Option<Language>>,
+    /// Every issue asked to be created, refused or not (E4-1).
+    pub issue_requests: RefCell<Vec<NewIssue>>,
     /// Every change of a workflow asked for, refused or not (E5-1).
     pub workflow_changes: RefCell<Vec<WorkflowChange>>,
     /// The statuses that have issues: removing one brings it back to the
@@ -223,6 +233,8 @@ impl FakeServer {
             members: HashMap::new(),
             removed: HashSet::new(),
             workflow: Some(workflow),
+            issues: Vec::new(),
+            next_issue: 1,
         });
         id
     }
@@ -918,6 +930,60 @@ impl Gateway for FakeServer {
         let code = Self::generated(&self.next_project_code, "RRRR-TTTT-YYYY".to_owned());
         self.with_project_id(project, |found| found.code = Some(code.clone()));
         Ok(code)
+    }
+
+    async fn list_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<BoardIssue>, GatewayError> {
+        self.enter(Call::ListIssues)?;
+        self.project_role(organization, project)?;
+        Ok(self.with_project_id(project, |found| found.issues.clone()))
+    }
+
+    /// Creates it in the first to-do status, with the rules of the domain
+    /// the form does not repeat left to [`FakeServer::fail_next`] (D34).
+    async fn create_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &NewIssue,
+    ) -> Result<BoardIssue, GatewayError> {
+        self.issue_requests.borrow_mut().push(issue.clone());
+        self.enter(Call::CreateIssue)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let id = IssueId(self.new_id());
+        let created = self.with_project_id(project, |found| {
+            let workflow = found
+                .workflow
+                .as_ref()
+                .ok_or_else(|| Self::code("workflow_not_prepared"))?;
+            let status = workflow
+                .statuses
+                .iter()
+                .find(|column| column.group == StatusGroup::ToDo && !column.retiring)
+                .map(|column| column.id.clone())
+                .ok_or_else(|| Self::code("workflow_not_prepared"))?;
+            let number = found.next_issue;
+            found.next_issue += 1;
+            let created = BoardIssue {
+                id,
+                key: format!("{}-{number}", found.key),
+                number,
+                issue_type: issue.issue_type,
+                title: issue.title.trim().to_owned(),
+                status,
+                parent: issue.parent.clone(),
+            };
+            found.issues.push(created.clone());
+            Ok(created)
+        })?;
+        self.answer(Call::CreateIssue)?;
+        Ok(created)
     }
 
     async fn workflow(

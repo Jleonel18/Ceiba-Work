@@ -84,6 +84,14 @@ impl App {
     }
 
     pub(super) fn load_board(&mut self) -> Vec<Command> {
+        let mut commands = self.load_workflow();
+        // The issues come with the board (D44).
+        commands.extend(self.load_issues());
+        commands
+    }
+
+    /// Asks for the workflow of the project open, without its issues.
+    pub(super) fn load_workflow(&mut self) -> Vec<Command> {
         let Some(organization) = self.organization() else {
             return Vec::new();
         };
@@ -146,11 +154,14 @@ impl App {
                 board.out_of_date = false;
                 board.attempts = 0;
                 board.drop_stale_editors();
-                board
+                let mut commands: Vec<Command> = board
                     .poll_retiring(wait)
                     .map(|(wait, millis)| Command::Wait(wait, millis))
                     .into_iter()
-                    .collect()
+                    .collect();
+                // It may have been read before a status an issue is in.
+                commands.extend(self.read_unknown_statuses());
+                commands
             }
             Err(error) if error.code() == Some("workflow_not_prepared") => {
                 // The reaction to `ProjectCreated` has not run yet (D37):
@@ -176,6 +187,10 @@ impl App {
                     board.workflow = Loadable::Failed;
                     return Vec::new();
                 }
+                // An issue still has no column: said, with «Reintentar» (D44).
+                if board.has_unknown_statuses() {
+                    board.mark_unknown_column();
+                }
                 board
                     .poll_retiring(wait)
                     .map(|(wait, millis)| Command::Wait(wait, millis))
@@ -195,6 +210,15 @@ impl App {
         if board.waiting.is_some() || board.is_busy() {
             return Vec::new();
         }
+        // An issue that arrived in an unknown status while the change was
+        // on its way is checked now (D44).
+        let reading = self.read_unknown_statuses();
+        if !reading.is_empty() {
+            return reading;
+        }
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
         board
             .poll_retiring(wait)
             .map(|(wait, millis)| Command::Wait(wait, millis))
@@ -234,6 +258,7 @@ impl App {
             return None;
         }
         board.attempts = 0;
+        board.unknown_reads = 0;
         if gave_up {
             board.notice = Some(BoardNotice::Preparing { gave_up: false });
         }
@@ -663,10 +688,12 @@ impl App {
                 if shown.as_ref().is_some_and(|shown| shown.default_done) {
                     board.notice = Some(BoardNotice::NewDefaultDone);
                 }
-                return polling
+                let mut commands: Vec<Command> = polling
                     .map(|(wait, millis)| Command::Wait(wait, millis))
                     .into_iter()
                     .collect();
+                commands.extend(self.read_unknown_statuses());
+                return commands;
             }
             Err(error) => error,
         };

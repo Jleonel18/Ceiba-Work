@@ -9,7 +9,10 @@ use ceiba_ui::gateway::{
     OrganizationRole, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
     SessionId, SessionInfo, SessionStatus,
 };
-use ceiba_ui::gateway::{BoardStatus, StatusGroup, StatusId, Workflow, WorkflowChange};
+use ceiba_ui::gateway::{
+    BoardIssue, BoardStatus, IssueId, IssueType, NewIssue, StatusGroup, StatusId, Workflow,
+    WorkflowChange,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::JsCast;
@@ -729,5 +732,84 @@ impl Gateway for HttpGateway {
         };
         let body = body.map(|body| body.to_string());
         read::<WorkflowBody>(&send(method, &path, body).await?)?.workflow()
+    }
+
+    async fn list_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<BoardIssue>, GatewayError> {
+        let path = project_path(organization, project, "/issues");
+        read::<IssuesBody>(&send("GET", &path, None).await?)?
+            .issues
+            .into_iter()
+            .map(IssueBody::issue)
+            .collect()
+    }
+
+    async fn create_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &NewIssue,
+    ) -> Result<BoardIssue, GatewayError> {
+        let path = project_path(organization, project, "/issues");
+        let body = serde_json::json!({
+            "type": issue_type_text(issue.issue_type),
+            "title": issue.title,
+            "description": issue.description,
+            "parent_id": issue.parent.as_ref().map(|parent| parent.0.as_str()),
+        });
+        read::<IssueBody>(&send("POST", &path, Some(body.to_string())).await?)?.issue()
+    }
+}
+
+/// The issues as the API writes them (D43).
+#[derive(Deserialize)]
+struct IssuesBody {
+    issues: Vec<IssueBody>,
+}
+
+#[derive(Deserialize)]
+struct IssueBody {
+    issue_id: String,
+    key: String,
+    number: u32,
+    #[serde(rename = "type")]
+    issue_type: String,
+    title: String,
+    status_id: String,
+    parent_id: Option<String>,
+}
+
+impl IssueBody {
+    fn issue(self) -> Result<BoardIssue, GatewayError> {
+        let issue_type = match self.issue_type.as_str() {
+            "epic" => IssueType::Epic,
+            "story" => IssueType::Story,
+            "task" => IssueType::Task,
+            "bug" => IssueType::Bug,
+            "subtask" => IssueType::Subtask,
+            _ => return Err(unreadable()),
+        };
+        Ok(BoardIssue {
+            id: IssueId(self.issue_id),
+            key: self.key,
+            number: self.number,
+            issue_type,
+            title: self.title,
+            status: StatusId(self.status_id),
+            parent: self.parent_id.map(IssueId),
+        })
+    }
+}
+
+fn issue_type_text(issue_type: IssueType) -> &'static str {
+    match issue_type {
+        IssueType::Epic => "epic",
+        IssueType::Story => "story",
+        IssueType::Task => "task",
+        IssueType::Bug => "bug",
+        IssueType::Subtask => "subtask",
     }
 }

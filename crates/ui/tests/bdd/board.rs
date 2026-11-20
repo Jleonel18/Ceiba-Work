@@ -228,6 +228,29 @@ fn someone_moves(world: &mut UiWorld, name: String, before: String) {
     });
 }
 
+#[when(
+    regex = r#"^otra persona añade en el servidor la columna "([^"]*)" por hacer delante de "([^"]*)"$"#
+)]
+fn someone_adds(world: &mut UiWorld, name: String, before: String) {
+    let id = StatusId(world.server.new_id());
+    world.server.with_project(KEY, |project| {
+        let statuses = &mut project.workflow.as_mut().expect("a workflow").statuses;
+        let to = statuses
+            .iter()
+            .position(|column| column.name == before)
+            .expect("the column before");
+        statuses.insert(
+            to,
+            BoardStatus {
+                id,
+                name,
+                group: StatusGroup::ToDo,
+                retiring: false,
+            },
+        );
+    });
+}
+
 #[when(regex = r#"^otra persona renombra en el servidor la columna "([^"]*)" como "([^"]*)"$"#)]
 fn someone_renames(world: &mut UiWorld, name: String, new_name: String) {
     world.server.with_project(KEY, |project| {
