@@ -11,7 +11,9 @@
 
 use std::future::Future;
 
-use crate::domain::{AccountId, OrganizationId, ProjectId, Workflow, WorkflowEvent};
+use crate::domain::{
+    AccountId, OrganizationId, ProjectId, RetirementMark, StatusId, Workflow, WorkflowEvent,
+};
 
 /// Failure of the storage behind a port (database down, disk full...).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,4 +120,34 @@ pub trait EventPublisher {
         &self,
         event: WorkflowEvent,
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
+}
+
+/// The decision of the issues module when asked to retire a status for a
+/// mark (D42). It decides once per mark: asking again with the same mark
+/// answers the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retirement {
+    /// No issue of the project that is seen was in the status: none will go
+    /// into it any more. The status can be removed.
+    Retired,
+    /// Some issue of the project that is seen is in the status: the status
+    /// goes back to the workflow.
+    HasIssues,
+    /// The issues module already decided for a later mark of the status:
+    /// this one belongs to a removal that was undone meanwhile.
+    Superseded,
+}
+
+/// Whether a status may be removed because no issue is in it, and the
+/// guarantee that none goes into it after (D42). Issues belong to the issues
+/// module, so this module asks it through this port; the composition root
+/// implements it with that module's use case. It counts the issues and
+/// decides in one atomic operation.
+pub trait StatusRetirement {
+    fn retire(
+        &self,
+        project: ProjectId,
+        status: StatusId,
+        mark: RetirementMark,
+    ) -> impl Future<Output = Result<Retirement, StorageError>> + Send;
 }

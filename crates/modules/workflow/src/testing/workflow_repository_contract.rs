@@ -160,8 +160,25 @@ pub async fn the_order_and_the_default_done_status_are_kept<R: WorkflowRepositor
         .save(&workflow, std::slice::from_ref(&regrouped))
         .await
         .unwrap();
+    // Removing a status: first it is stored as retiring, with its mark
+    // (D42), then it leaves the workflow.
     let removed_id = workflow.statuses()[1].id();
-    let removed = workflow.remove_status(removed_id, change()).unwrap();
+    let retiring = workflow.begin_removal(removed_id, change()).unwrap();
+    repository
+        .save(&workflow, std::slice::from_ref(&retiring))
+        .await
+        .unwrap();
+    let found = repository
+        .find(workflow.project_id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(found, workflow);
+    let mark = found.status(removed_id).unwrap().retiring().unwrap();
+    assert_eq!(mark.revision(), 6);
+    let removed = workflow
+        .complete_removal(removed_id, mark, change())
+        .unwrap();
     repository
         .save(&workflow, std::slice::from_ref(&removed))
         .await
@@ -174,7 +191,7 @@ pub async fn the_order_and_the_default_done_status_are_kept<R: WorkflowRepositor
         .unwrap();
     assert_eq!(found, workflow);
     assert_eq!(found.default_done(), released);
-    assert_eq!(found.revision(), 6);
+    assert_eq!(found.revision(), 7);
 }
 
 pub async fn a_save_from_a_stale_copy_stores_nothing<R: WorkflowRepository>(

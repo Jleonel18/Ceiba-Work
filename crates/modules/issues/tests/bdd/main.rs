@@ -1,0 +1,188 @@
+//! Acceptance tests (BDD) of the issues module.
+//!
+//! Runs every Gherkin scenario under `tests/features/` against the use cases,
+//! with in-memory adapters instead of a database.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod steps;
+mod support;
+
+use std::collections::HashMap;
+
+use ceiba_issues::application::ports::StorageError;
+use ceiba_issues::application::{CreateIssueError, KeyedIssue, ListIssuesError};
+use ceiba_issues::domain::{
+    AccountId, IssueViolation, OrganizationId, ProjectId, RetireAnswer, TitleViolation,
+};
+use ceiba_issues::testing::InMemoryIssueRepository;
+use cucumber::World;
+use cucumber::tag::Ext as _;
+use support::{
+    FakeProjectAccess, FakeWorkflows, FixedClock, QueuedIdGenerator, RecordingEventPublisher,
+};
+
+/// State shared by the steps of one scenario. Cucumber builds a fresh one
+/// per scenario, so scenarios never leak state into each other.
+#[derive(Debug, World)]
+pub struct IssuesWorld {
+    pub issues: InMemoryIssueRepository,
+    pub access: FakeProjectAccess,
+    pub workflows: FakeWorkflows,
+    pub events: RecordingEventPublisher,
+    pub clock: FixedClock,
+    pub ids: QueuedIdGenerator,
+    /// The organization every project of the scenarios belongs to.
+    pub organization: OrganizationId,
+    /// The accounts of the scenario, by username.
+    pub accounts: HashMap<String, AccountId>,
+    /// The organization each account works in, when it is not
+    /// [`IssuesWorld::organization`].
+    pub elsewhere: HashMap<AccountId, OrganizationId>,
+    /// The projects of the scenario, by key.
+    pub projects: HashMap<String, ProjectId>,
+    /// What the last creation answered.
+    pub created: Option<Result<KeyedIssue, Rejection>>,
+    /// What the last query of the issues of a project answered (D43).
+    pub listed: Option<Result<Vec<KeyedIssue>, Rejection>>,
+    /// Which of the two answers above came last, so «la operación se
+    /// rechaza…» checks the most recent operation.
+    pub last: Option<LastOperation>,
+    /// What the creations attempted at the same time answered.
+    pub simultaneous: Vec<Result<KeyedIssue, Rejection>>,
+    /// What the last request to retire a status answered (D42).
+    pub retired: Option<Result<RetireAnswer, StorageError>>,
+}
+
+impl Default for IssuesWorld {
+    fn default() -> Self {
+        let ids = QueuedIdGenerator::default();
+        let clock = FixedClock::default();
+        Self {
+            issues: InMemoryIssueRepository::new(),
+            access: FakeProjectAccess::default(),
+            workflows: FakeWorkflows::new(clock.clone()),
+            events: RecordingEventPublisher::default(),
+            clock,
+            organization: OrganizationId::new(ids.fresh()),
+            ids,
+            accounts: HashMap::new(),
+            elsewhere: HashMap::new(),
+            projects: HashMap::new(),
+            created: None,
+            listed: None,
+            last: None,
+            simultaneous: Vec::new(),
+            retired: None,
+        }
+    }
+}
+
+/// The operation that answered last: a creation or a query of the issues.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastOperation {
+    Created,
+    Listed,
+}
+
+/// Why creating an issue was refused: the scenarios say «la operación se
+/// rechaza porque…» for all of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rejection {
+    NotAllowed,
+    NotFound,
+    NotPrepared,
+    WorkflowChanged,
+    Violation(IssueViolation),
+}
+
+impl Rejection {
+    /// The reason as the scenarios word it.
+    pub fn from_words(words: &str) -> Self {
+        use IssueViolation as V;
+        match words {
+            "no tiene permiso" => Self::NotAllowed,
+            "el proyecto no se encuentra" => Self::NotFound,
+            "el flujo del proyecto todavía no está preparado" => Self::NotPrepared,
+            "el flujo cambió mientras tanto" => Self::WorkflowChanged,
+            "el título está vacío" => Self::Violation(V::Title(TitleViolation::Empty)),
+            "el título tiene más de 255 caracteres" => {
+                Self::Violation(V::Title(TitleViolation::TooLong))
+            }
+            "una subtarea necesita una tarea padre" => Self::Violation(V::SubtaskWithoutParent),
+            "el padre de una subtarea no puede ser una épica ni otra subtarea" => {
+                Self::Violation(V::SubtaskParentNotAllowed)
+            }
+            "una épica no puede tener padre" => Self::Violation(V::EpicWithParent),
+            "el padre de una historia, una tarea o un error tiene que ser una épica" => {
+                Self::Violation(V::ParentNotEpic)
+            }
+            "la tarea padre no se encuentra" => Self::Violation(V::ParentNotFound),
+            other => panic!("unknown reason {other:?}"),
+        }
+    }
+}
+
+impl From<ListIssuesError> for Rejection {
+    fn from(error: ListIssuesError) -> Self {
+        match error {
+            ListIssuesError::NotAllowed => Self::NotAllowed,
+            ListIssuesError::NotFound => Self::NotFound,
+            ListIssuesError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<CreateIssueError> for Rejection {
+    fn from(error: CreateIssueError) -> Self {
+        match error {
+            CreateIssueError::NotAllowed => Self::NotAllowed,
+            CreateIssueError::NotFound => Self::NotFound,
+            CreateIssueError::NotPrepared => Self::NotPrepared,
+            CreateIssueError::WorkflowChanged => Self::WorkflowChanged,
+            CreateIssueError::Violation(violation) => Self::Violation(violation),
+            CreateIssueError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+pub fn project_id(world: &IssuesWorld, key: &str) -> ProjectId {
+    *world
+        .projects
+        .get(key)
+        .unwrap_or_else(|| panic!("no project with key {key:?}"))
+}
+
+fn main() {
+    // `--name` and `--tags` would replace the filter below instead of
+    // narrowing it, so they are taken out and applied inside it.
+    let mut cli = cucumber::cli::Opts::<_, _, _, cucumber::cli::Empty>::parsed();
+    let by_name = cli.re_filter.take();
+    let by_tags = cli.tags_filter.take();
+    futures::executor::block_on(
+        IssuesWorld::cucumber()
+            // A step without a definition is a failure, not a silent skip.
+            .fail_on_skipped()
+            .with_cli(cli)
+            // `@pendiente`: scenarios written before the part of the story
+            // that makes them pass (BDD, CLAUDE.md); that part removes the tag.
+            .filter_run_and_exit(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features"),
+                move |feature, rule, scenario| {
+                    let tags = || {
+                        feature
+                            .tags
+                            .iter()
+                            .chain(rule.iter().flat_map(|rule| &rule.tags))
+                            .chain(&scenario.tags)
+                    };
+                    let chosen = match (&by_name, &by_tags) {
+                        (Some(name), _) => name.is_match(&scenario.name),
+                        (None, Some(tags_filter)) => tags_filter.eval(tags()),
+                        (None, None) => true,
+                    };
+                    chosen && !tags().any(|tag| tag == "pendiente")
+                },
+            ),
+    );
+}

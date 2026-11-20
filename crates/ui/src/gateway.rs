@@ -191,6 +191,8 @@ pub struct BoardStatus {
     pub id: StatusId,
     pub name: String,
     pub group: StatusGroup,
+    /// Being removed (D42): removing it again ends it.
+    pub retiring: bool,
 }
 
 /// The workflow of a project, as the API gives it (D38): its statuses in
@@ -199,6 +201,65 @@ pub struct BoardStatus {
 pub struct Workflow {
     pub statuses: Vec<BoardStatus>,
     pub default_done: StatusId,
+}
+
+/// Identifier of an issue, as the API gives it. Opaque here.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct IssueId(pub String);
+
+/// The type of an issue (D43: `epic`, `story`, `task`, `bug`, `subtask`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IssueType {
+    Epic,
+    Story,
+    Task,
+    Bug,
+    Subtask,
+}
+
+impl IssueType {
+    /// Every type, in the order the form offers them (D44).
+    pub const ALL: [Self; 5] = [
+        Self::Epic,
+        Self::Story,
+        Self::Task,
+        Self::Bug,
+        Self::Subtask,
+    ];
+
+    /// Whether an issue of type `parent` may be the parent of one of this
+    /// type (D40): epic → story, task or bug → subtask. The rule lives in
+    /// the domain; the form only offers what it would accept (D44).
+    pub fn may_hang_from(self, parent: Self) -> bool {
+        match self {
+            Self::Epic => false,
+            Self::Story | Self::Task | Self::Bug => parent == Self::Epic,
+            Self::Subtask => matches!(parent, Self::Story | Self::Task | Self::Bug),
+        }
+    }
+}
+
+/// An issue of the project, as the board shows it (E4-1, D43, D44).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardIssue {
+    pub id: IssueId,
+    /// `PC-3`, made with the current key of the project.
+    pub key: String,
+    pub number: u32,
+    pub issue_type: IssueType,
+    pub title: String,
+    pub status: StatusId,
+    pub parent: Option<IssueId>,
+}
+
+/// What `POST /issues` sends (D43).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewIssue {
+    pub issue_type: IssueType,
+    pub title: String,
+    /// As it was written; `None` when the field was left empty.
+    pub description: Option<String>,
+    pub parent: Option<IssueId>,
 }
 
 /// A change of the workflow (E5-1): one route of the API each (D38).
@@ -269,6 +330,15 @@ impl GatewayError {
         match self {
             Self::Code(code) => Some(code),
             Self::Unreachable => None,
+        }
+    }
+
+    /// Whether the call may have been carried out: no answer, or an answer
+    /// the interface could not read (the system may have stored it).
+    pub fn outcome_unknown(&self) -> bool {
+        match self {
+            Self::Code(code) => code == "unreadable_response",
+            Self::Unreachable => true,
         }
     }
 }
@@ -443,4 +513,21 @@ pub trait Gateway {
         project: &ProjectId,
         change: &WorkflowChange,
     ) -> Result<Workflow, GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/issues` (E4-1, D43):
+    /// every issue of the project, by number.
+    async fn list_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<BoardIssue>, GatewayError>;
+
+    /// `POST /organizations/{org}/projects/{project}/issues` (E4-1, D43):
+    /// answers the issue as it was stored, with its key.
+    async fn create_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &NewIssue,
+    ) -> Result<BoardIssue, GatewayError>;
 }

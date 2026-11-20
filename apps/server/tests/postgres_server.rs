@@ -25,6 +25,12 @@ use ceiba_identity::application::ExpelMember;
 use ceiba_identity::domain::{
     AccountId as IdentityAccountId, OrganizationId as IdentityOrganizationId,
 };
+use ceiba_issues::application::ports::{CreateOutcome, IssueRepository};
+use ceiba_issues::domain::{
+    AccountId as IssuesAccountId, Creation, Issue, IssueId, IssueType, NewIssue,
+    OrganizationId as IssuesOrganizationId, ProjectId as IssuesProjectId,
+    ProjectKey as IssuesProjectKey, Status as IssuesStatus, StatusId as IssuesStatusId,
+};
 use ceiba_kernel::{Id, Language, SystemClock, Timestamp, UuidV7Generator};
 use ceiba_projects::application::ports::ProjectRepository;
 use ceiba_projects::application::{CreateProject, CreateProjectCommand};
@@ -805,6 +811,284 @@ async fn a_new_project_gets_its_workflow_in_the_language_it_was_created_in() {
         .collect();
     assert_eq!(names, ["To do", "In progress", "Done"]);
     assert_eq!(shown["board"]["mode"], "sprint");
+
+    server.stop().await;
+    database.drop().await;
+}
+
+/// A founded organization with one project whose workflow is prepared, and
+/// a status "Review" added to it through the API: what the tests of
+/// removing statuses start from (D42).
+struct ProjectWithReview {
+    organization: String,
+    project: WorkflowProjectId,
+    owner_token: String,
+    review: String,
+}
+
+impl ProjectWithReview {
+    async fn create(server: &RunningServer) -> Self {
+        let founded = found(server).await;
+        assert_eq!(founded.status, 201, "{founded:?}");
+        let organization = founded.json.unwrap()["organization_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let owner_token = log_in(server, PASSWORD).await.session_cookie();
+        let created = server
+            .request(
+                "POST",
+                &format!("/api/v1/organizations/{organization}/projects"),
+                Some(&owner_token),
+                Some(json!({ "name": "Web", "key": "WEB", "template": "scrum" })),
+            )
+            .await;
+        assert_eq!(created.status, 201, "{created:?}");
+        let project = WorkflowProjectId::new(
+            created.json.unwrap()["project_id"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap(),
+        );
+        let workflows = server.storage.workflows();
+        eventually("the workflow of the new project to be prepared", || async {
+            workflows.find(project).await.unwrap().is_some()
+        })
+        .await;
+        let added = server
+            .request(
+                "POST",
+                &format!(
+                    "/api/v1/organizations/{organization}/projects/{}/workflow/statuses",
+                    project.as_id()
+                ),
+                Some(&owner_token),
+                Some(json!({ "name": "Review", "category": "in_progress" })),
+            )
+            .await;
+        assert_eq!(added.status, 201, "{added:?}");
+        let review = added.json.unwrap()["statuses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|status| status["name"] == "Review")
+            .unwrap()["status_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        Self {
+            organization,
+            project,
+            owner_token,
+            review,
+        }
+    }
+
+    async fn remove_review(&self, server: &RunningServer) -> Answer {
+        server
+            .request(
+                "DELETE",
+                &format!(
+                    "/api/v1/organizations/{}/projects/{}/workflow/statuses/{}",
+                    self.organization,
+                    self.project.as_id(),
+                    self.review
+                ),
+                Some(&self.owner_token),
+                None,
+            )
+            .await
+    }
+
+    fn issues_place(&self) -> (IssuesProjectId, IssuesStatusId) {
+        (
+            IssuesProjectId::new(self.project.as_id()),
+            IssuesStatusId::new(self.review.parse().unwrap()),
+        )
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_status_with_issues_is_not_removed() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let server = RunningServer::start(&database).await;
+    let place = ProjectWithReview::create(&server).await;
+    // The API of issues comes with part 3 of E4-1: the issue is stored
+    // straight in the PostgreSQL repository the server uses.
+    let (project, status) = place.issues_place();
+    let now = Timestamp::parse_rfc3339("2026-11-20T10:00:00Z").unwrap();
+    let draft = Issue::create(
+        NewIssue {
+            id: IssueId::new(Id::new_v7(now)),
+            project_id: project,
+            organization_id: IssuesOrganizationId::new(place.organization.parse().unwrap()),
+            project_key: &IssuesProjectKey::new("WEB"),
+            issue_type: IssueType::Task,
+            title: "Publish the app",
+            description: None,
+            parent: None,
+            status: &IssuesStatus {
+                id: status,
+                name: "Review".to_owned(),
+            },
+        },
+        Creation {
+            event_id: Id::new_v7(now),
+            actor: IssuesAccountId::new(Id::new_v7(now)),
+            now,
+        },
+    )
+    .unwrap();
+    let stored = server.storage.issues().create(draft).await.unwrap();
+    assert!(matches!(stored, CreateOutcome::Created(_)));
+
+    let removed = place.remove_review(&server).await;
+    assert_eq!(removed.status, 409, "{removed:?}");
+    assert_eq!(removed.error_code(), "status_has_issues");
+    let workflow = server
+        .storage
+        .workflows()
+        .find(place.project)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        workflow
+            .statuses()
+            .iter()
+            .any(|status| status.name().as_str() == "Review")
+    );
+
+    server.stop().await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_status_is_retired_before_it_leaves_the_workflow() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let server = RunningServer::start(&database).await;
+    let place = ProjectWithReview::create(&server).await;
+
+    let removed = place.remove_review(&server).await;
+    assert_eq!(removed.status, 200, "{removed:?}");
+
+    // Issues decided «retired» before the status left the workflow (D42):
+    // no issue goes into it, without waiting for any delivery.
+    let (project, status) = place.issues_place();
+    let decision = server
+        .storage
+        .issues()
+        .find_retirement(project, status)
+        .await
+        .unwrap()
+        .expect("a decision about the removed status");
+    assert!(!decision.admits_issues(), "{decision:?}");
+
+    server.stop().await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_ends_a_removal_left_halfway() {
+    use ceiba_workflow::domain::{AccountId as WorkflowAccountId, Change, StatusId};
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let server = RunningServer::start(&database).await;
+    let place = ProjectWithReview::create(&server).await;
+    // The process that removed «Review» stopped right after marking it: the
+    // first step, with its `StatusRetiring` in the log (D42).
+    let workflows = server.storage.workflows();
+    let mut workflow = workflows.find(place.project).await.unwrap().unwrap();
+    let now = Timestamp::parse_rfc3339("2026-11-20T10:00:00Z").unwrap();
+    let retiring = workflow
+        .begin_removal(
+            StatusId::new(place.review.parse().unwrap()),
+            Change {
+                event_id: Id::new_v7(now),
+                actor: WorkflowAccountId::new(Id::new_v7(now)),
+                now,
+            },
+        )
+        .unwrap();
+    workflows.save(&workflow, &[retiring]).await.unwrap();
+
+    // The delivery of the server hands it to `workflow.status-retirement`,
+    // which ends it.
+    eventually("the removal to end", || async {
+        workflows
+            .find(place.project)
+            .await
+            .unwrap()
+            .unwrap()
+            .statuses()
+            .iter()
+            .all(|status| status.name().as_str() != "Review")
+    })
+    .await;
+
+    server.stop().await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issues_are_created_and_listed_through_the_api() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let server = RunningServer::start(&database).await;
+    let place = ProjectWithReview::create(&server).await;
+    let issues = format!(
+        "/api/v1/organizations/{}/projects/{}/issues",
+        place.organization,
+        place.project.as_id()
+    );
+
+    let epic = server
+        .request(
+            "POST",
+            &issues,
+            Some(&place.owner_token),
+            Some(serde_json::json!({ "type": "epic", "title": "Access" })),
+        )
+        .await;
+    assert_eq!(epic.status, 201, "{epic:?}");
+    let epic = epic.json.unwrap();
+    assert_eq!(epic["key"], "WEB-1");
+    let story = server
+        .request(
+            "POST",
+            &issues,
+            Some(&place.owner_token),
+            Some(serde_json::json!({
+                "type": "story",
+                "title": "Sign in",
+                "description": "With **email**",
+                "parent_id": epic["issue_id"],
+            })),
+        )
+        .await;
+    assert_eq!(story.status, 201, "{story:?}");
+
+    let listed = server
+        .request("GET", &issues, Some(&place.owner_token), None)
+        .await;
+    assert_eq!(listed.status, 200, "{listed:?}");
+    let listed = listed.json.unwrap();
+    let keys: Vec<&str> = listed["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|issue| issue["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["WEB-1", "WEB-2"]);
+    assert_eq!(listed["issues"][1]["parent_id"], epic["issue_id"]);
+    assert_eq!(listed["issues"][1]["description"], "With **email**");
 
     server.stop().await;
     database.drop().await;

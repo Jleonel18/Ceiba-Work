@@ -8,6 +8,10 @@ use ceiba_projects::domain::{
     AccountId as ProjectAccountId, OrganizationId as ProjectOrganizationId, ProjectEvent,
     ProjectId, ProjectKey, ProjectName, ProjectTemplate,
 };
+use ceiba_workflow::domain::{
+    AccountId as WorkflowAccountId, ProjectId as WorkflowProjectId, RetirementMark, StatusId,
+    StatusName, WorkflowEvent,
+};
 use serde_json::Value;
 
 use crate::error::delivery_error;
@@ -152,6 +156,59 @@ pub(crate) fn decode_project_event(
     })
 }
 
+/// Decodes a stored workflow event. Only the kinds a subscriber asks for
+/// have a decoder: `StatusRetiring`, for the reaction that ends a removal
+/// left halfway (D42). Any other kind is an error, never a panic.
+pub(crate) fn decode_workflow_event(
+    stored: &StoredEvent,
+) -> Result<PendingEvent<WorkflowEvent>, DeliveryError> {
+    let payload: Value = serde_json::from_str(&stored.payload)
+        .map_err(|error| malformed(stored, format!("payload is not JSON: {error}")))?;
+    let event_id = parse_id(&stored.id)
+        .ok_or_else(|| malformed(stored, "identifier is not a UUID".to_owned()))?;
+    let field = |name: &str| -> Result<Id, DeliveryError> {
+        payload
+            .get(name)
+            .and_then(Value::as_str)
+            .and_then(parse_id)
+            .ok_or_else(|| malformed(stored, format!("field {name:?} is not an identifier")))
+    };
+    let event = match stored.kind.as_str() {
+        "StatusRetiring" => {
+            let name = payload
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or_else(|| malformed(stored, "field \"name\" is not text".to_owned()))?;
+            let mark = payload
+                .get("mark")
+                .and_then(Value::as_u64)
+                .and_then(|mark| u32::try_from(mark).ok())
+                .ok_or_else(|| malformed(stored, "field \"mark\" is not a revision".to_owned()))?;
+            WorkflowEvent::StatusRetiring {
+                event_id,
+                project_id: WorkflowProjectId::new(field("project_id")?),
+                status_id: StatusId::new(field("status_id")?),
+                name: StatusName::new(name)
+                    .map_err(|_| malformed(stored, "status name is not valid".to_owned()))?,
+                mark: RetirementMark::new(mark),
+                account_id: WorkflowAccountId::new(field("account_id")?),
+                occurred_at: stored.occurred_at,
+            }
+        }
+        other => {
+            return Err(malformed(
+                stored,
+                format!("no decoder for workflow event kind {other:?}"),
+            ));
+        }
+    };
+    Ok(PendingEvent {
+        id: event_id,
+        event,
+        attempts: 0,
+    })
+}
+
 fn parse_id(text: &str) -> Option<Id> {
     text.parse().ok()
 }
@@ -192,6 +249,36 @@ mod tests {
             payload: row.payload,
             occurred_at: row.occurred_at,
         }
+    }
+
+    #[test]
+    fn a_retiring_status_survives_a_round_trip() {
+        use crate::event_row::workflow_event_row;
+        let event = WorkflowEvent::StatusRetiring {
+            event_id: new_id(),
+            project_id: WorkflowProjectId::new(new_id()),
+            status_id: StatusId::new(new_id()),
+            name: StatusName::new("En revisión").unwrap(),
+            mark: RetirementMark::new(7),
+            account_id: WorkflowAccountId::new(new_id()),
+            occurred_at: now(),
+        };
+        let row = workflow_event_row(&event);
+        let stored = StoredEvent {
+            id: row.id,
+            kind: row.kind.to_owned(),
+            payload: row.payload,
+            occurred_at: row.occurred_at,
+        };
+        let decoded = decode_workflow_event(&stored).unwrap();
+        assert_eq!(decoded.id, event.id());
+        assert_eq!(decoded.event, event);
+        // A kind no subscriber asks for has no decoder.
+        let other = StoredEvent {
+            kind: "StatusRenamed".to_owned(),
+            ..stored
+        };
+        assert!(decode_workflow_event(&other).is_err());
     }
 
     #[test]

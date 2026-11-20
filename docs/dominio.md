@@ -109,7 +109,7 @@ Esta tabla está en un único sitio, `Role::allows(ProjectAction)`, con una fila
 ### workflow
 
 - **`Workflow`** — uno por proyecto, con transiciones libres entre estados. Debe tener al menos un estado en cada categoría. Uno de los estados de categoría hecho es el **estado hecho por defecto** (lo usan `#done` y las reglas). Nace de la plantilla al recibir `ProjectCreated` y emite `WorkflowCreated`, con quien creó el proyecto como actor (D37).
-- **`Status`** — su nombre tiene de 1 a 40 caracteres, sin espacios a los lados, y no se repite en el flujo sin distinguir mayúsculas. El estado hecho por defecto no se quita ni cambia de grupo. No se puede borrar mientras tenga tareas que se vean (no cuentan las eliminadas); hay que moverlas antes. `workflow` lo pregunta a `issues` por un puerto propio, sin importar su dominio (D37, D40). Sus cambios emiten `StatusAdded`, `StatusRenamed`, `StatusCategoryChanged`, `StatusesReordered`, `StatusRemoved` y `DefaultDoneStatusChanged`.
+- **`Status`** — su nombre tiene de 1 a 40 caracteres, sin espacios a los lados, y no se repite en el flujo sin distinguir mayúsculas. El estado hecho por defecto no se quita ni cambia de grupo. No se puede borrar mientras tenga tareas que se vean (no cuentan las eliminadas); hay que moverlas antes. Quitarlo tiene tres pasos (D42): primero se marca **retirándose** (`StatusRetiring`), y desde entonces no es el estado inicial de ninguna tarea nueva ni se renombra, cambia de grupo o pasa a ser el hecho por defecto; después `workflow` pide a `issues`, por un puerto propio y sin importar su dominio, que lo retire para esa marca, e `issues` cuenta las tareas y decide en la misma operación, una vez por marca; con «retirado» se quita (`StatusRemoved`) y con «tiene tareas» vuelve al flujo (`StatusRetirementCancelled`). Un estado que se queda retirándose lo termina solo la reacción a `StatusRetiring`, o un admin volviéndolo a quitar. Cada grupo conserva al menos un estado que no se retira, y el hecho por defecto no se retira (D37, D40, D42). Sus cambios emiten `StatusAdded`, `StatusRenamed`, `StatusCategoryChanged`, `StatusesReordered`, `StatusRetiring`, `StatusRetirementCancelled`, `StatusRemoved` y `DefaultDoneStatusChanged`.
 - **`Board`** — modo `Sprint` o `Kanban`. Cada `BoardColumn` agrupa uno o más estados y puede tener límite de tareas; superarlo no bloquea, solo se marca. Por defecto hay una columna por estado. Pasar de `Sprint` a `Kanban` exige cerrar antes el sprint activo.
 
 ### issues
@@ -118,7 +118,7 @@ Esta tabla está en un único sitio, `Role::allows(ProjectAction)`, con una fila
   - su clave es `<clave del proyecto>-<número>` (`PC-1`): el número empieza en 1 en cada proyecto, sube de uno en uno y nunca se reutiliza, tampoco tras un borrado; el contador es de `issues`, una fila por proyecto que se avanza en la misma transacción que el guardado, y una creación rechazada no gasta número. La clave se compone al leer, con la clave actual del proyecto;
   - su título es obligatorio, se guarda sin espacios a los lados y tiene de 1 a 255 caracteres; su descripción es opcional, en Markdown, y se guarda tal como se escribió;
   - nace en el primer estado del grupo «por hacer» del flujo según su orden (D37), también una subtarea, sin heredar el de su padre; si el flujo todavía no está preparado, no se crea («todavía no está preparado»);
-  - nace con quien la crea como informante, las fechas de creación y de última actualización en UTC (la misma) y la revisión 1, y emite `IssueCreated`;
+  - nace con quien la crea como informante, las fechas de creación y de última actualización en UTC (la misma) y la revisión 1, y emite `IssueCreated`; `Issue::create` devuelve un borrador sin número (`IssueDraft`) y el repositorio lo numera con `IssueDraft::numbered` en la misma transacción que lo guarda (D40);
   - una subtarea siempre tiene padre y este no puede ser épica ni otra subtarea; una historia, una tarea o un error pueden tener como padre una épica y solo una épica; el padre existe y es del mismo proyecto (uno de otro proyecto se comporta como uno que no existe);
   - una épica no tiene padre, sprint ni puntos;
   - una subtarea hereda el sprint de su padre;
@@ -222,11 +222,14 @@ classDiagram
   class Workflow {
     +StatusId defaultDone
     +addStatus()
-    +removeStatus()
+    +beginRemoval()
+    +completeRemoval()
+    +cancelRemoval()
   }
   class Status {
     +name
     +StatusCategory category
+    +Option~int~ retiringSince
   }
   class Board {
     +BoardMode mode

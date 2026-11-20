@@ -2,6 +2,7 @@
 
 mod account;
 mod event_inbox;
+mod issue;
 mod known_device;
 mod login_attempt;
 mod organization;
@@ -19,6 +20,7 @@ use time::OffsetDateTime;
 
 pub use account::PostgresAccountRepository;
 pub use event_inbox::PostgresEventInbox;
+pub use issue::PostgresIssueRepository;
 pub use known_device::PostgresKnownDeviceRepository;
 pub use login_attempt::PostgresLoginAttemptRepository;
 pub use organization::PostgresOrganizationRepository;
@@ -93,6 +95,13 @@ impl PostgresStorage {
 
     pub fn sessions(&self) -> PostgresSessionRepository {
         PostgresSessionRepository::new(self.pool.clone())
+    }
+
+    /// The issues of each project, their numbers and the decisions about
+    /// the statuses being removed (E4-1, D40, D42). They refer to projects,
+    /// organizations, statuses and accounts only by their identifiers.
+    pub fn issues(&self) -> PostgresIssueRepository {
+        PostgresIssueRepository::new(self.pool.clone())
     }
 
     /// The workflows of each project and their statuses (E5-1). They refer

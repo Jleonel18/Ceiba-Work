@@ -333,6 +333,7 @@ dependencies = [
  "axum",
  "ceiba-identity",
  "ceiba-integration",
+ "ceiba-issues",
  "ceiba-kernel",
  "ceiba-projects",
  "ceiba-workflow",
@@ -358,9 +359,21 @@ name = "ceiba-integration"
 version = "0.1.0"
 dependencies = [
  "ceiba-identity",
+ "ceiba-issues",
  "ceiba-kernel",
  "ceiba-projects",
  "ceiba-workflow",
+ "futures",
+]
+
+[[package]]
+name = "ceiba-issues"
+version = "0.1.0"
+dependencies = [
+ "ceiba-issues",
+ "ceiba-kernel",
+ "cucumber",
+ "futures",
 ]
 
 [[package]]
@@ -401,6 +414,7 @@ dependencies = [
  "ceiba-http",
  "ceiba-identity",
  "ceiba-integration",
+ "ceiba-issues",
  "ceiba-kernel",
  "ceiba-projects",
  "ceiba-security",
@@ -420,6 +434,7 @@ name = "ceiba-storage-sql"
 version = "0.1.0"
 dependencies = [
  "ceiba-identity",
+ "ceiba-issues",
  "ceiba-kernel",
  "ceiba-projects",
  "ceiba-storage-sql",

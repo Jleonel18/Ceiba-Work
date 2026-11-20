@@ -10,7 +10,9 @@ use ceiba_ui::gateway::{
     OrganizationRole, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
     SessionId, SessionInfo, SessionStatus,
 };
-use ceiba_ui::gateway::{BoardStatus, StatusGroup, StatusId, Workflow, WorkflowChange};
+use ceiba_ui::gateway::{
+    BoardIssue, BoardStatus, IssueId, NewIssue, StatusGroup, StatusId, Workflow, WorkflowChange,
+};
 use ceiba_ui::{Clipboard, Language, Storage};
 
 /// The password every account of the scenarios has unless one is given.
@@ -47,6 +49,8 @@ pub enum Call {
     RegenerateProjectCode,
     Workflow,
     ChangeWorkflow,
+    ListIssues,
+    CreateIssue,
 }
 
 /// The account of a username, as the fake API names it: `id-<username>`,
@@ -93,6 +97,10 @@ pub struct FakeProject {
     /// Its workflow: the columns of its board (E5-1). `None` while the
     /// server is still preparing it (D37).
     pub workflow: Option<Workflow>,
+    /// Its issues, by number (E4-1, D43).
+    pub issues: Vec<BoardIssue>,
+    /// The next number of an issue.
+    pub next_issue: u32,
 }
 
 /// The columns of the Scrum template, named in `language` (D37).
@@ -113,6 +121,7 @@ pub fn template_workflow(server: &FakeServer, language: Language) -> Workflow {
             id: StatusId(server.new_id()),
             name: (*name).to_owned(),
             group,
+            retiring: false,
         })
         .collect();
     let default_done = statuses[2].id.clone();
@@ -150,8 +159,16 @@ pub struct FakeServer {
     pub lost: RefCell<Vec<Call>>,
     /// The language the last request to create a project carried (D37).
     pub created_in: RefCell<Option<Language>>,
+    /// Every issue asked to be created, refused or not (E4-1).
+    pub issue_requests: RefCell<Vec<NewIssue>>,
     /// Every change of a workflow asked for, refused or not (E5-1).
     pub workflow_changes: RefCell<Vec<WorkflowChange>>,
+    /// The statuses that have issues: removing one brings it back to the
+    /// workflow and answers `status_has_issues` (D42).
+    pub statuses_with_issues: RefCell<Vec<StatusId>>,
+    /// Someone else starts removing this status right before the next
+    /// change of the workflow arrives (D42).
+    pub retiring_before_next_change: RefCell<Option<StatusId>>,
     next_id: Cell<u32>,
 }
 
@@ -216,6 +233,8 @@ impl FakeServer {
             members: HashMap::new(),
             removed: HashSet::new(),
             workflow: Some(workflow),
+            issues: Vec::new(),
+            next_issue: 1,
         });
         id
     }
@@ -913,6 +932,60 @@ impl Gateway for FakeServer {
         Ok(code)
     }
 
+    async fn list_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<BoardIssue>, GatewayError> {
+        self.enter(Call::ListIssues)?;
+        self.project_role(organization, project)?;
+        Ok(self.with_project_id(project, |found| found.issues.clone()))
+    }
+
+    /// Creates it in the first to-do status, with the rules of the domain
+    /// the form does not repeat left to [`FakeServer::fail_next`] (D34).
+    async fn create_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &NewIssue,
+    ) -> Result<BoardIssue, GatewayError> {
+        self.issue_requests.borrow_mut().push(issue.clone());
+        self.enter(Call::CreateIssue)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let id = IssueId(self.new_id());
+        let created = self.with_project_id(project, |found| {
+            let workflow = found
+                .workflow
+                .as_ref()
+                .ok_or_else(|| Self::code("workflow_not_prepared"))?;
+            let status = workflow
+                .statuses
+                .iter()
+                .find(|column| column.group == StatusGroup::ToDo && !column.retiring)
+                .map(|column| column.id.clone())
+                .ok_or_else(|| Self::code("workflow_not_prepared"))?;
+            let number = found.next_issue;
+            found.next_issue += 1;
+            let created = BoardIssue {
+                id,
+                key: format!("{}-{number}", found.key),
+                number,
+                issue_type: issue.issue_type,
+                title: issue.title.trim().to_owned(),
+                status,
+                parent: issue.parent.clone(),
+            };
+            found.issues.push(created.clone());
+            Ok(created)
+        })?;
+        self.answer(Call::CreateIssue)?;
+        Ok(created)
+    }
+
     async fn workflow(
         &self,
         organization: &OrganizationId,
@@ -940,11 +1013,42 @@ impl Gateway for FakeServer {
         self.enter(Call::ChangeWorkflow)?;
         self.administering(organization, project)?;
         let new_id = StatusId(self.new_id());
+        let retiring_first = self.retiring_before_next_change.borrow_mut().take();
+        let with_issues = self.statuses_with_issues.borrow().clone();
         let saved = self.with_project_id(project, |found| {
             let workflow = found
                 .workflow
                 .as_mut()
                 .ok_or_else(|| Self::code("workflow_not_prepared"))?;
+            if let Some(retiring) = retiring_first
+                && let Some(column) = workflow.statuses.iter_mut().find(|s| s.id == retiring)
+            {
+                column.retiring = true;
+            }
+            // A retiring status keeps its name, group and place (D42).
+            let retiring = |status: &StatusId, workflow: &Workflow| {
+                workflow
+                    .statuses
+                    .iter()
+                    .any(|column| column.id == *status && column.retiring)
+            };
+            match change {
+                WorkflowChange::Rename { status, .. }
+                | WorkflowChange::Regroup { status, .. }
+                | WorkflowChange::MakeDefaultDone(status)
+                    if retiring(status, workflow) =>
+                {
+                    return Err(Self::code("status_retiring"));
+                }
+                // Marked, then brought back: it has issues.
+                WorkflowChange::Remove(status) if with_issues.contains(status) => {
+                    if let Some(column) = workflow.statuses.iter_mut().find(|s| s.id == *status) {
+                        column.retiring = false;
+                    }
+                    return Err(Self::code("status_has_issues"));
+                }
+                _ => {}
+            }
             let position = |status: &StatusId, workflow: &Workflow| {
                 workflow
                     .statuses
@@ -957,6 +1061,7 @@ impl Gateway for FakeServer {
                     id: new_id,
                     name: name.trim().to_owned(),
                     group: *group,
+                    retiring: false,
                 }),
                 WorkflowChange::Rename { status, name } => {
                     let index = position(status, workflow)?;

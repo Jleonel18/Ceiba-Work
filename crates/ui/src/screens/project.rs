@@ -146,6 +146,12 @@ impl ProjectPage {
         self.project.role == ProjectRole::Admin
     }
 
+    /// The admins and the members of the project create issues; whoever
+    /// only reads does not (`ProjectAction::WriteIssues`, D44).
+    pub fn writes(&self) -> bool {
+        self.project.role != ProjectRole::ReadOnly
+    }
+
     /// The admin of the project manages its members and its code; the rule
     /// lives in the domain (`ProjectAction::ManageMembers`).
     pub fn manages(&self) -> bool {

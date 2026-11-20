@@ -1,5 +1,5 @@
 # language: es
-@E4-1 @pendiente
+@E4-1
 Característica: No se quita un estado mientras tenga tareas
   Como admin del proyecto
   quiero que el flujo no pierda un estado que todavía tiene tareas,
@@ -9,7 +9,10 @@ Característica: No se quita un estado mientras tenga tareas
   `workflow` no importa el dominio de `issues`: le pregunta si un estado
   tiene tareas con un puerto propio, que implementa la raíz de composición
   (D40). Cuentan las tareas del proyecto que se ven; las eliminadas (E4-8)
-  no. Para quitar un estado con tareas hay que moverlas antes (E4-3). El
+  no. Para que nadie cree una tarea en el estado mientras se quita, el estado
+  pasa antes por «retirándose» e `issues` cuenta y decide en la misma
+  operación (D42, escenarios en `E4-1-quitar-estados-en-tres-pasos.feature`).
+  Para quitar un estado con tareas hay que moverlas antes (E4-3). El
   resto de reglas de quitar un estado (E5-1) no cambia: quitar un estado
   sigue pidiendo `ConfigureProject`, y un grupo no se queda sin estados ni
   se quita el estado hecho por defecto.
@@ -52,3 +55,15 @@ Característica: No se quita un estado mientras tenga tareas
     Dado que "luis" creó en el proyecto "APP" una tarea de tipo tarea con el título "Publicar la aplicación"
     Cuando "luis" quita el estado "Pendiente" del proyecto "APP"
     Entonces la operación se rechaza porque no tiene permiso
+    Y no se pidió a issues retirar ningún estado
+
+  # Lo que no llega a pedir nada a issues.
+
+  Escenario: Un estado que el dominio no deja quitar no se pide a issues
+    Cuando "marta" quita el estado "Hecho" del proyecto "APP"
+    Entonces la operación se rechaza porque es el estado hecho por defecto
+    Y no se pidió a issues retirar ningún estado
+
+  Escenario: Renombrar, cambiar de grupo u ordenar no piden nada a issues
+    Cuando "marta" renombra el estado "Pendiente" del proyecto "APP" a "Por revisar"
+    Entonces no se pidió a issues retirar ningún estado

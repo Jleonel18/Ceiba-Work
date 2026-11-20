@@ -13,10 +13,23 @@
 //!   project with projects' `CheckProjectPermission` (D26, D37).
 //! - [`ProjectTemplateReaction`] is the subscriber [`WORKFLOW_FROM_TEMPLATE`]:
 //!   it prepares the workflow of every new project (D24, D37).
+//! - [`ProjectsIssueAccess`] answers the questions of issues about a project
+//!   with projects' `CheckProjectPermission`, and [`WorkflowInitialStatus`]
+//!   the status a new issue starts in with workflow's `FindInitialStatus`
+//!   (D26, D40).
+//! - [`IssuesStatusRetirement`] answers whether workflow may remove a status
+//!   with issues' `RetireStatus`, and [`StatusRemovalReaction`] is the
+//!   subscriber [`STATUS_REMOVAL`]: it ends a removal of a status left
+//!   halfway (D42).
 
+mod issues;
 mod workflow;
 
-pub use workflow::{ProjectTemplateReaction, ProjectsWorkflowAccess, WORKFLOW_FROM_TEMPLATE};
+pub use issues::{IssuesStatusRetirement, ProjectsIssueAccess, WorkflowInitialStatus};
+pub use workflow::{
+    ProjectTemplateReaction, ProjectsWorkflowAccess, STATUS_REMOVAL, StatusRemovalReaction,
+    WORKFLOW_FROM_TEMPLATE,
+};
 
 use ceiba_identity::application::ports::{
     AccountRepository, OrganizationRepository, StorageError as IdentityStorageError,

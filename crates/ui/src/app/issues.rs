@@ -1,0 +1,316 @@
+//! The issues on the board of a project: its cards, and the modal that
+//! creates one (E4-1, D44).
+
+use super::{App, Command, Screen, Ticket};
+use crate::gateway::{BoardIssue, GatewayError, IssueType, NewIssue, ProjectId};
+use crate::screens::account::Loadable;
+use crate::screens::board::{IssueFormNotice, IssueTitleError, NewIssueForm, ParentError};
+use crate::screens::project::ProjectView;
+
+/// Reads of the workflow in a row for an issue in a status it lacks.
+const UNKNOWN_READS: u8 = 2;
+
+impl App {
+    /// Asks for the issues of the project open. A read already on its way
+    /// is left behind: it may have started before what this one is asked
+    /// for, so only the newest answer is taken.
+    pub(super) fn load_issues(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let project = page.project.id.clone();
+        page.board.issues_loading = Some(ticket);
+        vec![Command::LoadIssues(ticket, organization, project)]
+    }
+
+    pub(super) fn issues_loaded(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<Vec<BoardIssue>, GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        if board.issues_loading != Some(ticket) {
+            return Vec::new();
+        }
+        board.issues_loading = None;
+        match answer {
+            Ok(issues) => {
+                board.issues = Loadable::Loaded(issues);
+                return self.read_unknown_statuses();
+            }
+            // Issues already shown stay; only a board without them says it.
+            Err(_) => {
+                if !matches!(board.issues, Loadable::Loaded(_)) {
+                    board.issues = Loadable::Failed;
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    pub(super) fn open_new_issue(&mut self) -> Vec<Command> {
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        if !page.writes() || page.board.creating.is_some() {
+            return Vec::new();
+        }
+        page.board.created = None;
+        page.board.creating = Some(NewIssueForm::new());
+        Vec::new()
+    }
+
+    /// Changes the form while nothing is on its way.
+    pub(super) fn edit_new_issue(&mut self, edit: impl FnOnce(&mut NewIssueForm)) -> Vec<Command> {
+        if let Some(form) = self
+            .board_mut()
+            .and_then(|board| board.creating.as_mut())
+            .filter(|form| form.pending.is_none())
+        {
+            edit(form);
+        }
+        Vec::new()
+    }
+
+    /// A parent that does not fit the new type is cleared (D44).
+    pub(super) fn choose_issue_type(&mut self, issue_type: IssueType) -> Vec<Command> {
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        let fits = |parent: &crate::gateway::IssueId| {
+            board
+                .parent_options(issue_type)
+                .iter()
+                .any(|option| option.id == *parent)
+        };
+        let keep = board
+            .creating
+            .as_ref()
+            .and_then(|form| form.parent.as_ref())
+            .is_some_and(fits);
+        self.edit_new_issue(|form| {
+            form.issue_type = issue_type;
+            form.parent_error = None;
+            if !keep {
+                form.parent = None;
+            }
+        })
+    }
+
+    pub(super) fn close_new_issue(&mut self) -> Vec<Command> {
+        if let Some(board) = self.board_mut()
+            && board
+                .creating
+                .as_ref()
+                .is_some_and(|form| form.pending.is_none())
+        {
+            board.creating = None;
+        }
+        Vec::new()
+    }
+
+    /// Checks the title and the parent of a subtask, and sends it once.
+    pub(super) fn submit_new_issue(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let project = page.project.id.clone();
+        let Some(form) = page.board.creating.as_mut() else {
+            return Vec::new();
+        };
+        if form.pending.is_some() {
+            return Vec::new();
+        }
+        form.notice = None;
+        form.title_error = form
+            .title
+            .trim()
+            .is_empty()
+            .then_some(IssueTitleError::Missing);
+        form.parent_error = (form.issue_type == IssueType::Subtask && form.parent.is_none())
+            .then_some(ParentError::Missing);
+        if form.title_error.is_some() || form.parent_error.is_some() {
+            return Vec::new();
+        }
+        form.pending = Some(ticket);
+        let issue = NewIssue {
+            issue_type: form.issue_type,
+            title: form.title.clone(),
+            description: (!form.description.is_empty()).then(|| form.description.clone()),
+            parent: form
+                .parent
+                .clone()
+                .filter(|_| form.issue_type != IssueType::Epic),
+        };
+        // Remembered with its project: if the page is left before the
+        // answer, the board of that project open then reads the issues.
+        self.sent_issues
+            .retain(|(sent, _)| sent.0 > self.session_began);
+        self.sent_issues.push((ticket, project.clone()));
+        vec![Command::CreateIssue(ticket, organization, project, issue)]
+    }
+
+    pub(super) fn issue_created(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<BoardIssue, GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let sent = self
+            .sent_issues
+            .iter()
+            .position(|(sent, _)| *sent == ticket)
+            .map(|index| self.sent_issues.remove(index).1);
+        // Created, or maybe created: the server did not answer.
+        let may_exist = answer
+            .as_ref()
+            .err()
+            .is_none_or(GatewayError::outcome_unknown);
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        let owned = board
+            .creating
+            .as_ref()
+            .is_some_and(|form| form.pending == Some(ticket));
+        if !owned {
+            // Sent from a page that is gone: the board of the same project
+            // open now may have read its issues before it was created. A
+            // form opened there since is not touched.
+            return match sent {
+                Some(project) if may_exist => self.reload_issues_if_open(&project, ticket),
+                _ => Vec::new(),
+            };
+        }
+        let error = match answer {
+            Ok(issue) => {
+                board.creating = None;
+                board.created = Some(issue.key.clone());
+                // A read started before this answer would not bring it.
+                let stale = board.issues_loading.take().is_some();
+                let shown = match &mut board.issues {
+                    Loadable::Loaded(issues) => {
+                        issues.retain(|known| known.id != issue.id);
+                        issues.push(issue);
+                        issues.sort_by_key(|issue| issue.number);
+                        true
+                    }
+                    _ => false,
+                };
+                // The issue created is checked now, with the list shown: the
+                // read asked for again may fail.
+                let mut commands = if stale || !shown {
+                    self.load_issues()
+                } else {
+                    Vec::new()
+                };
+                commands.extend(self.read_unknown_statuses());
+                return commands;
+            }
+            Err(error) => error,
+        };
+        let Some(form) = board.creating.as_mut() else {
+            return Vec::new();
+        };
+        form.pending = None;
+        // It may have been created: never sent again by itself; the issues
+        // are read to show it if it was.
+        if error.outcome_unknown() {
+            form.notice = Some(match error {
+                GatewayError::Unreachable => IssueFormNotice::Unreachable,
+                GatewayError::Code(_) => IssueFormNotice::Unexpected,
+            });
+            return self.load_issues();
+        }
+        match error.code() {
+            Some("issue_title_missing") => form.title_error = Some(IssueTitleError::Missing),
+            Some("issue_title_too_long") => form.title_error = Some(IssueTitleError::TooLong),
+            Some("subtask_without_parent") => form.parent_error = Some(ParentError::Missing),
+            Some(
+                "parent_not_found"
+                | "parent_not_epic"
+                | "subtask_parent_not_allowed"
+                | "epic_with_parent",
+            ) => {
+                form.parent_error = Some(ParentError::NoLongerFits);
+                form.parent = None;
+                return self.load_issues();
+            }
+            // Its first to-do status was being removed (D42): the board is
+            // read again, with what was typed kept, to try again.
+            Some("changed_meanwhile") => {
+                form.notice = Some(IssueFormNotice::ChangedMeanwhile);
+                return self.load_board();
+            }
+            Some("workflow_not_prepared") => form.notice = Some(IssueFormNotice::Preparing),
+            // The role changed: the project is asked for again, and the
+            // page is built again for the new role.
+            Some("not_allowed") => {
+                board.creating = None;
+                return self.refresh_project();
+            }
+            Some("project_not_found") => {
+                self.screen = Screen::Project(ProjectView::NotFound);
+            }
+            Some(_) | None => form.notice = Some(IssueFormNotice::Unexpected),
+        }
+        Vec::new()
+    }
+
+    /// An issue in a status the board does not show yet (someone added it
+    /// meanwhile): the workflow is read again (D44). A read already on its
+    /// way may have started before that status, so it is left behind; only
+    /// a change on its way is waited for, as it answers with the workflow.
+    /// At most two reads in a row, so a status that never comes is no loop.
+    pub(super) fn read_unknown_statuses(&mut self) -> Vec<Command> {
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        if board.is_sending() || !matches!(board.workflow, Loadable::Loaded(_)) {
+            return Vec::new();
+        }
+        if !board.has_unknown_statuses() {
+            board.unknown_reads = 0;
+            board.clear_unknown_column();
+            return Vec::new();
+        }
+        if board.unknown_reads >= UNKNOWN_READS {
+            // Said, with «Reintentar», instead of asking again by itself.
+            board.mark_unknown_column();
+            return Vec::new();
+        }
+        board.unknown_reads += 1;
+        self.load_workflow()
+    }
+
+    /// Reads the issues again if the board of `project` is open in the
+    /// session that sent `ticket`.
+    fn reload_issues_if_open(&mut self, project: &ProjectId, ticket: Ticket) -> Vec<Command> {
+        if ticket.0 <= self.session_began {
+            return Vec::new();
+        }
+        match self.project_page_mut() {
+            Some(page) if page.project.id == *project => self.load_issues(),
+            _ => Vec::new(),
+        }
+    }
+}

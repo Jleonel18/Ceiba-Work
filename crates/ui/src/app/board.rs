@@ -84,6 +84,14 @@ impl App {
     }
 
     pub(super) fn load_board(&mut self) -> Vec<Command> {
+        let mut commands = self.load_workflow();
+        // The issues come with the board (D44).
+        commands.extend(self.load_issues());
+        commands
+    }
+
+    /// Asks for the workflow of the project open, without its issues.
+    pub(super) fn load_workflow(&mut self) -> Vec<Command> {
         let Some(organization) = self.organization() else {
             return Vec::new();
         };
@@ -145,7 +153,15 @@ impl App {
                 board.workflow = Loadable::Loaded(workflow);
                 board.out_of_date = false;
                 board.attempts = 0;
-                Vec::new()
+                board.drop_stale_editors();
+                let mut commands: Vec<Command> = board
+                    .poll_retiring(wait)
+                    .map(|(wait, millis)| Command::Wait(wait, millis))
+                    .into_iter()
+                    .collect();
+                // It may have been read before a status an issue is in.
+                commands.extend(self.read_unknown_statuses());
+                commands
             }
             Err(error) if error.code() == Some("workflow_not_prepared") => {
                 // The reaction to `ProjectCreated` has not run yet (D37):
@@ -165,13 +181,49 @@ impl App {
             }
             Err(_) => {
                 // A board already shown stays, with the notice that asked
-                // for it again.
+                // for it again; while a column is being removed it is read
+                // again, within the same reads (D42).
                 if !matches!(board.workflow, Loadable::Loaded(_)) {
                     board.workflow = Loadable::Failed;
+                    return Vec::new();
                 }
-                Vec::new()
+                // An issue still has no column: said, with «Reintentar» (D44).
+                if board.has_unknown_statuses() {
+                    board.mark_unknown_column();
+                }
+                board
+                    .poll_retiring(wait)
+                    .map(|(wait, millis)| Command::Wait(wait, millis))
+                    .into_iter()
+                    .collect()
             }
         }
+    }
+
+    /// After a change that did not read the board: while a column is being
+    /// removed, it is asked for again (D42).
+    fn keep_polling(&mut self) -> Vec<Command> {
+        let wait = self.ticket();
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        if board.waiting.is_some() || board.is_busy() {
+            return Vec::new();
+        }
+        // An issue that arrived in an unknown status while the change was
+        // on its way is checked now (D44).
+        let reading = self.read_unknown_statuses();
+        if !reading.is_empty() {
+            return reading;
+        }
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        board
+            .poll_retiring(wait)
+            .map(|(wait, millis)| Command::Wait(wait, millis))
+            .into_iter()
+            .collect()
     }
 
     pub(super) fn waited(&mut self, ticket: Ticket) -> Vec<Command> {
@@ -182,6 +234,12 @@ impl App {
             return Vec::new();
         }
         board.waiting = None;
+        // A change on its way answers with the workflow, and asks again
+        // from there if a column is still being removed: a read now could
+        // arrive after it and bring back what it changed (D42).
+        if board.is_busy() {
+            return Vec::new();
+        }
         self.load_board()
     }
 
@@ -200,6 +258,7 @@ impl App {
             return None;
         }
         board.attempts = 0;
+        board.unknown_reads = 0;
         if gave_up {
             board.notice = Some(BoardNotice::Preparing { gave_up: false });
         }
@@ -285,6 +344,7 @@ impl App {
 
     pub(super) fn start_renaming(&mut self, status: StatusId) -> Vec<Command> {
         if let Some(board) = self.configurable_board()
+            && board.can_rename(&status)
             && let Some(column) = board.column(&status)
         {
             let name = column.name.clone();
@@ -361,6 +421,10 @@ impl App {
         let Some(board) = self.configurable_board() else {
             return Vec::new();
         };
+        // A column being removed keeps its place (D42).
+        if !board.can_drag(&status) {
+            return Vec::new();
+        }
         let mut order: Vec<StatusId> = board
             .columns()
             .iter()
@@ -442,6 +506,9 @@ impl App {
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };
+        if !board.can_regroup(&status) {
+            return Vec::new();
+        }
         let Some(column) = board.column(&status) else {
             return Vec::new();
         };
@@ -488,9 +555,33 @@ impl App {
                 status,
                 name,
                 pending: None,
+                finishing: false,
             });
         }
         Vec::new()
+    }
+
+    /// «Terminar de quitar» on a column being removed: sent at once, since
+    /// removing it was already confirmed (D42).
+    pub(super) fn finish_removal(&mut self, status: StatusId) -> Vec<Command> {
+        let ticket = self.ticket();
+        let Some(board) = self.configurable_board() else {
+            return Vec::new();
+        };
+        if !board.can_finish_removal(&status) {
+            return Vec::new();
+        }
+        let Some(name) = board.column(&status).map(|column| column.name.clone()) else {
+            return Vec::new();
+        };
+        board.menu = None;
+        board.removing = Some(Removing {
+            status: status.clone(),
+            name,
+            pending: Some(ticket),
+            finishing: true,
+        });
+        self.send_change(ticket, WorkflowChange::Remove(status))
     }
 
     pub(super) fn remove_column(&mut self) -> Vec<Command> {
@@ -529,6 +620,7 @@ impl App {
                 (project, change)
             });
         let reached_server = !matches!(&answer, Err(error) if error.code().is_some());
+        let wait = self.ticket();
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };
@@ -573,9 +665,13 @@ impl App {
             None
         };
         board.shown = None;
+        // A read started before this answer would bring back what it changed.
+        board.loading = None;
         let error = match answer {
             Ok(workflow) => {
                 board.workflow = Loadable::Loaded(workflow);
+                board.drop_stale_editors();
+                let polling = board.poll_retiring(wait);
                 if adding {
                     // Open and empty, to add another one (D39).
                     board.adding = Some(NewStatus {
@@ -592,7 +688,12 @@ impl App {
                 if shown.as_ref().is_some_and(|shown| shown.default_done) {
                     board.notice = Some(BoardNotice::NewDefaultDone);
                 }
-                return Vec::new();
+                let mut commands: Vec<Command> = polling
+                    .map(|(wait, millis)| Command::Wait(wait, millis))
+                    .into_iter()
+                    .collect();
+                commands.extend(self.read_unknown_statuses());
+                return commands;
             }
             Err(error) => error,
         };
@@ -600,11 +701,11 @@ impl App {
         if let Some(name_error) = StatusNameError::of(error.code()) {
             if adding && let Some(form) = &mut board.adding {
                 form.error = Some(name_error);
-                return Vec::new();
+                return self.keep_polling();
             }
             if renaming && let Some(renaming) = &mut board.renaming {
                 renaming.error = Some(name_error);
-                return Vec::new();
+                return self.keep_polling();
             }
         }
         // Kept to tell, when the board is read again, whether it was saved.
@@ -645,6 +746,8 @@ impl App {
             }
             Some("changed_meanwhile" | "status_not_found") => BoardNotice::ChangedMeanwhile,
             Some("not_allowed") => BoardNotice::NotAllowed,
+            Some("status_has_issues") => BoardNotice::HasIssues,
+            Some("status_retiring") => BoardNotice::Retiring,
             Some(_) => BoardNotice::Unexpected,
             None => BoardNotice::Unreachable,
         };
@@ -659,11 +762,17 @@ impl App {
             }
             // What may have been saved with the answer lost is read, never
             // sent again.
-            BoardNotice::ChangedMeanwhile | BoardNotice::Unexpected | BoardNotice::Unreachable => {
+            // The column came back, or someone started removing it: the
+            // board is read again to show it (D42).
+            BoardNotice::ChangedMeanwhile
+            | BoardNotice::HasIssues
+            | BoardNotice::Retiring
+            | BoardNotice::Unexpected
+            | BoardNotice::Unreachable => {
                 page.board.out_of_date = true;
                 self.load_board()
             }
-            _ => Vec::new(),
+            _ => self.keep_polling(),
         }
     }
 }

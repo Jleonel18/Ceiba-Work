@@ -42,3 +42,12 @@ pub(crate) fn delivery_error(error: impl Display) -> ceiba_kernel::DeliveryError
         message: error.to_string(),
     }
 }
+
+/// The same, for the ports of the issues module.
+pub(crate) fn issue_storage_error(
+    error: impl Display,
+) -> ceiba_issues::application::ports::StorageError {
+    ceiba_issues::application::ports::StorageError {
+        message: error.to_string(),
+    }
+}

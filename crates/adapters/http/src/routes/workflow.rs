@@ -28,6 +28,8 @@ pub(crate) struct StatusResponse {
     status_id: String,
     name: String,
     category: &'static str,
+    /// Being removed: removing it again ends it (D42).
+    retiring: bool,
 }
 
 #[derive(Serialize)]
@@ -53,6 +55,7 @@ impl From<&Workflow> for WorkflowResponse {
                     status_id: wire::id(status.id().as_id()),
                     name: status.name().as_str().to_owned(),
                     category: wire::status_category(status.category()),
+                    retiring: status.is_retiring(),
                 })
                 .collect(),
             default_done: wire::id(workflow.default_done().as_id()),
@@ -99,6 +102,7 @@ async fn change<P: WorkflowPorts>(
     let workflow = ConfigureWorkflow::new(
         ports.workflows(),
         ports.workflow_access(),
+        ports.status_retirement(),
         ports.workflow_events(),
         ports.clock(),
         ports.ids(),

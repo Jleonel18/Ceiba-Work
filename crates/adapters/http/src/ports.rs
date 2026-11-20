@@ -3,13 +3,17 @@ use ceiba_identity::application::ports::{
     OrganizationRepository, PasswordHasher, PasswordResetRepository, SessionRepository,
     SessionTokens, TeamCodeGenerator,
 };
+use ceiba_issues::application::ports::{
+    EventPublisher as IssueEventPublisher, InitialStatus, IssueRepository,
+    ProjectAccess as IssueAccess,
+};
 use ceiba_kernel::{Clock, IdGenerator};
 use ceiba_projects::application::ports::{
     EventPublisher as ProjectEventPublisher, OrganizationAccess, ProjectCodeGenerator,
     ProjectRepository,
 };
 use ceiba_workflow::application::ports::{
-    EventPublisher as WorkflowEventPublisher, ProjectAccess, WorkflowRepository,
+    EventPublisher as WorkflowEventPublisher, ProjectAccess, StatusRetirement, WorkflowRepository,
 };
 
 /// The implementations of the identity ports the adapter calls the use
@@ -81,12 +85,37 @@ pub trait ProjectPorts: IdentityPorts {
 ///
 /// `ProjectAccess` is where workflow meets projects: the composition root
 /// plugs in the bridge of `ceiba-integration` over projects' repositories.
+///
+/// `StatusRetirement` is where workflow meets issues: once a status is
+/// marked as retiring, the bridge of `ceiba-integration` asks issues to
+/// retire it for that mark if it has no issues (D42).
 pub trait WorkflowPorts: ProjectPorts {
     type Workflows: WorkflowRepository + Send + Sync;
     type WorkflowAccess: ProjectAccess + Send + Sync;
+    type StatusRetirement: StatusRetirement + Send + Sync;
     type WorkflowEvents: WorkflowEventPublisher + Send + Sync;
 
     fn workflows(&self) -> &Self::Workflows;
     fn workflow_access(&self) -> &Self::WorkflowAccess;
+    fn status_retirement(&self) -> &Self::StatusRetirement;
     fn workflow_events(&self) -> &Self::WorkflowEvents;
+}
+
+/// The implementations of the ports of the issues module (D43), on top of
+/// [`WorkflowPorts`], for the same reason: one bundle, one type parameter
+/// per handler.
+///
+/// `IssueAccess` and `InitialStatus` are where issues meets projects and
+/// workflow: the composition root plugs in the bridges of
+/// `ceiba-integration` over their repositories.
+pub trait IssuePorts: WorkflowPorts {
+    type Issues: IssueRepository + Send + Sync;
+    type IssueAccess: IssueAccess + Send + Sync;
+    type InitialStatus: InitialStatus + Send + Sync;
+    type IssueEvents: IssueEventPublisher + Send + Sync;
+
+    fn issues(&self) -> &Self::Issues;
+    fn issue_access(&self) -> &Self::IssueAccess;
+    fn initial_status(&self) -> &Self::InitialStatus;
+    fn issue_events(&self) -> &Self::IssueEvents;
 }

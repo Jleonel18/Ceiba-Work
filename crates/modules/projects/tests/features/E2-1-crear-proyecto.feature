@@ -21,9 +21,8 @@ Característica: Crear un proyecto desde una plantilla
     Y el proyecto "APP" tiene 1 miembro
     Y se emite el evento "ProjectCreated" del proyecto "APP" por "ana"
 
-  Escenario: Las tareas del proyecto nuevo empiezan a numerarse en 1
-    Cuando "ana" crea en "Acme" el proyecto "Aplicación móvil" con la clave "APP" y la plantilla Scrum
-    Entonces la próxima tarea del proyecto "APP" será "APP-1"
+  # La numeración de las tareas (APP-1, APP-2…) es del módulo `issues` desde
+  # D40: sus escenarios están en E4-1-crear-tareas.feature.
 
   Escenario: El evento lleva el identificador y el momento de la creación
     Dado que el próximo identificador generado es "0196d1c4-6f00-7000-8000-00000000a001"

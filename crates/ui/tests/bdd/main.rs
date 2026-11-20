@@ -8,6 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod board;
+mod issues;
 mod screens;
 mod steps;
 mod support;
@@ -43,6 +44,16 @@ pub struct UiWorld {
     /// the workflow wait in `held` too.
     pub slow_reads: bool,
     pub held: VecDeque<Command>,
+    /// «El servidor tarda en responder la lectura de las tareas»: the issues
+    /// are read when asked, and their answer waits in `held_answers`, so it
+    /// arrives with what the server had then.
+    pub slow_issue_reads: bool,
+    /// «La lectura del tablero llega tarde con lo que el servidor tenía»:
+    /// the same for the reads of the workflow.
+    pub slow_workflow_answers: bool,
+    pub held_answers: VecDeque<Msg>,
+    /// The column whose removal the person finished (D42).
+    pub finishing: Option<ceiba_ui::gateway::StatusId>,
     /// Waits the interface asked for (`Command::Wait`): they end when the
     /// scenario says a moment passed.
     pub waits: VecDeque<Command>,
@@ -71,6 +82,10 @@ impl Default for UiWorld {
             slow: false,
             slow_reads: false,
             held: VecDeque::new(),
+            slow_issue_reads: false,
+            slow_workflow_answers: false,
+            held_answers: VecDeque::new(),
+            finishing: None,
             waits: VecDeque::new(),
             typed_username: String::new(),
             typed_password: String::new(),
@@ -110,6 +125,8 @@ impl UiWorld {
         let route = self.app().route().clone();
         self.app = None;
         self.pending.clear();
+        // Answers to the page that was closed never reach the new one.
+        self.held_answers.clear();
         self.go(route).await;
     }
 
@@ -136,6 +153,7 @@ impl UiWorld {
                     | Command::CloseSession(..)
                     | Command::ChangePassword { .. }
                     | Command::ChangeWorkflow(..)
+                    | Command::CreateIssue(..)
             );
             if let Command::Wait(..) = command {
                 self.waits.push_back(command);
@@ -146,8 +164,16 @@ impl UiWorld {
                 self.held.push_back(command);
                 continue;
             }
+            let issue_read = matches!(command, Command::LoadIssues(..));
+            let workflow_read = matches!(command, Command::LoadWorkflow(..));
             if let Some(msg) = perform(&self.server, &self.storage, &self.clipboard, command).await
             {
+                if (self.slow_issue_reads && issue_read)
+                    || (self.slow_workflow_answers && workflow_read)
+                {
+                    self.held_answers.push_back(msg);
+                    continue;
+                }
                 let app = self.app.as_mut().expect("no page was opened");
                 let commands = app.update(msg);
                 self.pending.extend(commands);
@@ -172,6 +198,14 @@ impl UiWorld {
     pub async fn release(&mut self) {
         self.slow = false;
         self.slow_reads = false;
+        self.slow_issue_reads = false;
+        self.slow_workflow_answers = false;
+        let answers: Vec<Msg> = self.held_answers.drain(..).collect();
+        for msg in answers {
+            let app = self.app.as_mut().expect("no page was opened");
+            let commands = app.update(msg);
+            self.pending.extend(commands);
+        }
         self.pending.extend(self.held.drain(..));
         self.settle().await;
     }
@@ -182,6 +216,18 @@ fn main() {
         UiWorld::cucumber()
             // A step without a definition is a failure, not a silent skip.
             .fail_on_skipped()
-            .run_and_exit(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features")),
+            // `@pendiente`: scenarios written before the part of the story
+            // that makes them pass (BDD, CLAUDE.md); that part removes it.
+            .filter_run_and_exit(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features"),
+                |feature, rule, scenario| {
+                    !feature
+                        .tags
+                        .iter()
+                        .chain(rule.iter().flat_map(|rule| &rule.tags))
+                        .chain(&scenario.tags)
+                        .any(|tag| tag == "pendiente")
+                },
+            ),
     );
 }

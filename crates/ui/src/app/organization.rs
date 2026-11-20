@@ -204,6 +204,14 @@ impl App {
             {
                 board.removing = None;
             }
+            // Escape on the modal of a new issue, unless it is on its way.
+            if board
+                .creating
+                .as_ref()
+                .is_some_and(|form| !form.is_sending())
+            {
+                board.creating = None;
+            }
         }
         match &mut self.screen {
             Screen::Organization(page)

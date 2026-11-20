@@ -55,11 +55,11 @@ async fn save_statuses(
     }
     for (position, status) in positioned(workflow) {
         sqlx::query(
-            "INSERT INTO status (id, project_id, name, category, position)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO status (id, project_id, name, category, position, retiring_since)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (id) DO UPDATE
                  SET name = excluded.name, category = excluded.category,
-                     position = excluded.position
+                     position = excluded.position, retiring_since = excluded.retiring_since
                  WHERE status.project_id = excluded.project_id",
         )
         .bind(status.id().as_id().to_string())
@@ -67,6 +67,7 @@ async fn save_statuses(
         .bind(status.name().as_str())
         .bind(category_to_text(status.category()))
         .bind(position)
+        .bind(status.retiring().map(|mark| i64::from(mark.revision())))
         .execute(&mut **transaction)
         .await
         .map_err(workflow_storage_error)?;
@@ -127,7 +128,8 @@ impl WorkflowRepository for SqliteWorkflowRepository {
         let rows = sqlx::query(
             "SELECT w.project_id, w.organization_id, w.default_done, w.board_mode, w.revision,
                     w.created_at, w.updated_at,
-                    s.id AS status_id, s.name AS status_name, s.category AS status_category
+                    s.id AS status_id, s.name AS status_name, s.category AS status_category,
+                    s.retiring_since AS status_retiring_since
              FROM workflow w
              LEFT JOIN status s ON s.project_id = w.project_id
              WHERE w.project_id = ?1
@@ -200,6 +202,9 @@ fn status_from_row(row: &SqliteRow) -> Result<Option<StatusColumns>, StorageErro
         id,
         name: text(row, "status_name")?,
         category: text(row, "status_category")?,
+        retiring_since: row
+            .try_get("status_retiring_since")
+            .map_err(workflow_storage_error)?,
     }))
 }
 

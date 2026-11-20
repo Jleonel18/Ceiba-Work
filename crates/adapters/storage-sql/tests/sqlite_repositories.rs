@@ -13,6 +13,7 @@ use ceiba_identity::testing::login_attempt_repository_contract as login_contract
 use ceiba_identity::testing::organization_repository_contract as organization_contract;
 use ceiba_identity::testing::password_reset_repository_contract as reset_contract;
 use ceiba_identity::testing::session_repository_contract as session_contract;
+use ceiba_issues::testing::issue_repository_contract as issue_contract;
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::domain as projects;
 use ceiba_projects::testing::project_repository_contract as project_contract;
@@ -2037,6 +2038,93 @@ async fn workflow_of_two_saves_at_the_same_time_only_one_is_stored() {
     workflow_contract::of_two_saves_at_the_same_time_only_one_is_stored(
         &database.storage.workflows(),
         database.stored_event_ids(),
+    )
+    .await;
+}
+
+// The issue repository and the decisions about statuses being removed (E4-1, D40, D42).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_unknown_issue_is_not_found() {
+    let database = TestDatabase::create().await;
+    issue_contract::an_unknown_issue_is_not_found(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_new_issue_is_found_as_it_was_created() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_new_issue_is_found_as_it_was_created(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_the_parent_is_kept() {
+    let database = TestDatabase::create().await;
+    issue_contract::the_parent_is_kept(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_each_project_numbers_its_issues_from_one() {
+    let database = TestDatabase::create().await;
+    issue_contract::each_project_numbers_its_issues_from_one(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_failed_creation_spends_no_number() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_failed_creation_spends_no_number(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_two_creations_at_the_same_time_get_consecutive_numbers() {
+    let database = TestDatabase::create().await;
+    issue_contract::two_creations_at_the_same_time_get_consecutive_numbers(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_project_lists_its_issues_by_number() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_project_lists_its_issues_by_number(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_status_with_issues_is_kept_in_the_workflow() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_status_with_issues_is_kept_in_the_workflow(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_retired_status_refuses_every_creation() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_retired_status_refuses_every_creation(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_the_latest_mark_decides() {
+    let database = TestDatabase::create().await;
+    issue_contract::the_latest_mark_decides(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_retirement_and_a_creation_at_the_same_time_never_both_win() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_retirement_and_a_creation_at_the_same_time_never_both_win(
+        &database.storage.issues(),
     )
     .await;
 }

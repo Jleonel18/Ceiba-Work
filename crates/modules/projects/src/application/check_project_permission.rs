@@ -1,12 +1,14 @@
 use super::authorization::{Refusal, authorize};
 use super::ports::{OrganizationAccess, ProjectRepository, StorageError};
-use crate::domain::{AccountId, OrganizationId, ProjectAction, ProjectId, Role};
+use crate::domain::{AccountId, OrganizationId, ProjectAction, ProjectId, ProjectKey, Role};
 
 /// What [`CheckProjectPermission`] answers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectPermission {
-    /// The account may do the action; this is its role in the project.
-    Allowed { role: Role },
+    /// The account may do the action; this is its role in the project and
+    /// the current key of the project, which the issues module shows in the
+    /// keys of its issues (D40).
+    Allowed { role: Role, key: ProjectKey },
     /// The account may not work in the organization, or its role in the
     /// project does not allow the action.
     NotAllowed,
@@ -70,8 +72,9 @@ where
         )
         .await?;
         Ok(match authorized {
-            Ok((_, membership)) => ProjectPermission::Allowed {
+            Ok((project, membership)) => ProjectPermission::Allowed {
                 role: membership.role(),
+                key: project.key().clone(),
             },
             Err(Refusal::NotAllowed) => ProjectPermission::NotAllowed,
             Err(Refusal::NotFound) => ProjectPermission::NotFound,

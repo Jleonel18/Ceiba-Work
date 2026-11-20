@@ -1925,6 +1925,7 @@ async fn answer_has_project_members(world: &mut HttpWorld, table: &cucumber::ghe
     assert_eq!(seen, expected);
 }
 
+#[given(expr = "que {string} cambió el papel de {string} en el proyecto {string} a {string}")]
 #[when(expr = "{string} cambia el papel de {string} en el proyecto {string} a {string}")]
 async fn changes_member_role(
     world: &mut HttpWorld,
@@ -2321,4 +2322,337 @@ async fn answer_default_done(world: &mut HttpWorld, name: String) {
         .map(|(status, _, _)| status)
         .collect();
     assert_eq!(done, [name]);
+}
+
+// Removing a status with issues (E4-1, D42)
+
+/// The project and the status, as the issues module refers to them.
+async fn issues_place(
+    world: &HttpWorld,
+    key: &str,
+    name: &str,
+) -> (
+    ceiba_issues::domain::ProjectId,
+    ceiba_issues::domain::StatusId,
+) {
+    let project: Id = world.projects[key].parse().unwrap();
+    let status: Id = status_id_of(world, key, name).await.parse().unwrap();
+    (
+        ceiba_issues::domain::ProjectId::new(project),
+        ceiba_issues::domain::StatusId::new(status),
+    )
+}
+
+#[given(expr = "que hay una tarea en el estado {string} del proyecto {string}")]
+async fn issue_in_status(world: &mut HttpWorld, name: String, key: String) {
+    use ceiba_issues::application::ports::{CreateOutcome, IssueRepository};
+    use ceiba_issues::domain::{
+        AccountId, Creation, Issue, IssueId, IssueType, NewIssue, OrganizationId, ProjectKey,
+        Status,
+    };
+    // The API of issues comes with part 3 of E4-1: the issue is stored
+    // directly, in the status, as its use case would store it.
+    let (project, status) = issues_place(world, &key, &name).await;
+    let now = world.ports.clock.now();
+    let draft = Issue::create(
+        NewIssue {
+            id: IssueId::new(Id::new_v7(now)),
+            project_id: project,
+            organization_id: OrganizationId::new(Id::new_v7(now)),
+            project_key: &ProjectKey::new(&key),
+            issue_type: IssueType::Task,
+            title: "Publicar la aplicación",
+            description: None,
+            parent: None,
+            status: &Status { id: status, name },
+        },
+        Creation {
+            event_id: Id::new_v7(now),
+            actor: AccountId::new(Id::new_v7(now)),
+            now,
+        },
+    )
+    .unwrap();
+    let outcome = world.ports.issues.create(draft).await.unwrap();
+    assert!(matches!(outcome, CreateOutcome::Created(_)));
+}
+
+#[given(expr = "que el estado {string} del proyecto {string} se quedó retirándose")]
+async fn left_retiring(world: &mut HttpWorld, name: String, key: String) {
+    use ceiba_workflow::application::ports::{SaveOutcome, WorkflowRepository};
+    use ceiba_workflow::domain::{AccountId, Change, StatusId};
+    // The first step of a removal whose process stopped right after (D42).
+    let mut workflow = stored_workflow(world, &key).await;
+    let status = StatusId::new(status_id_of(world, &key, &name).await.parse().unwrap());
+    let now = world.ports.clock.now();
+    let change = Change {
+        event_id: Id::new_v7(now),
+        actor: AccountId::new(Id::new_v7(now)),
+        now,
+    };
+    let event = workflow.begin_removal(status, change).unwrap();
+    let saved = world
+        .ports
+        .workflows
+        .save(&workflow, &[event])
+        .await
+        .unwrap();
+    assert_eq!(saved, SaveOutcome::Saved);
+}
+
+#[then(
+    regex = r#"^en el flujo del proyecto "([^"]+)" el estado "([^"]*)" tiene "retiring" a (true|false)$"#
+)]
+async fn retiring_flag(world: &mut HttpWorld, key: String, name: String, retiring: String) {
+    let retiring = retiring == "true";
+    let stored = stored_workflow(world, &key).await;
+    let status = stored
+        .statuses()
+        .iter()
+        .find(|status| status.name().as_str() == name)
+        .unwrap_or_else(|| panic!("no status {name:?}"));
+    assert_eq!(status.is_retiring(), retiring);
+    // A successful answer carries the workflow and says the same; a refused
+    // removal (409) carries only the error, so the store alone is checked.
+    if last(world).status == 200 {
+        let statuses = last_json(world)["statuses"]
+            .as_array()
+            .expect("the answer carries the statuses");
+        let shown = statuses
+            .iter()
+            .find(|shown| shown["name"] == json!(name))
+            .unwrap_or_else(|| panic!("{name:?} is not in the answer"));
+        assert_eq!(shown["retiring"], json!(retiring));
+    }
+}
+
+#[then(expr = "el flujo del proyecto {string} ya no tiene el estado {string}")]
+async fn no_longer_has_status(world: &mut HttpWorld, key: String, name: String) {
+    let workflow = stored_workflow(world, &key).await;
+    assert!(
+        workflow
+            .statuses()
+            .iter()
+            .all(|status| status.name().as_str() != name),
+        "{name:?} is still in the workflow"
+    );
+}
+
+#[then(expr = "el flujo del proyecto {string} sigue teniendo el estado {string}")]
+async fn still_has_status(world: &mut HttpWorld, key: String, name: String) {
+    let workflow = stored_workflow(world, &key).await;
+    assert!(
+        workflow
+            .statuses()
+            .iter()
+            .any(|status| status.name().as_str() == name),
+        "{name:?} is no longer in the workflow"
+    );
+}
+
+#[then(expr = "issues tiene retirado el estado quitado del proyecto {string}")]
+async fn removed_status_retired(world: &mut HttpWorld, key: String) {
+    use ceiba_issues::application::ports::IssueRepository;
+    let project: Id = world.projects[&key].parse().unwrap();
+    let removed = world
+        .ports
+        .workflows
+        .stored_events()
+        .into_iter()
+        .find_map(|event| match event {
+            ceiba_workflow::domain::WorkflowEvent::StatusRemoved { status_id, .. } => {
+                Some(status_id)
+            }
+            _ => None,
+        })
+        .expect("no StatusRemoved");
+    let mark = world
+        .ports
+        .issues
+        .find_retirement(
+            ceiba_issues::domain::ProjectId::new(project),
+            ceiba_issues::domain::StatusId::new(removed.as_id()),
+        )
+        .await
+        .unwrap()
+        .expect("no decision about the removed status");
+    assert!(!mark.admits_issues(), "{mark:?}");
+}
+
+// The issues of a project (E4-1, D43)
+
+fn issues_path(world: &HttpWorld, key: &str) -> String {
+    format!("{}/issues", project_path(world, key))
+}
+
+/// The identifier of the issue with that key, from the answers seen.
+fn issue_id_of(world: &HttpWorld, key: &str) -> String {
+    world
+        .issue_ids
+        .get(key)
+        .unwrap_or_else(|| panic!("no issue {key:?} was created"))
+        .clone()
+}
+
+/// Creates an issue with that body, keeping the identifier of what it
+/// creates.
+async fn create_issue(world: &mut HttpWorld, username: &str, key: &str, body: Value) -> Answer {
+    let call = Call {
+        body: Some(body),
+        ..Call::new(Method::POST, issues_path(world, key))
+    };
+    let answer = send_from(world, username, call).await;
+    if answer.status == 201
+        && let Some(json) = &answer.json
+        && let (Some(key), Some(id)) = (json["key"].as_str(), json["issue_id"].as_str())
+    {
+        world.issue_ids.insert(key.to_owned(), id.to_owned());
+    }
+    answer
+}
+
+#[given(
+    expr = "que {string} creó en el proyecto {string} una tarea de tipo {string} con el título {string}"
+)]
+async fn created_issue(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    issue_type: String,
+    title: String,
+) {
+    let body = json!({ "type": issue_type, "title": title });
+    let answer = create_issue(world, &username, &key, body).await;
+    assert_eq!(answer.status, 201, "{}", answer.text);
+}
+
+#[when(
+    expr = "{string} crea en el proyecto {string} una tarea de tipo {string} con el título {string}"
+)]
+async fn creates_issue(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    issue_type: String,
+    title: String,
+) {
+    let body = json!({ "type": issue_type, "title": title });
+    world.last = Some(create_issue(world, &username, &key, body).await);
+}
+
+#[when(
+    expr = "{string} crea en el proyecto {string} una subtarea de {string} con el título {string} y la descripción {string}"
+)]
+async fn creates_subtask(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    parent: String,
+    title: String,
+    description: String,
+) {
+    let body = json!({
+        "type": "subtask",
+        "title": title,
+        "description": description,
+        "parent_id": issue_id_of(world, &parent),
+    });
+    world.last = Some(create_issue(world, &username, &key, body).await);
+}
+
+#[when(
+    expr = "{string} crea en el proyecto {string} una tarea de tipo {string} con padre {string}"
+)]
+async fn creates_with_parent(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    issue_type: String,
+    parent: String,
+) {
+    let body = json!({
+        "type": issue_type,
+        "title": "Algo",
+        "parent_id": issue_id_of(world, &parent),
+    });
+    world.last = Some(create_issue(world, &username, &key, body).await);
+}
+
+#[when(regex = r#"^"([^"]+)" crea en el proyecto "([^"]+)" una tarea con el cuerpo (.+)$"#)]
+async fn creates_with_body(world: &mut HttpWorld, username: String, key: String, body: String) {
+    let other = Id::new_v7(world.ports.clock.now()).to_string();
+    let body = body
+        .replace("<256 letras>", &"a".repeat(256))
+        .replace("<otro uuid>", &other);
+    let body: Value = serde_json::from_str(&body).unwrap();
+    world.last = Some(create_issue(world, &username, &key, body).await);
+}
+
+#[given(
+    expr = "que el estado {string} del proyecto {string} se retiró justo después de que {string} leyera el flujo"
+)]
+async fn retired_meanwhile(world: &mut HttpWorld, name: String, key: String, _username: String) {
+    use ceiba_issues::application::ports::IssueRepository;
+    use ceiba_issues::domain::{RetireAnswer, RetirementMark};
+    // The workflow still offers the status, as the read did; issues already
+    // retired it for a mark of a removal under way (D42).
+    let (project, status) = issues_place(world, &key, &name).await;
+    let answer = world
+        .ports
+        .issues
+        .retire(project, status, RetirementMark::new(99))
+        .await
+        .unwrap();
+    assert_eq!(answer, RetireAnswer::Retired);
+}
+
+#[when(expr = "{string} consulta las tareas del proyecto {string}")]
+async fn lists_issues(world: &mut HttpWorld, username: String, key: String) {
+    let call = Call::new(Method::GET, issues_path(world, &key));
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[then(expr = "la respuesta trae la tarea {string} de tipo {string} con el título {string}")]
+async fn answer_has_issue(world: &mut HttpWorld, key: String, issue_type: String, title: String) {
+    let json = last_json(world);
+    assert_eq!(json["key"], json!(key));
+    assert_eq!(json["type"], json!(issue_type));
+    assert_eq!(json["title"], json!(title));
+    assert_eq!(json["revision"], json!(1));
+    assert!(json["number"].is_u64(), "{json}");
+    assert!(json["reporter_id"].is_string(), "{json}");
+    assert!(json["created_at"].is_string(), "{json}");
+    assert_eq!(json["created_at"], json["updated_at"]);
+}
+
+#[then(expr = "la tarea de la respuesta está en el estado {string} del proyecto {string}")]
+async fn answer_issue_status(world: &mut HttpWorld, name: String, key: String) {
+    let status = status_id_of(world, &key, &name).await;
+    assert_eq!(last_json(world)["status_id"], json!(status));
+}
+
+#[then("la tarea de la respuesta no tiene descripción ni padre")]
+async fn answer_issue_alone(world: &mut HttpWorld) {
+    let json = last_json(world);
+    assert_eq!(json["description"], Value::Null);
+    assert_eq!(json["parent_id"], Value::Null);
+}
+
+#[then(expr = "la tarea de la respuesta tiene como padre {string} y la descripción {string}")]
+async fn answer_issue_parent(world: &mut HttpWorld, parent: String, description: String) {
+    let parent = issue_id_of(world, &parent);
+    let json = last_json(world);
+    assert_eq!(json["parent_id"], json!(parent));
+    assert_eq!(json["description"], json!(description));
+}
+
+#[then(expr = "la respuesta trae las tareas {string} y {string}")]
+async fn answer_has_issues(world: &mut HttpWorld, one: String, other: String) {
+    let keys: Vec<&str> = last_json(world)["issues"]
+        .as_array()
+        .expect("a list of issues")
+        .iter()
+        .map(|issue| issue["key"].as_str().expect("a key"))
+        .collect();
+    assert_eq!(keys, [one.as_str(), other.as_str()]);
 }

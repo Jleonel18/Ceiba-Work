@@ -11,9 +11,11 @@
 use std::time::Duration;
 
 use ceiba_ui::Msg;
-use ceiba_ui::gateway::{BoardStatus, StatusGroup, StatusId};
+use ceiba_ui::gateway::{BoardIssue, BoardStatus, IssueId, IssueType, StatusGroup, StatusId};
 use ceiba_ui::screens::account::Loadable;
-use ceiba_ui::screens::board::{BoardNotice, StatusNameError};
+use ceiba_ui::screens::board::{
+    BoardNotice, IssueFormNotice, IssueTitleError, ParentError, StatusNameError,
+};
 use leptos::ev;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -228,6 +230,25 @@ pub fn BoardTab() -> impl IntoView {
             BoardNotice::NotAllowed => {
                 view! { <NoticeBox notice=move || t().not_allowed dot="dot signal"/> }.into_any()
             }
+            // The board is read again after these; if that read fails, the
+            // press reads it once more, as with a change meanwhile.
+            BoardNotice::HasIssues | BoardNotice::Retiring | BoardNotice::UnknownColumn => view! {
+                <div class="notice-row">
+                    <NoticeBox
+                        notice=move || match notice {
+                            BoardNotice::HasIssues => bt().has_issues,
+                            BoardNotice::Retiring => bt().retiring_notice,
+                            _ => bt().unknown_column,
+                        }
+                        dot="dot signal"/>
+                    {can_retry.then(|| view! {
+                        <button class="btn second small" type="button" on:click=move |_| store.send(Msg::RetryPressed)>
+                            {move || t().retry}
+                        </button>
+                    })}
+                </div>
+            }
+            .into_any(),
             // The press only reads the board again; it never re-sends the change.
             BoardNotice::Unreachable | BoardNotice::Unexpected => view! {
                 <div class="notice-row">
@@ -241,6 +262,31 @@ pub fn BoardTab() -> impl IntoView {
             }
             .into_any(),
         })
+    };
+    let writes = Memo::new(move |_| store.project(|page| page.writes()));
+    let writes = move || writes.get();
+    let creating = Memo::new(move |_| store.project(|page| page.board().creating().is_some()));
+    let creating = move || creating.get();
+    // The issue just created, and the issues that could not be loaded (D44).
+    let issues_notice = move || {
+        let created = store.project(|page| page.board().created().map(str::to_owned));
+        let failed = store.project(|page| page.board().issues_failed());
+        view! {
+            {created.map(|key| view! {
+                <TextNotice
+                    title=move || around(bt().issue_created, &key)
+                    detail=|| String::new()
+                    dot="dot ro"/>
+            })}
+            {failed.then(|| view! {
+                <div class="notice-row">
+                    <NoticeBox notice=move || bt().issues_failed dot="dot signal"/>
+                    <button class="btn second small" type="button" on:click=move |_| store.send(Msg::RetryIssuesPressed)>
+                        {move || bt().try_again}
+                    </button>
+                </div>
+            })}
+        }
     };
     let body = move || {
         match state.get() {
@@ -264,9 +310,17 @@ pub fn BoardTab() -> impl IntoView {
             </div>
             <p class="mode">{move || bt().mode.0}<b>{move || bt().mode.1}</b>{move || bt().mode.2}</p>
         </div>
-        <div class="status" role="status">{notice}</div>
+        {move || writes().then(|| view! {
+            <div class="board-actions">
+                <button class="btn go" type="button" on:click=move |_| store.send(Msg::NewIssuePressed)>
+                    <PlusIcon/>{move || bt().new_issue}
+                </button>
+            </div>
+        })}
+        <div class="status" role="status">{notice}{issues_notice}</div>
         {body}
         <RemoveColumnDialog/>
+        {move || creating().then(|| view! { <NewIssueDialog/> })}
     }
 }
 
@@ -305,7 +359,7 @@ fn Columns() -> impl IntoView {
         <div class="kanban" role="list" aria-label=move || bt().columns_label class:dragging=move || dragging.drag.with(Option::is_some)>
             <For
                 each=move || columns.get()
-                key=|column| (column.id.clone(), column.name.clone(), column.group)
+                key=|column| (column.id.clone(), column.name.clone(), column.group, column.retiring)
                 children=move |column| view! { <Column column=column dragging=dragging/> }
             />
             {move || configures().then(|| view! { <AddColumn end=drop_at_end/> })}
@@ -319,6 +373,15 @@ fn Column(column: BoardStatus, dragging: Dragging) -> impl IntoView {
     let id = column.id.clone();
     let name = column.name.clone();
     let group = column.group;
+    // Being removed (D42): part of the key, so the column is drawn again
+    // when it changes.
+    let retiring = column.retiring;
+    // How many issues the column has (D44).
+    let count = {
+        let id = id.clone();
+        let memo = Memo::new(move |_| store.project(|page| page.board().issues_in(&id).len()));
+        move || memo.get()
+    };
     // Memos: the header is drawn again only when what it shows changes,
     // never on a keystroke (the field would lose the focus).
     let configures = Memo::new(move |_| store.project(|page| page.configures()));
@@ -371,7 +434,9 @@ fn Column(column: BoardStatus, dragging: Dragging) -> impl IntoView {
             let grip = {
                 let id = id.clone();
                 let name = name.clone();
-                configures().then(move || view! { <Grip status=id name=name dragging=dragging/> })
+                // A column being removed keeps its place: no handle (D42).
+                (configures() && !retiring)
+                    .then(move || view! { <Grip status=id name=name dragging=dragging/> })
             };
             let more = {
                 let id = id.clone();
@@ -406,10 +471,17 @@ fn Column(column: BoardStatus, dragging: Dragging) -> impl IntoView {
                     {grip}
                     <i class=texts::group_mark(group) role="img" aria-label=move || around(bt().group_of, bt().group(group))></i>
                     <h3>{name.clone()}</h3>
+                    <span class="n" aria-label=move || {
+                        let (before, after) = bt().issue_count;
+                        format!("{before}{}{after}", count())
+                    }>{count}</span>
                     {more}
                 </div>
                 {move || is_default().then(|| view! {
                     <div class="kcol-meta"><span class="tag"><CheckIcon/>{move || bt().default_done}</span></div>
+                })}
+                {retiring.then(|| view! {
+                    <div class="kcol-meta"><span class="tag retiring">{move || bt().retiring}</span></div>
                 })}
             }
             .into_any()
@@ -419,17 +491,51 @@ fn Column(column: BoardStatus, dragging: Dragging) -> impl IntoView {
         let id = id.clone();
         let name = name.clone();
         move || {
-            menu_open()
-                .then(|| view! { <ColumnMenu status=id.clone() name=name.clone() group=group/> })
+            menu_open().then(|| {
+                if retiring {
+                    view! { <RetiringMenu status=id.clone() name=name.clone()/> }.into_any()
+                } else {
+                    view! { <ColumnMenu status=id.clone() name=name.clone() group=group/> }
+                        .into_any()
+                }
+            })
         }
     };
+    // The cards of the column: its issues, by number (D44).
+    let cards = {
+        let id = id.clone();
+        move || {
+            let issues: Vec<(BoardIssue, Option<String>)> = store.project(|page| {
+                let board = page.board();
+                board
+                    .issues_in(&id)
+                    .into_iter()
+                    .map(|issue| (issue.clone(), board.parent_key(issue).map(str::to_owned)))
+                    .collect()
+            });
+            if issues.is_empty() {
+                return view! { <div class="kcol-empty">{move || bt().no_issues}</div> }.into_any();
+            }
+            issues
+                .into_iter()
+                .map(|(issue, parent)| view! { <IssueCard issue=issue parent=parent/> })
+                .collect_view()
+                .into_any()
+        }
+    };
+    let label = if retiring {
+        format!("{name} · {}", bt().retiring)
+    } else {
+        name.clone()
+    };
     view! {
-        <section class="kcol" role="listitem" data-status=id.0.clone() aria-label=name.clone()
+        <section class="kcol" role="listitem" data-status=id.0.clone() aria-label=label
+            class:retiring=retiring
             class:editing=renaming
             class:lifted=lifted
             class:drop-before=drop_before>
             <div class="kcol-head">{header}</div>
-            <div class="kcol-body"><div class="kcol-empty">{move || bt().no_issues}</div></div>
+            <div class="kcol-body">{cards}</div>
             {menu}
         </section>
     }
@@ -624,6 +730,33 @@ fn ColumnMenu(status: StatusId, name: String, group: StatusGroup) -> impl IntoVi
     }
 }
 
+/// The menu of a column being removed: only ending that removal, without a
+/// modal, since removing it was already confirmed (D42).
+#[component]
+fn RetiringMenu(status: StatusId, name: String) -> impl IntoView {
+    let store = store();
+    let owner = StoredValue::new(status);
+    view! {
+        <div class="menu" id="column-menu" role="menu" aria-label={
+            let name = name.clone();
+            move || around(bt().options_of, &name)
+        }
+            on:keydown=move |ev: ev::KeyboardEvent| {
+                if ev.key() == "Escape" {
+                    store.send(Msg::ColumnMenuClosed);
+                    focus_column_more(&owner.get_value());
+                    return;
+                }
+                menu_keys(&ev, "#column-menu");
+            }>
+            <button type="button" role="menuitem" class="danger"
+                on:click=move |_| store.send(Msg::FinishRemovalPressed(owner.get_value()))>
+                {menu_icon("M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5")}{move || bt().finish_removal}
+            </button>
+        </div>
+    }
+}
+
 fn name_error(error: StatusNameError) -> &'static str {
     match error {
         StatusNameError::Missing => bt().name_missing,
@@ -811,5 +944,215 @@ fn RemoveColumnDialog() -> impl IntoView {
                 </form>
             </Modal>
         })
+    }
+}
+
+fn type_name(issue_type: IssueType) -> &'static str {
+    let names = bt().issue_types;
+    match issue_type {
+        IssueType::Epic => names[0],
+        IssueType::Story => names[1],
+        IssueType::Task => names[2],
+        IssueType::Bug => names[3],
+        IssueType::Subtask => names[4],
+    }
+}
+
+fn type_class(issue_type: IssueType) -> &'static str {
+    match issue_type {
+        IssueType::Epic => "itype epic",
+        IssueType::Story => "itype story",
+        IssueType::Task => "itype task",
+        IssueType::Bug => "itype bug",
+        IssueType::Subtask => "itype subtask",
+    }
+}
+
+/// A card of the board: the key, the type and the title of an issue
+/// (D44). Opening and moving it come with E4-2, E4-3 and E5-4.
+#[component]
+fn IssueCard(issue: BoardIssue, parent: Option<String>) -> impl IntoView {
+    let issue_type = issue.issue_type;
+    view! {
+        <article class="card" aria-label=format!("{} · {}", issue.key, issue.title)>
+            <div class="card-top">
+                <span class="key">{issue.key.clone()}</span>
+                <span class=type_class(issue_type)>{move || type_name(issue_type)}</span>
+            </div>
+            <p class="card-title">{issue.title.clone()}</p>
+            {parent.map(|parent| {
+                let words = move || if issue_type == IssueType::Subtask { bt().parent_of } else { bt().in_epic };
+                view! { <p class="card-parent">{move || around(words(), &parent)}</p> }
+            })}
+        </article>
+    }
+}
+
+fn title_error_text(error: IssueTitleError) -> &'static str {
+    match error {
+        IssueTitleError::Missing => bt().title_missing,
+        IssueTitleError::TooLong => bt().title_too_long,
+    }
+}
+
+fn parent_error_text(error: ParentError) -> &'static str {
+    match error {
+        ParentError::Missing => bt().parent_missing,
+        ParentError::NoLongerFits => bt().parent_no_longer_fits,
+    }
+}
+
+/// The modal that creates an issue (E4-1, D44).
+#[component]
+fn NewIssueDialog() -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let form = move |read: fn(&ceiba_ui::screens::board::NewIssueForm) -> String| {
+        store
+            .project(|page| page.board().creating().map(read))
+            .unwrap_or_default()
+    };
+    let issue_type = move || {
+        store
+            .project(|page| page.board().creating().map(|form| form.issue_type()))
+            .unwrap_or(IssueType::Task)
+    };
+    let sending = move || {
+        store
+            .project(|page| page.board().creating().map(|form| form.is_sending()))
+            .unwrap_or(false)
+    };
+    let title_error =
+        move || store.project(|page| page.board().creating().and_then(|form| form.title_error()));
+    let parent_error =
+        move || store.project(|page| page.board().creating().and_then(|form| form.parent_error()));
+    let notice =
+        move || store.project(|page| page.board().creating().and_then(|form| form.notice()));
+    let chosen_parent = move || {
+        store
+            .project(|page| {
+                page.board()
+                    .creating()
+                    .and_then(|form| form.parent().cloned())
+            })
+            .map(|parent| parent.0)
+            .unwrap_or_default()
+    };
+    let options = move || {
+        store.project(|page| {
+            let board = page.board();
+            let issue_type = board
+                .creating()
+                .map_or(IssueType::Task, |form| form.issue_type());
+            board
+                .parent_options(issue_type)
+                .into_iter()
+                .map(|issue| {
+                    (
+                        issue.id.0.clone(),
+                        format!("{} · {}", issue.key, issue.title),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    view! {
+        <Modal title_id="issue-title" help_id="issue-help">
+            <form class="create" novalidate on:submit=move |ev: ev::SubmitEvent| {
+                ev.prevent_default();
+                store.send(Msg::NewIssueSubmitted);
+            }>
+                <div class="dlg-head">
+                    <div>
+                        <h2 id="issue-title">{move || bt().new_issue}</h2>
+                        <p id="issue-help">{move || bt().new_issue_help}</p>
+                    </div>
+                    <CloseButton/>
+                </div>
+                <div class="dlg-body">
+                    <fieldset class="field">
+                        <legend class="label">{move || bt().issue_type}</legend>
+                        <div class="seg types" role="radiogroup">
+                            {IssueType::ALL.into_iter().map(|option| view! {
+                                <label>
+                                    <input type="radio" name="issue-type"
+                                        checked=move || issue_type() == option
+                                        disabled=sending
+                                        on:change=move |_| store.send(Msg::NewIssueTypeChosen(option))/>
+                                    {move || type_name(option)}
+                                </label>
+                            }).collect_view()}
+                        </div>
+                    </fieldset>
+                    <div class="field">
+                        <label class="label" for="issue-title-input">{move || bt().title}</label>
+                        <input id="issue-title-input" class="input" maxlength="255" autocomplete="off" autofocus
+                            aria-invalid=move || title_error().is_some().to_string()
+                            aria-describedby="issue-title-msg"
+                            readonly=sending
+                            prop:value=move || form(|form| form.title().to_owned())
+                            on:input=move |ev| store.send(Msg::NewIssueTitleTyped(event_target_value(&ev)))/>
+                        <div id="issue-title-msg">
+                            {move || title_error().map(|error| view! {
+                                <p class="err"><i class="dot sm signal"></i>{title_error_text(error)}</p>
+                            })}
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label class="label" for="issue-description">{move || bt().description}</label>
+                        <textarea id="issue-description" class="input area" rows="4"
+                            readonly=sending
+                            prop:value=move || form(|form| form.description().to_owned())
+                            on:input=move |ev| store.send(Msg::NewIssueDescriptionTyped(event_target_value(&ev)))></textarea>
+                    </div>
+                    {move || (issue_type() != IssueType::Epic).then(|| view! {
+                        <div class="field">
+                            <label class="label" for="issue-parent">{move || bt().parent}</label>
+                            <select id="issue-parent" class="input"
+                                aria-invalid=move || parent_error().is_some().to_string()
+                                aria-describedby="issue-parent-msg"
+                                disabled=sending
+                                prop:value=chosen_parent
+                                on:change=move |ev| {
+                                    let value = event_target_value(&ev);
+                                    let parent = (!value.is_empty()).then_some(IssueId(value));
+                                    store.send(Msg::NewIssueParentChosen(parent));
+                                }>
+                                <option value="">{move || if issue_type() == IssueType::Subtask { bt().choose_parent } else { bt().no_epic }}</option>
+                                {move || options().into_iter().map(|(id, label)| view! {
+                                    <option value=id.clone() selected=move || chosen_parent() == id>{label}</option>
+                                }).collect_view()}
+                            </select>
+                            <div id="issue-parent-msg">
+                                {move || parent_error().map(|error| view! {
+                                    <p class="err"><i class="dot sm signal"></i>{parent_error_text(error)}</p>
+                                })}
+                            </div>
+                        </div>
+                    })}
+                    {move || notice().map(|notice| match notice {
+                        IssueFormNotice::ChangedMeanwhile => view! {
+                            <NoticeBox notice=move || bt().form_changed_meanwhile dot="dot signal"/>
+                        }.into_any(),
+                        IssueFormNotice::Preparing => view! {
+                            <NoticeBox notice=move || bt().form_preparing dot="dot ro"/>
+                        }.into_any(),
+                        IssueFormNotice::Unreachable | IssueFormNotice::Unexpected => view! {
+                            <NoticeBox notice=move || t().unexpected dot="dot signal"/>
+                        }.into_any(),
+                    })}
+                </div>
+                <div class="dlg-foot">
+                    <button class="btn second" type="button" on:click=move |_| store.send(Msg::NewIssueCancelled)>{move || t().cancel}</button>
+                    <button class="btn go" type="submit" aria-disabled=move || sending().to_string()>
+                        {move || if sending() {
+                            view! { <Spinner/> {bt().creating} }.into_any()
+                        } else {
+                            view! { <PlusIcon/> {bt().create} }.into_any()
+                        }}
+                    </button>
+                </div>
+            </form>
+        </Modal>
     }
 }

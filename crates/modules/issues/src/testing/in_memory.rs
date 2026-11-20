@@ -1,0 +1,163 @@
+use std::collections::HashMap;
+use std::future::poll_fn;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::Poll;
+
+use ceiba_kernel::Id;
+
+use crate::application::ports::{CreateOutcome, IssueRepository, StorageError};
+use crate::domain::{
+    Issue, IssueDraft, IssueEvent, IssueId, IssueNumber, ProjectId, RetireAnswer, RetirementMark,
+    StatusId, StatusRetirement,
+};
+
+/// Hands control to the other tasks once, as a real database call would.
+/// Without it two creations "at the same time" would run one after the
+/// other and no scenario could catch a race.
+async fn yield_now() {
+    let mut yielded = false;
+    poll_fn(|context| {
+        if yielded {
+            return Poll::Ready(());
+        }
+        yielded = true;
+        context.waker().wake_by_ref();
+        Poll::Pending
+    })
+    .await;
+}
+
+#[derive(Debug, Default)]
+struct State {
+    issues: Vec<Issue>,
+    /// The next number of each project that has issues (D40).
+    counters: HashMap<ProjectId, IssueNumber>,
+    events: Vec<IssueEvent>,
+    /// The decisions about the statuses being removed (D42).
+    retirements: HashMap<(ProjectId, StatusId), StatusRetirement>,
+}
+
+/// Issue repository kept in memory, for tests. Clones share the same
+/// storage.
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryIssueRepository {
+    state: Arc<Mutex<State>>,
+}
+
+impl InMemoryIssueRepository {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap()
+    }
+
+    /// Every stored issue of the project, by number.
+    pub fn issues_of(&self, project: ProjectId) -> Vec<Issue> {
+        let mut issues: Vec<Issue> = self
+            .state()
+            .issues
+            .iter()
+            .filter(|issue| issue.project_id() == project)
+            .cloned()
+            .collect();
+        issues.sort_by_key(Issue::number);
+        issues
+    }
+
+    /// Every stored event, in the order they were stored.
+    pub fn stored_events(&self) -> Vec<IssueEvent> {
+        self.state().events.clone()
+    }
+
+    /// The identifiers of every stored event.
+    pub fn stored_event_ids(&self) -> Vec<Id> {
+        self.state().events.iter().map(IssueEvent::id).collect()
+    }
+}
+
+impl IssueRepository for InMemoryIssueRepository {
+    async fn create(&self, draft: IssueDraft) -> Result<CreateOutcome, StorageError> {
+        yield_now().await;
+        // One lock for the decision, the counter, the issue and the event:
+        // one transaction, never at the same time as a retirement.
+        let mut state = self.state();
+        let refused = state
+            .retirements
+            .get(&(draft.project_id(), draft.status_id()))
+            .is_some_and(|decision| !decision.admits_issues());
+        if refused {
+            return Ok(CreateOutcome::StatusRetired);
+        }
+        if state.issues.iter().any(|issue| issue.id() == draft.id()) {
+            return Err(StorageError {
+                message: "an issue with that identifier is already stored".to_owned(),
+            });
+        }
+        let number = state
+            .counters
+            .get(&draft.project_id())
+            .copied()
+            .unwrap_or(IssueNumber::FIRST);
+        let next = number.next().ok_or_else(|| StorageError {
+            message: "the project has run out of issue numbers".to_owned(),
+        })?;
+        state.counters.insert(draft.project_id(), next);
+        let (issue, event) = draft.numbered(number);
+        state.issues.push(issue.clone());
+        state.events.push(event.clone());
+        Ok(CreateOutcome::Created(Box::new((issue, event))))
+    }
+
+    async fn list(&self, project: ProjectId) -> Result<Vec<Issue>, StorageError> {
+        yield_now().await;
+        Ok(self.issues_of(project))
+    }
+
+    async fn find(&self, issue: IssueId) -> Result<Option<Issue>, StorageError> {
+        yield_now().await;
+        Ok(self
+            .state()
+            .issues
+            .iter()
+            .find(|stored| stored.id() == issue)
+            .cloned())
+    }
+
+    async fn retire(
+        &self,
+        project: ProjectId,
+        status: StatusId,
+        mark: RetirementMark,
+    ) -> Result<RetireAnswer, StorageError> {
+        yield_now().await;
+        // Counting and deciding under one lock: one atomic operation.
+        let mut state = self.state();
+        if let Some(answer) = state
+            .retirements
+            .get(&(project, status))
+            .and_then(|decision| decision.settles(mark))
+        {
+            return Ok(answer);
+        }
+        let issues = state
+            .issues
+            .iter()
+            .filter(|issue| issue.project_id() == project && issue.status_id() == status)
+            .count() as u64;
+        let decision = StatusRetirement::decide(project, status, mark, issues);
+        let answer = decision.decision().into();
+        state.retirements.insert((project, status), decision);
+        Ok(answer)
+    }
+
+    async fn find_retirement(
+        &self,
+        project: ProjectId,
+        status: StatusId,
+    ) -> Result<Option<StatusRetirement>, StorageError> {
+        yield_now().await;
+        Ok(self.state().retirements.get(&(project, status)).cloned())
+    }
+}

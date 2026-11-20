@@ -166,7 +166,6 @@ pub async fn a_new_project_is_read_back_with_its_admin<R: ProjectRepository>(
     let project = by_id.unwrap();
     assert_eq!(project.name().as_str(), "Aplicación móvil");
     assert_eq!(project.template(), ProjectTemplate::Scrum);
-    assert_eq!(project.next_issue_number(), 1);
     assert_eq!(project.created_at(), now());
 
     let membership = repository

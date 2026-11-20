@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 axum.workspace = true
 ceiba-identity.workspace = true
+ceiba-issues.workspace = true
 ceiba-kernel.workspace = true
 ceiba-projects.workspace = true
 ceiba-workflow.workspace = true
@@ -22,6 +23,7 @@ tokio = { workspace = true, features = ["sync"] }
 [dev-dependencies]
 ceiba-identity = { workspace = true, features = ["testing"] }
 ceiba-integration.workspace = true
+ceiba-issues = { workspace = true, features = ["testing"] }
 ceiba-projects = { workspace = true, features = ["testing"] }
 ceiba-workflow = { workspace = true, features = ["testing"] }
 cucumber.workspace = true

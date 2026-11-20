@@ -21,6 +21,7 @@ use ceiba_identity::testing::login_attempt_repository_contract as login_contract
 use ceiba_identity::testing::organization_repository_contract as organization_contract;
 use ceiba_identity::testing::password_reset_repository_contract as reset_contract;
 use ceiba_identity::testing::session_repository_contract as session_contract;
+use ceiba_issues::testing::issue_repository_contract as issue_contract;
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::domain as projects;
 use ceiba_projects::testing::project_repository_contract as project_contract;
@@ -2643,4 +2644,258 @@ async fn workflow_of_two_saves_at_the_same_time_only_one_is_stored() {
     )
     .await;
     database.drop().await;
+}
+
+// The issue repository and the decisions about statuses being removed (E4-1, D40, D42).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_unknown_issue_is_not_found() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::an_unknown_issue_is_not_found(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_new_issue_is_found_as_it_was_created() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_new_issue_is_found_as_it_was_created(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_the_parent_is_kept() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::the_parent_is_kept(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_each_project_numbers_its_issues_from_one() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::each_project_numbers_its_issues_from_one(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_failed_creation_spends_no_number() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_failed_creation_spends_no_number(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_two_creations_at_the_same_time_get_consecutive_numbers() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::two_creations_at_the_same_time_get_consecutive_numbers(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_project_lists_its_issues_by_number() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_project_lists_its_issues_by_number(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_status_with_issues_is_kept_in_the_workflow() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_status_with_issues_is_kept_in_the_workflow(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_retired_status_refuses_every_creation() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_retired_status_refuses_every_creation(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_the_latest_mark_decides() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::the_latest_mark_decides(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_retirement_and_a_creation_at_the_same_time_never_both_win() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_retirement_and_a_creation_at_the_same_time_never_both_win(
+        &database.storage.issues(),
+    )
+    .await;
+    database.drop().await;
+}
+
+/// The issues of E4-1: races forced to overlap for real on the lock of the
+/// project, the row of its counter (D40, D42).
+mod issue_races {
+    use ceiba_issues::application::ports::{CreateOutcome, IssueRepository};
+    use ceiba_issues::domain::{
+        AccountId, Creation, Issue, IssueDraft, IssueId, IssueType, NewIssue, OrganizationId,
+        ProjectId, ProjectKey, RetireAnswer, RetirementMark, Status, StatusId,
+    };
+    use ceiba_kernel::{Id, Timestamp};
+
+    use super::TestDatabase;
+
+    fn now() -> Timestamp {
+        Timestamp::parse_rfc3339("2026-11-20T10:00:00Z").unwrap()
+    }
+
+    fn new_id() -> Id {
+        Id::new_v7(now())
+    }
+
+    fn draft(project: ProjectId, status: &Status, title: &str) -> IssueDraft {
+        Issue::create(
+            NewIssue {
+                id: IssueId::new(new_id()),
+                project_id: project,
+                organization_id: OrganizationId::new(new_id()),
+                project_key: &ProjectKey::new("PC"),
+                issue_type: IssueType::Task,
+                title,
+                description: None,
+                parent: None,
+                status,
+            },
+            Creation {
+                event_id: new_id(),
+                actor: AccountId::new(new_id()),
+                now: now(),
+            },
+        )
+        .unwrap()
+    }
+
+    fn status() -> Status {
+        Status {
+            id: StatusId::new(new_id()),
+            name: "Por hacer".to_owned(),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn many_creations_at_once_take_every_number_once() {
+        let Some(database) = TestDatabase::create().await else {
+            return;
+        };
+        let issues = database.storage.issues();
+        let project = ProjectId::new(new_id());
+        let status = status();
+        let start = || {
+            let mut calls = tokio::task::JoinSet::new();
+            for index in 0..20 {
+                let issues = issues.clone();
+                let draft = draft(project, &status, &format!("Tarea {index}"));
+                calls.spawn(async move { issues.create(draft).await.unwrap() });
+            }
+            calls.join_all()
+        };
+        let outcomes = database
+            .held_back_until_they_overlap("issue_counter", start)
+            .await;
+        let mut numbers: Vec<u32> = outcomes
+            .into_iter()
+            .map(|outcome| match outcome {
+                CreateOutcome::Created(created) => created.0.number().get(),
+                CreateOutcome::StatusRetired => panic!("the status is not retired"),
+            })
+            .collect();
+        numbers.sort_unstable();
+        assert_eq!(numbers, (1..=20).collect::<Vec<_>>());
+        database.drop().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn retirements_and_creations_at_once_never_both_win() {
+        let Some(database) = TestDatabase::create().await else {
+            return;
+        };
+        let issues = database.storage.issues();
+        let project = ProjectId::new(new_id());
+        let status = status();
+        let start = || {
+            let mut calls = tokio::task::JoinSet::new();
+            for index in 0..20 {
+                let issues = issues.clone();
+                if index % 2 == 0 {
+                    let draft = draft(project, &status, "Tarea");
+                    calls.spawn(async move {
+                        let outcome = issues.create(draft).await.unwrap();
+                        (matches!(outcome, CreateOutcome::Created(_)), None)
+                    });
+                } else {
+                    let status = status.id;
+                    calls.spawn(async move {
+                        let answer = issues
+                            .retire(project, status, RetirementMark::new(2))
+                            .await
+                            .unwrap();
+                        (false, Some(answer))
+                    });
+                }
+            }
+            calls.join_all()
+        };
+        let outcomes = database
+            .held_back_until_they_overlap("issue_counter", start)
+            .await;
+        let created = outcomes.iter().filter(|(created, _)| *created).count();
+        let answers: Vec<RetireAnswer> =
+            outcomes.iter().filter_map(|(_, answer)| *answer).collect();
+        // One decision for the mark: every request gets the same answer.
+        assert!(
+            answers.windows(2).all(|pair| pair[0] == pair[1]),
+            "{answers:?}"
+        );
+        match answers[0] {
+            RetireAnswer::Retired => assert_eq!(created, 0, "issues created in a retired status"),
+            // An issue was stored before the decision, and «has issues»
+            // lets every later one in too.
+            RetireAnswer::HasIssues => assert_eq!(created, 10, "every creation goes in"),
+            RetireAnswer::Superseded => panic!("no other mark was decided"),
+        }
+        database.drop().await;
+    }
 }

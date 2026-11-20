@@ -31,9 +31,8 @@ impl SqliteProjectRepository {
     }
 }
 
-const PROJECT_COLUMNS: &str = "id, organization_id, key, name, template, code, \
-                               next_issue_number, revision, members_revision, created_at, \
-                               updated_at";
+const PROJECT_COLUMNS: &str = "id, organization_id, key, name, template, code, revision, \
+                               members_revision, created_at, updated_at";
 
 const MEMBERSHIP_COLUMNS: &str =
     "project_id, account_id, role, admission, revision, created_at, updated_at";
@@ -178,9 +177,9 @@ impl ProjectRepository for SqliteProjectRepository {
         // second one breaks the constraint.
         let inserted = sqlx::query(
             "INSERT INTO project
-                 (id, organization_id, key, name, template, next_issue_number, revision,
-                  members_revision, created_at, updated_at, code)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                 (id, organization_id, key, name, template, revision, members_revision,
+                  created_at, updated_at, code)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT (organization_id, key) DO NOTHING",
         )
         .bind(project.id().as_id().to_string())
@@ -188,7 +187,6 @@ impl ProjectRepository for SqliteProjectRepository {
         .bind(project.key().as_str())
         .bind(project.name().as_str())
         .bind(template_to_text(project.template()))
-        .bind(i64::from(project.next_issue_number()))
         .bind(i64::from(project.revision()))
         .bind(i64::from(project.members_revision()))
         .bind(timestamp_to_text(project.created_at()))
@@ -327,7 +325,7 @@ impl ProjectRepository for SqliteProjectRepository {
         account: AccountId,
     ) -> Result<Vec<(Project, Membership)>, StorageError> {
         let rows = sqlx::query(
-            "SELECT project.id, project.organization_id, project.key, project.name, project.template, project.code, project.next_issue_number, project.revision, project.members_revision, project.created_at, project.updated_at, membership.project_id, membership.account_id, membership.role, membership.admission AS membership_admission, membership.revision AS membership_revision, membership.created_at AS membership_created_at, membership.updated_at AS membership_updated_at
+            "SELECT project.id, project.organization_id, project.key, project.name, project.template, project.code, project.revision, project.members_revision, project.created_at, project.updated_at, membership.project_id, membership.account_id, membership.role, membership.admission AS membership_admission, membership.revision AS membership_revision, membership.created_at AS membership_created_at, membership.updated_at AS membership_updated_at
              FROM project
              JOIN membership ON membership.project_id = project.id
              WHERE project.organization_id = ?1 AND membership.account_id = ?2",
@@ -618,7 +616,6 @@ fn project_from_row(row: &SqliteRow) -> Result<Project, StorageError> {
         name: &text(row, "name")?,
         template: &text(row, "template")?,
         code: &text(row, "code")?,
-        next_issue_number: integer(row, "next_issue_number")?,
         revision: integer(row, "revision")?,
         members_revision: integer(row, "members_revision")?,
         created_at: instant(row, "created_at")?,

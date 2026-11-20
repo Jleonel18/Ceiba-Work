@@ -105,6 +105,9 @@ pub struct HttpWorld {
     /// The identifier the API gave each project the scenario created, by
     /// key: the routes of projects carry identifiers, not keys (D30).
     pub projects: HashMap<String, String>,
+    /// The identifier the API gave each issue the scenario created, by key
+    /// (D43).
+    pub issue_ids: HashMap<String, String>,
 }
 
 /// More password checks at once than any scenario sends.
@@ -139,6 +142,7 @@ impl HttpWorld {
             organization: None,
             reset_code: None,
             projects: HashMap::new(),
+            issue_ids: HashMap::new(),
         }
     }
 
@@ -175,6 +179,18 @@ async fn main() {
     HttpWorld::cucumber()
         // A step without a definition is a failure, not a silent skip.
         .fail_on_skipped()
-        .run_and_exit(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features"))
+        // `@pendiente`: scenarios written before the part of the story that
+        // makes them pass (BDD, CLAUDE.md); that part removes the tag.
+        .filter_run_and_exit(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features"),
+            |feature, rule, scenario| {
+                !feature
+                    .tags
+                    .iter()
+                    .chain(rule.iter().flat_map(|rule| &rule.tags))
+                    .chain(&scenario.tags)
+                    .any(|tag| tag == "pendiente")
+            },
+        )
         .await;
 }
