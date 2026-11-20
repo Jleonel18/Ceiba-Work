@@ -761,29 +761,27 @@ fn not_draggable(world: &mut UiWorld, name: String) {
 
 #[when(expr = "elige «Terminar de quitar» en el menú de la columna {string}")]
 async fn menu_finish(world: &mut UiWorld, name: String) {
+    world.finishing = Some(id(world, &name));
     from_menu(world, &name, Msg::FinishRemovalPressed).await;
 }
 
-#[then(expr = "se pidió al servidor quitar el estado {string}")]
-fn asked_to_finish_removal(world: &mut UiWorld, name: String) {
-    let status = server_status_any(world, &name);
-    assert_eq!(last_change(world), WorkflowChange::Remove(status));
-    assert!(board(world).removing().is_none(), "no modal for finishing");
+#[when("llegan las respuestas del servidor")]
+async fn answers_arrive(world: &mut UiWorld) {
+    world.release().await;
 }
 
-/// The status, still on the server or already removed from it.
-fn server_status_any(world: &UiWorld, name: &str) -> StatusId {
-    world
-        .server
-        .workflow_changes
-        .borrow()
-        .iter()
-        .rev()
-        .find_map(|change| match change {
-            WorkflowChange::Remove(status) => Some(status.clone()),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("{name:?} was never asked to be removed"))
+#[then("ninguna columna se está renombrando")]
+fn nobody_renaming(world: &mut UiWorld) {
+    assert!(board(world).renaming().is_none());
+}
+
+#[then(expr = "se pidió al servidor quitar el estado {string}")]
+fn asked_to_finish_removal(world: &mut UiWorld, _name: String) {
+    // The column chosen, kept before the action: the server may have
+    // removed it since.
+    let status = world.finishing.clone().expect("no removal was finished");
+    assert_eq!(last_change(world), WorkflowChange::Remove(status));
+    assert!(board(world).removing().is_none(), "no modal for finishing");
 }
 
 #[then("ve el aviso de que la columna todavía tiene tareas")]
