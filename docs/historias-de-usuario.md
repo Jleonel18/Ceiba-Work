@@ -70,7 +70,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 
 | ID   | Sprint       | Historia                                                                                                                          | Hecha |
 | ---- | ------------ | --------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| E4-1 | S4           | Como **miembro**, quiero crear épicas, historias, tareas, errores y subtareas.                                                    |       |
+| E4-1 | S4           | Como **miembro**, quiero crear épicas, historias, tareas, errores y subtareas.                                                    | ✅     |
 | E4-2 | S4 · parcial | Como **miembro**, quiero editar los campos de una tarea: asignado, prioridad, puntos, sprint, épica, versión, etiquetas y fechas. |       |
 | E4-3 | S4           | Como **miembro**, quiero cambiar el estado de una tarea.                                                                          |       |
 | E4-4 | S5 · parcial | Como **miembro**, quiero comentar con formato y mencionar con @nombre.                                                            |       |

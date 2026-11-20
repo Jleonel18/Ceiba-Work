@@ -8,6 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod board;
+mod issues;
 mod screens;
 mod steps;
 mod support;
@@ -136,6 +137,7 @@ impl UiWorld {
                     | Command::CloseSession(..)
                     | Command::ChangePassword { .. }
                     | Command::ChangeWorkflow(..)
+                    | Command::CreateIssue(..)
             );
             if let Command::Wait(..) = command {
                 self.waits.push_back(command);

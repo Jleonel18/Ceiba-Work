@@ -3,7 +3,9 @@
 //! (D39). The issues on the board come with E4 and E5-4.
 
 use crate::app::Ticket;
-use crate::gateway::{BoardStatus, StatusGroup, StatusId, Workflow, WorkflowChange};
+use crate::gateway::{
+    BoardIssue, BoardStatus, IssueId, IssueType, StatusGroup, StatusId, Workflow, WorkflowChange,
+};
 use crate::screens::account::Loadable;
 
 /// How many times the board is asked for again, a moment apart, while the
@@ -64,6 +66,97 @@ pub enum BoardNotice {
     /// No answer.
     Unreachable,
     Unexpected,
+}
+
+/// What is wrong with the title of a new issue, shown under its field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueTitleError {
+    Missing,
+    /// `issue_title_too_long`.
+    TooLong,
+}
+
+/// What is wrong with the parent of a new issue, shown under its field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParentError {
+    /// A subtask without a parent (also `subtask_without_parent`).
+    Missing,
+    /// `parent_not_found`, `parent_not_epic`, `subtask_parent_not_allowed`
+    /// or `epic_with_parent`: the issues are read again.
+    NoLongerFits,
+}
+
+/// A notice inside the modal of a new issue (D44).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueFormNotice {
+    /// `changed_meanwhile`: the board and the issues were read again.
+    ChangedMeanwhile,
+    /// `workflow_not_prepared`.
+    Preparing,
+    /// No answer: it may have been created; it is never sent again by
+    /// itself, and the issues are read again.
+    Unreachable,
+    Unexpected,
+}
+
+/// The modal of a new issue (E4-1, D44).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewIssueForm {
+    pub(crate) issue_type: IssueType,
+    pub(crate) title: String,
+    pub(crate) description: String,
+    pub(crate) parent: Option<IssueId>,
+    pub(crate) title_error: Option<IssueTitleError>,
+    pub(crate) parent_error: Option<ParentError>,
+    pub(crate) notice: Option<IssueFormNotice>,
+    pub(crate) pending: Option<Ticket>,
+}
+
+impl NewIssueForm {
+    pub(crate) fn new() -> Self {
+        Self {
+            issue_type: IssueType::Task,
+            title: String::new(),
+            description: String::new(),
+            parent: None,
+            title_error: None,
+            parent_error: None,
+            notice: None,
+            pending: None,
+        }
+    }
+
+    pub fn issue_type(&self) -> IssueType {
+        self.issue_type
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+
+    pub fn parent(&self) -> Option<&IssueId> {
+        self.parent.as_ref()
+    }
+
+    pub fn title_error(&self) -> Option<IssueTitleError> {
+        self.title_error
+    }
+
+    pub fn parent_error(&self) -> Option<ParentError> {
+        self.parent_error
+    }
+
+    pub fn notice(&self) -> Option<IssueFormNotice> {
+        self.notice
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.pending.is_some()
+    }
 }
 
 /// The form of the last column, to add a status.
@@ -182,6 +275,13 @@ pub struct Board {
     pub(crate) out_of_date: bool,
     /// The change that got no answer, until the board is read again.
     pub(crate) unanswered: Option<WorkflowChange>,
+    /// The issues of the project, by number (E4-1, D44).
+    pub(crate) issues: Loadable<Vec<BoardIssue>>,
+    pub(crate) issues_loading: Option<Ticket>,
+    /// The modal of a new issue, while it is open.
+    pub(crate) creating: Option<NewIssueForm>,
+    /// The key of the issue just created, for its notice.
+    pub(crate) created: Option<String>,
 }
 
 impl Board {
@@ -200,11 +300,63 @@ impl Board {
             notice: None,
             out_of_date: false,
             unanswered: None,
+            issues: Loadable::Loading,
+            issues_loading: None,
+            creating: None,
+            created: None,
         }
     }
 
     pub fn workflow(&self) -> &Loadable<Workflow> {
         &self.workflow
+    }
+
+    /// The issues of the project, by number; none until they are loaded.
+    pub fn issues(&self) -> &[BoardIssue] {
+        match &self.issues {
+            Loadable::Loaded(issues) => issues,
+            _ => &[],
+        }
+    }
+
+    /// The cards of a column: the issues in that status, by number.
+    pub fn issues_in(&self, status: &StatusId) -> Vec<&BoardIssue> {
+        self.issues()
+            .iter()
+            .filter(|issue| issue.status == *status)
+            .collect()
+    }
+
+    /// The key of the parent of an issue, if it has one on the board.
+    pub fn parent_key(&self, issue: &BoardIssue) -> Option<&str> {
+        let parent = issue.parent.as_ref()?;
+        self.issues()
+            .iter()
+            .find(|candidate| candidate.id == *parent)
+            .map(|candidate| candidate.key.as_str())
+    }
+
+    /// The issues could not be loaded: «Volver a intentar» asks for them.
+    pub fn issues_failed(&self) -> bool {
+        self.issues == Loadable::Failed && self.issues_loading.is_none()
+    }
+
+    /// The issues a new one of `issue_type` may hang from (D40, D44).
+    pub fn parent_options(&self, issue_type: IssueType) -> Vec<&BoardIssue> {
+        self.issues()
+            .iter()
+            .filter(|issue| issue_type.may_hang_from(issue.issue_type))
+            .collect()
+    }
+
+    /// The modal of a new issue, while it is open.
+    pub fn creating(&self) -> Option<&NewIssueForm> {
+        self.creating.as_ref()
+    }
+
+    /// The key of the issue just created.
+    pub fn created(&self) -> Option<&str> {
+        self.created.as_deref()
     }
 
     /// The columns, in order; none until the board is loaded.

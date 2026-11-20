@@ -1,0 +1,360 @@
+//! Step definitions of the issues on the board: seeing them in their
+//! columns and creating them (E4-1, D44).
+
+use ceiba_ui::gateway::{BoardIssue, GatewayError, IssueId, IssueType, NewIssue, StatusId};
+use ceiba_ui::screens::board::{
+    Board, IssueFormNotice, IssueTitleError, NewIssueForm, ParentError,
+};
+use ceiba_ui::screens::project::{ProjectPage, ProjectView};
+use ceiba_ui::{Msg, Screen};
+use cucumber::gherkin::Step;
+use cucumber::{given, then, when};
+
+use crate::UiWorld;
+use crate::support::Call;
+
+fn page(world: &UiWorld) -> &ProjectPage {
+    match world.app().screen() {
+        Screen::Project(ProjectView::Loaded(page)) => page,
+        other => panic!("expected an open project, got {other:?}"),
+    }
+}
+
+fn board(world: &UiWorld) -> &Board {
+    page(world).board()
+}
+
+fn form(world: &UiWorld) -> &NewIssueForm {
+    board(world)
+        .creating()
+        .expect("the modal of a new issue is not open")
+}
+
+fn issue_type(words: &str) -> IssueType {
+    match words {
+        "épica" | "Épica" => IssueType::Epic,
+        "historia" | "Historia" => IssueType::Story,
+        "tarea" | "Tarea" => IssueType::Task,
+        "error" | "Error" => IssueType::Bug,
+        "subtarea" | "Subtarea" => IssueType::Subtask,
+        other => panic!("unknown issue type {other:?}"),
+    }
+}
+
+/// The issue of the board with that key.
+fn issue<'a>(world: &'a UiWorld, key: &str) -> &'a BoardIssue {
+    board(world)
+        .issues()
+        .iter()
+        .find(|issue| issue.key == key)
+        .unwrap_or_else(|| panic!("no issue {key:?} on the board"))
+}
+
+fn last_request(world: &UiWorld) -> NewIssue {
+    world
+        .server
+        .issue_requests
+        .borrow()
+        .last()
+        .cloned()
+        .expect("no issue was asked to be created")
+}
+
+// ---------- the server ----------
+
+#[given(regex = r#"^que el proyecto "([^"]*)" tiene estas tareas:$"#)]
+fn project_issues(world: &mut UiWorld, key: String, step: &Step) {
+    let rows = step.table.as_ref().expect("a table").rows.clone();
+    let server = &world.server;
+    server.with_project(&key, |project| {
+        let workflow = project.workflow.clone().expect("a workflow");
+        for row in rows.iter().skip(1) {
+            let number: u32 = row[0].rsplit('-').next().unwrap().parse().unwrap();
+            let status: StatusId = workflow
+                .statuses
+                .iter()
+                .find(|column| column.name == row[3])
+                .map(|column| column.id.clone())
+                .expect("the status");
+            let parent = (!row[4].is_empty()).then(|| {
+                project
+                    .issues
+                    .iter()
+                    .find(|issue| issue.key == row[4])
+                    .map(|issue| issue.id.clone())
+                    .expect("the parent")
+            });
+            project.issues.push(BoardIssue {
+                id: IssueId(format!("issue-{}", row[0])),
+                key: row[0].clone(),
+                number,
+                issue_type: issue_type(&row[1]),
+                title: row[2].clone(),
+                status,
+                parent,
+            });
+            project.next_issue = number + 1;
+        }
+    });
+}
+
+#[given("que el servidor no responde a la siguiente lectura de las tareas")]
+fn issues_unreachable(world: &mut UiWorld) {
+    world
+        .server
+        .fail_next(Call::ListIssues, GatewayError::Unreachable);
+}
+
+#[given(expr = "que el servidor rechaza la siguiente creación de una tarea con {string}")]
+fn refuses_next_issue(world: &mut UiWorld, code: String) {
+    world
+        .server
+        .fail_next(Call::CreateIssue, GatewayError::Code(code));
+}
+
+#[given("que el servidor no responde a la siguiente creación de una tarea")]
+fn issue_answer_lost(world: &mut UiWorld) {
+    world.server.lost.borrow_mut().push(Call::CreateIssue);
+}
+
+#[given("que el servidor tarda en responder la creación de tareas")]
+fn slow_issues(world: &mut UiWorld) {
+    world.slow = true;
+}
+
+// ---------- seeing them ----------
+
+fn cards(world: &UiWorld, column: &str) -> Vec<String> {
+    let status = board(world)
+        .columns()
+        .iter()
+        .find(|candidate| candidate.name == column)
+        .map(|candidate| candidate.id.clone())
+        .unwrap_or_else(|| panic!("no column {column:?}"));
+    board(world)
+        .issues_in(&status)
+        .iter()
+        .map(|issue| issue.key.clone())
+        .collect()
+}
+
+#[then(regex = r#"^la columna "([^"]*)" tiene las tarjetas (.+)$"#)]
+fn column_cards(world: &mut UiWorld, column: String, list: String) {
+    let keys: Vec<String> = list
+        .split('"')
+        .enumerate()
+        .filter(|(index, _)| index % 2 == 1)
+        .map(|(_, key)| key.to_owned())
+        .collect();
+    assert_eq!(cards(world, &column), keys);
+}
+
+#[then(regex = r#"^la columna "([^"]*)" tiene la tarjeta "([^"]*)"$"#)]
+fn column_card(world: &mut UiWorld, column: String, key: String) {
+    assert_eq!(cards(world, &column), [key]);
+}
+
+#[then(regex = r#"^la columna "([^"]*)" no tiene tarjetas$"#)]
+fn column_empty(world: &mut UiWorld, column: String) {
+    assert!(cards(world, &column).is_empty());
+}
+
+#[then(regex = r#"^la tarjeta "([^"]*)" muestra que su padre es "([^"]*)"$"#)]
+fn card_parent(world: &mut UiWorld, key: String, parent: String) {
+    let child = issue(world, &key).clone();
+    assert_eq!(board(world).parent_key(&child), Some(parent.as_str()));
+}
+
+#[then("ve el aviso de que no se pudieron cargar las tareas")]
+fn issues_failed(world: &mut UiWorld) {
+    assert!(board(world).issues_failed());
+}
+
+#[when("pulsa «Volver a intentar» en el aviso de las tareas")]
+async fn retry_issues(world: &mut UiWorld) {
+    world.send(Msg::RetryIssuesPressed).await;
+}
+
+#[then(regex = r"^las tareas se han pedido (\d+) veces$")]
+fn issues_asked(world: &mut UiWorld, times: usize) {
+    assert_eq!(world.server.count(Call::ListIssues), times);
+}
+
+// ---------- creating them ----------
+
+#[then(regex = r"^(ve|no ve) «Nueva tarea»$")]
+fn sees_new_issue(world: &mut UiWorld, sees: String) {
+    assert_eq!(page(world).writes(), sees == "ve");
+}
+
+#[when("pulsa «Nueva tarea»")]
+async fn press_new_issue(world: &mut UiWorld) {
+    world.send(Msg::NewIssuePressed).await;
+}
+
+#[then("ve el modal para crear una tarea con el tipo Tarea elegido")]
+fn sees_modal(world: &mut UiWorld) {
+    assert_eq!(form(world).issue_type(), IssueType::Task);
+}
+
+#[when(expr = "escribe el título {string}")]
+async fn types_title(world: &mut UiWorld, title: String) {
+    world.send(Msg::NewIssueTitleTyped(title)).await;
+}
+
+#[when(expr = "escribe la descripción {string}")]
+async fn types_description(world: &mut UiWorld, description: String) {
+    world.send(Msg::NewIssueDescriptionTyped(description)).await;
+}
+
+#[when(regex = r"^elige el tipo (Épica|Historia|Tarea|Error|Subtarea)$")]
+async fn chooses_type(world: &mut UiWorld, words: String) {
+    world
+        .send(Msg::NewIssueTypeChosen(issue_type(&words)))
+        .await;
+}
+
+#[when(expr = "elige el padre {string}")]
+async fn chooses_parent(world: &mut UiWorld, key: String) {
+    let id = issue(world, &key).id.clone();
+    world.send(Msg::NewIssueParentChosen(Some(id))).await;
+}
+
+#[when("pulsa «Crear» en el modal de la tarea")]
+async fn submits(world: &mut UiWorld) {
+    world.send(Msg::NewIssueSubmitted).await;
+}
+
+#[when("cancela el modal de la tarea")]
+async fn cancels(world: &mut UiWorld) {
+    world.send(Msg::NewIssueCancelled).await;
+}
+
+#[then(
+    expr = "se pide crear una tarea de tipo tarea con el título {string} sin descripción ni padre"
+)]
+fn asked_plain(world: &mut UiWorld, title: String) {
+    assert_eq!(
+        last_request(world),
+        NewIssue {
+            issue_type: IssueType::Task,
+            title,
+            description: None,
+            parent: None,
+        }
+    );
+}
+
+#[then(
+    expr = "se pide crear una tarea de tipo tarea con el título {string} y la descripción {string}"
+)]
+fn asked_with_description(world: &mut UiWorld, title: String, description: String) {
+    let request = last_request(world);
+    assert_eq!(request.title, title);
+    assert_eq!(request.description, Some(description));
+}
+
+#[then(expr = "se pide crear una subtarea de {string} con el título {string}")]
+fn asked_subtask(world: &mut UiWorld, parent: String, title: String) {
+    let parent = issue(world, &parent).id.clone();
+    let request = last_request(world);
+    assert_eq!(request.issue_type, IssueType::Subtask);
+    assert_eq!(request.parent, Some(parent));
+    assert_eq!(request.title, title);
+}
+
+#[then("el modal de la tarea se cierra")]
+fn modal_closed(world: &mut UiWorld) {
+    assert!(board(world).creating().is_none());
+}
+
+#[then(expr = "ve el aviso de que se creó la tarea {string}")]
+fn created_notice(world: &mut UiWorld, key: String) {
+    assert_eq!(board(world).created(), Some(key.as_str()));
+}
+
+#[then(regex = r"^ve bajo el título el aviso de que (falta|es demasiado largo)$")]
+fn title_error(world: &mut UiWorld, words: String) {
+    let expected = match words.as_str() {
+        "falta" => IssueTitleError::Missing,
+        _ => IssueTitleError::TooLong,
+    };
+    assert_eq!(form(world).title_error(), Some(expected));
+}
+
+#[then(regex = r"^ve bajo el padre el aviso de que (falta|ya no vale)$")]
+fn parent_error(world: &mut UiWorld, words: String) {
+    let expected = match words.as_str() {
+        "falta" => ParentError::Missing,
+        _ => ParentError::NoLongerFits,
+    };
+    assert_eq!(form(world).parent_error(), Some(expected));
+}
+
+#[then("no se envía ninguna petición para crear una tarea")]
+fn none_sent(world: &mut UiWorld) {
+    assert!(world.server.issue_requests.borrow().is_empty());
+}
+
+#[then("se envió una sola petición para crear una tarea")]
+fn one_sent(world: &mut UiWorld) {
+    // Held by a slow server, or already answered.
+    let held = world
+        .held
+        .iter()
+        .filter(|command| matches!(command, ceiba_ui::Command::CreateIssue(..)))
+        .count();
+    assert_eq!(world.server.issue_requests.borrow().len() + held, 1);
+}
+
+#[then(expr = "el modal de la tarea conserva el título {string}")]
+fn keeps_title(world: &mut UiWorld, title: String) {
+    assert_eq!(form(world).title(), title);
+}
+
+#[then(regex = r#"^se ofrecen como padre (.+)$"#)]
+fn offered_parents(world: &mut UiWorld, list: String) {
+    let keys: Vec<String> = list
+        .split('"')
+        .enumerate()
+        .filter(|(index, _)| index % 2 == 1)
+        .map(|(_, key)| key.to_owned())
+        .collect();
+    let offered: Vec<String> = board(world)
+        .parent_options(form(world).issue_type())
+        .iter()
+        .map(|issue| issue.key.clone())
+        .collect();
+    assert_eq!(offered, keys);
+}
+
+#[then("no se ofrece ningún padre")]
+fn no_parents(world: &mut UiWorld) {
+    assert!(
+        board(world)
+            .parent_options(form(world).issue_type())
+            .is_empty()
+    );
+}
+
+#[then("no hay ningún padre elegido")]
+fn no_parent_chosen(world: &mut UiWorld) {
+    assert_eq!(form(world).parent(), None);
+}
+
+#[then(
+    regex = r"^el modal de la tarea avisa de que (el tablero cambió mientras tanto|el tablero se está preparando|no hubo respuesta)$"
+)]
+fn form_notice(world: &mut UiWorld, words: String) {
+    let expected = match words.as_str() {
+        "el tablero cambió mientras tanto" => IssueFormNotice::ChangedMeanwhile,
+        "el tablero se está preparando" => IssueFormNotice::Preparing,
+        _ => IssueFormNotice::Unreachable,
+    };
+    assert_eq!(form(world).notice(), Some(expected));
+}
+
+#[then("la tarea se está creando")]
+fn is_creating(world: &mut UiWorld) {
+    assert!(form(world).is_sending());
+}

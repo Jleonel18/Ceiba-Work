@@ -98,7 +98,10 @@ impl App {
         if board.workflow == Loadable::Failed {
             board.workflow = Loadable::Loading;
         }
-        vec![Command::LoadWorkflow(ticket, organization, project)]
+        let mut commands = vec![Command::LoadWorkflow(ticket, organization, project)];
+        // The issues come with the board (D44).
+        commands.extend(self.load_issues());
+        commands
     }
 
     pub(super) fn workflow_loaded(

@@ -32,7 +32,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
 
   # --- Ver ---
 
-  @pendiente
   Escenario: Cada columna muestra sus tareas, por número
     Dado que el proyecto "PC" tiene estas tareas:
       | clave | tipo     | título                    | estado    | padre |
@@ -46,7 +45,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Y la columna "Hecho" no tiene tarjetas
     Y la tarjeta "PC-3" muestra que su padre es "PC-2"
 
-  @pendiente
   Escenario: Si las tareas no llegan, el tablero se ve y ofrece pedirlas otra vez
     Dado que el servidor no responde a la siguiente lectura de las tareas
     Y que "sofia.g" ya inició sesión en el navegador
@@ -59,7 +57,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
 
   # --- Quién crea ---
 
-  @pendiente
   Esquema del escenario: Quien puede escribir en el proyecto ve «Nueva tarea»
     Dado que "<usuario>" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
@@ -73,7 +70,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
 
   # --- Crear ---
 
-  @pendiente
   Escenario: Un miembro crea una tarea y la ve en la primera columna por hacer
     Dado que "pedro.r" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
@@ -86,7 +82,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Y la columna "Por hacer" tiene la tarjeta "PC-1"
     Y ve el aviso de que se creó la tarea "PC-1"
 
-  @pendiente
   Escenario: La descripción se envía tal como se escribió
     Dado que "pedro.r" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
@@ -96,7 +91,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Y pulsa «Crear» en el modal de la tarea
     Entonces se pide crear una tarea de tipo tarea con el título "Publicar la aplicación" y la descripción "  Con **notas**  "
 
-  @pendiente
   Escenario: Un título vacío se marca sin preguntar al servidor
     Dado que "pedro.r" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
@@ -106,7 +100,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Entonces ve bajo el título el aviso de que falta
     Y no se envía ninguna petición para crear una tarea
 
-  @pendiente
   Escenario: Una subtarea sin padre se marca sin preguntar al servidor
     Dado que "pedro.r" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
@@ -117,7 +110,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Entonces ve bajo el padre el aviso de que falta
     Y no se envía ninguna petición para crear una tarea
 
-  @pendiente
   Escenario: El padre que se ofrece depende del tipo
     Dado que el proyecto "PC" tiene estas tareas:
       | clave | tipo     | título                    | estado    | padre |
@@ -133,7 +125,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Cuando elige el tipo Épica
     Entonces no se ofrece ningún padre
 
-  @pendiente
   Escenario: Al cambiar de tipo se borra el padre que ya no vale
     Dado que el proyecto "PC" tiene estas tareas:
       | clave | tipo  | título | estado    | padre |
@@ -145,7 +136,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Y elige el tipo Subtarea
     Entonces no hay ningún padre elegido
 
-  @pendiente
   Escenario: Una subtarea se crea con su padre
     Dado que el proyecto "PC" tiene estas tareas:
       | clave | tipo     | título         | estado    | padre |
@@ -162,7 +152,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
 
   # --- Respuestas del servidor ---
 
-  @pendiente
   Escenario: Un título demasiado largo se explica bajo el título
     Dado que el servidor rechaza la siguiente creación de una tarea con "issue_title_too_long"
     Y que "pedro.r" ya inició sesión en el navegador
@@ -173,7 +162,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Entonces ve bajo el título el aviso de que es demasiado largo
     Y el modal de la tarea conserva el título "Publicar la aplicación"
 
-  @pendiente
   Escenario: Un padre que ya no vale se explica y las tareas se vuelven a pedir
     Dado que el proyecto "PC" tiene estas tareas:
       | clave | tipo  | título | estado    | padre |
@@ -188,7 +176,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Entonces ve bajo el padre el aviso de que ya no vale
     Y las tareas se han pedido 2 veces
 
-  @pendiente
   Escenario: Si el tablero cambió mientras tanto, el modal se queda y el tablero se vuelve a pedir
     Dado que el servidor rechaza la siguiente creación de una tarea con "changed_meanwhile"
     Y que "pedro.r" ya inició sesión en el navegador
@@ -201,7 +188,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Y el tablero se ha pedido 2 veces
     Y las tareas se han pedido 2 veces
 
-  @pendiente
   Escenario: Si el tablero se está preparando, el modal lo dice
     Dado que el servidor rechaza la siguiente creación de una tarea con "workflow_not_prepared"
     Y que "pedro.r" ya inició sesión en el navegador
@@ -211,7 +197,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Y pulsa «Crear» en el modal de la tarea
     Entonces el modal de la tarea avisa de que el tablero se está preparando
 
-  @pendiente
   Escenario: Si a alguien le quitan el permiso de escribir, el modal se cierra y el proyecto se recarga
     Dado que el servidor rechaza la siguiente creación de una tarea con "not_allowed"
     Y que "pedro.r" ya inició sesión en el navegador
@@ -222,7 +207,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Entonces el modal de la tarea se cierra
     Y el proyecto se vuelve a pedir
 
-  @pendiente
   Escenario: Sin respuesta, el modal se queda, no se reenvía y las tareas se vuelven a pedir
     Dado que el servidor no responde a la siguiente creación de una tarea
     Y que "pedro.r" ya inició sesión en el navegador
@@ -234,7 +218,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Y se envió una sola petición para crear una tarea
     Y las tareas se han pedido 2 veces
 
-  @pendiente
   Escenario: Mientras se crea, «Crear» espera y no se envía dos veces
     Dado que el servidor tarda en responder la creación de tareas
     Y que "pedro.r" ya inició sesión en el navegador
@@ -246,7 +229,6 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Entonces la tarea se está creando
     Y se envió una sola petición para crear una tarea
 
-  @pendiente
   Escenario: Cancelar el modal no crea nada
     Dado que "pedro.r" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
