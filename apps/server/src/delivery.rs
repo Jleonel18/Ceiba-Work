@@ -11,12 +11,14 @@ use ceiba_kernel::{
 };
 use ceiba_projects::domain::ProjectEvent;
 use ceiba_storage_sql::postgres::PostgresStorage;
+use ceiba_workflow::domain::WorkflowEvent;
 use tokio::task::JoinHandle;
 
 use crate::ports::DeliveryWaker;
 use crate::report_internal_error;
 use ceiba_integration::{
     IdentityOrganizationAccess, OrganizationStandingReaction, ProjectTemplateReaction,
+    StatusRetirementReaction,
 };
 
 /// The longest delivery waits for a wake-up before looking at the log
@@ -81,9 +83,10 @@ where
     }
 }
 
-/// Delivers the stored events of identity and projects to the subscribers
-/// of this server (projects' copy of the organizations, D25; the workflow of
-/// each new project, D37), starting with a pass now (which also delivers what was stored
+/// Delivers the stored events of identity, projects and workflow to the
+/// subscribers of this server (projects' copy of the organizations, D25;
+/// the workflow of each new project, D37; the retirement of each removed
+/// status in issues, D41), starting with a pass now (which also delivers what was stored
 /// before this server started), then whenever `waker` is woken or
 /// [`DELIVERY_INTERVAL`] has passed, whichever comes first. A pass that
 /// delivered a whole batch is followed by another at once.
@@ -106,13 +109,15 @@ pub fn spawn_event_delivery(storage: &PostgresStorage, waker: DeliveryWaker) -> 
         SystemClock,
         UuidV7Generator::new(SystemClock),
     ));
+    let retirement = ReportingHandler::new(StatusRetirementReaction::new(storage.issues()));
     tokio::spawn(async move {
         loop {
-            // Both run every time: one subscriber's backlog never delays
-            // the other.
+            // All run every time: one subscriber's backlog never delays
+            // the others.
             let more_standing = pass::<IdentityEvent, _, _>(&inbox, &standing).await;
             let more_workflow = pass::<ProjectEvent, _, _>(&inbox, &workflow).await;
-            if more_standing || more_workflow {
+            let more_retirement = pass::<WorkflowEvent, _, _>(&inbox, &retirement).await;
+            if more_standing || more_workflow || more_retirement {
                 continue;
             }
             tokio::select! {

@@ -6,8 +6,10 @@ use std::sync::Arc;
 
 use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublisher, StorageError};
 use ceiba_identity::domain::IdentityEvent;
-use ceiba_integration::{IdentityOrganizationAccess, ProjectsWorkflowAccess};
-use ceiba_kernel::{Clock, SystemClock, UuidV7Generator};
+use ceiba_integration::{
+    IdentityOrganizationAccess, IssuesStatusRetirement, ProjectsWorkflowAccess,
+};
+use ceiba_kernel::{SystemClock, UuidV7Generator};
 use ceiba_projects::application::ports::{
     EventPublisher as ProjectsEventPublisher, StorageError as ProjectsStorageError,
 };
@@ -16,16 +18,16 @@ use ceiba_security::{
     Argon2idPasswordHasher, RandomProjectCodeGenerator, RandomSessionTokens,
     RandomTeamCodeGenerator,
 };
+use ceiba_storage_sql::postgres::PostgresIssueRepository;
 use ceiba_storage_sql::postgres::{
     PostgresAccountRepository, PostgresKnownDeviceRepository, PostgresLoginAttemptRepository,
     PostgresOrganizationRepository, PostgresPasswordResetRepository, PostgresProjectRepository,
     PostgresSessionRepository, PostgresStorage, PostgresWorkflowRepository,
 };
 use ceiba_workflow::application::ports::{
-    EventPublisher as WorkflowEventPublisher, Retirement, RetirementId, RetirementReservation,
-    StatusRetirement, StorageError as WorkflowStorageError,
+    EventPublisher as WorkflowEventPublisher, StorageError as WorkflowStorageError,
 };
-use ceiba_workflow::domain::{ProjectId, StatusId, WorkflowEvent};
+use ceiba_workflow::domain::WorkflowEvent;
 
 use tokio::sync::Notify;
 
@@ -88,38 +90,10 @@ type PostgresOrganizationAccess =
 type PostgresWorkflowAccess =
     ProjectsWorkflowAccess<PostgresProjectRepository, PostgresOrganizationAccess>;
 
-/// What workflow asks of issues before removing a status (D41), while the
-/// server does not store issues yet: no status has issues, so every status
-/// is reserved, for as long as issues would reserve it.
-///
-/// **Provisional (E4-1, part 2):** replaced by the bridge
-/// `IssuesStatusRetirement` over the PostgreSQL issue repository as soon as
-/// that repository exists, in the same part of the story.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct NoIssuesStored;
-
-impl StatusRetirement for NoIssuesStored {
-    async fn reserve(
-        &self,
-        _project: ProjectId,
-        _status: StatusId,
-    ) -> Result<Retirement, WorkflowStorageError> {
-        let now = SystemClock.now();
-        Ok(Retirement::Reserved(RetirementReservation {
-            id: RetirementId::new(ceiba_kernel::Id::new_v7(now)),
-            until: now.saturating_add(ceiba_issues::domain::RESERVATION_LEASE),
-        }))
-    }
-
-    async fn release(
-        &self,
-        _project: ProjectId,
-        _status: StatusId,
-        _reservation: RetirementId,
-    ) -> Result<(), WorkflowStorageError> {
-        Ok(())
-    }
-}
+/// What workflow asks of issues before removing a status (D41), over the
+/// same PostgreSQL issue repository.
+type PostgresStatusRetirement =
+    IssuesStatusRetirement<PostgresIssueRepository, SystemClock, UuidV7Generator<SystemClock>>;
 
 /// The server's ports: PostgreSQL, Argon2id kept off the async workers, the
 /// random source of the system and its clock.
@@ -135,7 +109,7 @@ pub struct ServerPorts {
     access: PostgresOrganizationAccess,
     workflows: PostgresWorkflowRepository,
     workflow_access: PostgresWorkflowAccess,
-    status_retirement: NoIssuesStored,
+    status_retirement: PostgresStatusRetirement,
     hasher: YieldingPasswordHasher<Argon2idPasswordHasher>,
     tokens: RandomSessionTokens,
     team_codes: RandomTeamCodeGenerator,
@@ -163,7 +137,11 @@ impl ServerPorts {
                 storage.projects(),
                 IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
             ),
-            status_retirement: NoIssuesStored,
+            status_retirement: IssuesStatusRetirement::new(
+                storage.issues(),
+                SystemClock,
+                UuidV7Generator::new(SystemClock),
+            ),
             hasher: YieldingPasswordHasher::new(Argon2idPasswordHasher::default()),
             tokens: RandomSessionTokens,
             team_codes: RandomTeamCodeGenerator,
@@ -252,7 +230,7 @@ impl ProjectPorts for ServerPorts {
 impl WorkflowPorts for ServerPorts {
     type Workflows = PostgresWorkflowRepository;
     type WorkflowAccess = PostgresWorkflowAccess;
-    type StatusRetirement = NoIssuesStored;
+    type StatusRetirement = PostgresStatusRetirement;
     // The same waker: any stored event shortens the wait of the delivery.
     type WorkflowEvents = DeliveryWaker;
 
