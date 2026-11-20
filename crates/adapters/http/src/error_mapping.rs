@@ -23,8 +23,8 @@ use ceiba_identity::domain::{
     EmailViolation, OrganizationNameViolation, PasswordPolicyViolation, UsernameViolation,
 };
 use ceiba_issues::application::ports::StorageError as IssueStorageError;
-use ceiba_issues::application::{CreateIssueError, ListIssuesError};
-use ceiba_issues::domain::{IssueViolation, TitleViolation};
+use ceiba_issues::application::{CreateIssueError, EditIssueError, ListIssuesError};
+use ceiba_issues::domain::{DateViolation, IssueViolation, LabelViolation, TitleViolation};
 use ceiba_kernel::Timestamp;
 use ceiba_projects::application::ports::{
     CodeGenerationError, StorageError as ProjectsStorageError,
@@ -578,6 +578,40 @@ impl From<IssueViolation> for ApiError {
             IssueViolation::EpicWithParent => unprocessable("epic_with_parent"),
             IssueViolation::ParentNotEpic => unprocessable("parent_not_epic"),
             IssueViolation::ParentNotFound => parent_not_found(),
+            // E4-2.
+            IssueViolation::EpicWithPoints => unprocessable("epic_with_points"),
+            IssueViolation::StartAfterDue => unprocessable("start_after_due"),
+            IssueViolation::Label(LabelViolation::Empty) => unprocessable("label_empty"),
+            IssueViolation::Label(LabelViolation::TooLong) => unprocessable("label_too_long"),
+            IssueViolation::Label(LabelViolation::TooMany) => unprocessable("too_many_labels"),
+            IssueViolation::Label(LabelViolation::Repeated) => unprocessable("label_repeated"),
+            IssueViolation::Date(DateViolation::Malformed) => unprocessable("invalid_date"),
+        }
+    }
+}
+
+/// No issue of the project has that identifier (E4-2).
+pub(crate) fn issue_not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "issue_not_found")
+}
+
+/// The API does not know that priority: only `lowest`, `low`, `medium`,
+/// `high` and `highest` (E4-2).
+pub(crate) fn unknown_priority() -> ApiError {
+    unprocessable("unknown_priority")
+}
+
+impl From<EditIssueError> for ApiError {
+    fn from(error: EditIssueError) -> Self {
+        match error {
+            EditIssueError::NotAllowed => Self::not_allowed(),
+            EditIssueError::NotFound => project_not_found(),
+            EditIssueError::IssueNotFound => issue_not_found(),
+            // The account may not write in the project (E4-2).
+            EditIssueError::AssigneeNotAllowed => unprocessable("assignee_not_allowed"),
+            EditIssueError::Violation(violation) => violation.into(),
+            EditIssueError::ChangedMeanwhile => changed_meanwhile(),
+            EditIssueError::Storage(error) => error.into(),
         }
     }
 }

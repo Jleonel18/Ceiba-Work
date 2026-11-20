@@ -1,11 +1,13 @@
-//! The issues of a project (E4-1, D43): see them and create them. Creating
-//! answers with the issue as it was stored, with its key, so the interface
-//! never asks for the list again.
+//! The issues of a project (E4-1, E4-2, D43): see them, create them and
+//! edit their fields. Creating and editing answer with the issue as it was
+//! stored, with its key, so the interface never asks for the list again.
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderName, StatusCode};
-use ceiba_issues::application::{CreateIssue, CreateIssueCommand, KeyedIssue, ListIssues};
+use ceiba_issues::application::{
+    CreateIssue, CreateIssueCommand, EditIssue, EditIssueCommand, KeyedIssue, ListIssues,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
@@ -26,6 +28,12 @@ pub(crate) struct IssueResponse {
     description: Option<String>,
     status_id: String,
     parent_id: Option<String>,
+    assignee_id: Option<String>,
+    priority: Option<&'static str>,
+    points: Option<u32>,
+    labels: Vec<String>,
+    start_date: Option<String>,
+    due_date: Option<String>,
     reporter_id: String,
     revision: u64,
     created_at: String,
@@ -44,6 +52,16 @@ impl From<&KeyedIssue> for IssueResponse {
             description: issue.description().map(str::to_owned),
             status_id: wire::id(issue.status_id().as_id()),
             parent_id: issue.parent_id().map(|parent| wire::id(parent.as_id())),
+            assignee_id: issue.assignee_id().map(|account| wire::id(account.as_id())),
+            priority: issue.priority().map(wire::priority),
+            points: issue.points().map(|points| points.get()),
+            labels: issue
+                .labels()
+                .iter()
+                .map(|label| label.to_string())
+                .collect(),
+            start_date: issue.start_date().map(|date| date.to_string()),
+            due_date: issue.due_date().map(|date| date.to_string()),
             reporter_id: wire::id(issue.reporter_id().as_id()),
             revision: issue.revision(),
             created_at: wire::instant(issue.created_at()),
@@ -128,4 +146,76 @@ pub(crate) async fn create<P: IssuePorts>(
         [session::no_store()],
         Json(IssueResponse::from(&created)),
     ))
+}
+
+/// The fields of an issue, as an edit sends them (E4-2): all of them, with
+/// the revision the edit was made from.
+#[derive(Deserialize)]
+pub(crate) struct EditIssueRequest {
+    /// The revision the interface read: if the issue changed since, the
+    /// edit is refused with `changed_meanwhile`.
+    revision: u64,
+    title: String,
+    description: Option<String>,
+    /// Read as text so that one that is not a UUID is `parent_not_found`.
+    parent_id: Option<String>,
+    /// Read as text so that one that is not a UUID is
+    /// `assignee_not_allowed`.
+    assignee_id: Option<String>,
+    /// Read as text so that an unknown word is `unknown_priority`.
+    priority: Option<String>,
+    points: Option<u32>,
+    /// Missing labels are no labels.
+    #[serde(default)]
+    labels: Vec<String>,
+    /// `YYYY-MM-DD`; anything else is `invalid_date`.
+    start_date: Option<String>,
+    due_date: Option<String>,
+}
+
+/// `PUT /organizations/{org}/projects/{project}/issues/{issue}` (E4-2):
+/// sets every field of the issue and answers it as it was stored.
+pub(crate) async fn edit<P: IssuePorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams((organization, project, issue)): PathParams<(String, String, String)>,
+    JsonBody(request): JsonBody<EditIssueRequest>,
+) -> Result<([(HeaderName, String); 1], Json<IssueResponse>), ApiError> {
+    let (actor, organization, project) =
+        wire::issue_place(&organization, &project, session.account_id)?;
+    let issue = wire::issue_id(&issue)?;
+    let priority = request
+        .priority
+        .as_deref()
+        .map(wire::parse_priority)
+        .transpose()?;
+    let assignee = request.assignee_id.as_deref().map(wire::issue_account_id);
+    let ports = &*state.ports;
+    let edited = EditIssue::new(
+        ports.issues(),
+        ports.issue_access(),
+        ports.issue_events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(
+        actor,
+        organization,
+        project,
+        EditIssueCommand {
+            issue,
+            expected_revision: request.revision,
+            title: request.title,
+            description: request.description,
+            parent: request.parent_id.as_deref().map(wire::parent_issue_id),
+            assignee,
+            priority,
+            points: request.points,
+            labels: request.labels,
+            start_date: request.start_date,
+            due_date: request.due_date,
+        },
+    )
+    .await?;
+    Ok(([session::no_store()], Json(IssueResponse::from(&edited))))
 }

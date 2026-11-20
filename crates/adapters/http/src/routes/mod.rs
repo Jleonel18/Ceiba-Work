@@ -160,6 +160,10 @@ fn with_session<P: IssuePorts>() -> Router<AppState<P>> {
             get(issues::list::<P>).post(issues::create::<P>),
         )
         .route(
+            "/organizations/{org}/projects/{project}/issues/{issue}",
+            put(issues::edit::<P>),
+        )
+        .route(
             "/organizations/{org}/projects/{project}/workflow",
             get(workflow::show::<P>),
         )
