@@ -13,7 +13,9 @@ Característica: Ninguna tarea nace en un estado que se está quitando
   reserva vale, o desde que llega `StatusRemoved` y la marca es definitiva,
   crear una tarea en ese estado se rechaza con «el flujo cambió mientras
   tanto». Si `workflow` no llega a guardar la eliminación, libera la
-  reserva, o caduca sola.
+  reserva, o caduca sola. La marca no se borra: guarda una barrera, y una
+  creación que leyó el flujo antes de ella se rechaza aunque la reserva ya
+  se haya liberado o sustituido.
 
   Estos casos de uso no autorizan: los llama `workflow` después de
   comprobar que quien quita el estado puede configurar el flujo (D37).
@@ -113,6 +115,40 @@ Característica: Ninguna tarea nace en un estado que se está quitando
     Y que se volvió a reservar el estado "Por hacer" del proyecto "PC"
     Cuando se libera la primera reserva del estado "Por hacer" del proyecto "PC"
     Entonces el estado "Por hacer" del proyecto "PC" sigue reservado hasta el "2026-11-20T10:03:00Z"
+
+  Escenario: Una creación que leyó el flujo antes de liberar la reserva se rechaza
+    Dado que se reservó el estado "Por hacer" del proyecto "PC"
+    Y que el reloj marca "2026-11-20T10:00:20Z"
+    Y que se liberó la reserva del estado "Por hacer" del proyecto "PC"
+    Cuando "luis" crea en el proyecto "PC" una tarea de tipo tarea con el título "Publicar la aplicación" leyendo el flujo el "2026-11-20T10:00:10Z" y guardándola el "2026-11-20T10:00:30Z"
+    Entonces la operación se rechaza porque el flujo cambió mientras tanto
+    Y el proyecto "PC" no tiene ninguna tarea
+
+  # Secuencia del hallazgo de la revisión del PR #41: una eliminación se
+  # confirma con la primera reserva y «StatusRemoved» tarda en llegar; otra
+  # eliminación que leyó el flujo antiguo sustituye la reserva caducada,
+  # pierde por revisión y libera la suya. La barrera sigue rechazando las
+  # lecturas de antes de la primera eliminación.
+
+  Escenario: Liberar una reserva que sustituyó a otra no deja pasar lecturas anteriores a la primera
+    Dado que se reservó el estado "Por hacer" del proyecto "PC"
+    Y que el reloj marca "2026-11-20T10:02:00Z"
+    Y que se volvió a reservar el estado "Por hacer" del proyecto "PC"
+    Y que el reloj marca "2026-11-20T10:02:01Z"
+    Y que se liberó la reserva del estado "Por hacer" del proyecto "PC"
+    Cuando "luis" crea en el proyecto "PC" una tarea de tipo tarea con el título "Publicar la aplicación" leyendo el flujo el "2026-11-20T10:00:30Z" y guardándola el "2026-11-20T10:02:05Z"
+    Entonces la operación se rechaza porque el flujo cambió mientras tanto
+    Y el proyecto "PC" no tiene ninguna tarea
+    Y no se emite el evento "IssueCreated"
+
+  Escenario: Tras liberar una reserva que sustituyó a otra, las lecturas nuevas crean con normalidad
+    Dado que se reservó el estado "Por hacer" del proyecto "PC"
+    Y que el reloj marca "2026-11-20T10:02:00Z"
+    Y que se volvió a reservar el estado "Por hacer" del proyecto "PC"
+    Y que el reloj marca "2026-11-20T10:02:01Z"
+    Y que se liberó la reserva del estado "Por hacer" del proyecto "PC"
+    Cuando "luis" crea en el proyecto "PC" una tarea de tipo tarea con el título "Publicar la aplicación" leyendo el flujo el "2026-11-20T10:02:05Z" y guardándola el "2026-11-20T10:02:05Z"
+    Entonces existe en el proyecto "PC" la tarea "PC-1" de tipo tarea con el título "Publicar la aplicación"
 
   # Retirada definitiva
 

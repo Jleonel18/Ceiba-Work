@@ -84,14 +84,35 @@ Característica: No se quita un estado mientras tenga tareas
     Entonces la operación se rechaza porque el flujo cambió mientras tanto
     Y se liberó la reserva del estado "Pendiente" del proyecto "APP"
 
-  Escenario: Si el plazo de la reserva pasa antes de guardar, no se guarda y se libera
+  # El guardado tiene que confirmarse con la reserva vigente (D41): workflow
+  # solo empieza a guardar si quedan al menos 30 segundos de plazo, y el
+  # adaptador deshace la transacción si no se confirma en 10.
+
+  Escenario: Si quedan menos de 30 segundos de plazo al guardar, no se guarda y se libera
     Dado que issues concede la reserva del estado "Pendiente" del proyecto "APP" hasta el "2026-11-20T10:01:00Z"
-    Y que el reloj marca "2026-11-20T10:01:00Z" al guardar
+    Y que el reloj marca "2026-11-20T10:00:31Z" al guardar
     Cuando "marta" quita el estado "Pendiente" del proyecto "APP"
     Entonces la operación se rechaza porque el flujo cambió mientras tanto
     Y el flujo del proyecto "APP" tiene 4 estados
     Y no se emite el evento "StatusRemoved"
     Y se liberó la reserva del estado "Pendiente" del proyecto "APP"
+
+  Escenario: Con 30 segundos de plazo al guardar, se guarda
+    Dado que issues concede la reserva del estado "Pendiente" del proyecto "APP" hasta el "2026-11-20T10:01:00Z"
+    Y que el reloj marca "2026-11-20T10:00:30Z" al guardar
+    Cuando "marta" quita el estado "Pendiente" del proyecto "APP"
+    Entonces el flujo del proyecto "APP" tiene 3 estados
+    Y no se liberó la reserva
+
+  Escenario: Si el plazo vencería entre la comprobación y la confirmación, el guardado no se confirma
+    Dado que issues concede la reserva del estado "Pendiente" del proyecto "APP" hasta el "2026-11-20T10:01:00Z"
+    Y que el reloj marca "2026-11-20T10:00:30Z" al guardar
+    Y que la transacción de guardar el flujo del proyecto "APP" tarda más de 10 segundos
+    Cuando "marta" quita el estado "Pendiente" del proyecto "APP"
+    Entonces la operación falla por la base
+    Y el flujo del proyecto "APP" tiene 4 estados
+    Y no se emite el evento "StatusRemoved"
+    Y no se liberó la reserva
 
   Escenario: Si la base falla al guardar, la reserva no se libera y caduca sola
     Dado que la base falla al guardar el flujo del proyecto "APP"
