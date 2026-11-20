@@ -282,8 +282,12 @@ impl App {
         }
         if !board.has_unknown_statuses() {
             board.unknown_reads = 0;
+            // The notice and the board out of date go together: any other
+            // reason to be out of date brings its own notice, which would
+            // have replaced this one.
             if board.notice == Some(BoardNotice::UnknownColumn) {
                 board.notice = None;
+                board.out_of_date = false;
             }
             return Vec::new();
         }

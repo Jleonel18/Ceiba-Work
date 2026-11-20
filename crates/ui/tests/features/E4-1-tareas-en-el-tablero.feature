@@ -347,3 +347,20 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Entonces ve el tablero con las columnas "Bandeja", "Por hacer", "En curso" y "Hecho"
     Y la columna "Bandeja" tiene la tarjeta "PC-1"
     Y no ve ningún aviso en el tablero
+
+  Escenario: Si la tarea deja la columna que no se veía, el aviso se va y el tablero se puede cambiar
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y otra persona añade en el servidor la columna "Bandeja" por hacer delante de "Por hacer"
+    Y el servidor no responde a la siguiente lectura del tablero
+    Y pulsa «Nueva tarea»
+    Y escribe el título "Publicar la aplicación"
+    Y pulsa «Crear» en el modal de la tarea
+    Entonces ve el aviso de que hay tareas en una columna que todavía no ve
+    Cuando otra persona mueve en el servidor la tarea "PC-1" a la columna "Por hacer"
+    Y el servidor rechaza la siguiente creación de una tarea con "parent_not_found"
+    Y pulsa «Nueva tarea»
+    Y escribe el título "Otra tarea"
+    Y pulsa «Crear» en el modal de la tarea
+    Entonces no ve ningún aviso en el tablero
+    Y el tablero deja cambiarlo

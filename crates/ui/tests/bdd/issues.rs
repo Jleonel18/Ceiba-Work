@@ -125,6 +125,32 @@ fn someone_creates(world: &mut UiWorld, key: String, column: String) {
     });
 }
 
+#[when(regex = r#"^otra persona mueve en el servidor la tarea "([^"]*)" a la columna "([^"]*)"$"#)]
+fn someone_moves_issue(world: &mut UiWorld, key: String, column: String) {
+    world.server.with_project("PC", |project| {
+        let status = project
+            .workflow
+            .as_ref()
+            .expect("a workflow")
+            .statuses
+            .iter()
+            .find(|candidate| candidate.name == column)
+            .map(|candidate| candidate.id.clone())
+            .expect("the column");
+        project
+            .issues
+            .iter_mut()
+            .find(|issue| issue.key == key)
+            .expect("the issue")
+            .status = status;
+    });
+}
+
+#[then("el tablero deja cambiarlo")]
+fn board_can_change(world: &mut UiWorld) {
+    assert!(!board(world).is_saving());
+}
+
 #[then("ve el aviso de que hay tareas en una columna que todavía no ve")]
 fn sees_unknown_column(world: &mut UiWorld) {
     assert_eq!(board(world).notice(), Some(BoardNotice::UnknownColumn));
@@ -138,6 +164,7 @@ fn issues_unreachable(world: &mut UiWorld) {
 }
 
 #[given(expr = "que el servidor rechaza la siguiente creación de una tarea con {string}")]
+#[when(expr = "el servidor rechaza la siguiente creación de una tarea con {string}")]
 fn refuses_next_issue(world: &mut UiWorld, code: String) {
     world
         .server
