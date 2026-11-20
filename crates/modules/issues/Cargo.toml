@@ -17,6 +17,7 @@ testing = ["dep:futures"]
 
 [dependencies]
 ceiba-kernel.workspace = true
+time.workspace = true
 futures = { workspace = true, optional = true }
 
 [dev-dependencies]

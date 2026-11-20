@@ -7,10 +7,12 @@
 //! with `CheckProjectPermission` (D26, D40).
 
 mod create;
+mod edit;
 mod list;
 pub mod ports;
 mod retirement;
 
 pub use create::{CreateIssue, CreateIssueCommand, CreateIssueError, KeyedIssue};
+pub use edit::{EditIssue, EditIssueCommand, EditIssueError};
 pub use list::{ListIssues, ListIssuesError};
 pub use retirement::RetireStatus;

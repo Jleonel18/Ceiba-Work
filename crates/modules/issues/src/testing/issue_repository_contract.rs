@@ -9,11 +9,11 @@
 
 use ceiba_kernel::{Id, Timestamp};
 
-use crate::application::ports::{CreateOutcome, IssueRepository};
+use crate::application::ports::{CreateOutcome, IssueRepository, SavedEdit};
 use crate::domain::{
-    AccountId, Creation, Issue, IssueDraft, IssueEvent, IssueId, IssueNumber, IssueType, NewIssue,
-    OrganizationId, ProjectId, ProjectKey, RetireAnswer, RetirementDecision, RetirementMark,
-    Status, StatusId, StatusRetirement,
+    AccountId, Creation, Issue, IssueDraft, IssueEdit, IssueEvent, IssueField, IssueId,
+    IssueNumber, IssueType, NewIssue, OrganizationId, Priority, ProjectId, ProjectKey,
+    RetireAnswer, RetirementDecision, RetirementMark, Status, StatusId, StatusRetirement,
 };
 
 fn now() -> Timestamp {
@@ -76,6 +76,31 @@ async fn created<R: IssueRepository>(repository: &R, draft: IssueDraft) -> (Issu
     }
 }
 
+fn later() -> Timestamp {
+    Timestamp::parse_rfc3339("2026-11-21T10:00:00.123Z").unwrap()
+}
+
+/// An issue edited with every field of E4-2 set to something.
+fn edited(issue: &Issue, labels: &[String]) -> Issue {
+    issue
+        .edit(
+            IssueEdit {
+                title: "Publicar la aplicación en producción",
+                description: Some("Con los datos de producción"),
+                assignee: Some(AccountId::new(new_id())),
+                priority: Some(Priority::High),
+                points: Some(5),
+                parent: None,
+                labels,
+                start_date: Some("2026-12-01"),
+                due_date: Some("2026-12-31"),
+            },
+            later(),
+        )
+        .unwrap()
+        .issue
+}
+
 fn number(value: u32) -> IssueNumber {
     IssueNumber::new(value).unwrap()
 }
@@ -122,7 +147,10 @@ pub async fn each_project_numbers_its_issues_from_one<R: IssueRepository>(reposi
             created(repository, project.draft(IssueType::Task, "Tarea", None)).await;
         let IssueEvent::IssueCreated {
             number: in_event, ..
-        } = event;
+        } = event
+        else {
+            panic!("a creation emits IssueCreated")
+        };
         assert_eq!(in_event, issue.number());
         numbers.push(issue.number());
     }
@@ -290,4 +318,93 @@ pub async fn a_retirement_and_a_creation_at_the_same_time_never_both_win<R: Issu
         RetireAnswer::HasIssues => assert!(created),
         RetireAnswer::Superseded => panic!("no other mark was decided"),
     }
+}
+
+/// An edit is stored with every field, and the issue reads as it was
+/// edited (E4-2).
+pub async fn an_edited_issue_keeps_every_field<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (issue, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Publicar la aplicación", None),
+    )
+    .await;
+    let labels = vec!["backend".to_owned(), "Urgente".to_owned()];
+    let edited = edited(&issue, &labels);
+    let saved = repository
+        .edit(edited.clone(), issue.revision(), &[])
+        .await
+        .unwrap();
+    assert_eq!(saved, SavedEdit::Saved(Box::new(edited.clone())));
+    let read = repository.find(issue.id()).await.unwrap().unwrap();
+    assert_eq!(read, edited);
+    assert_eq!(read.revision(), issue.revision() + 1);
+    assert_eq!(read.priority(), Some(Priority::High));
+    assert_eq!(read.points().map(|points| points.get()), Some(5));
+    let read_labels: Vec<String> = read
+        .labels()
+        .iter()
+        .map(|label| label.to_string())
+        .collect();
+    assert_eq!(read_labels, ["backend", "Urgente"]);
+    assert_eq!(read.start_date().unwrap().to_string(), "2026-12-01");
+    assert_eq!(read.due_date().unwrap().to_string(), "2026-12-31");
+}
+
+/// An edit made from another revision stores nothing (E4-2).
+pub async fn an_edit_from_another_revision_is_stale<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (issue, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Publicar la aplicación", None),
+    )
+    .await;
+    let labels: Vec<String> = Vec::new();
+    let edited = edited(&issue, &labels);
+    let stale = repository
+        .edit(edited, issue.revision() + 1, &[])
+        .await
+        .unwrap();
+    assert_eq!(stale, SavedEdit::Stale);
+    assert_eq!(repository.find(issue.id()).await.unwrap().unwrap(), issue);
+}
+
+/// The events of an edit are stored with it, in the same transaction
+/// (E4-2).
+pub async fn an_edit_stores_its_events_with_the_issue<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (issue, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Publicar la aplicación", None),
+    )
+    .await;
+    let labels: Vec<String> = Vec::new();
+    let edited = edited(&issue, &labels);
+    let event = IssueEvent::IssueFieldChanged {
+        event_id: new_id(),
+        organization_id: project.organization,
+        project_id: project.id,
+        issue_id: issue.id(),
+        revision: edited.revision(),
+        field: IssueField::Priority,
+        old_value: None,
+        new_value: Some("high".to_owned()),
+        account_id: AccountId::new(new_id()),
+        occurred_at: later(),
+    };
+    let before = stored_event_ids().await.len();
+    repository
+        .edit(
+            edited.clone(),
+            issue.revision(),
+            std::slice::from_ref(&event),
+        )
+        .await
+        .unwrap();
+    let after = stored_event_ids().await;
+    assert_eq!(after.len(), before + 1);
+    assert!(after.contains(&event.id()));
 }

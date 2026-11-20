@@ -5,7 +5,7 @@ use std::task::Poll;
 
 use ceiba_kernel::Id;
 
-use crate::application::ports::{CreateOutcome, IssueRepository, StorageError};
+use crate::application::ports::{CreateOutcome, IssueRepository, SavedEdit, StorageError};
 use crate::domain::{
     Issue, IssueDraft, IssueEvent, IssueId, IssueNumber, ProjectId, RetireAnswer, RetirementMark,
     StatusId, StatusRetirement,
@@ -123,6 +123,31 @@ impl IssueRepository for InMemoryIssueRepository {
             .iter()
             .find(|stored| stored.id() == issue)
             .cloned())
+    }
+
+    async fn edit(
+        &self,
+        issue: Issue,
+        expected_revision: u64,
+        events: &[IssueEvent],
+    ) -> Result<SavedEdit, StorageError> {
+        yield_now().await;
+        // One lock for the revision, the issue and its events: one
+        // transaction (E4-2).
+        let mut state = self.state();
+        let Some(stored) = state
+            .issues
+            .iter_mut()
+            .find(|stored| stored.id() == issue.id())
+        else {
+            return Ok(SavedEdit::Stale);
+        };
+        if stored.revision() != expected_revision {
+            return Ok(SavedEdit::Stale);
+        }
+        *stored = issue.clone();
+        state.events.extend(events.iter().cloned());
+        Ok(SavedEdit::Saved(Box::new(issue)))
     }
 
     async fn retire(

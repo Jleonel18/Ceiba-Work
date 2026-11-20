@@ -15,7 +15,6 @@ use crate::domain::{
     AccountId, Issue, IssueDraft, IssueEvent, IssueId, OrganizationId, ProjectId, ProjectKey,
     RetireAnswer, RetirementMark, Status, StatusId, StatusRetirement,
 };
-
 /// Failure of the storage behind a port (database down, disk full...).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageError {
@@ -30,6 +29,16 @@ pub enum CreateOutcome {
     /// The status of the issue was retired (D42): nothing was stored and no
     /// number was spent.
     StatusRetired,
+}
+
+/// What storing an edit did (E4-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedEdit {
+    /// Boxed: the issue is much larger than the other answer.
+    Saved(Box<Issue>),
+    /// The stored issue was not at the revision the edit was made from:
+    /// someone else changed it meanwhile, and nothing was stored.
+    Stale,
 }
 
 /// Where the issues live, and the decisions about the statuses being
@@ -69,6 +78,20 @@ pub trait IssueRepository {
         &self,
         issue: IssueId,
     ) -> impl Future<Output = Result<Option<Issue>, StorageError>> + Send;
+
+    /// Stores the issue as it was edited and its events, in one
+    /// transaction, only if the stored issue is still at
+    /// `expected_revision` (E4-2): of two edits made from the same
+    /// revision, exactly one is stored and the other answers
+    /// [`SavedEdit::Stale`]. The labels of the issue are replaced by the
+    /// ones it carries, and the events are stored with it; either all of
+    /// that is stored or none.
+    fn edit(
+        &self,
+        issue: Issue,
+        expected_revision: u64,
+        events: &[IssueEvent],
+    ) -> impl Future<Output = Result<SavedEdit, StorageError>> + Send;
 
     /// Retires the status for `mark` if no issue of the project that is seen
     /// is in it, in one atomic operation (D42): if the stored decision

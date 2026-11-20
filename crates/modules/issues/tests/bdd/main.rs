@@ -11,9 +11,10 @@ mod support;
 use std::collections::HashMap;
 
 use ceiba_issues::application::ports::StorageError;
-use ceiba_issues::application::{CreateIssueError, KeyedIssue, ListIssuesError};
+use ceiba_issues::application::{CreateIssueError, EditIssueError, KeyedIssue, ListIssuesError};
 use ceiba_issues::domain::{
-    AccountId, IssueViolation, OrganizationId, ProjectId, RetireAnswer, TitleViolation,
+    AccountId, DateViolation, IssueViolation, LabelViolation, OrganizationId, ProjectId,
+    RetireAnswer, TitleViolation,
 };
 use ceiba_issues::testing::InMemoryIssueRepository;
 use cucumber::World;
@@ -45,6 +46,8 @@ pub struct IssuesWorld {
     pub created: Option<Result<KeyedIssue, Rejection>>,
     /// What the last query of the issues of a project answered (D43).
     pub listed: Option<Result<Vec<KeyedIssue>, Rejection>>,
+    /// What the last edit answered (E4-2).
+    pub edited: Option<Result<KeyedIssue, Rejection>>,
     /// Which of the two answers above came last, so «la operación se
     /// rechaza…» checks the most recent operation.
     pub last: Option<LastOperation>,
@@ -71,6 +74,7 @@ impl Default for IssuesWorld {
             projects: HashMap::new(),
             created: None,
             listed: None,
+            edited: None,
             last: None,
             simultaneous: Vec::new(),
             retired: None,
@@ -83,6 +87,7 @@ impl Default for IssuesWorld {
 pub enum LastOperation {
     Created,
     Listed,
+    Edited,
 }
 
 /// Why creating an issue was refused: the scenarios say «la operación se
@@ -93,6 +98,9 @@ pub enum Rejection {
     NotFound,
     NotPrepared,
     WorkflowChanged,
+    IssueNotFound,
+    AssigneeNotAllowed,
+    ChangedMeanwhile,
     Violation(IssueViolation),
 }
 
@@ -118,6 +126,18 @@ impl Rejection {
                 Self::Violation(V::ParentNotEpic)
             }
             "la tarea padre no se encuentra" => Self::Violation(V::ParentNotFound),
+            "la tarea no se encuentra" => Self::IssueNotFound,
+            "el asignado no puede escribir" => Self::AssigneeNotAllowed,
+            "la tarea cambió mientras tanto" => Self::ChangedMeanwhile,
+            "una épica no lleva puntos" => Self::Violation(V::EpicWithPoints),
+            "el inicio es posterior al vencimiento" => Self::Violation(V::StartAfterDue),
+            "la fecha no es válida" => Self::Violation(V::Date(DateViolation::Malformed)),
+            "la etiqueta está vacía" => Self::Violation(V::Label(LabelViolation::Empty)),
+            "la etiqueta tiene más de 32 caracteres" => {
+                Self::Violation(V::Label(LabelViolation::TooLong))
+            }
+            "hay más de 10 etiquetas" => Self::Violation(V::Label(LabelViolation::TooMany)),
+            "la etiqueta está repetida" => Self::Violation(V::Label(LabelViolation::Repeated)),
             other => panic!("unknown reason {other:?}"),
         }
     }
@@ -142,6 +162,20 @@ impl From<CreateIssueError> for Rejection {
             CreateIssueError::WorkflowChanged => Self::WorkflowChanged,
             CreateIssueError::Violation(violation) => Self::Violation(violation),
             CreateIssueError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<EditIssueError> for Rejection {
+    fn from(error: EditIssueError) -> Self {
+        match error {
+            EditIssueError::NotAllowed => Self::NotAllowed,
+            EditIssueError::NotFound => Self::NotFound,
+            EditIssueError::IssueNotFound => Self::IssueNotFound,
+            EditIssueError::AssigneeNotAllowed => Self::AssigneeNotAllowed,
+            EditIssueError::Violation(violation) => Self::Violation(violation),
+            EditIssueError::ChangedMeanwhile => Self::ChangedMeanwhile,
+            EditIssueError::Storage(error) => panic!("storage failed: {error:?}"),
         }
     }
 }

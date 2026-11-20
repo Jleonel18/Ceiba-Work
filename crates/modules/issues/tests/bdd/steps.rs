@@ -2,11 +2,12 @@
 
 use ceiba_issues::application::ports::IssueRepository;
 use ceiba_issues::application::{
-    CreateIssue, CreateIssueCommand, KeyedIssue, ListIssues, RetireStatus,
+    CreateIssue, CreateIssueCommand, EditIssue, EditIssueCommand, KeyedIssue, ListIssues,
+    RetireStatus,
 };
 use ceiba_issues::domain::{
-    AccountId, Issue, IssueEvent, IssueId, IssueType, OrganizationId, ProjectId, RetireAnswer,
-    RetirementMark, StatusId, StatusRetirement,
+    AccountId, Issue, IssueEvent, IssueId, IssueType, OrganizationId, Priority, ProjectId,
+    RetireAnswer, RetirementMark, StatusId, StatusRetirement,
 };
 use ceiba_kernel::Timestamp;
 use cucumber::gherkin::Step;
@@ -444,7 +445,10 @@ async fn in_status(world: &mut IssuesWorld, key: String, name: String) {
         status_id,
         status_name,
         ..
-    } = created_event(world, &key);
+    } = created_event(world, &key)
+    else {
+        panic!("a creation emits IssueCreated")
+    };
     // The status of the workflow with that name, not just what the event
     // says. Until E4-3 an issue stays in the status it started in.
     let expected = world
@@ -501,16 +505,27 @@ async fn no_issues(world: &mut IssuesWorld, key: String) {
 
 #[then(regex = r"^la operación se rechaza porque (.+)$")]
 async fn rejected(world: &mut IssuesWorld, reason: String) {
-    if world.last == Some(LastOperation::Listed) {
-        match world.listed.as_ref().expect("no issues were asked for") {
-            Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
-            Ok(issues) => panic!("{} issues were listed; expected: {reason}", issues.len()),
+    match world.last {
+        Some(LastOperation::Listed) => {
+            match world.listed.as_ref().expect("no issues were asked for") {
+                Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
+                Ok(issues) => panic!("{} issues were listed; expected: {reason}", issues.len()),
+            }
         }
-        return;
-    }
-    match world.created.as_ref().expect("no operation was attempted") {
-        Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
-        Ok(created) => panic!("the issue {} was created; expected: {reason}", created.key),
+        Some(LastOperation::Edited) => {
+            match world.edited.as_ref().expect("no edit was attempted") {
+                Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
+                Ok(edited) => panic!("the issue {} was edited; expected: {reason}", edited.key),
+            }
+        }
+        Some(LastOperation::Created) | None => {
+            match world.created.as_ref().expect("no operation was attempted") {
+                Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
+                Ok(created) => {
+                    panic!("the issue {} was created; expected: {reason}", created.key)
+                }
+            }
+        }
     }
 }
 
@@ -548,7 +563,10 @@ async fn event_for(
         issue_type,
         title,
         ..
-    } = event;
+    } = event
+    else {
+        panic!("a creation emits IssueCreated")
+    };
     assert_eq!(organization_id, world.organization);
     assert_eq!(number, issue.number());
     assert_eq!(event_key.to_string(), issue_key);
@@ -583,7 +601,10 @@ async fn event_carries(
         status_name,
         parent_id,
         ..
-    } = created_event(world, &key);
+    } = created_event(world, &key)
+    else {
+        panic!("a creation emits IssueCreated")
+    };
     assert_eq!(event_type, type_named(&words));
     assert_eq!(event_title.as_str(), title);
     assert_eq!(status_name, status);
@@ -799,4 +820,325 @@ async fn sees_issues(world: &mut IssuesWorld, step: &Step) {
 #[then(expr = "no ve ninguna tarea")]
 async fn sees_no_issues(world: &mut IssuesWorld) {
     assert!(listed(world).is_empty());
+}
+
+// Editing issues (E4-2)
+
+fn priority_named(words: &str) -> Priority {
+    match words {
+        "más baja" => Priority::Lowest,
+        "baja" => Priority::Low,
+        "media" => Priority::Medium,
+        "alta" => Priority::High,
+        "más alta" => Priority::Highest,
+        other => panic!("unknown priority {other:?}"),
+    }
+}
+
+/// The command that leaves the issue as it is, at `revision` (E4-2).
+fn unchanged(world: &IssuesWorld, key: &str, revision: u64) -> EditIssueCommand {
+    let issue = issue(world, key);
+    EditIssueCommand {
+        issue: issue.id(),
+        expected_revision: revision,
+        title: issue.title().as_str().to_owned(),
+        description: issue.description().map(str::to_owned),
+        parent: issue.parent_id(),
+        assignee: issue.assignee_id(),
+        priority: issue.priority(),
+        points: issue.points().map(|points| points.get()),
+        labels: issue
+            .labels()
+            .iter()
+            .map(|label| label.to_string())
+            .collect(),
+        start_date: issue.start_date().map(|date| date.to_string()),
+        due_date: issue.due_date().map(|date| date.to_string()),
+    }
+}
+
+async fn edit_issue(
+    world: &mut IssuesWorld,
+    username: &str,
+    key: &str,
+    revision: u64,
+    change: impl FnOnce(&mut EditIssueCommand),
+) -> Result<KeyedIssue, Rejection> {
+    let actor = account(world, username);
+    let mut command = unchanged(world, key, revision);
+    change(&mut command);
+    let (project, _) = key
+        .rsplit_once('-')
+        .unwrap_or_else(|| panic!("not an issue key: {key:?}"));
+    let project = project_id(world, project);
+    EditIssue::new(
+        &world.issues,
+        &world.access,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(actor, world.organization, project, command)
+    .await
+    .map_err(Rejection::from)
+}
+
+async fn edit_and_keep(
+    world: &mut IssuesWorld,
+    username: &str,
+    key: &str,
+    revision: u64,
+    change: impl FnOnce(&mut EditIssueCommand),
+) {
+    let result = edit_issue(world, username, key, revision, change).await;
+    world.edited = Some(result);
+    world.last = Some(LastOperation::Edited);
+}
+
+#[when(regex = r#"^"([^"]+)" edita la tarea "([^"]+)" así:$"#)]
+async fn edits_with_fields(world: &mut IssuesWorld, username: String, key: String, step: &Step) {
+    enum Field {
+        Title(String),
+        Priority(Priority),
+        Points(u32),
+        Parent(IssueId),
+        Labels(Vec<String>),
+        Start(String),
+        Due(String),
+    }
+    let table = step.table.as_ref().expect("a table");
+    let fields: Vec<Field> = table
+        .rows
+        .iter()
+        .skip(1)
+        .map(|row| match row[0].as_str() {
+            "título" => Field::Title(row[1].clone()),
+            "prioridad" => Field::Priority(priority_named(&row[1])),
+            "puntos" => Field::Points(row[1].parse().expect("points")),
+            "épica" => Field::Parent(issue_id(world, &row[1])),
+            "etiquetas" => Field::Labels(
+                row[1]
+                    .split(',')
+                    .map(|label| label.trim().to_owned())
+                    .collect(),
+            ),
+            "inicio" => Field::Start(row[1].clone()),
+            "vencimiento" => Field::Due(row[1].clone()),
+            other => panic!("unknown field {other:?}"),
+        })
+        .collect();
+    let revision = issue(world, &key).revision();
+    edit_and_keep(world, &username, &key, revision, |command| {
+        for field in fields {
+            match field {
+                Field::Title(title) => command.title = title,
+                Field::Priority(priority) => command.priority = Some(priority),
+                Field::Points(points) => command.points = Some(points),
+                Field::Parent(parent) => command.parent = Some(parent),
+                Field::Labels(labels) => command.labels = labels,
+                Field::Start(date) => command.start_date = Some(date),
+                Field::Due(date) => command.due_date = Some(date),
+            }
+        }
+    })
+    .await;
+}
+
+#[when(expr = "{string} edita la tarea {string} y le asigna a {string}")]
+async fn edits_assignee(world: &mut IssuesWorld, username: String, key: String, assignee: String) {
+    let revision = issue(world, &key).revision();
+    let assignee = account(world, &assignee);
+    edit_and_keep(world, &username, &key, revision, |command| {
+        command.assignee = Some(assignee)
+    })
+    .await;
+}
+
+#[when(expr = "{string} edita la tarea {string} y le pone {int} puntos")]
+async fn edits_points(world: &mut IssuesWorld, username: String, key: String, points: u32) {
+    let revision = issue(world, &key).revision();
+    edit_and_keep(world, &username, &key, revision, |command| {
+        command.points = Some(points)
+    })
+    .await;
+}
+
+#[when(expr = "{string} edita la tarea {string} y le pone la prioridad {string} y {int} puntos")]
+async fn edits_priority_and_points(
+    world: &mut IssuesWorld,
+    username: String,
+    key: String,
+    priority: String,
+    points: u32,
+) {
+    let revision = issue(world, &key).revision();
+    let priority = priority_named(&priority);
+    edit_and_keep(world, &username, &key, revision, |command| {
+        command.priority = Some(priority);
+        command.points = Some(points);
+    })
+    .await;
+}
+
+#[when(expr = "{string} edita la tarea {string} con inicio {string} y vencimiento {string}")]
+async fn edits_dates(
+    world: &mut IssuesWorld,
+    username: String,
+    key: String,
+    start: String,
+    due: String,
+) {
+    let revision = issue(world, &key).revision();
+    edit_and_keep(world, &username, &key, revision, |command| {
+        command.start_date = Some(start);
+        command.due_date = Some(due);
+    })
+    .await;
+}
+
+#[when(expr = "{string} edita la tarea {string} con inicio {string}")]
+async fn edits_start(world: &mut IssuesWorld, username: String, key: String, start: String) {
+    let revision = issue(world, &key).revision();
+    edit_and_keep(world, &username, &key, revision, |command| {
+        command.start_date = Some(start)
+    })
+    .await;
+}
+
+#[when(expr = "{string} edita la tarea {string} sin cambiar nada")]
+async fn edits_nothing(world: &mut IssuesWorld, username: String, key: String) {
+    let revision = issue(world, &key).revision();
+    edit_and_keep(world, &username, &key, revision, |_| {}).await;
+}
+
+#[when(regex = r#"^"([^"]+)" edita la tarea "([^"]+)" y le pone las etiquetas (.+)$"#)]
+async fn edits_labels(world: &mut IssuesWorld, username: String, key: String, labels: String) {
+    let revision = issue(world, &key).revision();
+    let labels = quoted(&labels);
+    edit_and_keep(world, &username, &key, revision, |command| {
+        command.labels = labels
+    })
+    .await;
+}
+
+#[when(expr = "{string} edita la tarea {string} y le pone {int} etiquetas")]
+async fn edits_many_labels(world: &mut IssuesWorld, username: String, key: String, count: usize) {
+    let revision = issue(world, &key).revision();
+    let labels: Vec<String> = (1..=count)
+        .map(|index| format!("etiqueta{index}"))
+        .collect();
+    edit_and_keep(world, &username, &key, revision, |command| {
+        command.labels = labels
+    })
+    .await;
+}
+
+#[when(expr = "{string} edita la tarea {string} y le pone una etiqueta de {int} caracteres")]
+async fn edits_long_label(world: &mut IssuesWorld, username: String, key: String, length: usize) {
+    let revision = issue(world, &key).revision();
+    let label = "a".repeat(length);
+    edit_and_keep(world, &username, &key, revision, |command| {
+        command.labels = vec![label]
+    })
+    .await;
+}
+
+#[when(expr = "{string} edita la tarea {string} con la revisión {int} y el título {string}")]
+async fn edits_with_revision(
+    world: &mut IssuesWorld,
+    username: String,
+    key: String,
+    revision: u64,
+    title: String,
+) {
+    edit_and_keep(world, &username, &key, revision, |command| {
+        command.title = title
+    })
+    .await;
+}
+
+#[when(
+    expr = "{string} edita en el proyecto {string} la tarea {string} con la revisión {int} y el título {string}"
+)]
+async fn edits_in_project(
+    world: &mut IssuesWorld,
+    username: String,
+    project: String,
+    key: String,
+    revision: u64,
+    title: String,
+) {
+    let actor = account(world, &username);
+    let mut command = unchanged(world, &key, revision);
+    command.title = title;
+    let project = project_id(world, &project);
+    let result = EditIssue::new(
+        &world.issues,
+        &world.access,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(actor, world.organization, project, command)
+    .await
+    .map_err(Rejection::from);
+    world.edited = Some(result);
+    world.last = Some(LastOperation::Edited);
+}
+
+#[then(expr = "la tarea {string} tiene el título {string}")]
+async fn has_title(world: &mut IssuesWorld, key: String, title: String) {
+    assert_eq!(issue(world, &key).title().as_str(), title);
+}
+
+#[then(expr = "la tarea {string} tiene prioridad {string}")]
+async fn has_priority(world: &mut IssuesWorld, key: String, priority: String) {
+    assert_eq!(
+        issue(world, &key).priority(),
+        Some(priority_named(&priority)),
+        "{key}"
+    );
+}
+
+#[then(expr = "la tarea {string} tiene {int} puntos")]
+async fn has_points(world: &mut IssuesWorld, key: String, points: u32) {
+    assert_eq!(
+        issue(world, &key).points().map(|points| points.get()),
+        Some(points)
+    );
+}
+
+#[then(expr = "la tarea {string} no tiene puntos")]
+async fn has_no_points(world: &mut IssuesWorld, key: String) {
+    assert_eq!(issue(world, &key).points(), None);
+}
+
+#[then(expr = "la tarea {string} está asignada a {string}")]
+async fn has_assignee(world: &mut IssuesWorld, key: String, username: String) {
+    assert_eq!(
+        issue(world, &key).assignee_id(),
+        Some(world.accounts[&username])
+    );
+}
+
+#[then(expr = "la tarea {string} tiene las etiquetas {string} y {string}")]
+async fn has_labels(world: &mut IssuesWorld, key: String, one: String, other: String) {
+    let labels: Vec<String> = issue(world, &key)
+        .labels()
+        .iter()
+        .map(|label| label.to_string())
+        .collect();
+    assert_eq!(labels, [one, other]);
+}
+
+#[then(expr = "la tarea {string} tiene inicio el {string} y vencimiento el {string}")]
+async fn has_dates(world: &mut IssuesWorld, key: String, start: String, due: String) {
+    let issue = issue(world, &key);
+    assert_eq!(issue.start_date().map(|date| date.to_string()), Some(start));
+    assert_eq!(issue.due_date().map(|date| date.to_string()), Some(due));
+}
+
+#[then(expr = "se emiten {int} eventos {string}")]
+async fn events_count(world: &mut IssuesWorld, count: usize, name: String) {
+    assert_eq!(published(world, &name).len(), count);
 }

@@ -374,6 +374,7 @@ dependencies = [
  "ceiba-kernel",
  "cucumber",
  "futures",
+ "time",
 ]
 
 [[package]]
