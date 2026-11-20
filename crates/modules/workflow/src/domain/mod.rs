@@ -11,6 +11,8 @@ mod workflow;
 
 pub use events::WorkflowEvent;
 pub use references::{AccountId, OrganizationId, ProjectId};
-pub use status::{Status, StatusCategory, StatusId, StatusName, StatusNameViolation};
+pub use status::{
+    RetirementMark, Status, StatusCategory, StatusId, StatusName, StatusNameViolation,
+};
 pub use template::{BoardMode, WorkflowTemplate};
 pub use workflow::{Board, BoardColumn, Change, Workflow, WorkflowViolation};

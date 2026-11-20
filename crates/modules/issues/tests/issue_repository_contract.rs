@@ -59,34 +59,32 @@ fn two_creations_at_the_same_time_get_consecutive_numbers() {
 }
 
 #[test]
-fn a_status_with_issues_is_not_reserved() {
-    block_on(contract::a_status_with_issues_is_not_reserved(
+fn a_status_with_issues_is_kept_in_the_workflow() {
+    block_on(contract::a_status_with_issues_is_kept_in_the_workflow(
         &InMemoryIssueRepository::new(),
     ));
 }
 
 #[test]
-fn a_reserved_status_refuses_creations_until_released() {
+fn a_retired_status_refuses_every_creation() {
     let repository = InMemoryIssueRepository::new();
-    block_on(
-        contract::a_reserved_status_refuses_creations_until_released(
-            &repository,
-            stored_event_ids(&repository),
-        ),
-    );
+    block_on(contract::a_retired_status_refuses_every_creation(
+        &repository,
+        stored_event_ids(&repository),
+    ));
 }
 
 #[test]
-fn a_confirmed_retirement_is_permanent() {
-    block_on(contract::a_confirmed_retirement_is_permanent(
+fn the_latest_mark_decides() {
+    block_on(contract::the_latest_mark_decides(
         &InMemoryIssueRepository::new(),
     ));
 }
 
 #[test]
-fn a_reservation_and_a_creation_at_the_same_time_never_both_win() {
+fn a_retirement_and_a_creation_at_the_same_time_never_both_win() {
     block_on(
-        contract::a_reservation_and_a_creation_at_the_same_time_never_both_win(
+        contract::a_retirement_and_a_creation_at_the_same_time_never_both_win(
             &InMemoryIssueRepository::new(),
         ),
     );

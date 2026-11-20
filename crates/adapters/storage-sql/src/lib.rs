@@ -33,21 +33,3 @@ mod session_row;
 pub mod sqlite;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod workflow_row;
-
-/// How long the save of a change of a workflow may take, from the start of
-/// its transaction to its commit, in both engines. A save that has not
-/// committed by then is abandoned and rolled back, and answers a storage
-/// error. The workflow module only starts saving the removal of a status
-/// with [`ceiba_workflow::application::REMOVAL_SAVE_MARGIN`] of its
-/// reservation left, more than this limit, so a removal always commits
-/// while its reservation holds (D41).
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
-pub const WORKFLOW_SAVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
-
-#[cfg(all(test, any(feature = "sqlite", feature = "postgres")))]
-mod tests {
-    #[test]
-    fn a_removal_commits_while_its_reservation_holds() {
-        assert!(super::WORKFLOW_SAVE_LIMIT < ceiba_workflow::application::REMOVAL_SAVE_MARGIN);
-    }
-}

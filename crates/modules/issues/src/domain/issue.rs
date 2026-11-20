@@ -175,8 +175,8 @@ impl IssueDraft {
         self.project_id
     }
 
-    /// The status the issue starts in, whose mark the repository looks at
-    /// when it stores it (D41).
+    /// The status the issue starts in, whose retirement decision the
+    /// repository looks at when it stores it (D42).
     pub fn status_id(&self) -> StatusId {
         self.status.id
     }

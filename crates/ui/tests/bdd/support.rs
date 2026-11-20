@@ -113,6 +113,7 @@ pub fn template_workflow(server: &FakeServer, language: Language) -> Workflow {
             id: StatusId(server.new_id()),
             name: (*name).to_owned(),
             group,
+            retiring: false,
         })
         .collect();
     let default_done = statuses[2].id.clone();
@@ -152,6 +153,12 @@ pub struct FakeServer {
     pub created_in: RefCell<Option<Language>>,
     /// Every change of a workflow asked for, refused or not (E5-1).
     pub workflow_changes: RefCell<Vec<WorkflowChange>>,
+    /// The statuses that have issues: removing one brings it back to the
+    /// workflow and answers `status_has_issues` (D42).
+    pub statuses_with_issues: RefCell<Vec<StatusId>>,
+    /// Someone else starts removing this status right before the next
+    /// change of the workflow arrives (D42).
+    pub retiring_before_next_change: RefCell<Option<StatusId>>,
     next_id: Cell<u32>,
 }
 
@@ -940,11 +947,42 @@ impl Gateway for FakeServer {
         self.enter(Call::ChangeWorkflow)?;
         self.administering(organization, project)?;
         let new_id = StatusId(self.new_id());
+        let retiring_first = self.retiring_before_next_change.borrow_mut().take();
+        let with_issues = self.statuses_with_issues.borrow().clone();
         let saved = self.with_project_id(project, |found| {
             let workflow = found
                 .workflow
                 .as_mut()
                 .ok_or_else(|| Self::code("workflow_not_prepared"))?;
+            if let Some(retiring) = retiring_first
+                && let Some(column) = workflow.statuses.iter_mut().find(|s| s.id == retiring)
+            {
+                column.retiring = true;
+            }
+            // A retiring status keeps its name, group and place (D42).
+            let retiring = |status: &StatusId, workflow: &Workflow| {
+                workflow
+                    .statuses
+                    .iter()
+                    .any(|column| column.id == *status && column.retiring)
+            };
+            match change {
+                WorkflowChange::Rename { status, .. }
+                | WorkflowChange::Regroup { status, .. }
+                | WorkflowChange::MakeDefaultDone(status)
+                    if retiring(status, workflow) =>
+                {
+                    return Err(Self::code("status_retiring"));
+                }
+                // Marked, then brought back: it has issues.
+                WorkflowChange::Remove(status) if with_issues.contains(status) => {
+                    if let Some(column) = workflow.statuses.iter_mut().find(|s| s.id == *status) {
+                        column.retiring = false;
+                    }
+                    return Err(Self::code("status_has_issues"));
+                }
+                _ => {}
+            }
             let position = |status: &StatusId, workflow: &Workflow| {
                 workflow
                     .statuses
@@ -957,6 +995,7 @@ impl Gateway for FakeServer {
                     id: new_id,
                     name: name.trim().to_owned(),
                     group: *group,
+                    retiring: false,
                 }),
                 WorkflowChange::Rename { status, name } => {
                     let index = position(status, workflow)?;

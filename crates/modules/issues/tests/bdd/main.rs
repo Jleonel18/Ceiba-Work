@@ -10,10 +10,11 @@ mod support;
 
 use std::collections::HashMap;
 
-use ceiba_issues::application::{
-    CreateIssueError, CreatedIssue, ReserveStatusRetirementError, ReservedRetirement,
+use ceiba_issues::application::ports::StorageError;
+use ceiba_issues::application::{CreateIssueError, CreatedIssue};
+use ceiba_issues::domain::{
+    AccountId, IssueViolation, OrganizationId, ProjectId, RetireAnswer, TitleViolation,
 };
-use ceiba_issues::domain::{AccountId, IssueViolation, OrganizationId, ProjectId, TitleViolation};
 use ceiba_issues::testing::InMemoryIssueRepository;
 use cucumber::World;
 use cucumber::tag::Ext as _;
@@ -44,10 +45,8 @@ pub struct IssuesWorld {
     pub created: Option<Result<CreatedIssue, Rejection>>,
     /// What the creations attempted at the same time answered.
     pub simultaneous: Vec<Result<CreatedIssue, Rejection>>,
-    /// The reservations granted, in order (D41).
-    pub reservations: Vec<ReservedRetirement>,
-    /// What the last request to retire a status answered.
-    pub reserved: Option<Result<ReservedRetirement, ReserveStatusRetirementError>>,
+    /// What the last request to retire a status answered (D42).
+    pub retired: Option<Result<RetireAnswer, StorageError>>,
 }
 
 impl Default for IssuesWorld {
@@ -67,8 +66,7 @@ impl Default for IssuesWorld {
             projects: HashMap::new(),
             created: None,
             simultaneous: Vec::new(),
-            reservations: Vec::new(),
-            reserved: None,
+            retired: None,
         }
     }
 }

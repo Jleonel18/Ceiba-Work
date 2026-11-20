@@ -15,7 +15,5 @@ pub use issue::{
     NewIssue,
 };
 pub use references::{AccountId, OrganizationId, ProjectId, ProjectKey, Status, StatusId};
-pub use retirement::{
-    RESERVATION_LEASE, Reservation, ReservationId, ReservationRefusal, StatusRetirement,
-};
+pub use retirement::{RetireAnswer, RetirementDecision, RetirementMark, StatusRetirement};
 pub use title::{IssueTitle, TitleViolation};

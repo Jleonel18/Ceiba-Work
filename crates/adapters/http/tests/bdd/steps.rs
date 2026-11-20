@@ -2323,7 +2323,7 @@ async fn answer_default_done(world: &mut HttpWorld, name: String) {
     assert_eq!(done, [name]);
 }
 
-// Removing a status with issues (E4-1, D41)
+// Removing a status with issues (E4-1, D42)
 
 /// The project and the status, as the issues module refers to them.
 async fn issues_place(
@@ -2372,23 +2372,69 @@ async fn issue_in_status(world: &mut HttpWorld, name: String, key: String) {
         },
     )
     .unwrap();
-    let outcome = world.ports.issues.create(draft, now).await.unwrap();
+    let outcome = world.ports.issues.create(draft).await.unwrap();
     assert!(matches!(outcome, CreateOutcome::Created(_)));
 }
 
-#[given(expr = "que otro admin está quitando el estado {string} del proyecto {string}")]
-async fn removing_elsewhere(world: &mut HttpWorld, name: String, key: String) {
-    use ceiba_issues::application::ports::{IssueRepository, ReserveOutcome};
-    use ceiba_issues::domain::ReservationId;
-    let (project, status) = issues_place(world, &key, &name).await;
+#[given(expr = "que el estado {string} del proyecto {string} se quedó retirándose")]
+async fn left_retiring(world: &mut HttpWorld, name: String, key: String) {
+    use ceiba_workflow::application::ports::{SaveOutcome, WorkflowRepository};
+    use ceiba_workflow::domain::{AccountId, Change, StatusId};
+    // The first step of a removal whose process stopped right after (D42).
+    let mut workflow = stored_workflow(world, &key).await;
+    let status = StatusId::new(status_id_of(world, &key, &name).await.parse().unwrap());
     let now = world.ports.clock.now();
-    let outcome = world
+    let change = Change {
+        event_id: Id::new_v7(now),
+        actor: AccountId::new(Id::new_v7(now)),
+        now,
+    };
+    let event = workflow.begin_removal(status, change).unwrap();
+    let saved = world
         .ports
-        .issues
-        .reserve_retirement(project, status, ReservationId::new(Id::new_v7(now)), now)
+        .workflows
+        .save(&workflow, &[event])
         .await
         .unwrap();
-    assert!(matches!(outcome, ReserveOutcome::Reserved(_)));
+    assert_eq!(saved, SaveOutcome::Saved);
+}
+
+#[then(
+    regex = r#"^en el flujo del proyecto "([^"]+)" el estado "([^"]*)" tiene "retiring" a (true|false)$"#
+)]
+async fn retiring_flag(world: &mut HttpWorld, key: String, name: String, retiring: String) {
+    let retiring = retiring == "true";
+    let stored = stored_workflow(world, &key).await;
+    let status = stored
+        .statuses()
+        .iter()
+        .find(|status| status.name().as_str() == name)
+        .unwrap_or_else(|| panic!("no status {name:?}"));
+    assert_eq!(status.is_retiring(), retiring);
+    // When the answer carries the workflow, it says the same.
+    if let Some(statuses) = last(world)
+        .json
+        .as_ref()
+        .and_then(|json| json["statuses"].as_array())
+    {
+        let shown = statuses
+            .iter()
+            .find(|shown| shown["name"] == json!(name))
+            .unwrap_or_else(|| panic!("{name:?} is not in the answer"));
+        assert_eq!(shown["retiring"], json!(retiring));
+    }
+}
+
+#[then(expr = "el flujo del proyecto {string} ya no tiene el estado {string}")]
+async fn no_longer_has_status(world: &mut HttpWorld, key: String, name: String) {
+    let workflow = stored_workflow(world, &key).await;
+    assert!(
+        workflow
+            .statuses()
+            .iter()
+            .all(|status| status.name().as_str() != name),
+        "{name:?} is still in the workflow"
+    );
 }
 
 #[then(expr = "el flujo del proyecto {string} sigue teniendo el estado {string}")]
@@ -2403,8 +2449,8 @@ async fn still_has_status(world: &mut HttpWorld, key: String, name: String) {
     );
 }
 
-#[then(expr = "issues tiene reservado el estado quitado del proyecto {string}")]
-async fn removed_status_reserved(world: &mut HttpWorld, key: String) {
+#[then(expr = "issues tiene retirado el estado quitado del proyecto {string}")]
+async fn removed_status_retired(world: &mut HttpWorld, key: String) {
     use ceiba_issues::application::ports::IssueRepository;
     let project: Id = world.projects[&key].parse().unwrap();
     let removed = world
@@ -2428,6 +2474,6 @@ async fn removed_status_reserved(world: &mut HttpWorld, key: String) {
         )
         .await
         .unwrap()
-        .expect("the removed status has no mark");
-    assert!(mark.reservation().is_some(), "{mark:?}");
+        .expect("no decision about the removed status");
+    assert!(!mark.admits_issues(), "{mark:?}");
 }

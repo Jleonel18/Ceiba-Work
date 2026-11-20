@@ -1,19 +1,22 @@
 //! Step definitions of the scenarios of the workflow module (E5-1).
 
-use ceiba_kernel::{IdGenerator, Language, Timestamp};
-use ceiba_workflow::application::ports::WorkflowRepository as _;
+use ceiba_kernel::{Clock as _, IdGenerator, Language, Timestamp};
+use ceiba_workflow::application::ports::{
+    EventPublisher as _, Retirement, SaveOutcome, StatusRetirement as _, WorkflowRepository as _,
+};
 use ceiba_workflow::application::{
-    ConfigureWorkflow, PrepareProjectWorkflow, ProjectCreatedNotice, ViewWorkflow, WorkflowChange,
+    ConfigureWorkflow, FindInitialStatus, PrepareProjectWorkflow, ProjectCreatedNotice,
+    RemovalOutcome, ResumeStatusRemoval, ResumeStatusRemovalError, ViewWorkflow, WorkflowChange,
 };
 use ceiba_workflow::domain::{
-    AccountId, BoardMode, ProjectId, StatusCategory, StatusId, Workflow, WorkflowEvent,
-    WorkflowTemplate,
+    AccountId, BoardMode, Change, ProjectId, RetirementMark, StatusCategory, StatusId, Workflow,
+    WorkflowEvent, WorkflowTemplate,
 };
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 
-use crate::support::Role;
-use crate::{Rejection, WorkflowWorld, project_id};
+use crate::support::{AfterRetiring, Asked, Role};
+use crate::{Rejection, Stalled, WorkflowWorld, project_id};
 
 fn account(world: &mut WorkflowWorld, username: &str) -> AccountId {
     let id = world.ids.generate();
@@ -177,13 +180,13 @@ async fn created_without_language(world: &mut WorkflowWorld, username: String, k
     create_project(world, &username, &key, None).await;
 }
 
-#[given(regex = r#"^que "([^"]+)" es (miembro|solo lectura) del proyecto "([^"]+)"$"#)]
+#[given(regex = r#"^que "([^"]+)" es (admin|miembro|solo lectura) del proyecto "([^"]+)"$"#)]
 async fn member_of(world: &mut WorkflowWorld, username: String, role: String, key: String) {
     let account = account(world, &username);
-    let role = if role == "miembro" {
-        Role::Member
-    } else {
-        Role::ReadOnly
+    let role = match role.as_str() {
+        "admin" => Role::Admin,
+        "miembro" => Role::Member,
+        _ => Role::ReadOnly,
     };
     let project = project_id(world, &key);
     world.access.grant(account, project, role);
@@ -411,6 +414,7 @@ async fn reorders(world: &mut WorkflowWorld, username: String, key: String, list
     world.changed = Some(configure(world, &username, &key, change).await);
 }
 
+#[given(regex = r#"^que "([^"]+)" quitó el estado "([^"]*)" del proyecto "([^"]+)"$"#)]
 #[when(regex = r#"^"([^"]+)" quita el estado "([^"]*)" del proyecto "([^"]+)"$"#)]
 async fn removes(world: &mut WorkflowWorld, username: String, name: String, key: String) {
     let status = status_named(world, &key, &name).await;
@@ -587,7 +591,7 @@ async fn reordered(world: &mut WorkflowWorld, key: String, username: String) {
 }
 
 #[then(
-    regex = r#"^se emite el evento "(StatusRemoved|DefaultDoneStatusChanged)" del proyecto "([^"]+)" por "([^"]+)" para "([^"]*)"$"#
+    regex = r#"^se emite el evento "(StatusRemoved|StatusRetirementCancelled|DefaultDoneStatusChanged)" del proyecto "([^"]+)" por "([^"]+)" para "([^"]*)"$"#
 )]
 async fn status_event(
     world: &mut WorkflowWorld,
@@ -599,6 +603,7 @@ async fn status_event(
     let event = event_by(world, &name, &key, &username);
     let event_name = match event {
         WorkflowEvent::StatusRemoved { name, .. }
+        | WorkflowEvent::StatusRetirementCancelled { name, .. }
         | WorkflowEvent::DefaultDoneStatusChanged { name, .. } => name,
         other => panic!("expected {name}: {other:?}"),
     };
@@ -628,7 +633,7 @@ async fn no_change_event(world: &mut WorkflowWorld, key: String) {
     assert!(changes.is_empty(), "{changes:?}");
 }
 
-// Statuses with issues (D40, D41)
+// Statuses with issues and their removal in three steps (D40, D42)
 
 #[given(
     regex = r#"^que "([^"]+)" creó en el proyecto "([^"]+)" una tarea de tipo \S+ con el título "[^"]*"$"#
@@ -642,51 +647,242 @@ async fn created_issue(world: &mut WorkflowWorld, _username: String, key: String
         .add_issue(project, workflow.initial_status().id());
 }
 
-#[given(
-    expr = "que issues tiene reservado el estado {string} del proyecto {string} por otra operación"
-)]
-async fn reserved_elsewhere(world: &mut WorkflowWorld, name: String, key: String) {
+#[given(expr = "que issues tiene tareas en el estado {string} del proyecto {string}")]
+async fn has_issues(world: &mut WorkflowWorld, name: String, key: String) {
     let status = status_named(world, &key, &name).await;
     let project = project_id(world, &key);
-    world.issues.reserved_by_someone_else(project, status);
+    world.issues.add_issue(project, status);
+}
+
+#[given(expr = "que issues ya no tiene tareas en el estado {string} del proyecto {string}")]
+async fn no_longer_has_issues(world: &mut WorkflowWorld, name: String, key: String) {
+    let status = status_named(world, &key, &name).await;
+    let project = project_id(world, &key);
+    world.issues.remove_issues(project, status);
 }
 
 #[given(
-    expr = "que issues concede la reserva del estado {string} del proyecto {string} hasta el {string}"
+    expr = "que issues responde que la marca del estado {string} del proyecto {string} es antigua"
 )]
-async fn grants_until(world: &mut WorkflowWorld, _name: String, _key: String, until: String) {
-    world
-        .issues
-        .grant_next_until(Timestamp::parse_rfc3339(&until).unwrap());
+async fn superseded(world: &mut WorkflowWorld, name: String, key: String) {
+    let status = status_named(world, &key, &name).await;
+    let project = project_id(world, &key);
+    world.issues.supersede_next(project, status);
 }
 
-#[given(expr = "que el reloj marca {string} al guardar")]
-async fn clock_at_save(world: &mut WorkflowWorld, instant: String) {
-    world.clock.set(Timestamp::parse_rfc3339(&instant).unwrap());
+#[given(expr = "que la base de issues falla al retirar el estado {string} del proyecto {string}")]
+async fn issues_fail(world: &mut WorkflowWorld, name: String, key: String) {
+    let status = status_named(world, &key, &name).await;
+    let project = project_id(world, &key);
+    world.issues.fail_next(project, status);
 }
 
 #[given(
-    expr = "que otro admin cambia el flujo del proyecto {string} justo después de que {string} reserve el estado {string}"
+    expr = "que la base falla al guardar el flujo del proyecto {string} después de que issues retire el estado {string}"
 )]
-async fn changed_after_reserving(
+async fn save_fails_after_retiring(world: &mut WorkflowWorld, _key: String, _name: String) {
+    world.issues.after_retiring(AfterRetiring::FailNextSave);
+}
+
+#[given(
+    expr = "que otro admin cambia el flujo del proyecto {string} justo antes de que {string} marque el estado {string}"
+)]
+async fn changed_before_marking(
     world: &mut WorkflowWorld,
     key: String,
     _username: String,
     _name: String,
 ) {
     let project = project_id(world, &key);
-    world.issues.change_workflow_after_reserving(project);
+    world.workflows.change_before_next_save(project);
 }
 
 #[given(
-    expr = "que la transacción de guardar el flujo del proyecto {string} tardaría 31 segundos sin el límite"
+    expr = "que otro admin renombra el estado {string} del proyecto {string} a {string} justo después de que issues retire el estado {string}"
 )]
-async fn save_too_slow(world: &mut WorkflowWorld, _key: String) {
-    // The adapter rolls back a transaction that is not committed within its
-    // limit of 10 seconds (D41); its own contract checks the limit.
-    world
+async fn renamed_after_retiring(
+    world: &mut WorkflowWorld,
+    name: String,
+    key: String,
+    to: String,
+    _retired: String,
+) {
+    let status = status_named(world, &key, &name).await;
+    let project = project_id(world, &key);
+    let actor = account(world, "otro admin");
+    world.issues.after_retiring(AfterRetiring::Rename {
+        project,
+        status,
+        to,
+        actor,
+    });
+}
+
+/// Saves the status as retiring, as the first step of a removal by
+/// `username` does, and returns its mark: the process stops there.
+async fn mark(world: &mut WorkflowWorld, username: &str, key: &str, name: &str) -> Stalled {
+    let actor = account(world, username);
+    let project = project_id(world, key);
+    let status = status_named(world, key, name).await;
+    let mut workflow = stored(world, key).await;
+    let change = Change {
+        event_id: world.ids.generate(),
+        actor,
+        now: world.clock.now(),
+    };
+    let event = workflow.begin_removal(status, change).unwrap();
+    let saved = world
         .workflows
-        .fail_next_save("the transaction went past its time limit");
+        .save(&workflow, std::slice::from_ref(&event))
+        .await
+        .unwrap();
+    assert_eq!(saved, SaveOutcome::Saved);
+    world.events.publish(event).await.unwrap();
+    let mark = workflow.status(status).unwrap().retiring().unwrap();
+    world.removing = Some((project, status, name.to_owned()));
+    Stalled {
+        actor,
+        project,
+        status,
+        mark,
+    }
+}
+
+#[given(
+    regex = r#"^que el proceso de "([^"]+)" se detuvo después de marcar (?:otra vez )?el estado "([^"]*)" del proyecto "([^"]+)"$"#
+)]
+async fn stalled_after_marking(
+    world: &mut WorkflowWorld,
+    username: String,
+    name: String,
+    key: String,
+) {
+    let stalled = mark(world, &username, &key, &name).await;
+    world.stalled = Some(stalled);
+}
+
+#[given(
+    regex = r#"^que el proceso de "([^"]+)" se (?:detiene|detuvo) después de que issues retire el estado "([^"]*)" del proyecto "([^"]+)"$"#
+)]
+async fn stalled_after_retiring(
+    world: &mut WorkflowWorld,
+    username: String,
+    name: String,
+    key: String,
+) {
+    let stalled = mark(world, &username, &key, &name).await;
+    let answer = world
+        .issues
+        .retire(stalled.project, stalled.status, stalled.mark)
+        .await
+        .unwrap();
+    assert_eq!(answer, Retirement::Retired);
+    world.stalled = Some(stalled);
+}
+
+/// Steps 2 to 4 of a removal, answered as `ConfigureWorkflow` answers them.
+async fn resume(world: &WorkflowWorld, stalled: Stalled) -> Result<Workflow, Rejection> {
+    let outcome = ResumeStatusRemoval::new(
+        &world.workflows,
+        &world.issues,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(stalled.actor, stalled.project, stalled.status, stalled.mark)
+    .await;
+    match outcome {
+        Ok(RemovalOutcome::Removed(workflow)) => Ok(workflow),
+        Ok(RemovalOutcome::NotRetiring(workflow)) if workflow.status(stalled.status).is_none() => {
+            Ok(workflow)
+        }
+        Ok(RemovalOutcome::HadIssues) => Err(Rejection::StatusHasIssues),
+        Ok(RemovalOutcome::NotRetiring(_) | RemovalOutcome::Superseded) => Err(Rejection::Changed),
+        Err(ResumeStatusRemovalError::Changed) => Err(Rejection::Changed),
+        Err(ResumeStatusRemovalError::NotPrepared) => Err(Rejection::NotPrepared),
+        Err(ResumeStatusRemovalError::Storage(_)) => Err(Rejection::Storage),
+    }
+}
+
+#[when(regex = r#"^el proceso de "[^"]+" despierta y termina de quitar el estado$"#)]
+async fn wakes_up(world: &mut WorkflowWorld) {
+    let stalled = world.stalled.expect("no process stopped");
+    world.changed = Some(resume(world, stalled).await);
+}
+
+#[given(
+    regex = r#"^que "([^"]+)" vuelve a quitar el estado "([^"]*)" del proyecto "([^"]+)" desde otra pestaña$"#
+)]
+async fn removes_again(world: &mut WorkflowWorld, username: String, name: String, key: String) {
+    let status = status_named(world, &key, &name).await;
+    let change = WorkflowChange::RemoveStatus { status };
+    let outcome = configure(world, &username, &key, change).await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
+/// The `StatusRetiring` events of the status, in order.
+fn retiring_events(world: &WorkflowWorld, project: ProjectId, status: StatusId) -> Vec<Stalled> {
+    world
+        .events
+        .published()
+        .into_iter()
+        .filter_map(|event| match event {
+            WorkflowEvent::StatusRetiring {
+                project_id,
+                status_id,
+                mark,
+                account_id,
+                ..
+            } if project_id == project && status_id == status => Some(Stalled {
+                actor: account_id,
+                project,
+                status,
+                mark,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+#[when(
+    regex = r#"^se entrega (otra vez |el primer )?(?:el )?evento "StatusRetiring" del estado "([^"]*)" del proyecto "([^"]+)"$"#
+)]
+async fn delivers_retiring(world: &mut WorkflowWorld, which: String, name: String, key: String) {
+    let project = project_id(world, &key);
+    let status = world.removing.as_ref().map(|removing| removing.1);
+    let status = match status {
+        Some(status) => status,
+        None => status_named(world, &key, &name).await,
+    };
+    let events = retiring_events(world, project, status);
+    let event = if which == "el primer " {
+        events.first()
+    } else {
+        events.last()
+    }
+    .copied()
+    .expect("no StatusRetiring event");
+    // The reaction `workflow.status-retirement`, as the composition root
+    // registers it (D42).
+    let outcome = ResumeStatusRemoval::new(
+        &world.workflows,
+        &world.issues,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(event.actor, event.project, event.status, event.mark)
+    .await;
+    world.reaction = Some(outcome);
+}
+
+#[then(expr = "la reacción falla por la base")]
+async fn reaction_failed(world: &mut WorkflowWorld) {
+    let outcome = world.reaction.as_ref().expect("no event was delivered");
+    assert!(
+        matches!(outcome, Err(ResumeStatusRemovalError::Storage(_))),
+        "{outcome:?}"
+    );
 }
 
 #[given(expr = "que la base falla al guardar el flujo del proyecto {string}")]
@@ -700,14 +896,66 @@ async fn storage_failed(world: &mut WorkflowWorld) {
     assert_eq!(outcome.as_ref().err(), Some(&Rejection::Storage));
 }
 
+/// The requests to retire the status the scenario removes.
+fn asked_for(world: &WorkflowWorld, name: &str, key: &str) -> Vec<Asked> {
+    let (project, status, removed) = world.removing.clone().expect("no status was removed");
+    assert_eq!((removed.as_str(), project), (name, project_id(world, key)));
+    world
+        .issues
+        .asked()
+        .into_iter()
+        .filter(|asked| asked.project == project && asked.status == status)
+        .collect()
+}
+
 #[then(expr = "se pidió a issues retirar el estado {string} del proyecto {string}")]
 async fn asked_to_retire(world: &mut WorkflowWorld, name: String, key: String) {
-    let (project, status, removed) = world.removing.clone().expect("no status was removed");
-    assert_eq!(
-        (removed.as_str(), project),
-        (name.as_str(), project_id(world, &key))
+    assert!(!asked_for(world, &name, &key).is_empty());
+}
+
+#[then(
+    expr = "se pidió a issues retirar el estado {string} del proyecto {string} con la revisión de su marca"
+)]
+async fn asked_with_mark(world: &mut WorkflowWorld, name: String, key: String) {
+    let (project, status, _) = world.removing.clone().expect("no status was removed");
+    let marks: Vec<RetirementMark> = retiring_events(world, project, status)
+        .iter()
+        .map(|event| event.mark)
+        .collect();
+    assert_eq!(marks.len(), 1, "{marks:?}");
+    let asked = asked_for(world, &name, &key);
+    assert!(!asked.is_empty());
+    assert!(
+        asked.iter().all(|asked| asked.mark == marks[0]),
+        "{asked:?}"
     );
-    assert_eq!(world.issues.asked(), [(project, status)]);
+}
+
+#[then(
+    expr = "cuando se pidió a issues, el flujo guardado ya tenía el estado {string} retirándose"
+)]
+async fn retiring_when_asked(world: &mut WorkflowWorld, name: String) {
+    let (_, _, removed) = world.removing.clone().expect("no status was removed");
+    assert_eq!(removed, name);
+    let asked = world.issues.asked();
+    assert!(!asked.is_empty());
+    assert!(
+        asked.iter().all(|asked| asked.retiring_when_asked),
+        "{asked:?}"
+    );
+}
+
+#[then(expr = "no se pidió otra vez a issues retirar el estado {string}")]
+async fn asked_once(world: &mut WorkflowWorld, name: String) {
+    let (project, status, removed) = world.removing.clone().expect("no status was removed");
+    assert_eq!(removed, name);
+    let asked: Vec<Asked> = world
+        .issues
+        .asked()
+        .into_iter()
+        .filter(|asked| asked.project == project && asked.status == status)
+        .collect();
+    assert_eq!(asked.len(), 1, "{asked:?}");
 }
 
 #[then(expr = "no se pidió a issues retirar ningún estado")]
@@ -716,24 +964,81 @@ async fn nothing_asked(world: &mut WorkflowWorld) {
     assert!(asked.is_empty(), "{asked:?}");
 }
 
-#[then(expr = "no se liberó la reserva")]
-async fn not_released(world: &mut WorkflowWorld) {
-    assert_eq!(
-        world.issues.granted().len(),
-        1,
-        "no reservation was granted"
-    );
-    let released = world.issues.released();
-    assert!(released.is_empty(), "{released:?}");
+#[then(regex = r#"^el estado "([^"]*)" del proyecto "([^"]+)" (no )?se está retirando$"#)]
+async fn is_retiring(world: &mut WorkflowWorld, name: String, key: String, not: String) {
+    let workflow = stored(world, &key).await;
+    let status = workflow
+        .statuses()
+        .iter()
+        .find(|status| status.name().as_str() == name)
+        .unwrap_or_else(|| panic!("no status {name:?}"));
+    assert_eq!(status.is_retiring(), not.is_empty(), "{status:?}");
 }
 
-#[then(expr = "se liberó la reserva del estado {string} del proyecto {string}")]
-async fn released(world: &mut WorkflowWorld, name: String, key: String) {
-    let status = status_named(world, &key, &name).await;
+#[given(expr = "que el estado inicial del proyecto {string} es {string}")]
+#[then(expr = "el estado inicial del proyecto {string} es {string}")]
+async fn initial_status(world: &mut WorkflowWorld, key: String, name: String) {
     let project = project_id(world, &key);
-    let granted = world.issues.granted();
-    assert_eq!(granted.len(), 1, "{granted:?}");
-    assert_eq!(world.issues.released(), [(project, status, granted[0])]);
+    let initial = FindInitialStatus::new(&world.workflows)
+        .execute(project)
+        .await
+        .unwrap()
+        .expect("a prepared workflow");
+    assert_eq!(initial.name().as_str(), name);
+}
+
+#[then(expr = "ve el estado {string} retirándose")]
+async fn sees_retiring(world: &mut WorkflowWorld, name: String) {
+    let status = viewed(world)
+        .statuses()
+        .iter()
+        .find(|status| status.name().as_str() == name)
+        .unwrap_or_else(|| panic!("no status {name:?}"));
+    assert!(status.is_retiring());
+}
+
+#[then(
+    regex = r#"^se emiten, en este orden, los eventos "([^"]+)" y "([^"]+)" del proyecto "([^"]+)" por "([^"]+)" para "([^"]*)"$"#
+)]
+async fn events_in_order(
+    world: &mut WorkflowWorld,
+    first: String,
+    second: String,
+    key: String,
+    username: String,
+    name: String,
+) {
+    let project = project_id(world, &key);
+    let actor = world.accounts[&username];
+    let emitted: Vec<String> = world
+        .events
+        .published()
+        .into_iter()
+        .filter(|event| event.project_id() == project && event.actor() == actor)
+        .filter(|event| status_name_of(event) == Some(name.as_str()))
+        .map(|event| event.name().to_owned())
+        .collect();
+    assert_eq!(emitted, [first, second]);
+}
+
+fn status_name_of(event: &WorkflowEvent) -> Option<&str> {
+    match event {
+        WorkflowEvent::StatusRetiring { name, .. }
+        | WorkflowEvent::StatusRetirementCancelled { name, .. }
+        | WorkflowEvent::StatusRemoved { name, .. } => Some(name.as_str()),
+        _ => None,
+    }
+}
+
+#[then(expr = "se emite una sola vez el evento {string}")]
+async fn emitted_once(world: &mut WorkflowWorld, name: String) {
+    let count = world
+        .events
+        .published()
+        .iter()
+        .filter(|event| event.name() == name)
+        .count();
+    assert_eq!(count, 1);
 }
 
 #[then(expr = "no se emite el evento {string}")]
@@ -745,4 +1050,16 @@ async fn no_event(world: &mut WorkflowWorld, name: String) {
         .filter(|event| event.name() == name)
         .collect();
     assert!(events.is_empty(), "{events:?}");
+}
+
+#[given(
+    expr = "que la reacción a «StatusRetiring» devuelve el estado {string} al flujo justo después de que {string} lo marque"
+)]
+async fn reaction_cancels_first(world: &mut WorkflowWorld, _name: String, username: String) {
+    // The reaction runs on the server right after the mark is saved, before
+    // the request reads the workflow again: as `workflow.status-retirement`
+    // does, it asks issues for the mark (which has issues) and brings the
+    // status back.
+    let actor = account(world, &username);
+    world.workflows.cancel_after_next_save(actor);
 }

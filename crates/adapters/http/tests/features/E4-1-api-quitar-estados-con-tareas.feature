@@ -5,12 +5,13 @@ Característica: No se quita desde el navegador un estado que tiene tareas
   quiero que el flujo no pierda un estado que todavía tiene tareas,
   también cuando lo quito desde el navegador.
 
-  Antes de quitar un estado, `workflow` pide a `issues` que lo reserve si no
-  tiene tareas; `issues` cuenta y reserva en la misma operación (D41). Un
-  estado con tareas responde `status_has_issues` (409): hay que moverlas
-  antes (E4-3). Si otro admin lo está quitando a la vez, la reserva ya está
-  tomada y se responde `changed_meanwhile` (409), como cualquier cambio a la
-  vez del flujo (D38).
+  Quitar un estado tiene tres pasos (D42): `workflow` lo marca
+  «retirándose», pide a `issues` que lo retire para esa marca, e `issues`
+  cuenta y decide en la misma operación. Un estado con tareas vuelve al
+  flujo y responde `status_has_issues` (409): hay que moverlas antes (E4-3).
+  Un estado que se quedó retirándose se ve con `retiring` y se termina
+  volviéndolo a quitar; mientras tanto no se renombra, ni cambia de grupo,
+  ni pasa a ser el hecho por defecto (`status_retiring`, 409).
 
   Antecedentes:
     Dado un servidor recién instalado
@@ -28,13 +29,31 @@ Característica: No se quita desde el navegador un estado que tiene tareas
     Entonces el servidor responde 409 con el error "status_has_issues"
     Y el flujo del proyecto "APP" sigue teniendo el estado "En revisión"
 
-  Escenario: Si otro admin está quitando el mismo estado, se responde que cambió mientras tanto
-    Dado que otro admin está quitando el estado "En revisión" del proyecto "APP"
+  Escenario: Un estado con tareas vuelve al flujo sin quedarse retirándose
+    Dado que hay una tarea en el estado "En revisión" del proyecto "APP"
     Cuando "luis" quita el estado "En revisión" del proyecto "APP"
-    Entonces el servidor responde 409 con el error "changed_meanwhile"
-    Y el flujo del proyecto "APP" sigue teniendo el estado "En revisión"
+    Entonces el servidor responde 409 con el error "status_has_issues"
+    Y en el flujo del proyecto "APP" el estado "En revisión" tiene "retiring" a false
 
   Escenario: Un estado sin tareas se quita y queda retirado
     Cuando "luis" quita el estado "En revisión" del proyecto "APP"
     Entonces el servidor responde 200
-    Y issues tiene reservado el estado quitado del proyecto "APP"
+    Y issues tiene retirado el estado quitado del proyecto "APP"
+
+  Escenario: Un estado que se quedó retirándose se ve así en el flujo
+    Dado que el estado "En revisión" del proyecto "APP" se quedó retirándose
+    Cuando "luis" consulta el flujo del proyecto "APP"
+    Entonces el servidor responde 200
+    Y en el flujo del proyecto "APP" el estado "En revisión" tiene "retiring" a true
+    Y en el flujo del proyecto "APP" el estado "En curso" tiene "retiring" a false
+
+  Escenario: Volver a quitar un estado retirándose lo termina
+    Dado que el estado "En revisión" del proyecto "APP" se quedó retirándose
+    Cuando "luis" quita el estado "En revisión" del proyecto "APP"
+    Entonces el servidor responde 200
+    Y el flujo del proyecto "APP" ya no tiene el estado "En revisión"
+
+  Escenario: Un estado retirándose no se renombra
+    Dado que el estado "En revisión" del proyecto "APP" se quedó retirándose
+    Cuando "luis" renombra el estado "En revisión" del proyecto "APP" a "Revisión"
+    Entonces el servidor responde 409 con el error "status_retiring"

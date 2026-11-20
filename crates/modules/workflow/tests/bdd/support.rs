@@ -3,14 +3,15 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
-use ceiba_kernel::{Clock, Timestamp};
+use ceiba_kernel::{Clock, Id, Timestamp};
 use ceiba_workflow::application::ports::{
-    EventPublisher, ProjectAccess, ProjectPermission, Retirement, RetirementId,
-    RetirementReservation, StatusRetirement, StorageError, WorkflowAction,
+    EventPublisher, ProjectAccess, ProjectPermission, Retirement, SaveOutcome, StatusRetirement,
+    StorageError, WorkflowAction, WorkflowRepository as _,
 };
-use ceiba_workflow::domain::{AccountId, OrganizationId, ProjectId, StatusId, WorkflowEvent};
+use ceiba_workflow::domain::{
+    AccountId, Change, OrganizationId, ProjectId, RetirementMark, StatusId, WorkflowEvent,
+};
 use ceiba_workflow::testing::InMemoryWorkflowRepository;
 
 /// Remembers every published event so the steps can assert on them.
@@ -112,28 +113,53 @@ impl Clock for FixedClock {
     }
 }
 
+/// Something that happens right after the issues module decides, as if
+/// another request or the database did it at that moment.
+#[derive(Debug, Clone)]
+pub enum AfterRetiring {
+    /// The next save of the workflow fails.
+    FailNextSave,
+    /// Another admin renames a status.
+    Rename {
+        project: ProjectId,
+        status: StatusId,
+        to: String,
+        actor: AccountId,
+    },
+}
+
+/// One request of the workflow module to retire a status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Asked {
+    pub project: ProjectId,
+    pub status: StatusId,
+    pub mark: RetirementMark,
+    /// Whether the stored workflow had the status retiring with that mark
+    /// when it was asked.
+    pub retiring_when_asked: bool,
+}
+
 #[derive(Debug, Default)]
 struct Issues {
     /// The statuses that have some issue of their project.
     with_issues: HashSet<(ProjectId, StatusId)>,
-    /// Statuses another admin is removing: a reservation of theirs holds.
-    reserved_elsewhere: HashSet<(ProjectId, StatusId)>,
-    /// The lease the next reservation gets, instead of a minute from now.
-    next_until: Option<Timestamp>,
-    /// Another change of the workflow is saved right after the next
-    /// reservation.
-    change_after_reserving: Option<ProjectId>,
-    /// Every status the workflow module asked to retire, in order.
-    asked: Vec<(ProjectId, StatusId)>,
-    granted: Vec<RetirementId>,
-    released: Vec<(ProjectId, StatusId, RetirementId)>,
+    /// The decision kept for each status, with the mark it was taken for.
+    decided: HashMap<(ProjectId, StatusId), (RetirementMark, Retirement)>,
+    /// Statuses whose next request answers that a later mark was decided.
+    superseded: HashSet<(ProjectId, StatusId)>,
+    /// Statuses whose next request fails, as a database would.
+    failing: HashSet<(ProjectId, StatusId)>,
+    after_retiring: Vec<AfterRetiring>,
+    /// Every request, in order.
+    asked: Vec<Asked>,
 }
 
-/// Answers what the issues module would when asked to retire a status
-/// (D41): a status with issues is not reserved, nor one another admin is
-/// removing; any other is, for a minute. Counting and marking atomically is
+/// Answers what the issues module would when asked to retire a status for a
+/// mark (D42): once per mark, «has issues» or «retired»; the same answer
+/// for the same mark; «superseded» for a mark older than the one decided;
+/// a «retired» decision never changes. Counting and deciding atomically is
 /// that module's business, and its own scenarios check it. Records what it
-/// was asked, so the steps can tell whether the reservation was released.
+/// was asked.
 #[derive(Debug)]
 pub struct FakeIssues {
     state: Mutex<Issues>,
@@ -158,72 +184,112 @@ impl FakeIssues {
             .insert((project, status));
     }
 
-    pub fn reserved_by_someone_else(&self, project: ProjectId, status: StatusId) {
+    /// Its issues were moved to other statuses (E4-3).
+    pub fn remove_issues(&self, project: ProjectId, status: StatusId) {
         self.state
             .lock()
             .unwrap()
-            .reserved_elsewhere
+            .with_issues
+            .remove(&(project, status));
+    }
+
+    pub fn supersede_next(&self, project: ProjectId, status: StatusId) {
+        self.state
+            .lock()
+            .unwrap()
+            .superseded
             .insert((project, status));
     }
 
-    pub fn grant_next_until(&self, until: Timestamp) {
-        self.state.lock().unwrap().next_until = Some(until);
+    pub fn fail_next(&self, project: ProjectId, status: StatusId) {
+        self.state.lock().unwrap().failing.insert((project, status));
     }
 
-    pub fn change_workflow_after_reserving(&self, project: ProjectId) {
-        self.state.lock().unwrap().change_after_reserving = Some(project);
+    pub fn after_retiring(&self, action: AfterRetiring) {
+        self.state.lock().unwrap().after_retiring.push(action);
     }
 
-    pub fn asked(&self) -> Vec<(ProjectId, StatusId)> {
+    pub fn asked(&self) -> Vec<Asked> {
         self.state.lock().unwrap().asked.clone()
     }
 
-    pub fn released(&self) -> Vec<(ProjectId, StatusId, RetirementId)> {
-        self.state.lock().unwrap().released.clone()
+    fn decide(&self, project: ProjectId, status: StatusId, mark: RetirementMark) -> Retirement {
+        let mut state = self.state.lock().unwrap();
+        if state.superseded.remove(&(project, status)) {
+            return Retirement::Superseded;
+        }
+        match state.decided.get(&(project, status)).copied() {
+            Some((decided, answer)) if decided == mark => return answer,
+            Some((decided, _)) if decided > mark => return Retirement::Superseded,
+            Some((_, Retirement::Retired)) => return Retirement::Retired,
+            _ => {}
+        }
+        let answer = if state.with_issues.contains(&(project, status)) {
+            Retirement::HasIssues
+        } else {
+            Retirement::Retired
+        };
+        state.decided.insert((project, status), (mark, answer));
+        answer
     }
 
-    pub fn granted(&self) -> Vec<RetirementId> {
-        self.state.lock().unwrap().granted.clone()
+    async fn run(&self, action: AfterRetiring) {
+        match action {
+            AfterRetiring::FailNextSave => self.workflows.fail_next_save("the database is down"),
+            AfterRetiring::Rename {
+                project,
+                status,
+                to,
+                actor,
+            } => {
+                let mut workflow = self.workflows.find(project).await.unwrap().unwrap();
+                let change = Change {
+                    event_id: Id::new_v7(self.clock.now()),
+                    actor,
+                    now: self.clock.now(),
+                };
+                let event = workflow.rename_status(status, &to, change).unwrap();
+                let saved = self.workflows.save(&workflow, &[event]).await.unwrap();
+                assert_eq!(saved, SaveOutcome::Saved);
+            }
+        }
     }
 }
 
 impl StatusRetirement for FakeIssues {
-    async fn reserve(
+    async fn retire(
         &self,
         project: ProjectId,
         status: StatusId,
+        mark: RetirementMark,
     ) -> Result<Retirement, StorageError> {
-        let mut state = self.state.lock().unwrap();
-        state.asked.push((project, status));
-        if state.with_issues.contains(&(project, status)) {
-            return Ok(Retirement::HasIssues);
-        }
-        if state.reserved_elsewhere.contains(&(project, status)) {
-            return Ok(Retirement::Changed);
-        }
-        let until = state
-            .next_until
-            .take()
-            .unwrap_or_else(|| self.clock.now().saturating_add(Duration::from_secs(60)));
-        let id = RetirementId::new(ceiba_kernel::Id::new_v7(self.clock.now()));
-        state.granted.push(id);
-        if let Some(changed) = state.change_after_reserving.take() {
-            self.workflows.change_meanwhile(changed);
-        }
-        Ok(Retirement::Reserved(RetirementReservation { id, until }))
-    }
-
-    async fn release(
-        &self,
-        project: ProjectId,
-        status: StatusId,
-        reservation: RetirementId,
-    ) -> Result<(), StorageError> {
-        self.state
-            .lock()
+        let retiring_when_asked = self
+            .workflows
+            .find(project)
+            .await
             .unwrap()
-            .released
-            .push((project, status, reservation));
-        Ok(())
+            .and_then(|workflow| workflow.status(status).and_then(|status| status.retiring()))
+            == Some(mark);
+        let failing = {
+            let mut state = self.state.lock().unwrap();
+            state.asked.push(Asked {
+                project,
+                status,
+                mark,
+                retiring_when_asked,
+            });
+            state.failing.remove(&(project, status))
+        };
+        if failing {
+            return Err(StorageError {
+                message: "the database of issues is down".to_owned(),
+            });
+        }
+        let answer = self.decide(project, status, mark);
+        let actions = std::mem::take(&mut self.state.lock().unwrap().after_retiring);
+        for action in actions {
+            self.run(action).await;
+        }
+        Ok(answer)
     }
 }

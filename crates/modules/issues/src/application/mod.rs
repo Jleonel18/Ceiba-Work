@@ -11,7 +11,4 @@ pub mod ports;
 mod retirement;
 
 pub use create::{CreateIssue, CreateIssueCommand, CreateIssueError, CreatedIssue};
-pub use retirement::{
-    ConfirmStatusRetirement, ReleaseStatusRetirement, ReserveStatusRetirement,
-    ReserveStatusRetirementError, ReservedRetirement,
-};
+pub use retirement::RetireStatus;

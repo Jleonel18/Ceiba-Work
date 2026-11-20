@@ -90,10 +90,9 @@ type PostgresOrganizationAccess =
 type PostgresWorkflowAccess =
     ProjectsWorkflowAccess<PostgresProjectRepository, PostgresOrganizationAccess>;
 
-/// What workflow asks of issues before removing a status (D41), over the
+/// What workflow asks of issues while removing a status (D42), over the
 /// same PostgreSQL issue repository.
-type PostgresStatusRetirement =
-    IssuesStatusRetirement<PostgresIssueRepository, SystemClock, UuidV7Generator<SystemClock>>;
+type PostgresStatusRetirement = IssuesStatusRetirement<PostgresIssueRepository>;
 
 /// The server's ports: PostgreSQL, Argon2id kept off the async workers, the
 /// random source of the system and its clock.
@@ -137,11 +136,7 @@ impl ServerPorts {
                 storage.projects(),
                 IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
             ),
-            status_retirement: IssuesStatusRetirement::new(
-                storage.issues(),
-                SystemClock,
-                UuidV7Generator::new(SystemClock),
-            ),
+            status_retirement: IssuesStatusRetirement::new(storage.issues()),
             hasher: YieldingPasswordHasher::new(Argon2idPasswordHasher::default()),
             tokens: RandomSessionTokens,
             team_codes: RandomTeamCodeGenerator,

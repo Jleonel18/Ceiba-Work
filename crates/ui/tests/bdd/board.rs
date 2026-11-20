@@ -101,6 +101,7 @@ fn workflow_columns(world: &mut UiWorld, key: String, step: &Step) {
             id: StatusId(world.server.new_id()),
             name: row[0].clone(),
             group: group(&row[1]),
+            retiring: false,
         })
         .collect();
     workflow.default_done = workflow
@@ -143,6 +144,7 @@ fn also_column(world: &mut UiWorld, key: String, name: String, words: String) {
                 id,
                 name,
                 group: group(&words),
+                retiring: false,
             });
     });
 }
@@ -673,4 +675,121 @@ fn project_asked_again(world: &mut UiWorld) {
 #[then("ve el aviso de que no pudo hablar con el servidor")]
 fn unreachable_notice(world: &mut UiWorld) {
     assert_eq!(board(world).notice(), Some(BoardNotice::Unreachable));
+}
+
+// ---------- a column being removed (E4-1, D42) ----------
+
+fn server_status(world: &UiWorld, key: &str, name: &str) -> StatusId {
+    world.server.with_project(key, |project| {
+        project
+            .workflow
+            .as_ref()
+            .expect("a workflow")
+            .statuses
+            .iter()
+            .find(|column| column.name == name)
+            .map(|column| column.id.clone())
+            .unwrap_or_else(|| panic!("no status {name:?}"))
+    })
+}
+
+#[given(regex = r#"^que el estado "([^"]*)" del proyecto "([^"]*)" se está retirando$"#)]
+fn retiring_on_server(world: &mut UiWorld, name: String, key: String) {
+    world.server.with_project(&key, |project| {
+        let workflow = project.workflow.as_mut().expect("a workflow");
+        let column = workflow
+            .statuses
+            .iter_mut()
+            .find(|column| column.name == name)
+            .expect("the status");
+        column.retiring = true;
+    });
+}
+
+#[given(regex = r#"^que el servidor responde que el estado "([^"]*)" tiene tareas al quitarlo$"#)]
+fn has_issues_on_server(world: &mut UiWorld, name: String) {
+    let status = server_status(world, KEY, &name);
+    world.server.statuses_with_issues.borrow_mut().push(status);
+}
+
+#[given(
+    regex = r#"^que el servidor responde que el estado "([^"]*)" se está retirando al renombrarlo$"#
+)]
+fn retiring_meanwhile(world: &mut UiWorld, name: String) {
+    let status = server_status(world, KEY, &name);
+    *world.server.retiring_before_next_change.borrow_mut() = Some(status);
+}
+
+#[when(regex = r#"^el servidor termina de quitar el estado "([^"]*)" del proyecto "([^"]*)"$"#)]
+fn server_ends_removal(world: &mut UiWorld, name: String, key: String) {
+    world.server.with_project(&key, |project| {
+        let workflow = project.workflow.as_mut().expect("a workflow");
+        workflow.statuses.retain(|column| column.name != name);
+    });
+}
+
+#[when("pasan seis momentos")]
+async fn six_moments(world: &mut UiWorld) {
+    for _ in 0..6 {
+        world.pass_time().await;
+    }
+}
+
+#[then(regex = r#"^la columna "([^"]*)" (lleva|no lleva) la etiqueta «Retirándose»$"#)]
+fn retiring_label(world: &mut UiWorld, name: String, carries: String) {
+    assert_eq!(column(world, &name).retiring, carries == "lleva");
+}
+
+#[then("el menú solo ofrece «Terminar de quitar»")]
+fn only_finish(world: &mut UiWorld) {
+    let status = menu_column(world);
+    let board = board(world);
+    assert!(board.can_finish_removal(&status));
+    assert!(!board.can_rename(&status));
+    assert!(!board.can_regroup(&status));
+    assert!(!board.can_move_left(&status));
+    assert!(!board.can_move_right(&status));
+    assert!(!board.offers_default_done(&status));
+    assert!(!board.can_remove(&status));
+}
+
+#[then(expr = "la columna {string} no se puede arrastrar")]
+fn not_draggable(world: &mut UiWorld, name: String) {
+    let status = id(world, &name);
+    assert!(!board(world).can_drag(&status));
+}
+
+#[when(expr = "elige «Terminar de quitar» en el menú de la columna {string}")]
+async fn menu_finish(world: &mut UiWorld, name: String) {
+    world.finishing = Some(id(world, &name));
+    from_menu(world, &name, Msg::FinishRemovalPressed).await;
+}
+
+#[when("llegan las respuestas del servidor")]
+async fn answers_arrive(world: &mut UiWorld) {
+    world.release().await;
+}
+
+#[then("ninguna columna se está renombrando")]
+fn nobody_renaming(world: &mut UiWorld) {
+    assert!(board(world).renaming().is_none());
+}
+
+#[then(expr = "se pidió al servidor quitar el estado {string}")]
+fn asked_to_finish_removal(world: &mut UiWorld, _name: String) {
+    // The column chosen, kept before the action: the server may have
+    // removed it since.
+    let status = world.finishing.clone().expect("no removal was finished");
+    assert_eq!(last_change(world), WorkflowChange::Remove(status));
+    assert!(board(world).removing().is_none(), "no modal for finishing");
+}
+
+#[then("ve el aviso de que la columna todavía tiene tareas")]
+fn sees_has_issues(world: &mut UiWorld) {
+    assert_eq!(board(world).notice(), Some(BoardNotice::HasIssues));
+}
+
+#[then("ve el aviso de que el estado se está quitando")]
+fn sees_retiring(world: &mut UiWorld) {
+    assert_eq!(board(world).notice(), Some(BoardNotice::Retiring));
 }

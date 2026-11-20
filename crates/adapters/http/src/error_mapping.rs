@@ -510,6 +510,11 @@ impl From<WorkflowViolation> for ApiError {
             WorkflowViolation::SameCategory => conflict("same_status_category"),
             WorkflowViolation::IncompleteOrder => unprocessable("incomplete_status_order"),
             WorkflowViolation::SameOrder => conflict("same_status_order"),
+            // Neither renamed, nor regrouped, nor the default done while
+            // it is being removed (D42).
+            WorkflowViolation::StatusRetiring => conflict("status_retiring"),
+            // The removal ended meanwhile: the workflow changed (D42).
+            WorkflowViolation::NotRetiring => changed_meanwhile(),
         }
     }
 }
@@ -533,7 +538,7 @@ impl From<ConfigureWorkflowError> for ApiError {
             ConfigureWorkflowError::NotPrepared => workflow_not_prepared(),
             ConfigureWorkflowError::Violation(violation) => violation.into(),
             ConfigureWorkflowError::Changed => changed_meanwhile(),
-            // Move its issues first (E4-3, D40, D41).
+            // Move its issues first (E4-3, D40, D42).
             ConfigureWorkflowError::StatusHasIssues => conflict("status_has_issues"),
             ConfigureWorkflowError::Storage(error) => error.into(),
         }

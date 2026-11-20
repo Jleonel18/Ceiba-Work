@@ -533,6 +533,9 @@ a.btn { text-decoration: none; }
   display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 11px;
   background: var(--panel); box-shadow: 0 0 0 1px var(--rule); font-size: 12px; font-weight: 600; letter-spacing: .02em; white-space: nowrap; color: var(--ink);
 }
+/* a column being removed (D42): dimmed, with its label */
+.kcol.retiring { opacity: .7; }
+.tag.retiring { color: var(--ink-2); font-style: italic; }
 /* renaming in its header */
 .kcol-head .input { height: 36px; font-size: 15px; font-weight: 600; padding: 0 10px; }
 .kcol-head .err { margin: 0; }

@@ -175,6 +175,18 @@ async fn main() {
     HttpWorld::cucumber()
         // A step without a definition is a failure, not a silent skip.
         .fail_on_skipped()
-        .run_and_exit(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features"))
+        // `@pendiente`: scenarios written before the part of the story that
+        // makes them pass (BDD, CLAUDE.md); that part removes the tag.
+        .filter_run_and_exit(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features"),
+            |feature, rule, scenario| {
+                !feature
+                    .tags
+                    .iter()
+                    .chain(rule.iter().flat_map(|rule| &rule.tags))
+                    .chain(&scenario.tags)
+                    .any(|tag| tag == "pendiente")
+            },
+        )
         .await;
 }

@@ -2042,7 +2042,7 @@ async fn workflow_of_two_saves_at_the_same_time_only_one_is_stored() {
     .await;
 }
 
-// The issue repository and the marks of statuses being removed (E4-1, D40, D41).
+// The issue repository and the decisions about statuses being removed (E4-1, D40, D42).
 
 #[tokio::test(flavor = "multi_thread")]
 async fn issue_an_unknown_issue_is_not_found() {
@@ -2093,15 +2093,15 @@ async fn issue_two_creations_at_the_same_time_get_consecutive_numbers() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn issue_a_status_with_issues_is_not_reserved() {
+async fn issue_a_status_with_issues_is_kept_in_the_workflow() {
     let database = TestDatabase::create().await;
-    issue_contract::a_status_with_issues_is_not_reserved(&database.storage.issues()).await;
+    issue_contract::a_status_with_issues_is_kept_in_the_workflow(&database.storage.issues()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn issue_a_reserved_status_refuses_creations_until_released() {
+async fn issue_a_retired_status_refuses_every_creation() {
     let database = TestDatabase::create().await;
-    issue_contract::a_reserved_status_refuses_creations_until_released(
+    issue_contract::a_retired_status_refuses_every_creation(
         &database.storage.issues(),
         database.stored_event_ids(),
     )
@@ -2109,96 +2109,16 @@ async fn issue_a_reserved_status_refuses_creations_until_released() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn issue_a_confirmed_retirement_is_permanent() {
+async fn issue_the_latest_mark_decides() {
     let database = TestDatabase::create().await;
-    issue_contract::a_confirmed_retirement_is_permanent(&database.storage.issues()).await;
+    issue_contract::the_latest_mark_decides(&database.storage.issues()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn issue_a_reservation_and_a_creation_at_the_same_time_never_both_win() {
+async fn issue_a_retirement_and_a_creation_at_the_same_time_never_both_win() {
     let database = TestDatabase::create().await;
-    issue_contract::a_reservation_and_a_creation_at_the_same_time_never_both_win(
+    issue_contract::a_retirement_and_a_creation_at_the_same_time_never_both_win(
         &database.storage.issues(),
     )
     .await;
-}
-
-// The limit of the save of a workflow (D41): a save that has not committed
-// within it is rolled back and stores nothing.
-
-fn limit_now() -> Timestamp {
-    Timestamp::parse_rfc3339("2026-11-20T10:00:00Z").unwrap()
-}
-
-/// A stored workflow and a change of it, with the event of the change.
-async fn stored_workflow_and_change<R: ceiba_workflow::application::ports::WorkflowRepository>(
-    workflows: &R,
-) -> (
-    ceiba_workflow::domain::Workflow,
-    ceiba_workflow::domain::Workflow,
-    ceiba_workflow::domain::WorkflowEvent,
-) {
-    use ceiba_workflow::domain::{
-        AccountId, Change, OrganizationId, ProjectId, StatusCategory, StatusId, Workflow,
-        WorkflowTemplate,
-    };
-    let new_id = || Id::new_v7(limit_now());
-    let (workflow, created) = Workflow::from_template(
-        ProjectId::new(new_id()),
-        OrganizationId::new(new_id()),
-        WorkflowTemplate::Scrum,
-        ceiba_kernel::Language::Spanish,
-        new_id,
-        new_id(),
-        AccountId::new(new_id()),
-        limit_now(),
-    );
-    workflows
-        .save_new(&workflow, std::slice::from_ref(&created))
-        .await
-        .unwrap();
-    let mut changed = workflow.clone();
-    let event = changed
-        .add_status(
-            StatusId::new(new_id()),
-            "En revisión",
-            StatusCategory::InProgress,
-            Change {
-                event_id: new_id(),
-                actor: AccountId::new(new_id()),
-                now: limit_now(),
-            },
-        )
-        .unwrap();
-    (workflow, changed, event)
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn workflow_a_save_past_its_limit_is_rolled_back() {
-    use ceiba_workflow::application::ports::WorkflowRepository;
-    let database = TestDatabase::create().await;
-    let workflows = database
-        .storage
-        .workflows()
-        .with_save_limit(Duration::from_millis(200));
-    let (stored, changed, event) = stored_workflow_and_change(&workflows).await;
-    // Another connection holds the single write lock of the file.
-    let path = database.directory.path().join("ceiba.db");
-    let blocker = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&path))
-        .await
-        .unwrap();
-    let lock = blocker.begin_with("BEGIN IMMEDIATE").await.unwrap();
-    let started = std::time::Instant::now();
-    let saved = workflows.save(&changed, std::slice::from_ref(&event)).await;
-    assert!(saved.is_err(), "{saved:?}");
-    assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "{:?}",
-        started.elapsed()
-    );
-    lock.rollback().await.unwrap();
-    blocker.close().await;
-    let found = workflows.find(stored.project_id()).await.unwrap();
-    assert_eq!(found, Some(stored));
-    assert!(!database.stored_event_ids()().await.contains(&event.id()));
 }

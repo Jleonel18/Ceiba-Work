@@ -1,10 +1,7 @@
-use ceiba_issues::application::ports::{
-    CreateOutcome, IssueRepository, ReserveOutcome, StorageError,
-};
+use ceiba_issues::application::ports::{CreateOutcome, IssueRepository, StorageError};
 use ceiba_issues::domain::{
-    Issue, IssueDraft, IssueId, ProjectId, ReservationId, StatusId, StatusRetirement,
+    Issue, IssueDraft, IssueId, ProjectId, RetireAnswer, RetirementMark, StatusId, StatusRetirement,
 };
-use ceiba_kernel::Timestamp;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
@@ -13,24 +10,23 @@ use super::{timestamp_from_text, timestamp_to_text};
 use crate::error::issue_storage_error;
 use crate::event_row::issue_event_row;
 use crate::issue_row::{
-    IssueColumns, RetirementColumns, issue_from_columns, number_from_column,
+    IssueColumns, RetirementColumns, count_from_column, issue_from_columns, number_from_column,
     retirement_from_columns, type_to_text,
 };
 
 const ISSUE_COLUMNS: &str = "id, project_id, organization_id, number, type, title, description, \
                              status_id, parent_id, reporter_id, revision, created_at, updated_at";
 
-const RETIREMENT_COLUMNS: &str =
-    "project_id, status_id, reservation_id, reserved_until, stale_before, retired";
+const RETIREMENT_COLUMNS: &str = "project_id, status_id, mark_revision, retired";
 
 /// Issues in the `issue` table of a SQLite database, their numbers in
-/// `issue_counter`, the marks of the statuses being removed in
-/// `status_retirement` and their events in `change_event` (E4-1, D40, D41).
+/// `issue_counter`, the decisions about the statuses being removed in
+/// `status_retirement` and their events in `change_event` (E4-1, D40, D42).
 ///
 /// SQLite lets one writer in at a time. Every operation that changes rows
 /// starts with `BEGIN IMMEDIATE`, which takes that single write lock before
 /// anything is read and holds it to the commit: two creations never take
-/// the same number, and a reservation and a creation in the same project
+/// the same number, and a retirement and a creation in the same project
 /// never decide on the same stale rows; the second sees what the first
 /// stored. Leaving a function before `commit` rolls everything back.
 #[derive(Debug, Clone)]
@@ -53,12 +49,6 @@ impl SqliteIssueRepository {
 
 fn text(row: &SqliteRow, column: &str) -> Result<String, StorageError> {
     row.try_get(column).map_err(issue_storage_error)
-}
-
-fn optional_instant(row: &SqliteRow, column: &str) -> Result<Option<Timestamp>, StorageError> {
-    let text: Option<String> = row.try_get(column).map_err(issue_storage_error)?;
-    text.map(|text| timestamp_from_text(&text).map_err(|error| issue_storage_error(error.message)))
-        .transpose()
 }
 
 fn issue_from_row(row: &SqliteRow) -> Result<Issue, StorageError> {
@@ -86,15 +76,13 @@ fn retirement_from_row(row: &SqliteRow) -> Result<StatusRetirement, StorageError
     retirement_from_columns(RetirementColumns {
         project_id: text(row, "project_id")?,
         status_id: text(row, "status_id")?,
-        reservation_id: row.try_get("reservation_id").map_err(issue_storage_error)?,
-        reserved_until: optional_instant(row, "reserved_until")?,
-        stale_before: optional_instant(row, "stale_before")?,
+        mark_revision: row.try_get("mark_revision").map_err(issue_storage_error)?,
         retired: row.try_get("retired").map_err(issue_storage_error)?,
     })
 }
 
-/// The mark of the status, read inside `transaction`.
-async fn find_mark(
+/// The decision about the status, read inside `transaction`.
+async fn find_decision(
     transaction: &mut Transaction<'_, Sqlite>,
     project: ProjectId,
     status: StatusId,
@@ -111,28 +99,22 @@ async fn find_mark(
     row.as_ref().map(retirement_from_row).transpose()
 }
 
-/// Writes the mark as the domain left it.
-async fn store_mark(
+/// Writes the decision in place of the previous one.
+async fn store_decision(
     transaction: &mut Transaction<'_, Sqlite>,
-    mark: &StatusRetirement,
+    decision: &StatusRetirement,
 ) -> Result<(), StorageError> {
-    let reservation = mark.reservation();
     sqlx::query(
-        "INSERT INTO status_retirement
-             (project_id, status_id, reservation_id, reserved_until, stale_before, retired)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO status_retirement (project_id, status_id, mark_revision, retired)
+         VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT (project_id, status_id) DO UPDATE
-             SET reservation_id = excluded.reservation_id,
-                 reserved_until = excluded.reserved_until,
-                 stale_before = excluded.stale_before,
+             SET mark_revision = excluded.mark_revision,
                  retired = excluded.retired",
     )
-    .bind(mark.project_id().as_id().to_string())
-    .bind(mark.status_id().as_id().to_string())
-    .bind(reservation.map(|reservation| reservation.id.as_id().to_string()))
-    .bind(reservation.map(|reservation| timestamp_to_text(reservation.until)))
-    .bind(mark.stale_before().map(timestamp_to_text))
-    .bind(mark.is_retired())
+    .bind(decision.project_id().as_id().to_string())
+    .bind(decision.status_id().as_id().to_string())
+    .bind(i64::from(decision.mark().revision()))
+    .bind(!decision.admits_issues())
     .execute(&mut **transaction)
     .await
     .map_err(issue_storage_error)?;
@@ -167,15 +149,12 @@ async fn insert_issue(
 }
 
 impl IssueRepository for SqliteIssueRepository {
-    async fn create(
-        &self,
-        draft: IssueDraft,
-        read_at: Timestamp,
-    ) -> Result<CreateOutcome, StorageError> {
+    async fn create(&self, draft: IssueDraft) -> Result<CreateOutcome, StorageError> {
         let mut transaction = self.begin_immediate().await?;
-        let mark = find_mark(&mut transaction, draft.project_id(), draft.status_id()).await?;
-        if mark.is_some_and(|mark| mark.refuses(read_at)) {
-            // Rolled back: no number was spent (D41).
+        let decision =
+            find_decision(&mut transaction, draft.project_id(), draft.status_id()).await?;
+        if decision.is_some_and(|decision| !decision.admits_issues()) {
+            // Rolled back: no number was spent (D42).
             return Ok(CreateOutcome::StatusRetired);
         }
         // Creates the counter with the first issue or advances it, and
@@ -209,65 +188,32 @@ impl IssueRepository for SqliteIssueRepository {
         row.as_ref().map(issue_from_row).transpose()
     }
 
-    async fn reserve_retirement(
+    async fn retire(
         &self,
         project: ProjectId,
         status: StatusId,
-        reservation: ReservationId,
-        now: Timestamp,
-    ) -> Result<ReserveOutcome, StorageError> {
+        mark: RetirementMark,
+    ) -> Result<RetireAnswer, StorageError> {
         let mut transaction = self.begin_immediate().await?;
-        let has_issues: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM issue WHERE project_id = ?1 AND status_id = ?2)",
+        let settled = find_decision(&mut transaction, project, status)
+            .await?
+            .and_then(|decision| decision.settles(mark));
+        if let Some(answer) = settled {
+            // Rolled back: nothing changes.
+            return Ok(answer);
+        }
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM issue WHERE project_id = ?1 AND status_id = ?2",
         )
         .bind(project.as_id().to_string())
         .bind(status.as_id().to_string())
         .fetch_one(&mut *transaction)
         .await
         .map_err(issue_storage_error)?;
-        if has_issues {
-            return Ok(ReserveOutcome::HasIssues);
-        }
-        let (mark, reserved) = match find_mark(&mut transaction, project, status).await? {
-            Some(mut mark) => match mark.reserve(reservation, now) {
-                Ok(reserved) => (mark, reserved),
-                Err(refusal) => return Ok(ReserveOutcome::Refused(refusal)),
-            },
-            None => StatusRetirement::reserved(project, status, reservation, now),
-        };
-        store_mark(&mut transaction, &mark).await?;
+        let decision = StatusRetirement::decide(project, status, mark, count_from_column(count)?);
+        store_decision(&mut transaction, &decision).await?;
         transaction.commit().await.map_err(issue_storage_error)?;
-        Ok(ReserveOutcome::Reserved(reserved))
-    }
-
-    async fn release_retirement(
-        &self,
-        project: ProjectId,
-        status: StatusId,
-        reservation: ReservationId,
-        now: Timestamp,
-    ) -> Result<(), StorageError> {
-        let mut transaction = self.begin_immediate().await?;
-        let Some(mut mark) = find_mark(&mut transaction, project, status).await? else {
-            return Ok(());
-        };
-        mark.release(reservation, now);
-        store_mark(&mut transaction, &mark).await?;
-        transaction.commit().await.map_err(issue_storage_error)
-    }
-
-    async fn confirm_retirement(
-        &self,
-        project: ProjectId,
-        status: StatusId,
-    ) -> Result<(), StorageError> {
-        let mut transaction = self.begin_immediate().await?;
-        let mut mark = find_mark(&mut transaction, project, status)
-            .await?
-            .unwrap_or_else(|| StatusRetirement::retired(project, status));
-        mark.confirm();
-        store_mark(&mut transaction, &mark).await?;
-        transaction.commit().await.map_err(issue_storage_error)
+        Ok(decision.decision().into())
     }
 
     async fn find_retirement(

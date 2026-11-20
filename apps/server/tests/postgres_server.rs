@@ -818,7 +818,7 @@ async fn a_new_project_gets_its_workflow_in_the_language_it_was_created_in() {
 
 /// A founded organization with one project whose workflow is prepared, and
 /// a status "Review" added to it through the API: what the tests of
-/// removing statuses start from (D41).
+/// removing statuses start from (D42).
 struct ProjectWithReview {
     organization: String,
     project: WorkflowProjectId,
@@ -942,7 +942,7 @@ async fn a_status_with_issues_is_not_removed() {
         },
     )
     .unwrap();
-    let stored = server.storage.issues().create(draft, now).await.unwrap();
+    let stored = server.storage.issues().create(draft).await.unwrap();
     assert!(matches!(stored, CreateOutcome::Created(_)));
 
     let removed = place.remove_review(&server).await;
@@ -967,7 +967,7 @@ async fn a_status_with_issues_is_not_removed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_removed_status_is_retired_for_good_once_its_removal_is_delivered() {
+async fn a_removed_status_is_retired_before_it_leaves_the_workflow() {
     let Some(database) = TestDatabase::create().await else {
         return;
     };
@@ -977,16 +977,58 @@ async fn a_removed_status_is_retired_for_good_once_its_removal_is_delivered() {
     let removed = place.remove_review(&server).await;
     assert_eq!(removed.status, 200, "{removed:?}");
 
-    // The reaction of issues to `StatusRemoved`, delivered from the log by
-    // the server (D29, D41).
+    // Issues decided «retired» before the status left the workflow (D42):
+    // no issue goes into it, without waiting for any delivery.
     let (project, status) = place.issues_place();
-    let issues = server.storage.issues();
-    eventually("the removed status to be retired for good", || async {
-        issues
-            .find_retirement(project, status)
+    let decision = server
+        .storage
+        .issues()
+        .find_retirement(project, status)
+        .await
+        .unwrap()
+        .expect("a decision about the removed status");
+    assert!(!decision.admits_issues(), "{decision:?}");
+
+    server.stop().await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_ends_a_removal_left_halfway() {
+    use ceiba_workflow::domain::{AccountId as WorkflowAccountId, Change, StatusId};
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let server = RunningServer::start(&database).await;
+    let place = ProjectWithReview::create(&server).await;
+    // The process that removed «Review» stopped right after marking it: the
+    // first step, with its `StatusRetiring` in the log (D42).
+    let workflows = server.storage.workflows();
+    let mut workflow = workflows.find(place.project).await.unwrap().unwrap();
+    let now = Timestamp::parse_rfc3339("2026-11-20T10:00:00Z").unwrap();
+    let retiring = workflow
+        .begin_removal(
+            StatusId::new(place.review.parse().unwrap()),
+            Change {
+                event_id: Id::new_v7(now),
+                actor: WorkflowAccountId::new(Id::new_v7(now)),
+                now,
+            },
+        )
+        .unwrap();
+    workflows.save(&workflow, &[retiring]).await.unwrap();
+
+    // The delivery of the server hands it to `workflow.status-retirement`,
+    // which ends it.
+    eventually("the removal to end", || async {
+        workflows
+            .find(place.project)
             .await
             .unwrap()
-            .is_some_and(|mark| mark.is_retired())
+            .unwrap()
+            .statuses()
+            .iter()
+            .all(|status| status.name().as_str() != "Review")
     })
     .await;
 

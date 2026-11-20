@@ -18,18 +18,18 @@
 //!   the status a new issue starts in with workflow's `FindInitialStatus`
 //!   (D26, D40).
 //! - [`IssuesStatusRetirement`] answers whether workflow may remove a status
-//!   with issues' retirement use cases, and [`StatusRetirementReaction`] is
-//!   the subscriber [`STATUS_RETIREMENT`]: it makes the retirement of a
-//!   removed status permanent (D41).
+//!   with issues' `RetireStatus`, and [`StatusRemovalReaction`] is the
+//!   subscriber [`STATUS_REMOVAL`]: it ends a removal of a status left
+//!   halfway (D42).
 
 mod issues;
 mod workflow;
 
-pub use issues::{
-    IssuesStatusRetirement, ProjectsIssueAccess, STATUS_RETIREMENT, StatusRetirementReaction,
-    WorkflowInitialStatus,
+pub use issues::{IssuesStatusRetirement, ProjectsIssueAccess, WorkflowInitialStatus};
+pub use workflow::{
+    ProjectTemplateReaction, ProjectsWorkflowAccess, STATUS_REMOVAL, StatusRemovalReaction,
+    WORKFLOW_FROM_TEMPLATE,
 };
-pub use workflow::{ProjectTemplateReaction, ProjectsWorkflowAccess, WORKFLOW_FROM_TEMPLATE};
 
 use ceiba_identity::application::ports::{
     AccountRepository, OrganizationRepository, StorageError as IdentityStorageError,

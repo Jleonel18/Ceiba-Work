@@ -157,6 +157,7 @@ erDiagram
     string name
     string category
     int position
+    int retiring_since "revision de la marca, null si no se retira"
   }
   SPRINT {
     uuid id PK
@@ -202,7 +203,7 @@ El código del equipo se guarda legible en `ORGANIZATION`, porque el owner y los
 erDiagram
   PROJECT ||--o{ ISSUE : contiene
   PROJECT ||--o| ISSUE_COUNTER : numera
-  STATUS ||--o| STATUS_RETIREMENT : retira
+  STATUS |o--o| STATUS_RETIREMENT : retira
   STATUS ||--o{ ISSUE : clasifica
   SPRINT |o--o{ ISSUE : agrupa
   VERSION |o--o{ ISSUE : entrega
@@ -252,10 +253,8 @@ erDiagram
   STATUS_RETIREMENT {
     uuid project_id PK
     uuid status_id PK
-    uuid reservation_id "null sin reserva en curso"
-    timestamp reserved_until "null sin reserva en curso"
-    timestamp stale_before "lecturas anteriores no valen"
-    bool retired "definitiva"
+    int mark_revision "marca de la decision"
+    bool retired "retirado o tiene tareas"
   }
   ISSUE_LABEL {
     uuid issue_id PK, FK
@@ -347,7 +346,7 @@ erDiagram
 
 Notas:
 
-- `ISSUE (project_id, number)` es único. La clave visible `APP-12` se compone al leer, por eso cambiar la clave del proyecto no toca las tareas. El contador de numeración es del módulo `issues`, no de `projects` (D40): `ISSUE_COUNTER` (`project_id` PK, `next_number`) tiene una fila por proyecto, creada con su primera tarea, que se avanza en la misma transacción que inserta la tarea. `ISSUE.title` tiene de 1 a 255 caracteres y `ISSUE.reporter_id` es quien la creó. Las crea la migración `0019_issues` (E4-1), con solo las columnas de esa historia; las de E4-2 y las siguientes llegan con ellas. `STATUS_RETIREMENT` es la marca de `issues` de que un estado se está quitando o ya se quitó (D41): con `reservation_id` y `reserved_until` lleva una reserva que caduca; `stale_before` es la barrera: una creación que leyó el flujo antes no se guarda; `retired` la vuelve definitiva. La fila no se borra. Se refiere al estado y al proyecto solo por su identificador, sin claves foráneas a tablas de `workflow`.
+- `ISSUE (project_id, number)` es único. La clave visible `APP-12` se compone al leer, por eso cambiar la clave del proyecto no toca las tareas. El contador de numeración es del módulo `issues`, no de `projects` (D40): `ISSUE_COUNTER` (`project_id` PK, `next_number`) tiene una fila por proyecto, creada con su primera tarea, que se avanza en la misma transacción que inserta la tarea. `ISSUE.title` tiene de 1 a 255 caracteres y `ISSUE.reporter_id` es quien la creó. Las crea la migración `0019_issues` (E4-1), con solo las columnas de esa historia; las de E4-2 y las siguientes llegan con ellas. `STATUS_RETIREMENT` es la decisión de `issues` sobre la retirada de un estado (D42): `mark_revision` es la revisión del flujo en que `workflow` lo marcó retirándose (`STATUS.retiring_since`), y `retired` dice si se retiró (ninguna tarea entra ya en él) o si tenía tareas (el estado vuelve al flujo). Una decisión de una marca no cambia; una marca más reciente solo sustituye a una decisión «tiene tareas». La fila no se borra. La migración `0020_status_retiring` la rehízo sin las columnas de la reserva de D41 (`reservation_id`, `reserved_until`, `stale_before`), conservó como «retirado» con marca 0 las filas definitivas y las de estados que ya no están en `STATUS` (quitados aunque su `StatusRemoved` no se hubiera entregado), y borró las demás, que eran reservas de estados que siguen en el flujo. Se refiere al estado y al proyecto solo por su identificador, sin claves foráneas a tablas de `workflow`.
 - `ACCOUNT.email` es único y se guarda en minúsculas. Las cuentas creadas antes de que fuera obligatorio lo tienen vacío (`NULL`), que no choca con el índice único (D8).
 - En `SESSION`, `created_at` es el momento en que empezó la sesión.
 - `PASSWORD_RESET` guarda los códigos de un solo uso para restablecer una contraseña (E1-6): solo el hash del código, quién lo generó y la versión de credencial de la cuenta en ese momento. `created_at` es cuando se generó; una vez usado (`used_at`), la fila no vuelve a cambiar.
@@ -357,7 +356,7 @@ Notas:
 - `ORGANIZATION_MEMBER` tiene un índice único parcial sobre `organization_id` donde `role = 'owner'`: una organización nunca tiene dos Owner. `revision` empieza en 1 y sube con cada cambio del miembro; un guardado hecho con una copia vieja se rechaza. `created_at` es cuando la cuenta entró en la organización. `expelled_at` dice desde cuándo está expulsado (E1-7, migración `0009_member_expulsion`); vuelve a `NULL` al readmitirlo.
 - `PROJECT (organization_id, key)` es único: la clave de un proyecto es única dentro de su organización, no en todo el servidor (D24), y lo mismo sus alias en `PROJECT_KEY_ALIAS`. La migración `0011_projects` (E2-1) crea `PROJECT` con `id`, `organization_id`, `key`, `name`, `template`, `next_issue_number` (lo retiró la migración `0019_issues`: la numeración es de `ISSUE_COUNTER`, D40) y `revision`, y `MEMBERSHIP` con `role` y `revision`; las demás columnas del diagrama llegan con sus historias. `PROJECT.template` es la plantilla con la que se creó (`scrum` en el MVP), de la que `workflow` saca los estados y el tablero iniciales. `MEMBERSHIP.created_at` es cuando la cuenta entró en el proyecto. Quitar a alguien del proyecto borra su fila de `MEMBERSHIP` (E3-1, D25). `PROJECT.members_revision` (migración `0012_project_members`) empieza en 1 y sube con cada miembro añadido, quitado o con el papel cambiado; el guardado lo comprueba en la misma transacción, para que dos cambios de miembros a la vez no dejen el proyecto sin admin. `ORGANIZATION_STANDING` (misma migración) es la copia que guarda `projects` de si una cuenta puede trabajar en una organización (D25); no tiene claves foráneas a `identity`, porque solo guarda sus identificadores. Una fila solo se sustituye por una `version` mayor, y guardar miembros la lee en la misma transacción. La migración la rellena una vez desde `ORGANIZATION_MEMBER` y `ACCOUNT`. `ORGANIZATION_MEMBER.admission_revision` es la revisión en que empezó el periodo actual del miembro (al entrar o al ser readmitido), y `MEMBERSHIP.admission`, la que tenía su cuenta cuando se concedió la membresía: una membresía solo cuenta mientras coincide con la de la copia y la cuenta puede trabajar en la organización. La misma migración rellena ambas con la revisión actual de cada miembro, y con 0 la de una membresía cuya cuenta no es miembro de la organización.
 - `PROJECT.code` (migración `0017_project_code`, E3-5) es el código del proyecto: 12 símbolos sin los que se confunden, en mayúsculas y sin guiones (`H4NP7WQC3MXE`, que se muestra `H4NP-7WQC-3MXE`), único en todo el servidor. La migración da uno al azar a cada proyecto que ya existía. Regenerarlo cambia `code` y `members_revision` en la misma fila. `PROJECT_REMOVAL` (misma migración) guarda a quién quitó un admin de cada proyecto, para que el código no le deje volver; se borra su fila cuando un admin lo añade otra vez. Quien se quita a sí mismo o sale por una expulsión de la organización no tiene fila (D33).
-- `WORKFLOW` y `STATUS` (migración `0018_workflow`, E5-1, D37) son del módulo `workflow`: un flujo por proyecto, con su estado hecho por defecto, el modo del tablero (`sprint` en el MVP) y su `revision`, que sube con cada cambio y comprueba el guardado. Se refieren al proyecto y a la organización solo por su identificador, sin claves foráneas a tablas de otros módulos. `STATUS.category` es `to_do`, `in_progress` o `done`, y `position` ordena los estados del flujo desde 0. Que no se repita un nombre sin distinguir mayúsculas lo comprueba el dominio. Hasta E5-5 no hay `BOARD_COLUMN` ni `STATUS.column_id`: el tablero tiene una columna por estado.
+- `WORKFLOW` y `STATUS` (migración `0018_workflow`, E5-1, D37) son del módulo `workflow`: un flujo por proyecto, con su estado hecho por defecto, el modo del tablero (`sprint` en el MVP) y su `revision`, que sube con cada cambio y comprueba el guardado. Se refieren al proyecto y a la organización solo por su identificador, sin claves foráneas a tablas de otros módulos. `STATUS.category` es `to_do`, `in_progress` o `done`, y `position` ordena los estados del flujo desde 0. Que no se repita un nombre sin distinguir mayúsculas lo comprueba el dominio. Hasta E5-5 no hay `BOARD_COLUMN` ni `STATUS.column_id`: el tablero tiene una columna por estado. `STATUS.retiring_since` (migración `0020_status_retiring`, D42) es la revisión del flujo en que el estado se marcó retirándose, o nulo si no se retira.
 - `ORGANIZATION.revision` empieza en 1 y sube con cada cambio de la organización, como la del miembro: un guardado hecho con una copia vieja se rechaza. La añade la migración `0010_organization_revision` (E1-8), con 1 para las organizaciones que ya existían. Regenerar el código del equipo cambia `team_code` y `revision` en la misma fila.
 - La migración `0008_organizations` convierte los datos anteriores a las organizaciones (D22): crea una organización con el código de `INSTANCE_SETTINGS`, el admin activo más antiguo como Owner, los demás admins como Admin y los usuarios como Member, y después borra `ACCOUNT.server_role` e `INSTANCE_SETTINGS`.
 - `CHANGE_EVENT` solo admite inserciones. Sirve al historial de la tarea, a la actividad del proyecto y a los informes. Además de las columnas del diagrama lleva `payload` (JSON), con el contenido de los eventos que no son cambios de un campo, como `AccountRegistered`. Como una fila nunca se edita, su `updated_at` coincide siempre con `created_at`.

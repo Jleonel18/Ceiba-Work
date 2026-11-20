@@ -340,6 +340,9 @@ pub struct BoardTexts {
     pub make_default: &'static str,
     pub remove: &'static str,
     pub why_not_remove: &'static str,
+    /// The label of a column being removed, and its only action (D42).
+    pub retiring: &'static str,
+    pub finish_removal: &'static str,
     /// Around the name of the status.
     pub new_name_of: Around,
     pub save: &'static str,
@@ -361,6 +364,9 @@ pub struct BoardTexts {
     pub preparing: Notice,
     pub try_again: &'static str,
     pub changed_meanwhile: Notice,
+    /// `status_has_issues` and `status_retiring` (D42).
+    pub has_issues: Notice,
+    pub retiring_notice: Notice,
     pub failed: Notice,
     pub loading: &'static str,
     pub adding: &'static str,
@@ -876,6 +882,8 @@ static SPANISH: Texts = Texts {
         make_default: "Marcar como hecho por defecto",
         remove: "Quitar",
         why_not_remove: "Es el estado hecho por defecto: antes marca otro.",
+        retiring: "Retirándose",
+        finish_removal: "Terminar de quitar",
         new_name_of: ("Nuevo nombre de ", ""),
         save: "Guardar",
         add_status: "Añadir estado",
@@ -909,6 +917,14 @@ static SPANISH: Texts = Texts {
         changed_meanwhile: Notice {
             title: "Alguien cambió el tablero mientras tanto.",
             detail: "Volvimos a cargarlo; inténtalo otra vez.",
+        },
+        has_issues: Notice {
+            title: "La columna todavía tiene tareas.",
+            detail: "Sigue en el tablero; muévelas antes a otra columna.",
+        },
+        retiring_notice: Notice {
+            title: "Este estado se está quitando.",
+            detail: "Volvimos a cargar el tablero; en un momento deja de estar.",
         },
         failed: Notice {
             title: "No pudimos cargar el tablero.",
@@ -1286,6 +1302,8 @@ static ENGLISH: Texts = Texts {
         make_default: "Make default done",
         remove: "Remove",
         why_not_remove: "It is the default done status: make another one default first.",
+        retiring: "Retiring",
+        finish_removal: "Finish removing",
         new_name_of: ("New name for ", ""),
         save: "Save",
         add_status: "Add status",
@@ -1319,6 +1337,14 @@ static ENGLISH: Texts = Texts {
         changed_meanwhile: Notice {
             title: "Someone changed the board meanwhile.",
             detail: "We reloaded it; try again.",
+        },
+        has_issues: Notice {
+            title: "The column still has issues.",
+            detail: "It stays on the board; move them to another column first.",
+        },
+        retiring_notice: Notice {
+            title: "This status is being removed.",
+            detail: "We reloaded the board; it will be gone in a moment.",
         },
         failed: Notice {
             title: "We could not load the board.",
