@@ -145,6 +145,8 @@ pub enum Msg {
     GroupChosen(StatusId, StatusGroup),
     MakeDefaultDonePressed(StatusId),
     RemoveColumnPressed(StatusId),
+    /// «Terminar de quitar» on a column being removed (D42).
+    FinishRemovalPressed(StatusId),
     /// The wait of a `Command::Wait` is over.
     Waited(Ticket),
 
@@ -588,6 +590,7 @@ impl App {
             Msg::GroupChosen(status, group) => self.regroup(status, group),
             Msg::MakeDefaultDonePressed(status) => self.make_default_done(status),
             Msg::RemoveColumnPressed(status) => self.open_remove_column(status),
+            Msg::FinishRemovalPressed(status) => self.finish_removal(status),
             Msg::Waited(ticket) => self.waited(ticket),
             Msg::WorkflowLoaded(ticket, answer) => self.workflow_loaded(ticket, answer),
             Msg::WorkflowChanged(ticket, answer) => self.workflow_changed(ticket, answer),

@@ -228,6 +228,12 @@ pub fn BoardTab() -> impl IntoView {
             BoardNotice::NotAllowed => {
                 view! { <NoticeBox notice=move || t().not_allowed dot="dot signal"/> }.into_any()
             }
+            BoardNotice::HasIssues => {
+                view! { <NoticeBox notice=move || bt().has_issues dot="dot signal"/> }.into_any()
+            }
+            BoardNotice::Retiring => {
+                view! { <NoticeBox notice=move || bt().retiring_notice dot="dot signal"/> }.into_any()
+            }
             // The press only reads the board again; it never re-sends the change.
             BoardNotice::Unreachable | BoardNotice::Unexpected => view! {
                 <div class="notice-row">
@@ -305,7 +311,7 @@ fn Columns() -> impl IntoView {
         <div class="kanban" role="list" aria-label=move || bt().columns_label class:dragging=move || dragging.drag.with(Option::is_some)>
             <For
                 each=move || columns.get()
-                key=|column| (column.id.clone(), column.name.clone(), column.group)
+                key=|column| (column.id.clone(), column.name.clone(), column.group, column.retiring)
                 children=move |column| view! { <Column column=column dragging=dragging/> }
             />
             {move || configures().then(|| view! { <AddColumn end=drop_at_end/> })}
@@ -319,6 +325,9 @@ fn Column(column: BoardStatus, dragging: Dragging) -> impl IntoView {
     let id = column.id.clone();
     let name = column.name.clone();
     let group = column.group;
+    // Being removed (D42): part of the key, so the column is drawn again
+    // when it changes.
+    let retiring = column.retiring;
     // Memos: the header is drawn again only when what it shows changes,
     // never on a keystroke (the field would lose the focus).
     let configures = Memo::new(move |_| store.project(|page| page.configures()));
@@ -371,7 +380,9 @@ fn Column(column: BoardStatus, dragging: Dragging) -> impl IntoView {
             let grip = {
                 let id = id.clone();
                 let name = name.clone();
-                configures().then(move || view! { <Grip status=id name=name dragging=dragging/> })
+                // A column being removed keeps its place: no handle (D42).
+                (configures() && !retiring)
+                    .then(move || view! { <Grip status=id name=name dragging=dragging/> })
             };
             let more = {
                 let id = id.clone();
@@ -411,6 +422,9 @@ fn Column(column: BoardStatus, dragging: Dragging) -> impl IntoView {
                 {move || is_default().then(|| view! {
                     <div class="kcol-meta"><span class="tag"><CheckIcon/>{move || bt().default_done}</span></div>
                 })}
+                {retiring.then(|| view! {
+                    <div class="kcol-meta"><span class="tag retiring">{move || bt().retiring}</span></div>
+                })}
             }
             .into_any()
         }
@@ -419,12 +433,24 @@ fn Column(column: BoardStatus, dragging: Dragging) -> impl IntoView {
         let id = id.clone();
         let name = name.clone();
         move || {
-            menu_open()
-                .then(|| view! { <ColumnMenu status=id.clone() name=name.clone() group=group/> })
+            menu_open().then(|| {
+                if retiring {
+                    view! { <RetiringMenu status=id.clone() name=name.clone()/> }.into_any()
+                } else {
+                    view! { <ColumnMenu status=id.clone() name=name.clone() group=group/> }
+                        .into_any()
+                }
+            })
         }
     };
+    let label = if retiring {
+        format!("{name} · {}", bt().retiring)
+    } else {
+        name.clone()
+    };
     view! {
-        <section class="kcol" role="listitem" data-status=id.0.clone() aria-label=name.clone()
+        <section class="kcol" role="listitem" data-status=id.0.clone() aria-label=label
+            class:retiring=retiring
             class:editing=renaming
             class:lifted=lifted
             class:drop-before=drop_before>
@@ -620,6 +646,33 @@ fn ColumnMenu(status: StatusId, name: String, group: StatusGroup) -> impl IntoVi
                 {menu_icon("M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5")}{move || bt().remove}
             </button>
             {(!can_remove).then(|| view! { <p class="why" id="why-not-remove">{move || bt().why_not_remove}</p> })}
+        </div>
+    }
+}
+
+/// The menu of a column being removed: only ending that removal, without a
+/// modal, since removing it was already confirmed (D42).
+#[component]
+fn RetiringMenu(status: StatusId, name: String) -> impl IntoView {
+    let store = store();
+    let owner = StoredValue::new(status);
+    view! {
+        <div class="menu" id="column-menu" role="menu" aria-label={
+            let name = name.clone();
+            move || around(bt().options_of, &name)
+        }
+            on:keydown=move |ev: ev::KeyboardEvent| {
+                if ev.key() == "Escape" {
+                    store.send(Msg::ColumnMenuClosed);
+                    focus_column_more(&owner.get_value());
+                    return;
+                }
+                menu_keys(&ev, "#column-menu");
+            }>
+            <button type="button" role="menuitem" class="danger"
+                on:click=move |_| store.send(Msg::FinishRemovalPressed(owner.get_value()))>
+                {menu_icon("M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5")}{move || bt().finish_removal}
+            </button>
         </div>
     }
 }

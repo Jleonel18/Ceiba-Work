@@ -191,6 +191,8 @@ pub struct BoardStatus {
     pub id: StatusId,
     pub name: String,
     pub group: StatusGroup,
+    /// Being removed (D42): removing it again ends it.
+    pub retiring: bool,
 }
 
 /// The workflow of a project, as the API gives it (D38): its statuses in

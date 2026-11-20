@@ -29,7 +29,6 @@ Característica: Una columna que se está quitando se ve en el tablero
     Y que el estado hecho por defecto del proyecto "PC" es "Hecho"
     Y que el estado "Revisión" del proyecto "PC" se está retirando
 
-  @pendiente
   Escenario: La columna que se está quitando lleva la etiqueta «Retirándose»
     Dado que "pedro.r" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
@@ -37,7 +36,6 @@ Característica: Una columna que se está quitando se ve en el tablero
     Y la columna "Revisión" lleva la etiqueta «Retirándose»
     Y la columna "En curso" no lleva la etiqueta «Retirándose»
 
-  @pendiente
   Escenario: El admin solo puede terminar de quitar una columna que se está quitando
     Dado que "lucia.m" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
@@ -45,7 +43,6 @@ Característica: Una columna que se está quitando se ve en el tablero
     Entonces el menú solo ofrece «Terminar de quitar»
     Y la columna "Revisión" no se puede arrastrar
 
-  @pendiente
   Escenario: Terminar de quitar una columna no pide confirmación
     Dado que "lucia.m" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
@@ -53,7 +50,6 @@ Característica: Una columna que se está quitando se ve en el tablero
     Entonces se pidió al servidor quitar el estado "Revisión"
     Y ve el tablero con las columnas "Por hacer", "En curso" y "Hecho"
 
-  @pendiente
   Escenario: Si la columna tenía tareas, vuelve al tablero con el aviso
     Dado que el servidor responde que el estado "Revisión" tiene tareas al quitarlo
     Y que "lucia.m" ya inició sesión en el navegador
@@ -62,7 +58,6 @@ Característica: Una columna que se está quitando se ve en el tablero
     Entonces ve el aviso de que la columna todavía tiene tareas
     Y la columna "Revisión" no lleva la etiqueta «Retirándose»
 
-  @pendiente
   Escenario: Mientras una columna se está quitando, el tablero se vuelve a pedir solo
     Dado que "pedro.r" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
@@ -70,18 +65,19 @@ Característica: Una columna que se está quitando se ve en el tablero
     Y pasa un momento
     Entonces ve el tablero con las columnas "Por hacer", "En curso" y "Hecho"
 
-  @pendiente
   Escenario: Tras cinco lecturas con la columna todavía quitándose, el tablero deja de pedirlo
     Dado que "pedro.r" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
     Y pasan seis momentos
-    Entonces el tablero se pidió 6 veces
+    Entonces el tablero se ha pedido 6 veces
     Y la columna "Revisión" lleva la etiqueta «Retirándose»
 
-  @pendiente
   Escenario: Si otra persona empieza a quitar una columna, un cambio sobre ella se explica
     Dado que el servidor responde que el estado "En curso" se está retirando al renombrarlo
     Y que "lucia.m" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
-    Y renombra la columna "En curso" a "Haciendo"
+    Y elige «Renombrar» en el menú de la columna "En curso"
+    Y escribe "Haciendo" como nuevo nombre
+    Y guarda el nombre
     Entonces ve el aviso de que el estado se está quitando
+    Y la columna "En curso" lleva la etiqueta «Retirándose»

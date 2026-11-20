@@ -13,6 +13,11 @@ pub const PREPARING_ATTEMPTS: u8 = 5;
 /// How long to wait before asking again, in milliseconds (D39).
 pub const PREPARING_WAIT_MS: u32 = 2_000;
 
+/// How many times the board is asked for again, [`PREPARING_WAIT_MS`]
+/// apart, while one of its columns is being removed: the server ends a
+/// removal left halfway on its own in a moment (D42).
+pub const RETIRING_READS: u8 = 5;
+
 /// What is wrong with the name of a status, shown under its field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusNameError {
@@ -52,6 +57,10 @@ pub enum BoardNotice {
     ChangedMeanwhile,
     /// `not_allowed`: the role changed; the project is asked for again.
     NotAllowed,
+    /// `status_has_issues`: the column came back to the board (D42).
+    HasIssues,
+    /// `status_retiring`: someone is removing that column (D42).
+    Retiring,
     /// No answer.
     Unreachable,
     Unexpected,
@@ -120,12 +129,15 @@ impl Renaming {
     }
 }
 
-/// The modal that confirms removing a column.
+/// The modal that confirms removing a column, or the end of a removal
+/// under way, which needs no confirmation (D42).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Removing {
     pub(crate) status: StatusId,
     pub(crate) name: String,
     pub(crate) pending: Option<Ticket>,
+    /// Ending a removal under way: no modal.
+    pub(crate) finishing: bool,
 }
 
 impl Removing {
@@ -157,6 +169,8 @@ pub struct Board {
     /// many times it was asked.
     pub(crate) waiting: Option<Ticket>,
     pub(crate) attempts: u8,
+    /// How many times it was asked again while a column is being removed.
+    pub(crate) retiring_reads: u8,
     pub(crate) menu: Option<StatusId>,
     pub(crate) adding: Option<NewStatus>,
     pub(crate) renaming: Option<Renaming>,
@@ -177,6 +191,7 @@ impl Board {
             loading: None,
             waiting: None,
             attempts: 0,
+            retiring_reads: 0,
             menu: None,
             adding: None,
             renaming: None,
@@ -208,6 +223,39 @@ impl Board {
         matches!(&self.workflow, Loadable::Loaded(workflow) if workflow.default_done == *status)
     }
 
+    /// The column is being removed (D42): it only offers to end that.
+    pub fn is_retiring(&self, status: &StatusId) -> bool {
+        self.column(status).is_some_and(|column| column.retiring)
+    }
+
+    /// A column there that is not being removed.
+    fn settled(&self, status: &StatusId) -> bool {
+        self.column(status).is_some_and(|column| !column.retiring)
+    }
+
+    /// Whether any column is being removed.
+    pub(crate) fn has_retiring(&self) -> bool {
+        self.columns().iter().any(|column| column.retiring)
+    }
+
+    pub fn can_rename(&self, status: &StatusId) -> bool {
+        self.settled(status)
+    }
+
+    pub fn can_regroup(&self, status: &StatusId) -> bool {
+        self.settled(status)
+    }
+
+    /// A column being removed keeps its place: it has no handle (D42).
+    pub fn can_drag(&self, status: &StatusId) -> bool {
+        self.settled(status)
+    }
+
+    /// «Terminar de quitar» on a column being removed (D42).
+    pub fn can_finish_removal(&self, status: &StatusId) -> bool {
+        self.is_retiring(status)
+    }
+
     fn position(&self, status: &StatusId) -> Option<usize> {
         self.columns()
             .iter()
@@ -215,26 +263,28 @@ impl Board {
     }
 
     pub fn can_move_left(&self, status: &StatusId) -> bool {
-        self.position(status).is_some_and(|index| index > 0)
+        self.settled(status) && self.position(status).is_some_and(|index| index > 0)
     }
 
     pub fn can_move_right(&self, status: &StatusId) -> bool {
-        self.position(status)
-            .is_some_and(|index| index + 1 < self.columns().len())
+        self.settled(status)
+            && self
+                .position(status)
+                .is_some_and(|index| index + 1 < self.columns().len())
     }
 
     /// Only a column of the done group that is not the default done one
     /// offers to become it.
     pub fn offers_default_done(&self, status: &StatusId) -> bool {
         self.column(status)
-            .is_some_and(|column| column.group == StatusGroup::Done)
+            .is_some_and(|column| column.group == StatusGroup::Done && !column.retiring)
             && !self.is_default_done(status)
     }
 
     /// The default done column is never removed: another one is made
     /// default first (D37).
     pub fn can_remove(&self, status: &StatusId) -> bool {
-        self.column(status).is_some() && !self.is_default_done(status)
+        self.settled(status) && !self.is_default_done(status)
     }
 
     /// The column whose menu is open.
@@ -251,8 +301,12 @@ impl Board {
         self.renaming.as_ref()
     }
 
+    /// The modal that confirms removing a column, while it is open. Ending
+    /// a removal under way has none.
     pub fn removing(&self) -> Option<&Removing> {
-        self.removing.as_ref()
+        self.removing
+            .as_ref()
+            .filter(|removing| !removing.finishing)
     }
 
     pub fn notice(&self) -> Option<BoardNotice> {

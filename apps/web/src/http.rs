@@ -318,6 +318,9 @@ struct StatusBody {
     status_id: String,
     name: String,
     category: String,
+    /// Being removed (D42); absent from a server from before it.
+    #[serde(default)]
+    retiring: bool,
 }
 
 impl WorkflowBody {
@@ -335,6 +338,7 @@ impl WorkflowBody {
                         "done" => StatusGroup::Done,
                         _ => return Err(unreadable()),
                     },
+                    retiring: status.retiring,
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;

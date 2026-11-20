@@ -5,8 +5,8 @@ use super::{App, Command, Route, Screen, Ticket};
 use crate::gateway::{GatewayError, ProjectId, StatusGroup, StatusId, Workflow, WorkflowChange};
 use crate::screens::account::Loadable;
 use crate::screens::board::{
-    Board, BoardNotice, NewStatus, PREPARING_ATTEMPTS, PREPARING_WAIT_MS, Removing, Renaming,
-    Shown, StatusNameError,
+    Board, BoardNotice, NewStatus, PREPARING_ATTEMPTS, PREPARING_WAIT_MS, RETIRING_READS, Removing,
+    Renaming, Shown, StatusNameError,
 };
 use crate::screens::project::{ProjectTab, ProjectView};
 
@@ -145,7 +145,19 @@ impl App {
                 board.workflow = Loadable::Loaded(workflow);
                 board.out_of_date = false;
                 board.attempts = 0;
-                Vec::new()
+                if !board.has_retiring() {
+                    board.retiring_reads = 0;
+                    return Vec::new();
+                }
+                // A column being removed: the server ends a removal left
+                // halfway in a moment, so the board is asked for again a
+                // few times (D42).
+                if board.retiring_reads >= RETIRING_READS {
+                    return Vec::new();
+                }
+                board.retiring_reads += 1;
+                board.waiting = Some(wait);
+                vec![Command::Wait(wait, PREPARING_WAIT_MS)]
             }
             Err(error) if error.code() == Some("workflow_not_prepared") => {
                 // The reaction to `ProjectCreated` has not run yet (D37):
@@ -285,6 +297,7 @@ impl App {
 
     pub(super) fn start_renaming(&mut self, status: StatusId) -> Vec<Command> {
         if let Some(board) = self.configurable_board()
+            && board.can_rename(&status)
             && let Some(column) = board.column(&status)
         {
             let name = column.name.clone();
@@ -361,6 +374,10 @@ impl App {
         let Some(board) = self.configurable_board() else {
             return Vec::new();
         };
+        // A column being removed keeps its place (D42).
+        if !board.can_drag(&status) {
+            return Vec::new();
+        }
         let mut order: Vec<StatusId> = board
             .columns()
             .iter()
@@ -442,6 +459,9 @@ impl App {
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };
+        if !board.can_regroup(&status) {
+            return Vec::new();
+        }
         let Some(column) = board.column(&status) else {
             return Vec::new();
         };
@@ -488,9 +508,33 @@ impl App {
                 status,
                 name,
                 pending: None,
+                finishing: false,
             });
         }
         Vec::new()
+    }
+
+    /// «Terminar de quitar» on a column being removed: sent at once, since
+    /// removing it was already confirmed (D42).
+    pub(super) fn finish_removal(&mut self, status: StatusId) -> Vec<Command> {
+        let ticket = self.ticket();
+        let Some(board) = self.configurable_board() else {
+            return Vec::new();
+        };
+        if !board.can_finish_removal(&status) {
+            return Vec::new();
+        }
+        let Some(name) = board.column(&status).map(|column| column.name.clone()) else {
+            return Vec::new();
+        };
+        board.menu = None;
+        board.removing = Some(Removing {
+            status: status.clone(),
+            name,
+            pending: Some(ticket),
+            finishing: true,
+        });
+        self.send_change(ticket, WorkflowChange::Remove(status))
     }
 
     pub(super) fn remove_column(&mut self) -> Vec<Command> {
@@ -645,6 +689,8 @@ impl App {
             }
             Some("changed_meanwhile" | "status_not_found") => BoardNotice::ChangedMeanwhile,
             Some("not_allowed") => BoardNotice::NotAllowed,
+            Some("status_has_issues") => BoardNotice::HasIssues,
+            Some("status_retiring") => BoardNotice::Retiring,
             Some(_) => BoardNotice::Unexpected,
             None => BoardNotice::Unreachable,
         };
@@ -659,7 +705,13 @@ impl App {
             }
             // What may have been saved with the answer lost is read, never
             // sent again.
-            BoardNotice::ChangedMeanwhile | BoardNotice::Unexpected | BoardNotice::Unreachable => {
+            // The column came back, or someone started removing it: the
+            // board is read again to show it (D42).
+            BoardNotice::ChangedMeanwhile
+            | BoardNotice::HasIssues
+            | BoardNotice::Retiring
+            | BoardNotice::Unexpected
+            | BoardNotice::Unreachable => {
                 page.board.out_of_date = true;
                 self.load_board()
             }
