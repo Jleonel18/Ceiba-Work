@@ -291,3 +291,14 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Y llegan las respuestas del servidor
     Entonces la columna "Por hacer" tiene la tarjeta "PC-1"
     Y el modal de la tarea conserva el título "Otra tarea"
+
+  Escenario: Una tarea en un estado que el tablero aún no tiene vuelve a pedir el tablero
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y otra persona añade en el servidor la columna "Bandeja" por hacer delante de "Por hacer"
+    Y pulsa «Nueva tarea»
+    Y escribe el título "Publicar la aplicación"
+    Y pulsa «Crear» en el modal de la tarea
+    Entonces ve el tablero con las columnas "Bandeja", "Por hacer", "En curso" y "Hecho"
+    Y la columna "Bandeja" tiene la tarjeta "PC-1"
+    Y el tablero se ha pedido 2 veces

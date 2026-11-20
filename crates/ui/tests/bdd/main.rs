@@ -121,6 +121,8 @@ impl UiWorld {
         let route = self.app().route().clone();
         self.app = None;
         self.pending.clear();
+        // Answers to the page that was closed never reach the new one.
+        self.held_answers.clear();
         self.go(route).await;
     }
 

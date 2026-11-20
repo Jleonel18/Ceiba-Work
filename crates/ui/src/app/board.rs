@@ -84,6 +84,14 @@ impl App {
     }
 
     pub(super) fn load_board(&mut self) -> Vec<Command> {
+        let mut commands = self.load_workflow();
+        // The issues come with the board (D44).
+        commands.extend(self.load_issues());
+        commands
+    }
+
+    /// Asks for the workflow of the project open, without its issues.
+    pub(super) fn load_workflow(&mut self) -> Vec<Command> {
         let Some(organization) = self.organization() else {
             return Vec::new();
         };
@@ -98,10 +106,7 @@ impl App {
         if board.workflow == Loadable::Failed {
             board.workflow = Loadable::Loading;
         }
-        let mut commands = vec![Command::LoadWorkflow(ticket, organization, project)];
-        // The issues come with the board (D44).
-        commands.extend(self.load_issues());
-        commands
+        vec![Command::LoadWorkflow(ticket, organization, project)]
     }
 
     pub(super) fn workflow_loaded(

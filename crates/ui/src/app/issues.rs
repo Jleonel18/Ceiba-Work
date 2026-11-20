@@ -42,7 +42,10 @@ impl App {
         }
         board.issues_loading = None;
         match answer {
-            Ok(issues) => board.issues = Loadable::Loaded(issues),
+            Ok(issues) => {
+                board.issues = Loadable::Loaded(issues);
+                return self.read_unknown_statuses();
+            }
             // Issues already shown stay; only a board without them says it.
             Err(_) => {
                 if !matches!(board.issues, Loadable::Loaded(_)) {
@@ -210,7 +213,7 @@ impl App {
                 return if stale || !shown {
                     self.load_issues()
                 } else {
-                    Vec::new()
+                    self.read_unknown_statuses()
                 };
             }
             Err(error) => error,
@@ -258,6 +261,27 @@ impl App {
             }
         }
         Vec::new()
+    }
+
+    /// An issue in a status the board does not show yet (someone added it
+    /// meanwhile): the workflow is read again, unless something is on its
+    /// way (D44).
+    fn read_unknown_statuses(&mut self) -> Vec<Command> {
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        if board.is_busy() || !matches!(board.workflow, Loadable::Loaded(_)) {
+            return Vec::new();
+        }
+        let unknown = board
+            .issues()
+            .iter()
+            .any(|issue| board.column(&issue.status).is_none());
+        if unknown {
+            self.load_workflow()
+        } else {
+            Vec::new()
+        }
     }
 
     /// Reads the issues again if the board of `project` is open in the
