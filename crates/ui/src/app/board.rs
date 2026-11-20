@@ -192,7 +192,7 @@ impl App {
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };
-        if board.loading.is_some() || board.waiting.is_some() || board.is_saving() {
+        if board.waiting.is_some() || board.is_busy() {
             return Vec::new();
         }
         board
@@ -213,7 +213,7 @@ impl App {
         // A change on its way answers with the workflow, and asks again
         // from there if a column is still being removed: a read now could
         // arrive after it and bring back what it changed (D42).
-        if board.is_saving() {
+        if board.is_busy() {
             return Vec::new();
         }
         self.load_board()
