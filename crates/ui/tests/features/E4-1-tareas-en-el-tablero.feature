@@ -349,7 +349,7 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Y no ve ningún aviso en el tablero
 
   Escenario: Si la tarea deja la columna que no se veía, el aviso se va y el tablero se puede cambiar
-    Dado que "pedro.r" ya inició sesión en el navegador
+    Dado que "lucia.m" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
     Y otra persona añade en el servidor la columna "Bandeja" por hacer delante de "Por hacer"
     Y el servidor no responde a la siguiente lectura del tablero
@@ -364,3 +364,40 @@ Característica: Crear tareas desde el tablero y verlas en sus columnas
     Y pulsa «Crear» en el modal de la tarea
     Entonces no ve ningún aviso en el tablero
     Y el tablero deja cambiarlo
+
+  Escenario: Al crear una tarea en una columna que no se ve, se avisa aunque falle la lectura de las tareas
+    Dado que el proyecto "PC" tiene estas tareas:
+      | clave | tipo  | título | estado    | padre |
+      | PC-1  | épica | Acceso | Por hacer |       |
+    Y que el servidor rechaza la siguiente creación de una tarea con "changed_meanwhile"
+    Y que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y el servidor tarda en responder la lectura de las tareas
+    Y pulsa «Nueva tarea»
+    Y escribe el título "Publicar la aplicación"
+    Y pulsa «Crear» en el modal de la tarea
+    Y otra persona añade en el servidor la columna "Bandeja" por hacer delante de "Por hacer"
+    Y el servidor no responde a la siguiente lectura del tablero
+    Y el servidor no responde a la siguiente lectura de las tareas
+    Y pulsa «Crear» en el modal de la tarea
+    Y llegan las respuestas del servidor
+    Entonces ve el aviso de que hay tareas en una columna que todavía no ve
+    Y el tablero ofrece volver a pedirse
+
+  Escenario: Si el tablero quedó desactualizado por otra causa, quitar el aviso de la columna no lo desbloquea
+    Dado que el servidor no responde a la siguiente lectura de las tareas
+    Y que el servidor tarda en responder los cambios del flujo
+    Y que el servidor rechaza el siguiente cambio del flujo con "changed_meanwhile"
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y otra persona añade en el servidor la columna "Bandeja" por hacer delante de "Por hacer"
+    Y otra persona crea en el servidor la tarea "PC-1" en la columna "Bandeja"
+    Y elige «Renombrar» en el menú de la columna "En curso"
+    Y escribe "Haciendo" como nuevo nombre
+    Y guarda el nombre
+    Y pulsa «Volver a intentar» en el aviso de las tareas
+    Y otra persona mueve en el servidor la tarea "PC-1" a la columna "Por hacer"
+    Y el servidor no responde a la siguiente lectura del tablero
+    Y llegan las respuestas del servidor
+    Entonces ve el aviso de que alguien cambió el tablero mientras tanto
+    Y el tablero espera su lectura y no deja cambiarlo

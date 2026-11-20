@@ -279,6 +279,9 @@ pub struct Board {
     /// A change was refused or left unsure and what the board shows may not
     /// be what the server has, until it is read again.
     pub(crate) out_of_date: bool,
+    /// An issue is in a column the board could not read (D44). Kept apart
+    /// from `out_of_date`: each cause is cleared by what answers it.
+    pub(crate) unknown_column: bool,
     /// The change that got no answer, until the board is read again.
     pub(crate) unanswered: Option<WorkflowChange>,
     /// The issues of the project, by number (E4-1, D44).
@@ -306,6 +309,7 @@ impl Board {
             shown: None,
             notice: None,
             out_of_date: false,
+            unknown_column: false,
             unanswered: None,
             issues: Loadable::Loading,
             issues_loading: None,
@@ -514,7 +518,7 @@ impl Board {
     pub fn can_retry(&self) -> bool {
         self.notice == Some(BoardNotice::Preparing { gave_up: true })
             || self.workflow == Loadable::Failed
-            || (self.out_of_date
+            || ((self.out_of_date || self.unknown_column)
                 && self.loading.is_none()
                 && self.waiting.is_none()
                 && matches!(self.workflow, Loadable::Loaded(_)))
@@ -531,7 +535,8 @@ impl Board {
     /// for again: the others wait for an answer or for the board to be read.
     pub fn is_saving(&self) -> bool {
         self.is_reloading()
-            || (self.out_of_date && matches!(self.workflow, Loadable::Loaded(_)))
+            || ((self.out_of_date || self.unknown_column)
+                && matches!(self.workflow, Loadable::Loaded(_)))
             || self.is_sending()
     }
 
@@ -544,9 +549,22 @@ impl Board {
 
     /// The board could not show the column of an issue: it is out of date
     /// until a read shows it, and «Reintentar» asks for it (D44).
+    /// A notice already shown for another reason the board is out of date
+    /// stays: its «Reintentar» reads the board, which answers both.
     pub(crate) fn mark_unknown_column(&mut self) {
-        self.out_of_date = true;
-        self.notice = Some(BoardNotice::UnknownColumn);
+        self.unknown_column = true;
+        if !self.out_of_date {
+            self.notice = Some(BoardNotice::UnknownColumn);
+        }
+    }
+
+    /// No issue is in an unknown column any more: only what that cause set
+    /// goes; another reason to be out of date keeps the board waiting.
+    pub(crate) fn clear_unknown_column(&mut self) {
+        self.unknown_column = false;
+        if self.notice == Some(BoardNotice::UnknownColumn) {
+            self.notice = None;
+        }
     }
 
     /// An issue is in a status that is not among the columns (D44).

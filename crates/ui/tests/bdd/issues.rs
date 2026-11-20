@@ -148,6 +148,8 @@ fn someone_moves_issue(world: &mut UiWorld, key: String, column: String) {
 
 #[then("el tablero deja cambiarlo")]
 fn board_can_change(world: &mut UiWorld) {
+    // An admin, with the controls of the board not waiting for anything.
+    assert!(page(world).configures(), "the actor configures the board");
     assert!(!board(world).is_saving());
 }
 
@@ -157,6 +159,7 @@ fn sees_unknown_column(world: &mut UiWorld) {
 }
 
 #[given("que el servidor no responde a la siguiente lectura de las tareas")]
+#[when("el servidor no responde a la siguiente lectura de las tareas")]
 fn issues_unreachable(world: &mut UiWorld) {
     world
         .server
