@@ -2,7 +2,9 @@ use ceiba_kernel::{Id, Language, Timestamp};
 
 use super::events::WorkflowEvent;
 use super::references::{AccountId, OrganizationId, ProjectId};
-use super::status::{Status, StatusCategory, StatusId, StatusName, StatusNameViolation};
+use super::status::{
+    RetirementMark, Status, StatusCategory, StatusId, StatusName, StatusNameViolation,
+};
 use super::template::{BoardMode, WorkflowTemplate};
 
 /// Why a change of the workflow breaks its rules (E5-1, D37).
@@ -30,6 +32,12 @@ pub enum WorkflowViolation {
     IncompleteOrder,
     /// The statuses are already in that order.
     SameOrder,
+    /// The status is being removed: it can be neither renamed, nor moved to
+    /// another group, nor made the default done status (D42).
+    StatusRetiring,
+    /// The status is not being removed with that mark: it was removed, came
+    /// back to the workflow or was marked again meanwhile (D42).
+    NotRetiring,
 }
 
 impl From<StatusNameViolation> for WorkflowViolation {
@@ -66,9 +74,10 @@ pub struct Board {
 /// and the default done status (E5-1). Transitions between statuses are
 /// free (D9).
 ///
-/// Invariants: every group has at least one status; no two statuses share a
-/// name, ignoring case; the default done status is one of them and belongs
-/// to the done group.
+/// Invariants: every group has at least one status that is not being
+/// removed; no two statuses share a name, ignoring case, also with the ones
+/// being removed; the default done status is one of them, belongs to the
+/// done group and is not being removed (D37, D42).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workflow {
     project_id: ProjectId,
@@ -173,12 +182,13 @@ impl Workflow {
     }
 
     /// The status a new issue starts in: the first status of the to-do
-    /// group, in the order of the workflow, wherever it is in the list
-    /// (D40). Every workflow has one, since no group is ever left empty.
+    /// group that is not being removed, in the order of the workflow,
+    /// wherever it is in the list (D40, D42). Every workflow has one, since
+    /// no group is ever left without such a status.
     pub fn initial_status(&self) -> &Status {
         self.statuses
             .iter()
-            .find(|status| status.category() == StatusCategory::ToDo)
+            .find(|status| status.category() == StatusCategory::ToDo && !status.is_retiring())
             // The invariant: every group has at least one status.
             .unwrap_or_else(|| unreachable!("a workflow without a to-do status"))
     }
@@ -250,6 +260,7 @@ impl Workflow {
     ) -> Result<WorkflowEvent, WorkflowViolation> {
         let name = StatusName::new(name)?;
         let index = self.index_of(id)?;
+        self.check_not_retiring(index)?;
         let from = self.statuses[index].name().clone();
         if from == name {
             return Err(WorkflowViolation::SameName);
@@ -276,6 +287,7 @@ impl Workflow {
         change: Change,
     ) -> Result<WorkflowEvent, WorkflowViolation> {
         let index = self.index_of(id)?;
+        self.check_not_retiring(index)?;
         let current = self.statuses[index].category();
         if current == category {
             return Err(WorkflowViolation::SameCategory);
@@ -339,18 +351,47 @@ impl Workflow {
         })
     }
 
-    /// Removes a status. Whether it still has issues is checked by the use
-    /// case once the issues module exists (E4-1).
-    pub fn remove_status(
+    /// First step of removing a status (D42): it is marked as retiring, with
+    /// the revision this change gives the workflow as its mark. From then on
+    /// it is not the initial status of new issues. The rules of removing it
+    /// are checked here; whether it has issues is decided by the issues
+    /// module afterwards.
+    pub fn begin_removal(
         &mut self,
         id: StatusId,
         change: Change,
     ) -> Result<WorkflowEvent, WorkflowViolation> {
         let index = self.index_of(id)?;
+        self.check_not_retiring(index)?;
         if id == self.default_done {
             return Err(WorkflowViolation::IsDefaultDone);
         }
         self.check_not_last_of(self.statuses[index].category(), id)?;
+        self.touch(change.now);
+        let mark = RetirementMark::new(self.revision);
+        self.statuses[index].mark_retiring(Some(mark));
+        Ok(WorkflowEvent::StatusRetiring {
+            event_id: change.event_id,
+            project_id: self.project_id,
+            status_id: id,
+            name: self.statuses[index].name().clone(),
+            mark,
+            account_id: change.actor,
+            occurred_at: change.now,
+        })
+    }
+
+    /// Last step (D42): the issues module retired the status for `mark`, so
+    /// it leaves the workflow. Always valid for a status retiring with that
+    /// mark: it no longer counts for any group nor can be the default done
+    /// status.
+    pub fn complete_removal(
+        &mut self,
+        id: StatusId,
+        mark: RetirementMark,
+        change: Change,
+    ) -> Result<WorkflowEvent, WorkflowViolation> {
+        let index = self.index_retiring(id, mark)?;
         let removed = self.statuses.remove(index);
         self.touch(change.now);
         Ok(WorkflowEvent::StatusRemoved {
@@ -358,6 +399,26 @@ impl Workflow {
             project_id: self.project_id,
             status_id: id,
             name: removed.name().clone(),
+            account_id: change.actor,
+            occurred_at: change.now,
+        })
+    }
+
+    /// The status had issues (D42): it is back in the workflow, where it was.
+    pub fn cancel_removal(
+        &mut self,
+        id: StatusId,
+        mark: RetirementMark,
+        change: Change,
+    ) -> Result<WorkflowEvent, WorkflowViolation> {
+        let index = self.index_retiring(id, mark)?;
+        self.statuses[index].mark_retiring(None);
+        self.touch(change.now);
+        Ok(WorkflowEvent::StatusRetirementCancelled {
+            event_id: change.event_id,
+            project_id: self.project_id,
+            status_id: id,
+            name: self.statuses[index].name().clone(),
             account_id: change.actor,
             occurred_at: change.now,
         })
@@ -373,6 +434,7 @@ impl Workflow {
         if id == self.default_done {
             return Err(WorkflowViolation::AlreadyDefaultDone);
         }
+        self.check_not_retiring(index)?;
         if self.statuses[index].category() != StatusCategory::Done {
             return Err(WorkflowViolation::NotDone);
         }
@@ -395,6 +457,26 @@ impl Workflow {
             .ok_or(WorkflowViolation::StatusNotFound)
     }
 
+    /// The position of a status being removed with `mark`.
+    fn index_retiring(
+        &self,
+        id: StatusId,
+        mark: RetirementMark,
+    ) -> Result<usize, WorkflowViolation> {
+        self.statuses
+            .iter()
+            .position(|status| status.id() == id && status.retiring() == Some(mark))
+            .ok_or(WorkflowViolation::NotRetiring)
+    }
+
+    fn check_not_retiring(&self, index: usize) -> Result<(), WorkflowViolation> {
+        if self.statuses[index].is_retiring() {
+            Err(WorkflowViolation::StatusRetiring)
+        } else {
+            Ok(())
+        }
+    }
+
     /// Fails if a status other than `except` already has the name.
     fn check_name_free(
         &self,
@@ -412,16 +494,16 @@ impl Workflow {
         }
     }
 
-    /// Fails if `leaving` is the only status of `category`.
+    /// Fails if `leaving` is the only status of `category` that is not
+    /// being removed.
     fn check_not_last_of(
         &self,
         category: StatusCategory,
         leaving: StatusId,
     ) -> Result<(), WorkflowViolation> {
-        let others = self
-            .statuses
-            .iter()
-            .any(|status| status.id() != leaving && status.category() == category);
+        let others = self.statuses.iter().any(|status| {
+            status.id() != leaving && status.category() == category && !status.is_retiring()
+        });
         if others {
             Ok(())
         } else {
@@ -536,8 +618,11 @@ mod tests {
             .unwrap();
         assert_eq!(workflow.revision(), 2);
         let blocked = id_of(&workflow, "Bloqueado");
-        workflow.remove_status(blocked, change()).unwrap();
+        workflow.begin_removal(blocked, change()).unwrap();
         assert_eq!(workflow.revision(), 3);
+        let mark = workflow.status(blocked).unwrap().retiring().unwrap();
+        workflow.complete_removal(blocked, mark, change()).unwrap();
+        assert_eq!(workflow.revision(), 4);
     }
 
     #[test]
@@ -546,7 +631,7 @@ mod tests {
         let before = workflow.clone();
         let to_do = id_of(&workflow, "Por hacer");
         assert_eq!(
-            workflow.remove_status(to_do, change()),
+            workflow.begin_removal(to_do, change()),
             Err(WorkflowViolation::CategoryLeftEmpty(StatusCategory::ToDo))
         );
         assert_eq!(workflow, before);
@@ -572,5 +657,140 @@ mod tests {
             workflow.reorder(&[to_do, done, done], change()),
             Err(WorkflowViolation::IncompleteOrder)
         );
+    }
+
+    #[test]
+    fn the_mark_of_a_removal_is_the_revision_saved_with_it() {
+        let mut workflow = scrum(Language::Spanish);
+        let doing = id_of(&workflow, "En curso");
+        workflow
+            .add_status(
+                StatusId::new(new_id()),
+                "Bloqueado",
+                StatusCategory::InProgress,
+                change(),
+            )
+            .unwrap();
+        let event = workflow.begin_removal(doing, change()).unwrap();
+        let mark = workflow.status(doing).unwrap().retiring().unwrap();
+        assert_eq!(mark.revision(), workflow.revision());
+        assert!(matches!(event, WorkflowEvent::StatusRetiring { mark: m, .. } if m == mark));
+    }
+
+    #[test]
+    fn a_retiring_status_is_not_the_initial_status() {
+        let mut workflow = scrum(Language::Spanish);
+        workflow
+            .add_status(
+                StatusId::new(new_id()),
+                "Pendiente",
+                StatusCategory::ToDo,
+                change(),
+            )
+            .unwrap();
+        let to_do = id_of(&workflow, "Por hacer");
+        workflow.begin_removal(to_do, change()).unwrap();
+        assert_eq!(workflow.initial_status().name().as_str(), "Pendiente");
+        // «Pendiente» is now the only to-do status that stays.
+        let pending = id_of(&workflow, "Pendiente");
+        assert_eq!(
+            workflow.begin_removal(pending, change()),
+            Err(WorkflowViolation::CategoryLeftEmpty(StatusCategory::ToDo))
+        );
+    }
+
+    #[test]
+    fn a_retiring_status_keeps_its_name_and_refuses_other_changes() {
+        let mut workflow = scrum(Language::Spanish);
+        workflow
+            .add_status(
+                StatusId::new(new_id()),
+                "Validado",
+                StatusCategory::Done,
+                change(),
+            )
+            .unwrap();
+        let checked = id_of(&workflow, "Validado");
+        workflow.begin_removal(checked, change()).unwrap();
+        let before = workflow.clone();
+        assert_eq!(
+            workflow.rename_status(checked, "Aprobado", change()),
+            Err(WorkflowViolation::StatusRetiring)
+        );
+        assert_eq!(
+            workflow.change_category(checked, StatusCategory::InProgress, change()),
+            Err(WorkflowViolation::StatusRetiring)
+        );
+        assert_eq!(
+            workflow.set_default_done(checked, change()),
+            Err(WorkflowViolation::StatusRetiring)
+        );
+        assert_eq!(
+            workflow.begin_removal(checked, change()),
+            Err(WorkflowViolation::StatusRetiring)
+        );
+        assert_eq!(
+            workflow.add_status(
+                StatusId::new(new_id()),
+                "validado",
+                StatusCategory::InProgress,
+                change()
+            ),
+            Err(WorkflowViolation::NameTaken)
+        );
+        assert_eq!(workflow, before);
+    }
+
+    #[test]
+    fn cancelling_brings_the_status_back_where_it_was() {
+        let mut workflow = scrum(Language::Spanish);
+        workflow
+            .add_status(
+                StatusId::new(new_id()),
+                "Pendiente",
+                StatusCategory::ToDo,
+                change(),
+            )
+            .unwrap();
+        let pending = id_of(&workflow, "Pendiente");
+        workflow.begin_removal(pending, change()).unwrap();
+        let mark = workflow.status(pending).unwrap().retiring().unwrap();
+        workflow.cancel_removal(pending, mark, change()).unwrap();
+        assert!(!workflow.status(pending).unwrap().is_retiring());
+        assert_eq!(
+            names(&workflow),
+            ["Por hacer", "En curso", "Hecho", "Pendiente"]
+        );
+        // The mark is spent: neither step applies to it any more.
+        assert_eq!(
+            workflow.complete_removal(pending, mark, change()),
+            Err(WorkflowViolation::NotRetiring)
+        );
+    }
+
+    #[test]
+    fn only_the_current_mark_completes_a_removal() {
+        let mut workflow = scrum(Language::Spanish);
+        workflow
+            .add_status(
+                StatusId::new(new_id()),
+                "Pendiente",
+                StatusCategory::ToDo,
+                change(),
+            )
+            .unwrap();
+        let pending = id_of(&workflow, "Pendiente");
+        workflow.begin_removal(pending, change()).unwrap();
+        let first = workflow.status(pending).unwrap().retiring().unwrap();
+        workflow.cancel_removal(pending, first, change()).unwrap();
+        workflow.begin_removal(pending, change()).unwrap();
+        let second = workflow.status(pending).unwrap().retiring().unwrap();
+        assert!(second > first);
+        assert_eq!(
+            workflow.complete_removal(pending, first, change()),
+            Err(WorkflowViolation::NotRetiring)
+        );
+        assert!(workflow.complete_removal(pending, second, change()).is_ok());
+        assert_eq!(names(&workflow), ["Por hacer", "En curso", "Hecho"]);
     }
 }

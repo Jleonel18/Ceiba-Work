@@ -12,11 +12,12 @@ use std::collections::HashMap;
 
 use ceiba_kernel::{SystemClock, UuidV7Generator};
 use ceiba_workflow::application::{
-    ConfigureWorkflowError, ProjectCreatedNotice, ViewWorkflowError,
+    ConfigureWorkflowError, ProjectCreatedNotice, RemovalOutcome, ResumeStatusRemovalError,
+    ViewWorkflowError,
 };
 use ceiba_workflow::domain::{
-    AccountId, OrganizationId, ProjectId, StatusCategory, StatusId, StatusNameViolation, Workflow,
-    WorkflowViolation,
+    AccountId, OrganizationId, ProjectId, RetirementMark, StatusCategory, StatusId,
+    StatusNameViolation, Workflow, WorkflowViolation,
 };
 use ceiba_workflow::testing::InMemoryWorkflowRepository;
 use cucumber::World;
@@ -48,6 +49,19 @@ pub struct WorkflowWorld {
     pub simultaneous: Vec<Result<Workflow, Rejection>>,
     /// The status the last removal was about, with its name.
     pub removing: Option<(ProjectId, StatusId, String)>,
+    /// A removal whose process stopped halfway (D42).
+    pub stalled: Option<Stalled>,
+    /// What the last reaction to `StatusRetiring` answered.
+    pub reaction: Option<Result<RemovalOutcome, ResumeStatusRemovalError>>,
+}
+
+/// A removal left halfway: who started it and its mark (D42).
+#[derive(Debug, Clone, Copy)]
+pub struct Stalled {
+    pub actor: AccountId,
+    pub project: ProjectId,
+    pub status: StatusId,
+    pub mark: RetirementMark,
 }
 
 impl Default for WorkflowWorld {
@@ -69,6 +83,8 @@ impl Default for WorkflowWorld {
             changed: None,
             simultaneous: Vec::new(),
             removing: None,
+            stalled: None,
+            reaction: None,
         }
     }
 }
@@ -96,6 +112,7 @@ impl Rejection {
             "el proyecto no se encuentra" => Self::NotFound,
             "el flujo cambió mientras tanto" => Self::Changed,
             "el estado tiene tareas" => Self::StatusHasIssues,
+            "el estado se está retirando" => Self::Violation(V::StatusRetiring),
             "ya hay un estado con ese nombre" => Self::Violation(V::NameTaken),
             "el nombre del estado está vacío" => {
                 Self::Violation(V::Name(StatusNameViolation::Empty))

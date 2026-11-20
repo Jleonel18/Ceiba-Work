@@ -11,9 +11,9 @@
 
 use std::future::Future;
 
-use ceiba_kernel::{Id, Timestamp};
-
-use crate::domain::{AccountId, OrganizationId, ProjectId, StatusId, Workflow, WorkflowEvent};
+use crate::domain::{
+    AccountId, OrganizationId, ProjectId, RetirementMark, StatusId, Workflow, WorkflowEvent,
+};
 
 /// Failure of the storage behind a port (database down, disk full...).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,57 +122,32 @@ pub trait EventPublisher {
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
 }
 
-/// Identifier of one reservation of a status, given by the issues module.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct RetirementId(Id);
-
-impl RetirementId {
-    pub fn new(id: Id) -> Self {
-        Self(id)
-    }
-
-    pub fn as_id(&self) -> Id {
-        self.0
-    }
-}
-
-/// The status is reserved for its removal until `until`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RetirementReservation {
-    pub id: RetirementId,
-    pub until: Timestamp,
-}
-
-/// The answer of the issues module when asked to retire a status.
+/// The decision of the issues module when asked to retire a status for a
+/// mark (D42). It decides once per mark: asking again with the same mark
+/// answers the same.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Retirement {
-    /// No issue is in the status, and no issue will go into it while the
-    /// reservation holds.
-    Reserved(RetirementReservation),
-    /// Some issue of the project that is seen is in the status.
+    /// No issue of the project that is seen was in the status: none will go
+    /// into it any more. The status can be removed.
+    Retired,
+    /// Some issue of the project that is seen is in the status: the status
+    /// goes back to the workflow.
     HasIssues,
-    /// Another removal of the status is under way, or it already happened.
-    Changed,
+    /// The issues module already decided for a later mark of the status:
+    /// this one belongs to a removal that was undone meanwhile.
+    Superseded,
 }
 
 /// Whether a status may be removed because no issue is in it, and the
-/// guarantee that none goes into it while it is removed (D41). Issues
-/// belong to the issues module, so this module asks it through this port;
-/// the composition root implements it with that module's use cases. It
-/// counts the issues and reserves the status in one atomic operation.
+/// guarantee that none goes into it after (D42). Issues belong to the issues
+/// module, so this module asks it through this port; the composition root
+/// implements it with that module's use case. It counts the issues and
+/// decides in one atomic operation.
 pub trait StatusRetirement {
-    fn reserve(
+    fn retire(
         &self,
         project: ProjectId,
         status: StatusId,
+        mark: RetirementMark,
     ) -> impl Future<Output = Result<Retirement, StorageError>> + Send;
-
-    /// The removal was not saved: issues may go into the status again. Only
-    /// that reservation is released.
-    fn release(
-        &self,
-        project: ProjectId,
-        status: StatusId,
-        reservation: RetirementId,
-    ) -> impl Future<Output = Result<(), StorageError>> + Send;
 }

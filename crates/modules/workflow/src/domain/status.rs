@@ -75,17 +75,56 @@ impl StatusName {
     }
 }
 
+/// The mark of a status that is being removed (D42): the revision of the
+/// workflow saved with it. Revisions only grow, so a later mark of the same
+/// status is always greater, and the issues module decides once per mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RetirementMark(u32);
+
+impl RetirementMark {
+    pub fn new(revision: u32) -> Self {
+        Self(revision)
+    }
+
+    pub fn revision(&self) -> u32 {
+        self.0
+    }
+}
+
 /// A status of a workflow, with its group.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
     id: StatusId,
     name: StatusName,
     category: StatusCategory,
+    /// Set while the status is being removed (D42).
+    retiring: Option<RetirementMark>,
 }
 
 impl Status {
+    /// A status that is not being removed.
     pub fn new(id: StatusId, name: StatusName, category: StatusCategory) -> Self {
-        Self { id, name, category }
+        Self {
+            id,
+            name,
+            category,
+            retiring: None,
+        }
+    }
+
+    /// Rebuilds a stored status, for the adapters.
+    pub fn restore(
+        id: StatusId,
+        name: StatusName,
+        category: StatusCategory,
+        retiring: Option<RetirementMark>,
+    ) -> Self {
+        Self {
+            id,
+            name,
+            category,
+            retiring,
+        }
     }
 
     pub fn id(&self) -> StatusId {
@@ -98,6 +137,19 @@ impl Status {
 
     pub fn category(&self) -> StatusCategory {
         self.category
+    }
+
+    /// The mark of its removal, while it is being removed (D42).
+    pub fn retiring(&self) -> Option<RetirementMark> {
+        self.retiring
+    }
+
+    pub fn is_retiring(&self) -> bool {
+        self.retiring.is_some()
+    }
+
+    pub(super) fn mark_retiring(&mut self, mark: Option<RetirementMark>) {
+        self.retiring = mark;
     }
 
     pub(super) fn rename(&mut self, name: StatusName) {

@@ -29,6 +29,8 @@ struct State {
     events: Vec<WorkflowEvent>,
     /// The next save fails with this message, as a database would.
     failing_save: Option<String>,
+    /// Another change of this project is saved right before the next save.
+    change_before_save: Option<ProjectId>,
 }
 
 /// Workflow repository kept in memory, for tests. Clones share the same
@@ -58,16 +60,24 @@ impl InMemoryWorkflowRepository {
     }
 
     /// The next [`WorkflowRepository::save`] fails with this message and
-    /// stores nothing: the database is down, or the transaction went past
-    /// its time limit and was rolled back (D41).
+    /// stores nothing, as when the database is down.
     pub fn fail_next_save(&self, message: &str) {
         self.state().failing_save = Some(message.to_owned());
+    }
+
+    /// Another change of the workflow of the project is saved right before
+    /// the next save: that save is stale.
+    pub fn change_before_next_save(&self, project: ProjectId) {
+        self.state().change_before_save = Some(project);
     }
 
     /// Another change of the workflow of the project was saved: its stored
     /// revision goes up, so a save of the revision read before is stale.
     pub fn change_meanwhile(&self, project: ProjectId) {
-        let mut state = self.state();
+        Self::bump(&mut self.state(), project);
+    }
+
+    fn bump(state: &mut State, project: ProjectId) {
         let stored = state
             .workflows
             .iter_mut()
@@ -125,6 +135,10 @@ impl WorkflowRepository for InMemoryWorkflowRepository {
         let mut state = self.state();
         if let Some(message) = state.failing_save.take() {
             return Err(StorageError { message });
+        }
+        if state.change_before_save == Some(workflow.project_id()) {
+            state.change_before_save = None;
+            Self::bump(&mut state, workflow.project_id());
         }
         let Some(stored) = state
             .workflows
