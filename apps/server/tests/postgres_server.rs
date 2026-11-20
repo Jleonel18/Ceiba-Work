@@ -1035,3 +1035,61 @@ async fn the_server_ends_a_removal_left_halfway() {
     server.stop().await;
     database.drop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issues_are_created_and_listed_through_the_api() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let server = RunningServer::start(&database).await;
+    let place = ProjectWithReview::create(&server).await;
+    let issues = format!(
+        "/api/v1/organizations/{}/projects/{}/issues",
+        place.organization,
+        place.project.as_id()
+    );
+
+    let epic = server
+        .request(
+            "POST",
+            &issues,
+            Some(&place.owner_token),
+            Some(serde_json::json!({ "type": "epic", "title": "Access" })),
+        )
+        .await;
+    assert_eq!(epic.status, 201, "{epic:?}");
+    let epic = epic.json.unwrap();
+    assert_eq!(epic["key"], "WEB-1");
+    let story = server
+        .request(
+            "POST",
+            &issues,
+            Some(&place.owner_token),
+            Some(serde_json::json!({
+                "type": "story",
+                "title": "Sign in",
+                "description": "With **email**",
+                "parent_id": epic["issue_id"],
+            })),
+        )
+        .await;
+    assert_eq!(story.status, 201, "{story:?}");
+
+    let listed = server
+        .request("GET", &issues, Some(&place.owner_token), None)
+        .await;
+    assert_eq!(listed.status, 200, "{listed:?}");
+    let listed = listed.json.unwrap();
+    let keys: Vec<&str> = listed["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|issue| issue["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["WEB-1", "WEB-2"]);
+    assert_eq!(listed["issues"][1]["parent_id"], epic["issue_id"]);
+    assert_eq!(listed["issues"][1]["description"], "With **email**");
+
+    server.stop().await;
+    database.drop().await;
+}

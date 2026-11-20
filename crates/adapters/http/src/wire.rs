@@ -3,6 +3,10 @@
 //! snake_case words.
 
 use ceiba_identity::domain::{OrganizationId, OrganizationRole, SessionStatus};
+use ceiba_issues::domain::{
+    AccountId as IssueAccountId, IssueId, IssueType, OrganizationId as IssueOrganizationId,
+    ProjectId as IssueProjectId,
+};
 use ceiba_kernel::{Id, Language, Timestamp};
 use ceiba_projects::domain::{
     AccountId as ProjectsAccountId, OrganizationId as ProjectsOrganizationId, ProjectId,
@@ -139,6 +143,54 @@ pub(crate) fn workflow_place(
         WorkflowOrganizationId::new(organization.as_id()),
         WorkflowProjectId::new(project.as_id()),
     ))
+}
+
+/// The actor, the organization and the project of a path such as
+/// `/organizations/{org}/projects/{project}/issues`, for the use cases of
+/// issues, which have their own identifier types (D43).
+pub(crate) fn issue_place(
+    organization: &str,
+    project: &str,
+    actor: ceiba_identity::domain::AccountId,
+) -> Result<(IssueAccountId, IssueOrganizationId, IssueProjectId), ApiError> {
+    let organization = organization_id(organization)?;
+    let project = project_id(project)?;
+    Ok((
+        IssueAccountId::new(actor.as_id()),
+        IssueOrganizationId::new(organization.as_id()),
+        IssueProjectId::new(project.as_id()),
+    ))
+}
+
+/// The type of an issue as the API writes it (D43).
+pub(crate) fn issue_type(issue_type: IssueType) -> &'static str {
+    match issue_type {
+        IssueType::Epic => "epic",
+        IssueType::Story => "story",
+        IssueType::Task => "task",
+        IssueType::Bug => "bug",
+        IssueType::Subtask => "subtask",
+    }
+}
+
+/// A type as written in a body; another word is `unknown_issue_type`.
+pub(crate) fn parse_issue_type(text: &str) -> Result<IssueType, ApiError> {
+    match text {
+        "epic" => Ok(IssueType::Epic),
+        "story" => Ok(IssueType::Story),
+        "task" => Ok(IssueType::Task),
+        "bug" => Ok(IssueType::Bug),
+        "subtask" => Ok(IssueType::Subtask),
+        _ => Err(error_mapping::unknown_issue_type()),
+    }
+}
+
+/// The parent of a new issue. Text that is not a UUID is answered like a
+/// parent that does not exist (D43).
+pub(crate) fn parent_issue_id(text: &str) -> Result<IssueId, ApiError> {
+    text.parse::<Id>()
+        .map(IssueId::new)
+        .map_err(|_| error_mapping::parent_not_found())
 }
 
 /// The status of a path such as `.../workflow/statuses/{status}`, or of a

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use ceiba_http::{IdentityPorts, ProjectPorts, WorkflowPorts};
+use ceiba_http::{IdentityPorts, IssuePorts, ProjectPorts, WorkflowPorts};
 use ceiba_identity::application::ports::{
     AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SecurityError, StorageError,
     TeamCodeGenerator,
@@ -20,8 +20,13 @@ use ceiba_identity::testing::{
     InMemoryPasswordResetRepository, InMemorySessionRepository,
 };
 use ceiba_integration::{
-    IdentityOrganizationAccess, IssuesStatusRetirement, ProjectsWorkflowAccess,
+    IdentityOrganizationAccess, IssuesStatusRetirement, ProjectsIssueAccess,
+    ProjectsWorkflowAccess, WorkflowInitialStatus,
 };
+use ceiba_issues::application::ports::{
+    EventPublisher as IssueEventPublisher, StorageError as IssueStorageError,
+};
+use ceiba_issues::domain::IssueEvent;
 use ceiba_issues::testing::InMemoryIssueRepository;
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
 use ceiba_projects::application::ports::{
@@ -178,6 +183,24 @@ impl WorkflowEventPublisher for RecordingWorkflowEvents {
         Ok(())
     }
 }
+
+/// Remembers every published event of issues.
+#[derive(Debug, Default)]
+pub struct RecordingIssueEvents {
+    published: Mutex<Vec<IssueEvent>>,
+}
+
+impl IssueEventPublisher for RecordingIssueEvents {
+    async fn publish(&self, event: IssueEvent) -> Result<(), IssueStorageError> {
+        self.published.lock().unwrap().push(event);
+        Ok(())
+    }
+}
+
+/// What issues asks of projects and of workflow: the bridges of
+/// `ceiba-integration` over the same in-memory repositories (D40, D43).
+pub type TestIssueAccess = ProjectsIssueAccess<InMemoryProjectRepository, TestAccess>;
+pub type TestInitialStatus = WorkflowInitialStatus<InMemoryWorkflowRepository>;
 
 /// What workflow asks of issues while removing a status: the bridge of
 /// `ceiba-integration` over in-memory issues (D42).
@@ -367,6 +390,9 @@ pub struct TestPorts {
     pub issues: InMemoryIssueRepository,
     pub status_retirement: TestStatusRetirement,
     pub workflow_events: RecordingWorkflowEvents,
+    pub issue_access: TestIssueAccess,
+    pub initial_status: TestInitialStatus,
+    pub issue_events: RecordingIssueEvents,
 }
 
 impl Default for TestPorts {
@@ -380,6 +406,9 @@ impl Default for TestPorts {
         let clock = FixedClock::default();
         let issues = InMemoryIssueRepository::new();
         let status_retirement = IssuesStatusRetirement::new(issues.clone());
+        let workflows = InMemoryWorkflowRepository::new();
+        let issue_access = ProjectsIssueAccess::new(projects.clone(), access.clone());
+        let initial_status = WorkflowInitialStatus::new(workflows.clone());
         Self {
             accounts,
             organizations,
@@ -397,11 +426,14 @@ impl Default for TestPorts {
             access,
             project_events: RecordingProjectEvents::default(),
             project_codes: QueuedProjectCodeGenerator::default(),
-            workflows: InMemoryWorkflowRepository::new(),
+            workflows,
             workflow_access,
             issues,
             status_retirement,
             workflow_events: RecordingWorkflowEvents::default(),
+            issue_access,
+            initial_status,
+            issue_events: RecordingIssueEvents::default(),
         }
     }
 }
@@ -495,5 +527,25 @@ impl WorkflowPorts for TestPorts {
     }
     fn workflow_events(&self) -> &Self::WorkflowEvents {
         &self.workflow_events
+    }
+}
+
+impl IssuePorts for TestPorts {
+    type Issues = InMemoryIssueRepository;
+    type IssueAccess = TestIssueAccess;
+    type InitialStatus = TestInitialStatus;
+    type IssueEvents = RecordingIssueEvents;
+
+    fn issues(&self) -> &Self::Issues {
+        &self.issues
+    }
+    fn issue_access(&self) -> &Self::IssueAccess {
+        &self.issue_access
+    }
+    fn initial_status(&self) -> &Self::InitialStatus {
+        &self.initial_status
+    }
+    fn issue_events(&self) -> &Self::IssueEvents {
+        &self.issue_events
     }
 }

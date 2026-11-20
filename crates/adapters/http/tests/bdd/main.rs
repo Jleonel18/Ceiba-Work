@@ -105,6 +105,9 @@ pub struct HttpWorld {
     /// The identifier the API gave each project the scenario created, by
     /// key: the routes of projects carry identifiers, not keys (D30).
     pub projects: HashMap<String, String>,
+    /// The identifier the API gave each issue the scenario created, by key
+    /// (D43).
+    pub issue_ids: HashMap<String, String>,
 }
 
 /// More password checks at once than any scenario sends.
@@ -139,6 +142,7 @@ impl HttpWorld {
             organization: None,
             reset_code: None,
             projects: HashMap::new(),
+            issue_ids: HashMap::new(),
         }
     }
 

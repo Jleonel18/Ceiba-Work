@@ -1,14 +1,19 @@
 //! The real implementations of the identity and projects ports the HTTP
 //! adapter calls the use cases with.
 
-use ceiba_http::{IdentityPorts, ProjectPorts, WorkflowPorts};
+use ceiba_http::{IdentityPorts, IssuePorts, ProjectPorts, WorkflowPorts};
 use std::sync::Arc;
 
 use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublisher, StorageError};
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
-    IdentityOrganizationAccess, IssuesStatusRetirement, ProjectsWorkflowAccess,
+    IdentityOrganizationAccess, IssuesStatusRetirement, ProjectsIssueAccess,
+    ProjectsWorkflowAccess, WorkflowInitialStatus,
 };
+use ceiba_issues::application::ports::{
+    EventPublisher as IssuesEventPublisher, StorageError as IssuesStorageError,
+};
+use ceiba_issues::domain::IssueEvent;
 use ceiba_kernel::{SystemClock, UuidV7Generator};
 use ceiba_projects::application::ports::{
     EventPublisher as ProjectsEventPublisher, StorageError as ProjectsStorageError,
@@ -82,6 +87,13 @@ impl WorkflowEventPublisher for DeliveryWaker {
     }
 }
 
+impl IssuesEventPublisher for DeliveryWaker {
+    async fn publish(&self, _event: IssueEvent) -> Result<(), IssuesStorageError> {
+        self.notify.notify_one();
+        Ok(())
+    }
+}
+
 /// What projects asks of identity, over the same PostgreSQL repositories.
 type PostgresOrganizationAccess =
     IdentityOrganizationAccess<PostgresAccountRepository, PostgresOrganizationRepository>;
@@ -93,6 +105,12 @@ type PostgresWorkflowAccess =
 /// What workflow asks of issues while removing a status (D42), over the
 /// same PostgreSQL issue repository.
 type PostgresStatusRetirement = IssuesStatusRetirement<PostgresIssueRepository>;
+
+/// What issues asks of projects and of workflow (D40, D43), over the same
+/// PostgreSQL repositories.
+type PostgresIssueAccess =
+    ProjectsIssueAccess<PostgresProjectRepository, PostgresOrganizationAccess>;
+type PostgresInitialStatus = WorkflowInitialStatus<PostgresWorkflowRepository>;
 
 /// The server's ports: PostgreSQL, Argon2id kept off the async workers, the
 /// random source of the system and its clock.
@@ -109,6 +127,9 @@ pub struct ServerPorts {
     workflows: PostgresWorkflowRepository,
     workflow_access: PostgresWorkflowAccess,
     status_retirement: PostgresStatusRetirement,
+    issues: PostgresIssueRepository,
+    issue_access: PostgresIssueAccess,
+    initial_status: PostgresInitialStatus,
     hasher: YieldingPasswordHasher<Argon2idPasswordHasher>,
     tokens: RandomSessionTokens,
     team_codes: RandomTeamCodeGenerator,
@@ -137,6 +158,12 @@ impl ServerPorts {
                 IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
             ),
             status_retirement: IssuesStatusRetirement::new(storage.issues()),
+            issues: storage.issues(),
+            issue_access: ProjectsIssueAccess::new(
+                storage.projects(),
+                IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
+            ),
+            initial_status: WorkflowInitialStatus::new(storage.workflows()),
             hasher: YieldingPasswordHasher::new(Argon2idPasswordHasher::default()),
             tokens: RandomSessionTokens,
             team_codes: RandomTeamCodeGenerator,
@@ -239,6 +266,26 @@ impl WorkflowPorts for ServerPorts {
         &self.status_retirement
     }
     fn workflow_events(&self) -> &Self::WorkflowEvents {
+        &self.events
+    }
+}
+
+impl IssuePorts for ServerPorts {
+    type Issues = PostgresIssueRepository;
+    type IssueAccess = PostgresIssueAccess;
+    type InitialStatus = PostgresInitialStatus;
+    type IssueEvents = DeliveryWaker;
+
+    fn issues(&self) -> &Self::Issues {
+        &self.issues
+    }
+    fn issue_access(&self) -> &Self::IssueAccess {
+        &self.issue_access
+    }
+    fn initial_status(&self) -> &Self::InitialStatus {
+        &self.initial_status
+    }
+    fn issue_events(&self) -> &Self::IssueEvents {
         &self.events
     }
 }

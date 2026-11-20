@@ -22,7 +22,6 @@ Característica: Crear y ver las tareas de un proyecto desde el navegador
 
   # --- Crear ---
 
-  @pendiente
   Escenario: Un miembro crea una tarea y recibe la tarea guardada
     Cuando "sara" crea en el proyecto "APP" una tarea de tipo "task" con el título "Publicar la aplicación"
     Entonces el servidor responde 201
@@ -31,7 +30,6 @@ Característica: Crear y ver las tareas de un proyecto desde el navegador
     Y la tarea de la respuesta no tiene descripción ni padre
     Y la respuesta no se puede guardar en caché
 
-  @pendiente
   Escenario: Una subtarea cuelga de su padre y lleva su descripción
     Dado que "sara" creó en el proyecto "APP" una tarea de tipo "story" con el título "Iniciar sesión"
     Cuando "sara" crea en el proyecto "APP" una subtarea de "APP-1" con el título "Pantalla de acceso" y la descripción "Con **correo**"
@@ -39,7 +37,6 @@ Característica: Crear y ver las tareas de un proyecto desde el navegador
     Y la respuesta trae la tarea "APP-2" de tipo "subtask" con el título "Pantalla de acceso"
     Y la tarea de la respuesta tiene como padre "APP-1" y la descripción "Con **correo**"
 
-  @pendiente
   Esquema del escenario: Cada regla de la tarea tiene su código
     Cuando "sara" crea en el proyecto "APP" una tarea con el cuerpo <cuerpo>
     Entonces el servidor responde <estado> con el error "<código>"
@@ -53,36 +50,30 @@ Característica: Crear y ver las tareas de un proyecto desde el navegador
       | {"type": "task", "title": "Algo", "parent_id": "no-es-uuid"} | 404    | parent_not_found           |
       | {"type": "task", "title": "Algo", "parent_id": "<otro uuid>"} | 404    | parent_not_found           |
 
-  @pendiente
   Escenario: El padre de una tarea tiene que ser una épica
     Dado que "sara" creó en el proyecto "APP" una tarea de tipo "task" con el título "Publicar la aplicación"
     Cuando "sara" crea en el proyecto "APP" una tarea de tipo "bug" con padre "APP-1"
     Entonces el servidor responde 422 con el error "parent_not_epic"
 
-  @pendiente
   Escenario: Una épica no tiene padre
     Dado que "sara" creó en el proyecto "APP" una tarea de tipo "epic" con el título "Acceso"
     Cuando "sara" crea en el proyecto "APP" una tarea de tipo "epic" con padre "APP-1"
     Entonces el servidor responde 422 con el error "epic_with_parent"
 
-  @pendiente
   Escenario: Una subtarea no cuelga de una épica
     Dado que "sara" creó en el proyecto "APP" una tarea de tipo "epic" con el título "Acceso"
     Cuando "sara" crea en el proyecto "APP" una tarea de tipo "subtask" con padre "APP-1"
     Entonces el servidor responde 422 con el error "subtask_parent_not_allowed"
 
-  @pendiente
   Escenario: Quien no es miembro no crea tareas ni sabe si el proyecto existe
     Cuando "ana" crea en el proyecto "APP" una tarea con el cuerpo {"type": "task", "title": "   "}
     Entonces el servidor responde 404 con el error "project_not_found"
 
-  @pendiente
   Escenario: Quien solo lee no crea tareas
     Dado que "luis" cambió el papel de "sara" en el proyecto "APP" a "read_only"
     Cuando "sara" crea en el proyecto "APP" una tarea de tipo "task" con el título "Publicar la aplicación"
     Entonces el servidor responde 403 con el error "not_allowed"
 
-  @pendiente
   Escenario: Si el estado inicial se retiró mientras tanto, se responde que cambió
     Dado que el estado "Por hacer" del proyecto "APP" se retiró justo después de que "sara" leyera el flujo
     Cuando "sara" crea en el proyecto "APP" una tarea de tipo "task" con el título "Publicar la aplicación"
@@ -90,7 +81,6 @@ Característica: Crear y ver las tareas de un proyecto desde el navegador
 
   # --- Ver ---
 
-  @pendiente
   Escenario: Quien puede ver el proyecto ve sus tareas, por número
     Dado que "sara" creó en el proyecto "APP" una tarea de tipo "story" con el título "Iniciar sesión"
     Y que "luis" creó en el proyecto "APP" una tarea de tipo "bug" con el título "No carga"
@@ -99,7 +89,6 @@ Característica: Crear y ver las tareas de un proyecto desde el navegador
     Y la respuesta trae las tareas "APP-1" y "APP-2"
     Y la respuesta no se puede guardar en caché
 
-  @pendiente
   Escenario: Quien no es miembro no ve las tareas
     Cuando "ana" consulta las tareas del proyecto "APP"
     Entonces el servidor responde 404 con el error "project_not_found"
