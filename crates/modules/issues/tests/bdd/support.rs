@@ -103,6 +103,7 @@ impl ProjectAccess for FakeProjectAccess {
                 ProjectPermission::Allowed { key: key.clone() }
             }
             (Some(Role::ReadOnly), IssueAction::Write) => ProjectPermission::NotAllowed,
+            (Some(_), IssueAction::View) => ProjectPermission::Allowed { key: key.clone() },
         })
     }
 }
@@ -184,6 +185,17 @@ impl FakeWorkflows {
             .get_mut(&project)
             .expect("a prepared workflow")
             .push((status, group));
+    }
+
+    /// The name of the status of the project with that identifier.
+    pub fn name_of(&self, project: ProjectId, status: StatusId) -> Option<String> {
+        self.workflows
+            .lock()
+            .unwrap()
+            .get(&project)?
+            .iter()
+            .find(|(candidate, _)| candidate.id == status)
+            .map(|(candidate, _)| candidate.name.clone())
     }
 
     /// The identifier of the status of the project with that name.

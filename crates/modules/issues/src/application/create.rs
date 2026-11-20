@@ -52,9 +52,9 @@ impl From<IssueViolation> for CreateIssueError {
     }
 }
 
-/// The issue as it was stored, with its key.
+/// An issue with its key, made with the current key of its project.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CreatedIssue {
+pub struct KeyedIssue {
     pub issue: Issue,
     pub key: IssueKey,
 }
@@ -105,7 +105,7 @@ where
         organization: OrganizationId,
         project: ProjectId,
         command: CreateIssueCommand,
-    ) -> Result<CreatedIssue, CreateIssueError> {
+    ) -> Result<KeyedIssue, CreateIssueError> {
         // Authorization first: whoever is not a member learns nothing, not
         // even whether what they sent was valid (D40).
         let project_key = match self
@@ -161,6 +161,6 @@ where
         // as in the other modules.
         let _ = self.events.publish(event).await;
         let key = issue.key(&project_key);
-        Ok(CreatedIssue { issue, key })
+        Ok(KeyedIssue { issue, key })
     }
 }

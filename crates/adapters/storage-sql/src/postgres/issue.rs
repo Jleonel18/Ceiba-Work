@@ -202,6 +202,17 @@ impl IssueRepository for PostgresIssueRepository {
         Ok(CreateOutcome::Created(Box::new((issue, event))))
     }
 
+    async fn list(&self, project: ProjectId) -> Result<Vec<Issue>, StorageError> {
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {ISSUE_COLUMNS} FROM issue WHERE project_id = $1::uuid ORDER BY number"
+        )))
+        .bind(project.as_id().to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(issue_storage_error)?;
+        rows.iter().map(issue_from_row).collect()
+    }
+
     async fn find(&self, issue: IssueId) -> Result<Option<Issue>, StorageError> {
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ISSUE_COLUMNS} FROM issue WHERE id = $1::uuid"
