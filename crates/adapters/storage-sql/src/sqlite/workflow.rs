@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::time::Duration;
 
 use ceiba_workflow::application::ports::{
     SaveNewOutcome, SaveOutcome, StorageError, WorkflowRepository,
@@ -9,6 +10,7 @@ use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
 use super::account::insert_event_row;
 use super::{timestamp_from_text, timestamp_to_text};
+use crate::WORKFLOW_SAVE_LIMIT;
 use crate::error::workflow_storage_error;
 use crate::event_row::workflow_event_row;
 use crate::workflow_row::{
@@ -21,11 +23,21 @@ use crate::workflow_row::{
 #[derive(Debug, Clone)]
 pub struct SqliteWorkflowRepository {
     pool: SqlitePool,
+    save_limit: Duration,
 }
 
 impl SqliteWorkflowRepository {
     pub(super) fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            save_limit: WORKFLOW_SAVE_LIMIT,
+        }
+    }
+
+    /// The same repository, with another limit for the save of a change
+    /// instead of [`WORKFLOW_SAVE_LIMIT`]: for the tests of the limit.
+    pub fn with_save_limit(self, save_limit: Duration) -> Self {
+        Self { save_limit, ..self }
     }
 }
 
@@ -151,6 +163,27 @@ impl WorkflowRepository for SqliteWorkflowRepository {
     }
 
     async fn save(
+        &self,
+        workflow: &Workflow,
+        events: &[WorkflowEvent],
+    ) -> Result<SaveOutcome, StorageError> {
+        // Past the limit the save is dropped before its commit, which rolls
+        // the transaction back: a removal never commits after its
+        // reservation expires (D41). Dropped while committing, the outcome
+        // is unknown, and the error says so to the use case, which then
+        // releases nothing.
+        tokio::time::timeout(self.save_limit, self.save_within_limit(workflow, events))
+            .await
+            .unwrap_or_else(|_| {
+                Err(workflow_storage_error(
+                    "the save of the workflow went past its time limit and was rolled back",
+                ))
+            })
+    }
+}
+
+impl SqliteWorkflowRepository {
+    async fn save_within_limit(
         &self,
         workflow: &Workflow,
         events: &[WorkflowEvent],

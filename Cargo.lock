@@ -434,6 +434,7 @@ name = "ceiba-storage-sql"
 version = "0.1.0"
 dependencies = [
  "ceiba-identity",
+ "ceiba-issues",
  "ceiba-kernel",
  "ceiba-projects",
  "ceiba-storage-sql",

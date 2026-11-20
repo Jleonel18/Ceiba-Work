@@ -118,7 +118,6 @@ pub struct Project {
     template: ProjectTemplate,
     /// Members of the organization who have it join the project (E3-5).
     code: ProjectCode,
-    next_issue_number: u32,
     revision: u32,
     members_revision: u32,
     created_at: Timestamp,
@@ -155,7 +154,6 @@ impl Project {
             name: name.clone(),
             template,
             code,
-            next_issue_number: 1,
             revision: 1,
             members_revision: 1,
             created_at: now,
@@ -185,7 +183,6 @@ impl Project {
         name: ProjectName,
         template: ProjectTemplate,
         code: ProjectCode,
-        next_issue_number: u32,
         revision: u32,
         members_revision: u32,
         created_at: Timestamp,
@@ -198,7 +195,6 @@ impl Project {
             name,
             template,
             code,
-            next_issue_number,
             revision,
             members_revision,
             created_at,
@@ -254,12 +250,6 @@ impl Project {
             regenerated_by,
             occurred_at: now,
         }
-    }
-
-    /// The number the next issue of the project will get: `APP-1` for the
-    /// first one. Numbers are never reused.
-    pub fn next_issue_number(&self) -> u32 {
-        self.next_issue_number
     }
 
     /// Starts at 1 and grows by one with every change (optimistic locking).
@@ -379,7 +369,6 @@ mod tests {
                 .code()
                 .matches(&ProjectCode::parse("H4NP-7WQC-3MXE").unwrap())
         );
-        assert_eq!(project.next_issue_number(), 1);
         assert_eq!(project.revision(), 1);
         assert_eq!(project.members_revision(), 1);
         assert_eq!(project.created_at(), now());

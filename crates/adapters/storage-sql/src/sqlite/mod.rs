@@ -2,6 +2,7 @@
 
 mod account;
 mod event_inbox;
+mod issue;
 mod known_device;
 mod login_attempt;
 mod organization;
@@ -20,6 +21,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
 pub use account::SqliteAccountRepository;
 pub use event_inbox::SqliteEventInbox;
+pub use issue::SqliteIssueRepository;
 pub use known_device::SqliteKnownDeviceRepository;
 pub use login_attempt::SqliteLoginAttemptRepository;
 pub use organization::SqliteOrganizationRepository;
@@ -104,6 +106,13 @@ impl SqliteStorage {
 
     pub fn sessions(&self) -> SqliteSessionRepository {
         SqliteSessionRepository::new(self.pool.clone())
+    }
+
+    /// The issues of each project, their numbers and the marks of the
+    /// statuses being removed (E4-1, D40, D41). They refer to projects,
+    /// organizations, statuses and accounts only by their identifiers.
+    pub fn issues(&self) -> SqliteIssueRepository {
+        SqliteIssueRepository::new(self.pool.clone())
     }
 
     /// The workflows of each project and their statuses (E5-1). They refer

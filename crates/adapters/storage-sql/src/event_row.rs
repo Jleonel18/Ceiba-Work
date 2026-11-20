@@ -2,11 +2,13 @@
 //! engines.
 
 use ceiba_identity::domain::IdentityEvent;
+use ceiba_issues::domain::IssueEvent;
 use ceiba_kernel::Timestamp;
 use ceiba_projects::domain::ProjectEvent;
 use ceiba_workflow::domain::{Status, WorkflowEvent};
 use serde_json::json;
 
+use crate::issue_row::type_to_text;
 use crate::project_row::{role_to_text, template_to_text};
 use crate::workflow_row::{category_to_text, workflow_template_to_text};
 
@@ -319,6 +321,46 @@ pub(crate) fn workflow_event_row(event: &WorkflowEvent) -> EventRow {
     {
         payload.extend(details);
     }
+    EventRow {
+        id: event.id().to_string(),
+        kind: event.name(),
+        payload: payload.to_string(),
+        occurred_at: event.occurred_at(),
+    }
+}
+
+pub(crate) fn issue_event_row(event: &IssueEvent) -> EventRow {
+    let payload = match event {
+        // Never the description (D40): whoever needs it reads the issue.
+        IssueEvent::IssueCreated {
+            organization_id,
+            project_id,
+            issue_id,
+            number,
+            key,
+            issue_type,
+            title,
+            status_id,
+            status_name,
+            parent_id,
+            account_id,
+            // In their own columns.
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "project_id": project_id.as_id().to_string(),
+            "issue_id": issue_id.as_id().to_string(),
+            "number": number.get(),
+            "key": key.to_string(),
+            "type": type_to_text(*issue_type),
+            "title": title.as_str(),
+            "status_id": status_id.as_id().to_string(),
+            "status_name": status_name,
+            "parent_id": parent_id.map(|parent| parent.as_id().to_string()),
+            "account_id": account_id.as_id().to_string(),
+        }),
+    };
     EventRow {
         id: event.id().to_string(),
         kind: event.name(),

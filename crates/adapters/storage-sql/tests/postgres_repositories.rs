@@ -21,6 +21,7 @@ use ceiba_identity::testing::login_attempt_repository_contract as login_contract
 use ceiba_identity::testing::organization_repository_contract as organization_contract;
 use ceiba_identity::testing::password_reset_repository_contract as reset_contract;
 use ceiba_identity::testing::session_repository_contract as session_contract;
+use ceiba_issues::testing::issue_repository_contract as issue_contract;
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::domain as projects;
 use ceiba_projects::testing::project_repository_contract as project_contract;
@@ -2642,5 +2643,328 @@ async fn workflow_of_two_saves_at_the_same_time_only_one_is_stored() {
         database.stored_event_ids(),
     )
     .await;
+    database.drop().await;
+}
+
+// The issue repository and the marks of statuses being removed (E4-1, D40, D41).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_unknown_issue_is_not_found() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::an_unknown_issue_is_not_found(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_new_issue_is_found_as_it_was_created() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_new_issue_is_found_as_it_was_created(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_the_parent_is_kept() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::the_parent_is_kept(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_each_project_numbers_its_issues_from_one() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::each_project_numbers_its_issues_from_one(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_failed_creation_spends_no_number() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_failed_creation_spends_no_number(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_two_creations_at_the_same_time_get_consecutive_numbers() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::two_creations_at_the_same_time_get_consecutive_numbers(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_status_with_issues_is_not_reserved() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_status_with_issues_is_not_reserved(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_reserved_status_refuses_creations_until_released() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_reserved_status_refuses_creations_until_released(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_confirmed_retirement_is_permanent() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_confirmed_retirement_is_permanent(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_reservation_and_a_creation_at_the_same_time_never_both_win() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_reservation_and_a_creation_at_the_same_time_never_both_win(
+        &database.storage.issues(),
+    )
+    .await;
+    database.drop().await;
+}
+
+/// The issues of E4-1: races forced to overlap for real on the lock of the
+/// project, the row of its counter (D40, D41).
+mod issue_races {
+    use ceiba_issues::application::ports::{CreateOutcome, IssueRepository, ReserveOutcome};
+    use ceiba_issues::domain::{
+        AccountId, Creation, Issue, IssueDraft, IssueId, IssueType, NewIssue, OrganizationId,
+        ProjectId, ProjectKey, ReservationId, Status, StatusId,
+    };
+    use ceiba_kernel::{Id, Timestamp};
+
+    use super::TestDatabase;
+
+    fn now() -> Timestamp {
+        Timestamp::parse_rfc3339("2026-11-20T10:00:00Z").unwrap()
+    }
+
+    fn new_id() -> Id {
+        Id::new_v7(now())
+    }
+
+    fn draft(project: ProjectId, status: &Status, title: &str) -> IssueDraft {
+        Issue::create(
+            NewIssue {
+                id: IssueId::new(new_id()),
+                project_id: project,
+                organization_id: OrganizationId::new(new_id()),
+                project_key: &ProjectKey::new("PC"),
+                issue_type: IssueType::Task,
+                title,
+                description: None,
+                parent: None,
+                status,
+            },
+            Creation {
+                event_id: new_id(),
+                actor: AccountId::new(new_id()),
+                now: now(),
+            },
+        )
+        .unwrap()
+    }
+
+    fn status() -> Status {
+        Status {
+            id: StatusId::new(new_id()),
+            name: "Por hacer".to_owned(),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn many_creations_at_once_take_every_number_once() {
+        let Some(database) = TestDatabase::create().await else {
+            return;
+        };
+        let issues = database.storage.issues();
+        let project = ProjectId::new(new_id());
+        let status = status();
+        let start = || {
+            let mut calls = tokio::task::JoinSet::new();
+            for index in 0..20 {
+                let issues = issues.clone();
+                let draft = draft(project, &status, &format!("Tarea {index}"));
+                calls.spawn(async move { issues.create(draft, now()).await.unwrap() });
+            }
+            calls.join_all()
+        };
+        let outcomes = database
+            .held_back_until_they_overlap("issue_counter", start)
+            .await;
+        let mut numbers: Vec<u32> = outcomes
+            .into_iter()
+            .map(|outcome| match outcome {
+                CreateOutcome::Created(created) => created.0.number().get(),
+                CreateOutcome::StatusRetired => panic!("the status is not retired"),
+            })
+            .collect();
+        numbers.sort_unstable();
+        assert_eq!(numbers, (1..=20).collect::<Vec<_>>());
+        database.drop().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn reservations_and_creations_at_once_never_both_win() {
+        let Some(database) = TestDatabase::create().await else {
+            return;
+        };
+        let issues = database.storage.issues();
+        let project = ProjectId::new(new_id());
+        let status = status();
+        let start = || {
+            let mut calls = tokio::task::JoinSet::new();
+            for index in 0..20 {
+                let issues = issues.clone();
+                if index % 2 == 0 {
+                    let draft = draft(project, &status, "Tarea");
+                    calls.spawn(async move {
+                        let outcome = issues.create(draft, now()).await.unwrap();
+                        (matches!(outcome, CreateOutcome::Created(_)), false)
+                    });
+                } else {
+                    let status = status.id;
+                    calls.spawn(async move {
+                        let reservation = ReservationId::new(Id::new_v7(now()));
+                        let outcome = issues
+                            .reserve_retirement(project, status, reservation, now())
+                            .await
+                            .unwrap();
+                        (false, matches!(outcome, ReserveOutcome::Reserved(_)))
+                    });
+                }
+            }
+            calls.join_all()
+        };
+        let outcomes = database
+            .held_back_until_they_overlap("issue_counter", start)
+            .await;
+        let created = outcomes.iter().filter(|(created, _)| *created).count();
+        let reserved = outcomes.iter().filter(|(_, reserved)| *reserved).count();
+        assert!(reserved <= 1, "{reserved} reservations held at once");
+        assert!(
+            created == 0 || reserved == 0,
+            "{created} issues created and {reserved} reservation granted"
+        );
+        database.drop().await;
+    }
+}
+
+// The limit of the save of a workflow (D41): a save that has not committed
+// within it is rolled back and stores nothing.
+
+fn limit_now() -> Timestamp {
+    Timestamp::parse_rfc3339("2026-11-20T10:00:00Z").unwrap()
+}
+
+/// A stored workflow and a change of it, with the event of the change.
+async fn stored_workflow_and_change<R: ceiba_workflow::application::ports::WorkflowRepository>(
+    workflows: &R,
+) -> (
+    ceiba_workflow::domain::Workflow,
+    ceiba_workflow::domain::Workflow,
+    ceiba_workflow::domain::WorkflowEvent,
+) {
+    use ceiba_workflow::domain::{
+        AccountId, Change, OrganizationId, ProjectId, StatusCategory, StatusId, Workflow,
+        WorkflowTemplate,
+    };
+    let new_id = || Id::new_v7(limit_now());
+    let (workflow, created) = Workflow::from_template(
+        ProjectId::new(new_id()),
+        OrganizationId::new(new_id()),
+        WorkflowTemplate::Scrum,
+        ceiba_kernel::Language::Spanish,
+        new_id,
+        new_id(),
+        AccountId::new(new_id()),
+        limit_now(),
+    );
+    workflows
+        .save_new(&workflow, std::slice::from_ref(&created))
+        .await
+        .unwrap();
+    let mut changed = workflow.clone();
+    let event = changed
+        .add_status(
+            StatusId::new(new_id()),
+            "En revisión",
+            StatusCategory::InProgress,
+            Change {
+                event_id: new_id(),
+                actor: AccountId::new(new_id()),
+                now: limit_now(),
+            },
+        )
+        .unwrap();
+    (workflow, changed, event)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflow_a_save_past_its_limit_is_rolled_back() {
+    use ceiba_workflow::application::ports::WorkflowRepository;
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let workflows = database
+        .storage
+        .workflows()
+        .with_save_limit(std::time::Duration::from_millis(200));
+    let (stored, changed, event) = stored_workflow_and_change(&workflows).await;
+    // Another connection holds the table, so the save waits on its first
+    // write.
+    let blocker = PgPool::connect(&database.url).await.unwrap();
+    let mut lock = blocker.begin().await.unwrap();
+    sqlx::query("LOCK TABLE workflow IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let started = std::time::Instant::now();
+    let saved = workflows.save(&changed, std::slice::from_ref(&event)).await;
+    assert!(saved.is_err(), "{saved:?}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
+    lock.rollback().await.unwrap();
+    blocker.close().await;
+    let found = workflows.find(stored.project_id()).await.unwrap();
+    assert_eq!(found, Some(stored));
+    assert!(!database.stored_event_ids()().await.contains(&event.id()));
     database.drop().await;
 }

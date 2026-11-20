@@ -362,13 +362,6 @@ async fn event_emitted(world: &mut ProjectsWorld, name: String, key: String, use
     assert_eq!(template, project.template());
 }
 
-#[then(expr = "la próxima tarea del proyecto {string} será {string}")]
-async fn next_issue(world: &mut ProjectsWorld, key: String, issue_key: String) {
-    let project = project_with_key(world, &key).await;
-    let next = format!("{}-{}", project.key().as_str(), project.next_issue_number());
-    assert_eq!(next, issue_key);
-}
-
 #[then(expr = "el proyecto {string} tiene el identificador {string}")]
 async fn project_id(world: &mut ProjectsWorld, key: String, id: String) {
     let project = project_with_key(world, &key).await;
