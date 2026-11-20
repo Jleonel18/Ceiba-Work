@@ -390,6 +390,42 @@ impl Board {
         self.columns().iter().any(|column| column.retiring)
     }
 
+    /// After a new workflow arrives: the editor of a name and the menu of a
+    /// column that is gone or is being removed close, so a refused name is
+    /// never sent again and the column offers to finish its removal (D42).
+    pub(crate) fn drop_stale_editors(&mut self) {
+        if self
+            .renaming
+            .as_ref()
+            .is_some_and(|renaming| !self.settled(&renaming.status))
+        {
+            self.renaming = None;
+        }
+        if self
+            .menu
+            .as_ref()
+            .is_some_and(|status| self.column(status).is_none())
+        {
+            self.menu = None;
+        }
+    }
+
+    /// While a column is being removed, the board is asked for again a few
+    /// times, [`PREPARING_WAIT_MS`] apart: the server ends a removal left
+    /// halfway in a moment (D42). Once none is, the count starts again.
+    pub(crate) fn poll_retiring(&mut self, wait: Ticket) -> Option<(Ticket, u32)> {
+        if !self.has_retiring() {
+            self.retiring_reads = 0;
+            return None;
+        }
+        if self.retiring_reads >= RETIRING_READS {
+            return None;
+        }
+        self.retiring_reads += 1;
+        self.waiting = Some(wait);
+        Some((wait, PREPARING_WAIT_MS))
+    }
+
     pub fn can_rename(&self, status: &StatusId) -> bool {
         self.settled(status)
     }

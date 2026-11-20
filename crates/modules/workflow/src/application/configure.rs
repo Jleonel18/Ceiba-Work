@@ -2,8 +2,8 @@ use ceiba_kernel::{Clock, IdGenerator};
 
 use super::authorization::{Refusal, authorize};
 use super::ports::{
-    EventPublisher, ProjectAccess, SaveOutcome, StatusRetirement, StorageError, WorkflowAction,
-    WorkflowRepository,
+    EventPublisher, ProjectAccess, Retirement, SaveOutcome, StatusRetirement, StorageError,
+    WorkflowAction, WorkflowRepository,
 };
 use super::removal::{RemovalOutcome, ResumeStatusRemoval, ResumeStatusRemovalError};
 use crate::domain::{
@@ -141,10 +141,14 @@ where
             WorkflowAction::Configure,
         )
         .await??;
+        if let WorkflowChange::RemoveStatus { status } = change {
+            return self.remove(actor, project, workflow, status).await;
+        }
         let context = self.change(actor);
         let event = match change {
-            WorkflowChange::RemoveStatus { status } => {
-                return self.remove(actor, project, workflow, status).await;
+            // Handled above, without a context of its own.
+            WorkflowChange::RemoveStatus { .. } => {
+                return Err(WorkflowViolation::NotRetiring.into());
             }
             WorkflowChange::AddStatus { name, category } => {
                 workflow.add_status(StatusId::new(self.ids.generate()), &name, category, context)
@@ -199,9 +203,19 @@ where
             Ok(RemovalOutcome::NotRetiring(workflow)) if workflow.status(status).is_none() => {
                 Ok(workflow)
             }
-            Ok(RemovalOutcome::NotRetiring(_) | RemovalOutcome::Superseded) => {
-                Err(ConfigureWorkflowError::Changed)
+            // The status is there but no longer retiring with this mark:
+            // the reaction to `StatusRetiring` may have ended this removal
+            // first (hallazgo de la revisión del PR #42). Issues answers the
+            // same for the same mark, so it tells which way it ended.
+            Ok(RemovalOutcome::NotRetiring(_)) => {
+                match self.retirement.retire(project, status, mark).await? {
+                    Retirement::HasIssues => Err(ConfigureWorkflowError::StatusHasIssues),
+                    Retirement::Retired | Retirement::Superseded => {
+                        Err(ConfigureWorkflowError::Changed)
+                    }
+                }
             }
+            Ok(RemovalOutcome::Superseded) => Err(ConfigureWorkflowError::Changed),
             Err(ResumeStatusRemovalError::Changed) => Err(ConfigureWorkflowError::Changed),
             Err(ResumeStatusRemovalError::NotPrepared) => Err(ConfigureWorkflowError::NotPrepared),
             Err(ResumeStatusRemovalError::Storage(error)) => Err(error.into()),

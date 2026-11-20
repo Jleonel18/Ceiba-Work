@@ -203,7 +203,7 @@ El código del equipo se guarda legible en `ORGANIZATION`, porque el owner y los
 erDiagram
   PROJECT ||--o{ ISSUE : contiene
   PROJECT ||--o| ISSUE_COUNTER : numera
-  STATUS ||--o| STATUS_RETIREMENT : retira
+  STATUS |o--o| STATUS_RETIREMENT : retira
   STATUS ||--o{ ISSUE : clasifica
   SPRINT |o--o{ ISSUE : agrupa
   VERSION |o--o{ ISSUE : entrega

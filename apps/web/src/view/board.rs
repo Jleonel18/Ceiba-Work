@@ -230,12 +230,21 @@ pub fn BoardTab() -> impl IntoView {
             BoardNotice::NotAllowed => {
                 view! { <NoticeBox notice=move || t().not_allowed dot="dot signal"/> }.into_any()
             }
-            BoardNotice::HasIssues => {
-                view! { <NoticeBox notice=move || bt().has_issues dot="dot signal"/> }.into_any()
+            // The board is read again after these; if that read fails, the
+            // press reads it once more, as with a change meanwhile.
+            BoardNotice::HasIssues | BoardNotice::Retiring => view! {
+                <div class="notice-row">
+                    <NoticeBox
+                        notice=move || if notice == BoardNotice::HasIssues { bt().has_issues } else { bt().retiring_notice }
+                        dot="dot signal"/>
+                    {can_retry.then(|| view! {
+                        <button class="btn second small" type="button" on:click=move |_| store.send(Msg::RetryPressed)>
+                            {move || t().retry}
+                        </button>
+                    })}
+                </div>
             }
-            BoardNotice::Retiring => {
-                view! { <NoticeBox notice=move || bt().retiring_notice dot="dot signal"/> }.into_any()
-            }
+            .into_any(),
             // The press only reads the board again; it never re-sends the change.
             BoardNotice::Unreachable | BoardNotice::Unexpected => view! {
                 <div class="notice-row">
