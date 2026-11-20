@@ -14,6 +14,7 @@ use ceiba_issues::application::{CreateIssueError, CreatedIssue};
 use ceiba_issues::domain::{AccountId, IssueViolation, OrganizationId, ProjectId, TitleViolation};
 use ceiba_issues::testing::InMemoryIssueRepository;
 use cucumber::World;
+use cucumber::tag::Ext as _;
 use support::{
     FakeProjectAccess, FakeWorkflows, FixedClock, QueuedIdGenerator, RecordingEventPublisher,
 };
@@ -119,10 +120,35 @@ pub fn project_id(world: &IssuesWorld, key: &str) -> ProjectId {
 }
 
 fn main() {
+    // `--name` and `--tags` would replace the filter below instead of
+    // narrowing it, so they are taken out and applied inside it.
+    let mut cli = cucumber::cli::Opts::<_, _, _, cucumber::cli::Empty>::parsed();
+    let by_name = cli.re_filter.take();
+    let by_tags = cli.tags_filter.take();
     futures::executor::block_on(
         IssuesWorld::cucumber()
             // A step without a definition is a failure, not a silent skip.
             .fail_on_skipped()
-            .run_and_exit(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features")),
+            .with_cli(cli)
+            // `@pendiente`: scenarios written before the part of the story
+            // that makes them pass (BDD, CLAUDE.md); that part removes the tag.
+            .filter_run_and_exit(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features"),
+                move |feature, rule, scenario| {
+                    let tags = || {
+                        feature
+                            .tags
+                            .iter()
+                            .chain(rule.iter().flat_map(|rule| &rule.tags))
+                            .chain(&scenario.tags)
+                    };
+                    let chosen = match (&by_name, &by_tags) {
+                        (Some(name), _) => name.is_match(&scenario.name),
+                        (None, Some(tags_filter)) => tags_filter.eval(tags()),
+                        (None, None) => true,
+                    };
+                    chosen && !tags().any(|tag| tag == "pendiente")
+                },
+            ),
     );
 }

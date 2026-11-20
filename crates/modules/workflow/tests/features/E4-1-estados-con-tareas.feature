@@ -9,7 +9,9 @@ Característica: No se quita un estado mientras tenga tareas
   `workflow` no importa el dominio de `issues`: le pregunta si un estado
   tiene tareas con un puerto propio, que implementa la raíz de composición
   (D40). Cuentan las tareas del proyecto que se ven; las eliminadas (E4-8)
-  no. Para quitar un estado con tareas hay que moverlas antes (E4-3). El
+  no. Para que nadie cree una tarea en el estado mientras se quita, `issues`
+  cuenta y reserva el estado en la misma operación, y `workflow` libera la
+  reserva si no llega a guardar (D41). Para quitar un estado con tareas hay que moverlas antes (E4-3). El
   resto de reglas de quitar un estado (E5-1) no cambia: quitar un estado
   sigue pidiendo `ConfigureProject`, y un grupo no se queda sin estados ni
   se quita el estado hecho por defecto.
@@ -52,3 +54,51 @@ Característica: No se quita un estado mientras tenga tareas
     Dado que "luis" creó en el proyecto "APP" una tarea de tipo tarea con el título "Publicar la aplicación"
     Cuando "luis" quita el estado "Pendiente" del proyecto "APP"
     Entonces la operación se rechaza porque no tiene permiso
+    Y no se pidió a issues retirar ningún estado
+
+  # Reserva con issues (D41): issues cuenta las tareas y reserva el estado en
+  # la misma operación; workflow guarda después y libera la reserva si no
+  # llega a guardar.
+
+  Escenario: Quitar un estado lo reserva antes de guardar y no libera la reserva
+    Dado que el reloj marca "2026-11-20T10:00:00Z"
+    Cuando "marta" quita el estado "Pendiente" del proyecto "APP"
+    Entonces el flujo del proyecto "APP" tiene 3 estados
+    Y se pidió a issues retirar el estado "Pendiente" del proyecto "APP"
+    Y no se liberó la reserva
+
+  Escenario: Un estado que el dominio no deja quitar no se reserva
+    Cuando "marta" quita el estado "Hecho" del proyecto "APP"
+    Entonces la operación se rechaza porque es el estado hecho por defecto
+    Y no se pidió a issues retirar ningún estado
+
+  Escenario: Si otro admin está quitando el mismo estado, se rechaza
+    Dado que issues tiene reservado el estado "Pendiente" del proyecto "APP" por otra operación
+    Cuando "marta" quita el estado "Pendiente" del proyecto "APP"
+    Entonces la operación se rechaza porque el flujo cambió mientras tanto
+    Y el flujo del proyecto "APP" tiene 4 estados
+
+  Escenario: Si otro cambio del flujo se guarda antes, la reserva se libera
+    Dado que otro admin cambia el flujo del proyecto "APP" justo después de que "marta" reserve el estado "Pendiente"
+    Cuando "marta" quita el estado "Pendiente" del proyecto "APP"
+    Entonces la operación se rechaza porque el flujo cambió mientras tanto
+    Y se liberó la reserva del estado "Pendiente" del proyecto "APP"
+
+  Escenario: Si el plazo de la reserva pasa antes de guardar, no se guarda y se libera
+    Dado que issues concede la reserva del estado "Pendiente" del proyecto "APP" hasta el "2026-11-20T10:01:00Z"
+    Y que el reloj marca "2026-11-20T10:01:00Z" al guardar
+    Cuando "marta" quita el estado "Pendiente" del proyecto "APP"
+    Entonces la operación se rechaza porque el flujo cambió mientras tanto
+    Y el flujo del proyecto "APP" tiene 4 estados
+    Y no se emite el evento "StatusRemoved"
+    Y se liberó la reserva del estado "Pendiente" del proyecto "APP"
+
+  Escenario: Si la base falla al guardar, la reserva no se libera y caduca sola
+    Dado que la base falla al guardar el flujo del proyecto "APP"
+    Cuando "marta" quita el estado "Pendiente" del proyecto "APP"
+    Entonces la operación falla por la base
+    Y no se liberó la reserva
+
+  Escenario: Renombrar, cambiar de grupo u ordenar no reservan nada
+    Cuando "marta" renombra el estado "Pendiente" del proyecto "APP" a "Por revisar"
+    Entonces no se pidió a issues retirar ningún estado
