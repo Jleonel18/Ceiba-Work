@@ -9,7 +9,7 @@
 
 use ceiba_kernel::{Id, Timestamp};
 
-use crate::application::ports::{CreateOutcome, IssueRepository, SavedEdit};
+use crate::application::ports::{CreateOutcome, IssueRepository, SavedEdit, WriterObservation};
 use crate::domain::{
     AccountId, Creation, Issue, IssueDraft, IssueEdit, IssueEvent, IssueField, IssueId,
     IssueNumber, IssueType, NewIssue, OrganizationId, Priority, ProjectId, ProjectKey,
@@ -411,9 +411,9 @@ pub async fn an_edit_stores_its_events_with_the_issue<R: IssueRepository>(
     assert!(after.contains(&event.id()));
 }
 
-/// An instant at `second` of the same minute, for the copy of the writers.
-fn at(second: u32) -> Timestamp {
-    Timestamp::parse_rfc3339(&format!("2026-11-22T10:00:{second:02}.000Z")).unwrap()
+/// The number of a new question about the copy of the writers.
+async fn observe<R: IssueRepository>(repository: &R) -> WriterObservation {
+    repository.observe_writer().await.unwrap()
 }
 
 /// A creation whose writer the copy knows may not write in the project
@@ -429,20 +429,20 @@ pub async fn a_creation_by_someone_who_may_not_write_is_refused<R: IssueReposito
         AccountId::new(new_id()),
     );
     repository
-        .record_writer(project.id, writer, true, at(1))
+        .record_writer(project.id, writer, true, observe(repository).await)
         .await
         .unwrap();
     repository
-        .record_writer(project.id, former, true, at(2))
+        .record_writer(project.id, former, true, observe(repository).await)
         .await
         .unwrap();
     // Repeated, and then the answer changes: the last one counts.
     repository
-        .record_writer(project.id, former, false, at(3))
+        .record_writer(project.id, former, false, observe(repository).await)
         .await
         .unwrap();
     repository
-        .record_writer(project.id, former, false, at(4))
+        .record_writer(project.id, former, false, observe(repository).await)
         .await
         .unwrap();
     assert_eq!(
@@ -478,7 +478,7 @@ pub async fn the_copy_of_the_writers_is_per_project<R: IssueRepository>(reposito
     let (one, other) = (Project::new(), Project::new());
     let account = AccountId::new(new_id());
     repository
-        .record_writer(one.id, account, false, at(9))
+        .record_writer(one.id, account, false, observe(repository).await)
         .await
         .unwrap();
     assert!(matches!(
@@ -505,7 +505,7 @@ pub async fn an_edit_by_or_for_someone_who_may_not_write_is_refused<R: IssueRepo
     let edited = edited(&issue, &labels);
     let (actor, assignee) = (AccountId::new(new_id()), AccountId::new(new_id()));
     repository
-        .record_writer(project.id, assignee, false, at(5))
+        .record_writer(project.id, assignee, false, observe(repository).await)
         .await
         .unwrap();
     assert_eq!(
@@ -516,7 +516,7 @@ pub async fn an_edit_by_or_for_someone_who_may_not_write_is_refused<R: IssueRepo
         SavedEdit::NotAWriter(assignee)
     );
     repository
-        .record_writer(project.id, actor, false, at(6))
+        .record_writer(project.id, actor, false, observe(repository).await)
         .await
         .unwrap();
     assert_eq!(
@@ -529,11 +529,11 @@ pub async fn an_edit_by_or_for_someone_who_may_not_write_is_refused<R: IssueRepo
     assert_eq!(repository.find(issue.id()).await.unwrap().unwrap(), issue);
     // Back in the project: the edit is stored.
     repository
-        .record_writer(project.id, actor, true, at(7))
+        .record_writer(project.id, actor, true, observe(repository).await)
         .await
         .unwrap();
     repository
-        .record_writer(project.id, assignee, true, at(8))
+        .record_writer(project.id, assignee, true, observe(repository).await)
         .await
         .unwrap();
     assert_eq!(
@@ -546,17 +546,22 @@ pub async fn an_edit_by_or_for_someone_who_may_not_write_is_refused<R: IssueRepo
 }
 
 /// An answer of projects read earlier never replaces one read later in the
-/// copy of the writers, whatever order they are recorded in (D46).
+/// copy of the writers, whatever order they are recorded in (D46): the
+/// numbers of the questions decide, not the clocks.
 pub async fn an_older_answer_never_replaces_a_newer_one<R: IssueRepository>(repository: &R) {
     let project = Project::new();
     let account = AccountId::new(new_id());
+    // Two questions, numbered in the order they were asked.
+    let earlier = observe(repository).await;
+    let later = observe(repository).await;
+    assert!(earlier < later);
     repository
-        .record_writer(project.id, account, true, at(30))
+        .record_writer(project.id, account, true, later)
         .await
         .unwrap();
-    // Read before the one above, recorded after it: ignored.
+    // Asked first, recorded last: ignored.
     repository
-        .record_writer(project.id, account, false, at(20))
+        .record_writer(project.id, account, false, earlier)
         .await
         .unwrap();
     assert!(matches!(
@@ -566,9 +571,10 @@ pub async fn an_older_answer_never_replaces_a_newer_one<R: IssueRepository>(repo
             .unwrap(),
         CreateOutcome::Created(..)
     ));
-    // A newer one replaces it.
+    // A newer question replaces it.
+    let newer = observe(repository).await;
     repository
-        .record_writer(project.id, account, false, at(40))
+        .record_writer(project.id, account, false, newer)
         .await
         .unwrap();
     assert_eq!(
@@ -578,4 +584,14 @@ pub async fn an_older_answer_never_replaces_a_newer_one<R: IssueRepository>(repo
             .unwrap(),
         CreateOutcome::NotAWriter(account)
     );
+}
+
+/// Every question about the copy of the writers gets a greater number than
+/// the ones before, also when they are taken at the same time (D46).
+pub async fn the_questions_are_numbered_in_order<R: IssueRepository>(repository: &R) {
+    let first = observe(repository).await;
+    let (a, b) = futures::join!(observe(repository), observe(repository));
+    assert_ne!(a, b);
+    assert!(first < a && first < b);
+    assert!(observe(repository).await > a.max(b));
 }

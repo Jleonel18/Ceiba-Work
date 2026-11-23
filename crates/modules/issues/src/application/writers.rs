@@ -4,8 +4,6 @@
 //! that someone who lost the right to write while their change was under
 //! way is not saved once the copy knows it.
 
-use ceiba_kernel::Clock;
-
 use super::ports::{
     IssueAction, IssueRepository, ProjectAccess, ProjectPermission, ProjectWriters, StorageError,
 };
@@ -15,27 +13,22 @@ use crate::domain::{AccountId, OrganizationId, ProjectId};
 /// the account may write in the issues of the project. The reaction to the
 /// membership events of projects runs it; it reads the current answer and
 /// not the event, so the order in which the events arrive does not matter
-/// and repeating it changes nothing (D29). The answer is stamped with the
-/// instant before asking, so an answer read earlier never replaces one read
-/// later, whatever order the two are stored in.
-pub struct RecordWriter<'a, R, W, C> {
+/// and repeating it changes nothing (D29). The question takes a number from
+/// the store before asking ([`IssueRepository::observe_writer`]), so an
+/// answer read earlier never replaces one read later, whatever order the
+/// two are stored in and whatever the clocks of the processes say.
+pub struct RecordWriter<'a, R, W> {
     issues: &'a R,
     writers: &'a W,
-    clock: &'a C,
 }
 
-impl<'a, R, W, C> RecordWriter<'a, R, W, C>
+impl<'a, R, W> RecordWriter<'a, R, W>
 where
     R: IssueRepository,
     W: ProjectWriters,
-    C: Clock,
 {
-    pub fn new(issues: &'a R, writers: &'a W, clock: &'a C) -> Self {
-        Self {
-            issues,
-            writers,
-            clock,
-        }
+    pub fn new(issues: &'a R, writers: &'a W) -> Self {
+        Self { issues, writers }
     }
 
     pub async fn execute(
@@ -43,10 +36,10 @@ where
         project: ProjectId,
         account: AccountId,
     ) -> Result<(), StorageError> {
-        let observed_at = self.clock.now();
+        let observation = self.issues.observe_writer().await?;
         let may_write = self.writers.may_write(project, account).await?;
         self.issues
-            .record_writer(project, account, may_write, observed_at)
+            .record_writer(project, account, may_write, observation)
             .await
     }
 }
@@ -57,10 +50,9 @@ where
 /// the answer is `true`, so the save is tried once more. If it may not,
 /// the copy keeps saying so and the answer is `false`. Either way the copy
 /// learns what projects answers now.
-pub(crate) async fn may_write_now<R, A, C>(
+pub(crate) async fn may_write_now<R, A>(
     issues: &R,
     access: &A,
-    clock: &C,
     account: AccountId,
     organization: OrganizationId,
     project: ProjectId,
@@ -68,9 +60,8 @@ pub(crate) async fn may_write_now<R, A, C>(
 where
     R: IssueRepository,
     A: ProjectAccess,
-    C: Clock,
 {
-    let observed_at = clock.now();
+    let observation = issues.observe_writer().await?;
     let may_write = matches!(
         access
             .permission(account, organization, project, IssueAction::Write)
@@ -78,7 +69,7 @@ where
         ProjectPermission::Allowed { .. }
     );
     issues
-        .record_writer(project, account, may_write, observed_at)
+        .record_writer(project, account, may_write, observation)
         .await?;
     Ok(may_write)
 }

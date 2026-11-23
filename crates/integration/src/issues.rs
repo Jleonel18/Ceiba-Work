@@ -12,7 +12,7 @@ use ceiba_issues::domain::{
     AccountId, OrganizationId, ProjectId, ProjectKey, RetireAnswer, RetirementMark, Status,
     StatusId,
 };
-use ceiba_kernel::{Clock, EventHandler, HandlerError, Subscription};
+use ceiba_kernel::{EventHandler, HandlerError, Subscription};
 use ceiba_projects::application::ports::{OrganizationAccess, ProjectRepository};
 use ceiba_projects::application::{CheckProjectPermission, ProjectPermission as ProjectsAnswer};
 use ceiba_projects::domain::{
@@ -136,27 +136,21 @@ pub const PROJECT_WRITERS: Subscription = Subscription {
 /// organization reaches it through the `MemberRemoved` of the cleanup
 /// (D25).
 #[derive(Debug)]
-pub struct ProjectWritersReaction<R, W, C> {
+pub struct ProjectWritersReaction<R, W> {
     issues: R,
     writers: W,
-    clock: C,
 }
 
-impl<R, W, C> ProjectWritersReaction<R, W, C> {
-    pub fn new(issues: R, writers: W, clock: C) -> Self {
-        Self {
-            issues,
-            writers,
-            clock,
-        }
+impl<R, W> ProjectWritersReaction<R, W> {
+    pub fn new(issues: R, writers: W) -> Self {
+        Self { issues, writers }
     }
 }
 
-impl<R, W, C> EventHandler<ProjectEvent> for ProjectWritersReaction<R, W, C>
+impl<R, W> EventHandler<ProjectEvent> for ProjectWritersReaction<R, W>
 where
     R: IssueRepository + Sync,
     W: ProjectWriters + Sync,
-    C: Clock + Sync,
 {
     fn subscription(&self) -> Subscription {
         PROJECT_WRITERS
@@ -187,7 +181,7 @@ where
             // Not an event this subscriber asked for.
             ProjectEvent::ProjectCodeRegenerated { .. } => return Ok(()),
         };
-        RecordWriter::new(&self.issues, &self.writers, &self.clock)
+        RecordWriter::new(&self.issues, &self.writers)
             .execute(
                 ProjectId::new(project.as_id()),
                 AccountId::new(account.as_id()),

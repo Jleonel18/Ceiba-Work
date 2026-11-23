@@ -151,3 +151,10 @@ fn an_older_answer_never_replaces_a_newer_one() {
         &InMemoryIssueRepository::new(),
     ));
 }
+
+#[test]
+fn the_questions_are_numbered_in_order() {
+    block_on(contract::the_questions_are_numbered_in_order(
+        &InMemoryIssueRepository::new(),
+    ));
+}

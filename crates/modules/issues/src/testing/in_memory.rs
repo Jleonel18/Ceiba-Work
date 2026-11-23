@@ -3,9 +3,11 @@ use std::future::poll_fn;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Poll;
 
-use ceiba_kernel::{Id, Timestamp};
+use ceiba_kernel::Id;
 
-use crate::application::ports::{CreateOutcome, IssueRepository, SavedEdit, StorageError};
+use crate::application::ports::{
+    CreateOutcome, IssueRepository, SavedEdit, StorageError, WriterObservation,
+};
 use crate::domain::{
     AccountId, Issue, IssueDraft, IssueEvent, IssueId, IssueNumber, ProjectId, RetireAnswer,
     RetirementMark, StatusId, StatusRetirement,
@@ -36,8 +38,10 @@ struct State {
     /// The decisions about the statuses being removed (D42).
     retirements: HashMap<(ProjectId, StatusId), StatusRetirement>,
     /// The copy of the writers of each project (D46): whether each account
-    /// it knows of may write in it, and when that was asked.
-    writers: HashMap<(ProjectId, AccountId), (bool, Timestamp)>,
+    /// it knows of may write in it, and the number of the question.
+    writers: HashMap<(ProjectId, AccountId), (bool, WriterObservation)>,
+    /// The number of the last question about the copy of the writers.
+    observations: u64,
 }
 
 impl State {
@@ -197,18 +201,25 @@ impl IssueRepository for InMemoryIssueRepository {
         project: ProjectId,
         account: AccountId,
         may_write: bool,
-        observed_at: Timestamp,
+        observation: WriterObservation,
     ) -> Result<(), StorageError> {
         yield_now().await;
         // Under the same lock as the saves: never at the same time as one.
         let mut state = self.state();
         let known = state.writers.get(&(project, account));
-        if known.is_none_or(|(_, known_at)| *known_at <= observed_at) {
+        if known.is_none_or(|(_, known)| *known < observation) {
             state
                 .writers
-                .insert((project, account), (may_write, observed_at));
+                .insert((project, account), (may_write, observation));
         }
         Ok(())
+    }
+
+    async fn observe_writer(&self) -> Result<WriterObservation, StorageError> {
+        yield_now().await;
+        let mut state = self.state();
+        state.observations += 1;
+        Ok(WriterObservation::new(state.observations))
     }
 
     async fn retire(

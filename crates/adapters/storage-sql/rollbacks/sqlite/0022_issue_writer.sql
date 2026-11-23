@@ -4,5 +4,6 @@
 -- delivered again only if its rows of event_delivery go too.
 
 DROP TABLE issue_writer;
+DROP TABLE issue_writer_observation;
 DELETE FROM event_delivery WHERE subscriber = 'issues.project-writers';
 DELETE FROM event_failure WHERE subscriber = 'issues.project-writers';

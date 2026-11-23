@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use ceiba_issues::application::ports::{CreateOutcome, IssueRepository, SavedEdit, StorageError};
+use ceiba_issues::application::ports::{
+    CreateOutcome, IssueRepository, SavedEdit, StorageError, WriterObservation,
+};
 use ceiba_issues::domain::{
     AccountId, Issue, IssueDraft, IssueEvent, IssueId, ProjectId, RetireAnswer, RetirementMark,
     StatusId, StatusRetirement,
@@ -463,7 +465,7 @@ impl IssueRepository for PostgresIssueRepository {
         project: ProjectId,
         account: AccountId,
         may_write: bool,
-        observed_at: Timestamp,
+        observation: WriterObservation,
     ) -> Result<(), StorageError> {
         let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
         // First statement: the lock of the copy of the project, alone, so
@@ -474,21 +476,33 @@ impl IssueRepository for PostgresIssueRepository {
             .await
             .map_err(issue_storage_error)?;
         sqlx::query(
-            "INSERT INTO issue_writer (project_id, account_id, may_write, observed_at)
+            "INSERT INTO issue_writer (project_id, account_id, may_write, observation)
              VALUES ($1::uuid, $2::uuid, $3, $4)
              ON CONFLICT (project_id, account_id) DO UPDATE
-                 SET may_write = excluded.may_write, observed_at = excluded.observed_at
-                 WHERE issue_writer.observed_at <= excluded.observed_at",
+                 SET may_write = excluded.may_write, observation = excluded.observation
+                 WHERE issue_writer.observation < excluded.observation",
         )
         .bind(project.as_id().to_string())
         .bind(account.as_id().to_string())
         .bind(may_write)
-        .bind(timestamp_to_sql(observed_at))
+        .bind(i64::try_from(observation.get()).map_err(issue_storage_error)?)
         .execute(&mut *transaction)
         .await
         .map_err(issue_storage_error)?;
         transaction.commit().await.map_err(issue_storage_error)?;
         Ok(())
+    }
+
+    async fn observe_writer(&self) -> Result<WriterObservation, StorageError> {
+        // A sequence: two questions never get the same number, whatever
+        // process asks (D46).
+        let number: i64 = sqlx::query_scalar("SELECT nextval('issue_writer_observation')")
+            .fetch_one(&self.pool)
+            .await
+            .map_err(issue_storage_error)?;
+        Ok(WriterObservation::new(
+            u64::try_from(number).map_err(issue_storage_error)?,
+        ))
     }
 
     async fn retire(

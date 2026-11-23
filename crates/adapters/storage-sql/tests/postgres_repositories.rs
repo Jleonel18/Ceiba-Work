@@ -2971,3 +2971,12 @@ async fn issue_an_older_answer_never_replaces_a_newer_one() {
     issue_contract::an_older_answer_never_replaces_a_newer_one(&database.storage.issues()).await;
     database.drop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_the_questions_are_numbered_in_order() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::the_questions_are_numbered_in_order(&database.storage.issues()).await;
+    database.drop().await;
+}

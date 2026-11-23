@@ -299,10 +299,10 @@ async fn changes_role(
 async fn copy_knows_not_a_writer(world: &mut IssuesWorld, username: String, key: String) {
     let account = account(world, &username);
     let project = project_id(world, &key);
-    let now = ceiba_kernel::Clock::now(&world.clock);
+    let observation = world.issues.observe_writer().await.unwrap();
     world
         .issues
-        .record_writer(project, account, false, now)
+        .record_writer(project, account, false, observation)
         .await
         .unwrap();
 }
@@ -327,7 +327,7 @@ async fn demoted_right_after(
 async fn records_writer(world: &mut IssuesWorld, username: String, key: String) {
     let account = account(world, &username);
     let project = project_id(world, &key);
-    RecordWriter::new(&world.issues, &world.access, &world.clock)
+    RecordWriter::new(&world.issues, &world.access)
         .execute(project, account)
         .await
         .unwrap();

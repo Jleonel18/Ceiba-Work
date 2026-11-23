@@ -166,7 +166,6 @@ where
                         && may_write_now(
                             self.issues,
                             self.access,
-                            self.clock,
                             account,
                             organization,
                             project,
