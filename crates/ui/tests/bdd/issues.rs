@@ -632,6 +632,38 @@ fn sees_epic_points_error(world: &mut UiWorld) {
     );
 }
 
+#[when(
+    regex = r#"^otra persona cambia en el servidor la prioridad de la tarea "([^"]*)" a "([^"]*)"$"#
+)]
+fn someone_changes_priority(world: &mut UiWorld, key: String, priority: String) {
+    world.server.with_project("PC", |project| {
+        let stored = project
+            .issues
+            .iter_mut()
+            .find(|issue| issue.key == key)
+            .expect("the issue");
+        stored.priority = Some(priority_of(&priority));
+        stored.revision += 1;
+    });
+}
+
+#[then(regex = r"^la última edición se envió con la revisión (\d+)$")]
+fn last_edit_revision(world: &mut UiWorld, revision: u64) {
+    assert_eq!(last_edit(world).1.revision, revision);
+}
+
+#[then(regex = r#"^en el servidor la tarea "([^"]*)" conserva la prioridad "([^"]*)"$"#)]
+fn server_keeps_priority(world: &mut UiWorld, key: String, priority: String) {
+    world.server.with_project("PC", |project| {
+        let stored = project
+            .issues
+            .iter()
+            .find(|issue| issue.key == key)
+            .expect("the issue");
+        assert_eq!(stored.priority, Some(priority_of(&priority)));
+    });
+}
+
 #[then("el panel avisa de que alguien cambió la tarea")]
 fn sees_changed_meanwhile(world: &mut UiWorld) {
     assert_eq!(

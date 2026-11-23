@@ -444,8 +444,11 @@ impl App {
             return Vec::new();
         }
         let points = form.points_value().ok().flatten();
+        // The revision the form opened from, not the one a later read put on
+        // the board: with the latter, the values typed would overwrite what
+        // changed in between (E4-2).
         let edit = IssueEdit {
-            revision: issue.revision,
+            revision: form.revision,
             title: form.title.trim().to_owned(),
             description: (!form.description.is_empty()).then(|| form.description.clone()),
             parent: form.parent.clone(),
