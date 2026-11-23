@@ -117,11 +117,15 @@ pub fn spawn_event_delivery(storage: &PostgresStorage, waker: DeliveryWaker) -> 
         SystemClock,
         UuidV7Generator::new(SystemClock),
     ));
+    // The question goes through a pool of its own: the refresh asks while
+    // it holds the lock of the project, and the saves waiting for that
+    // lock may hold every connection of the main pool (D46).
+    let asking = storage.for_writer_questions();
     let writers = ReportingHandler::new(ProjectWritersReaction::new(
         storage.issues(),
         ProjectsIssueAccess::new(
-            storage.projects(),
-            IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
+            asking.projects(),
+            IdentityOrganizationAccess::new(asking.accounts(), asking.organizations()),
         ),
     ));
     tokio::spawn(async move {

@@ -142,10 +142,22 @@ async fn undo(pool: &PgPool, version: i64) -> Result<(), UndoMigrationError> {
     transaction.commit().await.map_err(storage)
 }
 
+/// Connections of the pool for the question of the reaction that refreshes
+/// the copy of the writers. The reaction refreshes one membership at a time,
+/// and a question reads with one connection at a time; one more covers a
+/// connection being replaced.
+const WRITER_QUESTION_CONNECTIONS: u32 = 2;
+
 /// A pool of connections to a PostgreSQL database with its schema up to date.
 #[derive(Debug, Clone)]
 pub struct PostgresStorage {
     pool: PgPool,
+    /// A small pool of its own for the question of the reaction that
+    /// refreshes the copy of the writers (D46): the refresh holds the lock
+    /// of the project on a connection of `pool` while it asks, and the
+    /// saves waiting for that lock hold connections of `pool` too. Asking
+    /// on these never waits for them.
+    writer_questions: PgPool,
 }
 
 impl PostgresStorage {
@@ -159,11 +171,17 @@ impl PostgresStorage {
             .map_err(storage_error)?
             .application_name(SERVER_APPLICATION);
         let pool = PgPoolOptions::new()
-            .connect_with(options)
+            .connect_with(options.clone())
             .await
             .map_err(storage_error)?;
         MIGRATOR.run(&pool).await.map_err(storage_error)?;
-        Ok(Self { pool })
+        let writer_questions = PgPoolOptions::new()
+            .max_connections(WRITER_QUESTION_CONNECTIONS)
+            .connect_lazy_with(options);
+        Ok(Self {
+            pool,
+            writer_questions,
+        })
     }
 
     /// Connects to the database of a `postgres://` URL, without migrating
@@ -242,10 +260,22 @@ impl PostgresStorage {
         PostgresWorkflowRepository::new(self.pool.clone())
     }
 
+    /// The same database, read through the pool kept for the question of
+    /// the reaction that refreshes the copy of the writers (D46). Only that
+    /// question uses it: anything else that waits on it takes the
+    /// connections the refresh needs.
+    pub fn for_writer_questions(&self) -> Self {
+        Self {
+            pool: self.writer_questions.clone(),
+            writer_questions: self.writer_questions.clone(),
+        }
+    }
+
     /// Closes every connection. Dropping the storage closes them too, but in
     /// the background; this waits until it is done.
     pub async fn close(self) {
         self.pool.close().await;
+        self.writer_questions.close().await;
     }
 }
 

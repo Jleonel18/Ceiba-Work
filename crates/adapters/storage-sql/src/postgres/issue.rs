@@ -471,7 +471,9 @@ impl IssueRepository for PostgresIssueRepository {
         // before asking until the answer is recorded (D46). Two refreshes of
         // the project never overlap, so the one recorded last asked last;
         // and the saves of the project wait, so a save sees every answer
-        // recorded before it. Asking runs on other connections of the pool.
+        // recorded before it. Asking runs on other connections: the server
+        // gives the question a pool of its own, which the saves waiting for
+        // this lock cannot fill.
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(writers_lock(project))
             .execute(&mut *transaction)
