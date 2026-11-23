@@ -12,7 +12,9 @@ use std::fmt;
 
 use ceiba_identity::application::ports::StorageError;
 
-/// Why a migration was not undone. Nothing changed in the database.
+/// Why a migration was not undone. Neither the migrations applied nor their
+/// data changed. In SQLite the journal mode may be left as `DELETE` when
+/// setting WAL again failed; the app sets WAL again when it opens the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UndoMigrationError {
     /// No script undoes that migration.
