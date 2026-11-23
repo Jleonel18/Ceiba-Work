@@ -244,3 +244,31 @@ async fn a_migration_applied_with_another_content_is_not_undone() {
         .await
         .unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_undone_while_the_app_has_the_file_open() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    // The app, with the database open in WAL.
+    let app = SqliteStorage::open(&path).await.unwrap();
+    issue_with_fields(&pool(&path).await).await;
+    match SqliteStorage::undo_migration(&path, ISSUE_WRITER).await {
+        Err(UndoMigrationError::InUse { .. }) => {}
+        other => panic!("expected the database in use, got {other:?}"),
+    }
+    let check = pool(&path).await;
+    assert_eq!(latest(&check).await, ISSUE_WRITER);
+    check.close().await;
+    app.close().await;
+    SqliteStorage::undo_migration(&path, ISSUE_WRITER)
+        .await
+        .unwrap();
+    let check = pool(&path).await;
+    assert_eq!(latest(&check).await, ISSUE_FIELDS);
+    // Back in WAL for the app.
+    let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
+        .fetch_one(&check)
+        .await
+        .unwrap();
+    assert_eq!(mode, "wal");
+}

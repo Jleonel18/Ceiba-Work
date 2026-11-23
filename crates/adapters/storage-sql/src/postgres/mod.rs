@@ -37,8 +37,8 @@ use crate::rollback::{self, UndoMigrationError};
 /// Versioned migrations of the PostgreSQL dialect, embedded in the binary.
 static MIGRATOR: Migrator = sqlx::migrate!("migrations/postgres");
 
-/// The name of the application of the connections of the server, which
-/// undoing a migration looks for (`application_name` in PostgreSQL).
+/// The name of the application of the connections of the server
+/// (`application_name` in PostgreSQL), so an operator recognizes them.
 pub const SERVER_APPLICATION: &str = "ceiba-server";
 
 /// The key of the advisory lock the migrator of sqlx takes on a database
@@ -103,16 +103,15 @@ async fn undo(pool: &PgPool, version: i64) -> Result<(), UndoMigrationError> {
         .execute(&mut *transaction)
         .await
         .map_err(storage)?;
-    // No server may be using the database: it would go on with a schema
-    // its binary does not expect. Its connections carry the name of the
-    // application ([`SERVER_APPLICATION`]); they are visible here when the
-    // same database user connects, as with the same CEIBA_DATABASE_URL.
+    // Nothing else may be using the database: a server would go on with a
+    // schema its binary does not expect, whatever its version or the name
+    // of its connections. Every other client connection counts, not only
+    // the ones named [`SERVER_APPLICATION`].
     let connections: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM pg_stat_activity
-         WHERE datname = current_database() AND application_name = $1
+         WHERE datname = current_database() AND backend_type = 'client backend'
            AND pid <> pg_backend_pid()",
     )
-    .bind(SERVER_APPLICATION)
     .fetch_one(&mut *transaction)
     .await
     .map_err(storage)?;

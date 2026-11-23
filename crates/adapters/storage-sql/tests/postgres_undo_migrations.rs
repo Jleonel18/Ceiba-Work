@@ -63,10 +63,9 @@ async fn fresh_database(prefix: &str) -> Option<(PgPool, String)> {
     Some((PgPool::connect_with(options).await.unwrap(), url))
 }
 
-/// Closes the pool and drops the database of a test, once its checks are
-/// done, so repeated runs leave nothing behind.
-async fn drop_database(pool: PgPool, url: &str) {
-    pool.close().await;
+/// Drops the database of a test once its checks are done, so repeated runs
+/// leave nothing behind. Its pools must be closed.
+async fn drop_database(url: &str) {
     let name = PgConnectOptions::from_str(url)
         .unwrap()
         .get_database()
@@ -80,6 +79,11 @@ async fn drop_database(pool: PgPool, url: &str) {
         .await
         .unwrap();
     admin.close().await;
+}
+
+/// A new pool on the database of a test.
+async fn reopen(url: &str) -> PgPool {
+    PgPool::connect(url).await.unwrap()
 }
 
 /// Every column, index and constraint of the tables, without the table of
@@ -158,11 +162,15 @@ async fn undo_all(url: &str) {
     }
 }
 
+// Undoing refuses while any other connection is open on the database, so
+// each test closes its own pool before undoing and opens another after.
+
 #[tokio::test(flavor = "multi_thread")]
 async fn each_undone_migration_leaves_the_schema_of_the_release_before() {
-    let Some((undone, url)) = fresh_database("undone").await else {
+    let Some((pool, url)) = fresh_database("undone").await else {
         return;
     };
+    pool.close().await;
     PostgresStorage::connect(&url).await.unwrap().close().await;
     for version in UNDOABLE {
         PostgresStorage::undo_migration(&url, version)
@@ -175,15 +183,18 @@ async fn each_undone_migration_leaves_the_schema_of_the_release_before() {
             .run(&before)
             .await
             .unwrap();
+        let undone = reopen(&url).await;
         assert_eq!(
             schema(&undone).await,
             schema(&before).await,
             "after undoing {version}"
         );
         assert_eq!(latest(&undone).await, version - 1);
-        drop_database(before, &before_url).await;
+        undone.close().await;
+        before.close().await;
+        drop_database(&before_url).await;
     }
-    drop_database(undone, &url).await;
+    drop_database(&url).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -215,11 +226,13 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
         .execute(&pool)
         .await
         .unwrap();
+    pool.close().await;
 
     undo_all(&url).await;
 
     // The release before E4-2 refuses a database with a migration it does
     // not know; this one it opens.
+    let pool = reopen(&url).await;
     release_before().run(&pool).await.unwrap();
     let title: String = sqlx::query_scalar("SELECT title FROM issue WHERE id = $1::uuid")
         .bind(ISSUE)
@@ -238,7 +251,8 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
             .await
             .unwrap();
     assert_eq!(priority, None);
-    drop_database(pool, &url).await;
+    pool.close().await;
+    drop_database(&url).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -246,6 +260,7 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
     let Some((pool, url)) = fresh_database("undo").await else {
         return;
     };
+    pool.close().await;
     PostgresStorage::connect(&url).await.unwrap().close().await;
 
     assert_eq!(
@@ -270,26 +285,35 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
             version: ISSUE_WRITER
         })
     );
-    drop_database(pool, &url).await;
+    drop_database(&url).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn nothing_is_undone_while_a_server_uses_the_database() {
-    let Some((pool, url)) = fresh_database("undo").await else {
+async fn nothing_is_undone_while_anything_uses_the_database() {
+    let Some((other, url)) = fresh_database("undo").await else {
         return;
     };
-    // A server connected to the database, as `ceiba-server` connects.
-    let server = PostgresStorage::connect(&url).await.unwrap();
-    // Its pool keeps at least the connection it migrated with.
+    PostgresStorage::connect(&url).await.unwrap().close().await;
+    // Any other connection, not only a server: here, a plain pool, as an
+    // older server or a console would have.
+    sqlx::query("SELECT 1").execute(&other).await.unwrap();
     match PostgresStorage::undo_migration(&url, ISSUE_WRITER).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
-        other => panic!("expected the database in use, got {other:?}"),
+        result => panic!("expected the database in use, got {result:?}"),
     }
-    assert_eq!(latest(&pool).await, ISSUE_WRITER);
+    other.close().await;
+    // A server connected to the database, as `ceiba-server` connects.
+    let server = PostgresStorage::connect(&url).await.unwrap();
+    match PostgresStorage::undo_migration(&url, ISSUE_WRITER).await {
+        Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
+        result => panic!("expected the database in use, got {result:?}"),
+    }
     server.close().await;
     PostgresStorage::undo_migration(&url, ISSUE_WRITER)
         .await
         .unwrap();
+    let pool = reopen(&url).await;
     assert_eq!(latest(&pool).await, ISSUE_FIELDS);
-    drop_database(pool, &url).await;
+    pool.close().await;
+    drop_database(&url).await;
 }

@@ -33,8 +33,8 @@ pub enum UndoMigrationError {
     Unknown {
         version: i64,
     },
-    /// A server is connected to the database: every instance has to be
-    /// stopped first.
+    /// Something else has the database open (a server, of any version, or
+    /// any other connection): every instance has to be stopped first.
     InUse {
         connections: i64,
     },
@@ -62,8 +62,8 @@ impl fmt::Display for UndoMigrationError {
             ),
             Self::InUse { connections } => write!(
                 formatter,
-                "{connections} connection(s) of ceiba-server are open on the database: \
-                 stop every instance first"
+                "{connections} other connection(s) are open on the database: \
+                 stop every instance and close them first"
             ),
             Self::Storage(error) => write!(formatter, "{}", error.message),
         }

@@ -129,7 +129,33 @@ impl SqliteStorage {
             .connect_with(options)
             .await
             .map_err(|error| UndoMigrationError::Storage(storage_error(error)))?;
-        let undone = undo(&pool, version).await;
+        let storage = |error: sqlx::Error| UndoMigrationError::Storage(storage_error(error));
+        // Leaving WAL is refused while another connection has the file
+        // open, and then the mode stays as it was: that tells that the app
+        // is still using the database. In WAL, an exclusive transaction
+        // would not keep its readers out.
+        let mode: Option<String> = match sqlx::query_scalar("PRAGMA journal_mode = DELETE")
+            .fetch_one(&pool)
+            .await
+        {
+            Ok(mode) => Some(mode),
+            // SQLITE_BUSY: another connection holds the file.
+            Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("5") => None,
+            Err(error) => {
+                pool.close().await;
+                return Err(storage(error));
+            }
+        };
+        let undone = if mode.is_some_and(|mode| mode.eq_ignore_ascii_case("delete")) {
+            let undone = undo(&pool, version).await;
+            sqlx::query("PRAGMA journal_mode = WAL")
+                .execute(&pool)
+                .await
+                .map_err(storage)?;
+            undone
+        } else {
+            Err(UndoMigrationError::InUse { connections: 1 })
+        };
         pool.close().await;
         undone
     }
