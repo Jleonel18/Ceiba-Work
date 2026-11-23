@@ -201,7 +201,7 @@ El texto JQL (en español o inglés) se compila a un árbol de consulta canónic
 
 ### Tiempo real
 
-El servidor publica los eventos de dominio por WebSocket. El cliente aplica sus cambios de forma optimista y los confirma o revierte al llegar la respuesta. Cada tarea lleva un número de revisión: si el cliente envía un cambio sobre una revisión vieja, el servidor fusiona cuando los campos no chocan y rechaza cuando sí. El orden por arrastre usa un rango fraccionario, que permite insertar entre dos tarjetas sin renumerar las demás.
+El servidor publica los eventos de dominio por WebSocket. El cliente aplica sus cambios de forma optimista y los confirma o revierte al llegar la respuesta. Cada tarea lleva un número de revisión: si el cliente envía un cambio sobre una revisión vieja, el servidor no fusiona nada y lo rechaza con `changed_meanwhile`. El cliente relee la tarea y concilia el formulario: un campo que la persona no tocó toma el valor nuevo, uno que escribió conserva lo escrito, y la persona vuelve a guardar desde la revisión nueva (D45). El orden por arrastre usa un rango fraccionario, que permite insertar entre dos tarjetas sin renumerar las demás.
 
 ## Interfaz
 
