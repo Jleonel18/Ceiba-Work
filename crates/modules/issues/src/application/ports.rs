@@ -11,6 +11,8 @@
 
 use std::future::Future;
 
+use ceiba_kernel::Timestamp;
+
 use crate::domain::{
     AccountId, Issue, IssueDraft, IssueEvent, IssueId, OrganizationId, ProjectId, ProjectKey,
     RetireAnswer, RetirementMark, Status, StatusId, StatusRetirement,
@@ -71,7 +73,9 @@ pub trait IssueRepository {
     /// In the same transaction it looks at the copy of the writers of the
     /// project (D46): if it knows that one of `writers` may not write in
     /// it, nothing is stored and it answers [`CreateOutcome::NotAWriter`]
-    /// with the first such account.
+    /// with the first such account. A recording of the copy for that
+    /// project waits for the save, so a refusal recorded after the check
+    /// counts as after the save.
     fn create(
         &self,
         draft: IssueDraft,
@@ -114,14 +118,21 @@ pub trait IssueRepository {
     ) -> impl Future<Output = Result<SavedEdit, StorageError>> + Send;
 
     /// Records in the copy of the writers whether the account may write in
-    /// the issues of the project now, as the projects module answered it
-    /// (D46). It replaces what the copy knew of that account in that
-    /// project; repeating it changes nothing.
+    /// the issues of the project, as the projects module answered it when
+    /// asked at `observed_at` (D46). It replaces what the copy knew of that
+    /// account in that project unless that was observed later: an answer
+    /// read earlier never replaces one read later, whatever order they are
+    /// stored in. Repeating it changes nothing.
+    ///
+    /// It never runs at the same time as a save that checks that project:
+    /// a save sees what was recorded before it, and what is recorded while a
+    /// save is under way waits for it.
     fn record_writer(
         &self,
         project: ProjectId,
         account: AccountId,
         may_write: bool,
+        observed_at: Timestamp,
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
 
     /// Retires the status for `mark` if no issue of the project that is seen
@@ -175,11 +186,13 @@ pub enum ProjectPermission {
 /// through this port; the composition root implements it with
 /// `CheckProjectPermission` (D26).
 ///
-/// The answer is true when it is asked. The save that follows does not ask
-/// again, but it looks at the copy of the writers of the project, in its
-/// own transaction (D46): once the copy knows that someone lost the right
-/// to write, nothing of theirs is saved. What happens between the loss and
-/// the moment the copy learns it counts as done before it (D40).
+/// The answer is true when it is asked. The save that follows looks at the
+/// copy of the writers of the project, in its own transaction (D46): once
+/// the copy knows that someone lost the right to write, nothing of theirs
+/// is saved. When the copy refuses, this is asked again, and if the answer
+/// is now yes the copy was out of date: it is corrected and the save is
+/// tried once more. What happens between the loss and the moment the copy
+/// learns it counts as done before it (D40).
 pub trait ProjectAccess {
     fn permission(
         &self,

@@ -197,6 +197,7 @@ fn the_reaction_records_what_projects_answers_now() {
         let reaction = ProjectWritersReaction::new(
             issues.clone(),
             ProjectsIssueAccess::new(projects, EveryoneWorks),
+            ceiba_kernel::SystemClock,
         );
         assert_eq!(reaction.subscription(), PROJECT_WRITERS);
         let project_id = ProjectId::new(project.id().as_id());

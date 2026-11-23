@@ -3,7 +3,7 @@ use std::future::poll_fn;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Poll;
 
-use ceiba_kernel::Id;
+use ceiba_kernel::{Id, Timestamp};
 
 use crate::application::ports::{CreateOutcome, IssueRepository, SavedEdit, StorageError};
 use crate::domain::{
@@ -36,18 +36,19 @@ struct State {
     /// The decisions about the statuses being removed (D42).
     retirements: HashMap<(ProjectId, StatusId), StatusRetirement>,
     /// The copy of the writers of each project (D46): whether each account
-    /// it knows of may write in it.
-    writers: HashMap<(ProjectId, AccountId), bool>,
+    /// it knows of may write in it, and when that was asked.
+    writers: HashMap<(ProjectId, AccountId), (bool, Timestamp)>,
 }
 
 impl State {
     /// The first of `writers` that the copy knows may not write in the
     /// project (D46).
     fn not_a_writer(&self, project: ProjectId, writers: &[AccountId]) -> Option<AccountId> {
-        writers
-            .iter()
-            .copied()
-            .find(|account| self.writers.get(&(project, *account)) == Some(&false))
+        writers.iter().copied().find(|account| {
+            self.writers
+                .get(&(project, *account))
+                .is_some_and(|(may_write, _)| !may_write)
+        })
     }
 }
 
@@ -88,7 +89,10 @@ impl InMemoryIssueRepository {
     /// What the copy of the writers knows of the account in the project
     /// (D46), if anything.
     pub fn writer(&self, project: ProjectId, account: AccountId) -> Option<bool> {
-        self.state().writers.get(&(project, account)).copied()
+        self.state()
+            .writers
+            .get(&(project, account))
+            .map(|(may_write, _)| *may_write)
     }
 
     /// The identifiers of every stored event.
@@ -193,9 +197,17 @@ impl IssueRepository for InMemoryIssueRepository {
         project: ProjectId,
         account: AccountId,
         may_write: bool,
+        observed_at: Timestamp,
     ) -> Result<(), StorageError> {
         yield_now().await;
-        self.state().writers.insert((project, account), may_write);
+        // Under the same lock as the saves: never at the same time as one.
+        let mut state = self.state();
+        let known = state.writers.get(&(project, account));
+        if known.is_none_or(|(_, known_at)| *known_at <= observed_at) {
+            state
+                .writers
+                .insert((project, account), (may_write, observed_at));
+        }
         Ok(())
     }
 

@@ -5,6 +5,7 @@ use ceiba_issues::domain::{
     AccountId, Issue, IssueDraft, IssueEvent, IssueId, ProjectId, RetireAnswer, RetirementMark,
     StatusId, StatusRetirement,
 };
+use ceiba_kernel::Timestamp;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
@@ -396,14 +397,21 @@ impl IssueRepository for SqliteIssueRepository {
         project: ProjectId,
         account: AccountId,
         may_write: bool,
+        observed_at: Timestamp,
     ) -> Result<(), StorageError> {
+        // One statement, so one write at a time with the saves (D46). The
+        // text of the instants orders as the instants do.
         sqlx::query(
-            "INSERT INTO issue_writer (project_id, account_id, may_write) VALUES (?1, ?2, ?3)
-             ON CONFLICT (project_id, account_id) DO UPDATE SET may_write = excluded.may_write",
+            "INSERT INTO issue_writer (project_id, account_id, may_write, observed_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (project_id, account_id) DO UPDATE
+                 SET may_write = excluded.may_write, observed_at = excluded.observed_at
+                 WHERE issue_writer.observed_at <= excluded.observed_at",
         )
         .bind(project.as_id().to_string())
         .bind(account.as_id().to_string())
         .bind(may_write)
+        .bind(timestamp_to_text(observed_at))
         .execute(&self.pool)
         .await
         .map_err(issue_storage_error)?;

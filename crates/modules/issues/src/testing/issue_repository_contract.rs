@@ -411,6 +411,11 @@ pub async fn an_edit_stores_its_events_with_the_issue<R: IssueRepository>(
     assert!(after.contains(&event.id()));
 }
 
+/// An instant at `second` of the same minute, for the copy of the writers.
+fn at(second: u32) -> Timestamp {
+    Timestamp::parse_rfc3339(&format!("2026-11-22T10:00:{second:02}.000Z")).unwrap()
+}
+
 /// A creation whose writer the copy knows may not write in the project
 /// stores nothing and spends no number (D46); one it does not know of, or
 /// knows may write, is stored.
@@ -424,20 +429,20 @@ pub async fn a_creation_by_someone_who_may_not_write_is_refused<R: IssueReposito
         AccountId::new(new_id()),
     );
     repository
-        .record_writer(project.id, writer, true)
+        .record_writer(project.id, writer, true, at(1))
         .await
         .unwrap();
     repository
-        .record_writer(project.id, former, true)
+        .record_writer(project.id, former, true, at(2))
         .await
         .unwrap();
     // Repeated, and then the answer changes: the last one counts.
     repository
-        .record_writer(project.id, former, false)
+        .record_writer(project.id, former, false, at(3))
         .await
         .unwrap();
     repository
-        .record_writer(project.id, former, false)
+        .record_writer(project.id, former, false, at(4))
         .await
         .unwrap();
     assert_eq!(
@@ -473,7 +478,7 @@ pub async fn the_copy_of_the_writers_is_per_project<R: IssueRepository>(reposito
     let (one, other) = (Project::new(), Project::new());
     let account = AccountId::new(new_id());
     repository
-        .record_writer(one.id, account, false)
+        .record_writer(one.id, account, false, at(9))
         .await
         .unwrap();
     assert!(matches!(
@@ -500,7 +505,7 @@ pub async fn an_edit_by_or_for_someone_who_may_not_write_is_refused<R: IssueRepo
     let edited = edited(&issue, &labels);
     let (actor, assignee) = (AccountId::new(new_id()), AccountId::new(new_id()));
     repository
-        .record_writer(project.id, assignee, false)
+        .record_writer(project.id, assignee, false, at(5))
         .await
         .unwrap();
     assert_eq!(
@@ -511,7 +516,7 @@ pub async fn an_edit_by_or_for_someone_who_may_not_write_is_refused<R: IssueRepo
         SavedEdit::NotAWriter(assignee)
     );
     repository
-        .record_writer(project.id, actor, false)
+        .record_writer(project.id, actor, false, at(6))
         .await
         .unwrap();
     assert_eq!(
@@ -524,11 +529,11 @@ pub async fn an_edit_by_or_for_someone_who_may_not_write_is_refused<R: IssueRepo
     assert_eq!(repository.find(issue.id()).await.unwrap().unwrap(), issue);
     // Back in the project: the edit is stored.
     repository
-        .record_writer(project.id, actor, true)
+        .record_writer(project.id, actor, true, at(7))
         .await
         .unwrap();
     repository
-        .record_writer(project.id, assignee, true)
+        .record_writer(project.id, assignee, true, at(8))
         .await
         .unwrap();
     assert_eq!(
@@ -537,5 +542,40 @@ pub async fn an_edit_by_or_for_someone_who_may_not_write_is_refused<R: IssueRepo
             .await
             .unwrap(),
         SavedEdit::Saved(Box::new(edited))
+    );
+}
+
+/// An answer of projects read earlier never replaces one read later in the
+/// copy of the writers, whatever order they are recorded in (D46).
+pub async fn an_older_answer_never_replaces_a_newer_one<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let account = AccountId::new(new_id());
+    repository
+        .record_writer(project.id, account, true, at(30))
+        .await
+        .unwrap();
+    // Read before the one above, recorded after it: ignored.
+    repository
+        .record_writer(project.id, account, false, at(20))
+        .await
+        .unwrap();
+    assert!(matches!(
+        repository
+            .create(project.draft(IssueType::Task, "Tarea", None), &[account])
+            .await
+            .unwrap(),
+        CreateOutcome::Created(..)
+    ));
+    // A newer one replaces it.
+    repository
+        .record_writer(project.id, account, false, at(40))
+        .await
+        .unwrap();
+    assert_eq!(
+        repository
+            .create(project.draft(IssueType::Task, "Tarea", None), &[account])
+            .await
+            .unwrap(),
+        CreateOutcome::NotAWriter(account)
     );
 }

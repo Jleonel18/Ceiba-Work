@@ -249,3 +249,23 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         })
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_undone_while_a_server_uses_the_database() {
+    let Some((pool, url)) = fresh_database("undo").await else {
+        return;
+    };
+    // A server connected to the database, as `ceiba-server` connects.
+    let server = PostgresStorage::connect(&url).await.unwrap();
+    // Its pool keeps at least the connection it migrated with.
+    match PostgresStorage::undo_migration(&url, ISSUE_WRITER).await {
+        Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
+        other => panic!("expected the database in use, got {other:?}"),
+    }
+    assert_eq!(latest(&pool).await, ISSUE_WRITER);
+    server.close().await;
+    PostgresStorage::undo_migration(&url, ISSUE_WRITER)
+        .await
+        .unwrap();
+    assert_eq!(latest(&pool).await, ISSUE_FIELDS);
+}

@@ -33,6 +33,11 @@ pub enum UndoMigrationError {
     Unknown {
         version: i64,
     },
+    /// A server is connected to the database: every instance has to be
+    /// stopped first.
+    InUse {
+        connections: i64,
+    },
     Storage(StorageError),
 }
 
@@ -54,6 +59,11 @@ impl fmt::Display for UndoMigrationError {
                 formatter,
                 "the migration {version} applied to this database is not the one this \
                  release knows"
+            ),
+            Self::InUse { connections } => write!(
+                formatter,
+                "{connections} connection(s) of ceiba-server are open on the database: \
+                 stop every instance first"
             ),
             Self::Storage(error) => write!(formatter, "{}", error.message),
         }

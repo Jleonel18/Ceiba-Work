@@ -299,18 +299,35 @@ async fn changes_role(
 async fn copy_knows_not_a_writer(world: &mut IssuesWorld, username: String, key: String) {
     let account = account(world, &username);
     let project = project_id(world, &key);
+    let now = ceiba_kernel::Clock::now(&world.clock);
     world
         .issues
-        .record_writer(project, account, false)
+        .record_writer(project, account, false, now)
         .await
         .unwrap();
+}
+
+/// The other half of the race of D46: projects lets the account write when
+/// it is asked, and takes it away right after.
+#[given(
+    expr = "que {string} le quita a {string} el permiso de escribir en el proyecto {string} justo después de que se le pregunte"
+)]
+async fn demoted_right_after(
+    world: &mut IssuesWorld,
+    _admin: String,
+    username: String,
+    key: String,
+) {
+    let account = account(world, &username);
+    let project = project_id(world, &key);
+    world.access.demote_after_next_question(account, project);
 }
 
 #[when(expr = "issues registra lo que projects dice ahora de {string} en el proyecto {string}")]
 async fn records_writer(world: &mut IssuesWorld, username: String, key: String) {
     let account = account(world, &username);
     let project = project_id(world, &key);
-    RecordWriter::new(&world.issues, &world.access)
+    RecordWriter::new(&world.issues, &world.access, &world.clock)
         .execute(project, account)
         .await
         .unwrap();

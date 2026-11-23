@@ -144,3 +144,10 @@ fn an_edit_by_or_for_someone_who_may_not_write_is_refused() {
         ),
     );
 }
+
+#[test]
+fn an_older_answer_never_replaces_a_newer_one() {
+    block_on(contract::an_older_answer_never_replaces_a_newer_one(
+        &InMemoryIssueRepository::new(),
+    ));
+}

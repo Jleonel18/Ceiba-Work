@@ -2962,3 +2962,12 @@ async fn issue_an_edit_by_or_for_someone_who_may_not_write_is_refused() {
     .await;
     database.drop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_older_answer_never_replaces_a_newer_one() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::an_older_answer_never_replaces_a_newer_one(&database.storage.issues()).await;
+    database.drop().await;
+}

@@ -14,7 +14,9 @@ mod workflow;
 use ceiba_identity::application::ports::StorageError;
 use ceiba_kernel::Timestamp;
 use sqlx::migrate::Migrator;
-use sqlx::postgres::PgPoolOptions;
+use std::str::FromStr;
+
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgPool, Row as _};
 use time::OffsetDateTime;
 
@@ -34,6 +36,32 @@ use crate::rollback::{self, UndoMigrationError};
 
 /// Versioned migrations of the PostgreSQL dialect, embedded in the binary.
 static MIGRATOR: Migrator = sqlx::migrate!("migrations/postgres");
+
+/// The name of the application of the connections of the server, which
+/// undoing a migration looks for (`application_name` in PostgreSQL).
+pub const SERVER_APPLICATION: &str = "ceiba-server";
+
+/// The key of the advisory lock the migrator of sqlx takes on a database
+/// while it migrates it: the same computation as `sqlx-postgres` (the
+/// CRC-32 of the name of the database times a constant), so that undoing a
+/// migration and a migration at startup never run at the same time.
+fn migrate_lock_id(database: &str) -> i64 {
+    0x3d32_ad9e * i64::from(crc32(database.as_bytes()))
+}
+
+/// CRC-32 (ISO-HDLC, the one of zip and Ethernet), bit by bit: it runs once
+/// per undo, so a table is not worth it.
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffff_u32;
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+        }
+    }
+    !crc
+}
 
 /// The scripts that undo a migration of this dialect, by its number
 /// (`rollbacks/postgres/`).
@@ -63,6 +91,34 @@ async fn undo(pool: &PgPool, version: i64) -> Result<(), UndoMigrationError> {
         .ok_or(UndoMigrationError::NotUndoable { version })?;
     let storage = |error: sqlx::Error| UndoMigrationError::Storage(storage_error(error));
     let mut transaction = pool.begin().await.map_err(storage)?;
+    // First: the lock the migrator of sqlx takes while it migrates, so a
+    // server starting now waits for this, and this for a migration under
+    // way.
+    let database: String = sqlx::query_scalar("SELECT current_database()")
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(storage)?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(migrate_lock_id(&database))
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage)?;
+    // No server may be using the database: it would go on with a schema
+    // its binary does not expect. Its connections carry the name of the
+    // application ([`SERVER_APPLICATION`]); they are visible here when the
+    // same database user connects, as with the same CEIBA_DATABASE_URL.
+    let connections: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity
+         WHERE datname = current_database() AND application_name = $1
+           AND pid <> pg_backend_pid()",
+    )
+    .bind(SERVER_APPLICATION)
+    .fetch_one(&mut *transaction)
+    .await
+    .map_err(storage)?;
+    if connections > 0 {
+        return Err(UndoMigrationError::InUse { connections });
+    }
     let applied = sqlx::query("SELECT version, checksum FROM _sqlx_migrations WHERE success")
         .fetch_all(&mut *transaction)
         .await
@@ -95,8 +151,13 @@ impl PostgresStorage {
     /// pending migrations. It refuses a database whose schema is newer than
     /// the one this version knows.
     pub async fn connect(url: &str) -> Result<Self, StorageError> {
+        // Named, so that undoing a migration sees that a server is using
+        // the database.
+        let options = PgConnectOptions::from_str(url)
+            .map_err(storage_error)?
+            .application_name(SERVER_APPLICATION);
         let pool = PgPoolOptions::new()
-            .connect(url)
+            .connect_with(options)
             .await
             .map_err(storage_error)?;
         MIGRATOR.run(&pool).await.map_err(storage_error)?;
@@ -108,11 +169,15 @@ impl PostgresStorage {
     /// the release before it without restoring a copy. Every instance of
     /// the server must be stopped first.
     pub async fn undo_migration(url: &str, version: i64) -> Result<(), UndoMigrationError> {
+        let storage = |error: sqlx::Error| UndoMigrationError::Storage(storage_error(error));
+        let options = PgConnectOptions::from_str(url)
+            .map_err(storage)?
+            .application_name("ceiba-server undo-migration");
         let pool = PgPoolOptions::new()
             .max_connections(1)
-            .connect(url)
+            .connect_with(options)
             .await
-            .map_err(|error| UndoMigrationError::Storage(storage_error(error)))?;
+            .map_err(storage)?;
         let undone = undo(&pool, version).await;
         pool.close().await;
         undone
@@ -221,6 +286,16 @@ fn timestamp_from_sql(instant: OffsetDateTime) -> Result<Timestamp, StorageError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_crc_is_the_one_of_sqlx() {
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+        assert_eq!(crc32(b""), 0);
+        assert_eq!(
+            migrate_lock_id("ceiba"),
+            0x3d32_ad9e * i64::from(crc32(b"ceiba"))
+        );
+    }
 
     #[test]
     fn the_hash_is_fnv1a() {

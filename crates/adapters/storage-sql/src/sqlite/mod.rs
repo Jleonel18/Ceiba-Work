@@ -63,7 +63,8 @@ async fn undo(pool: &SqlitePool, version: i64) -> Result<(), UndoMigrationError>
         })
         .ok_or(UndoMigrationError::NotUndoable { version })?;
     let storage = |error: sqlx::Error| UndoMigrationError::Storage(storage_error(error));
-    let mut transaction = pool.begin().await.map_err(storage)?;
+    // Exclusive: nothing else reads or writes the file meanwhile.
+    let mut transaction = pool.begin_with("BEGIN EXCLUSIVE").await.map_err(storage)?;
     let applied = sqlx::query("SELECT version, checksum FROM _sqlx_migrations WHERE success")
         .fetch_all(&mut *transaction)
         .await

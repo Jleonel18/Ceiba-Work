@@ -40,7 +40,11 @@ La API queda en `http://127.0.0.1:8080/api/v1` (decisión D27). Variables de ent
 
 Un valor no válido detiene el servidor al arrancar con un mensaje que dice qué variable falla.
 
-Para volver a la versión anterior tras una actualización sin restaurar una copia, se detienen todas las instancias y se deshace la última migración con la misma `CEIBA_DATABASE_URL` (procedimiento en [docs/arquitectura.md](docs/arquitectura.md#actualizar-y-volver-atrás)):
+Para volver a la versión anterior tras una actualización sin restaurar una copia, se detienen todas las instancias y se deshacen, con la misma `CEIBA_DATABASE_URL`, todas las migraciones que la versión anterior no conoce, de la más reciente a la más antigua. Deshacer una migración borra lo escrito en lo que ella añadió (procedimiento en [docs/arquitectura.md](docs/arquitectura.md#actualizar-y-volver-atrás)). Por ejemplo, para volver a la versión anterior a E4-2:
+
+```bash
+CEIBA_DATABASE_URL=postgres://… cargo run -p ceiba-server -- undo-migration 22
+```
 
 ```bash
 CEIBA_DATABASE_URL=postgres://… cargo run -p ceiba-server -- undo-migration 21

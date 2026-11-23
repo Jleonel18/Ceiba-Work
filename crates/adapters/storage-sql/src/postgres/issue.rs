@@ -11,7 +11,7 @@ use sqlx::{PgPool, Postgres, Row, Transaction};
 use time::OffsetDateTime;
 
 use super::account::insert_event_row;
-use super::{timestamp_from_sql, timestamp_to_sql};
+use super::{advisory_lock_key, timestamp_from_sql, timestamp_to_sql};
 use crate::error::issue_storage_error;
 use crate::event_row::issue_event_row;
 use crate::issue_row::{
@@ -182,10 +182,33 @@ async fn replace_labels(
     Ok(())
 }
 
+/// The key of the advisory lock of the copy of the writers of a project
+/// (D46). A save that checks the copy holds it shared, and recording in the
+/// copy holds it alone: a recording waits for the saves under way, and a
+/// save sees every recording committed before it, also of an account the
+/// copy did not know of (a row lock would not cover a row that is not
+/// there).
+fn writers_lock(project: ProjectId) -> i64 {
+    advisory_lock_key("issue_writer", &project.as_id().to_string())
+}
+
+/// Takes the lock of the copy of the writers of the project, shared, as the
+/// first statement of a save.
+async fn share_writers_lock(
+    transaction: &mut Transaction<'_, Postgres>,
+    project: ProjectId,
+) -> Result<(), StorageError> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+        .bind(writers_lock(project))
+        .execute(&mut **transaction)
+        .await
+        .map_err(issue_storage_error)?;
+    Ok(())
+}
+
 /// The first of `writers` that the copy of the writers of the project knows
-/// may not write in it (D46), read inside `transaction`. The rows read are
-/// locked until the commit, so a change of the copy waits for this save and
-/// the save sees any change committed before it.
+/// may not write in it (D46), read inside `transaction`, which holds the
+/// lock of the copy of that project ([`share_writers_lock`]).
 async fn not_a_writer(
     transaction: &mut Transaction<'_, Postgres>,
     project: ProjectId,
@@ -194,8 +217,7 @@ async fn not_a_writer(
     for account in writers {
         let may_write: Option<bool> = sqlx::query_scalar(
             "SELECT may_write FROM issue_writer
-             WHERE project_id = $1::uuid AND account_id = $2::uuid
-             FOR SHARE",
+             WHERE project_id = $1::uuid AND account_id = $2::uuid",
         )
         .bind(project.as_id().to_string())
         .bind(account.as_id().to_string())
@@ -298,7 +320,9 @@ impl IssueRepository for PostgresIssueRepository {
         writers: &[AccountId],
     ) -> Result<CreateOutcome, StorageError> {
         let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
-        // First statement: creates the counter with the first issue or
+        // First statement: the lock of the copy of the writers (D46).
+        share_writers_lock(&mut transaction, draft.project_id()).await?;
+        // Then: creates the counter with the first issue or
         // advances it, which locks the project until the commit (D40), and
         // answers the number this issue takes.
         let number: i64 = sqlx::query_scalar(
@@ -387,6 +411,8 @@ impl IssueRepository for PostgresIssueRepository {
         writers: &[AccountId],
     ) -> Result<SavedEdit, StorageError> {
         let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
+        // First statement: the lock of the copy of the writers (D46).
+        share_writers_lock(&mut transaction, issue.project_id()).await?;
         let points = issue.points().map(|points| i64::from(points.get()));
         let updated = sqlx::query(
             "UPDATE issue
@@ -437,18 +463,31 @@ impl IssueRepository for PostgresIssueRepository {
         project: ProjectId,
         account: AccountId,
         may_write: bool,
+        observed_at: Timestamp,
     ) -> Result<(), StorageError> {
+        let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
+        // First statement: the lock of the copy of the project, alone, so
+        // this waits for the saves under way (D46).
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(writers_lock(project))
+            .execute(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?;
         sqlx::query(
-            "INSERT INTO issue_writer (project_id, account_id, may_write)
-             VALUES ($1::uuid, $2::uuid, $3)
-             ON CONFLICT (project_id, account_id) DO UPDATE SET may_write = excluded.may_write",
+            "INSERT INTO issue_writer (project_id, account_id, may_write, observed_at)
+             VALUES ($1::uuid, $2::uuid, $3, $4)
+             ON CONFLICT (project_id, account_id) DO UPDATE
+                 SET may_write = excluded.may_write, observed_at = excluded.observed_at
+                 WHERE issue_writer.observed_at <= excluded.observed_at",
         )
         .bind(project.as_id().to_string())
         .bind(account.as_id().to_string())
         .bind(may_write)
-        .execute(&self.pool)
+        .bind(timestamp_to_sql(observed_at))
+        .execute(&mut *transaction)
         .await
         .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
         Ok(())
     }
 

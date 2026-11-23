@@ -5,6 +5,7 @@ use super::ports::{
     EventPublisher, IssueAction, IssueRepository, ProjectAccess, ProjectPermission, SavedEdit,
     StorageError,
 };
+use super::writers::may_write_now;
 use crate::domain::{
     AccountId, IssueEdit, IssueEvent, IssueId, IssueViolation, OrganizationId, Priority, ProjectId,
 };
@@ -194,11 +195,38 @@ where
                 occurred_at: now,
             })
             .collect();
-        let issue = match self
-            .issues
-            .edit(edited.issue, command.expected_revision, &events, &writers)
-            .await?
-        {
+        // A refusal of a copy out of date is corrected by asking projects
+        // again, and the save is tried once more for that account (D46).
+        let mut rechecked: Vec<AccountId> = Vec::new();
+        let saved = loop {
+            match self
+                .issues
+                .edit(
+                    edited.issue.clone(),
+                    command.expected_revision,
+                    &events,
+                    &writers,
+                )
+                .await?
+            {
+                SavedEdit::NotAWriter(account)
+                    if !rechecked.contains(&account)
+                        && may_write_now(
+                            self.issues,
+                            self.access,
+                            self.clock,
+                            account,
+                            organization,
+                            project,
+                        )
+                        .await? =>
+                {
+                    rechecked.push(account);
+                }
+                saved => break saved,
+            }
+        };
+        let issue = match saved {
             SavedEdit::Saved(issue) => *issue,
             SavedEdit::Stale => return Err(EditIssueError::ChangedMeanwhile),
             // The actor first: whoever lost the right to write learns it

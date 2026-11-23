@@ -112,19 +112,29 @@ Característica: Editar los campos de una tarea
     Y la operación se rechaza porque la tarea cambió mientras tanto
 
   Escenario: Quien pierde el permiso mientras edita no guarda la edición
-    # projects todavía le dejaba escribir al preguntarle, pero la copia de
-    # los escritores de issues ya sabe que no puede (D46).
-    Dado que la copia de issues ya sabe que "luis" no puede escribir en el proyecto "PC"
+    # projects todavía le dejaba escribir al preguntarle, pero se lo quitó
+    # justo después y la copia de los escritores de issues ya lo sabe (D46).
+    Dado que "marta" le quita a "luis" el permiso de escribir en el proyecto "PC" justo después de que se le pregunte
+    Y que la copia de issues ya sabe que "luis" no puede escribir en el proyecto "PC"
     Cuando "luis" edita la tarea "PC-2" y le pone la prioridad "alta" y 3 puntos
     Entonces la operación se rechaza porque no tiene permiso
     Y la tarea "PC-2" está en la revisión 1
     Y no se emite el evento "IssueFieldChanged"
 
   Escenario: El asignado que pierde el permiso mientras se edita no queda asignado
-    Dado que la copia de issues ya sabe que "marta" no puede escribir en el proyecto "PC"
+    Dado que "luis" le quita a "marta" el permiso de escribir en el proyecto "PC" justo después de que se le pregunte
+    Y que la copia de issues ya sabe que "marta" no puede escribir en el proyecto "PC"
     Cuando "luis" edita la tarea "PC-2" y le asigna a "marta"
     Entonces la operación se rechaza porque el asignado no puede escribir
     Y la tarea "PC-2" está en la revisión 1
+
+  Escenario: Una copia desactualizada no impide editar a quien sí puede
+    Dado que la copia de issues ya sabe que "luis" no puede escribir en el proyecto "PC"
+    Y que la copia de issues ya sabe que "marta" no puede escribir en el proyecto "PC"
+    Cuando "luis" edita la tarea "PC-2" y le asigna a "marta"
+    Entonces la tarea "PC-2" está asignada a "marta"
+    Y la copia de issues sabe que "luis" puede escribir en el proyecto "PC"
+    Y la copia de issues sabe que "marta" puede escribir en el proyecto "PC"
 
   Escenario: La copia de los escritores sigue lo que dice projects
     Cuando "marta" cambia el papel de "luis" en el proyecto "PC" a solo lectura

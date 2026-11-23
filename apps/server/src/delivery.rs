@@ -123,6 +123,7 @@ pub fn spawn_event_delivery(storage: &PostgresStorage, waker: DeliveryWaker) -> 
             storage.projects(),
             IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
         ),
+        SystemClock,
     ));
     tokio::spawn(async move {
         loop {
