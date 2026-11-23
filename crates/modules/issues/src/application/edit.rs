@@ -80,7 +80,7 @@ pub struct EditIssue<'a, R, A, E, C, G> {
 impl<'a, R, A, E, C, G> EditIssue<'a, R, A, E, C, G>
 where
     R: IssueRepository,
-    A: ProjectAccess,
+    A: ProjectAccess + Sync,
     E: EventPublisher,
     C: Clock,
     G: IdGenerator,

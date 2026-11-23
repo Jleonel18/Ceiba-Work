@@ -13,10 +13,10 @@ use crate::domain::{AccountId, OrganizationId, ProjectId};
 /// the account may write in the issues of the project. The reaction to the
 /// membership events of projects runs it; it reads the current answer and
 /// not the event, so the order in which the events arrive does not matter
-/// and repeating it changes nothing (D29). The question takes a number from
-/// the store before asking ([`IssueRepository::observe_writer`]), so an
-/// answer read earlier never replaces one read later, whatever order the
-/// two are stored in and whatever the clocks of the processes say.
+/// and repeating it changes nothing (D29). The question and the record run
+/// with the copy of the project held alone
+/// ([`IssueRepository::refresh_writer`]), so an answer read earlier never
+/// replaces one read later.
 pub struct RecordWriter<'a, R, W> {
     issues: &'a R,
     writers: &'a W,
@@ -25,7 +25,7 @@ pub struct RecordWriter<'a, R, W> {
 impl<'a, R, W> RecordWriter<'a, R, W>
 where
     R: IssueRepository,
-    W: ProjectWriters,
+    W: ProjectWriters + Sync,
 {
     pub fn new(issues: &'a R, writers: &'a W) -> Self {
         Self { issues, writers }
@@ -36,11 +36,35 @@ where
         project: ProjectId,
         account: AccountId,
     ) -> Result<(), StorageError> {
-        let observation = self.issues.observe_writer().await?;
-        let may_write = self.writers.may_write(project, account).await?;
         self.issues
-            .record_writer(project, account, may_write, observation)
-            .await
+            .refresh_writer(project, account, self.writers)
+            .await?;
+        Ok(())
+    }
+}
+
+/// The question of [`may_write_now`]: what projects answers to the
+/// account about writing in the project, in its organization.
+struct AccessWriters<'a, A> {
+    access: &'a A,
+    organization: OrganizationId,
+}
+
+impl<A> ProjectWriters for AccessWriters<'_, A>
+where
+    A: ProjectAccess + Sync,
+{
+    async fn may_write(
+        &self,
+        project: ProjectId,
+        account: AccountId,
+    ) -> Result<bool, StorageError> {
+        Ok(matches!(
+            self.access
+                .permission(account, self.organization, project, IssueAction::Write)
+                .await?,
+            ProjectPermission::Allowed { .. }
+        ))
     }
 }
 
@@ -49,7 +73,8 @@ where
 /// stored out of order, or an account reactivated): it is corrected and
 /// the answer is `true`, so the save is tried once more. If it may not,
 /// the copy keeps saying so and the answer is `false`. Either way the copy
-/// learns what projects answers now.
+/// learns what projects answers now, with the copy of the project held
+/// alone like any refresh.
 pub(crate) async fn may_write_now<R, A>(
     issues: &R,
     access: &A,
@@ -59,17 +84,16 @@ pub(crate) async fn may_write_now<R, A>(
 ) -> Result<bool, StorageError>
 where
     R: IssueRepository,
-    A: ProjectAccess,
+    A: ProjectAccess + Sync,
 {
-    let observation = issues.observe_writer().await?;
-    let may_write = matches!(
-        access
-            .permission(account, organization, project, IssueAction::Write)
-            .await?,
-        ProjectPermission::Allowed { .. }
-    );
     issues
-        .record_writer(project, account, may_write, observation)
-        .await?;
-    Ok(may_write)
+        .refresh_writer(
+            project,
+            account,
+            &AccessWriters {
+                access,
+                organization,
+            },
+        )
+        .await
 }

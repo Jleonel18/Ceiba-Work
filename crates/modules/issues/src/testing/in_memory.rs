@@ -6,7 +6,7 @@ use std::task::Poll;
 use ceiba_kernel::Id;
 
 use crate::application::ports::{
-    CreateOutcome, IssueRepository, SavedEdit, StorageError, WriterObservation,
+    CreateOutcome, IssueRepository, ProjectWriters, SavedEdit, StorageError,
 };
 use crate::domain::{
     AccountId, Issue, IssueDraft, IssueEvent, IssueId, IssueNumber, ProjectId, RetireAnswer,
@@ -38,21 +38,18 @@ struct State {
     /// The decisions about the statuses being removed (D42).
     retirements: HashMap<(ProjectId, StatusId), StatusRetirement>,
     /// The copy of the writers of each project (D46): whether each account
-    /// it knows of may write in it, and the number of the question.
-    writers: HashMap<(ProjectId, AccountId), (bool, WriterObservation)>,
-    /// The number of the last question about the copy of the writers.
-    observations: u64,
+    /// it knows of may write in it.
+    writers: HashMap<(ProjectId, AccountId), bool>,
 }
 
 impl State {
     /// The first of `writers` that the copy knows may not write in the
     /// project (D46).
     fn not_a_writer(&self, project: ProjectId, writers: &[AccountId]) -> Option<AccountId> {
-        writers.iter().copied().find(|account| {
-            self.writers
-                .get(&(project, *account))
-                .is_some_and(|(may_write, _)| !may_write)
-        })
+        writers
+            .iter()
+            .copied()
+            .find(|account| self.writers.get(&(project, *account)) == Some(&false))
     }
 }
 
@@ -61,6 +58,9 @@ impl State {
 #[derive(Debug, Clone, Default)]
 pub struct InMemoryIssueRepository {
     state: Arc<Mutex<State>>,
+    /// Held by a refresh of the copy of the writers from before it asks
+    /// until it records, and by the saves, which take it first (D46).
+    copy: Arc<futures::lock::Mutex<()>>,
 }
 
 impl InMemoryIssueRepository {
@@ -93,10 +93,7 @@ impl InMemoryIssueRepository {
     /// What the copy of the writers knows of the account in the project
     /// (D46), if anything.
     pub fn writer(&self, project: ProjectId, account: AccountId) -> Option<bool> {
-        self.state()
-            .writers
-            .get(&(project, account))
-            .map(|(may_write, _)| *may_write)
+        self.state().writers.get(&(project, account)).copied()
     }
 
     /// The identifiers of every stored event.
@@ -111,6 +108,7 @@ impl IssueRepository for InMemoryIssueRepository {
         draft: IssueDraft,
         writers: &[AccountId],
     ) -> Result<CreateOutcome, StorageError> {
+        let _copy = self.copy.lock().await;
         yield_now().await;
         // One lock for the decision, the counter, the issue and the event:
         // one transaction, never at the same time as a retirement.
@@ -167,6 +165,7 @@ impl IssueRepository for InMemoryIssueRepository {
         events: &[IssueEvent],
         writers: &[AccountId],
     ) -> Result<SavedEdit, StorageError> {
+        let _copy = self.copy.lock().await;
         yield_now().await;
         // One lock for the revision, the issue and its events: one
         // transaction (E4-2).
@@ -196,30 +195,19 @@ impl IssueRepository for InMemoryIssueRepository {
         Ok(SavedEdit::Saved(Box::new(issue)))
     }
 
-    async fn record_writer(
+    async fn refresh_writer<W: ProjectWriters + Sync>(
         &self,
         project: ProjectId,
         account: AccountId,
-        may_write: bool,
-        observation: WriterObservation,
-    ) -> Result<(), StorageError> {
+        writers: &W,
+    ) -> Result<bool, StorageError> {
+        // Held from before asking until the answer is recorded: refreshes
+        // never overlap, and no save runs meanwhile.
+        let _copy = self.copy.lock().await;
+        let may_write = writers.may_write(project, account).await?;
         yield_now().await;
-        // Under the same lock as the saves: never at the same time as one.
-        let mut state = self.state();
-        let known = state.writers.get(&(project, account));
-        if known.is_none_or(|(_, known)| *known < observation) {
-            state
-                .writers
-                .insert((project, account), (may_write, observation));
-        }
-        Ok(())
-    }
-
-    async fn observe_writer(&self) -> Result<WriterObservation, StorageError> {
-        yield_now().await;
-        let mut state = self.state();
-        state.observations += 1;
-        Ok(WriterObservation::new(state.observations))
+        self.state().writers.insert((project, account), may_write);
+        Ok(may_write)
     }
 
     async fn retire(

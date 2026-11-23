@@ -364,3 +364,17 @@ impl IdGenerator for QueuedIdGenerator {
         queued.unwrap_or_else(|| self.fresh())
     }
 }
+
+/// Projects answering no about writing, whoever asks: to make the copy of
+/// the writers know that someone may not write (D46).
+pub struct AnswersNo;
+
+impl ProjectWriters for AnswersNo {
+    async fn may_write(
+        &self,
+        _project: ProjectId,
+        _account: AccountId,
+    ) -> Result<bool, StorageError> {
+        Ok(false)
+    }
+}

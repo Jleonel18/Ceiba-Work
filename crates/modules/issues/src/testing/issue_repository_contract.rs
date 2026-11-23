@@ -9,7 +9,13 @@
 
 use ceiba_kernel::{Id, Timestamp};
 
-use crate::application::ports::{CreateOutcome, IssueRepository, SavedEdit, WriterObservation};
+use std::sync::Mutex;
+
+use futures::channel::oneshot;
+
+use crate::application::ports::{
+    CreateOutcome, IssueRepository, ProjectWriters, SavedEdit, StorageError,
+};
 use crate::domain::{
     AccountId, Creation, Issue, IssueDraft, IssueEdit, IssueEvent, IssueField, IssueId,
     IssueNumber, IssueType, NewIssue, OrganizationId, Priority, ProjectId, ProjectKey,
@@ -411,9 +417,31 @@ pub async fn an_edit_stores_its_events_with_the_issue<R: IssueRepository>(
     assert!(after.contains(&event.id()));
 }
 
-/// The number of a new question about the copy of the writers.
-async fn observe<R: IssueRepository>(repository: &R) -> WriterObservation {
-    repository.observe_writer().await.unwrap()
+/// Projects answering always the same about writing.
+struct Answers(bool);
+
+impl ProjectWriters for Answers {
+    async fn may_write(
+        &self,
+        _project: ProjectId,
+        _account: AccountId,
+    ) -> Result<bool, StorageError> {
+        Ok(self.0)
+    }
+}
+
+/// Records in the copy of the writers what projects would answer.
+async fn record<R: IssueRepository>(
+    repository: &R,
+    project: ProjectId,
+    account: AccountId,
+    may_write: bool,
+) {
+    let recorded = repository
+        .refresh_writer(project, account, &Answers(may_write))
+        .await
+        .unwrap();
+    assert_eq!(recorded, may_write);
 }
 
 /// A creation whose writer the copy knows may not write in the project
@@ -428,23 +456,11 @@ pub async fn a_creation_by_someone_who_may_not_write_is_refused<R: IssueReposito
         AccountId::new(new_id()),
         AccountId::new(new_id()),
     );
-    repository
-        .record_writer(project.id, writer, true, observe(repository).await)
-        .await
-        .unwrap();
-    repository
-        .record_writer(project.id, former, true, observe(repository).await)
-        .await
-        .unwrap();
+    record(repository, project.id, writer, true).await;
+    record(repository, project.id, former, true).await;
     // Repeated, and then the answer changes: the last one counts.
-    repository
-        .record_writer(project.id, former, false, observe(repository).await)
-        .await
-        .unwrap();
-    repository
-        .record_writer(project.id, former, false, observe(repository).await)
-        .await
-        .unwrap();
+    record(repository, project.id, former, false).await;
+    record(repository, project.id, former, false).await;
     assert_eq!(
         repository
             .create(project.draft(IssueType::Task, "Tarea", None), &[former])
@@ -477,10 +493,7 @@ pub async fn a_creation_by_someone_who_may_not_write_is_refused<R: IssueReposito
 pub async fn the_copy_of_the_writers_is_per_project<R: IssueRepository>(repository: &R) {
     let (one, other) = (Project::new(), Project::new());
     let account = AccountId::new(new_id());
-    repository
-        .record_writer(one.id, account, false, observe(repository).await)
-        .await
-        .unwrap();
+    record(repository, one.id, account, false).await;
     assert!(matches!(
         repository
             .create(other.draft(IssueType::Task, "Tarea", None), &[account])
@@ -504,10 +517,7 @@ pub async fn an_edit_by_or_for_someone_who_may_not_write_is_refused<R: IssueRepo
     let labels: Vec<String> = Vec::new();
     let edited = edited(&issue, &labels);
     let (actor, assignee) = (AccountId::new(new_id()), AccountId::new(new_id()));
-    repository
-        .record_writer(project.id, assignee, false, observe(repository).await)
-        .await
-        .unwrap();
+    record(repository, project.id, assignee, false).await;
     assert_eq!(
         repository
             .edit(edited.clone(), issue.revision(), &[], &[actor, assignee])
@@ -515,10 +525,7 @@ pub async fn an_edit_by_or_for_someone_who_may_not_write_is_refused<R: IssueRepo
             .unwrap(),
         SavedEdit::NotAWriter(assignee)
     );
-    repository
-        .record_writer(project.id, actor, false, observe(repository).await)
-        .await
-        .unwrap();
+    record(repository, project.id, actor, false).await;
     assert_eq!(
         repository
             .edit(edited.clone(), issue.revision(), &[], &[actor, assignee])
@@ -528,14 +535,8 @@ pub async fn an_edit_by_or_for_someone_who_may_not_write_is_refused<R: IssueRepo
     );
     assert_eq!(repository.find(issue.id()).await.unwrap().unwrap(), issue);
     // Back in the project: the edit is stored.
-    repository
-        .record_writer(project.id, actor, true, observe(repository).await)
-        .await
-        .unwrap();
-    repository
-        .record_writer(project.id, assignee, true, observe(repository).await)
-        .await
-        .unwrap();
+    record(repository, project.id, actor, true).await;
+    record(repository, project.id, assignee, true).await;
     assert_eq!(
         repository
             .edit(edited.clone(), issue.revision(), &[], &[actor, assignee])
@@ -545,38 +546,101 @@ pub async fn an_edit_by_or_for_someone_who_may_not_write_is_refused<R: IssueRepo
     );
 }
 
-/// An answer of projects read earlier never replaces one read later in the
-/// copy of the writers, whatever order they are recorded in (D46): the
-/// numbers of the questions decide, not the clocks.
-pub async fn an_older_answer_never_replaces_a_newer_one<R: IssueRepository>(repository: &R) {
+/// Hands control to the other futures once.
+async fn yield_once() {
+    let mut yielded = false;
+    std::future::poll_fn(|context| {
+        if yielded {
+            std::task::Poll::Ready(())
+        } else {
+            yielded = true;
+            context.waker().wake_by_ref();
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+}
+
+/// The first question of [`two_refreshes_of_a_project_never_overlap`]: it
+/// says it started, waits to be released, and answers yes.
+struct SlowYes<'a> {
+    order: &'a Mutex<Vec<&'static str>>,
+    started: Mutex<Option<oneshot::Sender<()>>>,
+    release: Mutex<Option<oneshot::Receiver<()>>>,
+}
+
+impl ProjectWriters for SlowYes<'_> {
+    async fn may_write(
+        &self,
+        _project: ProjectId,
+        _account: AccountId,
+    ) -> Result<bool, StorageError> {
+        self.order.lock().unwrap().push("first asks");
+        let started = self.started.lock().unwrap().take();
+        if let Some(started) = started {
+            let _ = started.send(());
+        }
+        let release = self.release.lock().unwrap().take();
+        if let Some(release) = release {
+            let _ = release.await;
+        }
+        self.order.lock().unwrap().push("first answers");
+        Ok(true)
+    }
+}
+
+/// The second question: it answers no at once.
+struct QuickNo<'a> {
+    order: &'a Mutex<Vec<&'static str>>,
+}
+
+impl ProjectWriters for QuickNo<'_> {
+    async fn may_write(
+        &self,
+        _project: ProjectId,
+        _account: AccountId,
+    ) -> Result<bool, StorageError> {
+        self.order.lock().unwrap().push("second asks");
+        Ok(false)
+    }
+}
+
+/// Two refreshes of the copy of the writers of a project never overlap:
+/// the second asks only after the first recorded its answer, so the answer
+/// recorded last is the one asked last (D46).
+pub async fn two_refreshes_of_a_project_never_overlap<R: IssueRepository>(repository: &R) {
     let project = Project::new();
     let account = AccountId::new(new_id());
-    // Two questions, numbered in the order they were asked.
-    let earlier = observe(repository).await;
-    let later = observe(repository).await;
-    assert!(earlier < later);
-    repository
-        .record_writer(project.id, account, true, later)
-        .await
-        .unwrap();
-    // Asked first, recorded last: ignored.
-    repository
-        .record_writer(project.id, account, false, earlier)
-        .await
-        .unwrap();
-    assert!(matches!(
-        repository
-            .create(project.draft(IssueType::Task, "Tarea", None), &[account])
-            .await
-            .unwrap(),
-        CreateOutcome::Created(..)
-    ));
-    // A newer question replaces it.
-    let newer = observe(repository).await;
-    repository
-        .record_writer(project.id, account, false, newer)
-        .await
-        .unwrap();
+    let order = Mutex::new(Vec::new());
+    let (started_tx, started_rx) = oneshot::channel::<()>();
+    let (release_tx, release_rx) = oneshot::channel::<()>();
+    let slow = SlowYes {
+        order: &order,
+        started: Mutex::new(Some(started_tx)),
+        release: Mutex::new(Some(release_rx)),
+    };
+    let quick = QuickNo { order: &order };
+    let first = repository.refresh_writer(project.id, account, &slow);
+    let second = async {
+        started_rx.await.unwrap();
+        let second = repository.refresh_writer(project.id, account, &quick);
+        let release = async {
+            // Leave the second every chance to ask before the first ends.
+            for _ in 0..50 {
+                yield_once().await;
+            }
+            release_tx.send(()).unwrap();
+        };
+        futures::join!(second, release).0
+    };
+    let (first, second) = futures::join!(first, second);
+    assert!(first.unwrap());
+    assert!(!second.unwrap());
+    assert_eq!(
+        *order.lock().unwrap(),
+        ["first asks", "first answers", "second asks"]
+    );
+    // The answer recorded last, the one asked last, is what the copy says.
     assert_eq!(
         repository
             .create(project.draft(IssueType::Task, "Tarea", None), &[account])
@@ -584,14 +648,4 @@ pub async fn an_older_answer_never_replaces_a_newer_one<R: IssueRepository>(repo
             .unwrap(),
         CreateOutcome::NotAWriter(account)
     );
-}
-
-/// Every question about the copy of the writers gets a greater number than
-/// the ones before, also when they are taken at the same time (D46).
-pub async fn the_questions_are_numbered_in_order<R: IssueRepository>(repository: &R) {
-    let first = observe(repository).await;
-    let (a, b) = futures::join!(observe(repository), observe(repository));
-    assert_ne!(a, b);
-    assert!(first < a && first < b);
-    assert!(observe(repository).await > a.max(b));
 }

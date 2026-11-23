@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use ceiba_issues::application::ports::{
-    CreateOutcome, IssueRepository, SavedEdit, StorageError, WriterObservation,
+    CreateOutcome, IssueRepository, ProjectWriters, SavedEdit, StorageError,
 };
 use ceiba_issues::domain::{
     AccountId, Issue, IssueDraft, IssueEvent, IssueId, ProjectId, RetireAnswer, RetirementMark,
@@ -460,49 +460,37 @@ impl IssueRepository for PostgresIssueRepository {
         Ok(SavedEdit::Saved(Box::new(issue)))
     }
 
-    async fn record_writer(
+    async fn refresh_writer<W: ProjectWriters + Sync>(
         &self,
         project: ProjectId,
         account: AccountId,
-        may_write: bool,
-        observation: WriterObservation,
-    ) -> Result<(), StorageError> {
+        writers: &W,
+    ) -> Result<bool, StorageError> {
         let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
-        // First statement: the lock of the copy of the project, alone, so
-        // this waits for the saves under way (D46).
+        // First statement: the lock of the copy of the project, alone, from
+        // before asking until the answer is recorded (D46). Two refreshes of
+        // the project never overlap, so the one recorded last asked last;
+        // and the saves of the project wait, so a save sees every answer
+        // recorded before it. Asking runs on other connections of the pool.
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(writers_lock(project))
             .execute(&mut *transaction)
             .await
             .map_err(issue_storage_error)?;
+        let may_write = writers.may_write(project, account).await?;
         sqlx::query(
-            "INSERT INTO issue_writer (project_id, account_id, may_write, observation)
-             VALUES ($1::uuid, $2::uuid, $3, $4)
-             ON CONFLICT (project_id, account_id) DO UPDATE
-                 SET may_write = excluded.may_write, observation = excluded.observation
-                 WHERE issue_writer.observation < excluded.observation",
+            "INSERT INTO issue_writer (project_id, account_id, may_write)
+             VALUES ($1::uuid, $2::uuid, $3)
+             ON CONFLICT (project_id, account_id) DO UPDATE SET may_write = excluded.may_write",
         )
         .bind(project.as_id().to_string())
         .bind(account.as_id().to_string())
         .bind(may_write)
-        .bind(i64::try_from(observation.get()).map_err(issue_storage_error)?)
         .execute(&mut *transaction)
         .await
         .map_err(issue_storage_error)?;
         transaction.commit().await.map_err(issue_storage_error)?;
-        Ok(())
-    }
-
-    async fn observe_writer(&self) -> Result<WriterObservation, StorageError> {
-        // A sequence: two questions never get the same number, whatever
-        // process asks (D46).
-        let number: i64 = sqlx::query_scalar("SELECT nextval('issue_writer_observation')")
-            .fetch_one(&self.pool)
-            .await
-            .map_err(issue_storage_error)?;
-        Ok(WriterObservation::new(
-            u64::try_from(number).map_err(issue_storage_error)?,
-        ))
+        Ok(may_write)
     }
 
     async fn retire(

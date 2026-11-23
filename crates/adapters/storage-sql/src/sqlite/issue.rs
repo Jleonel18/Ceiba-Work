@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use ceiba_issues::application::ports::{
-    CreateOutcome, IssueRepository, SavedEdit, StorageError, WriterObservation,
+    CreateOutcome, IssueRepository, ProjectWriters, SavedEdit, StorageError,
 };
 use ceiba_issues::domain::{
     AccountId, Issue, IssueDraft, IssueEvent, IssueId, ProjectId, RetireAnswer, RetirementMark,
@@ -393,42 +393,29 @@ impl IssueRepository for SqliteIssueRepository {
         Ok(SavedEdit::Saved(Box::new(issue)))
     }
 
-    async fn record_writer(
+    async fn refresh_writer<W: ProjectWriters + Sync>(
         &self,
         project: ProjectId,
         account: AccountId,
-        may_write: bool,
-        observation: WriterObservation,
-    ) -> Result<(), StorageError> {
-        // One statement, so one write at a time with the saves (D46).
+        writers: &W,
+    ) -> Result<bool, StorageError> {
+        // The single write lock of SQLite, from before asking until the
+        // answer is recorded: no refresh and no save runs meanwhile (D46).
+        // Asking only reads, on another connection, which WAL allows.
+        let mut transaction = self.begin_immediate().await?;
+        let may_write = writers.may_write(project, account).await?;
         sqlx::query(
-            "INSERT INTO issue_writer (project_id, account_id, may_write, observation)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (project_id, account_id) DO UPDATE
-                 SET may_write = excluded.may_write, observation = excluded.observation
-                 WHERE issue_writer.observation < excluded.observation",
+            "INSERT INTO issue_writer (project_id, account_id, may_write) VALUES (?1, ?2, ?3)
+             ON CONFLICT (project_id, account_id) DO UPDATE SET may_write = excluded.may_write",
         )
         .bind(project.as_id().to_string())
         .bind(account.as_id().to_string())
         .bind(may_write)
-        .bind(i64::try_from(observation.get()).map_err(issue_storage_error)?)
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await
         .map_err(issue_storage_error)?;
-        Ok(())
-    }
-
-    async fn observe_writer(&self) -> Result<WriterObservation, StorageError> {
-        // One statement: two questions never get the same number (D46).
-        let number: i64 = sqlx::query_scalar(
-            "UPDATE issue_writer_observation SET last = last + 1 WHERE id = 1 RETURNING last",
-        )
-        .fetch_one(&self.pool)
-        .await
-        .map_err(issue_storage_error)?;
-        Ok(WriterObservation::new(
-            u64::try_from(number).map_err(issue_storage_error)?,
-        ))
+        transaction.commit().await.map_err(issue_storage_error)?;
+        Ok(may_write)
     }
 
     async fn retire(

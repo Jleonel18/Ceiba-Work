@@ -34,22 +34,6 @@ pub enum CreateOutcome {
     NotAWriter(AccountId),
 }
 
-/// The number of a question to projects about the copy of the writers
-/// (D46): taken from the store before asking, so that a later question has
-/// a greater number whatever process asked it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct WriterObservation(u64);
-
-impl WriterObservation {
-    pub fn new(number: u64) -> Self {
-        Self(number)
-    }
-
-    pub fn get(self) -> u64 {
-        self.0
-    }
-}
-
 /// What storing an edit did (E4-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SavedEdit {
@@ -131,32 +115,20 @@ pub trait IssueRepository {
         writers: &[AccountId],
     ) -> impl Future<Output = Result<SavedEdit, StorageError>> + Send;
 
-    /// The number of a new question to projects about the copy of the
-    /// writers (D46), taken before asking: every call answers a number
-    /// greater than every one answered before, in every process that uses
-    /// the same store, without depending on their clocks.
-    fn observe_writer(
-        &self,
-    ) -> impl Future<Output = Result<WriterObservation, StorageError>> + Send;
-
-    /// Records in the copy of the writers whether the account may write in
-    /// the issues of the project, as the projects module answered the
-    /// question numbered `observation` ([`Self::observe_writer`]) (D46). It
-    /// replaces what the copy knew of that account in that project only if
-    /// that was answered to an earlier question: an answer read earlier never
-    /// replaces one read later, whatever order they are stored in. Repeating
-    /// it changes nothing.
-    ///
-    /// It never runs at the same time as a save that checks that project:
-    /// a save sees what was recorded before it, and what is recorded while a
-    /// save is under way waits for it.
-    fn record_writer(
+    /// Refreshes what the copy of the writers knows of the account in the
+    /// project (D46): asks `writers` whether the account may write there
+    /// now, and records its answer, replacing what the copy knew. It holds the copy of that project alone from before asking
+    /// until the answer is recorded: two refreshes of the project never
+    /// overlap, so the one recorded last is also the one that asked last,
+    /// and no save of the project runs meanwhile, so a save sees every
+    /// answer recorded before it. Answers what was recorded. Repeating it
+    /// changes nothing.
+    fn refresh_writer<W: ProjectWriters + Sync>(
         &self,
         project: ProjectId,
         account: AccountId,
-        may_write: bool,
-        observation: WriterObservation,
-    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+        writers: &W,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
 
     /// Retires the status for `mark` if no issue of the project that is seen
     /// is in it, in one atomic operation (D42): if the stored decision

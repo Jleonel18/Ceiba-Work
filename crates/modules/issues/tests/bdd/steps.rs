@@ -299,10 +299,9 @@ async fn changes_role(
 async fn copy_knows_not_a_writer(world: &mut IssuesWorld, username: String, key: String) {
     let account = account(world, &username);
     let project = project_id(world, &key);
-    let observation = world.issues.observe_writer().await.unwrap();
     world
         .issues
-        .record_writer(project, account, false, observation)
+        .refresh_writer(project, account, &crate::support::AnswersNo)
         .await
         .unwrap();
 }

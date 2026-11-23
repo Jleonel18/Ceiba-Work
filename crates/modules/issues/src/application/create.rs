@@ -76,7 +76,7 @@ pub struct CreateIssue<'a, R, A, S, E, C, G> {
 impl<'a, R, A, S, E, C, G> CreateIssue<'a, R, A, S, E, C, G>
 where
     R: IssueRepository,
-    A: ProjectAccess,
+    A: ProjectAccess + Sync,
     S: InitialStatus,
     E: EventPublisher,
     C: Clock,
