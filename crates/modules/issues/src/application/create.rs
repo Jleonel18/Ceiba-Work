@@ -4,6 +4,7 @@ use super::ports::{
     CreateOutcome, EventPublisher, InitialStatus, IssueAction, IssueRepository, ProjectAccess,
     ProjectPermission, StorageError,
 };
+use super::writers::may_write_now;
 use crate::domain::{
     AccountId, Creation, Issue, IssueId, IssueKey, IssueType, IssueViolation, NewIssue,
     OrganizationId, ProjectId,
@@ -75,7 +76,7 @@ pub struct CreateIssue<'a, R, A, S, E, C, G> {
 impl<'a, R, A, S, E, C, G> CreateIssue<'a, R, A, S, E, C, G>
 where
     R: IssueRepository,
-    A: ProjectAccess,
+    A: ProjectAccess + Sync,
     S: InitialStatus,
     E: EventPublisher,
     C: Clock,
@@ -153,9 +154,33 @@ where
                 now: self.clock.now(),
             },
         )?;
-        let (issue, event) = match self.issues.create(draft).await? {
+        // The actor is checked again against the copy of the writers, in
+        // the transaction of the save (D46). A refusal of a copy out of date
+        // is corrected by asking projects again, and the save is tried once
+        // more.
+        let mut rechecked = false;
+        let outcome = loop {
+            match self.issues.create(draft.clone(), &[actor]).await? {
+                CreateOutcome::NotAWriter(account)
+                    if !rechecked
+                        && may_write_now(
+                            self.issues,
+                            self.access,
+                            account,
+                            organization,
+                            project,
+                        )
+                        .await? =>
+                {
+                    rechecked = true;
+                }
+                outcome => break outcome,
+            }
+        };
+        let (issue, event) = match outcome {
             CreateOutcome::Created(created) => *created,
             CreateOutcome::StatusRetired => return Err(CreateIssueError::WorkflowChanged),
+            CreateOutcome::NotAWriter(_) => return Err(CreateIssueError::NotAllowed),
         };
         // Already stored with the issue; telling the others is best effort,
         // as in the other modules.

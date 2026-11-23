@@ -1,9 +1,11 @@
 use std::collections::HashMap;
 
-use ceiba_issues::application::ports::{CreateOutcome, IssueRepository, SavedEdit, StorageError};
+use ceiba_issues::application::ports::{
+    CreateOutcome, IssueRepository, ProjectWriters, SavedEdit, StorageError,
+};
 use ceiba_issues::domain::{
-    Issue, IssueDraft, IssueEvent, IssueId, ProjectId, RetireAnswer, RetirementMark, StatusId,
-    StatusRetirement,
+    AccountId, Issue, IssueDraft, IssueEvent, IssueId, ProjectId, RetireAnswer, RetirementMark,
+    StatusId, StatusRetirement,
 };
 use ceiba_kernel::Timestamp;
 use sqlx::postgres::PgRow;
@@ -11,7 +13,7 @@ use sqlx::{PgPool, Postgres, Row, Transaction};
 use time::OffsetDateTime;
 
 use super::account::insert_event_row;
-use super::{timestamp_from_sql, timestamp_to_sql};
+use super::{advisory_lock_key, timestamp_from_sql, timestamp_to_sql};
 use crate::error::issue_storage_error;
 use crate::event_row::issue_event_row;
 use crate::issue_row::{
@@ -182,6 +184,55 @@ async fn replace_labels(
     Ok(())
 }
 
+/// The key of the advisory lock of the copy of the writers of a project
+/// (D46). A save that checks the copy holds it shared, and recording in the
+/// copy holds it alone: a recording waits for the saves under way, and a
+/// save sees every recording committed before it, also of an account the
+/// copy did not know of (a row lock would not cover a row that is not
+/// there).
+fn writers_lock(project: ProjectId) -> i64 {
+    advisory_lock_key("issue_writer", &project.as_id().to_string())
+}
+
+/// Takes the lock of the copy of the writers of the project, shared, as the
+/// first statement of a save.
+async fn share_writers_lock(
+    transaction: &mut Transaction<'_, Postgres>,
+    project: ProjectId,
+) -> Result<(), StorageError> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+        .bind(writers_lock(project))
+        .execute(&mut **transaction)
+        .await
+        .map_err(issue_storage_error)?;
+    Ok(())
+}
+
+/// The first of `writers` that the copy of the writers of the project knows
+/// may not write in it (D46), read inside `transaction`, which holds the
+/// lock of the copy of that project ([`share_writers_lock`]).
+async fn not_a_writer(
+    transaction: &mut Transaction<'_, Postgres>,
+    project: ProjectId,
+    writers: &[AccountId],
+) -> Result<Option<AccountId>, StorageError> {
+    for account in writers {
+        let may_write: Option<bool> = sqlx::query_scalar(
+            "SELECT may_write FROM issue_writer
+             WHERE project_id = $1::uuid AND account_id = $2::uuid",
+        )
+        .bind(project.as_id().to_string())
+        .bind(account.as_id().to_string())
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        if may_write == Some(false) {
+            return Ok(Some(*account));
+        }
+    }
+    Ok(None)
+}
+
 /// The decision about the status, read inside `transaction`.
 async fn find_decision(
     transaction: &mut Transaction<'_, Postgres>,
@@ -265,9 +316,15 @@ async fn insert_issue(
 }
 
 impl IssueRepository for PostgresIssueRepository {
-    async fn create(&self, draft: IssueDraft) -> Result<CreateOutcome, StorageError> {
+    async fn create(
+        &self,
+        draft: IssueDraft,
+        writers: &[AccountId],
+    ) -> Result<CreateOutcome, StorageError> {
         let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
-        // First statement: creates the counter with the first issue or
+        // First statement: the lock of the copy of the writers (D46).
+        share_writers_lock(&mut transaction, draft.project_id()).await?;
+        // Then: creates the counter with the first issue or
         // advances it, which locks the project until the commit (D40), and
         // answers the number this issue takes.
         let number: i64 = sqlx::query_scalar(
@@ -286,6 +343,10 @@ impl IssueRepository for PostgresIssueRepository {
             // Rolled back, with the advance of the counter: no number was
             // spent.
             return Ok(CreateOutcome::StatusRetired);
+        }
+        if let Some(account) = not_a_writer(&mut transaction, draft.project_id(), writers).await? {
+            // Rolled back, with the advance of the counter (D46).
+            return Ok(CreateOutcome::NotAWriter(account));
         }
         let (issue, event) = draft.numbered(number_from_column(number)?);
         insert_issue(&mut transaction, &issue).await?;
@@ -349,8 +410,11 @@ impl IssueRepository for PostgresIssueRepository {
         issue: Issue,
         expected_revision: u64,
         events: &[IssueEvent],
+        writers: &[AccountId],
     ) -> Result<SavedEdit, StorageError> {
         let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
+        // First statement: the lock of the copy of the writers (D46).
+        share_writers_lock(&mut transaction, issue.project_id()).await?;
         let points = issue.points().map(|points| i64::from(points.get()));
         let updated = sqlx::query(
             "UPDATE issue
@@ -382,6 +446,10 @@ impl IssueRepository for PostgresIssueRepository {
             // Rolled back: someone else changed the issue (E4-2).
             return Ok(SavedEdit::Stale);
         }
+        if let Some(account) = not_a_writer(&mut transaction, issue.project_id(), writers).await? {
+            // Rolled back: the update above is undone (D46).
+            return Ok(SavedEdit::NotAWriter(account));
+        }
         replace_labels(&mut transaction, &issue).await?;
         for event in events {
             insert_event_row(&mut transaction, issue_event_row(event))
@@ -390,6 +458,41 @@ impl IssueRepository for PostgresIssueRepository {
         }
         transaction.commit().await.map_err(issue_storage_error)?;
         Ok(SavedEdit::Saved(Box::new(issue)))
+    }
+
+    async fn refresh_writer<W: ProjectWriters + Sync>(
+        &self,
+        project: ProjectId,
+        account: AccountId,
+        writers: &W,
+    ) -> Result<bool, StorageError> {
+        let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
+        // First statement: the lock of the copy of the project, alone, from
+        // before asking until the answer is recorded (D46). Two refreshes of
+        // the project never overlap, so the one recorded last asked last;
+        // and the saves of the project wait, so a save sees every answer
+        // recorded before it. Asking runs on other connections: the server
+        // gives the question a pool of its own, which the saves waiting for
+        // this lock cannot fill.
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(writers_lock(project))
+            .execute(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?;
+        let may_write = writers.may_write(project, account).await?;
+        sqlx::query(
+            "INSERT INTO issue_writer (project_id, account_id, may_write)
+             VALUES ($1::uuid, $2::uuid, $3)
+             ON CONFLICT (project_id, account_id) DO UPDATE SET may_write = excluded.may_write",
+        )
+        .bind(project.as_id().to_string())
+        .bind(account.as_id().to_string())
+        .bind(may_write)
+        .execute(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        Ok(may_write)
     }
 
     async fn retire(

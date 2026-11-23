@@ -278,6 +278,25 @@ Característica: Crear épicas, historias, tareas, errores y subtareas
     Entonces la operación se rechaza porque no tiene permiso
     Y el proyecto "PC" no tiene ninguna tarea
 
+  Escenario: Quien pierde el permiso mientras crea no guarda la tarea
+    # projects todavía le dejaba escribir al preguntarle, pero se lo quitó
+    # justo después y la copia de los escritores de issues ya lo sabe (D46).
+    Dado que "marta" le quita a "luis" el permiso de escribir en el proyecto "PC" justo después de que se le pregunte
+    Y que la copia de issues ya sabe que "luis" no puede escribir en el proyecto "PC"
+    Cuando "luis" crea en el proyecto "PC" una tarea de tipo tarea con el título "Publicar la aplicación"
+    Entonces la operación se rechaza porque no tiene permiso
+    Y el proyecto "PC" no tiene ninguna tarea
+    Y no se emite el evento "IssueCreated"
+
+  Escenario: Una copia desactualizada no impide crear a quien sí puede
+    # La copia dice que no puede, pero projects le deja escribir: la copia
+    # estaba desactualizada (una cuenta reactivada, una reacción guardada
+    # fuera de orden). Se pregunta otra vez, se corrige y se guarda (D46).
+    Dado que la copia de issues ya sabe que "luis" no puede escribir en el proyecto "PC"
+    Cuando "luis" crea en el proyecto "PC" una tarea de tipo tarea con el título "Publicar la aplicación"
+    Entonces existe en el proyecto "PC" la tarea "PC-1" de tipo tarea con el título "Publicar la aplicación"
+    Y la copia de issues sabe que "luis" puede escribir en el proyecto "PC"
+
   Escenario: Quien baja de papel deja de poder crear tareas en el acto
     Dado que "marta" cambió el papel de "luis" en el proyecto "PC" a solo lectura
     Cuando "luis" crea en el proyecto "PC" una tarea de tipo tarea con el título "Publicar la aplicación"

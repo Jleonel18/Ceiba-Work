@@ -1,9 +1,11 @@
 use std::collections::HashMap;
 
-use ceiba_issues::application::ports::{CreateOutcome, IssueRepository, SavedEdit, StorageError};
+use ceiba_issues::application::ports::{
+    CreateOutcome, IssueRepository, ProjectWriters, SavedEdit, StorageError,
+};
 use ceiba_issues::domain::{
-    Issue, IssueDraft, IssueEvent, IssueId, ProjectId, RetireAnswer, RetirementMark, StatusId,
-    StatusRetirement,
+    AccountId, Issue, IssueDraft, IssueEvent, IssueId, ProjectId, RetireAnswer, RetirementMark,
+    StatusId, StatusRetirement,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
@@ -160,6 +162,30 @@ async fn replace_labels(
     Ok(())
 }
 
+/// The first of `writers` that the copy of the writers of the project knows
+/// may not write in it (D46), read inside `transaction`.
+async fn not_a_writer(
+    transaction: &mut Transaction<'_, Sqlite>,
+    project: ProjectId,
+    writers: &[AccountId],
+) -> Result<Option<AccountId>, StorageError> {
+    for account in writers {
+        let refused: Option<bool> = sqlx::query_scalar(
+            "SELECT 1 FROM issue_writer
+             WHERE project_id = ?1 AND account_id = ?2 AND may_write = 0",
+        )
+        .bind(project.as_id().to_string())
+        .bind(account.as_id().to_string())
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        if refused.is_some() {
+            return Ok(Some(*account));
+        }
+    }
+    Ok(None)
+}
+
 /// The decision about the status, read inside `transaction`.
 async fn find_decision(
     transaction: &mut Transaction<'_, Sqlite>,
@@ -238,13 +264,21 @@ async fn insert_issue(
 }
 
 impl IssueRepository for SqliteIssueRepository {
-    async fn create(&self, draft: IssueDraft) -> Result<CreateOutcome, StorageError> {
+    async fn create(
+        &self,
+        draft: IssueDraft,
+        writers: &[AccountId],
+    ) -> Result<CreateOutcome, StorageError> {
         let mut transaction = self.begin_immediate().await?;
         let decision =
             find_decision(&mut transaction, draft.project_id(), draft.status_id()).await?;
         if decision.is_some_and(|decision| !decision.admits_issues()) {
             // Rolled back: no number was spent (D42).
             return Ok(CreateOutcome::StatusRetired);
+        }
+        if let Some(account) = not_a_writer(&mut transaction, draft.project_id(), writers).await? {
+            // Rolled back: no number was spent (D46).
+            return Ok(CreateOutcome::NotAWriter(account));
         }
         // Creates the counter with the first issue or advances it, and
         // answers the number this issue takes (D40).
@@ -311,6 +345,7 @@ impl IssueRepository for SqliteIssueRepository {
         issue: Issue,
         expected_revision: u64,
         events: &[IssueEvent],
+        writers: &[AccountId],
     ) -> Result<SavedEdit, StorageError> {
         let mut transaction = self.begin_immediate().await?;
         let points = issue.points().map(|points| i64::from(points.get()));
@@ -344,6 +379,10 @@ impl IssueRepository for SqliteIssueRepository {
             // Rolled back: someone else changed the issue (E4-2).
             return Ok(SavedEdit::Stale);
         }
+        if let Some(account) = not_a_writer(&mut transaction, issue.project_id(), writers).await? {
+            // Rolled back: the update above is undone (D46).
+            return Ok(SavedEdit::NotAWriter(account));
+        }
         replace_labels(&mut transaction, &issue).await?;
         for event in events {
             insert_event_row(&mut transaction, issue_event_row(event))
@@ -352,6 +391,31 @@ impl IssueRepository for SqliteIssueRepository {
         }
         transaction.commit().await.map_err(issue_storage_error)?;
         Ok(SavedEdit::Saved(Box::new(issue)))
+    }
+
+    async fn refresh_writer<W: ProjectWriters + Sync>(
+        &self,
+        project: ProjectId,
+        account: AccountId,
+        writers: &W,
+    ) -> Result<bool, StorageError> {
+        // The single write lock of SQLite, from before asking until the
+        // answer is recorded: no refresh and no save runs meanwhile (D46).
+        // Asking only reads, on another connection, which WAL allows.
+        let mut transaction = self.begin_immediate().await?;
+        let may_write = writers.may_write(project, account).await?;
+        sqlx::query(
+            "INSERT INTO issue_writer (project_id, account_id, may_write) VALUES (?1, ?2, ?3)
+             ON CONFLICT (project_id, account_id) DO UPDATE SET may_write = excluded.may_write",
+        )
+        .bind(project.as_id().to_string())
+        .bind(account.as_id().to_string())
+        .bind(may_write)
+        .execute(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        Ok(may_write)
     }
 
     async fn retire(

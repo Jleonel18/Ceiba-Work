@@ -236,7 +236,7 @@ impl System {
             },
         )
         .unwrap();
-        block_on(self.issues.create(draft)).unwrap()
+        block_on(self.issues.create(draft, &[])).unwrap()
     }
 
     fn resume(&self, status: StatusId, mark: RetirementMark) -> RemovalOutcome {

@@ -514,6 +514,66 @@ async fn an_expelled_member_leaves_the_projects_and_the_owner_takes_them_over() 
     database.drop().await;
 }
 
+/// What the copy of the writers of issues knows of the account in the
+/// project (D46), if anything.
+async fn copy_of_writers(database: &TestDatabase, project: Id, account: Id) -> Option<bool> {
+    let pool = PgPool::connect(&database.url).await.unwrap();
+    let may_write = sqlx::query_scalar(
+        "SELECT may_write FROM issue_writer
+         WHERE project_id = $1::uuid AND account_id = $2::uuid",
+    )
+    .bind(project.to_string())
+    .bind(account.to_string())
+    .fetch_optional(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    may_write
+}
+
+/// The expulsion reaches the copy of the writers of issues through the
+/// events of projects, without anyone calling the reaction (D46): the
+/// expelled member is known not to write, and the owner who took the
+/// project over is known to.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_expelled_member_stops_writing_issues_in_the_copy_of_issues() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let server = RunningServer::start(&database).await;
+    let team = team_with_a_project(&server).await;
+    let project = team.project.id().as_id();
+    let (member, owner) = (team.member.as_id(), team.owner.as_id());
+    eventually("the creator to be a writer in the copy", || async {
+        copy_of_writers(&database, project, member).await == Some(true)
+    })
+    .await;
+
+    let expelled = server
+        .request(
+            "POST",
+            &format!(
+                "/api/v1/organizations/{}/members/luis/expulsion",
+                team.organization.as_id()
+            ),
+            Some(&team.owner_token),
+            None,
+        )
+        .await;
+    assert_eq!(expelled.status, 204, "{expelled:?}");
+
+    eventually("the copy to know the member may not write", || async {
+        copy_of_writers(&database, project, member).await == Some(false)
+    })
+    .await;
+    eventually("the copy to know the owner may write", || async {
+        copy_of_writers(&database, project, owner).await == Some(true)
+    })
+    .await;
+    server.stop().await;
+    database.drop().await;
+}
+
 /// What was stored while no server ran is delivered when one starts (D29):
 /// the log is the guarantee, not the wake-up.
 #[tokio::test(flavor = "multi_thread")]
@@ -942,7 +1002,7 @@ async fn a_status_with_issues_is_not_removed() {
         },
     )
     .unwrap();
-    let stored = server.storage.issues().create(draft).await.unwrap();
+    let stored = server.storage.issues().create(draft, &[]).await.unwrap();
     assert!(matches!(stored, CreateOutcome::Created(_)));
 
     let removed = place.remove_review(&server).await;

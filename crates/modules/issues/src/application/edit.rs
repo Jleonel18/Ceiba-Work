@@ -5,6 +5,7 @@ use super::ports::{
     EventPublisher, IssueAction, IssueRepository, ProjectAccess, ProjectPermission, SavedEdit,
     StorageError,
 };
+use super::writers::may_write_now;
 use crate::domain::{
     AccountId, IssueEdit, IssueEvent, IssueId, IssueViolation, OrganizationId, Priority, ProjectId,
 };
@@ -79,7 +80,7 @@ pub struct EditIssue<'a, R, A, E, C, G> {
 impl<'a, R, A, E, C, G> EditIssue<'a, R, A, E, C, G>
 where
     R: IssueRepository,
-    A: ProjectAccess,
+    A: ProjectAccess + Sync,
     E: EventPublisher,
     C: Clock,
     G: IdGenerator,
@@ -170,6 +171,15 @@ where
                 key,
             });
         }
+        // Checked again against the copy of the writers, in the transaction
+        // of the save (D46): the actor, and the assignee the issue keeps.
+        let mut writers = vec![actor];
+        writers.extend(
+            edited
+                .issue
+                .assignee_id()
+                .filter(|assignee| *assignee != actor),
+        );
         let events: Vec<IssueEvent> = changes
             .iter()
             .map(|change| IssueEvent::IssueFieldChanged {
@@ -185,13 +195,45 @@ where
                 occurred_at: now,
             })
             .collect();
-        let issue = match self
-            .issues
-            .edit(edited.issue, command.expected_revision, &events)
-            .await?
-        {
+        // A refusal of a copy out of date is corrected by asking projects
+        // again, and the save is tried once more for that account (D46).
+        let mut rechecked: Vec<AccountId> = Vec::new();
+        let saved = loop {
+            match self
+                .issues
+                .edit(
+                    edited.issue.clone(),
+                    command.expected_revision,
+                    &events,
+                    &writers,
+                )
+                .await?
+            {
+                SavedEdit::NotAWriter(account)
+                    if !rechecked.contains(&account)
+                        && may_write_now(
+                            self.issues,
+                            self.access,
+                            account,
+                            organization,
+                            project,
+                        )
+                        .await? =>
+                {
+                    rechecked.push(account);
+                }
+                saved => break saved,
+            }
+        };
+        let issue = match saved {
             SavedEdit::Saved(issue) => *issue,
             SavedEdit::Stale => return Err(EditIssueError::ChangedMeanwhile),
+            // The actor first: whoever lost the right to write learns it
+            // rather than a complaint about the assignee.
+            SavedEdit::NotAWriter(account) if account == actor => {
+                return Err(EditIssueError::NotAllowed);
+            }
+            SavedEdit::NotAWriter(_) => return Err(EditIssueError::AssigneeNotAllowed),
         };
         for event in events {
             // Already stored with the issue; telling the others is best

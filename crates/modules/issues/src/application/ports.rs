@@ -29,6 +29,9 @@ pub enum CreateOutcome {
     /// The status of the issue was retired (D42): nothing was stored and no
     /// number was spent.
     StatusRetired,
+    /// The copy of the writers knows that this account may not write in the
+    /// project any more (D46): nothing was stored and no number was spent.
+    NotAWriter(AccountId),
 }
 
 /// What storing an edit did (E4-2).
@@ -39,6 +42,9 @@ pub enum SavedEdit {
     /// The stored issue was not at the revision the edit was made from:
     /// someone else changed it meanwhile, and nothing was stored.
     Stale,
+    /// The copy of the writers knows that this account may not write in the
+    /// project any more (D46), and nothing was stored.
+    NotAWriter(AccountId),
 }
 
 /// Where the issues live, and the decisions about the statuses being
@@ -61,9 +67,17 @@ pub trait IssueRepository {
     /// ([`StatusRetirement::admits_issues`]), nothing is stored (D42).
     /// Retiring a status and creating an issue in the same project never
     /// run at the same time: the second sees what the first stored.
+    ///
+    /// In the same transaction it looks at the copy of the writers of the
+    /// project (D46): if it knows that one of `writers` may not write in
+    /// it, nothing is stored and it answers [`CreateOutcome::NotAWriter`]
+    /// with the first such account. A recording of the copy for that
+    /// project waits for the save, so a refusal recorded after the check
+    /// counts as after the save.
     fn create(
         &self,
         draft: IssueDraft,
+        writers: &[AccountId],
     ) -> impl Future<Output = Result<CreateOutcome, StorageError>> + Send;
 
     /// Every issue of the project that is seen (not the deleted ones,
@@ -88,12 +102,33 @@ pub trait IssueRepository {
     /// [`SavedEdit::Stale`]. The labels of the issue are replaced by the
     /// ones it carries, and the events are stored with it; either all of
     /// that is stored or none.
+    ///
+    /// In the same transaction it looks at the copy of the writers of the
+    /// project (D46): if it knows that one of `writers` may not write in
+    /// it, nothing is stored and it answers [`SavedEdit::NotAWriter`] with
+    /// the first such account. A stale revision is answered first.
     fn edit(
         &self,
         issue: Issue,
         expected_revision: u64,
         events: &[IssueEvent],
+        writers: &[AccountId],
     ) -> impl Future<Output = Result<SavedEdit, StorageError>> + Send;
+
+    /// Refreshes what the copy of the writers knows of the account in the
+    /// project (D46): asks `writers` whether the account may write there
+    /// now, and records its answer, replacing what the copy knew. It holds the copy of that project alone from before asking
+    /// until the answer is recorded: two refreshes of the project never
+    /// overlap, so the one recorded last is also the one that asked last,
+    /// and no save of the project runs meanwhile, so a save sees every
+    /// answer recorded before it. Answers what was recorded. Repeating it
+    /// changes nothing.
+    fn refresh_writer<W: ProjectWriters + Sync>(
+        &self,
+        project: ProjectId,
+        account: AccountId,
+        writers: &W,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
 
     /// Retires the status for `mark` if no issue of the project that is seen
     /// is in it, in one atomic operation (D42): if the stored decision
@@ -146,9 +181,13 @@ pub enum ProjectPermission {
 /// through this port; the composition root implements it with
 /// `CheckProjectPermission` (D26).
 ///
-/// The answer is true when it is asked; the save that follows does not ask
-/// again. An issue created just before the actor lost the role is saved, as
-/// one created an instant earlier would have been (D37, D40).
+/// The answer is true when it is asked. The save that follows looks at the
+/// copy of the writers of the project, in its own transaction (D46): once
+/// the copy knows that someone lost the right to write, nothing of theirs
+/// is saved. When the copy refuses, this is asked again, and if the answer
+/// is now yes the copy was out of date: it is corrected and the save is
+/// tried once more. What happens between the loss and the moment the copy
+/// learns it counts as done before it (D40).
 pub trait ProjectAccess {
     fn permission(
         &self,
@@ -157,6 +196,19 @@ pub trait ProjectAccess {
         project: ProjectId,
         action: IssueAction,
     ) -> impl Future<Output = Result<ProjectPermission, StorageError>> + Send;
+}
+
+/// Whether an account may write in the issues of a project now, as the
+/// projects module decides it from its table of permissions (D26): the
+/// source of the copy of the writers (D46). The composition root implements
+/// it with `CheckProjectPermission`, in the organization of the project.
+pub trait ProjectWriters {
+    /// `false` also when the project does not exist any more.
+    fn may_write(
+        &self,
+        project: ProjectId,
+        account: AccountId,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
 }
 
 /// The status a new issue of a project starts in: the first status of the
