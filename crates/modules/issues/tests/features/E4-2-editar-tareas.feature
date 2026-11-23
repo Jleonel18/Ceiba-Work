@@ -57,6 +57,12 @@ Característica: Editar los campos de una tarea
     Cuando "luis" edita la tarea "PC-2" y le pone la prioridad "alta" y 3 puntos
     Entonces se emiten 2 eventos "IssueFieldChanged"
 
+  Escenario: Cambiar la descripción emite su evento sin el texto
+    Cuando "luis" edita la tarea "PC-2" y le pone la descripción "La clave del servidor es 1234"
+    Y "luis" edita la tarea "PC-2" y le quita la descripción
+    Entonces se emiten 2 eventos "IssueFieldChanged"
+    Y ningún evento "IssueFieldChanged" de la descripción lleva su texto
+
   Escenario: Una épica no lleva puntos
     Cuando "luis" edita la tarea "PC-1" y le pone 3 puntos
     Entonces la operación se rechaza porque una épica no lleva puntos

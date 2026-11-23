@@ -33,7 +33,8 @@ pub enum IssueEvent {
     /// One field of an issue changed (E4-2), with its value before and
     /// after as one text: the title, the description, the assignee, the
     /// priority, the points, the epic, the labels or a date. An edit that
-    /// changes several fields emits one of these per field.
+    /// changes several fields emits one of these per field. A change of
+    /// the description carries no values, only that it changed (D45).
     IssueFieldChanged {
         event_id: Id,
         organization_id: OrganizationId,

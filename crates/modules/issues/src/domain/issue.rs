@@ -347,6 +347,11 @@ impl Issue {
         let mut changes = Vec::new();
         let mut change = |field: IssueField, old: Option<String>, new: Option<String>| {
             if old != new {
+                let (old, new) = if field.keeps_values() {
+                    (old, new)
+                } else {
+                    (None, None)
+                };
                 changes.push(FieldChange { field, old, new });
             }
         };

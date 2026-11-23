@@ -272,10 +272,20 @@ impl IssueField {
             Self::DueDate => "due_date",
         }
     }
+
+    /// Whether a change of this field keeps its values before and after.
+    /// The description does not: the history is append-only, so text that
+    /// someone removes from a description would stay there for good. Its
+    /// change is recorded, with who made it and when, without the text, as
+    /// `IssueCreated` leaves it out (D40, D45).
+    pub fn keeps_values(self) -> bool {
+        !matches!(self, Self::Description)
+    }
 }
 
 /// One field that a change of an issue modifies (E4-2), with its value
-/// before and after as one text. The use case turns each one into an
+/// before and after as one text, or none for a field that does not keep
+/// them ([`IssueField::keeps_values`]). The use case turns each one into an
 /// event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldChange {

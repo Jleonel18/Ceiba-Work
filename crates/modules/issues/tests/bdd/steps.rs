@@ -6,8 +6,8 @@ use ceiba_issues::application::{
     RetireStatus,
 };
 use ceiba_issues::domain::{
-    AccountId, Issue, IssueEvent, IssueId, IssueType, OrganizationId, Priority, ProjectId,
-    RetireAnswer, RetirementMark, StatusId, StatusRetirement,
+    AccountId, Issue, IssueEvent, IssueField, IssueId, IssueType, OrganizationId, Priority,
+    ProjectId, RetireAnswer, RetirementMark, StatusId, StatusRetirement,
 };
 use ceiba_kernel::Timestamp;
 use cucumber::gherkin::Step;
@@ -1005,6 +1005,29 @@ async fn edits_start(world: &mut IssuesWorld, username: String, key: String, sta
     .await;
 }
 
+#[when(expr = "{string} edita la tarea {string} y le pone la descripción {string}")]
+async fn edits_description(
+    world: &mut IssuesWorld,
+    username: String,
+    key: String,
+    description: String,
+) {
+    let revision = issue(world, &key).revision();
+    edit_and_keep(world, &username, &key, revision, |command| {
+        command.description = Some(description)
+    })
+    .await;
+}
+
+#[when(expr = "{string} edita la tarea {string} y le quita la descripción")]
+async fn clears_description(world: &mut IssuesWorld, username: String, key: String) {
+    let revision = issue(world, &key).revision();
+    edit_and_keep(world, &username, &key, revision, |command| {
+        command.description = None
+    })
+    .await;
+}
+
 #[when(expr = "{string} edita la tarea {string} sin cambiar nada")]
 async fn edits_nothing(world: &mut IssuesWorld, username: String, key: String) {
     let revision = issue(world, &key).revision();
@@ -1136,6 +1159,27 @@ async fn has_dates(world: &mut IssuesWorld, key: String, start: String, due: Str
     let issue = issue(world, &key);
     assert_eq!(issue.start_date().map(|date| date.to_string()), Some(start));
     assert_eq!(issue.due_date().map(|date| date.to_string()), Some(due));
+}
+
+#[then(expr = "ningún evento {string} de la descripción lleva su texto")]
+async fn description_events_without_text(world: &mut IssuesWorld, name: String) {
+    let events = published(world, &name);
+    let descriptions: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            IssueEvent::IssueFieldChanged {
+                field: IssueField::Description,
+                old_value,
+                new_value,
+                ..
+            } => Some((old_value, new_value)),
+            _ => None,
+        })
+        .collect();
+    assert!(!descriptions.is_empty(), "no description change");
+    for (old, new) in descriptions {
+        assert_eq!((old, new), (&None, &None));
+    }
 }
 
 #[then(expr = "se emiten {int} eventos {string}")]
