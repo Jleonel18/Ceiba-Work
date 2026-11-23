@@ -620,9 +620,20 @@ pub async fn two_refreshes_of_a_project_never_overlap<R: IssueRepository>(reposi
         release: Mutex::new(Some(release_rx)),
     };
     let quick = QuickNo { order: &order };
-    let first = repository.refresh_writer(project.id, account, &slow);
+    let first = async {
+        let first = repository.refresh_writer(project.id, account, &slow).await;
+        // If the first failed before asking, the second stops waiting for
+        // it: dropping the sender ends `started_rx`, and the test fails
+        // on the error instead of hanging.
+        drop(slow.started.lock().unwrap().take());
+        first
+    };
     let second = async {
-        started_rx.await.unwrap();
+        if started_rx.await.is_err() {
+            return Err(StorageError {
+                message: "the first refresh ended before asking".to_owned(),
+            });
+        }
         let second = repository.refresh_writer(project.id, account, &quick);
         let release = async {
             // Leave the second every chance to ask before the first ends.
