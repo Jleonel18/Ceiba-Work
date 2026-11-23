@@ -140,7 +140,9 @@ pub struct ServerPorts {
 }
 
 impl ServerPorts {
-    /// Every repository shares the pool of `storage`; publishing an event
+    /// Every repository shares the pool of `storage`, except the questions
+    /// about who may write issues ([`PostgresStorage::for_writer_questions`]);
+    /// publishing an event
     /// wakes `waker`.
     pub fn new(storage: &PostgresStorage, waker: DeliveryWaker) -> Self {
         Self {
@@ -159,10 +161,17 @@ impl ServerPorts {
             ),
             status_retirement: IssuesStatusRetirement::new(storage.issues()),
             issues: storage.issues(),
-            issue_access: ProjectsIssueAccess::new(
-                storage.projects(),
-                IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
-            ),
+            // Through the pool kept for the questions about the writers:
+            // creating and editing ask again while holding the copy of the
+            // writers of the project, and the saves waiting for it may hold
+            // every connection of the main pool (D46).
+            issue_access: {
+                let asking = storage.for_writer_questions();
+                ProjectsIssueAccess::new(
+                    asking.projects(),
+                    IdentityOrganizationAccess::new(asking.accounts(), asking.organizations()),
+                )
+            },
             initial_status: WorkflowInitialStatus::new(storage.workflows()),
             hasher: YieldingPasswordHasher::new(Argon2idPasswordHasher::default()),
             tokens: RandomSessionTokens,

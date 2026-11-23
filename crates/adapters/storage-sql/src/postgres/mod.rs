@@ -142,21 +142,22 @@ async fn undo(pool: &PgPool, version: i64) -> Result<(), UndoMigrationError> {
     transaction.commit().await.map_err(storage)
 }
 
-/// Connections of the pool for the question of the reaction that refreshes
-/// the copy of the writers. The reaction refreshes one membership at a time,
-/// and a question reads with one connection at a time; one more covers a
-/// connection being replaced.
-const WRITER_QUESTION_CONNECTIONS: u32 = 2;
+/// Connections of the pool for the questions about who may write issues
+/// (D46). Those questions never wait for the copy of the writers, so they
+/// always give their connection back; the pool only bounds how many run at
+/// once.
+const WRITER_QUESTION_CONNECTIONS: u32 = 4;
 
 /// A pool of connections to a PostgreSQL database with its schema up to date.
 #[derive(Debug, Clone)]
 pub struct PostgresStorage {
     pool: PgPool,
-    /// A small pool of its own for the question of the reaction that
-    /// refreshes the copy of the writers (D46): the refresh holds the lock
-    /// of the project on a connection of `pool` while it asks, and the
-    /// saves waiting for that lock hold connections of `pool` too. Asking
-    /// on these never waits for them.
+    /// A small pool of its own for the questions about who may write
+    /// issues (D46): a refresh of the copy of the writers, by the reaction
+    /// or by creating and editing, holds the lock of the project on a
+    /// connection of `pool` while it asks, and the saves waiting for that
+    /// lock hold connections of `pool` too. Asking on these never waits for
+    /// them.
     writer_questions: PgPool,
 }
 
@@ -260,10 +261,12 @@ impl PostgresStorage {
         PostgresWorkflowRepository::new(self.pool.clone())
     }
 
-    /// The same database, read through the pool kept for the question of
-    /// the reaction that refreshes the copy of the writers (D46). Only that
-    /// question uses it: anything else that waits on it takes the
-    /// connections the refresh needs.
+    /// The same database, read through the pool kept for the questions
+    /// about who may write issues (D46): the permission of issues, which
+    /// creating and editing also ask while refreshing the copy of the
+    /// writers, and the reaction that keeps the copy. Nothing that waits for
+    /// the copy may use it, or it would take the connections a refresh
+    /// needs.
     pub fn for_writer_questions(&self) -> Self {
         Self {
             pool: self.writer_questions.clone(),
