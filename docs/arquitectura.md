@@ -183,6 +183,18 @@ Propias del servidor (PostgreSQL):
 - Secretos de plugins cifrados en reposo con una clave que vive fuera de la base.
 - Copias diarias automáticas y copia manual (E13-4) mediante volcado de la base más el almacén de adjuntos.
 
+### Actualizar y volver atrás
+
+Las migraciones se aplican al arrancar y la app no abre una base con un esquema más nuevo que el que conoce, así que **arrancar el binario anterior no deshace una actualización**. Por eso, al actualizar un servidor:
+
+1. Se toma una copia de la base (y del almacén de adjuntos) justo antes, y se comprueba que se puede restaurar.
+2. Se detienen todas las instancias de la versión anterior antes de arrancar la nueva; nunca conviven dos versiones sobre la misma base.
+3. Se arranca la versión nueva, que migra, y se comprueba que atiende.
+
+Si la versión nueva falla después de migrar, **se corrige hacia delante**: se arregla y se publica otra versión sobre la misma base, sin perder nada. Restaurar la copia es el último recurso, solo si la base quedó dañada: pierde todo lo escrito después de tomarla, incluidos cambios de seguridad. Tras restaurar se revisan las sesiones abiertas, se cierran las que no deban seguir y se pide un cambio de contraseña a las cuentas que la cambiaron después de la copia (D21). Cada decisión que añade una migración dice en su apartado de despliegue si tiene algún cuidado propio (por ejemplo D21 con `0005_credential_version` y D45 con `0021_issue_fields`).
+
+En el modo local la copia se hace con el mecanismo de copia en caliente de SQLite, no copiando el archivo mientras está abierto.
+
 ### Búsqueda
 
 El texto JQL (en español o inglés) se compila a un árbol de consulta canónico, independiente del idioma. Ese árbol se traduce a SQL parametrizado para el dialecto que corresponda. Los filtros guardados almacenan el árbol, así que un filtro escrito en español se muestra en inglés a quien use la interfaz en inglés.

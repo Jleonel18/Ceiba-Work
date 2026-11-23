@@ -697,8 +697,12 @@ pub enum IssueEditNotice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueEditForm {
     /// The revision of the issue when the form opened: the edit is made
-    /// from it, whatever a later read of the issues says (E4-2).
+    /// from it, whatever a later read of the issues says (E4-2). It only
+    /// moves when the form is reconciled after `changed_meanwhile`.
     pub(crate) revision: u64,
+    /// The issue the form was made from, to tell what was typed from what
+    /// was left as it was.
+    pub(crate) opened: Box<BoardIssue>,
     pub(crate) title: String,
     pub(crate) description: String,
     pub(crate) assignee: Option<AccountId>,
@@ -721,6 +725,7 @@ impl IssueEditForm {
     pub(crate) fn of(issue: &BoardIssue) -> Self {
         Self {
             revision: issue.revision,
+            opened: Box::new(issue.clone()),
             title: issue.title.clone(),
             description: issue.description.clone().unwrap_or_default(),
             assignee: issue.assignee.clone(),
@@ -741,6 +746,31 @@ impl IssueEditForm {
 
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Moves the form to the issue as it is now, after `changed_meanwhile`
+    /// (E4-2): a field left as it was takes the new value, a field that was
+    /// typed keeps what was typed, and the edit is made from the new
+    /// revision. Nothing is sent: the person has been told and saves again.
+    pub(crate) fn reconcile(&mut self, now: &BoardIssue) {
+        fn keep_typed<T: PartialEq + Clone>(typed: &mut T, was: &T, now: &T) {
+            if typed == was {
+                *typed = now.clone();
+            }
+        }
+        let was = Self::of(&self.opened);
+        let new = Self::of(now);
+        keep_typed(&mut self.title, &was.title, &new.title);
+        keep_typed(&mut self.description, &was.description, &new.description);
+        keep_typed(&mut self.assignee, &was.assignee, &new.assignee);
+        keep_typed(&mut self.priority, &was.priority, &new.priority);
+        keep_typed(&mut self.points, &was.points, &new.points);
+        keep_typed(&mut self.parent, &was.parent, &new.parent);
+        keep_typed(&mut self.labels, &was.labels, &new.labels);
+        keep_typed(&mut self.start_date, &was.start_date, &new.start_date);
+        keep_typed(&mut self.due_date, &was.due_date, &new.due_date);
+        self.revision = now.revision;
+        *self.opened = now.clone();
     }
 
     pub fn title(&self) -> &str {

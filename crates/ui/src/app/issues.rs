@@ -51,6 +51,17 @@ impl App {
         board.issues_loading = None;
         match answer {
             Ok(issues) => {
+                // Only a form told that the issue changed meanwhile moves to
+                // the new revision; any other read leaves it where it opened,
+                // so that a save never overwrites what it has not seen (E4-2).
+                if let Some(panel) = board.panel.as_mut()
+                    && let Some(form) = panel.form.as_mut()
+                    && !form.is_sending()
+                    && form.notice == Some(IssueEditNotice::ChangedMeanwhile)
+                    && let Some(now) = issues.iter().find(|issue| issue.id == panel.issue)
+                {
+                    form.reconcile(now);
+                }
                 board.issues = Loadable::Loaded(issues);
                 return self.read_unknown_statuses();
             }

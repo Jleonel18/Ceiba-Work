@@ -497,6 +497,13 @@ fn edit_answer_lost(world: &mut UiWorld) {
     world.server.lost.borrow_mut().push(Call::EditIssue);
 }
 
+#[given("que la siguiente edición de una tarea no llega al servidor")]
+fn edit_never_arrives(world: &mut UiWorld) {
+    world
+        .server
+        .fail_next(Call::EditIssue, GatewayError::Unreachable);
+}
+
 #[when(regex = r#"^abre la tarea "([^"]*)"$"#)]
 async fn opens_issue(world: &mut UiWorld, key: String) {
     let id = issue(world, &key).id.clone();
@@ -650,6 +657,13 @@ fn someone_changes_priority(world: &mut UiWorld, key: String, priority: String) 
 #[then(regex = r"^la última edición se envió con la revisión (\d+)$")]
 fn last_edit_revision(world: &mut UiWorld, revision: u64) {
     assert_eq!(last_edit(world).1.revision, revision);
+}
+
+#[then(regex = r#"^el formulario muestra la prioridad "([^"]*)" en la revisión (\d+)$"#)]
+fn form_shows_priority(world: &mut UiWorld, priority: String, revision: u64) {
+    let form = edit_form(world);
+    assert_eq!(form.priority(), Some(priority_of(&priority)));
+    assert_eq!(form.revision(), revision);
 }
 
 #[then(regex = r#"^en el servidor la tarea "([^"]*)" conserva la prioridad "([^"]*)"$"#)]

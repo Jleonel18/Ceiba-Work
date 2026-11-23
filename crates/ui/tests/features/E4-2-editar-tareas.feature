@@ -85,6 +85,22 @@ Característica: Editar los campos de una tarea desde el tablero
 
   Escenario: Una lectura de las tareas no cambia la revisión desde la que se edita
     Dado que "pedro.r" ya inició sesión en el navegador
+    Y que la siguiente edición de una tarea no llega al servidor
+    Cuando abre el proyecto "PC"
+    Y abre la tarea "PC-2"
+    Y pulsa «Editar» en la tarea
+    Y cambia el título a "Publicar la versión"
+    Y otra persona cambia en el servidor la prioridad de la tarea "PC-2" a "alta"
+    Y pulsa «Guardar» en la tarea
+    Entonces el panel avisa de que no sabemos si se guardó
+    Y las tareas se han pedido 2 veces
+    Cuando pulsa «Guardar» en la tarea
+    Entonces la última edición se envió con la revisión 1
+    Y el panel avisa de que alguien cambió la tarea
+    Y en el servidor la tarea "PC-2" conserva la prioridad "alta"
+
+  Escenario: Tras un cambio de otra persona, el formulario lo recoge y se guarda sin pisarlo
+    Dado que "pedro.r" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"
     Y abre la tarea "PC-2"
     Y pulsa «Editar» en la tarea
@@ -92,10 +108,11 @@ Característica: Editar los campos de una tarea desde el tablero
     Y otra persona cambia en el servidor la prioridad de la tarea "PC-2" a "alta"
     Y pulsa «Guardar» en la tarea
     Entonces el panel avisa de que alguien cambió la tarea
-    Y las tareas se han pedido 2 veces
+    Y el panel conserva el título "Publicar la versión"
+    Y el formulario muestra la prioridad "alta" en la revisión 2
     Cuando pulsa «Guardar» en la tarea
-    Entonces la última edición se envió con la revisión 1
-    Y el panel avisa de que alguien cambió la tarea
+    Entonces la última edición se envió con la revisión 2
+    Y el panel muestra la tarea con el título "Publicar la versión" en la revisión 3
     Y en el servidor la tarea "PC-2" conserva la prioridad "alta"
 
   Escenario: Si no hay respuesta, el panel no reenvía la edición
