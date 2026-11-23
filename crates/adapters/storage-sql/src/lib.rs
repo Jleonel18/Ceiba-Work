@@ -28,6 +28,10 @@ pub mod postgres;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod project_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod rollback;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub use rollback::UndoMigrationError;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod session_row;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;

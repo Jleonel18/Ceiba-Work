@@ -13,9 +13,9 @@ mod workflow;
 
 use ceiba_identity::application::ports::StorageError;
 use ceiba_kernel::Timestamp;
-use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::PgPoolOptions;
+use sqlx::{PgPool, Row as _};
 use time::OffsetDateTime;
 
 pub use account::PostgresAccountRepository;
@@ -30,9 +30,53 @@ pub use session::PostgresSessionRepository;
 pub use workflow::PostgresWorkflowRepository;
 
 use crate::error::storage_error;
+use crate::rollback::{self, UndoMigrationError};
 
 /// Versioned migrations of the PostgreSQL dialect, embedded in the binary.
 static MIGRATOR: Migrator = sqlx::migrate!("migrations/postgres");
+
+/// The scripts that undo a migration of this dialect, by its number
+/// (`rollbacks/postgres/`).
+const ROLLBACKS: &[(i64, &str)] = &[(
+    21,
+    include_str!("../../rollbacks/postgres/0021_issue_fields.sql"),
+)];
+
+/// Undoes migration `version` if it is the latest one applied and has a
+/// script that undoes it, in one transaction with the removal of its row
+/// from `_sqlx_migrations`, so that the release before it opens the
+/// database again. Every instance of the server must be stopped first.
+async fn undo(pool: &PgPool, version: i64) -> Result<(), UndoMigrationError> {
+    let script =
+        rollback::script(ROLLBACKS, version).ok_or(UndoMigrationError::NotUndoable { version })?;
+    let known = MIGRATOR
+        .iter()
+        .find(|migration| {
+            migration.version == version && migration.migration_type.is_up_migration()
+        })
+        .ok_or(UndoMigrationError::NotUndoable { version })?;
+    let storage = |error: sqlx::Error| UndoMigrationError::Storage(storage_error(error));
+    let mut transaction = pool.begin().await.map_err(storage)?;
+    let applied = sqlx::query("SELECT version, checksum FROM _sqlx_migrations WHERE success")
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(storage)?
+        .iter()
+        .map(|row| Ok((row.try_get("version")?, row.try_get("checksum")?)))
+        .collect::<Result<Vec<(i64, Vec<u8>)>, sqlx::Error>>()
+        .map_err(storage)?;
+    rollback::check_applied(version, &applied, &known.checksum)?;
+    sqlx::raw_sql(script)
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage)?;
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version = $1")
+        .bind(version)
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage)?;
+    transaction.commit().await.map_err(storage)
+}
 
 /// A pool of connections to a PostgreSQL database with its schema up to date.
 #[derive(Debug, Clone)]
@@ -51,6 +95,21 @@ impl PostgresStorage {
             .map_err(storage_error)?;
         MIGRATOR.run(&pool).await.map_err(storage_error)?;
         Ok(Self { pool })
+    }
+
+    /// Connects to the database of a `postgres://` URL, without migrating
+    /// it, and undoes migration `version` (see [`undo`]): the way back to
+    /// the release before it without restoring a copy. Every instance of
+    /// the server must be stopped first.
+    pub async fn undo_migration(url: &str, version: i64) -> Result<(), UndoMigrationError> {
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect(url)
+            .await
+            .map_err(|error| UndoMigrationError::Storage(storage_error(error)))?;
+        let undone = undo(&pool, version).await;
+        pool.close().await;
+        undone
     }
 
     pub fn accounts(&self) -> PostgresAccountRepository {

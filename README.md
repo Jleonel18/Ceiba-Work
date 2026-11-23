@@ -40,6 +40,12 @@ La API queda en `http://127.0.0.1:8080/api/v1` (decisión D27). Variables de ent
 
 Un valor no válido detiene el servidor al arrancar con un mensaje que dice qué variable falla.
 
+Para volver a la versión anterior tras una actualización sin restaurar una copia, se detienen todas las instancias y se deshace la última migración con la misma `CEIBA_DATABASE_URL` (procedimiento en [docs/arquitectura.md](docs/arquitectura.md#actualizar-y-volver-atrás)):
+
+```bash
+CEIBA_DATABASE_URL=postgres://… cargo run -p ceiba-server -- undo-migration 21
+```
+
 ## Interfaz web
 
 La interfaz está en Leptos, en modo CSR (D31), y se compila a WASM con [`trunk`](https://trunkrs.dev):

@@ -191,7 +191,12 @@ Las migraciones se aplican al arrancar y la app no abre una base con un esquema 
 2. Se detienen todas las instancias de la versión anterior antes de arrancar la nueva; nunca conviven dos versiones sobre la misma base.
 3. Se arranca la versión nueva, que migra, y se comprueba que atiende.
 
-Si la versión nueva falla después de migrar, **se corrige hacia delante**: se arregla y se publica otra versión sobre la misma base, sin perder nada. Restaurar la copia es el último recurso, solo si la base quedó dañada: pierde todo lo escrito después de tomarla, incluidos cambios de seguridad. Tras restaurar se revisan las sesiones abiertas, se cierran las que no deban seguir y se pide un cambio de contraseña a las cuentas que la cambiaron después de la copia (D21). Cada decisión que añade una migración dice en su apartado de despliegue si tiene algún cuidado propio (por ejemplo D21 con `0005_credential_version` y D45 con `0021_issue_fields`).
+Si la versión nueva falla después de migrar, hay dos salidas que no pierden lo escrito en la base:
+
+- **Corregir hacia delante:** se arregla y se publica otra versión sobre la misma base.
+- **Deshacer la migración:** con todas las instancias detenidas, `ceiba-server undo-migration <número>` deshace la última migración aplicada y la versión anterior vuelve a abrir la base. Solo deshace una migración que tenga su script inverso en `crates/adapters/storage-sql/rollbacks/<motor>/`, que sea la última aplicada y cuyo contenido sea el que conoce esta versión; el script y el borrado de su fila de `_sqlx_migrations` van en una transacción, así que o se deshace entera o no cambia nada. Se pierde solo lo que añadió esa migración, que dice su decisión; las cuentas, las sesiones y el historial quedan como estaban. Para volver varias versiones atrás se deshacen una a una, de la última a la primera.
+
+Restaurar la copia es el último recurso, solo si la base quedó dañada o la migración no tiene script inverso: pierde todo lo escrito después de tomarla, incluidos cambios de seguridad. Tras restaurar se revisan las sesiones abiertas, se cierran las que no deban seguir y se pide un cambio de contraseña a las cuentas que la cambiaron después de la copia (D21). Cada decisión que añade una migración dice en su apartado de despliegue si tiene algún cuidado propio y si se puede deshacer (por ejemplo D21 con `0005_credential_version` y D45 con `0021_issue_fields`). Una migración nueva lleva su script inverso, con una prueba que compara el esquema deshecho con el de la versión anterior en los dos motores, salvo que su decisión explique por qué no puede tenerlo.
 
 En el modo local la copia se hace con el mecanismo de copia en caliente de SQLite, no copiando el archivo mientras está abierto.
 
