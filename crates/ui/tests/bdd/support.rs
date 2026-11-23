@@ -1024,16 +1024,22 @@ impl Gateway for FakeServer {
             if stored.revision != edit.revision {
                 return Err(Self::code("changed_meanwhile"));
             }
-            stored.revision += 1;
-            stored.title = edit.title.trim().to_owned();
-            stored.description = edit.description.clone();
-            stored.parent = edit.parent.clone();
-            stored.assignee = edit.assignee.clone();
-            stored.priority = edit.priority;
-            stored.points = edit.points;
-            stored.labels = edit.labels.clone();
-            stored.start_date = edit.start_date.clone();
-            stored.due_date = edit.due_date.clone();
+            let mut edited = stored.clone();
+            edited.title = edit.title.trim().to_owned();
+            edited.description = edit.description.clone();
+            edited.parent = edit.parent.clone();
+            edited.assignee = edit.assignee.clone();
+            edited.priority = edit.priority;
+            edited.points = edit.points;
+            edited.labels = edit.labels.clone();
+            edited.start_date = edit.start_date.clone();
+            edited.due_date = edit.due_date.clone();
+            // As the server does (D45): an edit that changes nothing keeps
+            // the revision; one that changes anything raises it once.
+            if edited != *stored {
+                edited.revision += 1;
+                *stored = edited;
+            }
             Ok(stored.clone())
         })?;
         self.answer(Call::EditIssue)?;

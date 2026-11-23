@@ -60,6 +60,15 @@ Característica: Editar los campos de una tarea desde el tablero
     Y el panel muestra la tarea con el título "Publicar la versión" en la revisión 2
     Y el panel ya no está editando
 
+  Escenario: Guardar sin cambiar nada no sube la revisión
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y abre la tarea "PC-2"
+    Y pulsa «Editar» en la tarea
+    Y pulsa «Guardar» en la tarea
+    Entonces el panel muestra la tarea con el título "Publicar la aplicación" en la revisión 1
+    Y el panel ya no está editando
+
   Escenario: Una épica no lleva puntos
     Dado que "pedro.r" ya inició sesión en el navegador
     Y que el servidor rechaza la siguiente edición de una tarea con "epic_with_points"
