@@ -106,10 +106,13 @@ async fn undo(pool: &PgPool, version: i64) -> Result<(), UndoMigrationError> {
     // Nothing else may be using the database: a server would go on with a
     // schema its binary does not expect, whatever its version or the name
     // of its connections. Every other client connection counts, not only
-    // the ones named [`SERVER_APPLICATION`].
+    // the ones named [`SERVER_APPLICATION`]. The type of a connection of
+    // another role is hidden without the privileges to read statistics: it
+    // counts too, since it could be a server.
     let connections: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM pg_stat_activity
-         WHERE datname = current_database() AND backend_type = 'client backend'
+         WHERE datname = current_database()
+           AND (backend_type = 'client backend' OR backend_type IS NULL)
            AND pid <> pg_backend_pid()",
     )
     .fetch_one(&mut *transaction)

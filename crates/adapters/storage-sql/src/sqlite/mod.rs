@@ -148,10 +148,13 @@ impl SqliteStorage {
         };
         let undone = if mode.is_some_and(|mode| mode.eq_ignore_ascii_case("delete")) {
             let undone = undo(&pool, version).await;
-            sqlx::query("PRAGMA journal_mode = WAL")
+            // Back to WAL, best effort: whatever happened, the answer is the
+            // one of the undo, so a migration undone is never reported as
+            // nothing changed. If this fails, the app sets WAL again when it
+            // opens the database.
+            let _ = sqlx::query("PRAGMA journal_mode = WAL")
                 .execute(&pool)
-                .await
-                .map_err(storage)?;
+                .await;
             undone
         } else {
             Err(UndoMigrationError::InUse { connections: 1 })
