@@ -1,0 +1,246 @@
+use ceiba_kernel::{Clock, IdGenerator};
+
+use super::create::KeyedIssue;
+use super::ports::{
+    EventPublisher, IssueAction, IssueRepository, ProjectAccess, ProjectPermission, SavedEdit,
+    StorageError,
+};
+use super::writers::may_write_now;
+use crate::domain::{
+    AccountId, IssueEdit, IssueEvent, IssueId, IssueViolation, OrganizationId, Priority, ProjectId,
+};
+
+/// What a member of the project asks to change in an issue (E4-2). The
+/// title, the description and every field of the story travel together:
+/// an edit sets them all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditIssueCommand {
+    pub issue: IssueId,
+    /// The revision the edit was made from: if the issue changed since,
+    /// nothing is stored (E4-2).
+    pub expected_revision: u64,
+    pub title: String,
+    /// Markdown; `None` for no description.
+    pub description: Option<String>,
+    /// The epic of a story, a task or a bug, the parent of a subtask, or
+    /// none.
+    pub parent: Option<IssueId>,
+    pub assignee: Option<AccountId>,
+    pub priority: Option<Priority>,
+    pub points: Option<u32>,
+    pub labels: Vec<String>,
+    /// `YYYY-MM-DD`.
+    pub start_date: Option<String>,
+    /// `YYYY-MM-DD`.
+    pub due_date: Option<String>,
+}
+
+/// Why the edit was not stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditIssueError {
+    /// The actor may not write in the project.
+    NotAllowed,
+    /// No such project, or the actor is not a member of it (E2-2).
+    NotFound,
+    /// No issue with that identifier in the project (E4-2).
+    IssueNotFound,
+    /// The account the issue would be assigned to may not write in the
+    /// project (E4-2).
+    AssigneeNotAllowed,
+    /// The issue breaks a rule of the domain.
+    Violation(IssueViolation),
+    /// Someone else changed the issue meanwhile: read it again (E4-2).
+    ChangedMeanwhile,
+    Storage(StorageError),
+}
+
+impl From<StorageError> for EditIssueError {
+    fn from(error: StorageError) -> Self {
+        Self::Storage(error)
+    }
+}
+
+impl From<IssueViolation> for EditIssueError {
+    fn from(violation: IssueViolation) -> Self {
+        Self::Violation(violation)
+    }
+}
+
+/// Use case: a member of the project who may write in it edits an issue
+/// (E4-2). The edit is applied only if the issue is still at the revision
+/// the interface read, and every changed field emits `IssueFieldChanged`.
+pub struct EditIssue<'a, R, A, E, C, G> {
+    issues: &'a R,
+    access: &'a A,
+    events: &'a E,
+    clock: &'a C,
+    ids: &'a G,
+}
+
+impl<'a, R, A, E, C, G> EditIssue<'a, R, A, E, C, G>
+where
+    R: IssueRepository,
+    A: ProjectAccess + Sync,
+    E: EventPublisher,
+    C: Clock,
+    G: IdGenerator,
+{
+    pub fn new(issues: &'a R, access: &'a A, events: &'a E, clock: &'a C, ids: &'a G) -> Self {
+        Self {
+            issues,
+            access,
+            events,
+            clock,
+            ids,
+        }
+    }
+
+    pub async fn execute(
+        &self,
+        actor: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+        command: EditIssueCommand,
+    ) -> Result<KeyedIssue, EditIssueError> {
+        // Authorization first, as when creating (D40, D43).
+        let project_key = match self
+            .access
+            .permission(actor, organization, project, IssueAction::Write)
+            .await?
+        {
+            ProjectPermission::Allowed { key } => key,
+            ProjectPermission::NotAllowed => return Err(EditIssueError::NotAllowed),
+            ProjectPermission::NotFound => return Err(EditIssueError::NotFound),
+        };
+        let issue = self
+            .issues
+            .find(command.issue)
+            .await?
+            .filter(|issue| {
+                issue.project_id() == project && issue.organization_id() == organization
+            })
+            .ok_or(EditIssueError::IssueNotFound)?;
+        if issue.revision() != command.expected_revision {
+            return Err(EditIssueError::ChangedMeanwhile);
+        }
+        // The parent, before any other rule of the fields: one of another
+        // project is not found either (D40).
+        let parent = match command.parent {
+            Some(parent) => Some(
+                self.issues
+                    .find(parent)
+                    .await?
+                    .filter(|parent| parent.project_id() == project)
+                    .ok_or(IssueViolation::ParentNotFound)?,
+            ),
+            None => None,
+        };
+        if let Some(assignee) = command.assignee {
+            // The same question the projects module answers for the actor
+            // (D26): the assignee must be able to write in the project.
+            if !matches!(
+                self.access
+                    .permission(assignee, organization, project, IssueAction::Write)
+                    .await?,
+                ProjectPermission::Allowed { .. }
+            ) {
+                return Err(EditIssueError::AssigneeNotAllowed);
+            }
+        }
+        let now = self.clock.now();
+        let edited = issue.edit(
+            IssueEdit {
+                title: &command.title,
+                description: command.description.as_deref(),
+                assignee: command.assignee,
+                priority: command.priority,
+                points: command.points,
+                parent: parent.as_ref(),
+                labels: &command.labels,
+                start_date: command.start_date.as_deref(),
+                due_date: command.due_date.as_deref(),
+            },
+            now,
+        )?;
+        let changes = edited.changes;
+        if changes.is_empty() {
+            // Nothing changed: no event and no new revision (E4-2).
+            let key = edited.issue.key(&project_key);
+            return Ok(KeyedIssue {
+                issue: edited.issue,
+                key,
+            });
+        }
+        // Checked again against the copy of the writers, in the transaction
+        // of the save (D46): the actor, and the assignee the issue keeps.
+        let mut writers = vec![actor];
+        writers.extend(
+            edited
+                .issue
+                .assignee_id()
+                .filter(|assignee| *assignee != actor),
+        );
+        let events: Vec<IssueEvent> = changes
+            .iter()
+            .map(|change| IssueEvent::IssueFieldChanged {
+                event_id: self.ids.generate(),
+                organization_id: organization,
+                project_id: project,
+                issue_id: edited.issue.id(),
+                revision: edited.issue.revision(),
+                field: change.field,
+                old_value: change.old.clone(),
+                new_value: change.new.clone(),
+                account_id: actor,
+                occurred_at: now,
+            })
+            .collect();
+        // A refusal of a copy out of date is corrected by asking projects
+        // again, and the save is tried once more for that account (D46).
+        let mut rechecked: Vec<AccountId> = Vec::new();
+        let saved = loop {
+            match self
+                .issues
+                .edit(
+                    edited.issue.clone(),
+                    command.expected_revision,
+                    &events,
+                    &writers,
+                )
+                .await?
+            {
+                SavedEdit::NotAWriter(account)
+                    if !rechecked.contains(&account)
+                        && may_write_now(
+                            self.issues,
+                            self.access,
+                            account,
+                            organization,
+                            project,
+                        )
+                        .await? =>
+                {
+                    rechecked.push(account);
+                }
+                saved => break saved,
+            }
+        };
+        let issue = match saved {
+            SavedEdit::Saved(issue) => *issue,
+            SavedEdit::Stale => return Err(EditIssueError::ChangedMeanwhile),
+            // The actor first: whoever lost the right to write learns it
+            // rather than a complaint about the assignee.
+            SavedEdit::NotAWriter(account) if account == actor => {
+                return Err(EditIssueError::NotAllowed);
+            }
+            SavedEdit::NotAWriter(_) => return Err(EditIssueError::AssigneeNotAllowed),
+        };
+        for event in events {
+            // Already stored with the issue; telling the others is best
+            // effort, as in the other modules.
+            let _ = self.events.publish(event).await;
+        }
+        let key = issue.key(&project_key);
+        Ok(KeyedIssue { issue, key })
+    }
+}

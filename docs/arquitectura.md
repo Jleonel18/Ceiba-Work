@@ -183,13 +183,32 @@ Propias del servidor (PostgreSQL):
 - Secretos de plugins cifrados en reposo con una clave que vive fuera de la base.
 - Copias diarias automáticas y copia manual (E13-4) mediante volcado de la base más el almacén de adjuntos.
 
+### Actualizar y volver atrás
+
+Las migraciones se aplican al arrancar y la app no abre una base con un esquema más nuevo que el que conoce, así que **arrancar el binario anterior no deshace una actualización**. Por eso, al actualizar un servidor:
+
+1. Se toma una copia de la base (y del almacén de adjuntos) justo antes, y se comprueba que se puede restaurar.
+2. Se detienen todas las instancias de la versión anterior antes de arrancar la nueva; nunca conviven dos versiones sobre la misma base.
+3. Se arranca la versión nueva, que migra, y se comprueba que atiende.
+
+Si la versión nueva falla después de migrar, hay dos salidas antes que restaurar la copia:
+
+- **Corregir hacia delante:** se arregla y se publica otra versión sobre la misma base. No pierde nada.
+- **Deshacer las migraciones:** con todas las instancias detenidas, `ceiba-server undo-migration <número>` deshace la última migración aplicada. Una actualización puede haber aplicado varias, y la versión anterior solo abre la base cuando no queda ninguna que no conozca: se deshacen **todas las posteriores a la última que conoce, una a una, de la más reciente a la más antigua** (por ejemplo, para volver a la versión anterior a E4-2, primero `undo-migration 22` y después `undo-migration 21`). **Deshacer una migración borra lo que se escribió en lo que ella añadió**, que dice su decisión (con `0021`, el asignado, la prioridad, los puntos, las etiquetas y las fechas de cada tarea); por eso, antes de deshacer, se guarda aparte una copia de esos datos si se quieren conservar. El resto (tareas, cuentas, sesiones, historial) queda como estaba.
+
+  La orden solo deshace una migración que tenga su script inverso en `crates/adapters/storage-sql/rollbacks/<motor>/`, que sea la última aplicada y cuyo contenido sea el que conoce esta versión. El script y el borrado de su fila de `_sqlx_migrations` van en una transacción: o se deshace entera o no cambia nada. En PostgreSQL toma el mismo bloqueo que la migración al arrancar, así que nunca coincide con un servidor que está migrando, y se niega si hay **cualquier otra conexión de cliente** abierta en la base: un servidor de cualquier versión, una consola o una herramienta (también una de otro usuario de la base cuyo tipo no puede ver). Hay que cerrarlas todas antes. Esa comprobación solo ve las conexiones abiertas al empezar: nada impide que se abra una nueva durante la reversión, así que **todas las instancias siguen detenidas hasta que la orden termine**, y solo entonces se arranca la versión anterior. En SQLite se niega si la app tiene el archivo abierto: para deshacer saca la base del modo WAL, cosa que SQLite no permite con otra conexión abierta, y al terminar intenta dejarla otra vez en WAL. La respuesta es siempre la de la reversión: si se deshizo, lo dice aunque no pudiera volver a WAL (la app vuelve a ponerlo al abrir la base); si responde un error, no cambiaron ni las migraciones aplicadas ni sus datos, aunque en SQLite la base puede quedar fuera de WAL hasta que la app la abra.
+
+Restaurar la copia es el último recurso: si la base quedó dañada, si una migración no tiene script inverso o si la orden se niega a deshacerla (por ejemplo, porque lo aplicado no es lo que conoce esta versión) y no hay una corrección hacia delante a tiempo. Pierde todo lo escrito después de tomarla, incluidos cambios de seguridad. Tras restaurar se revisan las sesiones abiertas, se cierran las que no deban seguir y se pide un cambio de contraseña a las cuentas que la cambiaron después de la copia (D21). Cada decisión que añade una migración dice en su apartado de despliegue si tiene algún cuidado propio y si se puede deshacer (por ejemplo D21 con `0005_credential_version` y D45 con `0021_issue_fields`). Una migración nueva lleva su script inverso, con una prueba que compara el esquema deshecho con el de la versión anterior en los dos motores, salvo que su decisión explique por qué no puede tenerlo.
+
+En el modo local la copia se hace con el mecanismo de copia en caliente de SQLite, no copiando el archivo mientras está abierto.
+
 ### Búsqueda
 
 El texto JQL (en español o inglés) se compila a un árbol de consulta canónico, independiente del idioma. Ese árbol se traduce a SQL parametrizado para el dialecto que corresponda. Los filtros guardados almacenan el árbol, así que un filtro escrito en español se muestra en inglés a quien use la interfaz en inglés.
 
 ### Tiempo real
 
-El servidor publica los eventos de dominio por WebSocket. El cliente aplica sus cambios de forma optimista y los confirma o revierte al llegar la respuesta. Cada tarea lleva un número de revisión: si el cliente envía un cambio sobre una revisión vieja, el servidor fusiona cuando los campos no chocan y rechaza cuando sí. El orden por arrastre usa un rango fraccionario, que permite insertar entre dos tarjetas sin renumerar las demás.
+El servidor publica los eventos de dominio por WebSocket. El cliente aplica sus cambios de forma optimista y los confirma o revierte al llegar la respuesta. Cada tarea lleva un número de revisión: si el cliente envía un cambio sobre una revisión vieja, el servidor no fusiona nada y lo rechaza con `changed_meanwhile`. El cliente relee la tarea y concilia el formulario: un campo que la persona no tocó toma el valor nuevo, uno que escribió conserva lo escrito, y la persona vuelve a guardar desde la revisión nueva (D45). El orden por arrastre usa un rango fraccionario, que permite insertar entre dos tarjetas sin renumerar las demás.
 
 ## Interfaz
 

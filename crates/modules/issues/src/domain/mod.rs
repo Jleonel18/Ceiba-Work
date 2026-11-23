@@ -4,15 +4,20 @@
 //! No I/O in this layer: no database, HTTP, filesystem or async runtime.
 
 mod events;
+mod fields;
 mod issue;
 mod references;
 mod retirement;
 mod title;
 
 pub use events::IssueEvent;
+pub use fields::{
+    DateViolation, FieldChange, IssueDate, IssueField, IssuePoints, Label, LabelViolation, Labels,
+    MAX_LABEL_CHARS, MAX_LABELS, Priority,
+};
 pub use issue::{
-    Creation, Issue, IssueDraft, IssueId, IssueKey, IssueNumber, IssueType, IssueViolation,
-    NewIssue,
+    Creation, EditOutcome, Issue, IssueDraft, IssueEdit, IssueId, IssueKey, IssueNumber, IssueType,
+    IssueViolation, NewIssue,
 };
 pub use references::{AccountId, OrganizationId, ProjectId, ProjectKey, Status, StatusId};
 pub use retirement::{RetireAnswer, RetirementDecision, RetirementMark, StatusRetirement};

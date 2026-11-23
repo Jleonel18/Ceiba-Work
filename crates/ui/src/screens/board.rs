@@ -4,7 +4,8 @@
 
 use crate::app::Ticket;
 use crate::gateway::{
-    BoardIssue, BoardStatus, IssueId, IssueType, StatusGroup, StatusId, Workflow, WorkflowChange,
+    AccountId, BoardIssue, BoardStatus, IssueId, IssueType, Priority, StatusGroup, StatusId,
+    Workflow, WorkflowChange,
 };
 use crate::screens::account::Loadable;
 
@@ -291,6 +292,8 @@ pub struct Board {
     pub(crate) creating: Option<NewIssueForm>,
     /// The key of the issue just created, for its notice.
     pub(crate) created: Option<String>,
+    /// The issue open in its panel (E4-2), if any.
+    pub(crate) panel: Option<IssuePanel>,
 }
 
 impl Board {
@@ -315,6 +318,7 @@ impl Board {
             issues_loading: None,
             creating: None,
             created: None,
+            panel: None,
         }
     }
 
@@ -368,6 +372,17 @@ impl Board {
     /// The key of the issue just created.
     pub fn created(&self) -> Option<&str> {
         self.created.as_deref()
+    }
+
+    /// The issue open in its panel (E4-2).
+    pub fn panel(&self) -> Option<&IssuePanel> {
+        self.panel.as_ref()
+    }
+
+    /// The issue of the project with that identifier, while it is on the
+    /// board.
+    pub fn issue(&self, id: &IssueId) -> Option<&BoardIssue> {
+        self.issues().iter().find(|issue| issue.id == *id)
     }
 
     /// The columns, in order; none until the board is loaded.
@@ -581,5 +596,282 @@ impl Board {
             || self.adding.as_ref().is_some_and(NewStatus::is_sending)
             || self.renaming.as_ref().is_some_and(Renaming::is_sending)
             || self.removing.as_ref().is_some_and(Removing::is_sending)
+    }
+}
+
+/// The field of an edited issue that an error is about (E4-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditField {
+    Title,
+    Parent,
+    Assignee,
+    Points,
+    Labels,
+    Dates,
+}
+
+/// What is wrong with the edit of an issue (E4-2), shown under its field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueEditError {
+    /// The title is empty; the interface checks it without asking.
+    TitleMissing,
+    /// `issue_title_too_long`.
+    TitleTooLong,
+    /// A subtask without a parent; the interface checks it without asking.
+    ParentMissing,
+    /// `parent_not_found`, `parent_not_epic`, `subtask_parent_not_allowed`
+    /// or `epic_with_parent`: the issues are read again.
+    ParentNoLongerFits,
+    /// `assignee_not_allowed`: that account may not write in the project.
+    AssigneeNotAllowed,
+    /// `epic_with_points`.
+    EpicWithPoints,
+    /// The points are not a whole number.
+    PointsInvalid,
+    LabelEmpty,
+    LabelTooLong,
+    TooManyLabels,
+    LabelRepeated,
+    LabelInvalidCharacter,
+    StartAfterDue,
+    InvalidDate,
+}
+
+impl IssueEditError {
+    pub fn field(self) -> EditField {
+        match self {
+            Self::TitleMissing | Self::TitleTooLong => EditField::Title,
+            Self::ParentMissing | Self::ParentNoLongerFits => EditField::Parent,
+            Self::AssigneeNotAllowed => EditField::Assignee,
+            Self::EpicWithPoints | Self::PointsInvalid => EditField::Points,
+            Self::LabelEmpty
+            | Self::LabelTooLong
+            | Self::TooManyLabels
+            | Self::LabelRepeated
+            | Self::LabelInvalidCharacter => EditField::Labels,
+            Self::StartAfterDue | Self::InvalidDate => EditField::Dates,
+        }
+    }
+
+    /// The error of a code of the API, if it is one of this form.
+    pub(crate) fn of(code: Option<&str>) -> Option<Self> {
+        match code {
+            Some("issue_title_missing") => Some(Self::TitleMissing),
+            Some("issue_title_too_long") => Some(Self::TitleTooLong),
+            Some("subtask_without_parent") => Some(Self::ParentMissing),
+            Some(
+                "parent_not_found"
+                | "parent_not_epic"
+                | "subtask_parent_not_allowed"
+                | "epic_with_parent",
+            ) => Some(Self::ParentNoLongerFits),
+            Some("assignee_not_allowed") => Some(Self::AssigneeNotAllowed),
+            // The issue is an epic: it cannot have points, whatever was
+            // typed.
+            Some("epic_with_points") => Some(Self::EpicWithPoints),
+            Some("label_empty") => Some(Self::LabelEmpty),
+            Some("label_too_long") => Some(Self::LabelTooLong),
+            Some("too_many_labels") => Some(Self::TooManyLabels),
+            Some("label_repeated") => Some(Self::LabelRepeated),
+            Some("label_invalid_character") => Some(Self::LabelInvalidCharacter),
+            Some("start_after_due") => Some(Self::StartAfterDue),
+            Some("invalid_date") => Some(Self::InvalidDate),
+            _ => None,
+        }
+    }
+}
+
+/// A notice in the panel of an issue, above its form (E4-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueEditNotice {
+    /// `changed_meanwhile`: the issues were read again; try again.
+    ChangedMeanwhile,
+    /// `not_allowed`: the role changed, and the project is asked for again.
+    NotAllowed,
+    /// No answer: it may have been saved.
+    Unreachable,
+    Unexpected,
+}
+
+/// The edit form of an issue (E4-2): the values as they are typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueEditForm {
+    /// The revision of the issue when the form opened: the edit is made
+    /// from it, whatever a later read of the issues says (E4-2). It only
+    /// moves when the form is reconciled after `changed_meanwhile`.
+    pub(crate) revision: u64,
+    /// The issue the form was made from, to tell what was typed from what
+    /// was left as it was.
+    pub(crate) opened: Box<BoardIssue>,
+    pub(crate) title: String,
+    pub(crate) description: String,
+    pub(crate) assignee: Option<AccountId>,
+    pub(crate) priority: Option<Priority>,
+    pub(crate) points: String,
+    pub(crate) parent: Option<IssueId>,
+    /// Comma-separated, as the field is typed.
+    pub(crate) labels: String,
+    /// `YYYY-MM-DD`.
+    pub(crate) start_date: String,
+    /// `YYYY-MM-DD`.
+    pub(crate) due_date: String,
+    pub(crate) error: Option<IssueEditError>,
+    pub(crate) notice: Option<IssueEditNotice>,
+    pub(crate) pending: Option<Ticket>,
+}
+
+impl IssueEditForm {
+    /// The form that shows the issue as it is.
+    pub(crate) fn of(issue: &BoardIssue) -> Self {
+        Self {
+            revision: issue.revision,
+            opened: Box::new(issue.clone()),
+            title: issue.title.clone(),
+            description: issue.description.clone().unwrap_or_default(),
+            assignee: issue.assignee.clone(),
+            priority: issue.priority,
+            points: issue
+                .points
+                .map(|points| points.to_string())
+                .unwrap_or_default(),
+            parent: issue.parent.clone(),
+            labels: issue.labels.join(", "),
+            start_date: issue.start_date.clone().unwrap_or_default(),
+            due_date: issue.due_date.clone().unwrap_or_default(),
+            error: None,
+            notice: None,
+            pending: None,
+        }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Moves the form to the issue as it is now, after `changed_meanwhile`
+    /// (E4-2): a field left as it was takes the new value, a field that was
+    /// typed keeps what was typed, and the edit is made from the new
+    /// revision. Nothing is sent: the person has been told and saves again.
+    pub(crate) fn reconcile(&mut self, now: &BoardIssue) {
+        fn keep_typed<T: PartialEq + Clone>(typed: &mut T, was: &T, now: &T) {
+            if typed == was {
+                *typed = now.clone();
+            }
+        }
+        let was = Self::of(&self.opened);
+        let new = Self::of(now);
+        keep_typed(&mut self.title, &was.title, &new.title);
+        keep_typed(&mut self.description, &was.description, &new.description);
+        keep_typed(&mut self.assignee, &was.assignee, &new.assignee);
+        keep_typed(&mut self.priority, &was.priority, &new.priority);
+        keep_typed(&mut self.points, &was.points, &new.points);
+        keep_typed(&mut self.parent, &was.parent, &new.parent);
+        keep_typed(&mut self.labels, &was.labels, &new.labels);
+        keep_typed(&mut self.start_date, &was.start_date, &new.start_date);
+        keep_typed(&mut self.due_date, &was.due_date, &new.due_date);
+        self.revision = now.revision;
+        *self.opened = now.clone();
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+
+    pub fn assignee(&self) -> Option<&AccountId> {
+        self.assignee.as_ref()
+    }
+
+    pub fn priority(&self) -> Option<Priority> {
+        self.priority
+    }
+
+    pub fn points(&self) -> &str {
+        &self.points
+    }
+
+    pub fn parent(&self) -> Option<&IssueId> {
+        self.parent.as_ref()
+    }
+
+    pub fn labels(&self) -> &str {
+        &self.labels
+    }
+
+    pub fn start_date(&self) -> &str {
+        &self.start_date
+    }
+
+    pub fn due_date(&self) -> &str {
+        &self.due_date
+    }
+
+    pub fn error(&self) -> Option<IssueEditError> {
+        self.error
+    }
+
+    pub fn notice(&self) -> Option<IssueEditNotice> {
+        self.notice
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// The points as a number; `None` when the field is empty, and an
+    /// error when it is not a whole number.
+    pub(crate) fn points_value(&self) -> Result<Option<u32>, IssueEditError> {
+        let text = self.points.trim();
+        if text.is_empty() {
+            return Ok(None);
+        }
+        text.parse()
+            .map(Some)
+            .map_err(|_| IssueEditError::PointsInvalid)
+    }
+
+    /// The labels split by commas, without empty pieces.
+    pub(crate) fn labels_value(&self) -> Vec<String> {
+        self.labels
+            .split(',')
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// A date of the form, or none when the field is empty.
+    pub(crate) fn date_value(text: &str) -> Option<String> {
+        (!text.trim().is_empty()).then(|| text.trim().to_owned())
+    }
+}
+
+/// The panel of an issue (E4-2): the issue as it is, or its edit form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssuePanel {
+    pub(crate) issue: IssueId,
+    /// The edit form, while the issue is being edited.
+    pub(crate) form: Option<IssueEditForm>,
+}
+
+impl IssuePanel {
+    pub(crate) fn view(issue: IssueId) -> Self {
+        Self { issue, form: None }
+    }
+
+    pub fn issue(&self) -> &IssueId {
+        &self.issue
+    }
+
+    /// The form of the edit, while it is open.
+    pub fn form(&self) -> Option<&IssueEditForm> {
+        self.form.as_ref()
+    }
+
+    pub fn is_editing(&self) -> bool {
+        self.form.is_some()
     }
 }

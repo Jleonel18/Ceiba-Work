@@ -11,7 +11,8 @@ use ceiba_ui::gateway::{
     SessionId, SessionInfo, SessionStatus,
 };
 use ceiba_ui::gateway::{
-    BoardIssue, BoardStatus, IssueId, NewIssue, StatusGroup, StatusId, Workflow, WorkflowChange,
+    BoardIssue, BoardStatus, IssueEdit, IssueId, NewIssue, StatusGroup, StatusId, Workflow,
+    WorkflowChange,
 };
 use ceiba_ui::{Clipboard, Language, Storage};
 
@@ -51,6 +52,7 @@ pub enum Call {
     ChangeWorkflow,
     ListIssues,
     CreateIssue,
+    EditIssue,
 }
 
 /// The account of a username, as the fake API names it: `id-<username>`,
@@ -161,6 +163,8 @@ pub struct FakeServer {
     pub created_in: RefCell<Option<Language>>,
     /// Every issue asked to be created, refused or not (E4-1).
     pub issue_requests: RefCell<Vec<NewIssue>>,
+    /// Every edit of an issue asked for, refused or not (E4-2).
+    pub edit_requests: RefCell<Vec<(IssueId, IssueEdit)>>,
     /// Every change of a workflow asked for, refused or not (E5-1).
     pub workflow_changes: RefCell<Vec<WorkflowChange>>,
     /// The statuses that have issues: removing one brings it back to the
@@ -976,14 +980,70 @@ impl Gateway for FakeServer {
                 number,
                 issue_type: issue.issue_type,
                 title: issue.title.trim().to_owned(),
+                description: issue.description.clone(),
                 status,
                 parent: issue.parent.clone(),
+                assignee: None,
+                priority: None,
+                points: None,
+                labels: Vec::new(),
+                start_date: None,
+                due_date: None,
+                revision: 1,
             };
             found.issues.push(created.clone());
             Ok(created)
         })?;
         self.answer(Call::CreateIssue)?;
         Ok(created)
+    }
+
+    /// Applies the edit without the rules of the domain, which the
+    /// scenarios try with [`FakeServer::fail_next`] (D34, E4-2).
+    async fn edit_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        edit: &IssueEdit,
+    ) -> Result<BoardIssue, GatewayError> {
+        self.edit_requests
+            .borrow_mut()
+            .push((issue.clone(), edit.clone()));
+        self.enter(Call::EditIssue)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let updated = self.with_project_id(project, |found| {
+            let stored = found
+                .issues
+                .iter_mut()
+                .find(|stored| stored.id == *issue)
+                .ok_or_else(|| Self::code("issue_not_found"))?;
+            if stored.revision != edit.revision {
+                return Err(Self::code("changed_meanwhile"));
+            }
+            let mut edited = stored.clone();
+            edited.title = edit.title.trim().to_owned();
+            edited.description = edit.description.clone();
+            edited.parent = edit.parent.clone();
+            edited.assignee = edit.assignee.clone();
+            edited.priority = edit.priority;
+            edited.points = edit.points;
+            edited.labels = edit.labels.clone();
+            edited.start_date = edit.start_date.clone();
+            edited.due_date = edit.due_date.clone();
+            // As the server does (D45): an edit that changes nothing keeps
+            // the revision; one that changes anything raises it once.
+            if edited != *stored {
+                edited.revision += 1;
+                *stored = edited;
+            }
+            Ok(stored.clone())
+        })?;
+        self.answer(Call::EditIssue)?;
+        Ok(updated)
     }
 
     async fn workflow(

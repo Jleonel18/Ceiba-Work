@@ -2828,7 +2828,7 @@ mod issue_races {
             for index in 0..20 {
                 let issues = issues.clone();
                 let draft = draft(project, &status, &format!("Tarea {index}"));
-                calls.spawn(async move { issues.create(draft).await.unwrap() });
+                calls.spawn(async move { issues.create(draft, &[]).await.unwrap() });
             }
             calls.join_all()
         };
@@ -2840,6 +2840,7 @@ mod issue_races {
             .map(|outcome| match outcome {
                 CreateOutcome::Created(created) => created.0.number().get(),
                 CreateOutcome::StatusRetired => panic!("the status is not retired"),
+                CreateOutcome::NotAWriter(_) => panic!("nobody was checked"),
             })
             .collect();
         numbers.sort_unstable();
@@ -2862,7 +2863,7 @@ mod issue_races {
                 if index % 2 == 0 {
                     let draft = draft(project, &status, "Tarea");
                     calls.spawn(async move {
-                        let outcome = issues.create(draft).await.unwrap();
+                        let outcome = issues.create(draft, &[]).await.unwrap();
                         (matches!(outcome, CreateOutcome::Created(_)), None)
                     });
                 } else {
@@ -2898,4 +2899,75 @@ mod issue_races {
         }
         database.drop().await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_edited_issue_keeps_every_field() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::an_edited_issue_keeps_every_field(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_edit_from_another_revision_is_stale() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::an_edit_from_another_revision_is_stale(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_edit_stores_its_events_with_the_issue() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::an_edit_stores_its_events_with_the_issue(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_creation_by_someone_who_may_not_write_is_refused() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_creation_by_someone_who_may_not_write_is_refused(&database.storage.issues())
+        .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_the_copy_of_the_writers_is_per_project() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::the_copy_of_the_writers_is_per_project(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_edit_by_or_for_someone_who_may_not_write_is_refused() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::an_edit_by_or_for_someone_who_may_not_write_is_refused(
+        &database.storage.issues(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_two_refreshes_of_a_project_never_overlap() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::two_refreshes_of_a_project_never_overlap(&database.storage.issues()).await;
+    database.drop().await;
 }

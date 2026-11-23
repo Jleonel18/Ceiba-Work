@@ -3,8 +3,9 @@
 
 use ceiba_issues::application::ports::StorageError;
 use ceiba_issues::domain::{
-    AccountId, Issue, IssueId, IssueNumber, IssueTitle, IssueType, OrganizationId, ProjectId,
-    RetirementDecision, RetirementMark, StatusId, StatusRetirement,
+    AccountId, Issue, IssueDate, IssueId, IssueNumber, IssuePoints, IssueTitle, IssueType, Labels,
+    OrganizationId, Priority, ProjectId, RetirementDecision, RetirementMark, StatusId,
+    StatusRetirement,
 };
 use ceiba_kernel::{Id, Timestamp};
 
@@ -57,13 +58,47 @@ pub(crate) struct IssueColumns {
     pub description: Option<String>,
     pub status_id: String,
     pub parent_id: Option<String>,
+    pub assignee_id: Option<String>,
+    pub priority: Option<String>,
+    pub points: Option<i64>,
+    pub start_date: Option<String>,
+    pub due_date: Option<String>,
     pub reporter_id: String,
     pub revision: i64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
 
-pub(crate) fn issue_from_columns(columns: IssueColumns) -> Result<Issue, StorageError> {
+/// The priority as it is stored (E4-2).
+pub(crate) fn priority_to_text(priority: Priority) -> &'static str {
+    priority.as_str()
+}
+
+fn priority_from_text(text: &str) -> Option<Priority> {
+    Priority::parse(text)
+}
+
+/// A date as it is stored: `2026-12-31` (E4-2).
+pub(crate) fn date_to_text(date: IssueDate) -> String {
+    date.to_string()
+}
+
+pub(crate) fn date_from_text(text: &str) -> Result<IssueDate, StorageError> {
+    IssueDate::parse(text)
+        .map_err(|_| issue_storage_error(format!("stored date {text:?} is not valid")))
+}
+
+/// The points as they are stored: a whole number, zero or more (E4-2).
+pub(crate) fn points_from_column(points: i64) -> Result<IssuePoints, StorageError> {
+    u32::try_from(points)
+        .map(IssuePoints::new)
+        .map_err(|_| issue_storage_error(format!("stored points {points} are not valid")))
+}
+
+pub(crate) fn issue_from_columns(
+    columns: IssueColumns,
+    labels: Vec<String>,
+) -> Result<Issue, StorageError> {
     let title = IssueTitle::new(&columns.title).map_err(|violation| {
         issue_storage_error(format!(
             "stored issue title {:?} is not valid: {violation:?}",
@@ -84,6 +119,34 @@ pub(crate) fn issue_from_columns(columns: IssueColumns) -> Result<Issue, Storage
         .as_deref()
         .map(|parent| id_from_text(parent, "parent issue").map(IssueId::new))
         .transpose()?;
+    let assignee_id = columns
+        .assignee_id
+        .as_deref()
+        .map(|account| id_from_text(account, "assignee").map(AccountId::new))
+        .transpose()?;
+    let priority = columns
+        .priority
+        .as_deref()
+        .map(|priority| {
+            priority_from_text(priority).ok_or_else(|| {
+                issue_storage_error(format!("stored priority {priority:?} is not known"))
+            })
+        })
+        .transpose()?;
+    let points = columns.points.map(points_from_column).transpose()?;
+    let start_date = columns
+        .start_date
+        .as_deref()
+        .map(date_from_text)
+        .transpose()?;
+    let due_date = columns
+        .due_date
+        .as_deref()
+        .map(date_from_text)
+        .transpose()?;
+    let labels = Labels::new(&labels).map_err(|violation| {
+        issue_storage_error(format!("stored labels are not valid: {violation:?}"))
+    })?;
     Ok(Issue::restore(
         IssueId::new(id_from_text(&columns.id, "issue")?),
         ProjectId::new(id_from_text(&columns.project_id, "project")?),
@@ -94,6 +157,12 @@ pub(crate) fn issue_from_columns(columns: IssueColumns) -> Result<Issue, Storage
         columns.description,
         StatusId::new(id_from_text(&columns.status_id, "status")?),
         parent_id,
+        assignee_id,
+        priority,
+        points,
+        labels,
+        start_date,
+        due_date,
         AccountId::new(id_from_text(&columns.reporter_id, "reporter")?),
         columns.created_at,
         columns.updated_at,

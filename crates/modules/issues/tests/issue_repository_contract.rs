@@ -96,3 +96,58 @@ fn a_retirement_and_a_creation_at_the_same_time_never_both_win() {
         ),
     );
 }
+
+#[test]
+fn an_edited_issue_keeps_every_field() {
+    block_on(contract::an_edited_issue_keeps_every_field(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn an_edit_from_another_revision_is_stale() {
+    block_on(contract::an_edit_from_another_revision_is_stale(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn an_edit_stores_its_events_with_the_issue() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(contract::an_edit_stores_its_events_with_the_issue(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn a_creation_by_someone_who_may_not_write_is_refused() {
+    block_on(
+        contract::a_creation_by_someone_who_may_not_write_is_refused(
+            &InMemoryIssueRepository::new(),
+        ),
+    );
+}
+
+#[test]
+fn the_copy_of_the_writers_is_per_project() {
+    block_on(contract::the_copy_of_the_writers_is_per_project(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn an_edit_by_or_for_someone_who_may_not_write_is_refused() {
+    block_on(
+        contract::an_edit_by_or_for_someone_who_may_not_write_is_refused(
+            &InMemoryIssueRepository::new(),
+        ),
+    );
+}
+
+#[test]
+fn two_refreshes_of_a_project_never_overlap() {
+    block_on(contract::two_refreshes_of_a_project_never_overlap(
+        &InMemoryIssueRepository::new(),
+    ));
+}

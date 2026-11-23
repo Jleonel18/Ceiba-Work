@@ -18,7 +18,7 @@ use crate::ports::DeliveryWaker;
 use crate::report_internal_error;
 use ceiba_integration::{
     IdentityOrganizationAccess, IssuesStatusRetirement, OrganizationStandingReaction,
-    ProjectTemplateReaction, StatusRemovalReaction,
+    ProjectTemplateReaction, ProjectWritersReaction, ProjectsIssueAccess, StatusRemovalReaction,
 };
 
 /// The longest delivery waits for a wake-up before looking at the log
@@ -86,7 +86,8 @@ where
 /// Delivers the stored events of identity, projects and workflow to the
 /// subscribers of this server (projects' copy of the organizations, D25;
 /// the workflow of each new project, D37; the end of each removal of a
-/// status left halfway, D42), starting with a pass now (which also delivers
+/// status left halfway, D42; issues' copy of the writers of each project,
+/// D46), starting with a pass now (which also delivers
 /// what was stored before this server started), then whenever `waker` is woken or
 /// [`DELIVERY_INTERVAL`] has passed, whichever comes first. A pass that
 /// delivered a whole batch is followed by another at once.
@@ -116,6 +117,17 @@ pub fn spawn_event_delivery(storage: &PostgresStorage, waker: DeliveryWaker) -> 
         SystemClock,
         UuidV7Generator::new(SystemClock),
     ));
+    // The question goes through a pool of its own: the refresh asks while
+    // it holds the lock of the project, and the saves waiting for that
+    // lock may hold every connection of the main pool (D46).
+    let asking = storage.for_writer_questions();
+    let writers = ReportingHandler::new(ProjectWritersReaction::new(
+        storage.issues(),
+        ProjectsIssueAccess::new(
+            asking.projects(),
+            IdentityOrganizationAccess::new(asking.accounts(), asking.organizations()),
+        ),
+    ));
     tokio::spawn(async move {
         loop {
             // All run every time: one subscriber's backlog never delays
@@ -123,7 +135,8 @@ pub fn spawn_event_delivery(storage: &PostgresStorage, waker: DeliveryWaker) -> 
             let more_standing = pass::<IdentityEvent, _, _>(&inbox, &standing).await;
             let more_workflow = pass::<ProjectEvent, _, _>(&inbox, &workflow).await;
             let more_removal = pass::<WorkflowEvent, _, _>(&inbox, &removal).await;
-            if more_standing || more_workflow || more_removal {
+            let more_writers = pass::<ProjectEvent, _, _>(&inbox, &writers).await;
+            if more_standing || more_workflow || more_removal || more_writers {
                 continue;
             }
             tokio::select! {

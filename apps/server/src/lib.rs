@@ -37,6 +37,7 @@ use ceiba_identity::application::ports::StorageError;
 use ceiba_identity::application::{ForgetIdleLoginAttempts, ForgetUnusedKnownDevices};
 use ceiba_identity::domain::LoginThrottlePolicy;
 use ceiba_kernel::SystemClock;
+use ceiba_storage_sql::UndoMigrationError;
 use ceiba_storage_sql::postgres::PostgresStorage;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -188,6 +189,8 @@ pub enum ServerError {
     /// `CEIBA_WEB_DIR` holds no built interface.
     WebDir(io::Error),
     Serve(io::Error),
+    /// `undo-migration` changed nothing.
+    UndoMigration(UndoMigrationError),
 }
 
 impl fmt::Display for ServerError {
@@ -207,11 +210,47 @@ impl fmt::Display for ServerError {
                  (trunk build --release in apps/web): {error}"
             ),
             Self::Serve(error) => write!(formatter, "the server stopped: {error}"),
+            Self::UndoMigration(error) => write!(formatter, "nothing was undone: {error}"),
         }
     }
 }
 
 impl std::error::Error for ServerError {}
+
+/// What `ceiba-server` was asked to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    /// No arguments: migrate the database and serve.
+    Serve,
+    /// `undo-migration <number>`: undo that migration, the latest one
+    /// applied, so that the release before it opens the database again
+    /// (see «Actualizar y volver atrás» in `docs/arquitectura.md`).
+    UndoMigration(i64),
+}
+
+/// The command of the arguments after the program name.
+pub fn command_from(args: &[String]) -> Result<Command, String> {
+    match args {
+        [] => Ok(Command::Serve),
+        [name, version] if name == "undo-migration" => version
+            .parse::<i64>()
+            .ok()
+            .filter(|version| *version > 0)
+            .map(Command::UndoMigration)
+            .ok_or_else(|| format!("{version:?} is not the number of a migration")),
+        _ => Err("usage: ceiba-server [undo-migration <number>]".to_owned()),
+    }
+}
+
+/// Undoes a migration of the database of the configuration, without
+/// migrating it first. Every instance of the server must be stopped before.
+pub async fn undo_migration(config: &ServerConfig, version: i64) -> Result<(), ServerError> {
+    PostgresStorage::undo_migration(config.database_url.expose(), version)
+        .await
+        .map_err(ServerError::UndoMigration)?;
+    println!("ceiba-server: migration {version} undone");
+    Ok(())
+}
 
 /// Connects to the database (applying its pending migrations), listens and
 /// serves until Ctrl-C or, on Unix, SIGTERM.
@@ -276,5 +315,39 @@ async fn shutdown_signal() {
     tokio::select! {
         () = ctrl_c => {}
         () = terminate => {}
+    }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+
+    fn args(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    #[test]
+    fn no_arguments_serve() {
+        assert_eq!(command_from(&args(&[])), Ok(Command::Serve));
+    }
+
+    #[test]
+    fn undo_migration_takes_its_number() {
+        assert_eq!(
+            command_from(&args(&["undo-migration", "21"])),
+            Ok(Command::UndoMigration(21))
+        );
+        assert_eq!(
+            command_from(&args(&["undo-migration", "0021"])),
+            Ok(Command::UndoMigration(21))
+        );
+    }
+
+    #[test]
+    fn anything_else_is_refused() {
+        assert!(command_from(&args(&["undo-migration"])).is_err());
+        assert!(command_from(&args(&["undo-migration", "x"])).is_err());
+        assert!(command_from(&args(&["undo-migration", "0"])).is_err());
+        assert!(command_from(&args(&["serve"])).is_err());
     }
 }

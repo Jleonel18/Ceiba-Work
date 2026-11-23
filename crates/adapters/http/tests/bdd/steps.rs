@@ -2373,7 +2373,7 @@ async fn issue_in_status(world: &mut HttpWorld, name: String, key: String) {
         },
     )
     .unwrap();
-    let outcome = world.ports.issues.create(draft).await.unwrap();
+    let outcome = world.ports.issues.create(draft, &[]).await.unwrap();
     assert!(matches!(outcome, CreateOutcome::Created(_)));
 }
 
@@ -2655,4 +2655,133 @@ async fn answer_has_issues(world: &mut HttpWorld, one: String, other: String) {
         .map(|issue| issue["key"].as_str().expect("a key"))
         .collect();
     assert_eq!(keys, [one.as_str(), other.as_str()]);
+}
+
+// Editing issues (E4-2)
+
+/// The body of an edit, with the identifiers the scenario knows put in
+/// place of `<APP-1>`, `<luis>` and the like.
+async fn edit_body(world: &mut HttpWorld, body: &str) -> String {
+    let mut body = body.to_owned();
+    let ids: Vec<(String, String)> = world
+        .issue_ids
+        .iter()
+        .map(|(key, id)| (format!("<{key}>"), id.clone()))
+        .collect();
+    for (placeholder, id) in ids {
+        body = body.replace(&placeholder, &id);
+    }
+    for username in ["ana", "luis", "sara"] {
+        let id = account_id_text(world, username).await;
+        body = body.replace(&format!("<{username}>"), &id);
+    }
+    let other = Id::new_v7(world.ports.clock.now()).to_string();
+    body.replace("<33 letras>", &"a".repeat(33))
+        .replace("<otro uuid>", &other)
+}
+
+async fn send_edit(world: &mut HttpWorld, username: &str, path: String, body: String) {
+    let body = edit_body(world, &body).await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    let call = Call {
+        body: Some(body),
+        ..Call::new(Method::PUT, path)
+    };
+    world.last = Some(send_from(world, username, call).await);
+}
+
+#[when(
+    regex = r#"^"([^"]+)" edita en el proyecto "([^"]+)" la tarea "([^"]+)" con el cuerpo (.+)$"#
+)]
+async fn edits_issue(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    issue_key: String,
+    body: String,
+) {
+    let path = format!(
+        "{}/{}",
+        issues_path(world, &key),
+        issue_id_of(world, &issue_key)
+    );
+    send_edit(world, &username, path, body).await;
+}
+
+#[when(
+    regex = r#"^"([^"]+)" edita en el proyecto "([^"]+)" la tarea con el identificador "([^"]+)" y el cuerpo (.+)$"#
+)]
+async fn edits_issue_with_id(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    issue_id: String,
+    body: String,
+) {
+    let path = format!("{}/{}", issues_path(world, &key), issue_id);
+    send_edit(world, &username, path, body).await;
+}
+
+#[then(expr = "la tarea de la respuesta está en la revisión {int}")]
+async fn answer_revision(world: &mut HttpWorld, revision: u64) {
+    assert_eq!(last_json(world)["revision"], json!(revision));
+}
+
+#[then(expr = "la tarea de la respuesta tiene prioridad {string} y {int} puntos")]
+async fn answer_priority(world: &mut HttpWorld, priority: String, points: u32) {
+    let json = last_json(world);
+    assert_eq!(json["priority"], json!(priority));
+    assert_eq!(json["points"], json!(points));
+}
+
+#[then(expr = "la tarea de la respuesta tiene la épica {string}")]
+async fn answer_epic(world: &mut HttpWorld, key: String) {
+    assert_eq!(
+        last_json(world)["parent_id"],
+        json!(issue_id_of(world, &key))
+    );
+}
+
+#[then(expr = "la tarea de la respuesta tiene las etiquetas {string} y {string}")]
+async fn answer_labels(world: &mut HttpWorld, one: String, other: String) {
+    assert_eq!(last_json(world)["labels"], json!([one, other]));
+}
+
+#[then(expr = "la tarea de la respuesta tiene las fechas {string} y {string}")]
+async fn answer_dates(world: &mut HttpWorld, start: String, due: String) {
+    let json = last_json(world);
+    assert_eq!(json["start_date"], json!(start));
+    assert_eq!(json["due_date"], json!(due));
+}
+
+#[then(expr = "la tarea de la respuesta está asignada a {string}")]
+async fn answer_assignee(world: &mut HttpWorld, username: String) {
+    let account = account_id_text(world, &username).await;
+    assert_eq!(last_json(world)["assignee_id"], json!(account));
+}
+
+#[then(
+    expr = "la tarea {string} del proyecto {string} es una tarea de tipo {string} con el título {string} y la revisión {int}"
+)]
+async fn issue_unchanged(
+    world: &mut HttpWorld,
+    issue_key: String,
+    key: String,
+    issue_type: String,
+    title: String,
+    revision: u64,
+) {
+    let call = Call::new(Method::GET, issues_path(world, &key));
+    let answer = send_from(world, "sara", call).await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+    let json = answer.json.expect("a JSON body");
+    let issue = json["issues"]
+        .as_array()
+        .expect("a list of issues")
+        .iter()
+        .find(|issue| issue["key"] == json!(issue_key))
+        .unwrap_or_else(|| panic!("no issue {issue_key:?} in the answer"));
+    assert_eq!(issue["type"], json!(issue_type));
+    assert_eq!(issue["title"], json!(title));
+    assert_eq!(issue["revision"], json!(revision));
 }

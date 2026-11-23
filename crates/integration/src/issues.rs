@@ -1,20 +1,23 @@
 //! The bridges of the issues module: what it asks projects and workflow
-//! about a project (D26, D40), and what workflow asks it while removing a
-//! status (D42).
+//! about a project (D26, D40), what workflow asks it while removing a
+//! status (D42), and its copy of the writers of each project, kept from
+//! the membership events of projects (D46).
 
-use ceiba_issues::application::RetireStatus;
 use ceiba_issues::application::ports::{
-    InitialStatus, IssueAction, IssueRepository, ProjectAccess, ProjectPermission, StorageError,
+    InitialStatus, IssueAction, IssueRepository, ProjectAccess, ProjectPermission, ProjectWriters,
+    StorageError,
 };
+use ceiba_issues::application::{RecordWriter, RetireStatus};
 use ceiba_issues::domain::{
     AccountId, OrganizationId, ProjectId, ProjectKey, RetireAnswer, RetirementMark, Status,
     StatusId,
 };
+use ceiba_kernel::{EventHandler, HandlerError, Subscription};
 use ceiba_projects::application::ports::{OrganizationAccess, ProjectRepository};
 use ceiba_projects::application::{CheckProjectPermission, ProjectPermission as ProjectsAnswer};
 use ceiba_projects::domain::{
     AccountId as ProjectsAccountId, OrganizationId as ProjectsOrganizationId, ProjectAction,
-    ProjectId as ProjectsProjectId,
+    ProjectEvent, ProjectId as ProjectsProjectId,
 };
 use ceiba_workflow::application::FindInitialStatus;
 use ceiba_workflow::application::ports::{
@@ -77,6 +80,121 @@ where
             ProjectsAnswer::NotAllowed => ProjectPermission::NotAllowed,
             ProjectsAnswer::NotFound => ProjectPermission::NotFound,
         })
+    }
+}
+
+/// Issues' [`ProjectWriters`] over projects' `CheckProjectPermission`, in
+/// the organization of the project (D46): the same answer an actor gets
+/// when asked for [`IssueAction::Write`]. A project that does not exist
+/// any more has no writers.
+impl<P, O> ProjectWriters for ProjectsIssueAccess<P, O>
+where
+    P: ProjectRepository + Sync,
+    O: OrganizationAccess + Sync,
+{
+    async fn may_write(
+        &self,
+        project: ProjectId,
+        account: AccountId,
+    ) -> Result<bool, StorageError> {
+        let found = self
+            .projects
+            .find_by_id(ProjectsProjectId::new(project.as_id()))
+            .await
+            .map_err(|error| StorageError {
+                message: error.message,
+            })?;
+        let Some(found) = found else {
+            return Ok(false);
+        };
+        let organization = OrganizationId::new(found.organization_id().as_id());
+        Ok(matches!(
+            self.permission(account, organization, project, IssueAction::Write)
+                .await?,
+            ProjectPermission::Allowed { .. }
+        ))
+    }
+}
+
+/// The reaction of issues to the membership events of projects: it keeps
+/// its copy of the writers of each project (D46).
+pub const PROJECT_WRITERS: Subscription = Subscription {
+    name: "issues.project-writers",
+    kinds: &[
+        "ProjectCreated",
+        "MemberAdded",
+        "MemberRoleChanged",
+        "MemberRemoved",
+    ],
+};
+
+/// The subscriber [`PROJECT_WRITERS`]: with each event that may change who
+/// writes in a project, records in the copy what projects answers now about
+/// that account in that project ([`RecordWriter`]). It reads the current
+/// answer and not the event, so the order of the events does not matter
+/// and repeating it changes nothing (D29). Expelling someone from the
+/// organization reaches it through the `MemberRemoved` of the cleanup
+/// (D25).
+#[derive(Debug)]
+pub struct ProjectWritersReaction<R, W> {
+    issues: R,
+    writers: W,
+}
+
+impl<R, W> ProjectWritersReaction<R, W> {
+    pub fn new(issues: R, writers: W) -> Self {
+        Self { issues, writers }
+    }
+}
+
+impl<R, W> EventHandler<ProjectEvent> for ProjectWritersReaction<R, W>
+where
+    R: IssueRepository + Sync,
+    W: ProjectWriters + Sync,
+{
+    fn subscription(&self) -> Subscription {
+        PROJECT_WRITERS
+    }
+
+    async fn handle(&self, event: &ProjectEvent) -> Result<(), HandlerError> {
+        let (project, account) = match event {
+            ProjectEvent::ProjectCreated {
+                project_id,
+                account_id,
+                ..
+            }
+            | ProjectEvent::MemberAdded {
+                project_id,
+                account_id,
+                ..
+            }
+            | ProjectEvent::MemberRoleChanged {
+                project_id,
+                account_id,
+                ..
+            }
+            | ProjectEvent::MemberRemoved {
+                project_id,
+                account_id,
+                ..
+            } => (*project_id, *account_id),
+            // Not an event this subscriber asked for.
+            ProjectEvent::ProjectCodeRegenerated { .. } => return Ok(()),
+        };
+        RecordWriter::new(&self.issues, &self.writers)
+            .execute(
+                ProjectId::new(project.as_id()),
+                AccountId::new(account.as_id()),
+            )
+            .await
+            .map_err(|error| HandlerError {
+                message: format!(
+                    "{} {}: storage failed: {}",
+                    event.name(),
+                    event.id(),
+                    error.message
+                ),
+            })
     }
 }
 

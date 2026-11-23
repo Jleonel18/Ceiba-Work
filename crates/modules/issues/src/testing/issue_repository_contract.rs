@@ -9,11 +9,17 @@
 
 use ceiba_kernel::{Id, Timestamp};
 
-use crate::application::ports::{CreateOutcome, IssueRepository};
+use std::sync::Mutex;
+
+use futures::channel::oneshot;
+
+use crate::application::ports::{
+    CreateOutcome, IssueRepository, ProjectWriters, SavedEdit, StorageError,
+};
 use crate::domain::{
-    AccountId, Creation, Issue, IssueDraft, IssueEvent, IssueId, IssueNumber, IssueType, NewIssue,
-    OrganizationId, ProjectId, ProjectKey, RetireAnswer, RetirementDecision, RetirementMark,
-    Status, StatusId, StatusRetirement,
+    AccountId, Creation, Issue, IssueDraft, IssueEdit, IssueEvent, IssueField, IssueId,
+    IssueNumber, IssueType, NewIssue, OrganizationId, Priority, ProjectId, ProjectKey,
+    RetireAnswer, RetirementDecision, RetirementMark, Status, StatusId, StatusRetirement,
 };
 
 fn now() -> Timestamp {
@@ -70,10 +76,36 @@ impl Project {
 
 /// Stores the draft, read with the workflow just now, and expects it stored.
 async fn created<R: IssueRepository>(repository: &R, draft: IssueDraft) -> (Issue, IssueEvent) {
-    match repository.create(draft).await.unwrap() {
+    match repository.create(draft, &[]).await.unwrap() {
         CreateOutcome::Created(created) => *created,
         CreateOutcome::StatusRetired => panic!("the status of the issue is not retired"),
+        CreateOutcome::NotAWriter(_) => panic!("nobody was checked"),
     }
+}
+
+fn later() -> Timestamp {
+    Timestamp::parse_rfc3339("2026-11-21T10:00:00.123Z").unwrap()
+}
+
+/// An issue edited with every field of E4-2 set to something.
+fn edited(issue: &Issue, labels: &[String]) -> Issue {
+    issue
+        .edit(
+            IssueEdit {
+                title: "Publicar la aplicación en producción",
+                description: Some("Con los datos de producción"),
+                assignee: Some(AccountId::new(new_id())),
+                priority: Some(Priority::High),
+                points: Some(5),
+                parent: None,
+                labels,
+                start_date: Some("2026-12-01"),
+                due_date: Some("2026-12-31"),
+            },
+            later(),
+        )
+        .unwrap()
+        .issue
 }
 
 fn number(value: u32) -> IssueNumber {
@@ -122,7 +154,10 @@ pub async fn each_project_numbers_its_issues_from_one<R: IssueRepository>(reposi
             created(repository, project.draft(IssueType::Task, "Tarea", None)).await;
         let IssueEvent::IssueCreated {
             number: in_event, ..
-        } = event;
+        } = event
+        else {
+            panic!("a creation emits IssueCreated")
+        };
         assert_eq!(in_event, issue.number());
         numbers.push(issue.number());
     }
@@ -138,7 +173,7 @@ pub async fn a_failed_creation_spends_no_number<R: IssueRepository>(
     created(repository, draft.clone()).await;
     let stored = stored_event_ids().await;
     // The same issue again: its identifier is already stored.
-    assert!(repository.create(draft).await.is_err());
+    assert!(repository.create(draft, &[]).await.is_err());
     assert_eq!(stored_event_ids().await, stored);
     let (next, _) = created(
         repository,
@@ -219,7 +254,7 @@ pub async fn a_status_with_issues_is_kept_in_the_workflow<R: IssueRepository>(re
     assert_eq!(kept.decision(), RetirementDecision::HasIssues);
     // Issues keep going into it.
     let outcome = repository
-        .create(project.draft(IssueType::Task, "Otra", None))
+        .create(project.draft(IssueType::Task, "Otra", None), &[])
         .await
         .unwrap();
     assert!(matches!(outcome, CreateOutcome::Created(..)), "{outcome:?}");
@@ -234,7 +269,7 @@ pub async fn a_retired_status_refuses_every_creation<R: IssueRepository>(
     let stored = stored_event_ids().await;
     let draft = project.draft(IssueType::Task, "Tarea", None);
     let refused = draft.id();
-    let outcome = repository.create(draft).await.unwrap();
+    let outcome = repository.create(draft, &[]).await.unwrap();
     assert_eq!(outcome, CreateOutcome::StatusRetired);
     assert_eq!(stored_event_ids().await, stored);
     assert_eq!(repository.find(refused).await.unwrap(), None);
@@ -282,7 +317,7 @@ pub async fn a_retirement_and_a_creation_at_the_same_time_never_both_win<R: Issu
     let project = Project::new();
     let (retired, created) = futures::join!(
         retire(repository, &project, 2),
-        repository.create(project.draft(IssueType::Task, "Tarea", None)),
+        repository.create(project.draft(IssueType::Task, "Tarea", None), &[]),
     );
     let created = matches!(created.unwrap(), CreateOutcome::Created(..));
     match retired {
@@ -290,4 +325,338 @@ pub async fn a_retirement_and_a_creation_at_the_same_time_never_both_win<R: Issu
         RetireAnswer::HasIssues => assert!(created),
         RetireAnswer::Superseded => panic!("no other mark was decided"),
     }
+}
+
+/// An edit is stored with every field, and the issue reads as it was
+/// edited (E4-2).
+pub async fn an_edited_issue_keeps_every_field<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (issue, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Publicar la aplicación", None),
+    )
+    .await;
+    let labels = vec!["backend".to_owned(), "Urgente".to_owned()];
+    let edited = edited(&issue, &labels);
+    let saved = repository
+        .edit(edited.clone(), issue.revision(), &[], &[])
+        .await
+        .unwrap();
+    assert_eq!(saved, SavedEdit::Saved(Box::new(edited.clone())));
+    let read = repository.find(issue.id()).await.unwrap().unwrap();
+    assert_eq!(read, edited);
+    assert_eq!(read.revision(), issue.revision() + 1);
+    assert_eq!(read.priority(), Some(Priority::High));
+    assert_eq!(read.points().map(|points| points.get()), Some(5));
+    let read_labels: Vec<String> = read
+        .labels()
+        .iter()
+        .map(|label| label.to_string())
+        .collect();
+    assert_eq!(read_labels, ["backend", "Urgente"]);
+    assert_eq!(read.start_date().unwrap().to_string(), "2026-12-01");
+    assert_eq!(read.due_date().unwrap().to_string(), "2026-12-31");
+}
+
+/// An edit made from another revision stores nothing (E4-2).
+pub async fn an_edit_from_another_revision_is_stale<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (issue, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Publicar la aplicación", None),
+    )
+    .await;
+    let labels: Vec<String> = Vec::new();
+    let edited = edited(&issue, &labels);
+    let stale = repository
+        .edit(edited, issue.revision() + 1, &[], &[])
+        .await
+        .unwrap();
+    assert_eq!(stale, SavedEdit::Stale);
+    assert_eq!(repository.find(issue.id()).await.unwrap().unwrap(), issue);
+}
+
+/// The events of an edit are stored with it, in the same transaction
+/// (E4-2).
+pub async fn an_edit_stores_its_events_with_the_issue<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (issue, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Publicar la aplicación", None),
+    )
+    .await;
+    let labels: Vec<String> = Vec::new();
+    let edited = edited(&issue, &labels);
+    let event = IssueEvent::IssueFieldChanged {
+        event_id: new_id(),
+        organization_id: project.organization,
+        project_id: project.id,
+        issue_id: issue.id(),
+        revision: edited.revision(),
+        field: IssueField::Priority,
+        old_value: None,
+        new_value: Some("high".to_owned()),
+        account_id: AccountId::new(new_id()),
+        occurred_at: later(),
+    };
+    let before = stored_event_ids().await.len();
+    repository
+        .edit(
+            edited.clone(),
+            issue.revision(),
+            std::slice::from_ref(&event),
+            &[],
+        )
+        .await
+        .unwrap();
+    let after = stored_event_ids().await;
+    assert_eq!(after.len(), before + 1);
+    assert!(after.contains(&event.id()));
+}
+
+/// Projects answering always the same about writing.
+struct Answers(bool);
+
+impl ProjectWriters for Answers {
+    async fn may_write(
+        &self,
+        _project: ProjectId,
+        _account: AccountId,
+    ) -> Result<bool, StorageError> {
+        Ok(self.0)
+    }
+}
+
+/// Records in the copy of the writers what projects would answer.
+async fn record<R: IssueRepository>(
+    repository: &R,
+    project: ProjectId,
+    account: AccountId,
+    may_write: bool,
+) {
+    let recorded = repository
+        .refresh_writer(project, account, &Answers(may_write))
+        .await
+        .unwrap();
+    assert_eq!(recorded, may_write);
+}
+
+/// A creation whose writer the copy knows may not write in the project
+/// stores nothing and spends no number (D46); one it does not know of, or
+/// knows may write, is stored.
+pub async fn a_creation_by_someone_who_may_not_write_is_refused<R: IssueRepository>(
+    repository: &R,
+) {
+    let project = Project::new();
+    let (writer, former, unknown) = (
+        AccountId::new(new_id()),
+        AccountId::new(new_id()),
+        AccountId::new(new_id()),
+    );
+    record(repository, project.id, writer, true).await;
+    record(repository, project.id, former, true).await;
+    // Repeated, and then the answer changes: the last one counts.
+    record(repository, project.id, former, false).await;
+    record(repository, project.id, former, false).await;
+    assert_eq!(
+        repository
+            .create(project.draft(IssueType::Task, "Tarea", None), &[former])
+            .await
+            .unwrap(),
+        CreateOutcome::NotAWriter(former)
+    );
+    assert!(repository.list(project.id).await.unwrap().is_empty());
+    for account in [writer, unknown] {
+        assert!(matches!(
+            repository
+                .create(project.draft(IssueType::Task, "Tarea", None), &[account])
+                .await
+                .unwrap(),
+            CreateOutcome::Created(..)
+        ));
+    }
+    // No number was spent by the refused one.
+    let numbers: Vec<u32> = repository
+        .list(project.id)
+        .await
+        .unwrap()
+        .iter()
+        .map(|issue| issue.number().get())
+        .collect();
+    assert_eq!(numbers, [1, 2]);
+}
+
+/// What the copy knows of one project says nothing of another (D46).
+pub async fn the_copy_of_the_writers_is_per_project<R: IssueRepository>(repository: &R) {
+    let (one, other) = (Project::new(), Project::new());
+    let account = AccountId::new(new_id());
+    record(repository, one.id, account, false).await;
+    assert!(matches!(
+        repository
+            .create(other.draft(IssueType::Task, "Tarea", None), &[account])
+            .await
+            .unwrap(),
+        CreateOutcome::Created(..)
+    ));
+}
+
+/// An edit whose actor or assignee the copy knows may not write in the
+/// project stores nothing, and answers the first such account (D46).
+pub async fn an_edit_by_or_for_someone_who_may_not_write_is_refused<R: IssueRepository>(
+    repository: &R,
+) {
+    let project = Project::new();
+    let (issue, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Publicar la aplicación", None),
+    )
+    .await;
+    let labels: Vec<String> = Vec::new();
+    let edited = edited(&issue, &labels);
+    let (actor, assignee) = (AccountId::new(new_id()), AccountId::new(new_id()));
+    record(repository, project.id, assignee, false).await;
+    assert_eq!(
+        repository
+            .edit(edited.clone(), issue.revision(), &[], &[actor, assignee])
+            .await
+            .unwrap(),
+        SavedEdit::NotAWriter(assignee)
+    );
+    record(repository, project.id, actor, false).await;
+    assert_eq!(
+        repository
+            .edit(edited.clone(), issue.revision(), &[], &[actor, assignee])
+            .await
+            .unwrap(),
+        SavedEdit::NotAWriter(actor)
+    );
+    assert_eq!(repository.find(issue.id()).await.unwrap().unwrap(), issue);
+    // Back in the project: the edit is stored.
+    record(repository, project.id, actor, true).await;
+    record(repository, project.id, assignee, true).await;
+    assert_eq!(
+        repository
+            .edit(edited.clone(), issue.revision(), &[], &[actor, assignee])
+            .await
+            .unwrap(),
+        SavedEdit::Saved(Box::new(edited))
+    );
+}
+
+/// Hands control to the other futures once.
+async fn yield_once() {
+    let mut yielded = false;
+    std::future::poll_fn(|context| {
+        if yielded {
+            std::task::Poll::Ready(())
+        } else {
+            yielded = true;
+            context.waker().wake_by_ref();
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+}
+
+/// The first question of [`two_refreshes_of_a_project_never_overlap`]: it
+/// says it started, waits to be released, and answers yes.
+struct SlowYes<'a> {
+    order: &'a Mutex<Vec<&'static str>>,
+    started: Mutex<Option<oneshot::Sender<()>>>,
+    release: Mutex<Option<oneshot::Receiver<()>>>,
+}
+
+impl ProjectWriters for SlowYes<'_> {
+    async fn may_write(
+        &self,
+        _project: ProjectId,
+        _account: AccountId,
+    ) -> Result<bool, StorageError> {
+        self.order.lock().unwrap().push("first asks");
+        let started = self.started.lock().unwrap().take();
+        if let Some(started) = started {
+            let _ = started.send(());
+        }
+        let release = self.release.lock().unwrap().take();
+        if let Some(release) = release {
+            let _ = release.await;
+        }
+        self.order.lock().unwrap().push("first answers");
+        Ok(true)
+    }
+}
+
+/// The second question: it answers no at once.
+struct QuickNo<'a> {
+    order: &'a Mutex<Vec<&'static str>>,
+}
+
+impl ProjectWriters for QuickNo<'_> {
+    async fn may_write(
+        &self,
+        _project: ProjectId,
+        _account: AccountId,
+    ) -> Result<bool, StorageError> {
+        self.order.lock().unwrap().push("second asks");
+        Ok(false)
+    }
+}
+
+/// Two refreshes of the copy of the writers of a project never overlap:
+/// the second asks only after the first recorded its answer, so the answer
+/// recorded last is the one asked last (D46).
+pub async fn two_refreshes_of_a_project_never_overlap<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let account = AccountId::new(new_id());
+    let order = Mutex::new(Vec::new());
+    let (started_tx, started_rx) = oneshot::channel::<()>();
+    let (release_tx, release_rx) = oneshot::channel::<()>();
+    let slow = SlowYes {
+        order: &order,
+        started: Mutex::new(Some(started_tx)),
+        release: Mutex::new(Some(release_rx)),
+    };
+    let quick = QuickNo { order: &order };
+    let first = async {
+        let first = repository.refresh_writer(project.id, account, &slow).await;
+        // If the first failed before asking, the second stops waiting for
+        // it: dropping the sender ends `started_rx`, and the test fails
+        // on the error instead of hanging.
+        drop(slow.started.lock().unwrap().take());
+        first
+    };
+    let second = async {
+        if started_rx.await.is_err() {
+            return Err(StorageError {
+                message: "the first refresh ended before asking".to_owned(),
+            });
+        }
+        let second = repository.refresh_writer(project.id, account, &quick);
+        let release = async {
+            // Leave the second every chance to ask before the first ends.
+            for _ in 0..50 {
+                yield_once().await;
+            }
+            release_tx.send(()).unwrap();
+        };
+        futures::join!(second, release).0
+    };
+    let (first, second) = futures::join!(first, second);
+    assert!(first.unwrap());
+    assert!(!second.unwrap());
+    assert_eq!(
+        *order.lock().unwrap(),
+        ["first asks", "first answers", "second asks"]
+    );
+    // The answer recorded last, the one asked last, is what the copy says.
+    assert_eq!(
+        repository
+            .create(project.draft(IssueType::Task, "Tarea", None), &[account])
+            .await
+            .unwrap(),
+        CreateOutcome::NotAWriter(account)
+    );
 }

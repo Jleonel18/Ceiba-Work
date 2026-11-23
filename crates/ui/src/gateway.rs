@@ -239,7 +239,49 @@ impl IssueType {
     }
 }
 
-/// An issue of the project, as the board shows it (E4-1, D43, D44).
+/// The priority of an issue (E4-2), from the lowest to the highest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Priority {
+    Lowest,
+    Low,
+    Medium,
+    High,
+    Highest,
+}
+
+impl Priority {
+    /// Every priority, from the lowest to the highest.
+    pub const ALL: [Self; 5] = [
+        Self::Lowest,
+        Self::Low,
+        Self::Medium,
+        Self::High,
+        Self::Highest,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Lowest => "lowest",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Highest => "highest",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "lowest" => Some(Self::Lowest),
+            "low" => Some(Self::Low),
+            "medium" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            "highest" => Some(Self::Highest),
+            _ => None,
+        }
+    }
+}
+
+/// An issue of the project, as the board shows it (E4-1, E4-2, D43, D44).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardIssue {
     pub id: IssueId,
@@ -248,8 +290,38 @@ pub struct BoardIssue {
     pub number: u32,
     pub issue_type: IssueType,
     pub title: String,
+    /// Markdown, as it was written.
+    pub description: Option<String>,
     pub status: StatusId,
     pub parent: Option<IssueId>,
+    pub assignee: Option<AccountId>,
+    pub priority: Option<Priority>,
+    pub points: Option<u32>,
+    pub labels: Vec<String>,
+    /// `YYYY-MM-DD`.
+    pub start_date: Option<String>,
+    /// `YYYY-MM-DD`.
+    pub due_date: Option<String>,
+    /// The revision the issue is at (E4-2).
+    pub revision: u64,
+}
+
+/// What `PUT /issues/{issue}` sends (E4-2): every field, with the revision
+/// the edit was made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueEdit {
+    pub revision: u64,
+    pub title: String,
+    pub description: Option<String>,
+    pub parent: Option<IssueId>,
+    pub assignee: Option<AccountId>,
+    pub priority: Option<Priority>,
+    pub points: Option<u32>,
+    pub labels: Vec<String>,
+    /// `YYYY-MM-DD`.
+    pub start_date: Option<String>,
+    /// `YYYY-MM-DD`.
+    pub due_date: Option<String>,
 }
 
 /// What `POST /issues` sends (D43).
@@ -529,5 +601,15 @@ pub trait Gateway {
         organization: &OrganizationId,
         project: &ProjectId,
         issue: &NewIssue,
+    ) -> Result<BoardIssue, GatewayError>;
+
+    /// `PUT /organizations/{org}/projects/{project}/issues/{issue}`
+    /// (E4-2): answers the issue as it was stored, at its new revision.
+    async fn edit_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        edit: &IssueEdit,
     ) -> Result<BoardIssue, GatewayError>;
 }

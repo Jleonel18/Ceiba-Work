@@ -5,7 +5,7 @@
 use ceiba_identity::domain::{OrganizationId, OrganizationRole, SessionStatus};
 use ceiba_issues::domain::{
     AccountId as IssueAccountId, IssueId, IssueType, OrganizationId as IssueOrganizationId,
-    ProjectId as IssueProjectId,
+    Priority, ProjectId as IssueProjectId,
 };
 use ceiba_kernel::{Id, Language, Timestamp};
 use ceiba_projects::domain::{
@@ -183,6 +183,32 @@ pub(crate) fn parse_issue_type(text: &str) -> Result<IssueType, ApiError> {
         "subtask" => Ok(IssueType::Subtask),
         _ => Err(error_mapping::unknown_issue_type()),
     }
+}
+
+/// The identifier of an issue of a path such as `.../issues/{issue}`. Text
+/// that is not a UUID is answered like an issue the project does not have
+/// (E4-2).
+pub(crate) fn issue_id(text: &str) -> Result<IssueId, ApiError> {
+    text.parse::<Id>()
+        .map(IssueId::new)
+        .map_err(|_| crate::error_mapping::issue_not_found())
+}
+
+/// An account in a body, such as the assignee of an issue (E4-2). Text
+/// that is not a UUID becomes the nil UUID, which no account has: the use
+/// case answers it like an account that may not write in the project.
+pub(crate) fn issue_account_id(text: &str) -> IssueAccountId {
+    IssueAccountId::new(text.parse::<Id>().unwrap_or(Id::NIL))
+}
+
+/// The priority of an issue as the API writes it (E4-2).
+pub(crate) fn priority(priority: Priority) -> &'static str {
+    priority.as_str()
+}
+
+/// A priority as written in a body; another word is `unknown_priority`.
+pub(crate) fn parse_priority(text: &str) -> Result<Priority, ApiError> {
+    Priority::parse(text).ok_or_else(crate::error_mapping::unknown_priority)
 }
 
 /// The parent of a new issue. Text that is not a UUID becomes the nil UUID,

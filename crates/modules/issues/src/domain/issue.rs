@@ -3,6 +3,10 @@ use std::fmt;
 use ceiba_kernel::{Id, Timestamp};
 
 use super::events::IssueEvent;
+use super::fields::{
+    DateViolation, FieldChange, IssueDate, IssueField, IssuePoints, LabelViolation, Labels,
+    Priority,
+};
 use super::references::{AccountId, OrganizationId, ProjectId, ProjectKey, Status, StatusId};
 use super::title::{IssueTitle, TitleViolation};
 
@@ -100,7 +104,7 @@ impl fmt::Display for IssueKey {
     }
 }
 
-/// Why an issue cannot be created as asked (E4-1, D40).
+/// Why an issue cannot be created or edited as asked (E4-1, E4-2, D40).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IssueViolation {
     Title(TitleViolation),
@@ -115,6 +119,24 @@ pub enum IssueViolation {
     /// No issue of the project has that identifier. One of another project
     /// is not found either.
     ParentNotFound,
+    /// An epic has no points (E4-2).
+    EpicWithPoints,
+    /// The start date is after the due date (E4-2).
+    StartAfterDue,
+    Label(LabelViolation),
+    Date(DateViolation),
+}
+
+impl From<LabelViolation> for IssueViolation {
+    fn from(violation: LabelViolation) -> Self {
+        Self::Label(violation)
+    }
+}
+
+impl From<DateViolation> for IssueViolation {
+    fn from(violation: DateViolation) -> Self {
+        Self::Date(violation)
+    }
 }
 
 impl From<TitleViolation> for IssueViolation {
@@ -147,6 +169,31 @@ pub struct NewIssue<'a> {
     pub parent: Option<&'a Issue>,
     /// The first status of the to-do group of the workflow (D37, D40).
     pub status: &'a Status,
+}
+
+/// What an edit of an issue is asked to be (E4-2). The use case resolves
+/// the parent and checks who may be the assignee; [`Issue::edit`] checks
+/// the rest of the rules.
+#[derive(Debug, Clone, Copy)]
+pub struct IssueEdit<'a> {
+    pub title: &'a str,
+    pub description: Option<&'a str>,
+    pub assignee: Option<AccountId>,
+    pub priority: Option<Priority>,
+    pub points: Option<u32>,
+    /// The parent issue, already read; `None` when there is none.
+    pub parent: Option<&'a Issue>,
+    pub labels: &'a [String],
+    pub start_date: Option<&'a str>,
+    pub due_date: Option<&'a str>,
+}
+
+/// An issue after an edit, with the fields that changed (E4-2). An edit
+/// that changes nothing keeps the revision and has no changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditOutcome {
+    pub issue: Issue,
+    pub changes: Vec<FieldChange>,
 }
 
 /// An issue that passed every rule but has no number yet: the repository
@@ -209,6 +256,12 @@ impl IssueDraft {
             description: self.description,
             status_id: self.status.id,
             parent_id: self.parent_id,
+            assignee_id: None,
+            priority: None,
+            points: None,
+            labels: Labels::default(),
+            start_date: None,
+            due_date: None,
             reporter_id: self.creation.actor,
             created_at: self.creation.now,
             updated_at: self.creation.now,
@@ -236,10 +289,16 @@ pub struct Issue {
     description: Option<String>,
     status_id: StatusId,
     parent_id: Option<IssueId>,
+    assignee_id: Option<AccountId>,
+    priority: Option<Priority>,
+    points: Option<IssuePoints>,
+    labels: Labels,
+    start_date: Option<IssueDate>,
+    due_date: Option<IssueDate>,
     reporter_id: AccountId,
     created_at: Timestamp,
     updated_at: Timestamp,
-    /// Starts at 1; it will grow with every edit (E4-2).
+    /// Starts at 1 and grows with every edit (E4-2).
     revision: u64,
 }
 
@@ -263,6 +322,110 @@ impl Issue {
             parent_id,
             creation,
         })
+    }
+
+    /// Applies an edit (E4-2): checks every field and every rule again, and
+    /// answers the issue at its next revision with the fields that changed.
+    /// An edit that changes nothing keeps the revision and has no changes,
+    /// so it emits no event.
+    pub fn edit(&self, edit: IssueEdit<'_>, now: Timestamp) -> Result<EditOutcome, IssueViolation> {
+        let title = IssueTitle::new(edit.title)?;
+        let parent_id = Self::check_parent(self.issue_type, edit.parent, self.project_id)?;
+        let labels = Labels::new(edit.labels)?;
+        let start_date = edit.start_date.map(IssueDate::parse).transpose()?;
+        let due_date = edit.due_date.map(IssueDate::parse).transpose()?;
+        if let (Some(start), Some(due)) = (start_date, due_date)
+            && start > due
+        {
+            return Err(IssueViolation::StartAfterDue);
+        }
+        let points = edit.points.map(IssuePoints::new);
+        if self.issue_type == IssueType::Epic && points.is_some() {
+            return Err(IssueViolation::EpicWithPoints);
+        }
+
+        let mut changes = Vec::new();
+        let mut change = |field: IssueField, old: Option<String>, new: Option<String>| {
+            if old != new {
+                let (old, new) = if field.keeps_values() {
+                    (old, new)
+                } else {
+                    (None, None)
+                };
+                changes.push(FieldChange { field, old, new });
+            }
+        };
+        change(
+            IssueField::Title,
+            Some(self.title.as_str().to_owned()),
+            Some(title.as_str().to_owned()),
+        );
+        change(
+            IssueField::Description,
+            self.description.clone(),
+            edit.description.map(str::to_owned),
+        );
+        change(
+            IssueField::Assignee,
+            self.assignee_id.map(|account| account.as_id().to_string()),
+            edit.assignee.map(|account| account.as_id().to_string()),
+        );
+        change(
+            IssueField::Priority,
+            self.priority.map(|priority| priority.as_str().to_owned()),
+            edit.priority.map(|priority| priority.as_str().to_owned()),
+        );
+        change(
+            IssueField::Points,
+            self.points.map(|points| points.to_string()),
+            points.map(|points| points.to_string()),
+        );
+        change(
+            IssueField::Parent,
+            self.parent_id.map(|parent| parent.as_id().to_string()),
+            parent_id.map(|parent| parent.as_id().to_string()),
+        );
+        change(
+            IssueField::StartDate,
+            self.start_date.map(|date| date.to_string()),
+            start_date.map(|date| date.to_string()),
+        );
+        change(
+            IssueField::DueDate,
+            self.due_date.map(|date| date.to_string()),
+            due_date.map(|date| date.to_string()),
+        );
+        // Compared as collections, not as one text: two different sets
+        // could read the same once joined (E4-2).
+        if self.labels != labels {
+            changes.push(FieldChange {
+                field: IssueField::Labels,
+                old: self.labels.joined(),
+                new: labels.joined(),
+            });
+        }
+
+        if changes.is_empty() {
+            return Ok(EditOutcome {
+                issue: self.clone(),
+                changes,
+            });
+        }
+        let issue = Issue {
+            title,
+            description: edit.description.map(str::to_owned),
+            parent_id,
+            assignee_id: edit.assignee,
+            priority: edit.priority,
+            points,
+            labels,
+            start_date,
+            due_date,
+            updated_at: now,
+            revision: self.revision + 1,
+            ..self.clone()
+        };
+        Ok(EditOutcome { issue, changes })
     }
 
     /// The hierarchy: epic → story, task or bug → subtask.
@@ -303,6 +466,12 @@ impl Issue {
         description: Option<String>,
         status_id: StatusId,
         parent_id: Option<IssueId>,
+        assignee_id: Option<AccountId>,
+        priority: Option<Priority>,
+        points: Option<IssuePoints>,
+        labels: Labels,
+        start_date: Option<IssueDate>,
+        due_date: Option<IssueDate>,
         reporter_id: AccountId,
         created_at: Timestamp,
         updated_at: Timestamp,
@@ -318,6 +487,12 @@ impl Issue {
             description,
             status_id,
             parent_id,
+            assignee_id,
+            priority,
+            points,
+            labels,
+            start_date,
+            due_date,
             reporter_id,
             created_at,
             updated_at,
@@ -364,6 +539,32 @@ impl Issue {
 
     pub fn parent_id(&self) -> Option<IssueId> {
         self.parent_id
+    }
+
+    /// Who works on it (E4-2).
+    pub fn assignee_id(&self) -> Option<AccountId> {
+        self.assignee_id
+    }
+
+    pub fn priority(&self) -> Option<Priority> {
+        self.priority
+    }
+
+    /// An epic has none (E4-2).
+    pub fn points(&self) -> Option<IssuePoints> {
+        self.points
+    }
+
+    pub fn labels(&self) -> &[super::fields::Label] {
+        self.labels.as_slice()
+    }
+
+    pub fn start_date(&self) -> Option<IssueDate> {
+        self.start_date
+    }
+
+    pub fn due_date(&self) -> Option<IssueDate> {
+        self.due_date
     }
 
     /// Who created it.
@@ -504,6 +705,160 @@ mod tests {
         assert_eq!(IssueNumber::new(0), None);
     }
 
+    fn later() -> Timestamp {
+        Timestamp::parse_rfc3339("2026-11-21T10:00:00Z").unwrap()
+    }
+
+    fn edit_of<'a>(issue: &'a Issue, labels: &'a [String]) -> IssueEdit<'a> {
+        IssueEdit {
+            title: issue.title().as_str(),
+            description: issue.description(),
+            assignee: issue.assignee_id(),
+            priority: issue.priority(),
+            points: issue.points().map(IssuePoints::get),
+            parent: None,
+            labels,
+            start_date: None,
+            due_date: None,
+        }
+    }
+
+    #[test]
+    fn an_edit_sets_every_field_and_raises_the_revision() {
+        let project = Project::new();
+        let issue = project.issue(IssueType::Task, None);
+        let epic = project.issue(IssueType::Epic, None);
+        let labels = vec!["backend".to_owned(), "Urgente".to_owned()];
+        let assignee = AccountId::new(id());
+        let outcome = issue
+            .edit(
+                IssueEdit {
+                    title: "Publicar la aplicación en producción",
+                    description: Some("Con los datos de producción"),
+                    assignee: Some(assignee),
+                    priority: Some(Priority::High),
+                    points: Some(5),
+                    parent: Some(&epic),
+                    labels: &labels,
+                    start_date: Some("2026-12-01"),
+                    due_date: Some("2026-12-31"),
+                },
+                later(),
+            )
+            .unwrap();
+        let edited = outcome.issue;
+        assert_eq!(edited.revision(), 2);
+        assert_eq!(edited.updated_at(), later());
+        assert_eq!(edited.assignee_id(), Some(assignee));
+        assert_eq!(edited.priority(), Some(Priority::High));
+        assert_eq!(edited.points().map(IssuePoints::get), Some(5));
+        assert_eq!(edited.parent_id(), Some(epic.id()));
+        assert_eq!(edited.labels().len(), 2);
+        assert_eq!(edited.start_date().unwrap().to_string(), "2026-12-01");
+        assert_eq!(edited.due_date().unwrap().to_string(), "2026-12-31");
+        assert_eq!(outcome.changes.len(), 9, "{:?}", outcome.changes);
+        let fields: Vec<IssueField> = outcome.changes.iter().map(|change| change.field).collect();
+        assert_eq!(
+            fields,
+            vec![
+                IssueField::Title,
+                IssueField::Description,
+                IssueField::Assignee,
+                IssueField::Priority,
+                IssueField::Points,
+                IssueField::Parent,
+                IssueField::StartDate,
+                IssueField::DueDate,
+                IssueField::Labels,
+            ]
+        );
+    }
+
+    #[test]
+    fn an_edit_without_changes_keeps_the_revision() {
+        let project = Project::new();
+        let issue = project.issue(IssueType::Task, None);
+        let labels: Vec<String> = Vec::new();
+        let outcome = issue.edit(edit_of(&issue, &labels), later()).unwrap();
+        assert_eq!(outcome.changes, Vec::new());
+        assert_eq!(outcome.issue, issue);
+        assert_eq!(outcome.issue.revision(), 1);
+    }
+
+    #[test]
+    fn an_epic_has_no_points() {
+        let project = Project::new();
+        let epic = project.issue(IssueType::Epic, None);
+        let labels: Vec<String> = Vec::new();
+        let outcome = epic.edit(
+            IssueEdit {
+                points: Some(3),
+                ..edit_of(&epic, &labels)
+            },
+            later(),
+        );
+        assert_eq!(outcome, Err(IssueViolation::EpicWithPoints));
+    }
+
+    #[test]
+    fn the_start_date_is_not_after_the_due_date() {
+        let project = Project::new();
+        let issue = project.issue(IssueType::Task, None);
+        let labels: Vec<String> = Vec::new();
+        let outcome = issue.edit(
+            IssueEdit {
+                start_date: Some("2026-12-31"),
+                due_date: Some("2026-12-01"),
+                ..edit_of(&issue, &labels)
+            },
+            later(),
+        );
+        assert_eq!(outcome, Err(IssueViolation::StartAfterDue));
+    }
+
+    #[test]
+    fn a_malformed_date_is_refused() {
+        let project = Project::new();
+        let issue = project.issue(IssueType::Task, None);
+        let labels: Vec<String> = Vec::new();
+        let outcome = issue.edit(
+            IssueEdit {
+                due_date: Some("31/12/2026"),
+                ..edit_of(&issue, &labels)
+            },
+            later(),
+        );
+        assert_eq!(outcome, Err(IssueViolation::Date(DateViolation::Malformed)));
+    }
+
+    #[test]
+    fn a_label_with_a_comma_is_refused() {
+        let labels = vec!["backend, urgente".to_owned()];
+        assert_eq!(Labels::new(&labels), Err(LabelViolation::InvalidCharacter));
+    }
+
+    #[test]
+    fn labels_repeat_without_distinguishing_case_even_with_accents() {
+        let labels = vec!["ÁREA".to_owned(), "área".to_owned()];
+        assert_eq!(Labels::new(&labels), Err(LabelViolation::Repeated));
+    }
+
+    #[test]
+    fn the_hierarchy_is_checked_again_when_editing() {
+        let project = Project::new();
+        let story = project.issue(IssueType::Story, None);
+        let other_story = project.issue(IssueType::Story, None);
+        let labels: Vec<String> = Vec::new();
+        let outcome = story.edit(
+            IssueEdit {
+                parent: Some(&other_story),
+                ..edit_of(&story, &labels)
+            },
+            later(),
+        );
+        assert_eq!(outcome, Err(IssueViolation::ParentNotEpic));
+    }
+
     #[test]
     fn a_numbered_issue_and_its_event_agree() {
         let project = Project::new();
@@ -520,7 +875,10 @@ mod tests {
             key,
             status_id,
             ..
-        } = event;
+        } = event
+        else {
+            panic!("a creation emits IssueCreated")
+        };
         assert_eq!(issue_id, issue.id());
         assert_eq!(key.to_string(), "PC-3");
         assert_eq!(status_id, issue.status_id());

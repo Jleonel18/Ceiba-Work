@@ -1,2 +1,5 @@
 /target
 /apps/web/dist
+
+# macOS
+.DS_Store

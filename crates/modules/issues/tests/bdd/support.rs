@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use ceiba_issues::application::ports::{
     EventPublisher, InitialStatus, IssueAction, IssueRepository as _, ProjectAccess,
-    ProjectPermission, StorageError,
+    ProjectPermission, ProjectWriters, StorageError,
 };
 use ceiba_issues::domain::{
     AccountId, IssueEvent, OrganizationId, ProjectId, ProjectKey, RetirementMark, Status, StatusId,
@@ -48,6 +48,9 @@ struct Projects {
     roles: HashMap<(AccountId, ProjectId), Role>,
     /// Accounts that may no longer work in the organization.
     expelled: HashSet<AccountId>,
+    /// Who becomes read-only in a project right after being asked whether
+    /// they may write in it: the race of D46.
+    demoted_after_asked: HashSet<(AccountId, ProjectId)>,
 }
 
 /// Answers what the projects module would with `CheckProjectPermission`:
@@ -77,6 +80,16 @@ impl FakeProjectAccess {
             .insert((account, project), role);
     }
 
+    /// The next answer about writing in the project is yes; right after
+    /// it, the account only reads it.
+    pub fn demote_after_next_question(&self, account: AccountId, project: ProjectId) {
+        self.state
+            .lock()
+            .unwrap()
+            .demoted_after_asked
+            .insert((account, project));
+    }
+
     pub fn expel(&self, account: AccountId) {
         self.state.lock().unwrap().expelled.insert(account);
     }
@@ -90,12 +103,12 @@ impl ProjectAccess for FakeProjectAccess {
         project: ProjectId,
         action: IssueAction,
     ) -> Result<ProjectPermission, StorageError> {
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         let Some((owner, key)) = state.projects.get(&project) else {
             return Ok(ProjectPermission::NotFound);
         };
         let role = state.roles.get(&(actor, project));
-        Ok(match (role, action) {
+        let answer = match (role, action) {
             _ if *owner != organization => ProjectPermission::NotFound,
             (None, _) => ProjectPermission::NotFound,
             _ if state.expelled.contains(&actor) => ProjectPermission::NotAllowed,
@@ -104,7 +117,38 @@ impl ProjectAccess for FakeProjectAccess {
             }
             (Some(Role::ReadOnly), IssueAction::Write) => ProjectPermission::NotAllowed,
             (Some(_), IssueAction::View) => ProjectPermission::Allowed { key: key.clone() },
-        })
+        };
+        if action == IssueAction::Write && state.demoted_after_asked.remove(&(actor, project)) {
+            state.roles.insert((actor, project), Role::ReadOnly);
+        }
+        Ok(answer)
+    }
+}
+
+/// The source of the copy of the writers (D46), with the same table as
+/// [`ProjectAccess`]: in the organization of the project, whether the
+/// account may write in it.
+impl ProjectWriters for FakeProjectAccess {
+    async fn may_write(
+        &self,
+        project: ProjectId,
+        account: AccountId,
+    ) -> Result<bool, StorageError> {
+        let organization = self
+            .state
+            .lock()
+            .unwrap()
+            .projects
+            .get(&project)
+            .map(|(organization, _)| *organization);
+        let Some(organization) = organization else {
+            return Ok(false);
+        };
+        Ok(matches!(
+            self.permission(account, organization, project, IssueAction::Write)
+                .await?,
+            ProjectPermission::Allowed { .. }
+        ))
     }
 }
 
@@ -318,5 +362,19 @@ impl IdGenerator for QueuedIdGenerator {
     fn generate(&self) -> Id {
         let queued = self.queued.lock().unwrap().pop_front();
         queued.unwrap_or_else(|| self.fresh())
+    }
+}
+
+/// Projects answering no about writing, whoever asks: to make the copy of
+/// the writers know that someone may not write (D46).
+pub struct AnswersNo;
+
+impl ProjectWriters for AnswersNo {
+    async fn may_write(
+        &self,
+        _project: ProjectId,
+        _account: AccountId,
+    ) -> Result<bool, StorageError> {
+        Ok(false)
     }
 }

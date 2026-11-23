@@ -1,0 +1,274 @@
+//! Undoing migrations on SQLite: each one with a script (`0022_issue_writer`,
+//! then `0021_issue_fields`) leaves the schema of the release before it,
+//! that release opens the database again, the issues stay (without the
+//! fields of E4-2), and the current release migrates it again when it opens
+//! it.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::Path;
+
+use ceiba_storage_sql::UndoMigrationError;
+use ceiba_storage_sql::sqlite::SqliteStorage;
+use sqlx::migrate::Migrator;
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{Row as _, SqlitePool};
+
+const ISSUE_FIELDS: i64 = 21;
+const ISSUE_WRITER: i64 = 22;
+/// The migrations with a script that undoes them, the latest first.
+const UNDOABLE: [i64; 2] = [ISSUE_WRITER, ISSUE_FIELDS];
+const AT: &str = "2026-11-20T10:00:00.000Z";
+const ISSUE: &str = "0193a9a0-0000-7000-8000-000000000001";
+
+fn migrations() -> Migrator {
+    sqlx::migrate!("migrations/sqlite")
+}
+
+/// The migrator of the release before E4-2: every migration up to 0020.
+fn release_before() -> Migrator {
+    release_before_migration(ISSUE_FIELDS)
+}
+
+/// The migrator of the release before `version`: every migration before it.
+fn release_before_migration(version: i64) -> Migrator {
+    Migrator::with_migrations(
+        migrations()
+            .iter()
+            .filter(|migration| migration.version < version)
+            .cloned()
+            .collect(),
+    )
+}
+
+async fn pool(path: &Path) -> SqlitePool {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(true)
+        .foreign_keys(true);
+    SqlitePool::connect_with(options).await.unwrap()
+}
+
+/// Every table and index with its columns, without the table of the
+/// migrations: what the release before E4-2 relies on.
+async fn schema(pool: &SqlitePool) -> Vec<String> {
+    let mut schema = Vec::new();
+    let objects = sqlx::query(
+        "SELECT type, name, tbl_name FROM sqlite_master
+         WHERE name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations'
+         ORDER BY type, name",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    for object in objects {
+        let kind: String = object.get("type");
+        let name: String = object.get("name");
+        schema.push(format!(
+            "{kind} {name} on {}",
+            object.get::<String, _>("tbl_name")
+        ));
+        if kind == "table" {
+            let columns =
+                sqlx::query("SELECT name, type, \"notnull\", pk FROM pragma_table_info(?1)")
+                    .bind(&name)
+                    .fetch_all(pool)
+                    .await
+                    .unwrap();
+            for column in columns {
+                schema.push(format!(
+                    "  {} {} notnull={} pk={}",
+                    column.get::<String, _>("name"),
+                    column.get::<String, _>("type"),
+                    column.get::<i64, _>("notnull"),
+                    column.get::<i64, _>("pk"),
+                ));
+            }
+        }
+    }
+    schema
+}
+
+async fn latest(pool: &SqlitePool) -> i64 {
+    sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// An issue with every field of E4-2 set, and a label.
+async fn issue_with_fields(pool: &SqlitePool) {
+    sqlx::query(
+        "INSERT INTO issue
+             (id, project_id, organization_id, number, type, title, status_id, reporter_id,
+              revision, created_at, updated_at, assignee_id, priority, points, start_date,
+              due_date)
+         VALUES (?1, ?2, ?3, 1, 'task', 'Publicar la aplicación', ?4, ?5, 2, ?6, ?6, ?5,
+                 'high', 5, '2026-12-01', '2026-12-31')",
+    )
+    .bind(ISSUE)
+    .bind("0193a9a0-0000-7000-8000-000000000002")
+    .bind("0193a9a0-0000-7000-8000-000000000003")
+    .bind("0193a9a0-0000-7000-8000-000000000004")
+    .bind("0193a9a0-0000-7000-8000-000000000005")
+    .bind(AT)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO issue_label (issue_id, label) VALUES (?1, 'backend')")
+        .bind(ISSUE)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// Undoes every migration with a script, the latest first.
+async fn undo_all(path: &Path) {
+    for version in UNDOABLE {
+        SqliteStorage::undo_migration(path, version).await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_undone_migration_leaves_the_schema_of_the_release_before() {
+    let directory = tempfile::tempdir().unwrap();
+    let undone = directory.path().join("undone.db");
+    SqliteStorage::open(&undone).await.unwrap();
+    for version in UNDOABLE {
+        SqliteStorage::undo_migration(&undone, version)
+            .await
+            .unwrap();
+        let before = directory.path().join(format!("before-{version}.db"));
+        let before_pool = pool(&before).await;
+        release_before_migration(version)
+            .run(&before_pool)
+            .await
+            .unwrap();
+        let undone_pool = pool(&undone).await;
+        assert_eq!(
+            schema(&undone_pool).await,
+            schema(&before_pool).await,
+            "after undoing {version}"
+        );
+        assert_eq!(latest(&undone_pool).await, version - 1);
+        undone_pool.close().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_release_before_opens_it_and_the_issues_stay() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    SqliteStorage::open(&path).await.unwrap();
+    issue_with_fields(&pool(&path).await).await;
+
+    undo_all(&path).await;
+
+    let pool = pool(&path).await;
+    // The release before E4-2 refuses a database with a migration it does
+    // not know; this one it opens.
+    release_before().run(&pool).await.unwrap();
+    let title: String = sqlx::query_scalar("SELECT title FROM issue WHERE id = ?1")
+        .bind(ISSUE)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(title, "Publicar la aplicación");
+    pool.close().await;
+
+    // The current release migrates it again: the fields come back empty.
+    SqliteStorage::open(&path).await.unwrap();
+    let pool = self::pool(&path).await;
+    assert_eq!(latest(&pool).await, ISSUE_WRITER);
+    let priority: Option<String> = sqlx::query_scalar("SELECT priority FROM issue WHERE id = ?1")
+        .bind(ISSUE)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(priority, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_latest_migration_with_a_script_is_undone() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    SqliteStorage::open(&path).await.unwrap();
+
+    assert_eq!(
+        SqliteStorage::undo_migration(&path, ISSUE_FIELDS - 1).await,
+        Err(UndoMigrationError::NotUndoable {
+            version: ISSUE_FIELDS - 1
+        })
+    );
+    assert_eq!(
+        SqliteStorage::undo_migration(&path, ISSUE_FIELDS).await,
+        Err(UndoMigrationError::NotTheLatest {
+            version: ISSUE_FIELDS,
+            latest: ISSUE_WRITER
+        })
+    );
+    SqliteStorage::undo_migration(&path, ISSUE_WRITER)
+        .await
+        .unwrap();
+    assert_eq!(
+        SqliteStorage::undo_migration(&path, ISSUE_WRITER).await,
+        Err(UndoMigrationError::NotApplied {
+            version: ISSUE_WRITER
+        })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_migration_applied_with_another_content_is_not_undone() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    SqliteStorage::open(&path).await.unwrap();
+    let pool = pool(&path).await;
+    sqlx::query("UPDATE _sqlx_migrations SET checksum = X'00' WHERE version = ?1")
+        .bind(ISSUE_WRITER)
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+
+    assert_eq!(
+        SqliteStorage::undo_migration(&path, ISSUE_WRITER).await,
+        Err(UndoMigrationError::Unknown {
+            version: ISSUE_WRITER
+        })
+    );
+    // Nothing changed: the copy of the writers is still there.
+    let pool = self::pool(&path).await;
+    sqlx::query("SELECT may_write FROM issue_writer")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_undone_while_the_app_has_the_file_open() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    // The app, with the database open in WAL.
+    let app = SqliteStorage::open(&path).await.unwrap();
+    issue_with_fields(&pool(&path).await).await;
+    match SqliteStorage::undo_migration(&path, ISSUE_WRITER).await {
+        Err(UndoMigrationError::InUse { .. }) => {}
+        other => panic!("expected the database in use, got {other:?}"),
+    }
+    let check = pool(&path).await;
+    assert_eq!(latest(&check).await, ISSUE_WRITER);
+    check.close().await;
+    app.close().await;
+    SqliteStorage::undo_migration(&path, ISSUE_WRITER)
+        .await
+        .unwrap();
+    let check = pool(&path).await;
+    assert_eq!(latest(&check).await, ISSUE_FIELDS);
+    // Back in WAL for the app.
+    let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
+        .fetch_one(&check)
+        .await
+        .unwrap();
+    assert_eq!(mode, "wal");
+}

@@ -11,10 +11,13 @@
 use std::time::Duration;
 
 use ceiba_ui::Msg;
-use ceiba_ui::gateway::{BoardIssue, BoardStatus, IssueId, IssueType, StatusGroup, StatusId};
+use ceiba_ui::gateway::{
+    BoardIssue, BoardStatus, IssueId, IssueType, Priority, ProjectRole, StatusGroup, StatusId,
+};
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::board::{
-    BoardNotice, IssueFormNotice, IssueTitleError, ParentError, StatusNameError,
+    BoardNotice, EditField, IssueEditError, IssueEditNotice, IssueFormNotice, IssueTitleError,
+    ParentError, StatusNameError,
 };
 use leptos::ev;
 use leptos::prelude::*;
@@ -267,6 +270,8 @@ pub fn BoardTab() -> impl IntoView {
     let writes = move || writes.get();
     let creating = Memo::new(move |_| store.project(|page| page.board().creating().is_some()));
     let creating = move || creating.get();
+    let panel = Memo::new(move |_| store.project(|page| page.board().panel().is_some()));
+    let panel = move || panel.get();
     // The issue just created, and the issues that could not be loaded (D44).
     let issues_notice = move || {
         let created = store.project(|page| page.board().created().map(str::to_owned));
@@ -321,6 +326,7 @@ pub fn BoardTab() -> impl IntoView {
         {body}
         <RemoveColumnDialog/>
         {move || creating().then(|| view! { <NewIssueDialog/> })}
+        {move || panel().then(|| view! { <IssuePanelDialog/> })}
     }
 }
 
@@ -972,9 +978,20 @@ fn type_class(issue_type: IssueType) -> &'static str {
 /// (D44). Opening and moving it come with E4-2, E4-3 and E5-4.
 #[component]
 fn IssueCard(issue: BoardIssue, parent: Option<String>) -> impl IntoView {
+    let store = store();
+    let opened = issue.id.clone();
+    let typed = issue.id.clone();
+    let label = format!("{} · {}", issue.key, issue.title);
     let issue_type = issue.issue_type;
     view! {
-        <article class="card" aria-label=format!("{} · {}", issue.key, issue.title)>
+        <article class="card" role="button" tabindex="0" aria-label=label
+            on:click=move |_| store.send(Msg::IssueOpened(opened.clone()))
+            on:keydown=move |ev: ev::KeyboardEvent| {
+                if ev.key() == "Enter" || ev.key() == " " {
+                    ev.prevent_default();
+                    store.send(Msg::IssueOpened(typed.clone()));
+                }
+            }>
             <div class="card-top">
                 <span class="key">{issue.key.clone()}</span>
                 <span class=type_class(issue_type)>{move || type_name(issue_type)}</span>
@@ -1153,6 +1170,330 @@ fn NewIssueDialog() -> impl IntoView {
                     </button>
                 </div>
             </form>
+        </Modal>
+    }
+}
+
+/// The text of the error of an edited issue (E4-2).
+fn edit_error_text(error: IssueEditError) -> &'static str {
+    match error {
+        IssueEditError::TitleMissing => bt().title_missing,
+        IssueEditError::TitleTooLong => bt().title_too_long,
+        IssueEditError::ParentMissing => bt().parent_missing,
+        IssueEditError::ParentNoLongerFits => bt().parent_no_longer_fits,
+        IssueEditError::AssigneeNotAllowed => bt().assignee_not_allowed,
+        IssueEditError::EpicWithPoints => bt().epic_with_points,
+        IssueEditError::PointsInvalid => bt().points_invalid,
+        IssueEditError::LabelEmpty => bt().label_empty,
+        IssueEditError::LabelTooLong => bt().label_too_long,
+        IssueEditError::TooManyLabels => bt().too_many_labels,
+        IssueEditError::LabelRepeated => bt().label_repeated,
+        IssueEditError::LabelInvalidCharacter => bt().label_invalid_character,
+        IssueEditError::StartAfterDue => bt().start_after_due,
+        IssueEditError::InvalidDate => bt().invalid_date,
+    }
+}
+
+/// The name of a priority as the interface writes it (E4-2).
+fn priority_text(priority: Priority) -> &'static str {
+    let index = Priority::ALL
+        .iter()
+        .position(|candidate| *candidate == priority)
+        .unwrap_or(0);
+    bt().priorities[index]
+}
+
+/// The panel of an issue (E4-2): the issue as it is, or its edit form.
+#[component]
+fn IssuePanelDialog() -> impl IntoView {
+    use ceiba_ui::gateway::AccountId;
+    let store = store();
+    let t = move || store.texts();
+    let issue = Memo::new(move |_| {
+        store.project(|page| {
+            let board = page.board();
+            let panel = board.panel()?;
+            board.issue(panel.issue()).cloned()
+        })
+    });
+    let issue = move || issue.get();
+    let form = Memo::new(move |_| {
+        store.project(|page| page.board().panel().and_then(|panel| panel.form().cloned()))
+    });
+    let form = move || form.get();
+    let sending = move || form().is_some_and(|form| form.is_sending());
+    let error = move || form().and_then(|form| form.error());
+    let notice = move || form().and_then(|form| form.notice());
+    let writable = Memo::new(move |_| store.project(|page| page.writes()));
+    let writable = move || writable.get();
+    let members = Memo::new(move |_| {
+        store.project(|page| match page.members() {
+            Loadable::Loaded(members) => members.clone(),
+            _ => Vec::new(),
+        })
+    });
+    let members = move || members.get();
+    let status_name = move || {
+        let issue = issue()?;
+        store.project(|page| {
+            page.board()
+                .column(&issue.status)
+                .map(|column| column.name.clone())
+        })
+    };
+    let parent_key = move || {
+        let issue = issue()?;
+        store.project(|page| page.board().parent_key(&issue).map(str::to_owned))
+    };
+    let name_of = move |account: &AccountId| {
+        members()
+            .iter()
+            .find(|member| member.account_id == *account)
+            .map(|member| member.username.clone())
+            .unwrap_or_else(|| account.0.clone())
+    };
+    let assignees = move || {
+        members()
+            .into_iter()
+            .filter(|member| member.role != ProjectRole::ReadOnly)
+            .map(|member| (member.account_id.0, member.username))
+            .collect::<Vec<_>>()
+    };
+    let parent_options = move || -> Vec<(String, String)> {
+        let Some(issue_type) = issue().map(|issue| issue.issue_type) else {
+            return Vec::new();
+        };
+        store.project(|page| {
+            page.board()
+                .parent_options(issue_type)
+                .into_iter()
+                .map(|parent| {
+                    (
+                        parent.id.0.clone(),
+                        format!("{} · {}", parent.key, parent.title),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let field_error = move |field: EditField| error().filter(|error| error.field() == field);
+    let is_epic = issue().is_some_and(|issue| issue.issue_type == IssueType::Epic);
+    let subtask = issue().is_some_and(|issue| issue.issue_type == IssueType::Subtask);
+    view! {
+        <Modal title_id="issue-panel-title" help_id="issue-panel-help"
+            class="issue-panel" close=Msg::IssuePanelClosed>
+            <div class="dlg-head">
+                <div>
+                    <h2 id="issue-panel-title">
+                        {move || issue().map(|issue| format!("{} · {}", issue.key, type_name(issue.issue_type))).unwrap_or_default()}
+                    </h2>
+                    <p id="issue-panel-help">
+                        {move || issue().map(|issue| issue.title).unwrap_or_default()}
+                    </p>
+                </div>
+                <CloseButton close=Msg::IssuePanelClosed/>
+            </div>
+            <div class="dlg-body">
+                <p class="panel-status">
+                    {move || status_name().unwrap_or_default()}
+                </p>
+                {move || issue().map(|issue| view! {
+                    <div class="facts">
+                        {issue.description.map(|description| view! {
+                            <div><span class="label">{move || bt().description}</span><p>{description}</p></div>
+                        })}
+                        <div>
+                            <span class="label">{move || bt().assignee}</span>
+                            <span>{move || issue.assignee.as_ref().map(name_of).unwrap_or_else(|| bt().unassigned.to_owned())}</span>
+                        </div>
+                        <div>
+                            <span class="label">{move || bt().priority}</span>
+                            <span>{move || issue.priority.map(priority_text).unwrap_or(bt().no_priority)}</span>
+                        </div>
+                        <div>
+                            <span class="label">{move || bt().points}</span>
+                            <span>{move || issue.points.map(|points| points.to_string()).unwrap_or_default()}</span>
+                        </div>
+                        {move || parent_key().map(|key| view! {
+                            <div><span class="label">{move || bt().epic}</span><span>{key}</span></div>
+                        })}
+                        {(!issue.labels.is_empty()).then(|| view! {
+                            <div><span class="label">{move || bt().labels}</span><span>{issue.labels.join(", ")}</span></div>
+                        })}
+                        {move || issue.start_date.clone().map(|date| view! {
+                            <div><span class="label">{move || bt().start_date}</span><span>{date}</span></div>
+                        })}
+                        {move || issue.due_date.clone().map(|date| view! {
+                            <div><span class="label">{move || bt().due_date}</span><span>{date}</span></div>
+                        })}
+                    </div>
+                }.into_any())}
+                {move || form().map(|form| {
+                    let title = form.title().to_owned();
+                    let description = form.description().to_owned();
+                    let points = form.points().to_owned();
+                    let labels = form.labels().to_owned();
+                    let start_date = form.start_date().to_owned();
+                    let due_date = form.due_date().to_owned();
+                    let chosen_priority = form.priority();
+                    let chosen_assignee = form.assignee().map(|account| account.0.clone());
+                    let chosen_parent = form.parent().map(|parent| parent.0.clone());
+                    view! {
+                    <form class="edit-issue" novalidate on:submit=move |ev: ev::SubmitEvent| {
+                        ev.prevent_default();
+                        store.send(Msg::IssueEditSubmitted);
+                    }>
+                        <div class="field">
+                            <label class="label" for="edit-title">{move || bt().title}</label>
+                            <input id="edit-title" class="input" maxlength="255" autofocus
+                                readonly=sending
+                                aria-invalid=move || field_error(EditField::Title).is_some().to_string()
+                                prop:value=move || title.clone()
+                                on:input=move |ev| store.send(Msg::IssueTitleTyped(event_target_value(&ev)))/>
+                            {move || field_error(EditField::Title).map(|error| view! {
+                                <p class="err"><i class="dot sm signal"></i>{edit_error_text(error)}</p>
+                            })}
+                        </div>
+                        <div class="field">
+                            <label class="label" for="edit-description">{move || bt().description}</label>
+                            <textarea id="edit-description" class="input area" rows="4"
+                                readonly=sending
+                                prop:value=move || description.clone()
+                                on:input=move |ev| store.send(Msg::IssueDescriptionTyped(event_target_value(&ev)))></textarea>
+                        </div>
+                        <div class="field">
+                            <label class="label" for="edit-assignee">{move || bt().assignee}</label>
+                            <select id="edit-assignee" class="input" disabled=sending
+                                aria-invalid=move || field_error(EditField::Assignee).is_some().to_string()
+                                prop:value=move || chosen_assignee.clone().unwrap_or_default()
+                                on:change=move |ev| {
+                                    let value = event_target_value(&ev);
+                                    let account = (!value.is_empty()).then_some(AccountId(value));
+                                    store.send(Msg::IssueAssigneeChosen(account));
+                                }>
+                                <option value="">{move || bt().unassigned}</option>
+                                {move || assignees().into_iter().map(|(id, name)| view! {
+                                    <option value=id.clone()>{name}</option>
+                                }).collect_view()}
+                            </select>
+                            {move || field_error(EditField::Assignee).map(|error| view! {
+                                <p class="err"><i class="dot sm signal"></i>{edit_error_text(error)}</p>
+                            })}
+                        </div>
+                        <div class="field">
+                            <label class="label" for="edit-priority">{move || bt().priority}</label>
+                            <select id="edit-priority" class="input" disabled=sending
+                                prop:value=move || chosen_priority.map(Priority::as_str).unwrap_or_default().to_owned()
+                                on:change=move |ev| {
+                                    let value = event_target_value(&ev);
+                                    store.send(Msg::IssuePriorityChosen(Priority::parse(&value)));
+                                }>
+                                <option value="">{move || bt().no_priority}</option>
+                                {Priority::ALL.into_iter().map(|priority| view! {
+                                    <option value=priority.as_str()>{priority_text(priority)}</option>
+                                }).collect_view()}
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label class="label" for="edit-points">{move || bt().points}</label>
+                            <input id="edit-points" class="input" type="number" min="0" autocomplete="off"
+                                readonly=sending
+                                aria-invalid=move || field_error(EditField::Points).is_some().to_string()
+                                prop:value=move || points.clone()
+                                on:input=move |ev| store.send(Msg::IssuePointsTyped(event_target_value(&ev)))/>
+                            {move || field_error(EditField::Points).map(|error| view! {
+                                <p class="err"><i class="dot sm signal"></i>{edit_error_text(error)}</p>
+                            })}
+                        </div>
+                        {(!is_epic).then(|| view! {
+                            <div class="field">
+                                <label class="label" for="edit-parent">{move || bt().epic}</label>
+                                <select id="edit-parent" class="input" disabled=sending
+                                    aria-invalid=move || field_error(EditField::Parent).is_some().to_string()
+                                    prop:value=move || chosen_parent.clone().unwrap_or_default()
+                                    on:change=move |ev| {
+                                        let value = event_target_value(&ev);
+                                        let parent = (!value.is_empty()).then_some(IssueId(value));
+                                        store.send(Msg::IssueParentChosen(parent));
+                                    }>
+                                    <option value="">{move || if subtask { bt().choose_parent } else { bt().no_epic }}</option>
+                                    {move || parent_options().into_iter().map(|(id, label)| view! {
+                                        <option value=id.clone()>{label}</option>
+                                    }).collect_view()}
+                                </select>
+                                {move || field_error(EditField::Parent).map(|error| view! {
+                                    <p class="err"><i class="dot sm signal"></i>{edit_error_text(error)}</p>
+                                })}
+                            </div>
+                        })}
+                        <div class="field">
+                            <label class="label" for="edit-labels">{move || bt().labels}</label>
+                            <input id="edit-labels" class="input" autocomplete="off" readonly=sending
+                                aria-invalid=move || field_error(EditField::Labels).is_some().to_string()
+                                prop:value=move || labels.clone()
+                                on:input=move |ev| store.send(Msg::IssueLabelsTyped(event_target_value(&ev)))/>
+                            <p class="help">{move || bt().labels_help}</p>
+                            {move || field_error(EditField::Labels).map(|error| view! {
+                                <p class="err"><i class="dot sm signal"></i>{edit_error_text(error)}</p>
+                            })}
+                        </div>
+                        <div class="field">
+                            <label class="label" for="edit-start">{move || bt().start_date}</label>
+                            <input id="edit-start" class="input" type="date" readonly=sending
+                                aria-invalid=move || field_error(EditField::Dates).is_some().to_string()
+                                prop:value=move || start_date.clone()
+                                on:input=move |ev| store.send(Msg::IssueStartDateTyped(event_target_value(&ev)))/>
+                        </div>
+                        <div class="field">
+                            <label class="label" for="edit-due">{move || bt().due_date}</label>
+                            <input id="edit-due" class="input" type="date" readonly=sending
+                                prop:value=move || due_date.clone()
+                                on:input=move |ev| store.send(Msg::IssueDueDateTyped(event_target_value(&ev)))/>
+                            {move || field_error(EditField::Dates).map(|error| view! {
+                                <p class="err"><i class="dot sm signal"></i>{edit_error_text(error)}</p>
+                            })}
+                        </div>
+                        {move || notice().map(|notice| match notice {
+                            IssueEditNotice::ChangedMeanwhile => view! {
+                                <NoticeBox notice=move || bt().edit_changed_meanwhile dot="dot signal"/>
+                            }.into_any(),
+                            IssueEditNotice::NotAllowed => view! {
+                                <NoticeBox notice=move || t().unexpected dot="dot signal"/>
+                            }.into_any(),
+                            IssueEditNotice::Unreachable => view! {
+                                <NoticeBox notice=move || bt().edit_unreachable dot="dot signal"/>
+                            }.into_any(),
+                            IssueEditNotice::Unexpected => view! {
+                                <NoticeBox notice=move || bt().edit_unexpected dot="dot signal"/>
+                            }.into_any(),
+                        })}
+                    </form>
+                    }.into_any()
+                })}
+            </div>
+            <div class="dlg-foot">
+                {move || if form().is_some() {
+                    view! {
+                        <button class="btn second" type="button" disabled=sending
+                            on:click=move |_| store.send(Msg::IssueEditCancelled)>{move || t().cancel}</button>
+                        <button class="btn go" type="button" aria-disabled=sending().to_string()
+                            on:click=move |_| store.send(Msg::IssueEditSubmitted)>
+                            {move || if sending() {
+                                view! { <Spinner/> {move || bt().saving} }.into_any()
+                            } else {
+                                {move || bt().save_changes}.into_any()
+                            }}
+                        </button>
+                    }.into_any()
+                } else {
+                    view! {
+                        {move || writable().then(|| view! {
+                            <button class="btn go" type="button"
+                                on:click=move |_| store.send(Msg::IssueEditPressed)>{move || bt().edit}</button>
+                        })}
+                    }.into_any()
+                }}
+            </div>
         </Modal>
     }
 }

@@ -15,9 +15,9 @@ use std::path::Path;
 
 use ceiba_identity::application::ports::StorageError;
 use ceiba_kernel::Timestamp;
-use sqlx::SqlitePool;
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+use sqlx::{Row as _, SqlitePool};
 
 pub use account::SqliteAccountRepository;
 pub use event_inbox::SqliteEventInbox;
@@ -31,9 +31,60 @@ pub use session::SqliteSessionRepository;
 pub use workflow::SqliteWorkflowRepository;
 
 use crate::error::storage_error;
+use crate::rollback::{self, UndoMigrationError};
 
 /// Versioned migrations of the SQLite dialect, embedded in the binary.
 static MIGRATOR: Migrator = sqlx::migrate!("migrations/sqlite");
+
+/// The scripts that undo a migration of this dialect, by its number
+/// (`rollbacks/sqlite/`).
+const ROLLBACKS: &[(i64, &str)] = &[
+    (
+        21,
+        include_str!("../../rollbacks/sqlite/0021_issue_fields.sql"),
+    ),
+    (
+        22,
+        include_str!("../../rollbacks/sqlite/0022_issue_writer.sql"),
+    ),
+];
+
+/// Undoes migration `version` if it is the latest one applied and has a
+/// script that undoes it, in one transaction with the removal of its row
+/// from `_sqlx_migrations`, so that the release before it opens the
+/// database again. Every instance of the server must be stopped first.
+async fn undo(pool: &SqlitePool, version: i64) -> Result<(), UndoMigrationError> {
+    let script =
+        rollback::script(ROLLBACKS, version).ok_or(UndoMigrationError::NotUndoable { version })?;
+    let known = MIGRATOR
+        .iter()
+        .find(|migration| {
+            migration.version == version && migration.migration_type.is_up_migration()
+        })
+        .ok_or(UndoMigrationError::NotUndoable { version })?;
+    let storage = |error: sqlx::Error| UndoMigrationError::Storage(storage_error(error));
+    // Exclusive: nothing else reads or writes the file meanwhile.
+    let mut transaction = pool.begin_with("BEGIN EXCLUSIVE").await.map_err(storage)?;
+    let applied = sqlx::query("SELECT version, checksum FROM _sqlx_migrations WHERE success")
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(storage)?
+        .iter()
+        .map(|row| Ok((row.try_get("version")?, row.try_get("checksum")?)))
+        .collect::<Result<Vec<(i64, Vec<u8>)>, sqlx::Error>>()
+        .map_err(storage)?;
+    rollback::check_applied(version, &applied, &known.checksum)?;
+    sqlx::raw_sql(script)
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage)?;
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version = ?1")
+        .bind(version)
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage)?;
+    transaction.commit().await.map_err(storage)
+}
 
 /// An open SQLite database with its schema up to date.
 #[derive(Debug, Clone)]
@@ -62,6 +113,54 @@ impl SqliteStorage {
 
         MIGRATOR.run(&pool).await.map_err(storage_error)?;
         Ok(Self { pool })
+    }
+
+    /// Opens an existing database file, without migrating it, and undoes
+    /// migration `version` (see [`undo`]): the way back to the release
+    /// before it without restoring a copy. Nothing else may have the file
+    /// open.
+    pub async fn undo_migration(path: &Path, version: i64) -> Result<(), UndoMigrationError> {
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(false)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .map_err(|error| UndoMigrationError::Storage(storage_error(error)))?;
+        let storage = |error: sqlx::Error| UndoMigrationError::Storage(storage_error(error));
+        // Leaving WAL is refused while another connection has the file
+        // open, and then the mode stays as it was: that tells that the app
+        // is still using the database. In WAL, an exclusive transaction
+        // would not keep its readers out.
+        let mode: Option<String> = match sqlx::query_scalar("PRAGMA journal_mode = DELETE")
+            .fetch_one(&pool)
+            .await
+        {
+            Ok(mode) => Some(mode),
+            // SQLITE_BUSY: another connection holds the file.
+            Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("5") => None,
+            Err(error) => {
+                pool.close().await;
+                return Err(storage(error));
+            }
+        };
+        let undone = if mode.is_some_and(|mode| mode.eq_ignore_ascii_case("delete")) {
+            let undone = undo(&pool, version).await;
+            // Back to WAL, best effort: whatever happened, the answer is the
+            // one of the undo, so a migration undone is never reported as
+            // nothing changed. If this fails, the app sets WAL again when it
+            // opens the database.
+            let _ = sqlx::query("PRAGMA journal_mode = WAL")
+                .execute(&pool)
+                .await;
+            undone
+        } else {
+            Err(UndoMigrationError::InUse { connections: 1 })
+        };
+        pool.close().await;
+        undone
     }
 
     pub fn accounts(&self) -> SqliteAccountRepository {
