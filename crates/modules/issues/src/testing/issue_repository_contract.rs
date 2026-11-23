@@ -70,9 +70,10 @@ impl Project {
 
 /// Stores the draft, read with the workflow just now, and expects it stored.
 async fn created<R: IssueRepository>(repository: &R, draft: IssueDraft) -> (Issue, IssueEvent) {
-    match repository.create(draft).await.unwrap() {
+    match repository.create(draft, &[]).await.unwrap() {
         CreateOutcome::Created(created) => *created,
         CreateOutcome::StatusRetired => panic!("the status of the issue is not retired"),
+        CreateOutcome::NotAWriter(_) => panic!("nobody was checked"),
     }
 }
 
@@ -166,7 +167,7 @@ pub async fn a_failed_creation_spends_no_number<R: IssueRepository>(
     created(repository, draft.clone()).await;
     let stored = stored_event_ids().await;
     // The same issue again: its identifier is already stored.
-    assert!(repository.create(draft).await.is_err());
+    assert!(repository.create(draft, &[]).await.is_err());
     assert_eq!(stored_event_ids().await, stored);
     let (next, _) = created(
         repository,
@@ -247,7 +248,7 @@ pub async fn a_status_with_issues_is_kept_in_the_workflow<R: IssueRepository>(re
     assert_eq!(kept.decision(), RetirementDecision::HasIssues);
     // Issues keep going into it.
     let outcome = repository
-        .create(project.draft(IssueType::Task, "Otra", None))
+        .create(project.draft(IssueType::Task, "Otra", None), &[])
         .await
         .unwrap();
     assert!(matches!(outcome, CreateOutcome::Created(..)), "{outcome:?}");
@@ -262,7 +263,7 @@ pub async fn a_retired_status_refuses_every_creation<R: IssueRepository>(
     let stored = stored_event_ids().await;
     let draft = project.draft(IssueType::Task, "Tarea", None);
     let refused = draft.id();
-    let outcome = repository.create(draft).await.unwrap();
+    let outcome = repository.create(draft, &[]).await.unwrap();
     assert_eq!(outcome, CreateOutcome::StatusRetired);
     assert_eq!(stored_event_ids().await, stored);
     assert_eq!(repository.find(refused).await.unwrap(), None);
@@ -310,7 +311,7 @@ pub async fn a_retirement_and_a_creation_at_the_same_time_never_both_win<R: Issu
     let project = Project::new();
     let (retired, created) = futures::join!(
         retire(repository, &project, 2),
-        repository.create(project.draft(IssueType::Task, "Tarea", None)),
+        repository.create(project.draft(IssueType::Task, "Tarea", None), &[]),
     );
     let created = matches!(created.unwrap(), CreateOutcome::Created(..));
     match retired {
@@ -332,7 +333,7 @@ pub async fn an_edited_issue_keeps_every_field<R: IssueRepository>(repository: &
     let labels = vec!["backend".to_owned(), "Urgente".to_owned()];
     let edited = edited(&issue, &labels);
     let saved = repository
-        .edit(edited.clone(), issue.revision(), &[])
+        .edit(edited.clone(), issue.revision(), &[], &[])
         .await
         .unwrap();
     assert_eq!(saved, SavedEdit::Saved(Box::new(edited.clone())));
@@ -362,7 +363,7 @@ pub async fn an_edit_from_another_revision_is_stale<R: IssueRepository>(reposito
     let labels: Vec<String> = Vec::new();
     let edited = edited(&issue, &labels);
     let stale = repository
-        .edit(edited, issue.revision() + 1, &[])
+        .edit(edited, issue.revision() + 1, &[], &[])
         .await
         .unwrap();
     assert_eq!(stale, SavedEdit::Stale);
@@ -401,10 +402,140 @@ pub async fn an_edit_stores_its_events_with_the_issue<R: IssueRepository>(
             edited.clone(),
             issue.revision(),
             std::slice::from_ref(&event),
+            &[],
         )
         .await
         .unwrap();
     let after = stored_event_ids().await;
     assert_eq!(after.len(), before + 1);
     assert!(after.contains(&event.id()));
+}
+
+/// A creation whose writer the copy knows may not write in the project
+/// stores nothing and spends no number (D46); one it does not know of, or
+/// knows may write, is stored.
+pub async fn a_creation_by_someone_who_may_not_write_is_refused<R: IssueRepository>(
+    repository: &R,
+) {
+    let project = Project::new();
+    let (writer, former, unknown) = (
+        AccountId::new(new_id()),
+        AccountId::new(new_id()),
+        AccountId::new(new_id()),
+    );
+    repository
+        .record_writer(project.id, writer, true)
+        .await
+        .unwrap();
+    repository
+        .record_writer(project.id, former, true)
+        .await
+        .unwrap();
+    // Repeated, and then the answer changes: the last one counts.
+    repository
+        .record_writer(project.id, former, false)
+        .await
+        .unwrap();
+    repository
+        .record_writer(project.id, former, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        repository
+            .create(project.draft(IssueType::Task, "Tarea", None), &[former])
+            .await
+            .unwrap(),
+        CreateOutcome::NotAWriter(former)
+    );
+    assert!(repository.list(project.id).await.unwrap().is_empty());
+    for account in [writer, unknown] {
+        assert!(matches!(
+            repository
+                .create(project.draft(IssueType::Task, "Tarea", None), &[account])
+                .await
+                .unwrap(),
+            CreateOutcome::Created(..)
+        ));
+    }
+    // No number was spent by the refused one.
+    let numbers: Vec<u32> = repository
+        .list(project.id)
+        .await
+        .unwrap()
+        .iter()
+        .map(|issue| issue.number().get())
+        .collect();
+    assert_eq!(numbers, [1, 2]);
+}
+
+/// What the copy knows of one project says nothing of another (D46).
+pub async fn the_copy_of_the_writers_is_per_project<R: IssueRepository>(repository: &R) {
+    let (one, other) = (Project::new(), Project::new());
+    let account = AccountId::new(new_id());
+    repository
+        .record_writer(one.id, account, false)
+        .await
+        .unwrap();
+    assert!(matches!(
+        repository
+            .create(other.draft(IssueType::Task, "Tarea", None), &[account])
+            .await
+            .unwrap(),
+        CreateOutcome::Created(..)
+    ));
+}
+
+/// An edit whose actor or assignee the copy knows may not write in the
+/// project stores nothing, and answers the first such account (D46).
+pub async fn an_edit_by_or_for_someone_who_may_not_write_is_refused<R: IssueRepository>(
+    repository: &R,
+) {
+    let project = Project::new();
+    let (issue, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Publicar la aplicación", None),
+    )
+    .await;
+    let labels: Vec<String> = Vec::new();
+    let edited = edited(&issue, &labels);
+    let (actor, assignee) = (AccountId::new(new_id()), AccountId::new(new_id()));
+    repository
+        .record_writer(project.id, assignee, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        repository
+            .edit(edited.clone(), issue.revision(), &[], &[actor, assignee])
+            .await
+            .unwrap(),
+        SavedEdit::NotAWriter(assignee)
+    );
+    repository
+        .record_writer(project.id, actor, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        repository
+            .edit(edited.clone(), issue.revision(), &[], &[actor, assignee])
+            .await
+            .unwrap(),
+        SavedEdit::NotAWriter(actor)
+    );
+    assert_eq!(repository.find(issue.id()).await.unwrap().unwrap(), issue);
+    // Back in the project: the edit is stored.
+    repository
+        .record_writer(project.id, actor, true)
+        .await
+        .unwrap();
+    repository
+        .record_writer(project.id, assignee, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        repository
+            .edit(edited.clone(), issue.revision(), &[], &[actor, assignee])
+            .await
+            .unwrap(),
+        SavedEdit::Saved(Box::new(edited))
+    );
 }

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use ceiba_issues::application::ports::{
     EventPublisher, InitialStatus, IssueAction, IssueRepository as _, ProjectAccess,
-    ProjectPermission, StorageError,
+    ProjectPermission, ProjectWriters, StorageError,
 };
 use ceiba_issues::domain::{
     AccountId, IssueEvent, OrganizationId, ProjectId, ProjectKey, RetirementMark, Status, StatusId,
@@ -105,6 +105,33 @@ impl ProjectAccess for FakeProjectAccess {
             (Some(Role::ReadOnly), IssueAction::Write) => ProjectPermission::NotAllowed,
             (Some(_), IssueAction::View) => ProjectPermission::Allowed { key: key.clone() },
         })
+    }
+}
+
+/// The source of the copy of the writers (D46), with the same table as
+/// [`ProjectAccess`]: in the organization of the project, whether the
+/// account may write in it.
+impl ProjectWriters for FakeProjectAccess {
+    async fn may_write(
+        &self,
+        project: ProjectId,
+        account: AccountId,
+    ) -> Result<bool, StorageError> {
+        let organization = self
+            .state
+            .lock()
+            .unwrap()
+            .projects
+            .get(&project)
+            .map(|(organization, _)| *organization);
+        let Some(organization) = organization else {
+            return Ok(false);
+        };
+        Ok(matches!(
+            self.permission(account, organization, project, IssueAction::Write)
+                .await?,
+            ProjectPermission::Allowed { .. }
+        ))
     }
 }
 

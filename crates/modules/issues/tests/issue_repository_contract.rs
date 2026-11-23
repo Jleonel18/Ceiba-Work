@@ -119,3 +119,28 @@ fn an_edit_stores_its_events_with_the_issue() {
         stored_event_ids(&repository),
     ));
 }
+
+#[test]
+fn a_creation_by_someone_who_may_not_write_is_refused() {
+    block_on(
+        contract::a_creation_by_someone_who_may_not_write_is_refused(
+            &InMemoryIssueRepository::new(),
+        ),
+    );
+}
+
+#[test]
+fn the_copy_of_the_writers_is_per_project() {
+    block_on(contract::the_copy_of_the_writers_is_per_project(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn an_edit_by_or_for_someone_who_may_not_write_is_refused() {
+    block_on(
+        contract::an_edit_by_or_for_someone_who_may_not_write_is_refused(
+            &InMemoryIssueRepository::new(),
+        ),
+    );
+}

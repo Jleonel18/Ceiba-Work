@@ -170,6 +170,15 @@ where
                 key,
             });
         }
+        // Checked again against the copy of the writers, in the transaction
+        // of the save (D46): the actor, and the assignee the issue keeps.
+        let mut writers = vec![actor];
+        writers.extend(
+            edited
+                .issue
+                .assignee_id()
+                .filter(|assignee| *assignee != actor),
+        );
         let events: Vec<IssueEvent> = changes
             .iter()
             .map(|change| IssueEvent::IssueFieldChanged {
@@ -187,11 +196,17 @@ where
             .collect();
         let issue = match self
             .issues
-            .edit(edited.issue, command.expected_revision, &events)
+            .edit(edited.issue, command.expected_revision, &events, &writers)
             .await?
         {
             SavedEdit::Saved(issue) => *issue,
             SavedEdit::Stale => return Err(EditIssueError::ChangedMeanwhile),
+            // The actor first: whoever lost the right to write learns it
+            // rather than a complaint about the assignee.
+            SavedEdit::NotAWriter(account) if account == actor => {
+                return Err(EditIssueError::NotAllowed);
+            }
+            SavedEdit::NotAWriter(_) => return Err(EditIssueError::AssigneeNotAllowed),
         };
         for event in events {
             // Already stored with the issue; telling the others is best

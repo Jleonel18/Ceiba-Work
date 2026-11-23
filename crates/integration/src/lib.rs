@@ -25,7 +25,10 @@
 mod issues;
 mod workflow;
 
-pub use issues::{IssuesStatusRetirement, ProjectsIssueAccess, WorkflowInitialStatus};
+pub use issues::{
+    IssuesStatusRetirement, PROJECT_WRITERS, ProjectWritersReaction, ProjectsIssueAccess,
+    WorkflowInitialStatus,
+};
 pub use workflow::{
     ProjectTemplateReaction, ProjectsWorkflowAccess, STATUS_REMOVAL, StatusRemovalReaction,
     WORKFLOW_FROM_TEMPLATE,

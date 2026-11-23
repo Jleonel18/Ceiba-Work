@@ -1,7 +1,8 @@
-//! Undoing `0021_issue_fields` on PostgreSQL: the schema goes back to what
-//! it was before E4-2, the release before it opens the database again, the
-//! issues stay (without the fields of E4-2), and the current release
-//! migrates it again when it connects. Like the other PostgreSQL tests, it
+//! Undoing migrations on PostgreSQL: each one with a script
+//! (`0022_issue_writer`, then `0021_issue_fields`) leaves the schema of the
+//! release before it, that release opens the database again, the issues
+//! stay (without the fields of E4-2), and the current release migrates it
+//! again when it connects. Like the other PostgreSQL tests, it
 //! needs `CEIBA_TEST_POSTGRES_URL`; without it, it is skipped with a notice.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -16,6 +17,9 @@ use sqlx::postgres::PgConnectOptions;
 use sqlx::{AssertSqlSafe, ConnectOptions as _, PgPool, Row as _};
 
 const ISSUE_FIELDS: i64 = 21;
+const ISSUE_WRITER: i64 = 22;
+/// The migrations with a script that undoes them, the latest first.
+const UNDOABLE: [i64; 2] = [ISSUE_WRITER, ISSUE_FIELDS];
 const AT: &str = "2026-11-20T10:00:00.000Z";
 const ISSUE: &str = "0193a9a0-0000-7000-8000-000000000001";
 
@@ -25,10 +29,15 @@ fn new_id() -> Id {
 
 /// The migrator of the release before E4-2: every migration up to 0020.
 fn release_before() -> Migrator {
+    release_before_migration(ISSUE_FIELDS)
+}
+
+/// The migrator of the release before `version`: every migration before it.
+fn release_before_migration(version: i64) -> Migrator {
     Migrator::with_migrations(
         sqlx::migrate!("migrations/postgres")
             .iter()
-            .filter(|migration| migration.version < ISSUE_FIELDS)
+            .filter(|migration| migration.version < version)
             .cloned()
             .collect(),
     )
@@ -123,22 +132,37 @@ async fn latest(pool: &PgPool) -> i64 {
         .unwrap()
 }
 
+/// Undoes every migration with a script, the latest first.
+async fn undo_all(url: &str) {
+    for version in UNDOABLE {
+        PostgresStorage::undo_migration(url, version).await.unwrap();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn undoing_it_leaves_the_schema_of_the_release_before() {
-    let Some((before, _)) = fresh_database("before").await else {
-        return;
-    };
-    release_before().run(&before).await.unwrap();
+async fn each_undone_migration_leaves_the_schema_of_the_release_before() {
     let Some((undone, url)) = fresh_database("undone").await else {
         return;
     };
     PostgresStorage::connect(&url).await.unwrap().close().await;
-    PostgresStorage::undo_migration(&url, ISSUE_FIELDS)
-        .await
-        .unwrap();
-
-    assert_eq!(schema(&undone).await, schema(&before).await);
-    assert_eq!(latest(&undone).await, ISSUE_FIELDS - 1);
+    for version in UNDOABLE {
+        PostgresStorage::undo_migration(&url, version)
+            .await
+            .unwrap();
+        let Some((before, _)) = fresh_database("before").await else {
+            return;
+        };
+        release_before_migration(version)
+            .run(&before)
+            .await
+            .unwrap();
+        assert_eq!(
+            schema(&undone).await,
+            schema(&before).await,
+            "after undoing {version}"
+        );
+        assert_eq!(latest(&undone).await, version - 1);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -171,9 +195,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
         .await
         .unwrap();
 
-    PostgresStorage::undo_migration(&url, ISSUE_FIELDS)
-        .await
-        .unwrap();
+    undo_all(&url).await;
 
     // The release before E4-2 refuses a database with a migration it does
     // not know; this one it opens.
@@ -187,7 +209,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
 
     // The current release migrates it again: the fields come back empty.
     PostgresStorage::connect(&url).await.unwrap().close().await;
-    assert_eq!(latest(&pool).await, ISSUE_FIELDS);
+    assert_eq!(latest(&pool).await, ISSUE_WRITER);
     let priority: Option<String> =
         sqlx::query_scalar("SELECT priority FROM issue WHERE id = $1::uuid")
             .bind(ISSUE)
@@ -210,13 +232,20 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
             version: ISSUE_FIELDS - 1
         })
     );
-    PostgresStorage::undo_migration(&url, ISSUE_FIELDS)
+    assert_eq!(
+        PostgresStorage::undo_migration(&url, ISSUE_FIELDS).await,
+        Err(UndoMigrationError::NotTheLatest {
+            version: ISSUE_FIELDS,
+            latest: ISSUE_WRITER
+        })
+    );
+    PostgresStorage::undo_migration(&url, ISSUE_WRITER)
         .await
         .unwrap();
     assert_eq!(
-        PostgresStorage::undo_migration(&url, ISSUE_FIELDS).await,
+        PostgresStorage::undo_migration(&url, ISSUE_WRITER).await,
         Err(UndoMigrationError::NotApplied {
-            version: ISSUE_FIELDS
+            version: ISSUE_WRITER
         })
     );
 }

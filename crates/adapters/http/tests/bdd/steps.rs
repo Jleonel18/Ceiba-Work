@@ -2373,7 +2373,7 @@ async fn issue_in_status(world: &mut HttpWorld, name: String, key: String) {
         },
     )
     .unwrap();
-    let outcome = world.ports.issues.create(draft).await.unwrap();
+    let outcome = world.ports.issues.create(draft, &[]).await.unwrap();
     assert!(matches!(outcome, CreateOutcome::Created(_)));
 }
 

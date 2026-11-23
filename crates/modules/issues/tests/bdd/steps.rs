@@ -3,7 +3,7 @@
 use ceiba_issues::application::ports::IssueRepository;
 use ceiba_issues::application::{
     CreateIssue, CreateIssueCommand, EditIssue, EditIssueCommand, KeyedIssue, ListIssues,
-    RetireStatus,
+    RecordWriter, RetireStatus,
 };
 use ceiba_issues::domain::{
     AccountId, Issue, IssueEvent, IssueField, IssueId, IssueType, OrganizationId, Priority,
@@ -269,6 +269,63 @@ async fn demoted(world: &mut IssuesWorld, _admin: String, username: String, key:
     let account = account(world, &username);
     let project = project_id(world, &key);
     world.access.grant(account, project, Role::ReadOnly);
+}
+
+#[when(
+    regex = r#"^"([^"]+)" cambia el papel de "([^"]+)" en el proyecto "([^"]+)" a (miembro|solo lectura)$"#
+)]
+async fn changes_role(
+    world: &mut IssuesWorld,
+    _admin: String,
+    username: String,
+    key: String,
+    role: String,
+) {
+    let account = account(world, &username);
+    let project = project_id(world, &key);
+    let role = if role == "miembro" {
+        Role::Member
+    } else {
+        Role::ReadOnly
+    };
+    world.access.grant(account, project, role);
+}
+
+/// The race of D46: projects still let the account write when it was asked,
+/// but the copy of the writers of issues already knows it may not.
+#[given(
+    expr = "que la copia de issues ya sabe que {string} no puede escribir en el proyecto {string}"
+)]
+async fn copy_knows_not_a_writer(world: &mut IssuesWorld, username: String, key: String) {
+    let account = account(world, &username);
+    let project = project_id(world, &key);
+    world
+        .issues
+        .record_writer(project, account, false)
+        .await
+        .unwrap();
+}
+
+#[when(expr = "issues registra lo que projects dice ahora de {string} en el proyecto {string}")]
+async fn records_writer(world: &mut IssuesWorld, username: String, key: String) {
+    let account = account(world, &username);
+    let project = project_id(world, &key);
+    RecordWriter::new(&world.issues, &world.access)
+        .execute(project, account)
+        .await
+        .unwrap();
+}
+
+#[then(
+    regex = r#"^la copia de issues sabe que "([^"]+)" (puede|no puede) escribir en el proyecto "([^"]+)"$"#
+)]
+async fn copy_says(world: &mut IssuesWorld, username: String, words: String, key: String) {
+    let account = account(world, &username);
+    let project = project_id(world, &key);
+    assert_eq!(
+        world.issues.writer(project, account),
+        Some(words == "puede")
+    );
 }
 
 #[given(

@@ -153,9 +153,12 @@ where
                 now: self.clock.now(),
             },
         )?;
-        let (issue, event) = match self.issues.create(draft).await? {
+        // The actor is checked again against the copy of the writers, in
+        // the transaction of the save (D46).
+        let (issue, event) = match self.issues.create(draft, &[actor]).await? {
             CreateOutcome::Created(created) => *created,
             CreateOutcome::StatusRetired => return Err(CreateIssueError::WorkflowChanged),
+            CreateOutcome::NotAWriter(_) => return Err(CreateIssueError::NotAllowed),
         };
         // Already stored with the issue; telling the others is best effort,
         // as in the other modules.

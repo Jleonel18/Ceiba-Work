@@ -7,8 +7,8 @@ use ceiba_kernel::Id;
 
 use crate::application::ports::{CreateOutcome, IssueRepository, SavedEdit, StorageError};
 use crate::domain::{
-    Issue, IssueDraft, IssueEvent, IssueId, IssueNumber, ProjectId, RetireAnswer, RetirementMark,
-    StatusId, StatusRetirement,
+    AccountId, Issue, IssueDraft, IssueEvent, IssueId, IssueNumber, ProjectId, RetireAnswer,
+    RetirementMark, StatusId, StatusRetirement,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -35,6 +35,20 @@ struct State {
     events: Vec<IssueEvent>,
     /// The decisions about the statuses being removed (D42).
     retirements: HashMap<(ProjectId, StatusId), StatusRetirement>,
+    /// The copy of the writers of each project (D46): whether each account
+    /// it knows of may write in it.
+    writers: HashMap<(ProjectId, AccountId), bool>,
+}
+
+impl State {
+    /// The first of `writers` that the copy knows may not write in the
+    /// project (D46).
+    fn not_a_writer(&self, project: ProjectId, writers: &[AccountId]) -> Option<AccountId> {
+        writers
+            .iter()
+            .copied()
+            .find(|account| self.writers.get(&(project, *account)) == Some(&false))
+    }
 }
 
 /// Issue repository kept in memory, for tests. Clones share the same
@@ -71,6 +85,12 @@ impl InMemoryIssueRepository {
         self.state().events.clone()
     }
 
+    /// What the copy of the writers knows of the account in the project
+    /// (D46), if anything.
+    pub fn writer(&self, project: ProjectId, account: AccountId) -> Option<bool> {
+        self.state().writers.get(&(project, account)).copied()
+    }
+
     /// The identifiers of every stored event.
     pub fn stored_event_ids(&self) -> Vec<Id> {
         self.state().events.iter().map(IssueEvent::id).collect()
@@ -78,7 +98,11 @@ impl InMemoryIssueRepository {
 }
 
 impl IssueRepository for InMemoryIssueRepository {
-    async fn create(&self, draft: IssueDraft) -> Result<CreateOutcome, StorageError> {
+    async fn create(
+        &self,
+        draft: IssueDraft,
+        writers: &[AccountId],
+    ) -> Result<CreateOutcome, StorageError> {
         yield_now().await;
         // One lock for the decision, the counter, the issue and the event:
         // one transaction, never at the same time as a retirement.
@@ -89,6 +113,9 @@ impl IssueRepository for InMemoryIssueRepository {
             .is_some_and(|decision| !decision.admits_issues());
         if refused {
             return Ok(CreateOutcome::StatusRetired);
+        }
+        if let Some(account) = state.not_a_writer(draft.project_id(), writers) {
+            return Ok(CreateOutcome::NotAWriter(account));
         }
         if state.issues.iter().any(|issue| issue.id() == draft.id()) {
             return Err(StorageError {
@@ -130,6 +157,7 @@ impl IssueRepository for InMemoryIssueRepository {
         issue: Issue,
         expected_revision: u64,
         events: &[IssueEvent],
+        writers: &[AccountId],
     ) -> Result<SavedEdit, StorageError> {
         yield_now().await;
         // One lock for the revision, the issue and its events: one
@@ -145,9 +173,30 @@ impl IssueRepository for InMemoryIssueRepository {
         if stored.revision() != expected_revision {
             return Ok(SavedEdit::Stale);
         }
+        if let Some(account) = state.not_a_writer(issue.project_id(), writers) {
+            return Ok(SavedEdit::NotAWriter(account));
+        }
+        let Some(stored) = state
+            .issues
+            .iter_mut()
+            .find(|stored| stored.id() == issue.id())
+        else {
+            return Ok(SavedEdit::Stale);
+        };
         *stored = issue.clone();
         state.events.extend(events.iter().cloned());
         Ok(SavedEdit::Saved(Box::new(issue)))
+    }
+
+    async fn record_writer(
+        &self,
+        project: ProjectId,
+        account: AccountId,
+        may_write: bool,
+    ) -> Result<(), StorageError> {
+        yield_now().await;
+        self.state().writers.insert((project, account), may_write);
+        Ok(())
     }
 
     async fn retire(

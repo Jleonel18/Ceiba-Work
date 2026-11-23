@@ -11,8 +11,10 @@ mod edit;
 mod list;
 pub mod ports;
 mod retirement;
+mod writers;
 
 pub use create::{CreateIssue, CreateIssueCommand, CreateIssueError, KeyedIssue};
 pub use edit::{EditIssue, EditIssueCommand, EditIssueError};
 pub use list::{ListIssues, ListIssuesError};
 pub use retirement::RetireStatus;
+pub use writers::RecordWriter;

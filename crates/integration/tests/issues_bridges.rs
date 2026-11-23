@@ -1,22 +1,28 @@
 //! The bridges of the issues module answer what projects and workflow say
-//! about a project (D40), over their in-memory adapters.
+//! about a project (D40), and keep the copy of the writers from the
+//! membership events of projects (D46), over their in-memory adapters.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use ceiba_integration::{ProjectsIssueAccess, WorkflowInitialStatus};
+use ceiba_integration::{
+    PROJECT_WRITERS, ProjectWritersReaction, ProjectsIssueAccess, WorkflowInitialStatus,
+};
 use ceiba_issues::application::ports::{
-    InitialStatus, IssueAction, ProjectAccess, ProjectPermission,
+    InitialStatus, IssueAction, ProjectAccess, ProjectPermission, ProjectWriters,
 };
 use ceiba_issues::domain::{
     AccountId, OrganizationId as IssuesOrganizationId, ProjectId, ProjectKey,
 };
+use ceiba_issues::testing::InMemoryIssueRepository;
+use ceiba_kernel::EventHandler;
 use ceiba_kernel::{Id, Language, Timestamp};
 use ceiba_projects::application::ports::{
     CreateProjectOutcome, OrganizationAccess, ProjectRepository, StorageError,
 };
 use ceiba_projects::domain::{
     AccountId as ProjectsAccountId, OrganizationId, OrganizationStanding, Project, ProjectCode,
-    ProjectId as ProjectsProjectId, ProjectKey as ProjectsKey, ProjectName, ProjectTemplate,
+    ProjectEvent, ProjectId as ProjectsProjectId, ProjectKey as ProjectsKey, ProjectName,
+    ProjectTemplate,
 };
 use ceiba_projects::testing::InMemoryProjectRepository;
 use ceiba_workflow::application::ports::WorkflowRepository;
@@ -149,5 +155,92 @@ fn a_new_issue_starts_in_the_first_to_do_status_of_the_workflow() {
         let status = statuses.of(issues_project).await.unwrap().unwrap();
         assert_eq!(status.name, "To do");
         assert_eq!(status.id.as_id(), workflow.initial_status().id().as_id());
+    });
+}
+
+#[test]
+fn the_writers_are_who_may_write_issues_in_the_project() {
+    block_on(async {
+        let projects = InMemoryProjectRepository::default();
+        let (project, admin) = project(&projects).await;
+        let access = ProjectsIssueAccess::new(projects, EveryoneWorks);
+        let project_id = ProjectId::new(project.id().as_id());
+        assert!(
+            access
+                .may_write(project_id, AccountId::new(admin.as_id()))
+                .await
+                .unwrap()
+        );
+        // Whoever is not a member, and anyone in a project that does not
+        // exist, may not.
+        assert!(
+            !access
+                .may_write(project_id, AccountId::new(new_id()))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !access
+                .may_write(ProjectId::new(new_id()), AccountId::new(admin.as_id()))
+                .await
+                .unwrap()
+        );
+    });
+}
+
+#[test]
+fn the_reaction_records_what_projects_answers_now() {
+    block_on(async {
+        let projects = InMemoryProjectRepository::default();
+        let (project, admin) = project(&projects).await;
+        let issues = InMemoryIssueRepository::new();
+        let reaction = ProjectWritersReaction::new(
+            issues.clone(),
+            ProjectsIssueAccess::new(projects, EveryoneWorks),
+        );
+        assert_eq!(reaction.subscription(), PROJECT_WRITERS);
+        let project_id = ProjectId::new(project.id().as_id());
+        let stranger = ProjectsAccountId::new(new_id());
+        // A removal of someone who is not a member any more: the copy learns
+        // they may not write, whatever the event says.
+        let removed = ProjectEvent::MemberRemoved {
+            event_id: new_id(),
+            project_id: project.id(),
+            account_id: stranger,
+            removed_by: admin,
+            occurred_at: now(),
+        };
+        reaction.handle(&removed).await.unwrap();
+        assert_eq!(
+            issues.writer(project_id, AccountId::new(stranger.as_id())),
+            Some(false)
+        );
+        // An event about the admin, even an old one about a removal: the
+        // copy follows what projects answers now. Twice changes nothing.
+        let about_admin = ProjectEvent::MemberRemoved {
+            event_id: new_id(),
+            project_id: project.id(),
+            account_id: admin,
+            removed_by: admin,
+            occurred_at: now(),
+        };
+        reaction.handle(&about_admin).await.unwrap();
+        reaction.handle(&about_admin).await.unwrap();
+        assert_eq!(
+            issues.writer(project_id, AccountId::new(admin.as_id())),
+            Some(true)
+        );
+        // Regenerating the code says nothing about who writes.
+        let regenerated = ProjectEvent::ProjectCodeRegenerated {
+            event_id: new_id(),
+            project_id: project.id(),
+            regenerated_by: stranger,
+            occurred_at: now(),
+        };
+        reaction.handle(&regenerated).await.unwrap();
+        assert_eq!(
+            issues.writer(project_id, AccountId::new(stranger.as_id())),
+            Some(false)
+        );
     });
 }

@@ -1,7 +1,8 @@
-//! Undoing `0021_issue_fields` on SQLite: the schema goes back to what it
-//! was before E4-2, the release before it opens the database again, the
-//! issues stay (without the fields of E4-2), and the current release
-//! migrates it again when it opens it.
+//! Undoing migrations on SQLite: each one with a script (`0022_issue_writer`,
+//! then `0021_issue_fields`) leaves the schema of the release before it,
+//! that release opens the database again, the issues stay (without the
+//! fields of E4-2), and the current release migrates it again when it opens
+//! it.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -14,6 +15,9 @@ use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Row as _, SqlitePool};
 
 const ISSUE_FIELDS: i64 = 21;
+const ISSUE_WRITER: i64 = 22;
+/// The migrations with a script that undoes them, the latest first.
+const UNDOABLE: [i64; 2] = [ISSUE_WRITER, ISSUE_FIELDS];
 const AT: &str = "2026-11-20T10:00:00.000Z";
 const ISSUE: &str = "0193a9a0-0000-7000-8000-000000000001";
 
@@ -23,10 +27,15 @@ fn migrations() -> Migrator {
 
 /// The migrator of the release before E4-2: every migration up to 0020.
 fn release_before() -> Migrator {
+    release_before_migration(ISSUE_FIELDS)
+}
+
+/// The migrator of the release before `version`: every migration before it.
+fn release_before_migration(version: i64) -> Migrator {
     Migrator::with_migrations(
         migrations()
             .iter()
-            .filter(|migration| migration.version < ISSUE_FIELDS)
+            .filter(|migration| migration.version < version)
             .cloned()
             .collect(),
     )
@@ -113,22 +122,37 @@ async fn issue_with_fields(pool: &SqlitePool) {
         .unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn undoing_it_leaves_the_schema_of_the_release_before() {
-    let directory = tempfile::tempdir().unwrap();
-    let before = directory.path().join("before.db");
-    let before_pool = pool(&before).await;
-    release_before().run(&before_pool).await.unwrap();
+/// Undoes every migration with a script, the latest first.
+async fn undo_all(path: &Path) {
+    for version in UNDOABLE {
+        SqliteStorage::undo_migration(path, version).await.unwrap();
+    }
+}
 
+#[tokio::test(flavor = "multi_thread")]
+async fn each_undone_migration_leaves_the_schema_of_the_release_before() {
+    let directory = tempfile::tempdir().unwrap();
     let undone = directory.path().join("undone.db");
     SqliteStorage::open(&undone).await.unwrap();
-    SqliteStorage::undo_migration(&undone, ISSUE_FIELDS)
-        .await
-        .unwrap();
-    let undone_pool = pool(&undone).await;
-
-    assert_eq!(schema(&undone_pool).await, schema(&before_pool).await);
-    assert_eq!(latest(&undone_pool).await, ISSUE_FIELDS - 1);
+    for version in UNDOABLE {
+        SqliteStorage::undo_migration(&undone, version)
+            .await
+            .unwrap();
+        let before = directory.path().join(format!("before-{version}.db"));
+        let before_pool = pool(&before).await;
+        release_before_migration(version)
+            .run(&before_pool)
+            .await
+            .unwrap();
+        let undone_pool = pool(&undone).await;
+        assert_eq!(
+            schema(&undone_pool).await,
+            schema(&before_pool).await,
+            "after undoing {version}"
+        );
+        assert_eq!(latest(&undone_pool).await, version - 1);
+        undone_pool.close().await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -138,9 +162,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
     SqliteStorage::open(&path).await.unwrap();
     issue_with_fields(&pool(&path).await).await;
 
-    SqliteStorage::undo_migration(&path, ISSUE_FIELDS)
-        .await
-        .unwrap();
+    undo_all(&path).await;
 
     let pool = pool(&path).await;
     // The release before E4-2 refuses a database with a migration it does
@@ -157,7 +179,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
     // The current release migrates it again: the fields come back empty.
     SqliteStorage::open(&path).await.unwrap();
     let pool = self::pool(&path).await;
-    assert_eq!(latest(&pool).await, ISSUE_FIELDS);
+    assert_eq!(latest(&pool).await, ISSUE_WRITER);
     let priority: Option<String> = sqlx::query_scalar("SELECT priority FROM issue WHERE id = ?1")
         .bind(ISSUE)
         .fetch_one(&pool)
@@ -178,13 +200,20 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
             version: ISSUE_FIELDS - 1
         })
     );
-    SqliteStorage::undo_migration(&path, ISSUE_FIELDS)
+    assert_eq!(
+        SqliteStorage::undo_migration(&path, ISSUE_FIELDS).await,
+        Err(UndoMigrationError::NotTheLatest {
+            version: ISSUE_FIELDS,
+            latest: ISSUE_WRITER
+        })
+    );
+    SqliteStorage::undo_migration(&path, ISSUE_WRITER)
         .await
         .unwrap();
     assert_eq!(
-        SqliteStorage::undo_migration(&path, ISSUE_FIELDS).await,
+        SqliteStorage::undo_migration(&path, ISSUE_WRITER).await,
         Err(UndoMigrationError::NotApplied {
-            version: ISSUE_FIELDS
+            version: ISSUE_WRITER
         })
     );
 }
@@ -196,21 +225,21 @@ async fn a_migration_applied_with_another_content_is_not_undone() {
     SqliteStorage::open(&path).await.unwrap();
     let pool = pool(&path).await;
     sqlx::query("UPDATE _sqlx_migrations SET checksum = X'00' WHERE version = ?1")
-        .bind(ISSUE_FIELDS)
+        .bind(ISSUE_WRITER)
         .execute(&pool)
         .await
         .unwrap();
     pool.close().await;
 
     assert_eq!(
-        SqliteStorage::undo_migration(&path, ISSUE_FIELDS).await,
+        SqliteStorage::undo_migration(&path, ISSUE_WRITER).await,
         Err(UndoMigrationError::Unknown {
-            version: ISSUE_FIELDS
+            version: ISSUE_WRITER
         })
     );
-    // Nothing changed: the fields of E4-2 are still there.
+    // Nothing changed: the copy of the writers is still there.
     let pool = self::pool(&path).await;
-    sqlx::query("SELECT priority FROM issue")
+    sqlx::query("SELECT may_write FROM issue_writer")
         .fetch_all(&pool)
         .await
         .unwrap();

@@ -37,10 +37,16 @@ static MIGRATOR: Migrator = sqlx::migrate!("migrations/postgres");
 
 /// The scripts that undo a migration of this dialect, by its number
 /// (`rollbacks/postgres/`).
-const ROLLBACKS: &[(i64, &str)] = &[(
-    21,
-    include_str!("../../rollbacks/postgres/0021_issue_fields.sql"),
-)];
+const ROLLBACKS: &[(i64, &str)] = &[
+    (
+        21,
+        include_str!("../../rollbacks/postgres/0021_issue_fields.sql"),
+    ),
+    (
+        22,
+        include_str!("../../rollbacks/postgres/0022_issue_writer.sql"),
+    ),
+];
 
 /// Undoes migration `version` if it is the latest one applied and has a
 /// script that undoes it, in one transaction with the removal of its row

@@ -2150,3 +2150,25 @@ async fn issue_an_edit_stores_its_events_with_the_issue() {
     )
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_creation_by_someone_who_may_not_write_is_refused() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_creation_by_someone_who_may_not_write_is_refused(&database.storage.issues())
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_the_copy_of_the_writers_is_per_project() {
+    let database = TestDatabase::create().await;
+    issue_contract::the_copy_of_the_writers_is_per_project(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_edit_by_or_for_someone_who_may_not_write_is_refused() {
+    let database = TestDatabase::create().await;
+    issue_contract::an_edit_by_or_for_someone_who_may_not_write_is_refused(
+        &database.storage.issues(),
+    )
+    .await;
+}

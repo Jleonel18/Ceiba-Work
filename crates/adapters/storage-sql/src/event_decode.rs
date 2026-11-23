@@ -15,6 +15,7 @@ use ceiba_workflow::domain::{
 use serde_json::Value;
 
 use crate::error::delivery_error;
+use crate::project_row::role_from_text;
 
 /// The values of one row of `change_event`, as read.
 pub(crate) struct StoredEvent {
@@ -96,9 +97,11 @@ pub(crate) fn decode_identity_event(
     })
 }
 
-/// Decodes a stored project event. Only `ProjectCreated` has a decoder:
-/// it is the only one a subscriber asks for (D37). A `ProjectCreated`
-/// stored before it carried the language reads as Spanish.
+/// Decodes a stored project event. Only the kinds a subscriber asks for
+/// have a decoder: `ProjectCreated`, for the workflow of a new project
+/// (D37), and the membership events (`MemberAdded`, `MemberRoleChanged`,
+/// `MemberRemoved`), for the copy of the writers of issues (D46). A
+/// `ProjectCreated` stored before it carried the language reads as Spanish.
 pub(crate) fn decode_project_event(
     stored: &StoredEvent,
 ) -> Result<PendingEvent<ProjectEvent>, DeliveryError> {
@@ -118,6 +121,9 @@ pub(crate) fn decode_project_event(
             .get(name)
             .and_then(Value::as_str)
             .ok_or_else(|| malformed(stored, format!("field {name:?} is not text")))
+    };
+    let role = |text: &str| {
+        role_from_text(text).map_err(|_| malformed(stored, format!("unknown role {text:?}")))
     };
     let event = match stored.kind.as_str() {
         "ProjectCreated" => ProjectEvent::ProjectCreated {
@@ -140,6 +146,29 @@ pub(crate) fn decode_project_event(
                     .ok_or_else(|| malformed(stored, "unknown language".to_owned()))?,
             },
             account_id: ProjectAccountId::new(field("account_id")?),
+            occurred_at: stored.occurred_at,
+        },
+        "MemberAdded" => ProjectEvent::MemberAdded {
+            event_id,
+            project_id: ProjectId::new(field("project_id")?),
+            account_id: ProjectAccountId::new(field("account_id")?),
+            role: role(text("role")?)?,
+            added_by: ProjectAccountId::new(field("added_by")?),
+            occurred_at: stored.occurred_at,
+        },
+        "MemberRoleChanged" => ProjectEvent::MemberRoleChanged {
+            event_id,
+            project_id: ProjectId::new(field("project_id")?),
+            account_id: ProjectAccountId::new(field("account_id")?),
+            role: role(text("role")?)?,
+            changed_by: ProjectAccountId::new(field("changed_by")?),
+            occurred_at: stored.occurred_at,
+        },
+        "MemberRemoved" => ProjectEvent::MemberRemoved {
+            event_id,
+            project_id: ProjectId::new(field("project_id")?),
+            account_id: ProjectAccountId::new(field("account_id")?),
+            removed_by: ProjectAccountId::new(field("removed_by")?),
             occurred_at: stored.occurred_at,
         },
         other => {
@@ -289,6 +318,59 @@ mod tests {
             assert_eq!(decoded.id, event.id());
             assert_eq!(decoded.event, event);
         }
+    }
+
+    #[test]
+    fn the_membership_events_survive_a_round_trip() {
+        use ceiba_projects::domain::Role;
+        let (project, account, admin) = (
+            ProjectId::new(new_id()),
+            ProjectAccountId::new(new_id()),
+            ProjectAccountId::new(new_id()),
+        );
+        for event in [
+            ProjectEvent::MemberAdded {
+                event_id: new_id(),
+                project_id: project,
+                account_id: account,
+                role: Role::Member,
+                added_by: admin,
+                occurred_at: now(),
+            },
+            ProjectEvent::MemberRoleChanged {
+                event_id: new_id(),
+                project_id: project,
+                account_id: account,
+                role: Role::ReadOnly,
+                changed_by: admin,
+                occurred_at: now(),
+            },
+            ProjectEvent::MemberRemoved {
+                event_id: new_id(),
+                project_id: project,
+                account_id: account,
+                removed_by: admin,
+                occurred_at: now(),
+            },
+        ] {
+            let decoded = decode_project_event(&stored_project_event(&event)).unwrap();
+            assert_eq!(decoded.id, event.id());
+            assert_eq!(decoded.event, event);
+        }
+        // An unknown role is malformed.
+        let event = ProjectEvent::MemberAdded {
+            event_id: new_id(),
+            project_id: project,
+            account_id: account,
+            role: Role::Admin,
+            added_by: admin,
+            occurred_at: now(),
+        };
+        let mut stored = stored_project_event(&event);
+        let mut payload: Value = serde_json::from_str(&stored.payload).unwrap();
+        payload["role"] = Value::from("owner");
+        stored.payload = payload.to_string();
+        assert!(decode_project_event(&stored).is_err());
     }
 
     #[test]
