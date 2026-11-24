@@ -395,6 +395,30 @@ pub(crate) fn issue_event_row(event: &IssueEvent) -> EventRow {
             "new_value": new_value,
             "account_id": account_id.as_id().to_string(),
         }),
+        // Both statuses, with the names they had then (D47).
+        IssueEvent::IssueTransitioned {
+            organization_id,
+            project_id,
+            issue_id,
+            revision,
+            from_status_id,
+            from_status_name,
+            to_status_id,
+            to_status_name,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "project_id": project_id.as_id().to_string(),
+            "issue_id": issue_id.as_id().to_string(),
+            "revision": revision,
+            "from_status_id": from_status_id.as_id().to_string(),
+            "from_status_name": from_status_name,
+            "to_status_id": to_status_id.as_id().to_string(),
+            "to_status_name": to_status_name,
+            "account_id": account_id.as_id().to_string(),
+        }),
     };
     EventRow {
         id: event.id().to_string(),

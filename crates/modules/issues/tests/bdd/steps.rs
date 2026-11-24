@@ -3,7 +3,7 @@
 use ceiba_issues::application::ports::IssueRepository;
 use ceiba_issues::application::{
     CreateIssue, CreateIssueCommand, EditIssue, EditIssueCommand, KeyedIssue, ListIssues,
-    RecordWriter, RetireStatus,
+    RecordWriter, RetireStatus, TransitionIssue, TransitionIssueCommand,
 };
 use ceiba_issues::domain::{
     AccountId, Issue, IssueEvent, IssueField, IssueId, IssueType, OrganizationId, Priority,
@@ -514,21 +514,31 @@ async fn has_description(world: &mut IssuesWorld, key: String, description: Stri
 #[then(expr = "la tarea {string} está en el estado {string}")]
 async fn in_status(world: &mut IssuesWorld, key: String, name: String) {
     let issue = issue(world, &key);
-    let IssueEvent::IssueCreated {
-        status_id,
-        status_name,
-        ..
-    } = created_event(world, &key)
-    else {
-        panic!("a creation emits IssueCreated")
-    };
-    // The status of the workflow with that name, not just what the event
-    // says. Until E4-3 an issue stays in the status it started in.
+    // The status of the workflow with that name, not just what an event
+    // says.
     let expected = world
         .workflows
         .status_named(issue.project_id(), &name)
         .unwrap_or_else(|| panic!("the workflow has no status {name:?}"));
     assert_eq!(issue.status_id(), expected);
+    // And the last event that put it in a status says the same: its move
+    // (E4-3), or its creation if it never moved.
+    let last_move = published(world, "IssueTransitioned")
+        .into_iter()
+        .rfind(|event| event.issue_id() == issue.id());
+    let (status_id, status_name) = match last_move.unwrap_or_else(|| created_event(world, &key)) {
+        IssueEvent::IssueTransitioned {
+            to_status_id,
+            to_status_name,
+            ..
+        } => (to_status_id, to_status_name),
+        IssueEvent::IssueCreated {
+            status_id,
+            status_name,
+            ..
+        } => (status_id, status_name),
+        other => panic!("not an event that puts an issue in a status: {other:?}"),
+    };
     assert_eq!(status_id, expected);
     assert_eq!(status_name, name);
 }
@@ -591,6 +601,10 @@ async fn rejected(world: &mut IssuesWorld, reason: String) {
                 Ok(edited) => panic!("the issue {} was edited; expected: {reason}", edited.key),
             }
         }
+        Some(LastOperation::Moved) => match world.moved.as_ref().expect("no move was attempted") {
+            Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
+            Ok(moved) => panic!("the issue {} was moved; expected: {reason}", moved.key),
+        },
         Some(LastOperation::Created) | None => {
             match world.created.as_ref().expect("no operation was attempted") {
                 Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
@@ -815,8 +829,14 @@ async fn retirement_refused(world: &mut IssuesWorld, reason: String) {
 #[then(expr = "solo una de las dos operaciones sale adelante")]
 async fn only_one_wins(world: &mut IssuesWorld) {
     let retired = answer(world) == RetireAnswer::Retired;
-    let created = world.created.as_ref().expect("no creation").is_ok();
-    assert!(retired != created, "retired: {retired}, created: {created}");
+    // The other operation is a creation (D42) or a move (D47).
+    let other = if world.last == Some(LastOperation::Moved) {
+        world.moved.as_ref().expect("no move")
+    } else {
+        world.created.as_ref().expect("no creation")
+    };
+    let saved = other.is_ok();
+    assert!(retired != saved, "retired: {retired}, saved: {saved}");
 }
 
 #[then(expr = "si la tarea se creó, la retirada se rechazó porque el estado tiene tareas")]
@@ -1258,4 +1278,186 @@ async fn description_events_without_text(world: &mut IssuesWorld, name: String) 
 #[then(expr = "se emiten {int} eventos {string}")]
 async fn events_count(world: &mut IssuesWorld, count: usize, name: String) {
     assert_eq!(published(world, &name).len(), count);
+}
+
+// Moving an issue (E4-3, D47)
+
+/// The identifier of the status of the project with that name.
+fn status_named(world: &IssuesWorld, key: &str, name: &str) -> StatusId {
+    status_of(world, name, key).1
+}
+
+/// The project of an issue key (`PC-1` → `PC`).
+fn project_of_key(key: &str) -> &str {
+    key.rsplit_once('-')
+        .unwrap_or_else(|| panic!("not an issue key: {key:?}"))
+        .0
+}
+
+async fn move_as(
+    world: &IssuesWorld,
+    actor: AccountId,
+    project: &str,
+    command: TransitionIssueCommand,
+) -> Result<KeyedIssue, Rejection> {
+    TransitionIssue::new(
+        &world.issues,
+        &world.access,
+        &world.workflows,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(
+        actor,
+        organization_of(world, actor),
+        project_id(world, project),
+        command,
+    )
+    .await
+    .map_err(Rejection::from)
+}
+
+/// Moves the issue in `project`, from the status `from` of that project to
+/// the status `to` of the project `to_project`, and keeps the answer.
+async fn move_and_keep(
+    world: &mut IssuesWorld,
+    username: &str,
+    project: &str,
+    key: &str,
+    from: &str,
+    to: (&str, &str),
+) {
+    let actor = account(world, username);
+    let command = TransitionIssueCommand {
+        issue: issue_id(world, key),
+        from: status_named(world, project_of_key(key), from),
+        to: status_named(world, to.1, to.0),
+    };
+    let result = move_as(world, actor, project, command).await;
+    world.moved = Some(result);
+    world.last = Some(LastOperation::Moved);
+}
+
+#[when(expr = "{string} mueve la tarea {string} de {string} a {string}")]
+async fn moves(world: &mut IssuesWorld, username: String, key: String, from: String, to: String) {
+    let project = project_of_key(&key).to_owned();
+    move_and_keep(world, &username, &project, &key, &from, (&to, &project)).await;
+}
+
+#[when(
+    expr = "{string} mueve la tarea {string} de {string} al estado {string} del proyecto {string}"
+)]
+async fn moves_to_status_of(
+    world: &mut IssuesWorld,
+    username: String,
+    key: String,
+    from: String,
+    to: String,
+    to_project: String,
+) {
+    let project = project_of_key(&key).to_owned();
+    move_and_keep(world, &username, &project, &key, &from, (&to, &to_project)).await;
+}
+
+#[when(expr = "{string} mueve en el proyecto {string} la tarea {string} de {string} a {string}")]
+async fn moves_in_project(
+    world: &mut IssuesWorld,
+    username: String,
+    project: String,
+    key: String,
+    from: String,
+    to: String,
+) {
+    let issue_project = project_of_key(&key).to_owned();
+    move_and_keep(
+        world,
+        &username,
+        &project,
+        &key,
+        &from,
+        (&to, &issue_project),
+    )
+    .await;
+}
+
+#[given(expr = "que el estado {string} del proyecto {string} se está retirando")]
+async fn status_retiring(world: &mut IssuesWorld, name: String, key: String) {
+    let (project, status) = status_of(world, &name, &key);
+    world.workflows.mark_retiring(project, status);
+}
+
+#[when(
+    regex = r#"^"([^"]+)" mueve la tarea "([^"]+)" de "([^"]+)" a "([^"]+)" a la vez que se pide retirar el estado "([^"]+)" del proyecto "([^"]+)" con la marca (\d+)$"#
+)]
+#[allow(clippy::too_many_arguments)] // One per capture of the step.
+async fn move_and_retire_at_once(
+    world: &mut IssuesWorld,
+    username: String,
+    key: String,
+    from: String,
+    to: String,
+    name: String,
+    project: String,
+    mark: u32,
+) {
+    let actor = account(world, &username);
+    let command = TransitionIssueCommand {
+        issue: issue_id(world, &key),
+        from: status_named(world, &project, &from),
+        to: status_named(world, &project, &to),
+    };
+    let (project_id, status) = status_of(world, &name, &project);
+    let retirement = RetireStatus::new(&world.issues);
+    // Both are on their way before either is stored.
+    let (retired, moved) = futures::join!(
+        retirement.execute(project_id, status, RetirementMark::new(mark)),
+        move_as(world, actor, &project, command),
+    );
+    world.retired = Some(retired);
+    world.moved = Some(moved);
+    world.last = Some(LastOperation::Moved);
+}
+
+#[then(
+    expr = "se emite el evento \"IssueTransitioned\" de {string} a {string} por {string} para la tarea {string}"
+)]
+async fn transitioned_event(
+    world: &mut IssuesWorld,
+    from: String,
+    to: String,
+    username: String,
+    key: String,
+) {
+    let issue = issue(world, &key);
+    let events: Vec<IssueEvent> = published(world, "IssueTransitioned")
+        .into_iter()
+        .filter(|event| event.issue_id() == issue.id())
+        .collect();
+    assert_eq!(events.len(), 1, "expected one IssueTransitioned of {key:?}");
+    let IssueEvent::IssueTransitioned {
+        organization_id,
+        project_id: project,
+        revision,
+        from_status_id,
+        from_status_name,
+        to_status_id,
+        to_status_name,
+        account_id,
+        ..
+    } = events[0].clone()
+    else {
+        panic!("not an IssueTransitioned")
+    };
+    let project_key = project_of_key(&key);
+    assert_eq!(organization_id, world.organization);
+    assert_eq!(project, issue.project_id());
+    assert_eq!(revision, issue.revision());
+    assert_eq!(from_status_id, status_named(world, project_key, &from));
+    assert_eq!(from_status_name, from);
+    assert_eq!(to_status_id, status_named(world, project_key, &to));
+    assert_eq!(to_status_name, to);
+    assert_eq!(account_id, world.accounts[&username]);
+    // Stored with the issue, in the same transaction.
+    assert!(world.issues.stored_event_ids().contains(&events[0].id()));
 }

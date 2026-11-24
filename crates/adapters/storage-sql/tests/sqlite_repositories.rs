@@ -2178,3 +2178,47 @@ async fn issue_two_refreshes_of_a_project_never_overlap() {
     let database = TestDatabase::create().await;
     issue_contract::two_refreshes_of_a_project_never_overlap(&database.storage.issues()).await;
 }
+
+// Moving an issue (E4-3, D47)
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_move_is_stored_with_its_event() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_move_is_stored_with_its_event(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_move_from_a_status_the_issue_left_is_stale() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_move_from_a_status_the_issue_left_is_stale(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_move_to_a_retired_status_is_refused() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_move_to_a_retired_status_is_refused(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_move_and_a_retirement_at_the_same_time_never_both_win() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_move_and_a_retirement_at_the_same_time_never_both_win(
+        &database.storage.issues(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_move_by_someone_who_may_not_write_is_refused() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_move_by_someone_who_may_not_write_is_refused(&database.storage.issues())
+        .await;
+}

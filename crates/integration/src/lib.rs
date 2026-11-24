@@ -16,7 +16,8 @@
 //! - [`ProjectsIssueAccess`] answers the questions of issues about a project
 //!   with projects' `CheckProjectPermission`, and [`WorkflowInitialStatus`]
 //!   the status a new issue starts in with workflow's `FindInitialStatus`
-//!   (D26, D40).
+//!   (D26, D40); [`WorkflowStatuses`] what a status is before an issue
+//!   moves to it, with workflow's `FindStatus` (D47).
 //! - [`IssuesStatusRetirement`] answers whether workflow may remove a status
 //!   with issues' `RetireStatus`, and [`StatusRemovalReaction`] is the
 //!   subscriber [`STATUS_REMOVAL`]: it ends a removal of a status left
@@ -27,7 +28,7 @@ mod workflow;
 
 pub use issues::{
     IssuesStatusRetirement, PROJECT_WRITERS, ProjectWritersReaction, ProjectsIssueAccess,
-    WorkflowInitialStatus,
+    WorkflowInitialStatus, WorkflowStatuses,
 };
 pub use workflow::{
     ProjectTemplateReaction, ProjectsWorkflowAccess, STATUS_REMOVAL, StatusRemovalReaction,

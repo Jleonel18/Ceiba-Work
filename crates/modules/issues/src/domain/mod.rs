@@ -9,6 +9,7 @@ mod issue;
 mod references;
 mod retirement;
 mod title;
+mod transition;
 
 pub use events::IssueEvent;
 pub use fields::{
@@ -22,3 +23,4 @@ pub use issue::{
 pub use references::{AccountId, OrganizationId, ProjectId, ProjectKey, Status, StatusId};
 pub use retirement::{RetireAnswer, RetirementDecision, RetirementMark, StatusRetirement};
 pub use title::{IssueTitle, TitleViolation};
+pub use transition::IssueTransition;

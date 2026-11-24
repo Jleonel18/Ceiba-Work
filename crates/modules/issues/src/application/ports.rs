@@ -12,8 +12,8 @@
 use std::future::Future;
 
 use crate::domain::{
-    AccountId, Issue, IssueDraft, IssueEvent, IssueId, OrganizationId, ProjectId, ProjectKey,
-    RetireAnswer, RetirementMark, Status, StatusId, StatusRetirement,
+    AccountId, Issue, IssueDraft, IssueEvent, IssueId, IssueTransition, OrganizationId, ProjectId,
+    ProjectKey, RetireAnswer, RetirementMark, Status, StatusId, StatusRetirement,
 };
 /// Failure of the storage behind a port (database down, disk full...).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +42,22 @@ pub enum SavedEdit {
     /// The stored issue was not at the revision the edit was made from:
     /// someone else changed it meanwhile, and nothing was stored.
     Stale,
+    /// The copy of the writers knows that this account may not write in the
+    /// project any more (D46), and nothing was stored.
+    NotAWriter(AccountId),
+}
+
+/// What storing a move did (E4-3, D47).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedTransition {
+    /// The issue as it was stored, in its new status, and its event.
+    /// Boxed: much larger than the other answers.
+    Moved(Box<(Issue, IssueEvent)>),
+    /// The stored issue is no longer in the status the move leaves (or is
+    /// gone): someone moved it meanwhile, and nothing was stored.
+    Stale,
+    /// The status the issue goes to was retired (D42): nothing was stored.
+    StatusRetired,
     /// The copy of the writers knows that this account may not write in the
     /// project any more (D46), and nothing was stored.
     NotAWriter(AccountId),
@@ -114,6 +130,26 @@ pub trait IssueRepository {
         events: &[IssueEvent],
         writers: &[AccountId],
     ) -> impl Future<Output = Result<SavedEdit, StorageError>> + Send;
+
+    /// Moves an issue (E4-3, D47), in one transaction: applies the
+    /// transition to the issue as it is stored
+    /// ([`IssueTransition::applied_to`]), so an edit made meanwhile is kept
+    /// and the revision grows from the stored one, and stores the moved
+    /// issue and its event. If the stored issue is no longer in the status
+    /// the move leaves, nothing is stored and it answers
+    /// [`SavedTransition::Stale`].
+    ///
+    /// In the same transaction it looks at the decision about the status
+    /// the issue goes to, as [`IssueRepository::create`] does: if it does
+    /// not admit issues, nothing is stored (D42). Moving an issue and
+    /// retiring a status of the same project never run at the same time:
+    /// the second sees what the first stored. And it looks at the copy of
+    /// the writers of the project (D46), as [`IssueRepository::edit`] does.
+    fn transition(
+        &self,
+        transition: IssueTransition,
+        writers: &[AccountId],
+    ) -> impl Future<Output = Result<SavedTransition, StorageError>> + Send;
 
     /// Refreshes what the copy of the writers knows of the account in the
     /// project (D46): asks `writers` whether the account may write there
@@ -224,6 +260,32 @@ pub trait InitialStatus {
         &self,
         project: ProjectId,
     ) -> impl Future<Output = Result<Option<Status>, StorageError>> + Send;
+}
+
+/// What a status is in the workflow of a project, as the workflow module
+/// answers it (E4-3, D47).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatusInWorkflow {
+    /// A status of the workflow that issues may go to.
+    Offered(Status),
+    /// A status of the workflow that is being removed (D42): no issue goes
+    /// to it, but issues may leave it.
+    Retiring(Status),
+    /// No status of the workflow of the project has that identifier, or the
+    /// workflow is not prepared yet.
+    Missing,
+}
+
+/// What a status is in the workflow of a project. Statuses belong to the
+/// workflow module, so this module asks it through this port; the
+/// composition root implements it with a query of that module, as
+/// [`InitialStatus`].
+pub trait WorkflowStatus {
+    fn find(
+        &self,
+        project: ProjectId,
+        status: StatusId,
+    ) -> impl Future<Output = Result<StatusInWorkflow, StorageError>> + Send;
 }
 
 /// Tells the rest of the system about a stored event: other modules,

@@ -6,11 +6,11 @@ use std::task::Poll;
 use ceiba_kernel::Id;
 
 use crate::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, SavedEdit, StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, SavedEdit, SavedTransition, StorageError,
 };
 use crate::domain::{
-    AccountId, Issue, IssueDraft, IssueEvent, IssueId, IssueNumber, ProjectId, RetireAnswer,
-    RetirementMark, StatusId, StatusRetirement,
+    AccountId, Issue, IssueDraft, IssueEvent, IssueId, IssueNumber, IssueTransition, ProjectId,
+    RetireAnswer, RetirementMark, StatusId, StatusRetirement,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -193,6 +193,43 @@ impl IssueRepository for InMemoryIssueRepository {
         *stored = issue.clone();
         state.events.extend(events.iter().cloned());
         Ok(SavedEdit::Saved(Box::new(issue)))
+    }
+
+    async fn transition(
+        &self,
+        transition: IssueTransition,
+        writers: &[AccountId],
+    ) -> Result<SavedTransition, StorageError> {
+        let _copy = self.copy.lock().await;
+        yield_now().await;
+        // One lock for the decision, the status of the issue, the issue and
+        // its event: one transaction, never at the same time as a
+        // retirement (D47).
+        let mut state = self.state();
+        let project = transition.project_id();
+        let refused = state
+            .retirements
+            .get(&(project, transition.to_status_id()))
+            .is_some_and(|decision| !decision.admits_issues());
+        if refused {
+            return Ok(SavedTransition::StatusRetired);
+        }
+        let Some(index) = state
+            .issues
+            .iter()
+            .position(|stored| stored.id() == transition.issue_id())
+        else {
+            return Ok(SavedTransition::Stale);
+        };
+        let Some((moved, event)) = transition.applied_to(&state.issues[index]) else {
+            return Ok(SavedTransition::Stale);
+        };
+        if let Some(account) = state.not_a_writer(project, writers) {
+            return Ok(SavedTransition::NotAWriter(account));
+        }
+        state.issues[index] = moved.clone();
+        state.events.push(event.clone());
+        Ok(SavedTransition::Moved(Box::new((moved, event))))
     }
 
     async fn refresh_writer<W: ProjectWriters + Sync>(

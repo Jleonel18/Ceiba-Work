@@ -151,3 +151,44 @@ fn two_refreshes_of_a_project_never_overlap() {
         &InMemoryIssueRepository::new(),
     ));
 }
+
+#[test]
+fn a_move_is_stored_with_its_event() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(contract::a_move_is_stored_with_its_event(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn a_move_from_a_status_the_issue_left_is_stale() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(contract::a_move_from_a_status_the_issue_left_is_stale(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn a_move_to_a_retired_status_is_refused() {
+    block_on(contract::a_move_to_a_retired_status_is_refused(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn a_move_and_a_retirement_at_the_same_time_never_both_win() {
+    block_on(
+        contract::a_move_and_a_retirement_at_the_same_time_never_both_win(
+            &InMemoryIssueRepository::new(),
+        ),
+    );
+}
+
+#[test]
+fn a_move_by_someone_who_may_not_write_is_refused() {
+    block_on(contract::a_move_by_someone_who_may_not_write_is_refused(
+        &InMemoryIssueRepository::new(),
+    ));
+}
