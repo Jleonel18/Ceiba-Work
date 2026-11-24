@@ -72,6 +72,33 @@ Característica: Cambiar el estado de una tarea desde su panel
     Y las tareas se han pedido 2 veces
     Y la tarjeta "PC-1" está en la columna "Hecho"
 
+  Escenario: Una lectura más reciente no se pierde con la respuesta del movimiento
+    # La respuesta del movimiento trae la revisión 2; una lectura que llegó
+    # antes ya trajo la 3, con el cambio de otra persona.
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Y que la respuesta del siguiente movimiento de una tarea llega tarde
+    Cuando abre el proyecto "PC"
+    Y abre la tarea "PC-1"
+    Y elige el estado "En curso" en el panel
+    Y otra persona cambia en el servidor la prioridad de la tarea "PC-1" a "alta"
+    Y pulsa «Volver a intentar» en el aviso de las tareas
+    Y llega la respuesta
+    Entonces el panel muestra la tarea con el título "Publicar la aplicación" en la revisión 3
+    Y la tarjeta "PC-1" está en la columna "En curso"
+
+  Escenario: Con el panel reabierto, un movimiento rechazado también lee las tareas
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Y que el servidor tarda en responder
+    Cuando abre el proyecto "PC"
+    Y abre la tarea "PC-1"
+    Y elige el estado "En curso" en el panel
+    Y cierra el panel de la tarea
+    Y abre la tarea "PC-1"
+    Y otra persona mueve en el servidor la tarea "PC-1" a "Hecho"
+    Y llega la respuesta
+    Entonces las tareas se han pedido 2 veces
+    Y la tarjeta "PC-1" está en la columna "Hecho"
+
   Escenario: Si el estado se empezó a retirar, el panel avisa y lee el tablero
     Dado que "pedro.r" ya inició sesión en el navegador
     Y que el servidor rechaza el siguiente movimiento de una tarea con "status_retiring"

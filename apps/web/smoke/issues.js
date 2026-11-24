@@ -89,6 +89,16 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
     const statuses = await page.$$eval('#issue-status option', (options) => options.map((o) => o.textContent.trim()));
     check(JSON.stringify(statuses) === JSON.stringify(['Por hacer', 'En curso', 'Hecho']), `${tag}: the panel offers every status (${statuses})`);
     const doing = await page.locator('#issue-status option', { hasText: 'En curso' }).getAttribute('value');
+    // A move the server refuses: the selector goes back to the status stored.
+    const toDo = await page.locator('#issue-status').inputValue();
+    await page.route('**/issues/*/status', (route) => route.fulfill({
+      status: 409, contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'status_retiring', message: 'retiring' } }),
+    }), { times: 1 });
+    await page.selectOption('#issue-status', doing);
+    await page.waitForSelector('dialog[open] .notice');
+    await page.waitForLoadState('networkidle');
+    check((await page.locator('#issue-status').inputValue()) === toDo, `${tag}: a refused move shows the status stored again`);
     await page.selectOption('#issue-status', doing);
     await page.waitForFunction(() => !document.querySelector('#issue-status:disabled'));
     await page.waitForLoadState('networkidle');

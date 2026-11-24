@@ -660,6 +660,8 @@ impl App {
             .as_ref()
             .err()
             .is_none_or(GatewayError::outcome_unknown);
+        let moved_meanwhile =
+            answer.as_ref().err().and_then(GatewayError::code) == Some("changed_meanwhile");
         let Some(page) = self.project_page_mut() else {
             return Vec::new();
         };
@@ -670,9 +672,12 @@ impl App {
             .is_some_and(|panel| panel.moving == Some(ticket));
         if !owned {
             // Sent from a panel or a page that is gone: the board of the
-            // same project open now may show the issue where it was.
+            // same project open now may show the issue where it was, or
+            // where it was before someone else moved it (`changed_meanwhile`).
             return match sent {
-                Some(project) if may_exist => self.reload_issues_if_open(&project, ticket),
+                Some(project) if may_exist || moved_meanwhile => {
+                    self.reload_issues_if_open(&project, ticket)
+                }
                 _ => Vec::new(),
             };
         }
@@ -685,8 +690,11 @@ impl App {
                 // read started before the move would show it where it was,
                 // so it is left behind and asked again (D47).
                 let stale = page.board.issues_loading.take().is_some();
+                // A read that already brought a later revision of the issue
+                // is kept: the answer of the move is older than it.
                 if let Loadable::Loaded(issues) = &mut page.board.issues
                     && let Some(known) = issues.iter_mut().find(|known| known.id == issue.id)
+                    && known.revision <= issue.revision
                 {
                     *known = issue;
                 }

@@ -855,3 +855,13 @@ fn panel_closed(world: &mut UiWorld) {
 fn project_asked(world: &mut UiWorld, times: usize) {
     assert_eq!(world.server.count(Call::OpenProject), times);
 }
+
+#[given("que la respuesta del siguiente movimiento de una tarea llega tarde")]
+fn slow_move_answer(world: &mut UiWorld) {
+    world.slow_move_answers = true;
+}
+
+#[when("cierra el panel de la tarea")]
+async fn closes_panel(world: &mut UiWorld) {
+    world.send(Msg::IssuePanelClosed).await;
+}

@@ -244,3 +244,89 @@ mod tests {
         assert!(transition.applied_to(&moved_meanwhile).is_none());
     }
 }
+
+#[cfg(test)]
+mod last_update {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use crate::domain::{IssueNumber, IssueTitle, IssueType, Labels};
+
+    fn at(text: &str) -> Timestamp {
+        Timestamp::parse_rfc3339(text).unwrap()
+    }
+
+    fn issue(status: StatusId, updated_at: Timestamp, revision: u64) -> Issue {
+        Issue::restore(
+            IssueId::new(Id::new_v7(Timestamp::UNIX_EPOCH)),
+            ProjectId::new(Id::new_v7(Timestamp::UNIX_EPOCH)),
+            OrganizationId::new(Id::new_v7(Timestamp::UNIX_EPOCH)),
+            IssueNumber::FIRST,
+            IssueType::Task,
+            IssueTitle::new("Publicar la aplicación").unwrap(),
+            None,
+            status,
+            None,
+            None,
+            None,
+            None,
+            Labels::default(),
+            None,
+            None,
+            AccountId::new(Id::new_v7(Timestamp::UNIX_EPOCH)),
+            Timestamp::UNIX_EPOCH,
+            updated_at,
+            revision,
+        )
+    }
+
+    /// A move planned at 10:00 and stored after an edit saved at 10:01
+    /// keeps 10:01 as the last update: it never goes back in time.
+    #[test]
+    fn a_move_after_a_later_edit_keeps_the_later_update() {
+        let to_do = Status {
+            id: StatusId::new(Id::new_v7(Timestamp::UNIX_EPOCH)),
+            name: "Por hacer".to_owned(),
+        };
+        let doing = Status {
+            id: StatusId::new(Id::new_v7(Timestamp::UNIX_EPOCH)),
+            name: "En curso".to_owned(),
+        };
+        let read = issue(to_do.id, Timestamp::UNIX_EPOCH, 1);
+        let transition = read
+            .transition(
+                &to_do,
+                &doing,
+                Creation {
+                    event_id: Id::new_v7(Timestamp::UNIX_EPOCH),
+                    actor: AccountId::new(Id::new_v7(Timestamp::UNIX_EPOCH)),
+                    now: at("2026-11-24T10:00:00Z"),
+                },
+            )
+            .unwrap();
+        let edited = Issue::restore(
+            read.id(),
+            read.project_id(),
+            read.organization_id(),
+            read.number(),
+            read.issue_type(),
+            IssueTitle::new("Publicar la versión").unwrap(),
+            None,
+            to_do.id,
+            None,
+            None,
+            None,
+            None,
+            Labels::default(),
+            None,
+            None,
+            read.reporter_id(),
+            read.created_at(),
+            at("2026-11-24T10:01:00Z"),
+            2,
+        );
+        let (moved, _) = transition.applied_to(&edited).unwrap();
+        assert_eq!(moved.updated_at(), at("2026-11-24T10:01:00Z"));
+        assert_eq!(moved.revision(), 3);
+    }
+}
