@@ -192,3 +192,51 @@ fn a_move_by_someone_who_may_not_write_is_refused() {
         &InMemoryIssueRepository::new(),
     ));
 }
+
+#[test]
+fn a_deleted_issue_is_no_longer_seen() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(contract::a_deleted_issue_is_no_longer_seen(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn a_deleted_issue_is_neither_edited_nor_moved() {
+    block_on(contract::a_deleted_issue_is_neither_edited_nor_moved(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn an_issue_with_children_is_not_deleted() {
+    block_on(contract::an_issue_with_children_is_not_deleted(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn an_edit_under_a_deleted_parent_is_refused() {
+    block_on(contract::an_edit_under_a_deleted_parent_is_refused(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn a_deletion_and_a_new_child_at_the_same_time_never_both_win() {
+    block_on(
+        contract::a_deletion_and_a_new_child_at_the_same_time_never_both_win(
+            &InMemoryIssueRepository::new(),
+        ),
+    );
+}
+
+#[test]
+fn a_deletion_by_someone_who_may_not_write_is_refused() {
+    block_on(
+        contract::a_deletion_by_someone_who_may_not_write_is_refused(
+            &InMemoryIssueRepository::new(),
+        ),
+    );
+}

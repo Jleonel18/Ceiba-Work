@@ -14,12 +14,13 @@ use std::sync::Mutex;
 use futures::channel::oneshot;
 
 use crate::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, SavedEdit, SavedTransition, StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, SavedDeletion, SavedEdit, SavedTransition,
+    StorageError,
 };
 use crate::domain::{
-    AccountId, Creation, Issue, IssueDraft, IssueEdit, IssueEvent, IssueField, IssueId,
-    IssueNumber, IssueTransition, IssueType, NewIssue, OrganizationId, Priority, ProjectId,
-    ProjectKey, RetireAnswer, RetirementDecision, RetirementMark, Status, StatusId,
+    AccountId, Creation, Issue, IssueDeletion, IssueDraft, IssueEdit, IssueEvent, IssueField,
+    IssueId, IssueNumber, IssueTransition, IssueType, NewIssue, OrganizationId, Priority,
+    ProjectId, ProjectKey, RetireAnswer, RetirementDecision, RetirementMark, Status, StatusId,
     StatusRetirement,
 };
 
@@ -81,6 +82,7 @@ async fn created<R: IssueRepository>(repository: &R, draft: IssueDraft) -> (Issu
         CreateOutcome::Created(created) => *created,
         CreateOutcome::StatusRetired => panic!("the status of the issue is not retired"),
         CreateOutcome::NotAWriter(_) => panic!("nobody was checked"),
+        CreateOutcome::ParentGone => panic!("the parent is seen"),
     }
 }
 
@@ -846,4 +848,184 @@ pub async fn a_move_by_someone_who_may_not_write_is_refused<R: IssueRepository>(
             .unwrap(),
         SavedTransition::Moved(..)
     ));
+}
+
+// Deleting an issue (E4-8, D48)
+
+/// The deletion of the issue, as it was read.
+fn deletion(issue: &Issue) -> IssueDeletion {
+    issue.delete(Creation {
+        event_id: new_id(),
+        actor: AccountId::new(new_id()),
+        now: later(),
+    })
+}
+
+/// A deleted issue is stored with its event, is no longer read, listed nor
+/// counted, and its number is never given again (D48).
+pub async fn a_deleted_issue_is_no_longer_seen<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (issue, _) = created(repository, project.draft(IssueType::Task, "Tarea", None)).await;
+    let planned = deletion(&issue);
+    let event_id = planned.event().id();
+    assert_eq!(
+        repository.delete(planned.clone(), &[]).await.unwrap(),
+        SavedDeletion::Deleted(Box::new(planned.event().clone()))
+    );
+    assert!(stored_event_ids().await.contains(&event_id));
+    assert_eq!(repository.find(issue.id()).await.unwrap(), None);
+    assert!(repository.list(project.id).await.unwrap().is_empty());
+    // Deleting it again changes nothing.
+    assert_eq!(
+        repository.delete(deletion(&issue), &[]).await.unwrap(),
+        SavedDeletion::Gone
+    );
+    // It does not count for retiring its status.
+    assert_eq!(retire(repository, &project, 2).await, RetireAnswer::Retired);
+    // Its number is not given again: another status gets the next one.
+    let other = Project {
+        status: doing(),
+        ..project
+    };
+    let (next, _) = created(repository, other.draft(IssueType::Task, "Otra", None)).await;
+    assert_eq!(next.number(), number(2));
+}
+
+/// An edit or a move of a deleted issue stores nothing (D48).
+pub async fn a_deleted_issue_is_neither_edited_nor_moved<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (issue, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Publicar la aplicación", None),
+    )
+    .await;
+    let labels: Vec<String> = Vec::new();
+    let edited = edited(&issue, &labels);
+    let moved = transition(&project, &issue, &doing());
+    assert!(matches!(
+        repository.delete(deletion(&issue), &[]).await.unwrap(),
+        SavedDeletion::Deleted(..)
+    ));
+    assert_eq!(
+        repository
+            .edit(edited, issue.revision(), &[], &[])
+            .await
+            .unwrap(),
+        SavedEdit::Stale
+    );
+    assert_eq!(
+        repository.transition(moved, &[]).await.unwrap(),
+        SavedTransition::Stale
+    );
+}
+
+/// An issue with a child that is seen is not deleted; once the child is
+/// deleted, it is (D48). A deleted issue is no parent for a new one.
+pub async fn an_issue_with_children_is_not_deleted<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (epic, _) = created(repository, project.draft(IssueType::Epic, "Acceso", None)).await;
+    let (story, _) = created(
+        repository,
+        project.draft(IssueType::Story, "Iniciar sesión", Some(&epic)),
+    )
+    .await;
+    assert_eq!(
+        repository.delete(deletion(&epic), &[]).await.unwrap(),
+        SavedDeletion::HasChildren
+    );
+    assert!(repository.find(epic.id()).await.unwrap().is_some());
+    assert!(matches!(
+        repository.delete(deletion(&story), &[]).await.unwrap(),
+        SavedDeletion::Deleted(..)
+    ));
+    assert!(matches!(
+        repository.delete(deletion(&epic), &[]).await.unwrap(),
+        SavedDeletion::Deleted(..)
+    ));
+    // The epic is gone: no new story goes under it, and no number is spent.
+    assert_eq!(
+        repository
+            .create(project.draft(IssueType::Story, "Otra", Some(&epic)), &[])
+            .await
+            .unwrap(),
+        CreateOutcome::ParentGone
+    );
+    let (next, _) = created(repository, project.draft(IssueType::Task, "Tarea", None)).await;
+    assert_eq!(next.number(), number(3));
+}
+
+/// An edit that gives an issue a parent deleted meanwhile stores nothing
+/// (D48).
+pub async fn an_edit_under_a_deleted_parent_is_refused<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (epic, _) = created(repository, project.draft(IssueType::Epic, "Acceso", None)).await;
+    let (task, _) = created(repository, project.draft(IssueType::Task, "Tarea", None)).await;
+    let labels: Vec<String> = Vec::new();
+    let under_epic = task
+        .edit(
+            IssueEdit {
+                title: "Tarea",
+                description: None,
+                assignee: None,
+                priority: None,
+                points: None,
+                parent: Some(&epic),
+                labels: &labels,
+                start_date: None,
+                due_date: None,
+            },
+            later(),
+        )
+        .unwrap()
+        .issue;
+    assert!(matches!(
+        repository.delete(deletion(&epic), &[]).await.unwrap(),
+        SavedDeletion::Deleted(..)
+    ));
+    assert_eq!(
+        repository
+            .edit(under_epic, task.revision(), &[], &[])
+            .await
+            .unwrap(),
+        SavedEdit::ParentGone
+    );
+    assert_eq!(repository.find(task.id()).await.unwrap(), Some(task));
+}
+
+/// Deleting an issue and creating a child of it at the same time: never
+/// both win (D48).
+pub async fn a_deletion_and_a_new_child_at_the_same_time_never_both_win<R: IssueRepository>(
+    repository: &R,
+) {
+    let project = Project::new();
+    let (epic, _) = created(repository, project.draft(IssueType::Epic, "Acceso", None)).await;
+    let (deleted, created) = futures::join!(
+        repository.delete(deletion(&epic), &[]),
+        repository.create(
+            project.draft(IssueType::Story, "Iniciar sesión", Some(&epic)),
+            &[]
+        ),
+    );
+    let deleted = matches!(deleted.unwrap(), SavedDeletion::Deleted(..));
+    let created = matches!(created.unwrap(), CreateOutcome::Created(..));
+    assert!(deleted != created, "deleted: {deleted}, created: {created}");
+}
+
+/// A deletion by someone the copy knows may not write in the project
+/// changes nothing (D46, D48).
+pub async fn a_deletion_by_someone_who_may_not_write_is_refused<R: IssueRepository>(
+    repository: &R,
+) {
+    let project = Project::new();
+    let (issue, _) = created(repository, project.draft(IssueType::Task, "Tarea", None)).await;
+    let actor = AccountId::new(new_id());
+    record(repository, project.id, actor, false).await;
+    assert_eq!(
+        repository.delete(deletion(&issue), &[actor]).await.unwrap(),
+        SavedDeletion::NotAWriter(actor)
+    );
+    assert!(repository.find(issue.id()).await.unwrap().is_some());
 }

@@ -2,8 +2,8 @@
 
 use ceiba_issues::application::ports::IssueRepository;
 use ceiba_issues::application::{
-    CreateIssue, CreateIssueCommand, EditIssue, EditIssueCommand, KeyedIssue, ListIssues,
-    RecordWriter, RetireStatus, TransitionIssue, TransitionIssueCommand,
+    CreateIssue, CreateIssueCommand, DeleteIssue, EditIssue, EditIssueCommand, KeyedIssue,
+    ListIssues, RecordWriter, RetireStatus, TransitionIssue, TransitionIssueCommand,
 };
 use ceiba_issues::domain::{
     AccountId, Issue, IssueEvent, IssueField, IssueId, IssueType, OrganizationId, Priority,
@@ -601,6 +601,12 @@ async fn rejected(world: &mut IssuesWorld, reason: String) {
                 Ok(edited) => panic!("the issue {} was edited; expected: {reason}", edited.key),
             }
         }
+        Some(LastOperation::Deleted) => {
+            match world.deleted.as_ref().expect("no deletion was attempted") {
+                Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
+                Ok(()) => panic!("the issue was deleted; expected: {reason}"),
+            }
+        }
         Some(LastOperation::Moved) => match world.moved.as_ref().expect("no move was attempted") {
             Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
             Ok(moved) => panic!("the issue {} was moved; expected: {reason}", moved.key),
@@ -828,6 +834,13 @@ async fn retirement_refused(world: &mut IssuesWorld, reason: String) {
 
 #[then(expr = "solo una de las dos operaciones sale adelante")]
 async fn only_one_wins(world: &mut IssuesWorld) {
+    if world.retired.is_none() {
+        // A deletion and a creation of a child of the same issue (D48).
+        let deleted = world.deleted.as_ref().expect("no deletion").is_ok();
+        let created = world.created.as_ref().expect("no creation").is_ok();
+        assert!(deleted != created, "deleted: {deleted}, created: {created}");
+        return;
+    }
     let retired = answer(world) == RetireAnswer::Retired;
     // The other operation is a creation (D42) or a move (D47).
     let other = if world.last == Some(LastOperation::Moved) {
@@ -1460,4 +1473,112 @@ async fn transitioned_event(
     assert_eq!(account_id, world.accounts[&username]);
     // Stored with the issue, in the same transaction.
     assert!(world.issues.stored_event_ids().contains(&events[0].id()));
+}
+
+// Deleting an issue (E4-8, D48)
+
+async fn delete_as(
+    world: &IssuesWorld,
+    actor: AccountId,
+    project: &str,
+    issue: IssueId,
+) -> Result<(), Rejection> {
+    DeleteIssue::new(
+        &world.issues,
+        &world.access,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(
+        actor,
+        organization_of(world, actor),
+        project_id(world, project),
+        issue,
+    )
+    .await
+    .map_err(Rejection::from)
+}
+
+async fn delete_and_keep(world: &mut IssuesWorld, username: &str, project: &str, key: &str) {
+    let actor = account(world, username);
+    let issue = issue_id(world, key);
+    let result = delete_as(world, actor, project, issue).await;
+    world.deleted = Some(result);
+    world.last = Some(LastOperation::Deleted);
+}
+
+#[when(expr = "{string} elimina la tarea {string}")]
+async fn deletes(world: &mut IssuesWorld, username: String, key: String) {
+    let project = project_of_key(&key).to_owned();
+    delete_and_keep(world, &username, &project, &key).await;
+}
+
+#[when(expr = "{string} elimina en el proyecto {string} la tarea {string}")]
+async fn deletes_in_project(
+    world: &mut IssuesWorld,
+    username: String,
+    project: String,
+    key: String,
+) {
+    delete_and_keep(world, &username, &project, &key).await;
+}
+
+#[then(regex = r#"^la tarea "([^"]+)" (está|no está) eliminada$"#)]
+async fn deleted_or_not(world: &mut IssuesWorld, key: String, words: String) {
+    let id = issue(world, &key).id();
+    assert_eq!(world.issues.is_deleted(id), words == "está");
+    let found = world.issues.find(id).await.unwrap();
+    assert_eq!(found.is_none(), words == "está");
+}
+
+#[then(
+    expr = "se emite el evento \"IssueDeleted\" por {string} para la tarea número {int} con el título {string}"
+)]
+async fn deleted_event(world: &mut IssuesWorld, username: String, number: u32, title: String) {
+    let events = published(world, "IssueDeleted");
+    assert_eq!(events.len(), 1, "expected one IssueDeleted");
+    let IssueEvent::IssueDeleted {
+        organization_id,
+        number: event_number,
+        title: event_title,
+        account_id,
+        ..
+    } = events[0].clone()
+    else {
+        panic!("not an IssueDeleted")
+    };
+    assert_eq!(organization_id, world.organization);
+    assert_eq!(event_number.get(), number);
+    assert_eq!(event_title.as_str(), title);
+    assert_eq!(account_id, world.accounts[&username]);
+    assert!(world.issues.stored_event_ids().contains(&events[0].id()));
+}
+
+#[when(expr = "{string} elimina la tarea {string} a la vez que {string} le crea una historia hija")]
+async fn delete_and_create_child_at_once(
+    world: &mut IssuesWorld,
+    username: String,
+    key: String,
+    other: String,
+) {
+    let actor = account(world, &username);
+    let other = account(world, &other);
+    let project = project_of_key(&key).to_owned();
+    let parent = issue_id(world, &key);
+    let command = CreateIssueCommand {
+        issue_type: IssueType::Story,
+        title: "Iniciar sesión".to_owned(),
+        description: None,
+        parent: Some(parent),
+    };
+    // Both are on their way before either is stored.
+    let (deleted, created) = futures::join!(
+        delete_as(world, actor, &project, parent),
+        create_as(world, other, &project, command),
+    );
+    world.retired = None;
+    world.deleted = Some(deleted);
+    world.created = Some(created);
+    world.last = Some(LastOperation::Deleted);
 }

@@ -222,6 +222,12 @@ impl IssueDraft {
         self.project_id
     }
 
+    /// The parent of the issue, which the repository checks is still seen
+    /// when it stores it (D48).
+    pub fn parent_id(&self) -> Option<IssueId> {
+        self.parent_id
+    }
+
     /// The status the issue starts in, whose retirement decision the
     /// repository looks at when it stores it (D42).
     pub fn status_id(&self) -> StatusId {

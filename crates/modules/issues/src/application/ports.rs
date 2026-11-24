@@ -12,8 +12,9 @@
 use std::future::Future;
 
 use crate::domain::{
-    AccountId, Issue, IssueDraft, IssueEvent, IssueId, IssueTransition, OrganizationId, ProjectId,
-    ProjectKey, RetireAnswer, RetirementMark, Status, StatusId, StatusRetirement,
+    AccountId, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueTransition,
+    OrganizationId, ProjectId, ProjectKey, RetireAnswer, RetirementMark, Status, StatusId,
+    StatusRetirement,
 };
 /// Failure of the storage behind a port (database down, disk full...).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +33,9 @@ pub enum CreateOutcome {
     /// The copy of the writers knows that this account may not write in the
     /// project any more (D46): nothing was stored and no number was spent.
     NotAWriter(AccountId),
+    /// The parent of the issue is no longer seen: it was deleted since it
+    /// was read (D48). Nothing was stored and no number was spent.
+    ParentGone,
 }
 
 /// What storing an edit did (E4-2).
@@ -45,6 +49,9 @@ pub enum SavedEdit {
     /// The copy of the writers knows that this account may not write in the
     /// project any more (D46), and nothing was stored.
     NotAWriter(AccountId),
+    /// The parent the issue keeps is no longer seen: it was deleted since it
+    /// was read (D48). Nothing was stored.
+    ParentGone,
 }
 
 /// What storing a move did (E4-3, D47).
@@ -60,6 +67,20 @@ pub enum SavedTransition {
     StatusRetired,
     /// The copy of the writers knows that this account may not write in the
     /// project any more (D46), and nothing was stored.
+    NotAWriter(AccountId),
+}
+
+/// What storing a deletion did (E4-8, D48).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedDeletion {
+    /// The issue is no longer seen; this is its event.
+    Deleted(Box<IssueEvent>),
+    /// The issue was not seen any more: deleted before. Nothing changed.
+    Gone,
+    /// An issue that is seen has it as parent: nothing changed.
+    HasChildren,
+    /// The copy of the writers knows that this account may not write in the
+    /// project any more (D46), and nothing changed.
     NotAWriter(AccountId),
 }
 
@@ -98,6 +119,12 @@ pub trait IssueRepository {
 
     /// Every issue of the project that is seen (not the deleted ones,
     /// E4-8), by number (D43).
+    ///
+    /// Every read and every save of the repository ignores the deleted
+    /// issues (D48): `find` does not find them, `retire` does not count them,
+    /// and an edit or a move of one answers as when its revision or its
+    /// status no longer match. Creating or editing an issue whose parent is
+    /// no longer seen stores nothing and answers `ParentGone`.
     fn list(
         &self,
         project: ProjectId,
@@ -151,6 +178,19 @@ pub trait IssueRepository {
         writers: &[AccountId],
     ) -> impl Future<Output = Result<SavedTransition, StorageError>> + Send;
 
+    /// Deletes an issue (E4-8, D48), in one transaction, never at the same
+    /// time as a creation, a move or a retirement in the same project: if
+    /// the issue is still seen and no issue that is seen has it as parent,
+    /// it marks it as deleted at [`IssueDeletion::occurred_at`] and stores
+    /// its event. Otherwise nothing changes and it answers
+    /// [`SavedDeletion::Gone`] or [`SavedDeletion::HasChildren`]. It looks
+    /// at the copy of the writers of the project as an edit does (D46).
+    fn delete(
+        &self,
+        deletion: IssueDeletion,
+        writers: &[AccountId],
+    ) -> impl Future<Output = Result<SavedDeletion, StorageError>> + Send;
+
     /// Refreshes what the copy of the writers knows of the account in the
     /// project (D46): asks `writers` whether the account may write there
     /// now, and records its answer, replacing what the copy knew. It holds the copy of that project alone from before asking
@@ -195,6 +235,8 @@ pub enum IssueAction {
     View,
     /// Create, edit and move issues: `ProjectAction::WriteIssues`.
     Write,
+    /// Delete issues: `ProjectAction::DeleteIssues` (E4-8, D48).
+    Delete,
 }
 
 /// The answer of the projects module.

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::poll_fn;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Poll;
@@ -6,11 +6,12 @@ use std::task::Poll;
 use ceiba_kernel::Id;
 
 use crate::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, SavedEdit, SavedTransition, StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, SavedDeletion, SavedEdit, SavedTransition,
+    StorageError,
 };
 use crate::domain::{
-    AccountId, Issue, IssueDraft, IssueEvent, IssueId, IssueNumber, IssueTransition, ProjectId,
-    RetireAnswer, RetirementMark, StatusId, StatusRetirement,
+    AccountId, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueNumber, IssueTransition,
+    ProjectId, RetireAnswer, RetirementMark, StatusId, StatusRetirement,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -40,9 +41,26 @@ struct State {
     /// The copy of the writers of each project (D46): whether each account
     /// it knows of may write in it.
     writers: HashMap<(ProjectId, AccountId), bool>,
+    /// The issues deleted (D48): stored, but no longer seen.
+    deleted: HashSet<IssueId>,
 }
 
 impl State {
+    /// The issue with that identifier, if it is seen (D48).
+    fn seen(&self, issue: IssueId) -> Option<&Issue> {
+        self.issues
+            .iter()
+            .find(|stored| stored.id() == issue && !self.deleted.contains(&stored.id()))
+    }
+
+    /// Whether `parent` is an issue of the project that is seen (D48).
+    fn parent_seen(&self, project: ProjectId, parent: Option<IssueId>) -> bool {
+        parent.is_none_or(|parent| {
+            self.seen(parent)
+                .is_some_and(|parent| parent.project_id() == project)
+        })
+    }
+
     /// The first of `writers` that the copy knows may not write in the
     /// project (D46).
     fn not_a_writer(&self, project: ProjectId, writers: &[AccountId]) -> Option<AccountId> {
@@ -72,7 +90,12 @@ impl InMemoryIssueRepository {
         self.state.lock().unwrap()
     }
 
-    /// Every stored issue of the project, by number.
+    /// Whether the issue was deleted (D48).
+    pub fn is_deleted(&self, issue: IssueId) -> bool {
+        self.state().deleted.contains(&issue)
+    }
+
+    /// Every stored issue of the project, by number, the deleted ones too.
     pub fn issues_of(&self, project: ProjectId) -> Vec<Issue> {
         let mut issues: Vec<Issue> = self
             .state()
@@ -123,6 +146,9 @@ impl IssueRepository for InMemoryIssueRepository {
         if let Some(account) = state.not_a_writer(draft.project_id(), writers) {
             return Ok(CreateOutcome::NotAWriter(account));
         }
+        if !state.parent_seen(draft.project_id(), draft.parent_id()) {
+            return Ok(CreateOutcome::ParentGone);
+        }
         if state.issues.iter().any(|issue| issue.id() == draft.id()) {
             return Err(StorageError {
                 message: "an issue with that identifier is already stored".to_owned(),
@@ -145,17 +171,17 @@ impl IssueRepository for InMemoryIssueRepository {
 
     async fn list(&self, project: ProjectId) -> Result<Vec<Issue>, StorageError> {
         yield_now().await;
-        Ok(self.issues_of(project))
+        let deleted = self.state().deleted.clone();
+        Ok(self
+            .issues_of(project)
+            .into_iter()
+            .filter(|issue| !deleted.contains(&issue.id()))
+            .collect())
     }
 
     async fn find(&self, issue: IssueId) -> Result<Option<Issue>, StorageError> {
         yield_now().await;
-        Ok(self
-            .state()
-            .issues
-            .iter()
-            .find(|stored| stored.id() == issue)
-            .cloned())
+        Ok(self.state().seen(issue).cloned())
     }
 
     async fn edit(
@@ -170,11 +196,7 @@ impl IssueRepository for InMemoryIssueRepository {
         // One lock for the revision, the issue and its events: one
         // transaction (E4-2).
         let mut state = self.state();
-        let Some(stored) = state
-            .issues
-            .iter_mut()
-            .find(|stored| stored.id() == issue.id())
-        else {
+        let Some(stored) = state.seen(issue.id()) else {
             return Ok(SavedEdit::Stale);
         };
         if stored.revision() != expected_revision {
@@ -182,6 +204,9 @@ impl IssueRepository for InMemoryIssueRepository {
         }
         if let Some(account) = state.not_a_writer(issue.project_id(), writers) {
             return Ok(SavedEdit::NotAWriter(account));
+        }
+        if !state.parent_seen(issue.project_id(), issue.parent_id()) {
+            return Ok(SavedEdit::ParentGone);
         }
         let Some(stored) = state
             .issues
@@ -214,11 +239,9 @@ impl IssueRepository for InMemoryIssueRepository {
         if refused {
             return Ok(SavedTransition::StatusRetired);
         }
-        let Some(index) = state
-            .issues
-            .iter()
-            .position(|stored| stored.id() == transition.issue_id())
-        else {
+        let Some(index) = state.issues.iter().position(|stored| {
+            stored.id() == transition.issue_id() && !state.deleted.contains(&stored.id())
+        }) else {
             return Ok(SavedTransition::Stale);
         };
         let Some((moved, event)) = transition.applied_to(&state.issues[index]) else {
@@ -230,6 +253,38 @@ impl IssueRepository for InMemoryIssueRepository {
         state.issues[index] = moved.clone();
         state.events.push(event.clone());
         Ok(SavedTransition::Moved(Box::new((moved, event))))
+    }
+
+    async fn delete(
+        &self,
+        deletion: IssueDeletion,
+        writers: &[AccountId],
+    ) -> Result<SavedDeletion, StorageError> {
+        let _copy = self.copy.lock().await;
+        yield_now().await;
+        // One lock for the issue, its children, the mark and the event: one
+        // transaction, never at the same time as a creation (D48).
+        let mut state = self.state();
+        let issue = deletion.issue_id();
+        if state
+            .seen(issue)
+            .is_none_or(|stored| stored.project_id() != deletion.project_id())
+        {
+            return Ok(SavedDeletion::Gone);
+        }
+        let has_children = state
+            .issues
+            .iter()
+            .any(|child| child.parent_id() == Some(issue) && !state.deleted.contains(&child.id()));
+        if has_children {
+            return Ok(SavedDeletion::HasChildren);
+        }
+        if let Some(account) = state.not_a_writer(deletion.project_id(), writers) {
+            return Ok(SavedDeletion::NotAWriter(account));
+        }
+        state.deleted.insert(issue);
+        state.events.push(deletion.event().clone());
+        Ok(SavedDeletion::Deleted(Box::new(deletion.event().clone())))
     }
 
     async fn refresh_writer<W: ProjectWriters + Sync>(
@@ -266,7 +321,11 @@ impl IssueRepository for InMemoryIssueRepository {
         let issues = state
             .issues
             .iter()
-            .filter(|issue| issue.project_id() == project && issue.status_id() == status)
+            .filter(|issue| {
+                issue.project_id() == project
+                    && issue.status_id() == status
+                    && !state.deleted.contains(&issue.id())
+            })
             .count() as u64;
         let decision = StatusRetirement::decide(project, status, mark, issues);
         let answer = decision.decision().into();

@@ -112,13 +112,16 @@ impl ProjectAccess for FakeProjectAccess {
             _ if *owner != organization => ProjectPermission::NotFound,
             (None, _) => ProjectPermission::NotFound,
             _ if state.expelled.contains(&actor) => ProjectPermission::NotAllowed,
-            (Some(Role::Admin | Role::Member), IssueAction::Write) => {
+            // `WriteIssues` and `DeleteIssues` go to the same roles (D26).
+            (Some(Role::Admin | Role::Member), IssueAction::Write | IssueAction::Delete) => {
                 ProjectPermission::Allowed { key: key.clone() }
             }
-            (Some(Role::ReadOnly), IssueAction::Write) => ProjectPermission::NotAllowed,
+            (Some(Role::ReadOnly), IssueAction::Write | IssueAction::Delete) => {
+                ProjectPermission::NotAllowed
+            }
             (Some(_), IssueAction::View) => ProjectPermission::Allowed { key: key.clone() },
         };
-        if action == IssueAction::Write && state.demoted_after_asked.remove(&(actor, project)) {
+        if action != IssueAction::View && state.demoted_after_asked.remove(&(actor, project)) {
             state.roles.insert((actor, project), Role::ReadOnly);
         }
         Ok(answer)

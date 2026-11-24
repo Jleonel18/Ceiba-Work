@@ -2222,3 +2222,49 @@ async fn issue_a_move_by_someone_who_may_not_write_is_refused() {
     issue_contract::a_move_by_someone_who_may_not_write_is_refused(&database.storage.issues())
         .await;
 }
+
+// Deleting an issue (E4-8, D48)
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_deleted_issue_is_no_longer_seen() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_deleted_issue_is_no_longer_seen(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_deleted_issue_is_neither_edited_nor_moved() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_deleted_issue_is_neither_edited_nor_moved(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_issue_with_children_is_not_deleted() {
+    let database = TestDatabase::create().await;
+    issue_contract::an_issue_with_children_is_not_deleted(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_edit_under_a_deleted_parent_is_refused() {
+    let database = TestDatabase::create().await;
+    issue_contract::an_edit_under_a_deleted_parent_is_refused(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_deletion_and_a_new_child_at_the_same_time_never_both_win() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_deletion_and_a_new_child_at_the_same_time_never_both_win(
+        &database.storage.issues(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_deletion_by_someone_who_may_not_write_is_refused() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_deletion_by_someone_who_may_not_write_is_refused(&database.storage.issues())
+        .await;
+}

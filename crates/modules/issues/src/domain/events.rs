@@ -66,6 +66,20 @@ pub enum IssueEvent {
         account_id: AccountId,
         occurred_at: Timestamp,
     },
+    /// An issue was deleted (E4-8, D48): it is no longer seen, and its
+    /// number is never given again. It carries the number and the title the
+    /// issue had, so the history can name it.
+    IssueDeleted {
+        event_id: Id,
+        organization_id: OrganizationId,
+        project_id: ProjectId,
+        issue_id: IssueId,
+        number: IssueNumber,
+        title: IssueTitle,
+        /// Who deleted it.
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
 }
 
 impl IssueEvent {
@@ -73,7 +87,8 @@ impl IssueEvent {
         match self {
             Self::IssueCreated { event_id, .. }
             | Self::IssueFieldChanged { event_id, .. }
-            | Self::IssueTransitioned { event_id, .. } => *event_id,
+            | Self::IssueTransitioned { event_id, .. }
+            | Self::IssueDeleted { event_id, .. } => *event_id,
         }
     }
 
@@ -83,6 +98,7 @@ impl IssueEvent {
             Self::IssueCreated { .. } => "IssueCreated",
             Self::IssueFieldChanged { .. } => "IssueFieldChanged",
             Self::IssueTransitioned { .. } => "IssueTransitioned",
+            Self::IssueDeleted { .. } => "IssueDeleted",
         }
     }
 
@@ -90,7 +106,8 @@ impl IssueEvent {
         match self {
             Self::IssueCreated { project_id, .. }
             | Self::IssueFieldChanged { project_id, .. }
-            | Self::IssueTransitioned { project_id, .. } => *project_id,
+            | Self::IssueTransitioned { project_id, .. }
+            | Self::IssueDeleted { project_id, .. } => *project_id,
         }
     }
 
@@ -98,7 +115,8 @@ impl IssueEvent {
         match self {
             Self::IssueCreated { issue_id, .. }
             | Self::IssueFieldChanged { issue_id, .. }
-            | Self::IssueTransitioned { issue_id, .. } => *issue_id,
+            | Self::IssueTransitioned { issue_id, .. }
+            | Self::IssueDeleted { issue_id, .. } => *issue_id,
         }
     }
 
@@ -107,7 +125,8 @@ impl IssueEvent {
         match self {
             Self::IssueCreated { account_id, .. }
             | Self::IssueFieldChanged { account_id, .. }
-            | Self::IssueTransitioned { account_id, .. } => *account_id,
+            | Self::IssueTransitioned { account_id, .. }
+            | Self::IssueDeleted { account_id, .. } => *account_id,
         }
     }
 
@@ -115,7 +134,8 @@ impl IssueEvent {
         match self {
             Self::IssueCreated { occurred_at, .. }
             | Self::IssueFieldChanged { occurred_at, .. }
-            | Self::IssueTransitioned { occurred_at, .. } => *occurred_at,
+            | Self::IssueTransitioned { occurred_at, .. }
+            | Self::IssueDeleted { occurred_at, .. } => *occurred_at,
         }
     }
 }
