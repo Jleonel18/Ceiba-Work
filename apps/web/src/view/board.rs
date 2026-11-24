@@ -1347,7 +1347,7 @@ fn IssuePanelDialog() -> impl IntoView {
                     view! {
                         <div class="field">
                             <label class="label" for="issue-status">{move || bt().status}</label>
-                            <select id="issue-status" class="input" disabled=moving
+                            <select id="issue-status" class="input" disabled=move || moving() || confirming() || deleting()
                                 aria-busy=move || moving().to_string()
                                 prop:value=status_id
                                 on:change=move |ev| {

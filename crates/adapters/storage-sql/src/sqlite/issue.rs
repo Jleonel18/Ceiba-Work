@@ -110,7 +110,7 @@ async fn labels_of_project(
     let rows = sqlx::query(
         "SELECT l.issue_id, l.label FROM issue_label l
          JOIN issue i ON i.id = l.issue_id
-         WHERE i.project_id = ?1
+         WHERE i.project_id = ?1 AND i.deleted_at IS NULL
          ORDER BY l.issue_id, l.label COLLATE NOCASE",
     )
     .bind(project.as_id().to_string())

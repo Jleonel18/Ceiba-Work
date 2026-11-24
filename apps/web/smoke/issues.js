@@ -133,6 +133,7 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
     await page.locator(`.card[aria-label^="${key}-3 "]`).click();
     await page.getByRole('button', { name: 'Eliminar' }).click();
     check((await page.locator('dialog[open]').innerText()).includes('¿Eliminar esta tarea?'), `${tag}: deleting asks first`);
+    check(await page.locator('#issue-status').isDisabled(), `${tag}: no move while a deletion is confirmed`);
     await page.screenshot({ path: `${OUT}/issues-delete-${tag}.png` });
     await page.getByRole('button', { name: 'Sí, eliminar' }).click();
     await page.waitForSelector('dialog[open]', { state: 'detached' });

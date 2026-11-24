@@ -2769,7 +2769,7 @@ async fn issue_a_retirement_and_a_creation_at_the_same_time_never_both_win() {
 /// The issues of E4-1: races forced to overlap for real on the lock of the
 /// project, the row of its counter (D40, D42).
 mod issue_races {
-    use ceiba_issues::application::ports::{CreateOutcome, IssueRepository};
+    use ceiba_issues::application::ports::{CreateOutcome, IssueRepository, SavedDeletion};
     use ceiba_issues::domain::{
         AccountId, Creation, Issue, IssueDraft, IssueId, IssueType, NewIssue, OrganizationId,
         ProjectId, ProjectKey, RetireAnswer, RetirementMark, Status, StatusId,
@@ -2846,6 +2846,100 @@ mod issue_races {
             .collect();
         numbers.sort_unstable();
         assert_eq!(numbers, (1..=20).collect::<Vec<_>>());
+        database.drop().await;
+    }
+
+    /// A story of `epic`, in its project (D48).
+    fn child_of(epic: &Issue, status: &Status) -> IssueDraft {
+        Issue::create(
+            NewIssue {
+                id: IssueId::new(new_id()),
+                project_id: epic.project_id(),
+                organization_id: epic.organization_id(),
+                project_key: &ProjectKey::new("PC"),
+                issue_type: IssueType::Story,
+                title: "Iniciar sesión",
+                description: None,
+                parent: Some(epic),
+                status,
+            },
+            Creation {
+                event_id: new_id(),
+                actor: AccountId::new(new_id()),
+                now: now(),
+            },
+        )
+        .unwrap()
+    }
+
+    /// Deletions of an epic and creations of children of it, all waiting
+    /// for the lock of the project at once: never both win (D48). Either the
+    /// epic is deleted and no child is created, or a child goes in first and
+    /// every deletion answers that it has children.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn deletions_and_new_children_at_once_never_both_win() {
+        let Some(database) = TestDatabase::create().await else {
+            return;
+        };
+        let issues = database.storage.issues();
+        let status = status();
+        let epic_draft = Issue::create(
+            NewIssue {
+                id: IssueId::new(new_id()),
+                project_id: ProjectId::new(new_id()),
+                organization_id: OrganizationId::new(new_id()),
+                project_key: &ProjectKey::new("PC"),
+                issue_type: IssueType::Epic,
+                title: "Acceso",
+                description: None,
+                parent: None,
+                status: &status,
+            },
+            Creation {
+                event_id: new_id(),
+                actor: AccountId::new(new_id()),
+                now: now(),
+            },
+        )
+        .unwrap();
+        let CreateOutcome::Created(created) = issues.create(epic_draft, &[]).await.unwrap() else {
+            panic!("the epic is created");
+        };
+        let epic = created.0;
+        let start = || {
+            let mut calls = tokio::task::JoinSet::new();
+            for index in 0..20 {
+                let issues = issues.clone();
+                if index % 2 == 0 {
+                    let draft = child_of(&epic, &status);
+                    calls.spawn(async move {
+                        let outcome = issues.create(draft, &[]).await.unwrap();
+                        (matches!(outcome, CreateOutcome::Created(_)), false)
+                    });
+                } else {
+                    let deletion = epic.delete(Creation {
+                        event_id: new_id(),
+                        actor: AccountId::new(new_id()),
+                        now: now(),
+                    });
+                    calls.spawn(async move {
+                        let saved = issues.delete(deletion, &[]).await.unwrap();
+                        (false, matches!(saved, SavedDeletion::Deleted(_)))
+                    });
+                }
+            }
+            calls.join_all()
+        };
+        let outcomes = database
+            .held_back_until_they_overlap("issue_counter", start)
+            .await;
+        let created = outcomes.iter().filter(|(created, _)| *created).count();
+        let deleted = outcomes.iter().filter(|(_, deleted)| *deleted).count();
+        assert!(deleted <= 1, "the epic was deleted {deleted} times");
+        assert!(
+            deleted == 0 || created == 0,
+            "the epic was deleted and {created} children were created under it"
+        );
         database.drop().await;
     }
 
