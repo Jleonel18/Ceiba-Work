@@ -1317,7 +1317,7 @@ fn IssuePanelDialog() -> impl IntoView {
                 {move || if writable() && form().is_none() {
                     // Saved on choosing, without «Editar» (E4-3, D47).
                     view! {
-                        <div class="field panel-status">
+                        <div class="field">
                             <label class="label" for="issue-status">{move || bt().status}</label>
                             <select id="issue-status" class="input" disabled=moving
                                 aria-busy=move || moving().to_string()

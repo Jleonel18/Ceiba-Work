@@ -641,7 +641,7 @@ dialog.issue-panel {
   grid-template-rows: auto 1fr auto;
 }
 dialog.issue-panel .dlg-head { padding-top: 24px; }
-dialog.issue-panel .dlg-body { overflow-y: auto; }
+dialog.issue-panel .dlg-body { overflow-y: auto; align-content: start; }
 .panel-status { font-size: 12px; color: var(--ink-2); text-transform: uppercase; letter-spacing: .06em; }
 .facts { display: grid; gap: 14px; }
 .facts .label { display: block; margin-bottom: 2px; }

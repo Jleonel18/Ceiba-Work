@@ -84,7 +84,7 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
     await page.screenshot({ path: `${OUT}/issues-board-${tag}.png` });
 
     // Moving the story from the status selector of its panel (E4-3).
-    await page.locator('.card', { hasText: `${key}-2` }).click();
+    await page.locator(`.card[aria-label^="${key}-2 "]`).click();
     await page.waitForSelector('dialog[open] #issue-status');
     const statuses = await page.$$eval('#issue-status option', (options) => options.map((o) => o.textContent.trim()));
     check(JSON.stringify(statuses) === JSON.stringify(['Por hacer', 'En curso', 'Hecho']), `${tag}: the panel offers every status (${statuses})`);
