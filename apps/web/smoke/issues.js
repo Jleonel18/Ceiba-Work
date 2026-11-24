@@ -6,7 +6,9 @@
 // issue opens, stays inside the screen and creates the issue against the
 // real server, that the card shows up in the first to-do column with its
 // key, that a subtask shows its parent, and that choosing another status in
-// the panel moves the card to that column and survives a reload.
+// the panel moves the card to that column and survives a reload, and that
+// deleting from the panel (E4-8, D48) asks first, refuses an issue with
+// children and makes a card go for good.
 //
 // Needs a server on a new, empty database, serving the built interface, as
 // `board.js` does (see there); it founds the organization itself, so it runs
@@ -117,6 +119,29 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
     await page.waitForFunction(() => document.querySelectorAll('.card').length === 3);
     check(true, `${tag}: the issues survive a reload`);
     check(JSON.stringify(await cards(page, 'En curso')) === JSON.stringify([`${key}-2`]), `${tag}: the move survives a reload`);
+
+    // Deleting from the panel (E4-8): the epic has a child, the subtask not.
+    await page.locator(`.card[aria-label^="${key}-1 "]`).click();
+    await page.getByRole('button', { name: 'Eliminar' }).click();
+    await page.getByRole('button', { name: 'Sí, eliminar' }).click();
+    // The confirmation is a notice too: wait for the refusal itself.
+    const refused = await page.locator('dialog[open] .notice', { hasText: 'Esta tarea tiene hijas' })
+      .waitFor({ timeout: 10000 }).then(() => true, () => false);
+    check(refused, `${tag}: an issue with children is not deleted`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('dialog[open]', { state: 'detached' });
+    await page.locator(`.card[aria-label^="${key}-3 "]`).click();
+    await page.getByRole('button', { name: 'Eliminar' }).click();
+    check((await page.locator('dialog[open]').innerText()).includes('¿Eliminar esta tarea?'), `${tag}: deleting asks first`);
+    check(await page.locator('#issue-status').isDisabled(), `${tag}: no move while a deletion is confirmed`);
+    await page.screenshot({ path: `${OUT}/issues-delete-${tag}.png` });
+    await page.getByRole('button', { name: 'Sí, eliminar' }).click();
+    await page.waitForSelector('dialog[open]', { state: 'detached' });
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 2);
+    check(JSON.stringify(await cards(page, 'Por hacer')) === JSON.stringify([`${key}-1`]), `${tag}: the deleted card is gone`);
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 2);
+    check(true, `${tag}: the deletion survives a reload`);
     check(errors.length === 0, `${tag}: no errors on the page ${errors.join(' | ')}`);
     await context.close();
   }

@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 
 use ceiba_issues::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, SavedEdit, SavedTransition, StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, SavedDeletion, SavedEdit, SavedTransition,
+    StorageError,
 };
 use ceiba_issues::domain::{
-    AccountId, Issue, IssueDraft, IssueEvent, IssueId, IssueTransition, ProjectId, RetireAnswer,
-    RetirementMark, StatusId, StatusRetirement,
+    AccountId, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueTransition, ProjectId,
+    RetireAnswer, RetirementMark, StatusId, StatusRetirement,
 };
 use ceiba_kernel::Timestamp;
 use sqlx::postgres::PgRow;
@@ -131,7 +132,7 @@ async fn labels_of_project(
     let rows = sqlx::query(
         "SELECT l.issue_id::text AS issue_id, l.label FROM issue_label l
          JOIN issue i ON i.id = l.issue_id
-         WHERE i.project_id = $1::uuid
+         WHERE i.project_id = $1::uuid AND i.deleted_at IS NULL
          ORDER BY l.issue_id, l.label COLLATE \"C\"",
     )
     .bind(project.as_id().to_string())
@@ -231,6 +232,28 @@ async fn not_a_writer(
         }
     }
     Ok(None)
+}
+
+/// Whether `parent` is an issue of the project that is seen (D48), read
+/// inside `transaction`. No parent is always fine.
+async fn parent_seen(
+    transaction: &mut Transaction<'_, Postgres>,
+    project: ProjectId,
+    parent: Option<IssueId>,
+) -> Result<bool, StorageError> {
+    let Some(parent) = parent else {
+        return Ok(true);
+    };
+    let seen: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM issue
+         WHERE id = $1::uuid AND project_id = $2::uuid AND deleted_at IS NULL",
+    )
+    .bind(parent.as_id().to_string())
+    .bind(project.as_id().to_string())
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(issue_storage_error)?;
+    Ok(seen.is_some())
 }
 
 /// The decision about the status, read inside `transaction`.
@@ -348,6 +371,10 @@ impl IssueRepository for PostgresIssueRepository {
             // Rolled back, with the advance of the counter (D46).
             return Ok(CreateOutcome::NotAWriter(account));
         }
+        if !parent_seen(&mut transaction, draft.project_id(), draft.parent_id()).await? {
+            // Rolled back: the parent was deleted since it was read (D48).
+            return Ok(CreateOutcome::ParentGone);
+        }
         let (issue, event) = draft.numbered(number_from_column(number)?);
         insert_issue(&mut transaction, &issue).await?;
         insert_event_row(&mut transaction, issue_event_row(&event))
@@ -367,7 +394,8 @@ impl IssueRepository for PostgresIssueRepository {
             .await
             .map_err(issue_storage_error)?;
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {ISSUE_COLUMNS} FROM issue WHERE project_id = $1::uuid ORDER BY number"
+            "SELECT {ISSUE_COLUMNS} FROM issue
+             WHERE project_id = $1::uuid AND deleted_at IS NULL ORDER BY number"
         )))
         .bind(project.as_id().to_string())
         .fetch_all(&mut *transaction)
@@ -391,7 +419,7 @@ impl IssueRepository for PostgresIssueRepository {
             .await
             .map_err(issue_storage_error)?;
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {ISSUE_COLUMNS} FROM issue WHERE id = $1::uuid"
+            "SELECT {ISSUE_COLUMNS} FROM issue WHERE id = $1::uuid AND deleted_at IS NULL"
         )))
         .bind(issue.as_id().to_string())
         .fetch_optional(&mut *transaction)
@@ -415,13 +443,18 @@ impl IssueRepository for PostgresIssueRepository {
         let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
         // First statement: the lock of the copy of the writers (D46).
         share_writers_lock(&mut transaction, issue.project_id()).await?;
+        if issue.parent_id().is_some() {
+            // The lock of the project, as deleting takes it: a parent is
+            // never deleted while an issue goes under it (D48).
+            lock_project(&mut transaction, issue.project_id()).await?;
+        }
         let points = issue.points().map(|points| i64::from(points.get()));
         let updated = sqlx::query(
             "UPDATE issue
              SET title = $1, description = $2, parent_id = $3::uuid, assignee_id = $4::uuid,
                  priority = $5, points = $6, start_date = $7::date, due_date = $8::date,
                  revision = $9, updated_at = $10
-             WHERE id = $11::uuid AND revision = $12",
+             WHERE id = $11::uuid AND revision = $12 AND deleted_at IS NULL",
         )
         .bind(issue.title().as_str())
         .bind(issue.description())
@@ -449,6 +482,10 @@ impl IssueRepository for PostgresIssueRepository {
         if let Some(account) = not_a_writer(&mut transaction, issue.project_id(), writers).await? {
             // Rolled back: the update above is undone (D46).
             return Ok(SavedEdit::NotAWriter(account));
+        }
+        if !parent_seen(&mut transaction, issue.project_id(), issue.parent_id()).await? {
+            // Rolled back: the parent was deleted since it was read (D48).
+            return Ok(SavedEdit::ParentGone);
         }
         replace_labels(&mut transaction, &issue).await?;
         for event in events {
@@ -482,7 +519,8 @@ impl IssueRepository for PostgresIssueRepository {
         // before is read, and one that comes later waits and then sees the
         // new revision (E4-2).
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {ISSUE_COLUMNS} FROM issue WHERE id = $1::uuid FOR UPDATE"
+            "SELECT {ISSUE_COLUMNS} FROM issue
+             WHERE id = $1::uuid AND deleted_at IS NULL FOR UPDATE"
         )))
         .bind(transition.issue_id().as_id().to_string())
         .fetch_optional(&mut *transaction)
@@ -517,6 +555,58 @@ impl IssueRepository for PostgresIssueRepository {
             .map_err(issue_storage_error)?;
         transaction.commit().await.map_err(issue_storage_error)?;
         Ok(SavedTransition::Moved(Box::new((moved, event))))
+    }
+
+    async fn delete(
+        &self,
+        deletion: IssueDeletion,
+        writers: &[AccountId],
+    ) -> Result<SavedDeletion, StorageError> {
+        let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
+        let project = deletion.project_id();
+        // The lock of the copy of the writers (D46), then the lock of the
+        // project, as creating, moving and retiring take them: a child is
+        // never created while its parent is deleted (D48).
+        share_writers_lock(&mut transaction, project).await?;
+        lock_project(&mut transaction, project).await?;
+        let issue = deletion.issue_id().as_id().to_string();
+        let seen: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM issue
+             WHERE id = $1::uuid AND project_id = $2::uuid AND deleted_at IS NULL",
+        )
+        .bind(&issue)
+        .bind(project.as_id().to_string())
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        if seen.is_none() {
+            return Ok(SavedDeletion::Gone);
+        }
+        let children: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM issue WHERE parent_id = $1::uuid AND deleted_at IS NULL",
+        )
+        .bind(&issue)
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        if children > 0 {
+            return Ok(SavedDeletion::HasChildren);
+        }
+        if let Some(account) = not_a_writer(&mut transaction, project, writers).await? {
+            // Rolled back (D46).
+            return Ok(SavedDeletion::NotAWriter(account));
+        }
+        sqlx::query("UPDATE issue SET deleted_at = $1 WHERE id = $2::uuid")
+            .bind(timestamp_to_sql(deletion.occurred_at()))
+            .bind(&issue)
+            .execute(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?;
+        insert_event_row(&mut transaction, issue_event_row(deletion.event()))
+            .await
+            .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        Ok(SavedDeletion::Deleted(Box::new(deletion.event().clone())))
     }
 
     async fn refresh_writer<W: ProjectWriters + Sync>(
@@ -570,7 +660,8 @@ impl IssueRepository for PostgresIssueRepository {
             return Ok(answer);
         }
         let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM issue WHERE project_id = $1::uuid AND status_id = $2::uuid",
+            "SELECT COUNT(*) FROM issue
+             WHERE project_id = $1::uuid AND status_id = $2::uuid AND deleted_at IS NULL",
         )
         .bind(project.as_id().to_string())
         .bind(status.as_id().to_string())

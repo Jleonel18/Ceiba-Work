@@ -1,5 +1,5 @@
 //! Undoing migrations on PostgreSQL: each one with a script
-//! (`0022_issue_writer`, then `0021_issue_fields`) leaves the schema of the
+//! (`0023_issue_deleted`, `0022_issue_writer`, then `0021_issue_fields`) leaves the schema of the
 //! release before it, that release opens the database again, the issues
 //! stay (without the fields of E4-2), and the current release migrates it
 //! again when it connects. Like the other PostgreSQL tests, it
@@ -18,8 +18,9 @@ use sqlx::{AssertSqlSafe, ConnectOptions as _, PgPool, Row as _};
 
 const ISSUE_FIELDS: i64 = 21;
 const ISSUE_WRITER: i64 = 22;
+const ISSUE_DELETED: i64 = 23;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 2] = [ISSUE_WRITER, ISSUE_FIELDS];
+const UNDOABLE: [i64; 3] = [ISSUE_DELETED, ISSUE_WRITER, ISSUE_FIELDS];
 const AT: &str = "2026-11-20T10:00:00.000Z";
 const ISSUE: &str = "0193a9a0-0000-7000-8000-000000000001";
 
@@ -243,7 +244,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
 
     // The current release migrates it again: the fields come back empty.
     PostgresStorage::connect(&url).await.unwrap().close().await;
-    assert_eq!(latest(&pool).await, ISSUE_WRITER);
+    assert_eq!(latest(&pool).await, ISSUE_DELETED);
     let priority: Option<String> =
         sqlx::query_scalar("SELECT priority FROM issue WHERE id = $1::uuid")
             .bind(ISSUE)
@@ -273,16 +274,16 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         PostgresStorage::undo_migration(&url, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: ISSUE_WRITER
+            latest: ISSUE_DELETED
         })
     );
-    PostgresStorage::undo_migration(&url, ISSUE_WRITER)
+    PostgresStorage::undo_migration(&url, ISSUE_DELETED)
         .await
         .unwrap();
     assert_eq!(
-        PostgresStorage::undo_migration(&url, ISSUE_WRITER).await,
+        PostgresStorage::undo_migration(&url, ISSUE_DELETED).await,
         Err(UndoMigrationError::NotApplied {
-            version: ISSUE_WRITER
+            version: ISSUE_DELETED
         })
     );
     drop_database(&url).await;
@@ -297,23 +298,80 @@ async fn nothing_is_undone_while_anything_uses_the_database() {
     // Any other connection, not only a server: here, a plain pool, as an
     // older server or a console would have.
     sqlx::query("SELECT 1").execute(&other).await.unwrap();
-    match PostgresStorage::undo_migration(&url, ISSUE_WRITER).await {
+    match PostgresStorage::undo_migration(&url, ISSUE_DELETED).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     other.close().await;
     // A server connected to the database, as `ceiba-server` connects.
     let server = PostgresStorage::connect(&url).await.unwrap();
-    match PostgresStorage::undo_migration(&url, ISSUE_WRITER).await {
+    match PostgresStorage::undo_migration(&url, ISSUE_DELETED).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     server.close().await;
-    PostgresStorage::undo_migration(&url, ISSUE_WRITER)
+    PostgresStorage::undo_migration(&url, ISSUE_DELETED)
         .await
         .unwrap();
     let pool = reopen(&url).await;
-    assert_eq!(latest(&pool).await, ISSUE_FIELDS);
+    assert_eq!(latest(&pool).await, ISSUE_WRITER);
+    pool.close().await;
+    drop_database(&url).await;
+}
+
+/// Undoing `0023_issue_deleted` drops the deleted issues and their labels,
+/// which the release before would show as alive, and keeps the others
+/// (D48).
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_the_deletions_drops_the_deleted_issues() {
+    let Some((pool, url)) = fresh_database("undo").await else {
+        return;
+    };
+    PostgresStorage::connect(&url).await.unwrap().close().await;
+    let deleted = new_id().to_string();
+    for (id, number, deleted_at) in [(ISSUE.to_owned(), 1, None), (deleted.clone(), 2, Some(AT))] {
+        sqlx::query(
+            "INSERT INTO issue
+                 (id, project_id, organization_id, number, type, title, status_id,
+                  reporter_id, revision, created_at, updated_at, deleted_at)
+             VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'task', 'Tarea', $5::uuid, $6::uuid, 1,
+                     $7::timestamptz, $7::timestamptz, $8::timestamptz)",
+        )
+        .bind(&id)
+        .bind(ISSUE)
+        .bind(ISSUE)
+        .bind(number)
+        .bind(ISSUE)
+        .bind(ISSUE)
+        .bind(AT)
+        .bind(deleted_at)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO issue_label (issue_id, label) VALUES ($1::uuid, $2)")
+            .bind(&id)
+            .bind(format!("etiqueta-{number}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    pool.close().await;
+
+    PostgresStorage::undo_migration(&url, ISSUE_DELETED)
+        .await
+        .unwrap();
+
+    let pool = reopen(&url).await;
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id::text FROM issue ORDER BY number")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(ids, [ISSUE]);
+    let labels: Vec<String> = sqlx::query_scalar("SELECT label FROM issue_label")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(labels, ["etiqueta-1"]);
     pool.close().await;
     drop_database(&url).await;
 }

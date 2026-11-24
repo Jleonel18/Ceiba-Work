@@ -24,7 +24,7 @@ use ceiba_identity::domain::{
 };
 use ceiba_issues::application::ports::StorageError as IssueStorageError;
 use ceiba_issues::application::{
-    CreateIssueError, EditIssueError, ListIssuesError, TransitionIssueError,
+    CreateIssueError, DeleteIssueError, EditIssueError, ListIssuesError, TransitionIssueError,
 };
 use ceiba_issues::domain::{DateViolation, IssueViolation, LabelViolation, TitleViolation};
 use ceiba_kernel::Timestamp;
@@ -617,6 +617,19 @@ impl From<EditIssueError> for ApiError {
             EditIssueError::Violation(violation) => violation.into(),
             EditIssueError::ChangedMeanwhile => changed_meanwhile(),
             EditIssueError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<DeleteIssueError> for ApiError {
+    fn from(error: DeleteIssueError) -> Self {
+        match error {
+            DeleteIssueError::NotAllowed => Self::not_allowed(),
+            DeleteIssueError::NotFound => project_not_found(),
+            DeleteIssueError::IssueNotFound => issue_not_found(),
+            // Its children have to go first (D48).
+            DeleteIssueError::HasChildren => conflict("issue_has_children"),
+            DeleteIssueError::Storage(error) => error.into(),
         }
     }
 }

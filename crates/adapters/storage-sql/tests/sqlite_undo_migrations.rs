@@ -1,4 +1,4 @@
-//! Undoing migrations on SQLite: each one with a script (`0022_issue_writer`,
+//! Undoing migrations on SQLite: each one with a script (`0023_issue_deleted`, `0022_issue_writer`,
 //! then `0021_issue_fields`) leaves the schema of the release before it,
 //! that release opens the database again, the issues stay (without the
 //! fields of E4-2), and the current release migrates it again when it opens
@@ -16,8 +16,9 @@ use sqlx::{Row as _, SqlitePool};
 
 const ISSUE_FIELDS: i64 = 21;
 const ISSUE_WRITER: i64 = 22;
+const ISSUE_DELETED: i64 = 23;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 2] = [ISSUE_WRITER, ISSUE_FIELDS];
+const UNDOABLE: [i64; 3] = [ISSUE_DELETED, ISSUE_WRITER, ISSUE_FIELDS];
 const AT: &str = "2026-11-20T10:00:00.000Z";
 const ISSUE: &str = "0193a9a0-0000-7000-8000-000000000001";
 
@@ -179,7 +180,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
     // The current release migrates it again: the fields come back empty.
     SqliteStorage::open(&path).await.unwrap();
     let pool = self::pool(&path).await;
-    assert_eq!(latest(&pool).await, ISSUE_WRITER);
+    assert_eq!(latest(&pool).await, ISSUE_DELETED);
     let priority: Option<String> = sqlx::query_scalar("SELECT priority FROM issue WHERE id = ?1")
         .bind(ISSUE)
         .fetch_one(&pool)
@@ -204,16 +205,16 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         SqliteStorage::undo_migration(&path, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: ISSUE_WRITER
+            latest: ISSUE_DELETED
         })
     );
-    SqliteStorage::undo_migration(&path, ISSUE_WRITER)
+    SqliteStorage::undo_migration(&path, ISSUE_DELETED)
         .await
         .unwrap();
     assert_eq!(
-        SqliteStorage::undo_migration(&path, ISSUE_WRITER).await,
+        SqliteStorage::undo_migration(&path, ISSUE_DELETED).await,
         Err(UndoMigrationError::NotApplied {
-            version: ISSUE_WRITER
+            version: ISSUE_DELETED
         })
     );
 }
@@ -225,16 +226,16 @@ async fn a_migration_applied_with_another_content_is_not_undone() {
     SqliteStorage::open(&path).await.unwrap();
     let pool = pool(&path).await;
     sqlx::query("UPDATE _sqlx_migrations SET checksum = X'00' WHERE version = ?1")
-        .bind(ISSUE_WRITER)
+        .bind(ISSUE_DELETED)
         .execute(&pool)
         .await
         .unwrap();
     pool.close().await;
 
     assert_eq!(
-        SqliteStorage::undo_migration(&path, ISSUE_WRITER).await,
+        SqliteStorage::undo_migration(&path, ISSUE_DELETED).await,
         Err(UndoMigrationError::Unknown {
-            version: ISSUE_WRITER
+            version: ISSUE_DELETED
         })
     );
     // Nothing changed: the copy of the writers is still there.
@@ -252,23 +253,71 @@ async fn nothing_is_undone_while_the_app_has_the_file_open() {
     // The app, with the database open in WAL.
     let app = SqliteStorage::open(&path).await.unwrap();
     issue_with_fields(&pool(&path).await).await;
-    match SqliteStorage::undo_migration(&path, ISSUE_WRITER).await {
+    match SqliteStorage::undo_migration(&path, ISSUE_DELETED).await {
         Err(UndoMigrationError::InUse { .. }) => {}
         other => panic!("expected the database in use, got {other:?}"),
     }
     let check = pool(&path).await;
-    assert_eq!(latest(&check).await, ISSUE_WRITER);
+    assert_eq!(latest(&check).await, ISSUE_DELETED);
     check.close().await;
     app.close().await;
-    SqliteStorage::undo_migration(&path, ISSUE_WRITER)
+    SqliteStorage::undo_migration(&path, ISSUE_DELETED)
         .await
         .unwrap();
     let check = pool(&path).await;
-    assert_eq!(latest(&check).await, ISSUE_FIELDS);
+    assert_eq!(latest(&check).await, ISSUE_WRITER);
     // Back in WAL for the app.
     let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
         .fetch_one(&check)
         .await
         .unwrap();
     assert_eq!(mode, "wal");
+}
+
+/// Undoing `0023_issue_deleted` drops the deleted issues and their labels,
+/// which the release before would show as alive, and keeps the others
+/// (D48).
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_the_deletions_drops_the_deleted_issues() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    SqliteStorage::open(&path).await.unwrap();
+    let pool = pool(&path).await;
+    issue_with_fields(&pool).await;
+    let deleted = "0193a9a0-0000-7000-8000-000000000009";
+    sqlx::query(
+        "INSERT INTO issue
+             (id, project_id, organization_id, number, type, title, status_id, reporter_id,
+              revision, created_at, updated_at, deleted_at)
+         SELECT ?1, project_id, organization_id, 2, 'task', 'Eliminada', status_id,
+                reporter_id, 1, created_at, updated_at, created_at
+         FROM issue WHERE id = ?2",
+    )
+    .bind(deleted)
+    .bind(ISSUE)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO issue_label (issue_id, label) VALUES (?1, 'vieja')")
+        .bind(deleted)
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+
+    SqliteStorage::undo_migration(&path, ISSUE_DELETED)
+        .await
+        .unwrap();
+
+    let pool = self::pool(&path).await;
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM issue ORDER BY number")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(ids, [ISSUE]);
+    let labels: Vec<String> = sqlx::query_scalar("SELECT label FROM issue_label")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(labels, ["backend"]);
 }

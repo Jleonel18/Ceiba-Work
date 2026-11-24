@@ -3,6 +3,7 @@
 //!
 //! No I/O in this layer: no database, HTTP, filesystem or async runtime.
 
+mod deletion;
 mod events;
 mod fields;
 mod issue;
@@ -11,6 +12,7 @@ mod retirement;
 mod title;
 mod transition;
 
+pub use deletion::IssueDeletion;
 pub use events::IssueEvent;
 pub use fields::{
     DateViolation, FieldChange, IssueDate, IssueField, IssuePoints, Label, LabelViolation, Labels,

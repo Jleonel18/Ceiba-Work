@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 
 use ceiba_issues::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, SavedEdit, SavedTransition, StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, SavedDeletion, SavedEdit, SavedTransition,
+    StorageError,
 };
 use ceiba_issues::domain::{
-    AccountId, Issue, IssueDraft, IssueEvent, IssueId, IssueTransition, ProjectId, RetireAnswer,
-    RetirementMark, StatusId, StatusRetirement,
+    AccountId, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueTransition, ProjectId,
+    RetireAnswer, RetirementMark, StatusId, StatusRetirement,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
@@ -109,7 +110,7 @@ async fn labels_of_project(
     let rows = sqlx::query(
         "SELECT l.issue_id, l.label FROM issue_label l
          JOIN issue i ON i.id = l.issue_id
-         WHERE i.project_id = ?1
+         WHERE i.project_id = ?1 AND i.deleted_at IS NULL
          ORDER BY l.issue_id, l.label COLLATE NOCASE",
     )
     .bind(project.as_id().to_string())
@@ -184,6 +185,28 @@ async fn not_a_writer(
         }
     }
     Ok(None)
+}
+
+/// Whether `parent` is an issue of the project that is seen (D48), read
+/// inside `transaction`. No parent is always fine.
+async fn parent_seen(
+    transaction: &mut Transaction<'_, Sqlite>,
+    project: ProjectId,
+    parent: Option<IssueId>,
+) -> Result<bool, StorageError> {
+    let Some(parent) = parent else {
+        return Ok(true);
+    };
+    let seen: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM issue
+         WHERE id = ?1 AND project_id = ?2 AND deleted_at IS NULL",
+    )
+    .bind(parent.as_id().to_string())
+    .bind(project.as_id().to_string())
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(issue_storage_error)?;
+    Ok(seen.is_some())
 }
 
 /// The decision about the status, read inside `transaction`.
@@ -280,6 +303,10 @@ impl IssueRepository for SqliteIssueRepository {
             // Rolled back: no number was spent (D46).
             return Ok(CreateOutcome::NotAWriter(account));
         }
+        if !parent_seen(&mut transaction, draft.project_id(), draft.parent_id()).await? {
+            // Rolled back: the parent was deleted since it was read (D48).
+            return Ok(CreateOutcome::ParentGone);
+        }
         // Creates the counter with the first issue or advances it, and
         // answers the number this issue takes (D40).
         let number: i64 = sqlx::query_scalar(
@@ -306,7 +333,8 @@ impl IssueRepository for SqliteIssueRepository {
         // revision (E4-2). The first read takes the snapshot.
         let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {ISSUE_COLUMNS} FROM issue WHERE project_id = ?1 ORDER BY number"
+            "SELECT {ISSUE_COLUMNS} FROM issue
+             WHERE project_id = ?1 AND deleted_at IS NULL ORDER BY number"
         )))
         .bind(project.as_id().to_string())
         .fetch_all(&mut *transaction)
@@ -326,7 +354,7 @@ impl IssueRepository for SqliteIssueRepository {
     async fn find(&self, issue: IssueId) -> Result<Option<Issue>, StorageError> {
         let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {ISSUE_COLUMNS} FROM issue WHERE id = ?1"
+            "SELECT {ISSUE_COLUMNS} FROM issue WHERE id = ?1 AND deleted_at IS NULL"
         )))
         .bind(issue.as_id().to_string())
         .fetch_optional(&mut *transaction)
@@ -354,7 +382,7 @@ impl IssueRepository for SqliteIssueRepository {
              SET title = ?1, description = ?2, parent_id = ?3, assignee_id = ?4,
                  priority = ?5, points = ?6, start_date = ?7, due_date = ?8,
                  revision = ?9, updated_at = ?10
-             WHERE id = ?11 AND revision = ?12",
+             WHERE id = ?11 AND revision = ?12 AND deleted_at IS NULL",
         )
         .bind(issue.title().as_str())
         .bind(issue.description())
@@ -383,6 +411,10 @@ impl IssueRepository for SqliteIssueRepository {
             // Rolled back: the update above is undone (D46).
             return Ok(SavedEdit::NotAWriter(account));
         }
+        if !parent_seen(&mut transaction, issue.project_id(), issue.parent_id()).await? {
+            // Rolled back: the parent was deleted since it was read (D48).
+            return Ok(SavedEdit::ParentGone);
+        }
         replace_labels(&mut transaction, &issue).await?;
         for event in events {
             insert_event_row(&mut transaction, issue_event_row(event))
@@ -408,7 +440,7 @@ impl IssueRepository for SqliteIssueRepository {
             return Ok(SavedTransition::StatusRetired);
         }
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {ISSUE_COLUMNS} FROM issue WHERE id = ?1"
+            "SELECT {ISSUE_COLUMNS} FROM issue WHERE id = ?1 AND deleted_at IS NULL"
         )))
         .bind(transition.issue_id().as_id().to_string())
         .fetch_optional(&mut *transaction)
@@ -445,6 +477,55 @@ impl IssueRepository for SqliteIssueRepository {
             .map_err(issue_storage_error)?;
         transaction.commit().await.map_err(issue_storage_error)?;
         Ok(SavedTransition::Moved(Box::new((moved, event))))
+    }
+
+    async fn delete(
+        &self,
+        deletion: IssueDeletion,
+        writers: &[AccountId],
+    ) -> Result<SavedDeletion, StorageError> {
+        // The single write lock, before anything is read: no creation, move
+        // or retirement of the project runs meanwhile (D48).
+        let mut transaction = self.begin_immediate().await?;
+        let project = deletion.project_id();
+        let issue = deletion.issue_id().as_id().to_string();
+        let seen: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM issue
+             WHERE id = ?1 AND project_id = ?2 AND deleted_at IS NULL",
+        )
+        .bind(&issue)
+        .bind(project.as_id().to_string())
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        if seen.is_none() {
+            return Ok(SavedDeletion::Gone);
+        }
+        let children: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM issue WHERE parent_id = ?1 AND deleted_at IS NULL",
+        )
+        .bind(&issue)
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        if children > 0 {
+            return Ok(SavedDeletion::HasChildren);
+        }
+        if let Some(account) = not_a_writer(&mut transaction, project, writers).await? {
+            // Rolled back (D46).
+            return Ok(SavedDeletion::NotAWriter(account));
+        }
+        sqlx::query("UPDATE issue SET deleted_at = ?1 WHERE id = ?2")
+            .bind(timestamp_to_text(deletion.occurred_at()))
+            .bind(&issue)
+            .execute(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?;
+        insert_event_row(&mut transaction, issue_event_row(deletion.event()))
+            .await
+            .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        Ok(SavedDeletion::Deleted(Box::new(deletion.event().clone())))
     }
 
     async fn refresh_writer<W: ProjectWriters + Sync>(
@@ -487,7 +568,8 @@ impl IssueRepository for SqliteIssueRepository {
             return Ok(answer);
         }
         let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM issue WHERE project_id = ?1 AND status_id = ?2",
+            "SELECT COUNT(*) FROM issue
+             WHERE project_id = ?1 AND status_id = ?2 AND deleted_at IS NULL",
         )
         .bind(project.as_id().to_string())
         .bind(status.as_id().to_string())

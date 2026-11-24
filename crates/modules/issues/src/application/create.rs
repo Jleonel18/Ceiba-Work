@@ -181,6 +181,10 @@ where
             CreateOutcome::Created(created) => *created,
             CreateOutcome::StatusRetired => return Err(CreateIssueError::WorkflowChanged),
             CreateOutcome::NotAWriter(_) => return Err(CreateIssueError::NotAllowed),
+            // The parent was deleted since it was read (D48).
+            CreateOutcome::ParentGone => {
+                return Err(IssueViolation::ParentNotFound.into());
+            }
         };
         // Already stored with the issue; telling the others is best effort,
         // as in the other modules.

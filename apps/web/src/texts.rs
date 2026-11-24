@@ -432,6 +432,14 @@ pub struct BoardTexts {
     pub move_status_gone: Notice,
     pub move_unreachable: Notice,
     pub move_unexpected: Notice,
+    /// Deleting the issue from its panel (E4-8).
+    pub delete: &'static str,
+    pub deleting: &'static str,
+    pub delete_confirm: Notice,
+    pub delete_confirm_button: &'static str,
+    pub delete_has_children: Notice,
+    pub delete_unreachable: Notice,
+    pub delete_unexpected: Notice,
     pub failed: Notice,
     pub loading: &'static str,
     pub adding: &'static str,
@@ -1061,6 +1069,25 @@ static SPANISH: Texts = Texts {
             title: "No pudimos guardar la tarea.",
             detail: "Revisa tu conexión y vuelve a intentarlo.",
         },
+        delete: "Eliminar",
+        deleting: "Eliminando…",
+        delete_confirm: Notice {
+            title: "¿Eliminar esta tarea?",
+            detail: "Dejará de verse en el tablero y su clave no volverá a usarse.",
+        },
+        delete_confirm_button: "Sí, eliminar",
+        delete_has_children: Notice {
+            title: "Esta tarea tiene hijas.",
+            detail: "Elimina o cambia de padre sus historias o subtareas antes de eliminarla.",
+        },
+        delete_unreachable: Notice {
+            title: "No sabemos si se eliminó.",
+            detail: "Volvimos a cargar las tareas; revisa el tablero antes de intentarlo otra vez.",
+        },
+        delete_unexpected: Notice {
+            title: "No pudimos eliminar la tarea.",
+            detail: "Revisa tu conexión y vuelve a intentarlo.",
+        },
         status: "Estado",
         moving: "Moviendo…",
         move_changed_meanwhile: Notice {
@@ -1567,6 +1594,25 @@ static ENGLISH: Texts = Texts {
         },
         edit_unexpected: Notice {
             title: "We couldn't save the issue.",
+            detail: "Check your connection and try again.",
+        },
+        delete: "Delete",
+        deleting: "Deleting…",
+        delete_confirm: Notice {
+            title: "Delete this issue?",
+            detail: "It will no longer be seen on the board, and its key won't be used again.",
+        },
+        delete_confirm_button: "Yes, delete",
+        delete_has_children: Notice {
+            title: "This issue has children.",
+            detail: "Delete its stories or subtasks, or give them another parent, before deleting it.",
+        },
+        delete_unreachable: Notice {
+            title: "We don't know whether it was deleted.",
+            detail: "We reloaded the issues; check the board before trying again.",
+        },
+        delete_unexpected: Notice {
+            title: "We couldn't delete the issue.",
             detail: "Check your connection and try again.",
         },
         status: "Status",

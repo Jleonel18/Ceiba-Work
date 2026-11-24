@@ -1,13 +1,13 @@
-//! The issues of a project (E4-1, E4-2, E4-3, D43): see them, create them,
-//! edit their fields and move them to another status. Creating and editing answer with the issue as it was
+//! The issues of a project (E4-1, E4-2, E4-3, E4-8, D43): see them, create
+//! them, edit their fields, move them to another status and delete them. Creating and editing answer with the issue as it was
 //! stored, with its key, so the interface never asks for the list again.
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderName, StatusCode};
 use ceiba_issues::application::{
-    CreateIssue, CreateIssueCommand, EditIssue, EditIssueCommand, KeyedIssue, ListIssues,
-    TransitionIssue, TransitionIssueCommand,
+    CreateIssue, CreateIssueCommand, DeleteIssue, EditIssue, EditIssueCommand, KeyedIssue,
+    ListIssues, TransitionIssue, TransitionIssueCommand,
 };
 use serde::{Deserialize, Serialize};
 
@@ -265,4 +265,27 @@ pub(crate) async fn transition<P: IssuePorts>(
     )
     .await?;
     Ok(([session::no_store()], Json(IssueResponse::from(&moved))))
+}
+
+/// `DELETE /organizations/{org}/projects/{project}/issues/{issue}` (E4-8,
+/// D48): deletes the issue and answers 204 without a body.
+pub(crate) async fn delete<P: IssuePorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams((organization, project, issue)): PathParams<(String, String, String)>,
+) -> Result<(StatusCode, [(HeaderName, String); 1]), ApiError> {
+    let (actor, organization, project) =
+        wire::issue_place(&organization, &project, session.account_id)?;
+    let issue = wire::issue_id(&issue)?;
+    let ports = &*state.ports;
+    DeleteIssue::new(
+        ports.issues(),
+        ports.issue_access(),
+        ports.issue_events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(actor, organization, project, issue)
+    .await?;
+    Ok((StatusCode::NO_CONTENT, [session::no_store()]))
 }

@@ -16,8 +16,8 @@ use ceiba_ui::gateway::{
 };
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::board::{
-    BoardNotice, EditField, IssueEditError, IssueEditNotice, IssueFormNotice, IssueMoveNotice,
-    IssueTitleError, ParentError, StatusNameError,
+    BoardNotice, EditField, IssueDeleteNotice, IssueEditError, IssueEditNotice, IssueFormNotice,
+    IssueMoveNotice, IssueTitleError, ParentError, StatusNameError,
 };
 use leptos::ev;
 use leptos::prelude::*;
@@ -1241,6 +1241,27 @@ fn IssuePanelDialog() -> impl IntoView {
         store.project(|page| page.board().panel().and_then(|panel| panel.move_notice()))
     });
     let move_notice = move || move_notice.get();
+    // Deleting the issue (E4-8).
+    let confirming = Memo::new(move |_| {
+        store.project(|page| {
+            page.board()
+                .panel()
+                .is_some_and(|panel| panel.is_confirming_delete())
+        })
+    });
+    let confirming = move || confirming.get();
+    let deleting = Memo::new(move |_| {
+        store.project(|page| {
+            page.board()
+                .panel()
+                .is_some_and(|panel| panel.is_deleting())
+        })
+    });
+    let deleting = move || deleting.get();
+    let delete_notice = Memo::new(move |_| {
+        store.project(|page| page.board().panel().and_then(|panel| panel.delete_notice()))
+    });
+    let delete_notice = move || delete_notice.get();
     // The statuses it may move to (E4-3): every column but the ones being
     // removed, by identifier and name.
     let status_options = move || -> Vec<(String, String)> {
@@ -1326,7 +1347,7 @@ fn IssuePanelDialog() -> impl IntoView {
                     view! {
                         <div class="field">
                             <label class="label" for="issue-status">{move || bt().status}</label>
-                            <select id="issue-status" class="input" disabled=moving
+                            <select id="issue-status" class="input" disabled=move || moving() || confirming() || deleting()
                                 aria-busy=move || moving().to_string()
                                 prop:value=status_id
                                 on:change=move |ev| {
@@ -1349,6 +1370,20 @@ fn IssuePanelDialog() -> impl IntoView {
                         </p>
                     }.into_any()
                 }}
+                {move || delete_notice().map(|notice| match notice {
+                    IssueDeleteNotice::HasChildren => view! {
+                        <NoticeBox notice=move || bt().delete_has_children dot="dot signal"/>
+                    }.into_any(),
+                    IssueDeleteNotice::Unreachable => view! {
+                        <NoticeBox notice=move || bt().delete_unreachable dot="dot signal"/>
+                    }.into_any(),
+                    IssueDeleteNotice::Unexpected => view! {
+                        <NoticeBox notice=move || bt().delete_unexpected dot="dot signal"/>
+                    }.into_any(),
+                })}
+                {move || confirming().then(|| view! {
+                    <NoticeBox notice=move || bt().delete_confirm dot="dot signal"/>
+                })}
                 {move || move_notice().map(|notice| match notice {
                     IssueMoveNotice::ChangedMeanwhile => view! {
                         <NoticeBox notice=move || bt().move_changed_meanwhile dot="dot signal"/>
@@ -1553,9 +1588,27 @@ fn IssuePanelDialog() -> impl IntoView {
                     }.into_any()
                 } else {
                     view! {
-                        {move || writable().then(|| view! {
-                            <button class="btn go" type="button"
-                                on:click=move |_| store.send(Msg::IssueEditPressed)>{move || bt().edit}</button>
+                        {move || writable().then(|| if confirming() {
+                            // The confirmation of a deletion (E4-8, D48).
+                            view! {
+                                <button class="btn second" type="button" disabled=deleting
+                                    on:click=move |_| store.send(Msg::IssueDeleteCancelled)>{move || t().cancel}</button>
+                                <button class="btn go delete-issue" type="button" aria-disabled=deleting().to_string()
+                                    on:click=move |_| store.send(Msg::IssueDeleteConfirmed)>
+                                    {move || if deleting() {
+                                        view! { <Spinner/> {move || bt().deleting} }.into_any()
+                                    } else {
+                                        {move || bt().delete_confirm_button}.into_any()
+                                    }}
+                                </button>
+                            }.into_any()
+                        } else {
+                            view! {
+                                <button class="btn second delete-issue" type="button"
+                                    on:click=move |_| store.send(Msg::IssueDeletePressed)>{move || bt().delete}</button>
+                                <button class="btn go" type="button"
+                                    on:click=move |_| store.send(Msg::IssueEditPressed)>{move || bt().edit}</button>
+                            }.into_any()
                         })}
                     }.into_any()
                 }}

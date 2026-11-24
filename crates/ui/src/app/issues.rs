@@ -1,6 +1,6 @@
 //! The issues on the board of a project: its cards, the modal that creates
-//! one (E4-1, D44), the panel that edits one (E4-2) and its status selector
-//! (E4-3).
+//! one (E4-1, D44), the panel that edits one (E4-2), its status selector
+//! (E4-3) and its deletion (E4-8).
 
 use super::{App, Command, Screen, Ticket};
 use crate::gateway::{
@@ -8,8 +8,8 @@ use crate::gateway::{
 };
 use crate::screens::account::Loadable;
 use crate::screens::board::{
-    IssueEditError, IssueEditForm, IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanel,
-    IssueTitleError, NewIssueForm, ParentError,
+    IssueDeleteNotice, IssueEditError, IssueEditForm, IssueEditNotice, IssueFormNotice,
+    IssueMoveNotice, IssuePanel, IssueTitleError, NewIssueForm, ParentError,
 };
 use crate::screens::project::ProjectView;
 
@@ -355,11 +355,9 @@ impl App {
     /// Closes the panel, unless an edit is on its way.
     pub(super) fn close_issue_panel(&mut self) -> Vec<Command> {
         if let Some(board) = self.board_mut()
-            && !board
-                .panel
-                .as_ref()
-                .and_then(IssuePanel::form)
-                .is_some_and(|form| form.is_sending())
+            && !board.panel.as_ref().is_some_and(|panel| {
+                panel.is_deleting() || panel.form().is_some_and(|form| form.is_sending())
+            })
         {
             board.panel = None;
         }
@@ -614,7 +612,7 @@ impl App {
         let Some(panel) = board.panel.as_ref() else {
             return Vec::new();
         };
-        if panel.is_moving() || panel.is_editing() {
+        if panel.is_busy() || panel.is_editing() || panel.is_confirming_delete() {
             return Vec::new();
         }
         let Some(issue) = board.issue(&panel.issue).cloned() else {
@@ -752,6 +750,158 @@ impl App {
             }
             Some(_) | None => {
                 notice(page, IssueMoveNotice::Unexpected);
+                Vec::new()
+            }
+        }
+    }
+
+    // Deleting the issue of the panel (E4-8, D48)
+
+    /// «Eliminar»: shows the confirmation, if the person may delete issues
+    /// and nothing else of the issue is on its way.
+    pub(super) fn ask_to_delete_issue(&mut self) -> Vec<Command> {
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        // `DeleteIssues` goes to the same roles as `WriteIssues` (D48).
+        if !page.writes() {
+            return Vec::new();
+        }
+        if let Some(panel) = page.board.panel.as_mut()
+            && !panel.is_busy()
+            && !panel.is_editing()
+        {
+            panel.confirming_delete = true;
+            panel.delete_notice = None;
+        }
+        Vec::new()
+    }
+
+    pub(super) fn cancel_issue_deletion(&mut self) -> Vec<Command> {
+        if let Some(panel) = self.board_mut().and_then(|board| board.panel.as_mut())
+            && !panel.is_deleting()
+        {
+            panel.confirming_delete = false;
+        }
+        Vec::new()
+    }
+
+    /// The confirmation: sends the deletion once, never again by itself.
+    pub(super) fn delete_issue(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let project = page.project.id.clone();
+        let Some(panel) = page.board.panel.as_mut() else {
+            return Vec::new();
+        };
+        if !panel.confirming_delete || panel.is_busy() {
+            return Vec::new();
+        }
+        panel.deleting = Some(ticket);
+        let issue = panel.issue.clone();
+        self.sent_deletes
+            .retain(|(sent, _)| sent.0 > self.session_began);
+        self.sent_deletes.push((ticket, project.clone()));
+        vec![Command::DeleteIssue(ticket, organization, project, issue)]
+    }
+
+    pub(super) fn issue_deleted(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<(), GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let sent = self
+            .sent_deletes
+            .iter()
+            .position(|(sent, _)| *sent == ticket)
+            .map(|index| self.sent_deletes.remove(index).1);
+        let may_exist = answer
+            .as_ref()
+            .err()
+            .is_none_or(GatewayError::outcome_unknown);
+        let gone = answer.as_ref().err().and_then(GatewayError::code) == Some("issue_not_found");
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let owned = page
+            .board
+            .panel
+            .as_ref()
+            .is_some_and(|panel| panel.deleting == Some(ticket));
+        if !owned {
+            // Sent from a page that is gone: the board of the same project
+            // open now may still show the issue, deleted by this request or
+            // by someone else before it (`issue_not_found`).
+            return match sent {
+                Some(project) if may_exist || gone => self.reload_issues_if_open(&project, ticket),
+                _ => Vec::new(),
+            };
+        }
+        let error = match answer {
+            Ok(()) => {
+                // The card goes without reading the board; a read started
+                // before the deletion would bring it back, so it is left
+                // behind and asked again (D48).
+                let deleted = page.board.panel.take().map(|panel| panel.issue);
+                let stale = page.board.issues_loading.take().is_some();
+                if let Loadable::Loaded(issues) = &mut page.board.issues
+                    && let Some(deleted) = deleted
+                {
+                    issues.retain(|known| known.id != deleted);
+                }
+                return if stale {
+                    self.load_issues()
+                } else {
+                    Vec::new()
+                };
+            }
+            Err(error) => error,
+        };
+        let Some(panel) = page.board.panel.as_mut() else {
+            return Vec::new();
+        };
+        panel.deleting = None;
+        panel.confirming_delete = false;
+        // It may have been deleted: never sent again by itself; the issues
+        // are read to show whether it was.
+        if error.outcome_unknown() {
+            panel.delete_notice = Some(match error {
+                GatewayError::Unreachable => IssueDeleteNotice::Unreachable,
+                GatewayError::Code(_) => IssueDeleteNotice::Unexpected,
+            });
+            return self.load_issues();
+        }
+        match error.code() {
+            Some("issue_has_children") => {
+                panel.delete_notice = Some(IssueDeleteNotice::HasChildren);
+                Vec::new()
+            }
+            // Deleted meanwhile, by someone else: it goes, and the issues
+            // are read again.
+            Some("issue_not_found") => {
+                page.board.panel = None;
+                self.load_issues()
+            }
+            Some("not_allowed") => {
+                page.board.panel = None;
+                self.refresh_project()
+            }
+            Some("project_not_found") => {
+                self.screen = Screen::Project(ProjectView::NotFound);
+                Vec::new()
+            }
+            Some(_) | None => {
+                panel.delete_notice = Some(IssueDeleteNotice::Unexpected);
                 Vec::new()
             }
         }

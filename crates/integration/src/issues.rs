@@ -61,6 +61,7 @@ where
         let action = match action {
             IssueAction::View => ProjectAction::ViewProject,
             IssueAction::Write => ProjectAction::WriteIssues,
+            IssueAction::Delete => ProjectAction::DeleteIssues,
         };
         let answer = CheckProjectPermission::new(&self.projects, &self.organizations)
             .execute(

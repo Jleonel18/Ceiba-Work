@@ -395,6 +395,24 @@ pub(crate) fn issue_event_row(event: &IssueEvent) -> EventRow {
             "new_value": new_value,
             "account_id": account_id.as_id().to_string(),
         }),
+        // Its number and title, so the history can name it (D48).
+        IssueEvent::IssueDeleted {
+            organization_id,
+            project_id,
+            issue_id,
+            number,
+            title,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "project_id": project_id.as_id().to_string(),
+            "issue_id": issue_id.as_id().to_string(),
+            "number": number.get(),
+            "title": title.as_str(),
+            "account_id": account_id.as_id().to_string(),
+        }),
         // Both statuses, with the names they had then (D47).
         IssueEvent::IssueTransitioned {
             organization_id,

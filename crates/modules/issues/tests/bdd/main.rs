@@ -12,7 +12,8 @@ use std::collections::HashMap;
 
 use ceiba_issues::application::ports::StorageError;
 use ceiba_issues::application::{
-    CreateIssueError, EditIssueError, KeyedIssue, ListIssuesError, TransitionIssueError,
+    CreateIssueError, DeleteIssueError, EditIssueError, KeyedIssue, ListIssuesError,
+    TransitionIssueError,
 };
 use ceiba_issues::domain::{
     AccountId, DateViolation, IssueViolation, LabelViolation, OrganizationId, ProjectId,
@@ -52,6 +53,8 @@ pub struct IssuesWorld {
     pub edited: Option<Result<KeyedIssue, Rejection>>,
     /// What the last move answered (E4-3).
     pub moved: Option<Result<KeyedIssue, Rejection>>,
+    /// What the last deletion answered (E4-8).
+    pub deleted: Option<Result<(), Rejection>>,
     /// Which of the two answers above came last, so «la operación se
     /// rechaza…» checks the most recent operation.
     pub last: Option<LastOperation>,
@@ -80,6 +83,7 @@ impl Default for IssuesWorld {
             listed: None,
             edited: None,
             moved: None,
+            deleted: None,
             last: None,
             simultaneous: Vec::new(),
             retired: None,
@@ -94,6 +98,7 @@ pub enum LastOperation {
     Listed,
     Edited,
     Moved,
+    Deleted,
 }
 
 /// Why creating an issue was refused: the scenarios say «la operación se
@@ -109,6 +114,7 @@ pub enum Rejection {
     ChangedMeanwhile,
     StatusNotFound,
     StatusRetiring,
+    HasChildren,
     Violation(IssueViolation),
 }
 
@@ -139,6 +145,7 @@ impl Rejection {
             "la tarea cambió mientras tanto" => Self::ChangedMeanwhile,
             "el estado no se encuentra" => Self::StatusNotFound,
             "el estado se está retirando" => Self::StatusRetiring,
+            "la tarea tiene hijas" => Self::HasChildren,
             "una épica no lleva puntos" => Self::Violation(V::EpicWithPoints),
             "el inicio es posterior al vencimiento" => Self::Violation(V::StartAfterDue),
             "la fecha no es válida" => Self::Violation(V::Date(DateViolation::Malformed)),
@@ -189,6 +196,18 @@ impl From<EditIssueError> for Rejection {
             EditIssueError::Violation(violation) => Self::Violation(violation),
             EditIssueError::ChangedMeanwhile => Self::ChangedMeanwhile,
             EditIssueError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<DeleteIssueError> for Rejection {
+    fn from(error: DeleteIssueError) -> Self {
+        match error {
+            DeleteIssueError::NotAllowed => Self::NotAllowed,
+            DeleteIssueError::NotFound => Self::NotFound,
+            DeleteIssueError::IssueNotFound => Self::IssueNotFound,
+            DeleteIssueError::HasChildren => Self::HasChildren,
+            DeleteIssueError::Storage(error) => panic!("storage failed: {error:?}"),
         }
     }
 }

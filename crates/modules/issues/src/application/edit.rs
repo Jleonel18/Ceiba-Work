@@ -228,6 +228,8 @@ where
         let issue = match saved {
             SavedEdit::Saved(issue) => *issue,
             SavedEdit::Stale => return Err(EditIssueError::ChangedMeanwhile),
+            // The parent was deleted since it was read (D48).
+            SavedEdit::ParentGone => return Err(IssueViolation::ParentNotFound.into()),
             // The actor first: whoever lost the right to write learns it
             // rather than a complaint about the assignee.
             SavedEdit::NotAWriter(account) if account == actor => {

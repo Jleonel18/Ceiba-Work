@@ -172,6 +172,10 @@ pub enum Msg {
     IssueEditSubmitted,
     /// A status chosen in the selector of the panel (E4-3).
     IssueStatusChosen(StatusId),
+    /// «Eliminar» in the panel, its confirmation and its cancel (E4-8).
+    IssueDeletePressed,
+    IssueDeleteConfirmed,
+    IssueDeleteCancelled,
     /// «Terminar de quitar» on a column being removed (D42).
     FinishRemovalPressed(StatusId),
     /// The wait of a `Command::Wait` is over.
@@ -250,6 +254,7 @@ pub enum Msg {
     IssueCreated(Ticket, Result<BoardIssue, GatewayError>),
     IssueEdited(Ticket, Result<BoardIssue, GatewayError>),
     IssueMoved(Ticket, Result<BoardIssue, GatewayError>),
+    IssueDeleted(Ticket, Result<(), GatewayError>),
 }
 
 impl Msg {
@@ -334,6 +339,8 @@ pub enum Command {
         StatusId,
         StatusId,
     ),
+    /// Deletes the issue (E4-8).
+    DeleteIssue(Ticket, OrganizationId, ProjectId, IssueId),
     /// Wait `millis` milliseconds, then send `Msg::Waited`. The shell does
     /// it: `perform` has no clock.
     Wait(Ticket, u32),
@@ -385,6 +392,8 @@ pub struct App {
     sent_edits: Vec<(Ticket, ProjectId)>,
     /// The moves of issues on their way, with their project (E4-3).
     sent_moves: Vec<(Ticket, ProjectId)>,
+    /// The deletions of issues on their way, with their project (E4-8).
+    sent_deletes: Vec<(Ticket, ProjectId)>,
 }
 
 impl App {
@@ -417,6 +426,7 @@ impl App {
             sent_issues: Vec::new(),
             sent_edits: Vec::new(),
             sent_moves: Vec::new(),
+            sent_deletes: Vec::new(),
         };
         (app, vec![Command::LoadServer])
     }
@@ -708,6 +718,10 @@ impl App {
             Msg::IssueEdited(ticket, answer) => self.issue_edited(ticket, answer),
             Msg::IssueStatusChosen(status) => self.move_issue(status),
             Msg::IssueMoved(ticket, answer) => self.issue_moved(ticket, answer),
+            Msg::IssueDeletePressed => self.ask_to_delete_issue(),
+            Msg::IssueDeleteCancelled => self.cancel_issue_deletion(),
+            Msg::IssueDeleteConfirmed => self.delete_issue(),
+            Msg::IssueDeleted(ticket, answer) => self.issue_deleted(ticket, answer),
             Msg::UsernameChanged(username) => {
                 if let Screen::Login(form) = &mut self.screen {
                     form.username = username;
