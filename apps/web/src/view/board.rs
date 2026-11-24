@@ -1273,7 +1273,14 @@ fn IssuePanelDialog() -> impl IntoView {
                 .collect::<Vec<_>>()
         })
     };
-    let status_id = move || issue().map(|issue| issue.status.0).unwrap_or_default();
+    // The status stored, set again on the selector whenever a move ends: the
+    // browser already shows the status chosen, and after a refusal the
+    // issue did not change, so reading only the issue would leave the
+    // refused status on screen (E4-3).
+    let status_id = move || {
+        let _ = (moving(), move_notice());
+        issue().map(|issue| issue.status.0).unwrap_or_default()
+    };
     let status_name = move || {
         let issue = issue()?;
         store.project(|page| {
