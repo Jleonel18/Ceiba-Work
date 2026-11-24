@@ -6,7 +6,7 @@ use ceiba_ui::gateway::{
 };
 use ceiba_ui::screens::board::{
     Board, BoardNotice, IssueEditError, IssueEditForm, IssueEditNotice, IssueFormNotice,
-    IssuePanel, IssueTitleError, NewIssueForm, ParentError,
+    IssueMoveNotice, IssuePanel, IssueTitleError, NewIssueForm, ParentError,
 };
 use ceiba_ui::screens::project::{ProjectPage, ProjectView};
 use ceiba_ui::{Msg, Screen};
@@ -707,4 +707,151 @@ fn one_edit_sent(world: &mut UiWorld) {
         .filter(|command| matches!(command, ceiba_ui::Command::EditIssue(..)))
         .count();
     assert_eq!(world.server.edit_requests.borrow().len() + held, 1);
+}
+
+// ---------- moving them (E4-3) ----------
+
+/// The identifier of the column of the board with that name.
+fn column_named(world: &UiWorld, name: &str) -> StatusId {
+    board(world)
+        .columns()
+        .iter()
+        .find(|column| column.name == name)
+        .unwrap_or_else(|| panic!("no column {name:?}"))
+        .id
+        .clone()
+}
+
+fn quoted_names(list: &str) -> Vec<String> {
+    list.split('"')
+        .enumerate()
+        .filter(|(index, _)| index % 2 == 1)
+        .map(|(_, name)| name.to_owned())
+        .collect()
+}
+
+#[then(regex = r#"^el panel ofrece mover la tarea a (.+)$"#)]
+fn offers_statuses(world: &mut UiWorld, list: String) {
+    assert!(page(world).writes(), "the person may not write");
+    let offered: Vec<String> = board(world)
+        .status_options()
+        .iter()
+        .map(|column| column.name.clone())
+        .collect();
+    assert_eq!(offered, quoted_names(&list));
+}
+
+#[then("el panel no ofrece mover la tarea")]
+fn offers_no_move(world: &mut UiWorld) {
+    assert!(!page(world).writes());
+}
+
+#[when(expr = "elige el estado {string} en el panel")]
+async fn chooses_status(world: &mut UiWorld, name: String) {
+    let status = column_named(world, &name);
+    world.send(Msg::IssueStatusChosen(status)).await;
+}
+
+#[then(expr = "se pide mover la tarea {string} de {string} a {string}")]
+fn asked_to_move(world: &mut UiWorld, key: String, from: String, to: String) {
+    let (issue_id, sent_from, sent_to) = world
+        .server
+        .move_requests
+        .borrow()
+        .last()
+        .cloned()
+        .expect("no move was asked for");
+    assert_eq!(issue_id, issue(world, &key).id);
+    assert_eq!(sent_from, column_named(world, &from));
+    assert_eq!(sent_to, column_named(world, &to));
+}
+
+#[then(expr = "la tarjeta {string} está en la columna {string}")]
+fn card_in_column(world: &mut UiWorld, key: String, name: String) {
+    let status = column_named(world, &name);
+    assert_eq!(issue(world, &key).status, status);
+}
+
+#[then("no se envía ninguna petición para mover una tarea")]
+fn no_move_sent(world: &mut UiWorld) {
+    assert!(world.server.move_requests.borrow().is_empty());
+}
+
+#[then("se envió una sola petición para mover una tarea")]
+fn one_move_sent(world: &mut UiWorld) {
+    let held = world
+        .held
+        .iter()
+        .filter(|command| matches!(command, ceiba_ui::Command::MoveIssue(..)))
+        .count();
+    assert_eq!(world.server.move_requests.borrow().len() + held, 1);
+}
+
+#[then("las tareas se han pedido una sola vez")]
+fn issues_asked_once(world: &mut UiWorld) {
+    assert_eq!(world.server.count(Call::ListIssues), 1);
+}
+
+#[when(expr = "otra persona mueve en el servidor la tarea {string} a {string}")]
+fn someone_moves(world: &mut UiWorld, key: String, name: String) {
+    world.server.with_project("PC", |project| {
+        let status = project
+            .workflow
+            .as_ref()
+            .expect("a workflow")
+            .statuses
+            .iter()
+            .find(|column| column.name == name)
+            .expect("the status")
+            .id
+            .clone();
+        let stored = project
+            .issues
+            .iter_mut()
+            .find(|issue| issue.key == key)
+            .expect("the issue");
+        stored.status = status;
+        stored.revision += 1;
+    });
+}
+
+#[given(expr = "que el servidor rechaza el siguiente movimiento de una tarea con {string}")]
+fn refuses_next_move(world: &mut UiWorld, code: String) {
+    world
+        .server
+        .fail_next(Call::MoveIssue, GatewayError::Code(code));
+}
+
+#[given("que el servidor no responde al siguiente movimiento de una tarea")]
+fn move_answer_lost(world: &mut UiWorld) {
+    world.server.lost.borrow_mut().push(Call::MoveIssue);
+}
+
+fn move_notice(world: &UiWorld) -> Option<IssueMoveNotice> {
+    panel(world).move_notice()
+}
+
+#[then("el panel avisa de que alguien movió la tarea")]
+fn sees_moved_meanwhile(world: &mut UiWorld) {
+    assert_eq!(move_notice(world), Some(IssueMoveNotice::ChangedMeanwhile));
+}
+
+#[then("el panel avisa de que ese estado ya no está disponible")]
+fn sees_status_gone(world: &mut UiWorld) {
+    assert_eq!(move_notice(world), Some(IssueMoveNotice::StatusGone));
+}
+
+#[then("el panel avisa de que no sabemos si se movió")]
+fn sees_move_unreachable(world: &mut UiWorld) {
+    assert_eq!(move_notice(world), Some(IssueMoveNotice::Unreachable));
+}
+
+#[then("el panel de la tarea está cerrado")]
+fn panel_closed(world: &mut UiWorld) {
+    assert!(board(world).panel().is_none());
+}
+
+#[then(regex = r"^el proyecto se ha pedido (\d+) veces$")]
+fn project_asked(world: &mut UiWorld, times: usize) {
+    assert_eq!(world.server.count(Call::OpenProject), times);
 }

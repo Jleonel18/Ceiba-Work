@@ -53,6 +53,7 @@ pub enum Call {
     ListIssues,
     CreateIssue,
     EditIssue,
+    MoveIssue,
 }
 
 /// The account of a username, as the fake API names it: `id-<username>`,
@@ -165,6 +166,8 @@ pub struct FakeServer {
     pub issue_requests: RefCell<Vec<NewIssue>>,
     /// Every edit of an issue asked for, refused or not (E4-2).
     pub edit_requests: RefCell<Vec<(IssueId, IssueEdit)>>,
+    /// Every move of an issue asked for, refused or not (E4-3).
+    pub move_requests: RefCell<Vec<(IssueId, StatusId, StatusId)>>,
     /// Every change of a workflow asked for, refused or not (E5-1).
     pub workflow_changes: RefCell<Vec<WorkflowChange>>,
     /// The statuses that have issues: removing one brings it back to the
@@ -1044,6 +1047,51 @@ impl Gateway for FakeServer {
         })?;
         self.answer(Call::EditIssue)?;
         Ok(updated)
+    }
+
+    /// Moves the issue as the server does (D47): only while it is still in
+    /// `from`, and only to a status of the workflow that is not retiring.
+    async fn move_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        from: &StatusId,
+        to: &StatusId,
+    ) -> Result<BoardIssue, GatewayError> {
+        self.move_requests
+            .borrow_mut()
+            .push((issue.clone(), from.clone(), to.clone()));
+        self.enter(Call::MoveIssue)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let moved = self.with_project_id(project, |found| {
+            let column = found
+                .workflow
+                .as_ref()
+                .and_then(|workflow| workflow.statuses.iter().find(|column| column.id == *to))
+                .ok_or_else(|| Self::code("status_not_found"))?;
+            if column.retiring {
+                return Err(Self::code("status_retiring"));
+            }
+            let stored = found
+                .issues
+                .iter_mut()
+                .find(|stored| stored.id == *issue)
+                .ok_or_else(|| Self::code("issue_not_found"))?;
+            if stored.status != *from {
+                return Err(Self::code("changed_meanwhile"));
+            }
+            if stored.status != *to {
+                stored.status = to.clone();
+                stored.revision += 1;
+            }
+            Ok(stored.clone())
+        })?;
+        self.answer(Call::MoveIssue)?;
+        Ok(moved)
     }
 
     async fn workflow(

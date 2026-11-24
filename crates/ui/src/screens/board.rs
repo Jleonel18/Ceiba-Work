@@ -401,6 +401,15 @@ impl Board {
         matches!(&self.workflow, Loadable::Loaded(workflow) if workflow.default_done == *status)
     }
 
+    /// The statuses an issue may move to from its panel (E4-3): every
+    /// column, in order, but the ones being removed (D42, D47).
+    pub fn status_options(&self) -> Vec<&BoardStatus> {
+        self.columns()
+            .iter()
+            .filter(|column| !column.retiring)
+            .collect()
+    }
+
     /// The column is being removed (D42): it only offers to end that.
     pub fn is_retiring(&self, status: &StatusId) -> bool {
         self.column(status).is_some_and(|column| column.retiring)
@@ -855,11 +864,43 @@ pub struct IssuePanel {
     pub(crate) issue: IssueId,
     /// The edit form, while the issue is being edited.
     pub(crate) form: Option<IssueEditForm>,
+    /// A move to another status on its way (E4-3): the selector waits.
+    pub(crate) moving: Option<Ticket>,
+    /// What the last move answered, when it was not the issue moved.
+    pub(crate) move_notice: Option<IssueMoveNotice>,
+}
+
+/// A notice of the status selector of the panel (E4-3, D47).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueMoveNotice {
+    /// `changed_meanwhile`: someone moved it meanwhile; the issues were read
+    /// again and the selector shows where it is now.
+    ChangedMeanwhile,
+    /// `status_retiring` or `status_not_found`: the status is being removed
+    /// or is gone; the board was read again.
+    StatusGone,
+    /// No answer: it may have moved; the issues were read again.
+    Unreachable,
+    Unexpected,
 }
 
 impl IssuePanel {
     pub(crate) fn view(issue: IssueId) -> Self {
-        Self { issue, form: None }
+        Self {
+            issue,
+            form: None,
+            moving: None,
+            move_notice: None,
+        }
+    }
+
+    /// A move of the issue is on its way (E4-3).
+    pub fn is_moving(&self) -> bool {
+        self.moving.is_some()
+    }
+
+    pub fn move_notice(&self) -> Option<IssueMoveNotice> {
+        self.move_notice
     }
 
     pub fn issue(&self) -> &IssueId {

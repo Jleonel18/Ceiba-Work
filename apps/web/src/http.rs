@@ -789,6 +789,23 @@ impl Gateway for HttpGateway {
         });
         read::<IssueBody>(&send("PUT", &path, Some(body.to_string())).await?)?.issue()
     }
+
+    async fn move_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        from: &StatusId,
+        to: &StatusId,
+    ) -> Result<BoardIssue, GatewayError> {
+        let path = format!(
+            "{}/{}/status",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        let body = serde_json::json!({ "from": from.0, "to": to.0 });
+        read::<IssueBody>(&send("PUT", &path, Some(body.to_string())).await?)?.issue()
+    }
 }
 
 /// The issues as the API writes them (D43).

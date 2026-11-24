@@ -170,6 +170,8 @@ pub enum Msg {
     IssueStartDateTyped(String),
     IssueDueDateTyped(String),
     IssueEditSubmitted,
+    /// A status chosen in the selector of the panel (E4-3).
+    IssueStatusChosen(StatusId),
     /// «Terminar de quitar» on a column being removed (D42).
     FinishRemovalPressed(StatusId),
     /// The wait of a `Command::Wait` is over.
@@ -247,6 +249,7 @@ pub enum Msg {
     IssuesLoaded(Ticket, Result<Vec<BoardIssue>, GatewayError>),
     IssueCreated(Ticket, Result<BoardIssue, GatewayError>),
     IssueEdited(Ticket, Result<BoardIssue, GatewayError>),
+    IssueMoved(Ticket, Result<BoardIssue, GatewayError>),
 }
 
 impl Msg {
@@ -322,6 +325,15 @@ pub enum Command {
     LoadIssues(Ticket, OrganizationId, ProjectId),
     CreateIssue(Ticket, OrganizationId, ProjectId, NewIssue),
     EditIssue(Ticket, OrganizationId, ProjectId, IssueId, IssueEdit),
+    /// Moves the issue from the first status to the second (E4-3).
+    MoveIssue(
+        Ticket,
+        OrganizationId,
+        ProjectId,
+        IssueId,
+        StatusId,
+        StatusId,
+    ),
     /// Wait `millis` milliseconds, then send `Msg::Waited`. The shell does
     /// it: `perform` has no clock.
     Wait(Ticket, u32),
@@ -371,6 +383,8 @@ pub struct App {
     /// The edits of an issue sent and not answered yet, with their project
     /// (E4-2), for the same reason.
     sent_edits: Vec<(Ticket, ProjectId)>,
+    /// The moves of issues on their way, with their project (E4-3).
+    sent_moves: Vec<(Ticket, ProjectId)>,
 }
 
 impl App {
@@ -402,6 +416,7 @@ impl App {
             sent_changes: Vec::new(),
             sent_issues: Vec::new(),
             sent_edits: Vec::new(),
+            sent_moves: Vec::new(),
         };
         (app, vec![Command::LoadServer])
     }
@@ -691,6 +706,8 @@ impl App {
             }),
             Msg::IssueEditSubmitted => self.submit_issue_edit(),
             Msg::IssueEdited(ticket, answer) => self.issue_edited(ticket, answer),
+            Msg::IssueStatusChosen(status) => self.move_issue(status),
+            Msg::IssueMoved(ticket, answer) => self.issue_moved(ticket, answer),
             Msg::UsernameChanged(username) => {
                 if let Screen::Login(form) = &mut self.screen {
                     form.username = username;

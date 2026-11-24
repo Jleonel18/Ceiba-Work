@@ -2,7 +2,7 @@
 
 Copia de trabajo de las historias de usuario. **La fuente de verdad es Notion**: página [Historias de Usuario](https://app.notion.com/p/4104345fddd98036971fda297db1437b), dentro de «Jira Open Source». Si las dos difieren, manda Notion: actualiza este archivo en el mismo cambio que lo note.
 
-Última sincronización con Notion: 18 de noviembre de 2026.
+Última sincronización con Notion: 24 de noviembre de 2026.
 
 - Cita siempre el ID de la historia (`E4-3`) en ramas, commits, pull requests y escenarios.
 - La columna «Hecha» marca las historias fusionadas en `develop` con todos sus escenarios en verde.
@@ -18,7 +18,7 @@ El MVP es el recorrido completo de un equipo en el servidor desde el navegador: 
 | S1     | Cuentas y organización | E1-1 a E1-7 (hechas)               | —                                                                                                                                                                                                   |
 | S2     | Proyectos y permisos   | E1-8, E2-1, E2-2, E3-1, E3-2, E3-3 | Módulo `projects`. En E2-1, solo la plantilla Scrum; sus estados por defecto los crea `workflow` a partir de ella en S4 (D24). Kanban y seguimiento de errores llegan después del MVP.               |
 | S3     | Servidor y web base    | E13-3 (inicio; partes 1, 2 y 3 hechas), E3-5, E13-5, E1-11 (hechas) | E13-3 se hace en tres partes (D27): **1)** servidor con PostgreSQL y API de cuentas (E1), con los límites de inicio de sesión (E1-11, D28); **2)** bus de eventos del kernel, entrega duradera de los eventos, API de proyectos (E2, E3) y sacar una vez de sus proyectos a quien ya estaba expulsado (D25); **3)** interfaz web con las pantallas de E1 y E2, cerrada con D36. E3-5 (entrar en un proyecto con su código) va antes de la parte 3, porque el estado vacío de Mis proyectos la ofrece (D33). Después, E13-5: español e inglés. La biblioteca de interfaz es Leptos en modo CSR (D31). Los módulos que usen `CheckProjectPermission` (S4) deciden cómo ligan a ella su guardado (D26); el adaptador HTTP no la usa (D27). |
-| S4     | Tareas y estados       | E5-1, E4-1, E4-2, E4-3, E4-8       | Módulos `issues` y `workflow`, con sus pantallas. En E4-2 se editan todos los campos menos el sprint, que llega en S5, y la versión, que queda fuera del MVP.                                       |
+| S4     | Tareas y estados       | E5-1, E4-1, E4-2, E4-3 (hechas), E4-8 | Módulos `issues` y `workflow`, con sus pantallas. En E4-2 se editan todos los campos menos el sprint, que llega en S5, y la versión, que queda fuera del MVP.                                       |
 | S5     | Colaboración y sprints | E4-4, E4-7, E6-1, E6-2, E6-3       | Módulo `planning`, con el campo sprint de E4-2. En E4-4 entran los comentarios con formato. Las menciones llegan con los avisos (E9).                                                               |
 | S6     | Tablero y backlog      | E5-4, E6-4, E13-3 (cierre)         | En E6-4 entra ordenar el backlog. El panel de épicas llega después del MVP. Al cerrar este sprint, el MVP del servidor está completo.                                                               |
 | S7     | Modo local             | E13-1                              | Escritorio con Tauri 2 sobre SQLite, con las mismas pantallas.                                                                                                                                      |
@@ -72,7 +72,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | ---- | ------------ | --------------------------------------------------------------------------------------------------------------------------------- | ----- |
 | E4-1 | S4           | Como **miembro**, quiero crear épicas, historias, tareas, errores y subtareas.                                                    | ✅     |
 | E4-2 | S4 · parcial | Como **miembro**, quiero editar los campos de una tarea: asignado, prioridad, puntos, sprint, épica, versión, etiquetas y fechas. | ✅     |
-| E4-3 | S4           | Como **miembro**, quiero cambiar el estado de una tarea.                                                                          |       |
+| E4-3 | S4           | Como **miembro**, quiero cambiar el estado de una tarea.                                                                          | ✅     |
 | E4-4 | S5 · parcial | Como **miembro**, quiero comentar con formato y mencionar con @nombre.                                                            |       |
 | E4-5 | —            | Como **miembro**, quiero registrar tiempo trabajado.                                                                              |       |
 | E4-6 | —            | Como **miembro**, quiero adjuntar archivos y ver una vista previa de las imágenes.                                                |       |
