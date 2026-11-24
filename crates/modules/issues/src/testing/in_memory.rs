@@ -171,12 +171,16 @@ impl IssueRepository for InMemoryIssueRepository {
 
     async fn list(&self, project: ProjectId) -> Result<Vec<Issue>, StorageError> {
         yield_now().await;
-        let deleted = self.state().deleted.clone();
-        Ok(self
-            .issues_of(project)
-            .into_iter()
-            .filter(|issue| !deleted.contains(&issue.id()))
-            .collect())
+        // The issues and the deletions under one lock: one snapshot.
+        let state = self.state();
+        let mut issues: Vec<Issue> = state
+            .issues
+            .iter()
+            .filter(|issue| issue.project_id() == project && !state.deleted.contains(&issue.id()))
+            .cloned()
+            .collect();
+        issues.sort_by_key(Issue::number);
+        Ok(issues)
     }
 
     async fn find(&self, issue: IssueId) -> Result<Option<Issue>, StorageError> {

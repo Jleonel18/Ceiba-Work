@@ -159,6 +159,7 @@ impl UiWorld {
                     | Command::ChangeWorkflow(..)
                     | Command::CreateIssue(..)
                     | Command::MoveIssue(..)
+                    | Command::DeleteIssue(..)
             );
             if let Command::Wait(..) = command {
                 self.waits.push_back(command);

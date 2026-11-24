@@ -93,6 +93,21 @@ Característica: Eliminar una tarea desde su panel
     Entonces el panel de la tarea está cerrado
     Y las tareas se han pedido 2 veces
 
+  Escenario: Con el proyecto abierto de nuevo, una eliminación que llega tarde también lee las tareas
+    # Otra persona eliminó la tarea antes de que llegara esta petición: la
+    # respuesta es issue_not_found, y el tablero abierto ahora la mostraba.
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Y que el servidor tarda en responder
+    Cuando abre el proyecto "PC"
+    Y abre la tarea "PC-3"
+    Y pulsa «Eliminar» en la tarea
+    Y confirma la eliminación
+    Y vuelve a Mis proyectos
+    Y abre el proyecto "PC"
+    Y otra persona elimina en el servidor la tarea "PC-3"
+    Y llega la respuesta
+    Entonces el tablero ya no tiene la tarjeta "PC-3"
+
   Escenario: Si ya no puede eliminar, el panel se cierra y se pide el proyecto
     Dado que "pedro.r" ya inició sesión en el navegador
     Y que el servidor rechaza la siguiente eliminación de una tarea con "not_allowed"

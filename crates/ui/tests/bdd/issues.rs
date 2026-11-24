@@ -942,3 +942,10 @@ fn slow_move_answer(world: &mut UiWorld) {
 async fn closes_panel(world: &mut UiWorld) {
     world.send(Msg::IssuePanelClosed).await;
 }
+
+#[when(expr = "otra persona elimina en el servidor la tarea {string}")]
+fn someone_deletes(world: &mut UiWorld, key: String) {
+    world.server.with_project("PC", |project| {
+        project.issues.retain(|issue| issue.key != key);
+    });
+}

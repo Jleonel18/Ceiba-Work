@@ -124,8 +124,10 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
     await page.locator(`.card[aria-label^="${key}-1 "]`).click();
     await page.getByRole('button', { name: 'Eliminar' }).click();
     await page.getByRole('button', { name: 'Sí, eliminar' }).click();
-    await page.waitForSelector('dialog[open] .notice', { timeout: 10000 });
-    check((await page.locator('dialog[open]').innerText()).includes('Esta tarea tiene hijas'), `${tag}: an issue with children is not deleted`);
+    // The confirmation is a notice too: wait for the refusal itself.
+    const refused = await page.locator('dialog[open] .notice', { hasText: 'Esta tarea tiene hijas' })
+      .waitFor({ timeout: 10000 }).then(() => true, () => false);
+    check(refused, `${tag}: an issue with children is not deleted`);
     await page.keyboard.press('Escape');
     await page.waitForSelector('dialog[open]', { state: 'detached' });
     await page.locator(`.card[aria-label^="${key}-3 "]`).click();

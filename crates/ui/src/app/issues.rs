@@ -829,6 +829,7 @@ impl App {
             .as_ref()
             .err()
             .is_none_or(GatewayError::outcome_unknown);
+        let gone = answer.as_ref().err().and_then(GatewayError::code) == Some("issue_not_found");
         let Some(page) = self.project_page_mut() else {
             return Vec::new();
         };
@@ -839,9 +840,10 @@ impl App {
             .is_some_and(|panel| panel.deleting == Some(ticket));
         if !owned {
             // Sent from a page that is gone: the board of the same project
-            // open now may still show the issue.
+            // open now may still show the issue, deleted by this request or
+            // by someone else before it (`issue_not_found`).
             return match sent {
-                Some(project) if may_exist => self.reload_issues_if_open(&project, ticket),
+                Some(project) if may_exist || gone => self.reload_issues_if_open(&project, ticket),
                 _ => Vec::new(),
             };
         }
