@@ -882,6 +882,9 @@ pub struct IssuePanel {
     pub(crate) comment_draft: String,
     /// A comment on its way: the button waits.
     pub(crate) sending_comment: Option<Ticket>,
+    /// The text of the comment on its way: what the box may have become
+    /// since is not answered by it.
+    pub(crate) comment_sent: String,
     /// What the last send answered, when the comment was not stored.
     pub(crate) comment_notice: Option<IssueCommentNotice>,
     /// What is wrong with the text of the box, under it.
@@ -943,6 +946,7 @@ impl IssuePanel {
             comments_loading: None,
             comment_draft: String::new(),
             sending_comment: None,
+            comment_sent: String::new(),
             comment_notice: None,
             comment_error: None,
         }

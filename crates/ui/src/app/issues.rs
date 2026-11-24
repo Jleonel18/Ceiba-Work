@@ -1006,6 +1006,7 @@ impl App {
         let issue = panel.issue.clone();
         let body = panel.comment_draft.clone();
         panel.sending_comment = Some(ticket);
+        panel.comment_sent = body.clone();
         panel.comment_error = None;
         panel.comment_notice = None;
         vec![Command::AddIssueComment(
@@ -1037,11 +1038,12 @@ impl App {
             return Vec::new();
         }
         panel.sending_comment = None;
+        // Whether the box still holds what was sent: what was typed
+        // meanwhile is neither emptied nor blamed for the answer.
+        let unchanged = panel.comment_draft == std::mem::take(&mut panel.comment_sent);
         let comment = match answer {
             Ok(comment) => {
-                // The box is emptied only if it still holds what was sent
-                // (stored as written): what was typed meanwhile stays.
-                if panel.comment_draft == comment.body {
+                if unchanged {
                     panel.comment_draft.clear();
                     panel.comment_error = None;
                 }
@@ -1074,12 +1076,17 @@ impl App {
         }
         match comment.code() {
             // The text is the problem: it stays in the box, with the reason.
+            // Only if the box still holds that text.
             Some("comment_body_missing") => {
-                panel.comment_error = Some(IssueCommentError::Empty);
+                if unchanged {
+                    panel.comment_error = Some(IssueCommentError::Empty);
+                }
                 Vec::new()
             }
             Some("comment_body_too_long") => {
-                panel.comment_error = Some(IssueCommentError::TooLong);
+                if unchanged {
+                    panel.comment_error = Some(IssueCommentError::TooLong);
+                }
                 Vec::new()
             }
             // The role changed: the project is asked for again, and the
