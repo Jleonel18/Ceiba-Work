@@ -5,8 +5,8 @@ use ceiba_ui::gateway::{
     BoardIssue, GatewayError, IssueEdit, IssueId, IssueType, NewIssue, Priority, StatusId,
 };
 use ceiba_ui::screens::board::{
-    Board, BoardNotice, IssueEditError, IssueEditForm, IssueEditNotice, IssueFormNotice,
-    IssueMoveNotice, IssuePanel, IssueTitleError, NewIssueForm, ParentError,
+    Board, BoardNotice, IssueDeleteNotice, IssueEditError, IssueEditForm, IssueEditNotice,
+    IssueFormNotice, IssueMoveNotice, IssuePanel, IssueTitleError, NewIssueForm, ParentError,
 };
 use ceiba_ui::screens::project::{ProjectPage, ProjectView};
 use ceiba_ui::{Msg, Screen};
@@ -854,4 +854,81 @@ fn panel_closed(world: &mut UiWorld) {
 #[then(regex = r"^el proyecto se ha pedido (\d+) veces$")]
 fn project_asked(world: &mut UiWorld, times: usize) {
     assert_eq!(world.server.count(Call::OpenProject), times);
+}
+
+// ---------- deleting them (E4-8) ----------
+
+#[when("pulsa «Eliminar» en la tarea")]
+async fn presses_delete(world: &mut UiWorld) {
+    world.send(Msg::IssueDeletePressed).await;
+}
+
+#[when("confirma la eliminación")]
+async fn confirms_delete(world: &mut UiWorld) {
+    world.send(Msg::IssueDeleteConfirmed).await;
+}
+
+#[when("cancela la eliminación")]
+async fn cancels_delete(world: &mut UiWorld) {
+    world.send(Msg::IssueDeleteCancelled).await;
+}
+
+#[then(regex = r"^el panel (pide|ya no pide|no pide) confirmar la eliminación$")]
+fn asks_to_confirm(world: &mut UiWorld, words: String) {
+    assert_eq!(panel(world).is_confirming_delete(), words == "pide");
+}
+
+#[then("no se envía ninguna petición para eliminar una tarea")]
+fn no_delete_sent(world: &mut UiWorld) {
+    assert!(world.server.delete_requests.borrow().is_empty());
+}
+
+#[then("se envió una sola petición para eliminar una tarea")]
+fn one_delete_sent(world: &mut UiWorld) {
+    let held = world
+        .held
+        .iter()
+        .filter(|command| matches!(command, ceiba_ui::Command::DeleteIssue(..)))
+        .count();
+    assert_eq!(world.server.delete_requests.borrow().len() + held, 1);
+}
+
+#[then(expr = "se pide eliminar la tarea {string}")]
+fn asked_to_delete(world: &mut UiWorld, key: String) {
+    assert_eq!(world.server.delete_requests.borrow().len(), 1);
+    assert_eq!(world.server.deleted_keys.borrow().as_slice(), [key]);
+}
+
+#[then(regex = r#"^el tablero (tiene|ya no tiene) la tarjeta "([^"]*)"$"#)]
+fn board_has_card(world: &mut UiWorld, words: String, key: String) {
+    let shown = board(world).issues().iter().any(|issue| issue.key == key);
+    assert_eq!(shown, words == "tiene");
+}
+
+#[given(expr = "que el servidor rechaza la siguiente eliminación de una tarea con {string}")]
+fn refuses_next_delete(world: &mut UiWorld, code: String) {
+    world
+        .server
+        .fail_next(Call::DeleteIssue, GatewayError::Code(code));
+}
+
+#[given("que el servidor no responde a la siguiente eliminación de una tarea")]
+fn delete_answer_lost(world: &mut UiWorld) {
+    world.server.lost.borrow_mut().push(Call::DeleteIssue);
+}
+
+#[then("el panel avisa de que la tarea tiene hijas")]
+fn sees_has_children(world: &mut UiWorld) {
+    assert_eq!(
+        panel(world).delete_notice(),
+        Some(IssueDeleteNotice::HasChildren)
+    );
+}
+
+#[then("el panel avisa de que no sabemos si se eliminó")]
+fn sees_delete_unreachable(world: &mut UiWorld) {
+    assert_eq!(
+        panel(world).delete_notice(),
+        Some(IssueDeleteNotice::Unreachable)
+    );
 }

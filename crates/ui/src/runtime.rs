@@ -162,6 +162,10 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                 .move_issue(&organization, &project, &issue, &from, &to)
                 .await,
         ),
+        Command::DeleteIssue(ticket, organization, project, issue) => Msg::IssueDeleted(
+            ticket,
+            gateway.delete_issue(&organization, &project, &issue).await,
+        ),
         Command::LoadWorkflow(ticket, organization, project) => {
             Msg::WorkflowLoaded(ticket, gateway.workflow(&organization, &project).await)
         }

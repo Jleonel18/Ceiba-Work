@@ -54,6 +54,7 @@ pub enum Call {
     CreateIssue,
     EditIssue,
     MoveIssue,
+    DeleteIssue,
 }
 
 /// The account of a username, as the fake API names it: `id-<username>`,
@@ -168,6 +169,10 @@ pub struct FakeServer {
     pub edit_requests: RefCell<Vec<(IssueId, IssueEdit)>>,
     /// Every move of an issue asked for, refused or not (E4-3).
     pub move_requests: RefCell<Vec<(IssueId, StatusId, StatusId)>>,
+    /// Every deletion of an issue asked for, refused or not (E4-8).
+    pub delete_requests: RefCell<Vec<IssueId>>,
+    /// The keys of the issues deleted, in order (E4-8).
+    pub deleted_keys: RefCell<Vec<String>>,
     /// Every change of a workflow asked for, refused or not (E5-1).
     pub workflow_changes: RefCell<Vec<WorkflowChange>>,
     /// The statuses that have issues: removing one brings it back to the
@@ -1092,6 +1097,40 @@ impl Gateway for FakeServer {
         })?;
         self.answer(Call::MoveIssue)?;
         Ok(moved)
+    }
+
+    /// Deletes the issue as the server does (D48): not while an issue has
+    /// it as parent.
+    async fn delete_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<(), GatewayError> {
+        self.delete_requests.borrow_mut().push(issue.clone());
+        self.enter(Call::DeleteIssue)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        self.with_project_id(project, |found| {
+            let index = found
+                .issues
+                .iter()
+                .position(|stored| stored.id == *issue)
+                .ok_or_else(|| Self::code("issue_not_found"))?;
+            if found
+                .issues
+                .iter()
+                .any(|child| child.parent.as_ref() == Some(issue))
+            {
+                return Err(Self::code("issue_has_children"));
+            }
+            let removed = found.issues.remove(index);
+            self.deleted_keys.borrow_mut().push(removed.key);
+            Ok(())
+        })?;
+        self.answer(Call::DeleteIssue)
     }
 
     async fn workflow(

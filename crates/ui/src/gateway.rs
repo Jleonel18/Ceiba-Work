@@ -624,4 +624,13 @@ pub trait Gateway {
         from: &StatusId,
         to: &StatusId,
     ) -> Result<BoardIssue, GatewayError>;
+
+    /// `DELETE /organizations/{org}/projects/{project}/issues/{issue}`
+    /// (E4-8): answers 204 once the issue is deleted.
+    async fn delete_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<(), GatewayError>;
 }

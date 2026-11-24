@@ -868,6 +868,22 @@ pub struct IssuePanel {
     pub(crate) moving: Option<Ticket>,
     /// What the last move answered, when it was not the issue moved.
     pub(crate) move_notice: Option<IssueMoveNotice>,
+    /// «Eliminar» was pressed and the confirmation is shown (E4-8).
+    pub(crate) confirming_delete: bool,
+    /// A deletion on its way: the panel waits.
+    pub(crate) deleting: Option<Ticket>,
+    /// What the last deletion answered, when the issue was not deleted.
+    pub(crate) delete_notice: Option<IssueDeleteNotice>,
+}
+
+/// A notice of the deletion of an issue, in its panel (E4-8, D48).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueDeleteNotice {
+    /// `issue_has_children`: delete its children or move them first.
+    HasChildren,
+    /// No answer: it may have been deleted; the issues were read again.
+    Unreachable,
+    Unexpected,
 }
 
 /// A notice of the status selector of the panel (E4-3, D47).
@@ -891,7 +907,31 @@ impl IssuePanel {
             form: None,
             moving: None,
             move_notice: None,
+            confirming_delete: false,
+            deleting: None,
+            delete_notice: None,
         }
+    }
+
+    /// The confirmation of a deletion is shown (E4-8).
+    pub fn is_confirming_delete(&self) -> bool {
+        self.confirming_delete
+    }
+
+    /// A deletion of the issue is on its way.
+    pub fn is_deleting(&self) -> bool {
+        self.deleting.is_some()
+    }
+
+    pub fn delete_notice(&self) -> Option<IssueDeleteNotice> {
+        self.delete_notice
+    }
+
+    /// Something of the issue is on its way: an edit, a move or a deletion.
+    pub(crate) fn is_busy(&self) -> bool {
+        self.is_moving()
+            || self.is_deleting()
+            || self.form.as_ref().is_some_and(IssueEditForm::is_sending)
     }
 
     /// A move of the issue is on its way (E4-3).

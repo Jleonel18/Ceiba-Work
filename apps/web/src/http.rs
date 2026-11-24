@@ -806,6 +806,20 @@ impl Gateway for HttpGateway {
         let body = serde_json::json!({ "from": from.0, "to": to.0 });
         read::<IssueBody>(&send("PUT", &path, Some(body.to_string())).await?)?.issue()
     }
+
+    async fn delete_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<(), GatewayError> {
+        let path = format!(
+            "{}/{}",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        send("DELETE", &path, None).await.map(|_| ())
+    }
 }
 
 /// The issues as the API writes them (D43).
