@@ -161,7 +161,7 @@ fn with_session<P: IssuePorts>() -> Router<AppState<P>> {
         )
         .route(
             "/organizations/{org}/projects/{project}/issues/{issue}",
-            put(issues::edit::<P>),
+            put(issues::edit::<P>).delete(issues::delete::<P>),
         )
         .route(
             "/organizations/{org}/projects/{project}/issues/{issue}/status",

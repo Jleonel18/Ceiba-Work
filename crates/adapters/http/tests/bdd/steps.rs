@@ -2951,3 +2951,73 @@ async fn stored_issue_in_status(
         .clone();
     assert_eq!(issue["status_id"], json!(status));
 }
+
+// Deleting issues (E4-8, D48)
+
+async fn delete_issue(world: &mut HttpWorld, username: &str, path: String) -> Answer {
+    send_from(world, username, Call::new(Method::DELETE, path)).await
+}
+
+#[when(expr = "{string} elimina en el proyecto {string} la tarea {string}")]
+async fn deletes_issue(world: &mut HttpWorld, username: String, key: String, issue_key: String) {
+    let path = issue_path(world, &key, &issue_key);
+    world.last = Some(delete_issue(world, &username, path).await);
+}
+
+#[given(expr = "que {string} eliminó en el proyecto {string} la tarea {string}")]
+async fn deleted_issue(world: &mut HttpWorld, username: String, key: String, issue_key: String) {
+    let path = issue_path(world, &key, &issue_key);
+    let answer = delete_issue(world, &username, path).await;
+    assert_eq!(answer.status, 204, "{}", answer.text);
+}
+
+#[when(expr = "{string} elimina en el proyecto {string} la tarea con el identificador {string}")]
+async fn deletes_issue_with_id(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    issue_id: String,
+) {
+    let path = format!("{}/{}", issues_path(world, &key), issue_id);
+    world.last = Some(delete_issue(world, &username, path).await);
+}
+
+#[given(
+    expr = "que {string} creó en el proyecto {string} una historia de la épica {string} con el título {string}"
+)]
+async fn created_story_of(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    epic: String,
+    title: String,
+) {
+    let body = json!({
+        "type": "story",
+        "title": title,
+        "parent_id": issue_id_of(world, &epic),
+    });
+    let answer = create_issue(world, &username, &key, body).await;
+    assert_eq!(answer.status, 201, "{}", answer.text);
+}
+
+#[then(expr = "el proyecto {string} ya no tiene la tarea {string}")]
+async fn project_lacks_issue(world: &mut HttpWorld, key: String, issue_key: String) {
+    let deleted = last(world);
+    assert!(
+        deleted.text.is_empty(),
+        "a 204 has no body: {}",
+        deleted.text
+    );
+    let call = Call::new(Method::GET, issues_path(world, &key));
+    let answer = send_from(world, "luis", call).await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+    let json = answer.json.expect("a JSON body");
+    let keys: Vec<&str> = json["issues"]
+        .as_array()
+        .expect("a list of issues")
+        .iter()
+        .map(|issue| issue["key"].as_str().expect("a key"))
+        .collect();
+    assert!(!keys.contains(&issue_key.as_str()), "{keys:?}");
+}
