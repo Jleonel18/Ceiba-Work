@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use ceiba_issues::application::ports::{
     EventPublisher, InitialStatus, IssueAction, IssueRepository as _, ProjectAccess,
-    ProjectPermission, ProjectWriters, StorageError,
+    ProjectPermission, ProjectWriters, StatusInWorkflow, StorageError, WorkflowStatus,
 };
 use ceiba_issues::domain::{
     AccountId, IssueEvent, OrganizationId, ProjectId, ProjectKey, RetirementMark, Status, StatusId,
@@ -175,6 +175,8 @@ pub struct FakeWorkflows {
     /// When set, the status is retired while the next read is under way.
     retire_during_read:
         Mutex<Option<(InMemoryIssueRepository, ProjectId, StatusId, RetirementMark)>>,
+    /// The statuses the workflow module marked as retiring (D42).
+    retiring: Mutex<HashSet<(ProjectId, StatusId)>>,
 }
 
 impl FakeWorkflows {
@@ -184,7 +186,14 @@ impl FakeWorkflows {
             clock,
             answers_at: Mutex::default(),
             retire_during_read: Mutex::default(),
+            retiring: Mutex::default(),
         }
+    }
+
+    /// The workflow module marks the status as retiring (D42): no read
+    /// offers it to new issues any more.
+    pub fn mark_retiring(&self, project: ProjectId, status: StatusId) {
+        self.retiring.lock().unwrap().insert((project, status));
     }
 
     /// While the next read of the workflow is under way, the workflow module
@@ -287,6 +296,34 @@ impl InitialStatus for FakeWorkflows {
     }
 }
 
+/// What the query of the workflow module answers about a status of a
+/// project (D47).
+impl WorkflowStatus for FakeWorkflows {
+    async fn find(
+        &self,
+        project: ProjectId,
+        status: StatusId,
+    ) -> Result<StatusInWorkflow, StorageError> {
+        let found = self
+            .workflows
+            .lock()
+            .unwrap()
+            .get(&project)
+            .and_then(|statuses| {
+                statuses
+                    .iter()
+                    .find(|(candidate, _)| candidate.id == status)
+                    .map(|(candidate, _)| candidate.clone())
+            });
+        let retiring = self.retiring.lock().unwrap().contains(&(project, status));
+        Ok(match found {
+            Some(status) if retiring => StatusInWorkflow::Retiring(status),
+            Some(status) => StatusInWorkflow::Offered(status),
+            None => StatusInWorkflow::Missing,
+        })
+    }
+}
+
 impl FakeWorkflows {
     fn read(&self, project: ProjectId) -> Option<Status> {
         self.workflows
@@ -294,9 +331,12 @@ impl FakeWorkflows {
             .unwrap()
             .get(&project)
             .map(|statuses| {
+                let retiring = self.retiring.lock().unwrap();
                 statuses
                     .iter()
-                    .find(|(_, group)| *group == Group::ToDo)
+                    .find(|(status, group)| {
+                        *group == Group::ToDo && !retiring.contains(&(project, status.id))
+                    })
                     .map(|(status, _)| status.clone())
                     .expect("a workflow always has a to-do status")
             })

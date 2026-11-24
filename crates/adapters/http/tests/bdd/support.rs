@@ -21,7 +21,7 @@ use ceiba_identity::testing::{
 };
 use ceiba_integration::{
     IdentityOrganizationAccess, IssuesStatusRetirement, ProjectsIssueAccess,
-    ProjectsWorkflowAccess, WorkflowInitialStatus,
+    ProjectsWorkflowAccess, WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, StorageError as IssueStorageError,
@@ -201,6 +201,7 @@ impl IssueEventPublisher for RecordingIssueEvents {
 /// `ceiba-integration` over the same in-memory repositories (D40, D43).
 pub type TestIssueAccess = ProjectsIssueAccess<InMemoryProjectRepository, TestAccess>;
 pub type TestInitialStatus = WorkflowInitialStatus<InMemoryWorkflowRepository>;
+pub type TestWorkflowStatus = WorkflowStatuses<InMemoryWorkflowRepository>;
 
 /// What workflow asks of issues while removing a status: the bridge of
 /// `ceiba-integration` over in-memory issues (D42).
@@ -392,6 +393,7 @@ pub struct TestPorts {
     pub workflow_events: RecordingWorkflowEvents,
     pub issue_access: TestIssueAccess,
     pub initial_status: TestInitialStatus,
+    pub workflow_status: TestWorkflowStatus,
     pub issue_events: RecordingIssueEvents,
 }
 
@@ -409,6 +411,7 @@ impl Default for TestPorts {
         let workflows = InMemoryWorkflowRepository::new();
         let issue_access = ProjectsIssueAccess::new(projects.clone(), access.clone());
         let initial_status = WorkflowInitialStatus::new(workflows.clone());
+        let workflow_status = WorkflowStatuses::new(workflows.clone());
         Self {
             accounts,
             organizations,
@@ -433,6 +436,7 @@ impl Default for TestPorts {
             workflow_events: RecordingWorkflowEvents::default(),
             issue_access,
             initial_status,
+            workflow_status,
             issue_events: RecordingIssueEvents::default(),
         }
     }
@@ -534,6 +538,7 @@ impl IssuePorts for TestPorts {
     type Issues = InMemoryIssueRepository;
     type IssueAccess = TestIssueAccess;
     type InitialStatus = TestInitialStatus;
+    type WorkflowStatus = TestWorkflowStatus;
     type IssueEvents = RecordingIssueEvents;
 
     fn issues(&self) -> &Self::Issues {
@@ -544,6 +549,9 @@ impl IssuePorts for TestPorts {
     }
     fn initial_status(&self) -> &Self::InitialStatus {
         &self.initial_status
+    }
+    fn workflow_status(&self) -> &Self::WorkflowStatus {
+        &self.workflow_status
     }
     fn issue_events(&self) -> &Self::IssueEvents {
         &self.issue_events

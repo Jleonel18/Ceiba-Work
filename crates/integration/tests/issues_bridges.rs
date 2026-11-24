@@ -6,12 +6,14 @@
 
 use ceiba_integration::{
     PROJECT_WRITERS, ProjectWritersReaction, ProjectsIssueAccess, WorkflowInitialStatus,
+    WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
-    InitialStatus, IssueAction, ProjectAccess, ProjectPermission, ProjectWriters,
+    InitialStatus, IssueAction, ProjectAccess, ProjectPermission, ProjectWriters, StatusInWorkflow,
+    WorkflowStatus,
 };
 use ceiba_issues::domain::{
-    AccountId, OrganizationId as IssuesOrganizationId, ProjectId, ProjectKey,
+    AccountId, OrganizationId as IssuesOrganizationId, ProjectId, ProjectKey, Status,
 };
 use ceiba_issues::testing::InMemoryIssueRepository;
 use ceiba_kernel::EventHandler;
@@ -27,8 +29,9 @@ use ceiba_projects::domain::{
 use ceiba_projects::testing::InMemoryProjectRepository;
 use ceiba_workflow::application::ports::WorkflowRepository;
 use ceiba_workflow::domain::{
-    AccountId as WorkflowAccountId, OrganizationId as WorkflowOrganizationId,
-    ProjectId as WorkflowProjectId, Workflow, WorkflowTemplate,
+    AccountId as WorkflowAccountId, Change, OrganizationId as WorkflowOrganizationId,
+    ProjectId as WorkflowProjectId, StatusCategory, StatusId as WorkflowStatusId, Workflow,
+    WorkflowTemplate,
 };
 use ceiba_workflow::testing::InMemoryWorkflowRepository;
 use futures::executor::block_on;
@@ -155,6 +158,73 @@ fn a_new_issue_starts_in_the_first_to_do_status_of_the_workflow() {
         let status = statuses.of(issues_project).await.unwrap().unwrap();
         assert_eq!(status.name, "To do");
         assert_eq!(status.id.as_id(), workflow.initial_status().id().as_id());
+    });
+}
+
+#[test]
+fn a_status_is_offered_retiring_or_missing_as_the_workflow_says() {
+    block_on(async {
+        let workflows = InMemoryWorkflowRepository::new();
+        let project = WorkflowProjectId::new(new_id());
+        let statuses = WorkflowStatuses::new(workflows.clone());
+        let issues_project = ProjectId::new(project.as_id());
+        let unknown = ceiba_issues::domain::StatusId::new(new_id());
+        // Not prepared yet.
+        assert_eq!(
+            statuses.find(issues_project, unknown).await.unwrap(),
+            StatusInWorkflow::Missing
+        );
+        let (mut workflow, event) = Workflow::from_template(
+            project,
+            WorkflowOrganizationId::new(new_id()),
+            WorkflowTemplate::Scrum,
+            Language::English,
+            new_id,
+            new_id(),
+            WorkflowAccountId::new(new_id()),
+            now(),
+        );
+        let change = || Change {
+            event_id: new_id(),
+            actor: WorkflowAccountId::new(new_id()),
+            now: now(),
+        };
+        // A second to-do status, so that one can be removed (D37).
+        let review = WorkflowStatusId::new(new_id());
+        let added = workflow
+            .add_status(review, "Review", StatusCategory::ToDo, change())
+            .unwrap();
+        let retiring = workflow.begin_removal(review, change()).unwrap();
+        workflows
+            .save_new(&workflow, &[event, added, retiring])
+            .await
+            .unwrap();
+        let initial = workflow.initial_status();
+        let as_issues = |id: WorkflowStatusId| ceiba_issues::domain::StatusId::new(id.as_id());
+        assert_eq!(
+            statuses
+                .find(issues_project, as_issues(initial.id()))
+                .await
+                .unwrap(),
+            StatusInWorkflow::Offered(Status {
+                id: as_issues(initial.id()),
+                name: "To do".to_owned(),
+            })
+        );
+        assert_eq!(
+            statuses
+                .find(issues_project, as_issues(review))
+                .await
+                .unwrap(),
+            StatusInWorkflow::Retiring(Status {
+                id: as_issues(review),
+                name: "Review".to_owned(),
+            })
+        );
+        assert_eq!(
+            statuses.find(issues_project, unknown).await.unwrap(),
+            StatusInWorkflow::Missing
+        );
     });
 }
 

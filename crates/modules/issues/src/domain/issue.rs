@@ -453,6 +453,21 @@ impl Issue {
         }
     }
 
+    /// The issue in another status, at its next revision, with every other
+    /// field as it is (E4-3). Only a planned move calls it
+    /// ([`super::IssueTransition::applied_to`]), which checks first that the
+    /// issue is still in the status it leaves. It is updated at `now`, the
+    /// moment the move was planned, unless an edit saved after that moment
+    /// is already stored: the last update never goes back in time.
+    pub(super) fn moved(&self, status: StatusId, now: Timestamp) -> Self {
+        Self {
+            status_id: status,
+            updated_at: now.max(self.updated_at),
+            revision: self.revision + 1,
+            ..self.clone()
+        }
+    }
+
     /// Rebuilds an issue already stored, as an adapter reads it. It does not
     /// check the rules again: they were checked when it was created.
     #[allow(clippy::too_many_arguments)]

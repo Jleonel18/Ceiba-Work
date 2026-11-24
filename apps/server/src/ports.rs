@@ -8,7 +8,7 @@ use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublishe
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
     IdentityOrganizationAccess, IssuesStatusRetirement, ProjectsIssueAccess,
-    ProjectsWorkflowAccess, WorkflowInitialStatus,
+    ProjectsWorkflowAccess, WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssuesEventPublisher, StorageError as IssuesStorageError,
@@ -111,6 +111,7 @@ type PostgresStatusRetirement = IssuesStatusRetirement<PostgresIssueRepository>;
 type PostgresIssueAccess =
     ProjectsIssueAccess<PostgresProjectRepository, PostgresOrganizationAccess>;
 type PostgresInitialStatus = WorkflowInitialStatus<PostgresWorkflowRepository>;
+type PostgresWorkflowStatus = WorkflowStatuses<PostgresWorkflowRepository>;
 
 /// The server's ports: PostgreSQL, Argon2id kept off the async workers, the
 /// random source of the system and its clock.
@@ -130,6 +131,7 @@ pub struct ServerPorts {
     issues: PostgresIssueRepository,
     issue_access: PostgresIssueAccess,
     initial_status: PostgresInitialStatus,
+    workflow_status: PostgresWorkflowStatus,
     hasher: YieldingPasswordHasher<Argon2idPasswordHasher>,
     tokens: RandomSessionTokens,
     team_codes: RandomTeamCodeGenerator,
@@ -173,6 +175,7 @@ impl ServerPorts {
                 )
             },
             initial_status: WorkflowInitialStatus::new(storage.workflows()),
+            workflow_status: WorkflowStatuses::new(storage.workflows()),
             hasher: YieldingPasswordHasher::new(Argon2idPasswordHasher::default()),
             tokens: RandomSessionTokens,
             team_codes: RandomTeamCodeGenerator,
@@ -283,6 +286,7 @@ impl IssuePorts for ServerPorts {
     type Issues = PostgresIssueRepository;
     type IssueAccess = PostgresIssueAccess;
     type InitialStatus = PostgresInitialStatus;
+    type WorkflowStatus = PostgresWorkflowStatus;
     type IssueEvents = DeliveryWaker;
 
     fn issues(&self) -> &Self::Issues {
@@ -293,6 +297,9 @@ impl IssuePorts for ServerPorts {
     }
     fn initial_status(&self) -> &Self::InitialStatus {
         &self.initial_status
+    }
+    fn workflow_status(&self) -> &Self::WorkflowStatus {
+        &self.workflow_status
     }
     fn issue_events(&self) -> &Self::IssueEvents {
         &self.events

@@ -11,7 +11,9 @@ mod support;
 use std::collections::HashMap;
 
 use ceiba_issues::application::ports::StorageError;
-use ceiba_issues::application::{CreateIssueError, EditIssueError, KeyedIssue, ListIssuesError};
+use ceiba_issues::application::{
+    CreateIssueError, EditIssueError, KeyedIssue, ListIssuesError, TransitionIssueError,
+};
 use ceiba_issues::domain::{
     AccountId, DateViolation, IssueViolation, LabelViolation, OrganizationId, ProjectId,
     RetireAnswer, TitleViolation,
@@ -48,6 +50,8 @@ pub struct IssuesWorld {
     pub listed: Option<Result<Vec<KeyedIssue>, Rejection>>,
     /// What the last edit answered (E4-2).
     pub edited: Option<Result<KeyedIssue, Rejection>>,
+    /// What the last move answered (E4-3).
+    pub moved: Option<Result<KeyedIssue, Rejection>>,
     /// Which of the two answers above came last, so «la operación se
     /// rechaza…» checks the most recent operation.
     pub last: Option<LastOperation>,
@@ -75,6 +79,7 @@ impl Default for IssuesWorld {
             created: None,
             listed: None,
             edited: None,
+            moved: None,
             last: None,
             simultaneous: Vec::new(),
             retired: None,
@@ -88,6 +93,7 @@ pub enum LastOperation {
     Created,
     Listed,
     Edited,
+    Moved,
 }
 
 /// Why creating an issue was refused: the scenarios say «la operación se
@@ -101,6 +107,8 @@ pub enum Rejection {
     IssueNotFound,
     AssigneeNotAllowed,
     ChangedMeanwhile,
+    StatusNotFound,
+    StatusRetiring,
     Violation(IssueViolation),
 }
 
@@ -129,6 +137,8 @@ impl Rejection {
             "la tarea no se encuentra" => Self::IssueNotFound,
             "el asignado no puede escribir" => Self::AssigneeNotAllowed,
             "la tarea cambió mientras tanto" => Self::ChangedMeanwhile,
+            "el estado no se encuentra" => Self::StatusNotFound,
+            "el estado se está retirando" => Self::StatusRetiring,
             "una épica no lleva puntos" => Self::Violation(V::EpicWithPoints),
             "el inicio es posterior al vencimiento" => Self::Violation(V::StartAfterDue),
             "la fecha no es válida" => Self::Violation(V::Date(DateViolation::Malformed)),
@@ -179,6 +189,20 @@ impl From<EditIssueError> for Rejection {
             EditIssueError::Violation(violation) => Self::Violation(violation),
             EditIssueError::ChangedMeanwhile => Self::ChangedMeanwhile,
             EditIssueError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<TransitionIssueError> for Rejection {
+    fn from(error: TransitionIssueError) -> Self {
+        match error {
+            TransitionIssueError::NotAllowed => Self::NotAllowed,
+            TransitionIssueError::NotFound => Self::NotFound,
+            TransitionIssueError::IssueNotFound => Self::IssueNotFound,
+            TransitionIssueError::StatusNotFound => Self::StatusNotFound,
+            TransitionIssueError::StatusRetiring => Self::StatusRetiring,
+            TransitionIssueError::ChangedMeanwhile => Self::ChangedMeanwhile,
+            TransitionIssueError::Storage(error) => panic!("storage failed: {error:?}"),
         }
     }
 }

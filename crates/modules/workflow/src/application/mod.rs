@@ -9,6 +9,7 @@
 
 mod authorization;
 mod configure;
+mod find_status;
 mod initial_status;
 pub mod ports;
 mod prepare;
@@ -16,6 +17,7 @@ mod removal;
 mod view;
 
 pub use configure::{ConfigureWorkflow, ConfigureWorkflowError, WorkflowChange};
+pub use find_status::FindStatus;
 pub use initial_status::FindInitialStatus;
 pub use prepare::{PrepareProjectWorkflow, ProjectCreatedNotice};
 pub use removal::{

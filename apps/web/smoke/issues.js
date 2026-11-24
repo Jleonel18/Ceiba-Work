@@ -1,10 +1,12 @@
-// Browser smoke test of the issues on the board (E4-1, D44), on the mounted
+// Browser smoke test of the issues on the board (E4-1, D44) and of moving one
+// from the status selector of its panel (E4-3, D47), on the mounted
 // page, at the width of a computer (1280 × 800) and of a phone (390 × 844).
 //
 // It checks what the scenarios of `ceiba-ui` cannot: that the modal of a new
 // issue opens, stays inside the screen and creates the issue against the
 // real server, that the card shows up in the first to-do column with its
-// key, and that a subtask shows its parent.
+// key, that a subtask shows its parent, and that choosing another status in
+// the panel moves the card to that column and survives a reload.
 //
 // Needs a server on a new, empty database, serving the built interface, as
 // `board.js` does (see there); it founds the organization itself, so it runs
@@ -81,10 +83,40 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
     check(width, `${tag}: the page does not scroll sideways`);
     await page.screenshot({ path: `${OUT}/issues-board-${tag}.png` });
 
-    // After reading again, the issues are still there.
+    // Moving the story from the status selector of its panel (E4-3).
+    await page.locator(`.card[aria-label^="${key}-2 "]`).click();
+    await page.waitForSelector('dialog[open] #issue-status');
+    const statuses = await page.$$eval('#issue-status option', (options) => options.map((o) => o.textContent.trim()));
+    check(JSON.stringify(statuses) === JSON.stringify(['Por hacer', 'En curso', 'Hecho']), `${tag}: the panel offers every status (${statuses})`);
+    const doing = await page.locator('#issue-status option', { hasText: 'En curso' }).getAttribute('value');
+    // A move the server refuses: the selector goes back to the status stored.
+    const toDo = await page.locator('#issue-status').inputValue();
+    await page.route('**/issues/*/status', (route) => route.fulfill({
+      status: 409, contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'status_retiring', message: 'retiring' } }),
+    }), { times: 1 });
+    await page.selectOption('#issue-status', doing);
+    await page.waitForSelector('dialog[open] .notice');
+    await page.waitForLoadState('networkidle');
+    check((await page.locator('#issue-status').inputValue()) === toDo, `${tag}: a refused move shows the status stored again`);
+    await page.selectOption('#issue-status', doing);
+    await page.waitForFunction(() => !document.querySelector('#issue-status:disabled'));
+    await page.waitForLoadState('networkidle');
+    const panel = await page.locator('dialog[open]').boundingBox();
+    const screen = page.viewportSize();
+    check(panel.x >= 0 && panel.x + panel.width <= screen.width, `${tag}: the panel is inside the screen`);
+    check((await page.locator('#issue-status').inputValue()) === doing, `${tag}: the selector shows the new status`);
+    await page.screenshot({ path: `${OUT}/issues-move-${tag}.png` });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('dialog[open]', { state: 'detached' });
+    check(JSON.stringify(await cards(page, 'En curso')) === JSON.stringify([`${key}-2`]), `${tag}: the card moved to «En curso»`);
+    check(JSON.stringify(await cards(page, 'Por hacer')) === JSON.stringify([`${key}-1`, `${key}-3`]), `${tag}: «Por hacer» keeps the others`);
+
+    // After reading again, the issues are still there, and the move too.
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll('.card').length === 3);
     check(true, `${tag}: the issues survive a reload`);
+    check(JSON.stringify(await cards(page, 'En curso')) === JSON.stringify([`${key}-2`]), `${tag}: the move survives a reload`);
     check(errors.length === 0, `${tag}: no errors on the page ${errors.join(' | ')}`);
     await context.close();
   }

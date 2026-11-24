@@ -1,14 +1,15 @@
-//! The issues on the board of a project: its cards, and the modal that
-//! creates one (E4-1, D44).
+//! The issues on the board of a project: its cards, the modal that creates
+//! one (E4-1, D44), the panel that edits one (E4-2) and its status selector
+//! (E4-3).
 
 use super::{App, Command, Screen, Ticket};
 use crate::gateway::{
-    BoardIssue, GatewayError, IssueEdit, IssueId, IssueType, NewIssue, ProjectId,
+    BoardIssue, GatewayError, IssueEdit, IssueId, IssueType, NewIssue, ProjectId, StatusId,
 };
 use crate::screens::account::Loadable;
 use crate::screens::board::{
-    IssueEditError, IssueEditForm, IssueEditNotice, IssueFormNotice, IssuePanel, IssueTitleError,
-    NewIssueForm, ParentError,
+    IssueEditError, IssueEditForm, IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanel,
+    IssueTitleError, NewIssueForm, ParentError,
 };
 use crate::screens::project::ProjectView;
 
@@ -587,6 +588,170 @@ impl App {
                 if form.error.is_none() {
                     form.notice = Some(IssueEditNotice::Unexpected);
                 }
+                Vec::new()
+            }
+        }
+    }
+
+    // The status selector of the panel (E4-3, D47)
+
+    /// Moves the issue of the panel to `to`, from the status the panel shows,
+    /// if the person may write in the project, nothing else is on its way and
+    /// `to` is offered: once, never again by itself.
+    pub(super) fn move_issue(&mut self, to: StatusId) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        if !page.writes() {
+            return Vec::new();
+        }
+        let project = page.project.id.clone();
+        let board = &mut page.board;
+        let Some(panel) = board.panel.as_ref() else {
+            return Vec::new();
+        };
+        if panel.is_moving() || panel.is_editing() {
+            return Vec::new();
+        }
+        let Some(issue) = board.issue(&panel.issue).cloned() else {
+            return Vec::new();
+        };
+        let offered = board.status_options().iter().any(|column| column.id == to);
+        if !offered || issue.status == to {
+            return Vec::new();
+        }
+        if let Some(panel) = board.panel.as_mut() {
+            panel.moving = Some(ticket);
+            panel.move_notice = None;
+        }
+        self.sent_moves
+            .retain(|(sent, _)| sent.0 > self.session_began);
+        self.sent_moves.push((ticket, project.clone()));
+        vec![Command::MoveIssue(
+            ticket,
+            organization,
+            project,
+            issue.id,
+            issue.status,
+            to,
+        )]
+    }
+
+    pub(super) fn issue_moved(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<BoardIssue, GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let sent = self
+            .sent_moves
+            .iter()
+            .position(|(sent, _)| *sent == ticket)
+            .map(|index| self.sent_moves.remove(index).1);
+        let may_exist = answer
+            .as_ref()
+            .err()
+            .is_none_or(GatewayError::outcome_unknown);
+        let moved_meanwhile =
+            answer.as_ref().err().and_then(GatewayError::code) == Some("changed_meanwhile");
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let owned = page
+            .board
+            .panel
+            .as_ref()
+            .is_some_and(|panel| panel.moving == Some(ticket));
+        if !owned {
+            // Sent from a panel or a page that is gone: the board of the
+            // same project open now may show the issue where it was, or
+            // where it was before someone else moved it (`changed_meanwhile`).
+            return match sent {
+                Some(project) if may_exist || moved_meanwhile => {
+                    self.reload_issues_if_open(&project, ticket)
+                }
+                _ => Vec::new(),
+            };
+        }
+        if let Some(panel) = page.board.panel.as_mut() {
+            panel.moving = None;
+        }
+        let error = match answer {
+            Ok(issue) => {
+                // The card goes to its column without reading the board; a
+                // read started before the move would show it where it was,
+                // so it is left behind and asked again (D47).
+                let stale = page.board.issues_loading.take().is_some();
+                // A read that already brought a later revision of the issue
+                // is kept: the answer of the move is older than it.
+                if let Loadable::Loaded(issues) = &mut page.board.issues
+                    && let Some(known) = issues.iter_mut().find(|known| known.id == issue.id)
+                    && known.revision <= issue.revision
+                {
+                    *known = issue;
+                }
+                return if stale {
+                    self.load_issues()
+                } else {
+                    Vec::new()
+                };
+            }
+            Err(error) => error,
+        };
+        let notice = |page: &mut crate::screens::project::ProjectPage, notice| {
+            if let Some(panel) = page.board.panel.as_mut() {
+                panel.move_notice = Some(notice);
+            }
+        };
+        // It may have moved: never sent again by itself; the issues are read
+        // to show where it is.
+        if error.outcome_unknown() {
+            notice(
+                page,
+                match error {
+                    GatewayError::Unreachable => IssueMoveNotice::Unreachable,
+                    GatewayError::Code(_) => IssueMoveNotice::Unexpected,
+                },
+            );
+            return self.load_issues();
+        }
+        match error.code() {
+            // Someone moved it meanwhile: the selector shows where it is
+            // once the issues are read again.
+            Some("changed_meanwhile") => {
+                notice(page, IssueMoveNotice::ChangedMeanwhile);
+                self.load_issues()
+            }
+            // The status is being removed or is gone: the board is read
+            // again, and its columns with it (D42).
+            Some("status_retiring" | "status_not_found") => {
+                notice(page, IssueMoveNotice::StatusGone);
+                self.load_board()
+            }
+            // The role changed: the project is asked for again, and the
+            // panel goes with it.
+            Some("not_allowed") => {
+                page.board.panel = None;
+                self.refresh_project()
+            }
+            Some("project_not_found") => {
+                self.screen = Screen::Project(ProjectView::NotFound);
+                Vec::new()
+            }
+            Some("issue_not_found") => {
+                page.board.panel = None;
+                self.load_issues()
+            }
+            Some(_) | None => {
+                notice(page, IssueMoveNotice::Unexpected);
                 Vec::new()
             }
         }

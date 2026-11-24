@@ -425,6 +425,13 @@ pub struct BoardTexts {
     pub edit_changed_meanwhile: Notice,
     pub edit_unreachable: Notice,
     pub edit_unexpected: Notice,
+    /// The status selector of the panel (E4-3).
+    pub status: &'static str,
+    pub moving: &'static str,
+    pub move_changed_meanwhile: Notice,
+    pub move_status_gone: Notice,
+    pub move_unreachable: Notice,
+    pub move_unexpected: Notice,
     pub failed: Notice,
     pub loading: &'static str,
     pub adding: &'static str,
@@ -1054,6 +1061,24 @@ static SPANISH: Texts = Texts {
             title: "No pudimos guardar la tarea.",
             detail: "Revisa tu conexión y vuelve a intentarlo.",
         },
+        status: "Estado",
+        moving: "Moviendo…",
+        move_changed_meanwhile: Notice {
+            title: "Alguien movió la tarea mientras tanto.",
+            detail: "Volvimos a cargarla; el selector muestra dónde está ahora.",
+        },
+        move_status_gone: Notice {
+            title: "Ese estado ya no está disponible.",
+            detail: "Se está quitando del flujo; volvimos a cargar el tablero.",
+        },
+        move_unreachable: Notice {
+            title: "No sabemos si se movió.",
+            detail: "Volvimos a cargar las tareas; revisa dónde está antes de moverla otra vez.",
+        },
+        move_unexpected: Notice {
+            title: "No pudimos mover la tarea.",
+            detail: "Revisa tu conexión y vuelve a intentarlo.",
+        },
         failed: Notice {
             title: "No pudimos cargar el tablero.",
             detail: "Revisa tu conexión y vuelve a intentarlo.",
@@ -1542,6 +1567,24 @@ static ENGLISH: Texts = Texts {
         },
         edit_unexpected: Notice {
             title: "We couldn't save the issue.",
+            detail: "Check your connection and try again.",
+        },
+        status: "Status",
+        moving: "Moving…",
+        move_changed_meanwhile: Notice {
+            title: "Someone moved the issue meanwhile.",
+            detail: "We reloaded it; the selector shows where it is now.",
+        },
+        move_status_gone: Notice {
+            title: "That status is no longer available.",
+            detail: "It is being removed from the workflow; we reloaded the board.",
+        },
+        move_unreachable: Notice {
+            title: "We don't know whether it moved.",
+            detail: "We reloaded the issues; check where it is before moving it again.",
+        },
+        move_unexpected: Notice {
+            title: "We couldn't move the issue.",
             detail: "Check your connection and try again.",
         },
         failed: Notice {

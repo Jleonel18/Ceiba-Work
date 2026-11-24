@@ -16,8 +16,8 @@ use ceiba_ui::gateway::{
 };
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::board::{
-    BoardNotice, EditField, IssueEditError, IssueEditNotice, IssueFormNotice, IssueTitleError,
-    ParentError, StatusNameError,
+    BoardNotice, EditField, IssueEditError, IssueEditNotice, IssueFormNotice, IssueMoveNotice,
+    IssueTitleError, ParentError, StatusNameError,
 };
 use leptos::ev;
 use leptos::prelude::*;
@@ -1233,6 +1233,33 @@ fn IssuePanelDialog() -> impl IntoView {
         })
     });
     let members = move || members.get();
+    let moving = Memo::new(move |_| {
+        store.project(|page| page.board().panel().is_some_and(|panel| panel.is_moving()))
+    });
+    let moving = move || moving.get();
+    let move_notice = Memo::new(move |_| {
+        store.project(|page| page.board().panel().and_then(|panel| panel.move_notice()))
+    });
+    let move_notice = move || move_notice.get();
+    // The statuses it may move to (E4-3): every column but the ones being
+    // removed, by identifier and name.
+    let status_options = move || -> Vec<(String, String)> {
+        store.project(|page| {
+            page.board()
+                .status_options()
+                .into_iter()
+                .map(|column| (column.id.0.clone(), column.name.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    // The status stored, set again on the selector whenever a move ends: the
+    // browser already shows the status chosen, and after a refusal the
+    // issue did not change, so reading only the issue would leave the
+    // refused status on screen (E4-3).
+    let status_id = move || {
+        let _ = (moving(), move_notice());
+        issue().map(|issue| issue.status.0).unwrap_or_default()
+    };
     let status_name = move || {
         let issue = issue()?;
         store.project(|page| {
@@ -1294,9 +1321,48 @@ fn IssuePanelDialog() -> impl IntoView {
                 <CloseButton close=Msg::IssuePanelClosed/>
             </div>
             <div class="dlg-body">
-                <p class="panel-status">
-                    {move || status_name().unwrap_or_default()}
-                </p>
+                {move || if writable() && form().is_none() {
+                    // Saved on choosing, without «Editar» (E4-3, D47).
+                    view! {
+                        <div class="field">
+                            <label class="label" for="issue-status">{move || bt().status}</label>
+                            <select id="issue-status" class="input" disabled=moving
+                                aria-busy=move || moving().to_string()
+                                prop:value=status_id
+                                on:change=move |ev| {
+                                    let value = event_target_value(&ev);
+                                    store.send(Msg::IssueStatusChosen(StatusId(value)));
+                                }>
+                                {move || status_options().into_iter().map(|(id, name)| view! {
+                                    <option value=id>{name}</option>
+                                }).collect_view()}
+                            </select>
+                            {move || moving().then(|| view! {
+                                <p class="help"><Spinner/> {move || bt().moving}</p>
+                            })}
+                        </div>
+                    }.into_any()
+                } else {
+                    view! {
+                        <p class="panel-status">
+                            {move || status_name().unwrap_or_default()}
+                        </p>
+                    }.into_any()
+                }}
+                {move || move_notice().map(|notice| match notice {
+                    IssueMoveNotice::ChangedMeanwhile => view! {
+                        <NoticeBox notice=move || bt().move_changed_meanwhile dot="dot signal"/>
+                    }.into_any(),
+                    IssueMoveNotice::StatusGone => view! {
+                        <NoticeBox notice=move || bt().move_status_gone dot="dot signal"/>
+                    }.into_any(),
+                    IssueMoveNotice::Unreachable => view! {
+                        <NoticeBox notice=move || bt().move_unreachable dot="dot signal"/>
+                    }.into_any(),
+                    IssueMoveNotice::Unexpected => view! {
+                        <NoticeBox notice=move || bt().move_unexpected dot="dot signal"/>
+                    }.into_any(),
+                })}
                 {move || issue().map(|issue| view! {
                     <div class="facts">
                         {issue.description.map(|description| view! {

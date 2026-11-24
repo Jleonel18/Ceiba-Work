@@ -612,4 +612,16 @@ pub trait Gateway {
         issue: &IssueId,
         edit: &IssueEdit,
     ) -> Result<BoardIssue, GatewayError>;
+
+    /// `PUT /organizations/{org}/projects/{project}/issues/{issue}/status`
+    /// (E4-3): moves the issue from `from` to `to` and answers it as it was
+    /// stored.
+    async fn move_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        from: &StatusId,
+        to: &StatusId,
+    ) -> Result<BoardIssue, GatewayError>;
 }

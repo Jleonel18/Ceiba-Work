@@ -23,7 +23,9 @@ use ceiba_identity::domain::{
     EmailViolation, OrganizationNameViolation, PasswordPolicyViolation, UsernameViolation,
 };
 use ceiba_issues::application::ports::StorageError as IssueStorageError;
-use ceiba_issues::application::{CreateIssueError, EditIssueError, ListIssuesError};
+use ceiba_issues::application::{
+    CreateIssueError, EditIssueError, ListIssuesError, TransitionIssueError,
+};
 use ceiba_issues::domain::{DateViolation, IssueViolation, LabelViolation, TitleViolation};
 use ceiba_kernel::Timestamp;
 use ceiba_projects::application::ports::{
@@ -615,6 +617,22 @@ impl From<EditIssueError> for ApiError {
             EditIssueError::Violation(violation) => violation.into(),
             EditIssueError::ChangedMeanwhile => changed_meanwhile(),
             EditIssueError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<TransitionIssueError> for ApiError {
+    fn from(error: TransitionIssueError) -> Self {
+        match error {
+            TransitionIssueError::NotAllowed => Self::not_allowed(),
+            TransitionIssueError::NotFound => project_not_found(),
+            TransitionIssueError::IssueNotFound => issue_not_found(),
+            TransitionIssueError::StatusNotFound => status_not_found(),
+            // The status it goes to is being removed (D42, D47).
+            TransitionIssueError::StatusRetiring => conflict("status_retiring"),
+            // Someone else moved the issue meanwhile (D47).
+            TransitionIssueError::ChangedMeanwhile => changed_meanwhile(),
+            TransitionIssueError::Storage(error) => error.into(),
         }
     }
 }

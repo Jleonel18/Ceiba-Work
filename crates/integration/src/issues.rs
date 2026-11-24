@@ -5,7 +5,7 @@
 
 use ceiba_issues::application::ports::{
     InitialStatus, IssueAction, IssueRepository, ProjectAccess, ProjectPermission, ProjectWriters,
-    StorageError,
+    StatusInWorkflow, StorageError, WorkflowStatus,
 };
 use ceiba_issues::application::{RecordWriter, RetireStatus};
 use ceiba_issues::domain::{
@@ -19,10 +19,10 @@ use ceiba_projects::domain::{
     AccountId as ProjectsAccountId, OrganizationId as ProjectsOrganizationId, ProjectAction,
     ProjectEvent, ProjectId as ProjectsProjectId,
 };
-use ceiba_workflow::application::FindInitialStatus;
 use ceiba_workflow::application::ports::{
     Retirement, StatusRetirement, StorageError as WorkflowStorageError, WorkflowRepository,
 };
+use ceiba_workflow::application::{FindInitialStatus, FindStatus};
 use ceiba_workflow::domain::{
     ProjectId as WorkflowProjectId, RetirementMark as WorkflowMark, StatusId as WorkflowStatusId,
 };
@@ -225,6 +225,55 @@ where
             id: StatusId::new(status.id().as_id()),
             name: status.name().as_str().to_owned(),
         }))
+    }
+}
+
+/// Issues' [`WorkflowStatus`] over workflow's `FindStatus` (E4-3, D47): what
+/// a status is in the workflow of a project before an issue moves to it.
+#[derive(Debug, Clone)]
+pub struct WorkflowStatuses<W> {
+    workflows: W,
+}
+
+impl<W> WorkflowStatuses<W> {
+    pub fn new(workflows: W) -> Self {
+        Self { workflows }
+    }
+}
+
+impl<W> WorkflowStatus for WorkflowStatuses<W>
+where
+    W: WorkflowRepository + Sync,
+{
+    async fn find(
+        &self,
+        project: ProjectId,
+        status: StatusId,
+    ) -> Result<StatusInWorkflow, StorageError> {
+        let found = FindStatus::new(&self.workflows)
+            .execute(
+                WorkflowProjectId::new(project.as_id()),
+                WorkflowStatusId::new(status.as_id()),
+            )
+            .await
+            .map_err(|error| StorageError {
+                message: error.message,
+            })?;
+        Ok(match found {
+            None => StatusInWorkflow::Missing,
+            Some(found) => {
+                let retiring = found.is_retiring();
+                let status = Status {
+                    id: StatusId::new(found.id().as_id()),
+                    name: found.name().as_str().to_owned(),
+                };
+                if retiring {
+                    StatusInWorkflow::Retiring(status)
+                } else {
+                    StatusInWorkflow::Offered(status)
+                }
+            }
+        })
     }
 }
 

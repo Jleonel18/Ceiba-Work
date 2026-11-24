@@ -49,14 +49,31 @@ pub enum IssueEvent {
         account_id: AccountId,
         occurred_at: Timestamp,
     },
+    /// An issue moved from one status of the workflow to another (E4-3,
+    /// D47), with both statuses and the names they had then.
+    IssueTransitioned {
+        event_id: Id,
+        organization_id: OrganizationId,
+        project_id: ProjectId,
+        issue_id: IssueId,
+        /// The revision of the issue after the move.
+        revision: u64,
+        from_status_id: StatusId,
+        from_status_name: String,
+        to_status_id: StatusId,
+        to_status_name: String,
+        /// Who moved it.
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
 }
 
 impl IssueEvent {
     pub fn id(&self) -> Id {
         match self {
-            Self::IssueCreated { event_id, .. } | Self::IssueFieldChanged { event_id, .. } => {
-                *event_id
-            }
+            Self::IssueCreated { event_id, .. }
+            | Self::IssueFieldChanged { event_id, .. }
+            | Self::IssueTransitioned { event_id, .. } => *event_id,
         }
     }
 
@@ -65,38 +82,40 @@ impl IssueEvent {
         match self {
             Self::IssueCreated { .. } => "IssueCreated",
             Self::IssueFieldChanged { .. } => "IssueFieldChanged",
+            Self::IssueTransitioned { .. } => "IssueTransitioned",
         }
     }
 
     pub fn project_id(&self) -> ProjectId {
         match self {
-            Self::IssueCreated { project_id, .. } | Self::IssueFieldChanged { project_id, .. } => {
-                *project_id
-            }
+            Self::IssueCreated { project_id, .. }
+            | Self::IssueFieldChanged { project_id, .. }
+            | Self::IssueTransitioned { project_id, .. } => *project_id,
         }
     }
 
     pub fn issue_id(&self) -> IssueId {
         match self {
-            Self::IssueCreated { issue_id, .. } | Self::IssueFieldChanged { issue_id, .. } => {
-                *issue_id
-            }
+            Self::IssueCreated { issue_id, .. }
+            | Self::IssueFieldChanged { issue_id, .. }
+            | Self::IssueTransitioned { issue_id, .. } => *issue_id,
         }
     }
 
     /// Who did it.
     pub fn actor(&self) -> AccountId {
         match self {
-            Self::IssueCreated { account_id, .. } | Self::IssueFieldChanged { account_id, .. } => {
-                *account_id
-            }
+            Self::IssueCreated { account_id, .. }
+            | Self::IssueFieldChanged { account_id, .. }
+            | Self::IssueTransitioned { account_id, .. } => *account_id,
         }
     }
 
     pub fn occurred_at(&self) -> Timestamp {
         match self {
             Self::IssueCreated { occurred_at, .. }
-            | Self::IssueFieldChanged { occurred_at, .. } => *occurred_at,
+            | Self::IssueFieldChanged { occurred_at, .. }
+            | Self::IssueTransitioned { occurred_at, .. } => *occurred_at,
         }
     }
 }

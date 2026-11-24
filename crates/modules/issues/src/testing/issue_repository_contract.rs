@@ -14,12 +14,13 @@ use std::sync::Mutex;
 use futures::channel::oneshot;
 
 use crate::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, SavedEdit, StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, SavedEdit, SavedTransition, StorageError,
 };
 use crate::domain::{
     AccountId, Creation, Issue, IssueDraft, IssueEdit, IssueEvent, IssueField, IssueId,
-    IssueNumber, IssueType, NewIssue, OrganizationId, Priority, ProjectId, ProjectKey,
-    RetireAnswer, RetirementDecision, RetirementMark, Status, StatusId, StatusRetirement,
+    IssueNumber, IssueTransition, IssueType, NewIssue, OrganizationId, Priority, ProjectId,
+    ProjectKey, RetireAnswer, RetirementDecision, RetirementMark, Status, StatusId,
+    StatusRetirement,
 };
 
 fn now() -> Timestamp {
@@ -659,4 +660,190 @@ pub async fn two_refreshes_of_a_project_never_overlap<R: IssueRepository>(reposi
             .unwrap(),
         CreateOutcome::NotAWriter(account)
     );
+}
+
+// Moving an issue (E4-3, D47)
+
+fn doing() -> Status {
+    Status {
+        id: StatusId::new(new_id()),
+        name: "En curso".to_owned(),
+    }
+}
+
+/// The move of the issue, as it was read, from the status of the project to
+/// `to`.
+fn transition(project: &Project, issue: &Issue, to: &Status) -> IssueTransition {
+    issue
+        .transition(
+            &project.status,
+            to,
+            Creation {
+                event_id: new_id(),
+                actor: AccountId::new(new_id()),
+                now: later(),
+            },
+        )
+        .expect("another status")
+}
+
+/// A move is stored with its event, keeps an edit made after the issue was
+/// read, and raises the stored revision once (D47).
+pub async fn a_move_is_stored_with_its_event<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (issue, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Publicar la aplicación", None),
+    )
+    .await;
+    let to = doing();
+    let planned = transition(&project, &issue, &to);
+    // Edited after the move was planned: the move keeps the edit.
+    let labels = vec!["backend".to_owned()];
+    let edited = edited(&issue, &labels);
+    repository
+        .edit(edited.clone(), issue.revision(), &[], &[])
+        .await
+        .unwrap();
+    let before = stored_event_ids().await.len();
+    let SavedTransition::Moved(moved) = repository.transition(planned, &[]).await.unwrap() else {
+        panic!("the issue is still in the status the move leaves");
+    };
+    let (moved, event) = *moved;
+    assert_eq!(moved.status_id(), to.id);
+    assert_eq!(moved.revision(), edited.revision() + 1);
+    assert_eq!(moved.updated_at(), later());
+    assert_eq!(moved.title(), edited.title());
+    assert_eq!(moved.labels(), edited.labels());
+    assert_eq!(
+        repository.find(issue.id()).await.unwrap(),
+        Some(moved.clone())
+    );
+    let IssueEvent::IssueTransitioned {
+        revision,
+        to_status_id,
+        ..
+    } = &event
+    else {
+        panic!("a move emits IssueTransitioned");
+    };
+    assert_eq!(*revision, moved.revision());
+    assert_eq!(*to_status_id, to.id);
+    let after = stored_event_ids().await;
+    assert_eq!(after.len(), before + 1);
+    assert!(after.contains(&event.id()));
+    // It counts in its new status, not in the old one.
+    let listed = repository.list(project.id).await.unwrap();
+    assert_eq!(listed, [moved]);
+}
+
+/// A move from a status the issue already left stores nothing (D47).
+pub async fn a_move_from_a_status_the_issue_left_is_stale<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (issue, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Publicar la aplicación", None),
+    )
+    .await;
+    let to = doing();
+    let first = transition(&project, &issue, &to);
+    let second = transition(&project, &issue, &doing());
+    assert!(matches!(
+        repository.transition(first, &[]).await.unwrap(),
+        SavedTransition::Moved(..)
+    ));
+    let moved = repository.find(issue.id()).await.unwrap();
+    let stored = stored_event_ids().await;
+    assert_eq!(
+        repository.transition(second, &[]).await.unwrap(),
+        SavedTransition::Stale
+    );
+    assert_eq!(repository.find(issue.id()).await.unwrap(), moved);
+    assert_eq!(stored_event_ids().await, stored);
+}
+
+/// A move to a status this module retired stores nothing (D42, D47).
+pub async fn a_move_to_a_retired_status_is_refused<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (issue, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Publicar la aplicación", None),
+    )
+    .await;
+    let to = doing();
+    assert_eq!(
+        repository.retire(project.id, to.id, mark(2)).await.unwrap(),
+        RetireAnswer::Retired
+    );
+    assert_eq!(
+        repository
+            .transition(transition(&project, &issue, &to), &[])
+            .await
+            .unwrap(),
+        SavedTransition::StatusRetired
+    );
+    assert_eq!(repository.find(issue.id()).await.unwrap(), Some(issue));
+}
+
+/// A move to a status and the retirement of that status at the same time:
+/// never both win (D47).
+pub async fn a_move_and_a_retirement_at_the_same_time_never_both_win<R: IssueRepository>(
+    repository: &R,
+) {
+    let project = Project::new();
+    let (issue, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Publicar la aplicación", None),
+    )
+    .await;
+    let to = doing();
+    let (retired, moved) = futures::join!(
+        repository.retire(project.id, to.id, mark(2)),
+        repository.transition(transition(&project, &issue, &to), &[]),
+    );
+    let moved = matches!(moved.unwrap(), SavedTransition::Moved(..));
+    match retired.unwrap() {
+        RetireAnswer::Retired => assert!(!moved, "both won"),
+        RetireAnswer::HasIssues => assert!(moved),
+        RetireAnswer::Superseded => panic!("no other mark was decided"),
+    }
+}
+
+/// A move by someone the copy knows may not write in the project stores
+/// nothing (D46, D47).
+pub async fn a_move_by_someone_who_may_not_write_is_refused<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (issue, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Publicar la aplicación", None),
+    )
+    .await;
+    let actor = AccountId::new(new_id());
+    record(repository, project.id, actor, false).await;
+    let to = doing();
+    assert_eq!(
+        repository
+            .transition(transition(&project, &issue, &to), &[actor])
+            .await
+            .unwrap(),
+        SavedTransition::NotAWriter(actor)
+    );
+    assert_eq!(
+        repository.find(issue.id()).await.unwrap(),
+        Some(issue.clone())
+    );
+    record(repository, project.id, actor, true).await;
+    assert!(matches!(
+        repository
+            .transition(transition(&project, &issue, &to), &[actor])
+            .await
+            .unwrap(),
+        SavedTransition::Moved(..)
+    ));
 }

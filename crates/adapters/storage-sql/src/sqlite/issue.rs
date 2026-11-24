@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 
 use ceiba_issues::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, SavedEdit, StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, SavedEdit, SavedTransition, StorageError,
 };
 use ceiba_issues::domain::{
-    AccountId, Issue, IssueDraft, IssueEvent, IssueId, ProjectId, RetireAnswer, RetirementMark,
-    StatusId, StatusRetirement,
+    AccountId, Issue, IssueDraft, IssueEvent, IssueId, IssueTransition, ProjectId, RetireAnswer,
+    RetirementMark, StatusId, StatusRetirement,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
@@ -391,6 +391,60 @@ impl IssueRepository for SqliteIssueRepository {
         }
         transaction.commit().await.map_err(issue_storage_error)?;
         Ok(SavedEdit::Saved(Box::new(issue)))
+    }
+
+    async fn transition(
+        &self,
+        transition: IssueTransition,
+        writers: &[AccountId],
+    ) -> Result<SavedTransition, StorageError> {
+        // The single write lock, before anything is read: no retirement,
+        // creation or edit of the project runs meanwhile (D47).
+        let mut transaction = self.begin_immediate().await?;
+        let project = transition.project_id();
+        let decision = find_decision(&mut transaction, project, transition.to_status_id()).await?;
+        if decision.is_some_and(|decision| !decision.admits_issues()) {
+            // Rolled back: nothing goes into a retired status (D42).
+            return Ok(SavedTransition::StatusRetired);
+        }
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {ISSUE_COLUMNS} FROM issue WHERE id = ?1"
+        )))
+        .bind(transition.issue_id().as_id().to_string())
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        let Some(row) = row else {
+            return Ok(SavedTransition::Stale);
+        };
+        let labels = labels_of_issue(&mut transaction, transition.issue_id()).await?;
+        let stored = issue_from_row(&row, labels)?;
+        let Some((moved, event)) = transition.applied_to(&stored) else {
+            // Rolled back: someone moved it meanwhile (D47).
+            return Ok(SavedTransition::Stale);
+        };
+        if let Some(account) = not_a_writer(&mut transaction, project, writers).await? {
+            // Rolled back (D46).
+            return Ok(SavedTransition::NotAWriter(account));
+        }
+        sqlx::query(
+            "UPDATE issue SET status_id = ?1, revision = ?2, updated_at = ?3
+             WHERE id = ?4 AND status_id = ?5 AND revision = ?6",
+        )
+        .bind(moved.status_id().as_id().to_string())
+        .bind(i64::try_from(moved.revision()).map_err(issue_storage_error)?)
+        .bind(timestamp_to_text(moved.updated_at()))
+        .bind(moved.id().as_id().to_string())
+        .bind(stored.status_id().as_id().to_string())
+        .bind(i64::try_from(stored.revision()).map_err(issue_storage_error)?)
+        .execute(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        insert_event_row(&mut transaction, issue_event_row(&event))
+            .await
+            .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        Ok(SavedTransition::Moved(Box::new((moved, event))))
     }
 
     async fn refresh_writer<W: ProjectWriters + Sync>(
