@@ -237,7 +237,7 @@ fn last(world: &HttpWorld) -> &Answer {
     world.last.as_ref().expect("a request was sent")
 }
 
-fn last_json(world: &HttpWorld) -> &Value {
+pub(crate) fn last_json(world: &HttpWorld) -> &Value {
     let answer = last(world);
     answer
         .json
@@ -1582,7 +1582,7 @@ fn project_path(world: &HttpWorld, key: &str) -> String {
     format!("{}/{id}", projects_path(world))
 }
 
-async fn account_id_text(world: &HttpWorld, username: &str) -> String {
+pub(crate) async fn account_id_text(world: &HttpWorld, username: &str) -> String {
     account_named(world, username)
         .await
         .id()
@@ -2481,12 +2481,38 @@ async fn removed_status_retired(world: &mut HttpWorld, key: String) {
 
 // The issues of a project (E4-1, D43)
 
-fn issues_path(world: &HttpWorld, key: &str) -> String {
+pub(crate) fn issues_path(world: &HttpWorld, key: &str) -> String {
     format!("{}/issues", project_path(world, key))
 }
 
+/// Sends a JSON body with the given method from a named browser, and keeps
+/// the answer: the steps of other modules use it (E4-4).
+pub(crate) async fn send_json(
+    world: &mut HttpWorld,
+    username: &str,
+    method: Method,
+    path: String,
+    body: Value,
+) -> Answer {
+    let call = Call {
+        body: Some(body),
+        ..Call::new(method, path)
+    };
+    send_from(world, username, call).await
+}
+
+/// Sends a request without a body from a named browser (E4-4).
+pub(crate) async fn send_without_body(
+    world: &mut HttpWorld,
+    username: &str,
+    method: Method,
+    path: String,
+) -> Answer {
+    send_from(world, username, Call::new(method, path)).await
+}
+
 /// The identifier of the issue with that key, from the answers seen.
-fn issue_id_of(world: &HttpWorld, key: &str) -> String {
+pub(crate) fn issue_id_of(world: &HttpWorld, key: &str) -> String {
     world
         .issue_ids
         .get(key)

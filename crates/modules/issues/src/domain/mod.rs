@@ -3,6 +3,7 @@
 //!
 //! No I/O in this layer: no database, HTTP, filesystem or async runtime.
 
+mod comment;
 mod deletion;
 mod events;
 mod fields;
@@ -12,6 +13,9 @@ mod retirement;
 mod title;
 mod transition;
 
+pub use comment::{
+    Comment, CommentCreation, CommentId, CommentViolation, MAX_COMMENT_CHARS, NewComment,
+};
 pub use deletion::IssueDeletion;
 pub use events::IssueEvent;
 pub use fields::{

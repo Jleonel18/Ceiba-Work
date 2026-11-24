@@ -12,7 +12,7 @@
 use std::future::Future;
 
 use crate::domain::{
-    AccountId, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueTransition,
+    AccountId, Comment, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueTransition,
     OrganizationId, ProjectId, ProjectKey, RetireAnswer, RetirementMark, Status, StatusId,
     StatusRetirement,
 };
@@ -81,6 +81,20 @@ pub enum SavedDeletion {
     HasChildren,
     /// The copy of the writers knows that this account may not write in the
     /// project any more (D46), and nothing changed.
+    NotAWriter(AccountId),
+}
+
+/// What storing a new comment did (E4-4, D49).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedComment {
+    /// The comment as it was stored, with its `CommentAdded` event. Boxed:
+    /// larger than the other answers.
+    Saved(Box<(Comment, IssueEvent)>),
+    /// The issue is no longer seen: it was deleted since it was read
+    /// (D48). Nothing was stored.
+    IssueGone,
+    /// The copy of the writers knows that this account may not write in the
+    /// project any more (D46): nothing was stored.
     NotAWriter(AccountId),
 }
 
@@ -218,6 +232,30 @@ pub trait IssueRepository {
         status: StatusId,
         mark: RetirementMark,
     ) -> impl Future<Output = Result<RetireAnswer, StorageError>> + Send;
+
+    /// Stores a comment of an issue and its `CommentAdded` event, in one
+    /// transaction (E4-4, D49). The comment goes in only while the issue is
+    /// still seen (D48): creating a comment and deleting the issue never run
+    /// at the same time (a lock of the issue, or of the whole store), so the
+    /// comment is stored before the deletion or refused as
+    /// [`SavedComment::IssueGone`], never after it.
+    /// It looks at the copy of the writers of the project (D46), as an edit
+    /// does, and an issue that is not seen is answered first.
+    fn add_comment(
+        &self,
+        comment: Comment,
+        event: IssueEvent,
+        writers: &[AccountId],
+    ) -> impl Future<Output = Result<SavedComment, StorageError>> + Send;
+
+    /// The comments of an issue that is seen, from the oldest to the newest:
+    /// by their moment and, for a tie, by their identifier (D49). `None`
+    /// when the issue is not seen, so a comment is never read from an issue
+    /// deleted meanwhile.
+    fn list_comments(
+        &self,
+        issue: IssueId,
+    ) -> impl Future<Output = Result<Option<Vec<Comment>>, StorageError>> + Send;
 
     /// The decision about the status, if there is one.
     fn find_retirement(

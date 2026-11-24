@@ -8,10 +8,11 @@ mod members;
 mod organization;
 
 use crate::gateway::{
-    AccountId, BoardIssue, GatewayError, IssueEdit, IssueId, IssueType, IssuedResetCode, Me,
-    MyOrganization, NewAccount, NewIssue, NewOrganization, NewProject, OpenedProject,
-    OrganizationId, OrganizationMember, Priority, ProjectId, ProjectMembership, ProjectRole,
-    ProjectSummary, SessionId, SessionInfo, StatusGroup, StatusId, Workflow, WorkflowChange,
+    AccountId, BoardIssue, GatewayError, IssueComment, IssueEdit, IssueId, IssueType,
+    IssuedResetCode, Me, MyOrganization, NewAccount, NewIssue, NewOrganization, NewProject,
+    OpenedProject, OrganizationId, OrganizationMember, Priority, ProjectId, ProjectMembership,
+    ProjectRole, ProjectSummary, SessionId, SessionInfo, StatusGroup, StatusId, Workflow,
+    WorkflowChange,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -176,6 +177,10 @@ pub enum Msg {
     IssueDeletePressed,
     IssueDeleteConfirmed,
     IssueDeleteCancelled,
+    /// The comments of the issue in its panel (E4-4, D49).
+    IssueCommentTyped(String),
+    IssueCommentSubmitted,
+    RetryCommentsPressed,
     /// «Terminar de quitar» on a column being removed (D42).
     FinishRemovalPressed(StatusId),
     /// The wait of a `Command::Wait` is over.
@@ -255,6 +260,8 @@ pub enum Msg {
     IssueEdited(Ticket, Result<BoardIssue, GatewayError>),
     IssueMoved(Ticket, Result<BoardIssue, GatewayError>),
     IssueDeleted(Ticket, Result<(), GatewayError>),
+    IssueCommentsLoaded(Ticket, Result<Vec<IssueComment>, GatewayError>),
+    IssueCommentAdded(Ticket, Result<IssueComment, GatewayError>),
 }
 
 impl Msg {
@@ -341,6 +348,10 @@ pub enum Command {
     ),
     /// Deletes the issue (E4-8).
     DeleteIssue(Ticket, OrganizationId, ProjectId, IssueId),
+    /// Reads the comments of an issue (E4-4, D49).
+    LoadIssueComments(Ticket, OrganizationId, ProjectId, IssueId),
+    /// Writes a comment of an issue (E4-4, D49).
+    AddIssueComment(Ticket, OrganizationId, ProjectId, IssueId, String),
     /// Wait `millis` milliseconds, then send `Msg::Waited`. The shell does
     /// it: `perform` has no clock.
     Wait(Ticket, u32),
@@ -722,6 +733,11 @@ impl App {
             Msg::IssueDeleteCancelled => self.cancel_issue_deletion(),
             Msg::IssueDeleteConfirmed => self.delete_issue(),
             Msg::IssueDeleted(ticket, answer) => self.issue_deleted(ticket, answer),
+            Msg::IssueCommentTyped(text) => self.type_issue_comment(text),
+            Msg::IssueCommentSubmitted => self.submit_issue_comment(),
+            Msg::RetryCommentsPressed => self.load_issue_comments(),
+            Msg::IssueCommentsLoaded(ticket, answer) => self.issue_comments_loaded(ticket, answer),
+            Msg::IssueCommentAdded(ticket, answer) => self.issue_comment_added(ticket, answer),
             Msg::UsernameChanged(username) => {
                 if let Screen::Login(form) = &mut self.screen {
                     form.username = username;

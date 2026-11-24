@@ -8,6 +8,7 @@
 
 mod account;
 mod accounts;
+mod comments;
 mod issues;
 mod me;
 mod members;
@@ -166,6 +167,10 @@ fn with_session<P: IssuePorts>() -> Router<AppState<P>> {
         .route(
             "/organizations/{org}/projects/{project}/issues/{issue}/status",
             put(issues::transition::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/issues/{issue}/comments",
+            get(comments::list::<P>).post(comments::add::<P>),
         )
         .route(
             "/organizations/{org}/projects/{project}/workflow",

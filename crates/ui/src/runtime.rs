@@ -166,6 +166,20 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
             ticket,
             gateway.delete_issue(&organization, &project, &issue).await,
         ),
+        Command::LoadIssueComments(ticket, organization, project, issue) => {
+            Msg::IssueCommentsLoaded(
+                ticket,
+                gateway.list_comments(&organization, &project, &issue).await,
+            )
+        }
+        Command::AddIssueComment(ticket, organization, project, issue, body) => {
+            Msg::IssueCommentAdded(
+                ticket,
+                gateway
+                    .add_comment(&organization, &project, &issue, &body)
+                    .await,
+            )
+        }
         Command::LoadWorkflow(ticket, organization, project) => {
             Msg::WorkflowLoaded(ticket, gateway.workflow(&organization, &project).await)
         }

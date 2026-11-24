@@ -24,9 +24,12 @@ use ceiba_identity::domain::{
 };
 use ceiba_issues::application::ports::StorageError as IssueStorageError;
 use ceiba_issues::application::{
-    CreateIssueError, DeleteIssueError, EditIssueError, ListIssuesError, TransitionIssueError,
+    AddCommentError, CreateIssueError, DeleteIssueError, EditIssueError, ListIssueCommentsError,
+    ListIssuesError, TransitionIssueError,
 };
-use ceiba_issues::domain::{DateViolation, IssueViolation, LabelViolation, TitleViolation};
+use ceiba_issues::domain::{
+    CommentViolation, DateViolation, IssueViolation, LabelViolation, TitleViolation,
+};
 use ceiba_kernel::Timestamp;
 use ceiba_projects::application::ports::{
     CodeGenerationError, StorageError as ProjectsStorageError,
@@ -598,6 +601,34 @@ impl From<IssueViolation> for ApiError {
 /// No issue of the project has that identifier (E4-2).
 pub(crate) fn issue_not_found() -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "issue_not_found")
+}
+
+impl From<AddCommentError> for ApiError {
+    fn from(error: AddCommentError) -> Self {
+        match error {
+            AddCommentError::NotAllowed => Self::not_allowed(),
+            AddCommentError::NotFound => project_not_found(),
+            AddCommentError::IssueNotFound => issue_not_found(),
+            AddCommentError::Violation(CommentViolation::Empty) => {
+                unprocessable("comment_body_missing")
+            }
+            AddCommentError::Violation(CommentViolation::TooLong) => {
+                unprocessable("comment_body_too_long")
+            }
+            AddCommentError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ListIssueCommentsError> for ApiError {
+    fn from(error: ListIssueCommentsError) -> Self {
+        match error {
+            ListIssueCommentsError::NotAllowed => Self::not_allowed(),
+            ListIssueCommentsError::NotFound => project_not_found(),
+            ListIssueCommentsError::IssueNotFound => issue_not_found(),
+            ListIssueCommentsError::Storage(error) => error.into(),
+        }
+    }
 }
 
 /// The API does not know that priority: only `lowest`, `low`, `medium`,

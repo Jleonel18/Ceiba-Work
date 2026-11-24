@@ -11,8 +11,8 @@ use ceiba_ui::gateway::{
     SessionId, SessionInfo, SessionStatus,
 };
 use ceiba_ui::gateway::{
-    BoardIssue, BoardStatus, IssueEdit, IssueId, NewIssue, StatusGroup, StatusId, Workflow,
-    WorkflowChange,
+    BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, NewIssue, StatusGroup, StatusId,
+    Workflow, WorkflowChange,
 };
 use ceiba_ui::{Clipboard, Language, Storage};
 
@@ -55,6 +55,8 @@ pub enum Call {
     EditIssue,
     MoveIssue,
     DeleteIssue,
+    ListComments,
+    AddComment,
 }
 
 /// The account of a username, as the fake API names it: `id-<username>`,
@@ -171,6 +173,10 @@ pub struct FakeServer {
     pub move_requests: RefCell<Vec<(IssueId, StatusId, StatusId)>>,
     /// Every deletion of an issue asked for, refused or not (E4-8).
     pub delete_requests: RefCell<Vec<IssueId>>,
+    /// The comments written in the scenario, by issue and in order (E4-4).
+    pub comments: RefCell<Vec<(IssueId, IssueComment)>>,
+    /// Every comment asked to be written, refused or not (E4-4).
+    pub comment_requests: RefCell<Vec<(IssueId, String)>>,
     /// The keys of the issues deleted, in order (E4-8).
     pub deleted_keys: RefCell<Vec<String>>,
     /// Every change of a workflow asked for, refused or not (E5-1).
@@ -1131,6 +1137,63 @@ impl Gateway for FakeServer {
             Ok(())
         })?;
         self.answer(Call::DeleteIssue)
+    }
+
+    async fn list_comments(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<Vec<IssueComment>, GatewayError> {
+        self.enter(Call::ListComments)?;
+        self.project_role(organization, project)?;
+        self.with_project_id(project, |found| {
+            if !found.issues.iter().any(|stored| stored.id == *issue) {
+                return Err(Self::code("issue_not_found"));
+            }
+            Ok(self
+                .comments
+                .borrow()
+                .iter()
+                .filter(|(written, _)| written == issue)
+                .map(|(_, comment)| comment.clone())
+                .collect())
+        })
+    }
+
+    async fn add_comment(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        body: &str,
+    ) -> Result<IssueComment, GatewayError> {
+        self.comment_requests
+            .borrow_mut()
+            .push((issue.clone(), body.to_owned()));
+        self.enter(Call::AddComment)?;
+        let (username, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        self.with_project_id(project, |found| {
+            if !found.issues.iter().any(|stored| stored.id == *issue) {
+                return Err(Self::code("issue_not_found"));
+            }
+            if body.trim().is_empty() {
+                return Err(Self::code("comment_body_missing"));
+            }
+            Ok(())
+        })?;
+        let comment = IssueComment {
+            id: format!("comment-{}", self.new_id()),
+            author: account_of(&username),
+            body: body.to_owned(),
+        };
+        self.comments
+            .borrow_mut()
+            .push((issue.clone(), comment.clone()));
+        Ok(comment)
     }
 
     async fn workflow(

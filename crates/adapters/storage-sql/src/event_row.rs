@@ -395,6 +395,22 @@ pub(crate) fn issue_event_row(event: &IssueEvent) -> EventRow {
             "new_value": new_value,
             "account_id": account_id.as_id().to_string(),
         }),
+        // Only its identifier: the body stays out of the history (D49).
+        IssueEvent::CommentAdded {
+            organization_id,
+            project_id,
+            issue_id,
+            comment_id,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "project_id": project_id.as_id().to_string(),
+            "issue_id": issue_id.as_id().to_string(),
+            "comment_id": comment_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+        }),
         // Its number and title, so the history can name it (D48).
         IssueEvent::IssueDeleted {
             organization_id,

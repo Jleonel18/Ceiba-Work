@@ -120,6 +120,24 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
     check(true, `${tag}: the issues survive a reload`);
     check(JSON.stringify(await cards(page, 'En curso')) === JSON.stringify([`${key}-2`]), `${tag}: the move survives a reload`);
 
+    // A comment with Markdown, rendered in the panel (E4-4, D49).
+    await page.locator(`.card[aria-label^="${key}-2 "]`).click();
+    await page.waitForSelector('dialog[open] #new-comment');
+    await page.fill('#new-comment', '**Listo** para revisar');
+    await page.getByRole('button', { name: 'Comentar' }).click();
+    await page.waitForSelector('dialog[open] .comment-body strong');
+    check((await page.locator('dialog[open] .comment-body').innerText()).includes('Listo'), `${tag}: the comment is shown`);
+    await page.screenshot({ path: `${OUT}/issues-comment-${tag}.png` });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('dialog[open]', { state: 'detached' });
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 3);
+    await page.locator(`.card[aria-label^="${key}-2 "]`).click();
+    await page.waitForSelector('dialog[open] .comment-body');
+    check((await page.locator('dialog[open] .comment-body').innerText()).includes('Listo'), `${tag}: the comment survives a reload`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('dialog[open]', { state: 'detached' });
+
     // Deleting from the panel (E4-8): the epic has a child, the subtask not.
     await page.locator(`.card[aria-label^="${key}-1 "]`).click();
     await page.getByRole('button', { name: 'Eliminar' }).click();

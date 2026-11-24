@@ -5,6 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod comments;
 mod steps;
 mod support;
 
@@ -12,12 +13,12 @@ use std::collections::HashMap;
 
 use ceiba_issues::application::ports::StorageError;
 use ceiba_issues::application::{
-    CreateIssueError, DeleteIssueError, EditIssueError, KeyedIssue, ListIssuesError,
-    TransitionIssueError,
+    AddCommentError, CreateIssueError, DeleteIssueError, EditIssueError, KeyedIssue,
+    ListIssueCommentsError, ListIssuesError, TransitionIssueError,
 };
 use ceiba_issues::domain::{
-    AccountId, DateViolation, IssueViolation, LabelViolation, OrganizationId, ProjectId,
-    RetireAnswer, TitleViolation,
+    AccountId, Comment, CommentViolation, DateViolation, IssueViolation, LabelViolation,
+    OrganizationId, ProjectId, RetireAnswer, TitleViolation,
 };
 use ceiba_issues::testing::InMemoryIssueRepository;
 use cucumber::World;
@@ -62,6 +63,10 @@ pub struct IssuesWorld {
     pub simultaneous: Vec<Result<KeyedIssue, Rejection>>,
     /// What the last request to retire a status answered (D42).
     pub retired: Option<Result<RetireAnswer, StorageError>>,
+    /// What the last comment wrote (E4-4, D49).
+    pub commented: Option<Result<Comment, Rejection>>,
+    /// What the last read of the comments answered (E4-4, D49).
+    pub listed_comments: Option<Result<Vec<Comment>, Rejection>>,
 }
 
 impl Default for IssuesWorld {
@@ -87,6 +92,8 @@ impl Default for IssuesWorld {
             last: None,
             simultaneous: Vec::new(),
             retired: None,
+            commented: None,
+            listed_comments: None,
         }
     }
 }
@@ -99,6 +106,8 @@ pub enum LastOperation {
     Edited,
     Moved,
     Deleted,
+    Commented,
+    ListedComments,
 }
 
 /// Why creating an issue was refused: the scenarios say «la operación se
@@ -116,6 +125,7 @@ pub enum Rejection {
     StatusRetiring,
     HasChildren,
     Violation(IssueViolation),
+    Comment(CommentViolation),
 }
 
 impl Rejection {
@@ -146,6 +156,10 @@ impl Rejection {
             "el estado no se encuentra" => Self::StatusNotFound,
             "el estado se está retirando" => Self::StatusRetiring,
             "la tarea tiene hijas" => Self::HasChildren,
+            "el comentario está vacío" => Self::Comment(CommentViolation::Empty),
+            "el comentario tiene más de 10 000 caracteres" => {
+                Self::Comment(CommentViolation::TooLong)
+            }
             "una épica no lleva puntos" => Self::Violation(V::EpicWithPoints),
             "el inicio es posterior al vencimiento" => Self::Violation(V::StartAfterDue),
             "la fecha no es válida" => Self::Violation(V::Date(DateViolation::Malformed)),
@@ -265,4 +279,27 @@ fn main() {
                 },
             ),
     );
+}
+
+impl From<AddCommentError> for Rejection {
+    fn from(error: AddCommentError) -> Self {
+        match error {
+            AddCommentError::NotAllowed => Self::NotAllowed,
+            AddCommentError::NotFound => Self::NotFound,
+            AddCommentError::IssueNotFound => Self::IssueNotFound,
+            AddCommentError::Violation(violation) => Self::Comment(violation),
+            AddCommentError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<ListIssueCommentsError> for Rejection {
+    fn from(error: ListIssueCommentsError) -> Self {
+        match error {
+            ListIssueCommentsError::NotAllowed => Self::NotAllowed,
+            ListIssueCommentsError::NotFound => Self::NotFound,
+            ListIssueCommentsError::IssueNotFound => Self::IssueNotFound,
+            ListIssueCommentsError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
 }
