@@ -2785,3 +2785,169 @@ async fn issue_unchanged(
     assert_eq!(issue["title"], json!(title));
     assert_eq!(issue["revision"], json!(revision));
 }
+
+// Moving issues (E4-3, D47)
+
+/// Sends a move of the issue with that path, with `from` and `to` already
+/// as identifiers (or whatever text the scenario sends).
+async fn send_move(world: &mut HttpWorld, username: &str, path: String, body: Value) -> Answer {
+    let call = Call {
+        body: Some(body),
+        ..Call::new(Method::PUT, format!("{path}/status"))
+    };
+    send_from(world, username, call).await
+}
+
+fn issue_path(world: &HttpWorld, key: &str, issue_key: &str) -> String {
+    format!(
+        "{}/{}",
+        issues_path(world, key),
+        issue_id_of(world, issue_key)
+    )
+}
+
+/// Moves the issue of the project `key` from the status `from` of the
+/// project of the issue to the status `to` of `to_project`.
+async fn move_issue(
+    world: &mut HttpWorld,
+    username: &str,
+    key: &str,
+    issue_key: &str,
+    from: &str,
+    to: (&str, &str),
+) -> Answer {
+    let issue_project = issue_key.rsplit_once('-').expect("an issue key").0;
+    let body = json!({
+        "from": status_id_of(world, issue_project, from).await,
+        "to": status_id_of(world, to.1, to.0).await,
+    });
+    let path = issue_path(world, key, issue_key);
+    send_move(world, username, path, body).await
+}
+
+#[when(expr = "{string} mueve en el proyecto {string} la tarea {string} de {string} a {string}")]
+async fn moves_issue(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    issue_key: String,
+    from: String,
+    to: String,
+) {
+    let issue_project = issue_key
+        .rsplit_once('-')
+        .expect("an issue key")
+        .0
+        .to_owned();
+    let answer = move_issue(
+        world,
+        &username,
+        &key,
+        &issue_key,
+        &from,
+        (&to, &issue_project),
+    )
+    .await;
+    world.last = Some(answer);
+}
+
+#[given(
+    expr = "que {string} movió en el proyecto {string} la tarea {string} de {string} a {string}"
+)]
+async fn moved_issue(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    issue_key: String,
+    from: String,
+    to: String,
+) {
+    let answer = move_issue(world, &username, &key, &issue_key, &from, (&to, &key)).await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+}
+
+#[when(
+    expr = "{string} mueve en el proyecto {string} la tarea {string} de {string} al estado {string} del proyecto {string}"
+)]
+async fn moves_issue_to_status_of(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    issue_key: String,
+    from: String,
+    to: String,
+    to_project: String,
+) {
+    let answer = move_issue(
+        world,
+        &username,
+        &key,
+        &issue_key,
+        &from,
+        (&to, &to_project),
+    )
+    .await;
+    world.last = Some(answer);
+}
+
+#[when(
+    regex = r#"^"([^"]+)" mueve en el proyecto "([^"]+)" la tarea "([^"]+)" con el cuerpo (.+)$"#
+)]
+async fn moves_issue_with_body(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    issue_key: String,
+    body: String,
+) {
+    let mut body = body;
+    for name in ["Por hacer", "En curso", "Hecho"] {
+        let id = status_id_of(world, &key, name).await;
+        body = body.replace(&format!("<{name}>"), &id);
+    }
+    let other = Id::new_v7(world.ports.clock.now()).to_string();
+    let body: Value = serde_json::from_str(&body.replace("<otro uuid>", &other)).unwrap();
+    let path = issue_path(world, &key, &issue_key);
+    world.last = Some(send_move(world, &username, path, body).await);
+}
+
+#[when(
+    expr = "{string} mueve en el proyecto {string} la tarea con el identificador {string} de {string} a {string}"
+)]
+async fn moves_issue_with_id(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    issue_id: String,
+    from: String,
+    to: String,
+) {
+    let body = json!({
+        "from": status_id_of(world, &key, &from).await,
+        "to": status_id_of(world, &key, &to).await,
+    });
+    let path = format!("{}/{}", issues_path(world, &key), issue_id);
+    world.last = Some(send_move(world, &username, path, body).await);
+}
+
+#[then(expr = "la tarea {string} del proyecto {string} está en el estado {string}")]
+async fn stored_issue_in_status(
+    world: &mut HttpWorld,
+    issue_key: String,
+    key: String,
+    name: String,
+) {
+    let status = status_id_of(world, &key, &name).await;
+    let call = Call::new(Method::GET, issues_path(world, &key));
+    let answer = send_from(world, "luis", call).await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+    let json = answer.json.expect("a JSON body");
+    let issue = json["issues"]
+        .as_array()
+        .expect("a list of issues")
+        .iter()
+        .find(|issue| issue["key"] == json!(issue_key))
+        .unwrap_or_else(|| panic!("no issue {issue_key:?} in the answer"))
+        .clone();
+    assert_eq!(issue["status_id"], json!(status));
+}

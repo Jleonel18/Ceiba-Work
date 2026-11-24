@@ -219,6 +219,13 @@ pub(crate) fn parent_issue_id(text: &str) -> IssueId {
     IssueId::new(text.parse::<Id>().unwrap_or(Id::NIL))
 }
 
+/// A status in the body of a move of an issue (D47). Text that is not a UUID
+/// becomes the nil UUID, which no status has: the use case answers it after
+/// the permission, like a status the workflow does not have.
+pub(crate) fn issue_status_id(text: &str) -> ceiba_issues::domain::StatusId {
+    ceiba_issues::domain::StatusId::new(text.parse::<Id>().unwrap_or(Id::NIL))
+}
+
 /// The status of a path such as `.../workflow/statuses/{status}`, or of a
 /// body. Text that is not a UUID is answered like a status the workflow
 /// does not have.

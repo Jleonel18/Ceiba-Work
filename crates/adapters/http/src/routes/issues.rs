@@ -1,5 +1,5 @@
-//! The issues of a project (E4-1, E4-2, D43): see them, create them and
-//! edit their fields. Creating and editing answer with the issue as it was
+//! The issues of a project (E4-1, E4-2, E4-3, D43): see them, create them,
+//! edit their fields and move them to another status. Creating and editing answer with the issue as it was
 //! stored, with its key, so the interface never asks for the list again.
 
 use axum::Json;
@@ -7,6 +7,7 @@ use axum::extract::State;
 use axum::http::{HeaderName, StatusCode};
 use ceiba_issues::application::{
     CreateIssue, CreateIssueCommand, EditIssue, EditIssueCommand, KeyedIssue, ListIssues,
+    TransitionIssue, TransitionIssueCommand,
 };
 use serde::{Deserialize, Serialize};
 
@@ -218,4 +219,50 @@ pub(crate) async fn edit<P: IssuePorts>(
     )
     .await?;
     Ok(([session::no_store()], Json(IssueResponse::from(&edited))))
+}
+
+/// A move of an issue (E4-3, D47): the status it leaves, as the interface
+/// showed it, and the one it goes to.
+#[derive(Deserialize)]
+pub(crate) struct TransitionIssueRequest {
+    /// Read as text so that one that is not a UUID is answered after the
+    /// permission: as a status the issue is not in, `changed_meanwhile`.
+    from: String,
+    /// Read as text so that one that is not a UUID is `status_not_found`,
+    /// after the permission.
+    to: String,
+}
+
+/// `PUT /organizations/{org}/projects/{project}/issues/{issue}/status`
+/// (E4-3): moves the issue and answers it as it was stored.
+pub(crate) async fn transition<P: IssuePorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams((organization, project, issue)): PathParams<(String, String, String)>,
+    JsonBody(request): JsonBody<TransitionIssueRequest>,
+) -> Result<([(HeaderName, String); 1], Json<IssueResponse>), ApiError> {
+    let (actor, organization, project) =
+        wire::issue_place(&organization, &project, session.account_id)?;
+    let issue = wire::issue_id(&issue)?;
+    let ports = &*state.ports;
+    let moved = TransitionIssue::new(
+        ports.issues(),
+        ports.issue_access(),
+        ports.workflow_status(),
+        ports.issue_events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(
+        actor,
+        organization,
+        project,
+        TransitionIssueCommand {
+            issue,
+            from: wire::issue_status_id(&request.from),
+            to: wire::issue_status_id(&request.to),
+        },
+    )
+    .await?;
+    Ok(([session::no_store()], Json(IssueResponse::from(&moved))))
 }

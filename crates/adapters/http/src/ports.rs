@@ -5,7 +5,7 @@ use ceiba_identity::application::ports::{
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, InitialStatus, IssueRepository,
-    ProjectAccess as IssueAccess,
+    ProjectAccess as IssueAccess, WorkflowStatus,
 };
 use ceiba_kernel::{Clock, IdGenerator};
 use ceiba_projects::application::ports::{
@@ -105,17 +105,20 @@ pub trait WorkflowPorts: ProjectPorts {
 /// [`WorkflowPorts`], for the same reason: one bundle, one type parameter
 /// per handler.
 ///
-/// `IssueAccess` and `InitialStatus` are where issues meets projects and
-/// workflow: the composition root plugs in the bridges of
+/// `IssueAccess`, `InitialStatus` and `WorkflowStatus` are where issues
+/// meets projects and workflow: the composition root plugs in the bridges of
 /// `ceiba-integration` over their repositories.
 pub trait IssuePorts: WorkflowPorts {
     type Issues: IssueRepository + Send + Sync;
     type IssueAccess: IssueAccess + Send + Sync;
     type InitialStatus: InitialStatus + Send + Sync;
+    /// What a status is in the workflow, before an issue moves to it (D47).
+    type WorkflowStatus: WorkflowStatus + Send + Sync;
     type IssueEvents: IssueEventPublisher + Send + Sync;
 
     fn issues(&self) -> &Self::Issues;
     fn issue_access(&self) -> &Self::IssueAccess;
     fn initial_status(&self) -> &Self::InitialStatus;
+    fn workflow_status(&self) -> &Self::WorkflowStatus;
     fn issue_events(&self) -> &Self::IssueEvents;
 }
