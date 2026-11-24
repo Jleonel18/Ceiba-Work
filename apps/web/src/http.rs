@@ -10,8 +10,8 @@ use ceiba_ui::gateway::{
     SessionId, SessionInfo, SessionStatus,
 };
 use ceiba_ui::gateway::{
-    BoardIssue, BoardStatus, IssueEdit, IssueId, IssueType, NewIssue, Priority, StatusGroup,
-    StatusId, Workflow, WorkflowChange,
+    BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Priority,
+    StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -819,6 +819,63 @@ impl Gateway for HttpGateway {
             issue.0
         );
         send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn list_comments(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<Vec<IssueComment>, GatewayError> {
+        let path = format!(
+            "{}/{}/comments",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        read::<CommentsBody>(&send("GET", &path, None).await?)?
+            .comments
+            .into_iter()
+            .map(CommentBody::comment)
+            .collect()
+    }
+
+    async fn add_comment(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        body: &str,
+    ) -> Result<IssueComment, GatewayError> {
+        let path = format!(
+            "{}/{}/comments",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        let body = serde_json::json!({ "body": body });
+        read::<CommentBody>(&send("POST", &path, Some(body.to_string())).await?)?.comment()
+    }
+}
+
+/// The comments as the API writes them (E4-4, D49).
+#[derive(Deserialize)]
+struct CommentsBody {
+    comments: Vec<CommentBody>,
+}
+
+#[derive(Deserialize)]
+struct CommentBody {
+    comment_id: String,
+    author_id: String,
+    body: String,
+}
+
+impl CommentBody {
+    fn comment(self) -> Result<IssueComment, GatewayError> {
+        Ok(IssueComment {
+            id: self.comment_id,
+            author: AccountId(self.author_id),
+            body: self.body,
+        })
     }
 }
 

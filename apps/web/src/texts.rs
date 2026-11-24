@@ -444,6 +444,19 @@ pub struct BoardTexts {
     pub loading: &'static str,
     pub adding: &'static str,
     pub saving: &'static str,
+    // The comments of the issue (E4-4, D49).
+    pub comments: &'static str,
+    pub comments_loading: &'static str,
+    pub no_comments: &'static str,
+    pub comment_label: &'static str,
+    pub comment_placeholder: &'static str,
+    pub comment: &'static str,
+    pub commenting: &'static str,
+    pub comment_empty: &'static str,
+    pub comment_too_long: &'static str,
+    pub unknown_account: &'static str,
+    pub comments_failed: Notice,
+    pub comment_unreachable: Notice,
 }
 
 /// The words of `language`.
@@ -1113,6 +1126,24 @@ static SPANISH: Texts = Texts {
         loading: "Cargando el tablero…",
         adding: "Añadiendo…",
         saving: "Guardando…",
+        comments: "Comentarios",
+        comments_loading: "Cargando comentarios…",
+        no_comments: "Todavía no hay comentarios.",
+        comment_label: "Comentario (admite Markdown)",
+        comment_placeholder: "Escribe un comentario",
+        comment: "Comentar",
+        commenting: "Comentando…",
+        comment_empty: "El comentario está vacío.",
+        comment_too_long: "El comentario no puede pasar de 10 000 caracteres.",
+        unknown_account: "Cuenta desconocida",
+        comments_failed: Notice {
+            title: "No pudimos cargar los comentarios.",
+            detail: "Revisa tu conexión y vuelve a intentarlo.",
+        },
+        comment_unreachable: Notice {
+            title: "No sabemos si se guardó el comentario.",
+            detail: "Revisa la lista antes de volver a escribirlo: el servidor pudo haberlo guardado.",
+        },
     },
 };
 
@@ -1640,5 +1671,23 @@ static ENGLISH: Texts = Texts {
         loading: "Loading the board…",
         adding: "Adding…",
         saving: "Saving…",
+        comments: "Comments",
+        comments_loading: "Loading comments…",
+        no_comments: "No comments yet.",
+        comment_label: "Comment (Markdown)",
+        comment_placeholder: "Write a comment",
+        comment: "Comment",
+        commenting: "Commenting…",
+        comment_empty: "Enter a comment.",
+        comment_too_long: "The comment can't be longer than 10,000 characters.",
+        unknown_account: "Unknown account",
+        comments_failed: Notice {
+            title: "We couldn't load the comments.",
+            detail: "Check your connection and try again.",
+        },
+        comment_unreachable: Notice {
+            title: "We don't know whether the comment was saved.",
+            detail: "Check the list before writing it again: the server may have saved it.",
+        },
     },
 };

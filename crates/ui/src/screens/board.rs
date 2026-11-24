@@ -4,8 +4,8 @@
 
 use crate::app::Ticket;
 use crate::gateway::{
-    AccountId, BoardIssue, BoardStatus, IssueId, IssueType, Priority, StatusGroup, StatusId,
-    Workflow, WorkflowChange,
+    AccountId, BoardIssue, BoardStatus, IssueComment, IssueId, IssueType, Priority, StatusGroup,
+    StatusId, Workflow, WorkflowChange,
 };
 use crate::screens::account::Loadable;
 
@@ -874,6 +874,21 @@ pub struct IssuePanel {
     pub(crate) deleting: Option<Ticket>,
     /// What the last deletion answered, when the issue was not deleted.
     pub(crate) delete_notice: Option<IssueDeleteNotice>,
+    /// The comments of the issue, as the panel reads them (E4-4, D49).
+    pub(crate) comments: Loadable<Vec<IssueComment>>,
+    /// A read of the comments on its way.
+    pub(crate) comments_loading: Option<Ticket>,
+    /// What is typed in the box of a new comment.
+    pub(crate) comment_draft: String,
+    /// A comment on its way: the button waits.
+    pub(crate) sending_comment: Option<Ticket>,
+    /// The text of the comment on its way: what the box may have become
+    /// since is not answered by it.
+    pub(crate) comment_sent: String,
+    /// What the last send answered, when the comment was not stored.
+    pub(crate) comment_notice: Option<IssueCommentNotice>,
+    /// What is wrong with the text of the box, under it.
+    pub(crate) comment_error: Option<IssueCommentError>,
 }
 
 /// A notice of the deletion of an issue, in its panel (E4-8, D48).
@@ -882,6 +897,23 @@ pub enum IssueDeleteNotice {
     /// `issue_has_children`: delete its children or move them first.
     HasChildren,
     /// No answer: it may have been deleted; the issues were read again.
+    Unreachable,
+    Unexpected,
+}
+
+/// What is wrong with the text of a comment, under its box (E4-4, D49).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueCommentError {
+    /// Only spaces, tabs or line breaks.
+    Empty,
+    /// `comment_body_too_long`.
+    TooLong,
+}
+
+/// A notice of the comment box of the panel (E4-4, D49).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueCommentNotice {
+    /// No answer: it may have been saved; the comments were read again.
     Unreachable,
     Unexpected,
 }
@@ -910,6 +942,13 @@ impl IssuePanel {
             confirming_delete: false,
             deleting: None,
             delete_notice: None,
+            comments: Loadable::Loading,
+            comments_loading: None,
+            comment_draft: String::new(),
+            sending_comment: None,
+            comment_sent: String::new(),
+            comment_notice: None,
+            comment_error: None,
         }
     }
 
@@ -929,9 +968,37 @@ impl IssuePanel {
 
     /// Something of the issue is on its way: an edit, a move or a deletion.
     pub(crate) fn is_busy(&self) -> bool {
+        // A comment on its way is not counted: it does not change the issue
+        // (D49), so moving, editing or deleting it may go at the same time.
+        // Only closing the panel waits for it.
         self.is_moving()
             || self.is_deleting()
             || self.form.as_ref().is_some_and(IssueEditForm::is_sending)
+    }
+
+    /// The comments of the issue, as the panel reads them (E4-4, D49).
+    pub fn comments(&self) -> &Loadable<Vec<IssueComment>> {
+        &self.comments
+    }
+
+    /// What is typed in the box of a new comment.
+    pub fn comment_draft(&self) -> &str {
+        &self.comment_draft
+    }
+
+    /// A comment is on its way.
+    pub fn is_sending_comment(&self) -> bool {
+        self.sending_comment.is_some()
+    }
+
+    /// What is wrong with the text of the box, under it.
+    pub fn comment_error(&self) -> Option<IssueCommentError> {
+        self.comment_error
+    }
+
+    /// What the last send answered, when the comment was not stored.
+    pub fn comment_notice(&self) -> Option<IssueCommentNotice> {
+        self.comment_notice
     }
 
     /// A move of the issue is on its way (E4-3).

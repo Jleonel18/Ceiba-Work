@@ -14,14 +14,14 @@ use std::sync::Mutex;
 use futures::channel::oneshot;
 
 use crate::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, SavedDeletion, SavedEdit, SavedTransition,
-    StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, SavedComment, SavedDeletion, SavedEdit,
+    SavedTransition, StorageError,
 };
 use crate::domain::{
-    AccountId, Creation, Issue, IssueDeletion, IssueDraft, IssueEdit, IssueEvent, IssueField,
-    IssueId, IssueNumber, IssueTransition, IssueType, NewIssue, OrganizationId, Priority,
-    ProjectId, ProjectKey, RetireAnswer, RetirementDecision, RetirementMark, Status, StatusId,
-    StatusRetirement,
+    AccountId, Comment, CommentCreation, CommentId, Creation, Issue, IssueDeletion, IssueDraft,
+    IssueEdit, IssueEvent, IssueField, IssueId, IssueNumber, IssueTransition, IssueType,
+    NewComment, NewIssue, OrganizationId, Priority, ProjectId, ProjectKey, RetireAnswer,
+    RetirementDecision, RetirementMark, Status, StatusId, StatusRetirement,
 };
 
 fn now() -> Timestamp {
@@ -88,6 +88,10 @@ async fn created<R: IssueRepository>(repository: &R, draft: IssueDraft) -> (Issu
 
 fn later() -> Timestamp {
     Timestamp::parse_rfc3339("2026-11-21T10:00:00.123Z").unwrap()
+}
+
+fn later_still() -> Timestamp {
+    Timestamp::parse_rfc3339("2026-11-22T10:00:00.123Z").unwrap()
 }
 
 /// An issue edited with every field of E4-2 set to something.
@@ -1028,4 +1032,172 @@ pub async fn a_deletion_by_someone_who_may_not_write_is_refused<R: IssueReposito
         SavedDeletion::NotAWriter(actor)
     );
     assert!(repository.find(issue.id()).await.unwrap().is_some());
+}
+
+// Comments (E4-4, D49).
+
+/// The comment as the domain writes it, with a new identifier and the
+/// moment given.
+fn comment_on(
+    project: &Project,
+    issue: &Issue,
+    author: AccountId,
+    body: &str,
+    moment: Timestamp,
+) -> (Comment, IssueEvent) {
+    comment_with_id(
+        project,
+        issue,
+        CommentId::new(new_id()),
+        author,
+        body,
+        moment,
+    )
+}
+
+/// The comment as the domain writes it, with the identifier and the moment
+/// given.
+fn comment_with_id(
+    project: &Project,
+    issue: &Issue,
+    id: CommentId,
+    author: AccountId,
+    body: &str,
+    moment: Timestamp,
+) -> (Comment, IssueEvent) {
+    Comment::write(
+        NewComment {
+            id,
+            issue_id: issue.id(),
+            organization_id: project.organization,
+            project_id: project.id,
+            author,
+            body,
+        },
+        CommentCreation {
+            event_id: new_id(),
+            now: moment,
+        },
+    )
+    .unwrap()
+}
+
+/// A comment is stored with its event, listed from the oldest to the
+/// newest, and leaves the issue as it was (D49).
+pub async fn a_comment_is_stored_and_listed_from_the_oldest<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (issue, _) = created(repository, project.draft(IssueType::Task, "Publicar", None)).await;
+    let author = AccountId::new(new_id());
+    let (first, first_event) = comment_on(&project, &issue, author, "Primero", now());
+    let (second, second_event) = comment_on(&project, &issue, author, "Segundo", later());
+    // Two more at the same moment, after those: the identifier breaks the
+    // tie, and the one with the larger identifier is stored first, so the
+    // order stored is not the order listed.
+    let mut tied = [CommentId::new(new_id()), CommentId::new(new_id())];
+    tied.sort();
+    let (third, third_event) =
+        comment_with_id(&project, &issue, tied[0], author, "Tercero", later_still());
+    let (fourth, fourth_event) =
+        comment_with_id(&project, &issue, tied[1], author, "Cuarto", later_still());
+    for (comment, event) in [
+        (&second, &second_event),
+        (&first, &first_event),
+        (&fourth, &fourth_event),
+        (&third, &third_event),
+    ] {
+        let saved = repository
+            .add_comment(comment.clone(), event.clone(), &[author])
+            .await
+            .unwrap();
+        assert_eq!(
+            saved,
+            SavedComment::Saved(Box::new((comment.clone(), event.clone())))
+        );
+    }
+    let listed = repository
+        .list_comments(issue.id())
+        .await
+        .unwrap()
+        .expect("the issue is seen");
+    assert_eq!(listed, [first.clone(), second.clone(), third, fourth]);
+    let events = stored_event_ids().await;
+    assert!(events.contains(&first_event.id()));
+    assert!(events.contains(&second_event.id()));
+    // Commenting does not touch the issue (D49).
+    assert_eq!(repository.find(issue.id()).await.unwrap(), Some(issue));
+}
+
+/// A comment on an issue deleted before is refused, and its comments are
+/// not listed (D49, D48).
+pub async fn a_comment_on_a_deleted_issue_is_refused<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (issue, _) = created(repository, project.draft(IssueType::Task, "Publicar", None)).await;
+    let author = AccountId::new(new_id());
+    repository.delete(deletion(&issue), &[]).await.unwrap();
+    let (comment, event) = comment_on(&project, &issue, author, "Tarde", later());
+    assert_eq!(
+        repository
+            .add_comment(comment, event, &[author])
+            .await
+            .unwrap(),
+        SavedComment::IssueGone
+    );
+    assert_eq!(repository.list_comments(issue.id()).await.unwrap(), None);
+}
+
+/// A comment by someone the copy knows may not write is refused (D46,
+/// D49).
+pub async fn a_comment_by_someone_who_may_not_write_is_refused<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (issue, _) = created(repository, project.draft(IssueType::Task, "Publicar", None)).await;
+    let author = AccountId::new(new_id());
+    record(repository, project.id, author, false).await;
+    let (comment, event) = comment_on(&project, &issue, author, "Listo", now());
+    assert_eq!(
+        repository
+            .add_comment(comment, event, &[author])
+            .await
+            .unwrap(),
+        SavedComment::NotAWriter(author)
+    );
+    assert!(
+        repository
+            .list_comments(issue.id())
+            .await
+            .unwrap()
+            .expect("the issue is seen")
+            .is_empty()
+    );
+}
+
+/// A comment and a deletion of the issue at the same time: the deletion
+/// always applies, and once the issue is gone its comments are not read
+/// (D48, D49).
+pub async fn a_comment_and_a_deletion_at_the_same_time_never_show_a_comment<R: IssueRepository>(
+    repository: &R,
+) {
+    let project = Project::new();
+    let (issue, _) = created(repository, project.draft(IssueType::Task, "Publicar", None)).await;
+    let author = AccountId::new(new_id());
+    let (comment, event) = comment_on(&project, &issue, author, "Listo", now());
+    let writers = [author];
+    let (written, deleted) = futures::join!(
+        repository.add_comment(comment, event, &writers),
+        repository.delete(deletion(&issue), &[]),
+    );
+    assert!(
+        matches!(deleted.unwrap(), SavedDeletion::Deleted(..)),
+        "the deletion of the issue always applies"
+    );
+    // Whichever went first, the comment is never read again: the issue is
+    // not seen.
+    match written.unwrap() {
+        SavedComment::Saved(_) | SavedComment::IssueGone => {
+            assert_eq!(repository.list_comments(issue.id()).await.unwrap(), None);
+        }
+        SavedComment::NotAWriter(_) => panic!("nobody was in the copy as refused"),
+    }
 }

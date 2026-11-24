@@ -3,13 +3,15 @@
 //! (E4-3) and its deletion (E4-8).
 
 use super::{App, Command, Screen, Ticket};
+use crate::gateway::IssueComment;
 use crate::gateway::{
     BoardIssue, GatewayError, IssueEdit, IssueId, IssueType, NewIssue, ProjectId, StatusId,
 };
 use crate::screens::account::Loadable;
 use crate::screens::board::{
-    IssueDeleteNotice, IssueEditError, IssueEditForm, IssueEditNotice, IssueFormNotice,
-    IssueMoveNotice, IssuePanel, IssueTitleError, NewIssueForm, ParentError,
+    IssueCommentError, IssueCommentNotice, IssueDeleteNotice, IssueEditError, IssueEditForm,
+    IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanel, IssueTitleError, NewIssueForm,
+    ParentError,
 };
 use crate::screens::project::ProjectView;
 
@@ -345,18 +347,21 @@ impl App {
         page.board.panel = Some(IssuePanel::view(issue));
         let members_loaded = matches!(page.members, Loadable::Loaded(_));
         let loading = page.loading.is_some();
-        if members_loaded || loading {
-            Vec::new()
-        } else {
-            self.load_project_members()
+        let mut commands = Vec::new();
+        if !members_loaded && !loading {
+            commands.extend(self.load_project_members());
         }
+        commands.extend(self.load_issue_comments());
+        commands
     }
 
     /// Closes the panel, unless an edit is on its way.
     pub(super) fn close_issue_panel(&mut self) -> Vec<Command> {
         if let Some(board) = self.board_mut()
             && !board.panel.as_ref().is_some_and(|panel| {
-                panel.is_deleting() || panel.form().is_some_and(|form| form.is_sending())
+                panel.is_deleting()
+                    || panel.is_sending_comment()
+                    || panel.form().is_some_and(|form| form.is_sending())
             })
         {
             board.panel = None;
@@ -902,6 +907,204 @@ impl App {
             }
             Some(_) | None => {
                 panel.delete_notice = Some(IssueDeleteNotice::Unexpected);
+                Vec::new()
+            }
+        }
+    }
+
+    // The comments of the issue in its panel (E4-4, D49)
+
+    /// Asks for the comments of the issue in the panel. A read already on
+    /// its way is left behind: only the newest answer is taken.
+    pub(super) fn load_issue_comments(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let project = page.project.id.clone();
+        let Some(panel) = page.board.panel.as_mut() else {
+            return Vec::new();
+        };
+        // A newer ticket: the answer of a read sent before, which may not
+        // have seen a comment saved since, is ignored when it arrives.
+        panel.comments_loading = Some(ticket);
+        let issue = panel.issue.clone();
+        vec![Command::LoadIssueComments(
+            ticket,
+            organization,
+            project,
+            issue,
+        )]
+    }
+
+    pub(super) fn issue_comments_loaded(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<Vec<IssueComment>, GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let Some(panel) = page.board.panel.as_mut() else {
+            return Vec::new();
+        };
+        if panel.comments_loading != Some(ticket) {
+            return Vec::new();
+        }
+        panel.comments_loading = None;
+        panel.comments = match answer {
+            Ok(comments) => Loadable::Loaded(comments),
+            Err(_) => Loadable::Failed,
+        };
+        Vec::new()
+    }
+
+    /// Keeps what is typed in the box, and forgets what was wrong with it.
+    /// Also while a comment is on its way: what is typed meanwhile is not
+    /// lost when it is stored.
+    pub(super) fn type_issue_comment(&mut self, text: String) -> Vec<Command> {
+        if let Some(panel) = self.board_mut().and_then(|board| board.panel.as_mut()) {
+            panel.comment_draft = text;
+            panel.comment_error = None;
+        }
+        Vec::new()
+    }
+
+    /// Sends the comment of the box, if the person may write in the project
+    /// and the text is not empty. It is never sent twice while one is on its
+    /// way.
+    pub(super) fn submit_issue_comment(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        if !page.writes() {
+            return Vec::new();
+        }
+        let project = page.project.id.clone();
+        let Some(panel) = page.board.panel.as_mut() else {
+            return Vec::new();
+        };
+        if panel.is_sending_comment() {
+            return Vec::new();
+        }
+        if panel.comment_draft.trim().is_empty() {
+            panel.comment_error = Some(IssueCommentError::Empty);
+            return Vec::new();
+        }
+        let issue = panel.issue.clone();
+        let body = panel.comment_draft.clone();
+        panel.sending_comment = Some(ticket);
+        panel.comment_sent = body.clone();
+        panel.comment_error = None;
+        panel.comment_notice = None;
+        vec![Command::AddIssueComment(
+            ticket,
+            organization,
+            project,
+            issue,
+            body,
+        )]
+    }
+
+    pub(super) fn issue_comment_added(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<IssueComment, GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let Some(panel) = page.board.panel.as_mut() else {
+            return Vec::new();
+        };
+        if panel.sending_comment != Some(ticket) {
+            return Vec::new();
+        }
+        panel.sending_comment = None;
+        // Whether the box still holds what was sent: what was typed
+        // meanwhile is neither emptied nor blamed for the answer.
+        let unchanged = panel.comment_draft == std::mem::take(&mut panel.comment_sent);
+        let comment = match answer {
+            Ok(comment) => {
+                if unchanged {
+                    panel.comment_draft.clear();
+                    panel.comment_error = None;
+                }
+                // Added to the list only when the list is whole and no read
+                // is on its way that could bring it back without the new
+                // comment. Otherwise the comments are read again: a list
+                // with only this comment would hide the others.
+                if panel.comments_loading.is_none()
+                    && let Loadable::Loaded(comments) = &mut panel.comments
+                {
+                    // A read answered before this may already bring it.
+                    if !comments.iter().any(|known| known.id == comment.id) {
+                        comments.push(comment);
+                    }
+                    return Vec::new();
+                }
+                panel.comments = Loadable::Loading;
+                return self.load_issue_comments();
+            }
+            Err(error) => error,
+        };
+        // It may have been saved: never sent again by itself; the comments
+        // are read to show whether it was.
+        if comment.outcome_unknown() {
+            panel.comment_notice = Some(match comment {
+                GatewayError::Unreachable => IssueCommentNotice::Unreachable,
+                GatewayError::Code(_) => IssueCommentNotice::Unexpected,
+            });
+            return self.load_issue_comments();
+        }
+        match comment.code() {
+            // The text is the problem: it stays in the box, with the reason.
+            // Only if the box still holds that text.
+            Some("comment_body_missing") => {
+                if unchanged {
+                    panel.comment_error = Some(IssueCommentError::Empty);
+                }
+                Vec::new()
+            }
+            Some("comment_body_too_long") => {
+                if unchanged {
+                    panel.comment_error = Some(IssueCommentError::TooLong);
+                }
+                Vec::new()
+            }
+            // The role changed: the project is asked for again, and the
+            // panel goes with it.
+            Some("not_allowed") => {
+                page.board.panel = None;
+                self.refresh_project()
+            }
+            Some("issue_not_found") => {
+                page.board.panel = None;
+                self.load_issues()
+            }
+            Some("project_not_found") => {
+                self.screen = Screen::Project(ProjectView::NotFound);
+                Vec::new()
+            }
+            Some(_) | None => {
+                panel.comment_notice = Some(IssueCommentNotice::Unexpected);
                 Vec::new()
             }
         }

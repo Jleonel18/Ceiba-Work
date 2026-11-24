@@ -5,6 +5,7 @@
 mod address;
 mod browser;
 mod http;
+mod markdown;
 mod storage;
 mod store;
 mod texts;

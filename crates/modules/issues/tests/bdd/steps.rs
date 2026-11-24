@@ -611,6 +611,25 @@ async fn rejected(world: &mut IssuesWorld, reason: String) {
             Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
             Ok(moved) => panic!("the issue {} was moved; expected: {reason}", moved.key),
         },
+        Some(LastOperation::Commented) => {
+            match world.commented.as_ref().expect("no comment was attempted") {
+                Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
+                Ok(_) => panic!("a comment was written; expected: {reason}"),
+            }
+        }
+        Some(LastOperation::ListedComments) => {
+            match world
+                .listed_comments
+                .as_ref()
+                .expect("no comments were asked for")
+            {
+                Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
+                Ok(comments) => panic!(
+                    "{} comments were listed; expected: {reason}",
+                    comments.len()
+                ),
+            }
+        }
         Some(LastOperation::Created) | None => {
             match world.created.as_ref().expect("no operation was attempted") {
                 Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),

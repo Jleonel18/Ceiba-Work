@@ -6,12 +6,12 @@ use std::task::Poll;
 use ceiba_kernel::Id;
 
 use crate::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, SavedDeletion, SavedEdit, SavedTransition,
-    StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, SavedComment, SavedDeletion, SavedEdit,
+    SavedTransition, StorageError,
 };
 use crate::domain::{
-    AccountId, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueNumber, IssueTransition,
-    ProjectId, RetireAnswer, RetirementMark, StatusId, StatusRetirement,
+    AccountId, Comment, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueNumber,
+    IssueTransition, ProjectId, RetireAnswer, RetirementMark, StatusId, StatusRetirement,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -43,6 +43,8 @@ struct State {
     writers: HashMap<(ProjectId, AccountId), bool>,
     /// The issues deleted (D48): stored, but no longer seen.
     deleted: HashSet<IssueId>,
+    /// The comments of the issues (E4-4, D49).
+    comments: Vec<Comment>,
 }
 
 impl State {
@@ -111,6 +113,16 @@ impl InMemoryIssueRepository {
     /// Every stored event, in the order they were stored.
     pub fn stored_events(&self) -> Vec<IssueEvent> {
         self.state().events.clone()
+    }
+
+    /// Every stored comment of the issue, in the order they were stored.
+    pub fn comments_of(&self, issue: IssueId) -> Vec<Comment> {
+        self.state()
+            .comments
+            .iter()
+            .filter(|comment| comment.issue_id() == issue)
+            .cloned()
+            .collect()
     }
 
     /// What the copy of the writers knows of the account in the project
@@ -344,5 +356,58 @@ impl IssueRepository for InMemoryIssueRepository {
     ) -> Result<Option<StatusRetirement>, StorageError> {
         yield_now().await;
         Ok(self.state().retirements.get(&(project, status)).cloned())
+    }
+
+    async fn add_comment(
+        &self,
+        comment: Comment,
+        event: IssueEvent,
+        writers: &[AccountId],
+    ) -> Result<SavedComment, StorageError> {
+        let _copy = self.copy.lock().await;
+        yield_now().await;
+        // One lock for the issue, the comment and the event: one
+        // transaction, never at the same time as a deletion (D48).
+        let mut state = self.state();
+        if state.seen(comment.issue_id()).is_none() {
+            return Ok(SavedComment::IssueGone);
+        }
+        let project = event.project_id();
+        if let Some(account) = state.not_a_writer(project, writers) {
+            return Ok(SavedComment::NotAWriter(account));
+        }
+        if state
+            .comments
+            .iter()
+            .any(|stored| stored.id() == comment.id())
+        {
+            return Err(StorageError {
+                message: "a comment with that identifier is already stored".to_owned(),
+            });
+        }
+        state.comments.push(comment.clone());
+        state.events.push(event.clone());
+        Ok(SavedComment::Saved(Box::new((comment, event))))
+    }
+
+    async fn list_comments(&self, issue: IssueId) -> Result<Option<Vec<Comment>>, StorageError> {
+        yield_now().await;
+        // One snapshot for the issue and its comments.
+        let state = self.state();
+        if state.seen(issue).is_none() {
+            return Ok(None);
+        }
+        let mut comments: Vec<Comment> = state
+            .comments
+            .iter()
+            .filter(|comment| comment.issue_id() == issue)
+            .cloned()
+            .collect();
+        comments.sort_by(|one, other| {
+            one.created_at()
+                .cmp(&other.created_at())
+                .then_with(|| one.id().as_id().cmp(&other.id().as_id()))
+        });
+        Ok(Some(comments))
     }
 }

@@ -16,8 +16,9 @@ use ceiba_ui::gateway::{
 };
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::board::{
-    BoardNotice, EditField, IssueDeleteNotice, IssueEditError, IssueEditNotice, IssueFormNotice,
-    IssueMoveNotice, IssueTitleError, ParentError, StatusNameError,
+    BoardNotice, EditField, IssueCommentError, IssueCommentNotice, IssueDeleteNotice,
+    IssueEditError, IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssueTitleError,
+    ParentError, StatusNameError,
 };
 use leptos::ev;
 use leptos::prelude::*;
@@ -1262,6 +1263,45 @@ fn IssuePanelDialog() -> impl IntoView {
         store.project(|page| page.board().panel().and_then(|panel| panel.delete_notice()))
     });
     let delete_notice = move || delete_notice.get();
+    // The comments of the issue in the panel (E4-4, D49).
+    // Memos, so that what reads them is drawn again only when they change:
+    // typing in the box must not rebuild the list, nor the box itself.
+    let comments = Memo::new(move |_| {
+        store
+            .project(|page| page.board().panel().map(|panel| panel.comments().clone()))
+            .unwrap_or(Loadable::Loading)
+    });
+    let comments = move || comments.get();
+    let comment_draft = Memo::new(move |_| {
+        store
+            .project(|page| {
+                page.board()
+                    .panel()
+                    .map(|panel| panel.comment_draft().to_owned())
+            })
+            .unwrap_or_default()
+    });
+    let comment_draft = move || comment_draft.get();
+    let sending_comment = Memo::new(move |_| {
+        store.project(|page| {
+            page.board()
+                .panel()
+                .is_some_and(|panel| panel.is_sending_comment())
+        })
+    });
+    let sending_comment = move || sending_comment.get();
+    let comment_error = Memo::new(move |_| {
+        store.project(|page| page.board().panel().and_then(|panel| panel.comment_error()))
+    });
+    let comment_error = move || comment_error.get();
+    let comment_notice = Memo::new(move |_| {
+        store.project(|page| {
+            page.board()
+                .panel()
+                .and_then(|panel| panel.comment_notice())
+        })
+    });
+    let comment_notice = move || comment_notice.get();
     // The statuses it may move to (E4-3): every column but the ones being
     // removed, by identifier and name.
     let status_options = move || -> Vec<(String, String)> {
@@ -1299,6 +1339,15 @@ fn IssuePanelDialog() -> impl IntoView {
             .find(|member| member.account_id == *account)
             .map(|member| member.username.clone())
             .unwrap_or_else(|| account.0.clone())
+    };
+    // The author of a comment: a member of the project, or a name that says
+    // the account is no longer visible (D49).
+    let comment_author = move |account: &AccountId| {
+        members()
+            .iter()
+            .find(|member| member.account_id == *account)
+            .map(|member| member.username.clone())
+            .unwrap_or_else(|| bt().unknown_account.to_owned())
     };
     let assignees = move || {
         members()
@@ -1429,6 +1478,77 @@ fn IssuePanelDialog() -> impl IntoView {
                         })}
                     </div>
                 }.into_any())}
+                {move || form().is_none().then(|| {
+                    view! {
+                        <section class="comments">
+                            <h3 class="label">{move || bt().comments}</h3>
+                            // The list apart from the box: a list read again
+                            // or the members arriving never rebuild the box.
+                            {move || match comments() {
+                                Loadable::Loading => view! {
+                                    <p class="help">{move || bt().comments_loading}</p>
+                                }.into_any(),
+                                Loadable::Failed => view! {
+                                    <NoticeBox notice=move || bt().comments_failed dot="dot signal"/>
+                                    <button class="btn second" type="button"
+                                        on:click=move |_| store.send(Msg::RetryCommentsPressed)>
+                                        {move || bt().try_again}
+                                    </button>
+                                }.into_any(),
+                                Loadable::Loaded(comments) if comments.is_empty() => view! {
+                                    <p class="help">{move || bt().no_comments}</p>
+                                }.into_any(),
+                                Loadable::Loaded(comments) => view! {
+                                    <ul class="comment-list">
+                                        {comments.into_iter().map(|comment| view! {
+                                            <li class="comment">
+                                                <p class="comment-author">{comment_author(&comment.author)}</p>
+                                                <div class="comment-body"
+                                                    inner_html=crate::markdown::to_html(&comment.body)></div>
+                                            </li>
+                                        }).collect_view()}
+                                    </ul>
+                                }.into_any(),
+                            }}
+                            {move || writable().then(|| view! {
+                                <form class="comment-form" on:submit=move |ev: ev::SubmitEvent| {
+                                    ev.prevent_default();
+                                    store.send(Msg::IssueCommentSubmitted);
+                                }>
+                                    <label class="label" for="new-comment">{move || bt().comment_label}</label>
+                                    <textarea id="new-comment" class="input area" rows="3"
+                                        placeholder=move || bt().comment_placeholder
+                                        aria-invalid=move || comment_error().is_some().to_string()
+                                        prop:value=comment_draft
+                                        on:input=move |ev| store.send(Msg::IssueCommentTyped(event_target_value(&ev)))></textarea>
+                                    {move || comment_error().map(|error| view! {
+                                        <p class="err"><i class="dot sm signal"></i>
+                                            {match error {
+                                                IssueCommentError::Empty => bt().comment_empty,
+                                                IssueCommentError::TooLong => bt().comment_too_long,
+                                            }}
+                                        </p>
+                                    })}
+                                    {move || comment_notice().map(|notice| match notice {
+                                        IssueCommentNotice::Unreachable => view! {
+                                            <NoticeBox notice=move || bt().comment_unreachable dot="dot signal"/>
+                                        }.into_any(),
+                                        IssueCommentNotice::Unexpected => view! {
+                                            <NoticeBox notice=move || t().unexpected dot="dot signal"/>
+                                        }.into_any(),
+                                    })}
+                                    <button class="btn go" type="submit" disabled=sending_comment>
+                                        {move || if sending_comment() {
+                                            view! { <Spinner/> {move || bt().commenting} }.into_any()
+                                        } else {
+                                            {move || bt().comment}.into_any()
+                                        }}
+                                    </button>
+                                </form>
+                            })}
+                        </section>
+                    }
+                })}
                 {move || form().map(|form| {
                     let title = form.title().to_owned();
                     let description = form.description().to_owned();

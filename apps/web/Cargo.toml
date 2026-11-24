@@ -12,6 +12,9 @@ workspace = true
 [dependencies]
 ceiba-ui.workspace = true
 js-sys.workspace = true
+# Comments in Markdown, rendered in the browser with the raw
+# HTML turned into text and links limited to http, https and mailto (D49).
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 # Client-side rendering only: no server functions, no hydration (D31).
 leptos = { workspace = true }
 serde.workspace = true

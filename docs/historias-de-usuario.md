@@ -73,7 +73,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E4-1 | S4           | Como **miembro**, quiero crear épicas, historias, tareas, errores y subtareas.                                                    | ✅     |
 | E4-2 | S4 · parcial | Como **miembro**, quiero editar los campos de una tarea: asignado, prioridad, puntos, sprint, épica, versión, etiquetas y fechas. | ✅     |
 | E4-3 | S4           | Como **miembro**, quiero cambiar el estado de una tarea.                                                                          | ✅     |
-| E4-4 | S5 · parcial | Como **miembro**, quiero comentar con formato y mencionar con @nombre.                                                            |       |
+| E4-4 | S5 · parcial | Como **miembro**, quiero comentar con formato y mencionar con @nombre.                                                            | ✅     |
 | E4-5 | —            | Como **miembro**, quiero registrar tiempo trabajado.                                                                              |       |
 | E4-6 | —            | Como **miembro**, quiero adjuntar archivos y ver una vista previa de las imágenes.                                                |       |
 | E4-7 | S5           | Como **miembro**, quiero observar una tarea y ver su historial de cambios.                                                        |       |

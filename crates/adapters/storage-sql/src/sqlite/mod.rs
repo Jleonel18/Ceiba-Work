@@ -51,6 +51,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
         23,
         include_str!("../../rollbacks/sqlite/0023_issue_deleted.sql"),
     ),
+    (
+        24,
+        include_str!("../../rollbacks/sqlite/0024_issue_comments.sql"),
+    ),
 ];
 
 /// Undoes migration `version` if it is the latest one applied and has a

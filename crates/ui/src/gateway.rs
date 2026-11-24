@@ -306,6 +306,16 @@ pub struct BoardIssue {
     pub revision: u64,
 }
 
+/// A comment of an issue (E4-4, D49), as the panel shows it: who wrote it
+/// and its Markdown. The interface resolves the author with the members of
+/// the project, which the panel already reads for the assignee (D45, D49).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueComment {
+    pub id: String,
+    pub author: AccountId,
+    pub body: String,
+}
+
 /// What `PUT /issues/{issue}` sends (E4-2): every field, with the revision
 /// the edit was made from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -633,4 +643,23 @@ pub trait Gateway {
         project: &ProjectId,
         issue: &IssueId,
     ) -> Result<(), GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/issues/{issue}/comments`
+    /// (E4-4, D49): the comments of the issue, from the oldest to the newest.
+    async fn list_comments(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<Vec<IssueComment>, GatewayError>;
+
+    /// `POST /organizations/{org}/projects/{project}/issues/{issue}/comments`
+    /// (E4-4, D49): answers the comment as it was stored.
+    async fn add_comment(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        body: &str,
+    ) -> Result<IssueComment, GatewayError>;
 }

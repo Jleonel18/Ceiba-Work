@@ -210,6 +210,7 @@ erDiagram
   ISSUE |o--o{ ISSUE : padre
   ISSUE ||--o{ ISSUE_LABEL : etiqueta
   ISSUE ||--o{ COMMENT : recibe
+  ACCOUNT ||--o{ COMMENT : escribe
   ISSUE ||--o{ WORKLOG : registra
   ISSUE ||--o{ ATTACHMENT : adjunta
   ISSUE ||--o{ WATCHER : observada
@@ -268,8 +269,8 @@ erDiagram
   COMMENT {
     uuid id PK
     uuid issue_id FK
-    uuid author_id FK
-    text body_md
+    uuid author_id "cuenta; sin clave foránea a identity"
+    text body_md "Markdown tal como se escribió"
     timestamp created_at
   }
   WORKLOG {
@@ -353,6 +354,7 @@ Notas:
 
 - `ISSUE (project_id, number)` es único. La clave visible `APP-12` se compone al leer, por eso cambiar la clave del proyecto no toca las tareas. El contador de numeración es del módulo `issues`, no de `projects` (D40): `ISSUE_COUNTER` (`project_id` PK, `next_number`) tiene una fila por proyecto, creada con su primera tarea, que se avanza en la misma transacción que inserta la tarea. `ISSUE.title` tiene de 1 a 255 caracteres y `ISSUE.reporter_id` es quien la creó. Las crea la migración `0019_issues` (E4-1), con solo las columnas de esa historia. La migración `0021_issue_fields` (E4-2) añade `assignee_id`, `priority` (`lowest`, `low`, `medium`, `high` o `highest`), `points` (entero no negativo), `start_date` y `due_date` (fechas civiles, en PostgreSQL `date` y en SQLite texto `AAAA-MM-DD`), su índice `ISSUE(assignee_id)` y la tabla `ISSUE_LABEL` (`issue_id`, `label`, clave primaria de los dos), que reemplaza el conjunto de etiquetas de la tarea en el mismo guardado que la edita. Las columnas del sprint y de la versión llegan con sus historias. `STATUS_RETIREMENT` es la decisión de `issues` sobre la retirada de un estado (D42): `mark_revision` es la revisión del flujo en que `workflow` lo marcó retirándose (`STATUS.retiring_since`), y `retired` dice si se retiró (ninguna tarea entra ya en él) o si tenía tareas (el estado vuelve al flujo). Una decisión de una marca no cambia; una marca más reciente solo sustituye a una decisión «tiene tareas». La fila no se borra. La migración `0020_status_retiring` la rehízo sin las columnas de la reserva de D41 (`reservation_id`, `reserved_until`, `stale_before`), conservó como «retirado» con marca 0 las filas definitivas y las de estados que ya no están en `STATUS` (quitados aunque su `StatusRemoved` no se hubiera entregado), y borró las demás, que eran reservas de estados que siguen en el flujo. Se refiere al estado y al proyecto solo por su identificador, sin claves foráneas a tablas de `workflow`.
 - `ISSUE_WRITER` (migración `0022_issue_writer`, D46) es la copia que guarda `issues` de quién puede escribir en las tareas de cada proyecto: una fila por cuenta y proyecto de los que ha sabido algo, con lo que `projects` respondió a la pregunta más reciente (`may_write`): cada actualización pregunta y guarda con la copia del proyecto tomada en exclusiva, así que dos nunca se solapan. Crear y editar una tarea la leen en su misma transacción y rechazan a una cuenta con `may_write` falso; una cuenta sin fila no se rechaza. No tiene claves foráneas a tablas de `projects`. La rellena la reacción `issues.project-writers` con los eventos de miembros de `projects`, también los de antes de la migración, que se le entregan al arrancar.
+- `COMMENT` (tabla `comment`, migración `0024_issue_comments`, E4-4, D49) guarda los comentarios de las tareas. `body_md` es Markdown tal como se escribió; `author_id` es la cuenta que comentó, sin clave foránea a tablas de `identity`, como `ISSUE.reporter_id`; `issue_id` sí es clave foránea a `ISSUE`, del mismo módulo. Como el borrado de una tarea es lógico (E4-8), sus comentarios se conservan aunque la tarea ya no se vea. `created_at` es el momento en UTC en que se escribió; en el MVP un comentario no se edita, así que `updated_at` no cambia. El índice `COMMENT(issue_id, created_at)` sirve el listado en orden. La migración solo añade la tabla y su script inverso la quita, de modo que deshacerla borra los comentarios; los eventos `CommentAdded` se quedan en `change_event`, que la versión anterior no lee.
 - `ACCOUNT.email` es único y se guarda en minúsculas. Las cuentas creadas antes de que fuera obligatorio lo tienen vacío (`NULL`), que no choca con el índice único (D8).
 - En `SESSION`, `created_at` es el momento en que empezó la sesión.
 - `PASSWORD_RESET` guarda los códigos de un solo uso para restablecer una contraseña (E1-6): solo el hash del código, quién lo generó y la versión de credencial de la cuenta en ese momento. `created_at` es cuando se generó; una vez usado (`used_at`), la fila no vuelve a cambiar.
@@ -368,7 +370,7 @@ Notas:
 - `CHANGE_EVENT` solo admite inserciones. Sirve al historial de la tarea, a la actividad del proyecto y a los informes. Además de las columnas del diagrama lleva `payload` (JSON), con el contenido de los eventos que no son cambios de un campo, como `AccountRegistered`. Como una fila nunca se edita, su `updated_at` coincide siempre con `created_at`.
 - `EVENT_DELIVERY` dice qué suscriptor ya reaccionó a qué evento (D29). Lo pendiente para un suscriptor son los eventos de los tipos que pide sin fila suya aquí, en el orden en que ocurrieron; para buscarlos hay un índice `CHANGE_EVENT(kind, occurred_at)`. `EVENT_FAILURE` guarda, para cada evento cuya reacción falló, cuántas veces falló y cuándo toca el siguiente intento; hasta entonces no cuenta como pendiente. Se borra al entregarlo.
 - `EXTERNAL_LINK` y `EXTERNAL_IDENTITY` son genéricas para cualquier plugin; los secretos de un plugin (tokens de GitHub, API key de IA) se guardan cifrados aparte, no en `settings`.
-- Índices previstos: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id, rank)`, `ISSUE(assignee_id)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`, `NOTIFICATION(recipient_id, read_at)`.
+- Índices previstos: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id, rank)`, `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`, `NOTIFICATION(recipient_id, read_at)`.
 
 ## Modo local
 

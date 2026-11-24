@@ -240,3 +240,37 @@ fn a_deletion_by_someone_who_may_not_write_is_refused() {
         ),
     );
 }
+
+// Comments (E4-4, D49).
+
+#[test]
+fn a_comment_is_stored_and_listed_from_the_oldest() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(contract::a_comment_is_stored_and_listed_from_the_oldest(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn a_comment_on_a_deleted_issue_is_refused() {
+    block_on(contract::a_comment_on_a_deleted_issue_is_refused(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn a_comment_by_someone_who_may_not_write_is_refused() {
+    block_on(contract::a_comment_by_someone_who_may_not_write_is_refused(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn a_comment_and_a_deletion_at_the_same_time_never_show_a_comment() {
+    block_on(
+        contract::a_comment_and_a_deletion_at_the_same_time_never_show_a_comment(
+            &InMemoryIssueRepository::new(),
+        ),
+    );
+}

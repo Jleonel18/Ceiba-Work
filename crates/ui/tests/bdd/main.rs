@@ -8,6 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod board;
+mod comments;
 mod issues;
 mod screens;
 mod steps;

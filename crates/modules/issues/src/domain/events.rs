@@ -1,5 +1,6 @@
 use ceiba_kernel::{Id, Timestamp};
 
+use super::comment::CommentId;
 use super::fields::IssueField;
 use super::issue::{IssueId, IssueKey, IssueNumber, IssueType};
 use super::references::{AccountId, OrganizationId, ProjectId, StatusId};
@@ -66,6 +67,19 @@ pub enum IssueEvent {
         account_id: AccountId,
         occurred_at: Timestamp,
     },
+    /// A comment was written on an issue (E4-4, D49), with its identifier.
+    /// It does not carry the body: the history is append-only, and whoever
+    /// wants it reads the comments.
+    CommentAdded {
+        event_id: Id,
+        organization_id: OrganizationId,
+        project_id: ProjectId,
+        issue_id: IssueId,
+        comment_id: CommentId,
+        /// Who wrote it.
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
     /// An issue was deleted (E4-8, D48): it is no longer seen, and its
     /// number is never given again. It carries the number and the title the
     /// issue had, so the history can name it.
@@ -88,6 +102,7 @@ impl IssueEvent {
             Self::IssueCreated { event_id, .. }
             | Self::IssueFieldChanged { event_id, .. }
             | Self::IssueTransitioned { event_id, .. }
+            | Self::CommentAdded { event_id, .. }
             | Self::IssueDeleted { event_id, .. } => *event_id,
         }
     }
@@ -98,6 +113,7 @@ impl IssueEvent {
             Self::IssueCreated { .. } => "IssueCreated",
             Self::IssueFieldChanged { .. } => "IssueFieldChanged",
             Self::IssueTransitioned { .. } => "IssueTransitioned",
+            Self::CommentAdded { .. } => "CommentAdded",
             Self::IssueDeleted { .. } => "IssueDeleted",
         }
     }
@@ -107,6 +123,7 @@ impl IssueEvent {
             Self::IssueCreated { project_id, .. }
             | Self::IssueFieldChanged { project_id, .. }
             | Self::IssueTransitioned { project_id, .. }
+            | Self::CommentAdded { project_id, .. }
             | Self::IssueDeleted { project_id, .. } => *project_id,
         }
     }
@@ -116,6 +133,7 @@ impl IssueEvent {
             Self::IssueCreated { issue_id, .. }
             | Self::IssueFieldChanged { issue_id, .. }
             | Self::IssueTransitioned { issue_id, .. }
+            | Self::CommentAdded { issue_id, .. }
             | Self::IssueDeleted { issue_id, .. } => *issue_id,
         }
     }
@@ -126,6 +144,7 @@ impl IssueEvent {
             Self::IssueCreated { account_id, .. }
             | Self::IssueFieldChanged { account_id, .. }
             | Self::IssueTransitioned { account_id, .. }
+            | Self::CommentAdded { account_id, .. }
             | Self::IssueDeleted { account_id, .. } => *account_id,
         }
     }
@@ -135,6 +154,7 @@ impl IssueEvent {
             Self::IssueCreated { occurred_at, .. }
             | Self::IssueFieldChanged { occurred_at, .. }
             | Self::IssueTransitioned { occurred_at, .. }
+            | Self::CommentAdded { occurred_at, .. }
             | Self::IssueDeleted { occurred_at, .. } => *occurred_at,
         }
     }

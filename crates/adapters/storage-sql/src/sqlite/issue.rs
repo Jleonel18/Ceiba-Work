@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 
 use ceiba_issues::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, SavedDeletion, SavedEdit, SavedTransition,
-    StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, SavedComment, SavedDeletion, SavedEdit,
+    SavedTransition, StorageError,
 };
 use ceiba_issues::domain::{
-    AccountId, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueTransition, ProjectId,
-    RetireAnswer, RetirementMark, StatusId, StatusRetirement,
+    AccountId, Comment, CommentId, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId,
+    IssueTransition, ProjectId, RetireAnswer, RetirementMark, StatusId, StatusRetirement,
 };
+use ceiba_kernel::Id;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
@@ -207,6 +208,27 @@ async fn parent_seen(
     .await
     .map_err(issue_storage_error)?;
     Ok(seen.is_some())
+}
+
+const COMMENT_COLUMNS: &str = "id, issue_id, author_id, body_md, created_at, updated_at";
+
+fn comment_from_row(row: &SqliteRow) -> Result<Comment, StorageError> {
+    let instant = |column: &str| {
+        timestamp_from_text(&text(row, column)?).map_err(|error| issue_storage_error(error.message))
+    };
+    let id = |column: &str| -> Result<Id, StorageError> {
+        text(row, column)?
+            .parse::<Id>()
+            .map_err(|_| issue_storage_error("a stored comment identifier is not a UUID"))
+    };
+    Ok(Comment::restore(
+        CommentId::new(id("id")?),
+        IssueId::new(id("issue_id")?),
+        AccountId::new(id("author_id")?),
+        text(row, "body_md")?,
+        instant("created_at")?,
+        instant("updated_at")?,
+    ))
 }
 
 /// The decision about the status, read inside `transaction`.
@@ -597,5 +619,79 @@ impl IssueRepository for SqliteIssueRepository {
         .await
         .map_err(issue_storage_error)?;
         row.as_ref().map(retirement_from_row).transpose()
+    }
+
+    async fn add_comment(
+        &self,
+        comment: Comment,
+        event: IssueEvent,
+        writers: &[AccountId],
+    ) -> Result<SavedComment, StorageError> {
+        let mut transaction = self.begin_immediate().await?;
+        let project = event.project_id();
+        // The lock is taken: a deletion of the issue waits or goes first,
+        // and the comment is never stored on an issue already deleted (D48).
+        let seen: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM issue
+             WHERE id = ?1 AND project_id = ?2 AND deleted_at IS NULL",
+        )
+        .bind(comment.issue_id().as_id().to_string())
+        .bind(project.as_id().to_string())
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        if seen.is_none() {
+            return Ok(SavedComment::IssueGone);
+        }
+        if let Some(account) = not_a_writer(&mut transaction, project, writers).await? {
+            return Ok(SavedComment::NotAWriter(account));
+        }
+        sqlx::query(
+            "INSERT INTO comment (id, issue_id, author_id, body_md, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )
+        .bind(comment.id().as_id().to_string())
+        .bind(comment.issue_id().as_id().to_string())
+        .bind(comment.author_id().as_id().to_string())
+        .bind(comment.body())
+        .bind(timestamp_to_text(comment.created_at()))
+        .bind(timestamp_to_text(comment.updated_at()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        insert_event_row(&mut transaction, issue_event_row(&event))
+            .await
+            .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        Ok(SavedComment::Saved(Box::new((comment, event))))
+    }
+
+    async fn list_comments(&self, issue: IssueId) -> Result<Option<Vec<Comment>>, StorageError> {
+        // One transaction for the issue and its comments: a deletion
+        // committed between both reads cannot give comments of an issue
+        // that is no longer seen.
+        let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
+        let seen: Option<i32> =
+            sqlx::query_scalar("SELECT 1 FROM issue WHERE id = ?1 AND deleted_at IS NULL")
+                .bind(issue.as_id().to_string())
+                .fetch_optional(&mut *transaction)
+                .await
+                .map_err(issue_storage_error)?;
+        if seen.is_none() {
+            return Ok(None);
+        }
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COMMENT_COLUMNS} FROM comment
+             WHERE issue_id = ?1 ORDER BY created_at, id"
+        )))
+        .bind(issue.as_id().to_string())
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        rows.iter()
+            .map(comment_from_row)
+            .collect::<Result<_, _>>()
+            .map(Some)
     }
 }

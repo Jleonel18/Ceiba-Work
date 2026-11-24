@@ -3189,3 +3189,49 @@ async fn issue_a_deletion_by_someone_who_may_not_write_is_refused() {
         .await;
     database.drop().await;
 }
+
+// Comments (E4-4, D49)
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_comment_is_stored_and_listed_from_the_oldest() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_comment_is_stored_and_listed_from_the_oldest(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_comment_on_a_deleted_issue_is_refused() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_comment_on_a_deleted_issue_is_refused(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_comment_by_someone_who_may_not_write_is_refused() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_comment_by_someone_who_may_not_write_is_refused(&database.storage.issues())
+        .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_comment_and_a_deletion_at_the_same_time_never_show_a_comment() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_comment_and_a_deletion_at_the_same_time_never_show_a_comment(
+        &database.storage.issues(),
+    )
+    .await;
+    database.drop().await;
+}
