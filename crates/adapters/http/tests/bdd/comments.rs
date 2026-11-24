@@ -127,13 +127,14 @@ async fn answer_has_comments(world: &mut HttpWorld, step: &Step) {
     let mut seen = Vec::new();
     for comment in &comments {
         let author = comment["author_id"].as_str().expect("an author");
-        let author = if author == account_id_text(world, "ana").await {
-            "ana"
-        } else if author == account_id_text(world, "luis").await {
-            "luis"
-        } else {
-            "sara"
-        };
+        let mut known = None;
+        for name in ["ana", "luis", "sara"] {
+            if author == account_id_text(world, name).await {
+                known = Some(name);
+                break;
+            }
+        }
+        let author = known.unwrap_or_else(|| panic!("an author nobody expected: {author}"));
         seen.push(vec![
             author.to_owned(),
             comment["body"].as_str().expect("a body").to_owned(),

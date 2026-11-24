@@ -90,6 +90,10 @@ fn later() -> Timestamp {
     Timestamp::parse_rfc3339("2026-11-21T10:00:00.123Z").unwrap()
 }
 
+fn later_still() -> Timestamp {
+    Timestamp::parse_rfc3339("2026-11-22T10:00:00.123Z").unwrap()
+}
+
 /// An issue edited with every field of E4-2 set to something.
 fn edited(issue: &Issue, labels: &[String]) -> Issue {
     issue
@@ -1032,7 +1036,8 @@ pub async fn a_deletion_by_someone_who_may_not_write_is_refused<R: IssueReposito
 
 // Comments (E4-4, D49).
 
-/// The comment as the domain writes it, with the moment given.
+/// The comment as the domain writes it, with a new identifier and the
+/// moment given.
 fn comment_on(
     project: &Project,
     issue: &Issue,
@@ -1040,9 +1045,29 @@ fn comment_on(
     body: &str,
     moment: Timestamp,
 ) -> (Comment, IssueEvent) {
+    comment_with_id(
+        project,
+        issue,
+        CommentId::new(new_id()),
+        author,
+        body,
+        moment,
+    )
+}
+
+/// The comment as the domain writes it, with the identifier and the moment
+/// given.
+fn comment_with_id(
+    project: &Project,
+    issue: &Issue,
+    id: CommentId,
+    author: AccountId,
+    body: &str,
+    moment: Timestamp,
+) -> (Comment, IssueEvent) {
     Comment::write(
         NewComment {
-            id: CommentId::new(new_id()),
+            id,
             issue_id: issue.id(),
             organization_id: project.organization,
             project_id: project.id,
@@ -1068,7 +1093,21 @@ pub async fn a_comment_is_stored_and_listed_from_the_oldest<R: IssueRepository>(
     let author = AccountId::new(new_id());
     let (first, first_event) = comment_on(&project, &issue, author, "Primero", now());
     let (second, second_event) = comment_on(&project, &issue, author, "Segundo", later());
-    for (comment, event) in [(&first, &first_event), (&second, &second_event)] {
+    // Two more at the same moment, after those: the identifier breaks the
+    // tie, and the one with the larger identifier is stored first, so the
+    // order stored is not the order listed.
+    let mut tied = [CommentId::new(new_id()), CommentId::new(new_id())];
+    tied.sort();
+    let (third, third_event) =
+        comment_with_id(&project, &issue, tied[0], author, "Tercero", later_still());
+    let (fourth, fourth_event) =
+        comment_with_id(&project, &issue, tied[1], author, "Cuarto", later_still());
+    for (comment, event) in [
+        (&second, &second_event),
+        (&first, &first_event),
+        (&fourth, &fourth_event),
+        (&third, &third_event),
+    ] {
         let saved = repository
             .add_comment(comment.clone(), event.clone(), &[author])
             .await
@@ -1083,7 +1122,7 @@ pub async fn a_comment_is_stored_and_listed_from_the_oldest<R: IssueRepository>(
         .await
         .unwrap()
         .expect("the issue is seen");
-    assert_eq!(listed, [first.clone(), second.clone()]);
+    assert_eq!(listed, [first.clone(), second.clone(), third, fourth]);
     let events = stored_event_ids().await;
     assert!(events.contains(&first_event.id()));
     assert!(events.contains(&second_event.id()));

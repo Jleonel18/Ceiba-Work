@@ -968,10 +968,10 @@ impl App {
     }
 
     /// Keeps what is typed in the box, and forgets what was wrong with it.
+    /// Also while a comment is on its way: what is typed meanwhile is not
+    /// lost when it is stored.
     pub(super) fn type_issue_comment(&mut self, text: String) -> Vec<Command> {
-        if let Some(panel) = self.board_mut().and_then(|board| board.panel.as_mut())
-            && !panel.is_sending_comment()
-        {
+        if let Some(panel) = self.board_mut().and_then(|board| board.panel.as_mut()) {
             panel.comment_draft = text;
             panel.comment_error = None;
         }
@@ -1039,8 +1039,12 @@ impl App {
         panel.sending_comment = None;
         let comment = match answer {
             Ok(comment) => {
-                panel.comment_draft.clear();
-                panel.comment_error = None;
+                // The box is emptied only if it still holds what was sent
+                // (stored as written): what was typed meanwhile stays.
+                if panel.comment_draft == comment.body {
+                    panel.comment_draft.clear();
+                    panel.comment_error = None;
+                }
                 // Added to the list only when the list is whole and no read
                 // is on its way that could bring it back without the new
                 // comment. Otherwise the comments are read again: a list
@@ -1048,7 +1052,10 @@ impl App {
                 if panel.comments_loading.is_none()
                     && let Loadable::Loaded(comments) = &mut panel.comments
                 {
-                    comments.push(comment);
+                    // A read answered before this may already bring it.
+                    if !comments.iter().any(|known| known.id == comment.id) {
+                        comments.push(comment);
+                    }
                     return Vec::new();
                 }
                 panel.comments = Loadable::Loading;
