@@ -910,7 +910,12 @@ impl IssueRepository for PostgresIssueRepository {
             .map(Some)
     }
 
-    async fn history(&self, issue: IssueId) -> Result<Option<Vec<IssueEvent>>, StorageError> {
+    async fn history(
+        &self,
+        issue: IssueId,
+        after: Option<Id>,
+        limit: usize,
+    ) -> Result<Option<Vec<IssueEvent>>, StorageError> {
         // One placeholder per kind: a kind added to the history breaks this
         // destructuring at compile time instead of being left out.
         let [created, field_changed, transitioned, commented] = HISTORY_KINDS;
@@ -929,16 +934,26 @@ impl IssueRepository for PostgresIssueRepository {
             return Ok(None);
         }
         let rows = sqlx::query(
+            // Keyset after the cursor event of this issue's history; an
+            // unknown cursor compares with NULL and gives nothing (D50).
+            // Ordered by the uuid column, as the keyset compares it.
             "SELECT id::text AS id, kind, payload::text AS payload, occurred_at
              FROM change_event
              WHERE issue_id = $1 AND kind IN ($2, $3, $4, $5)
-             ORDER BY occurred_at, id",
+               AND ($6::uuid IS NULL OR (occurred_at, id) > (
+                   SELECT pivot.occurred_at, pivot.id FROM change_event pivot
+                   WHERE pivot.id = $6::uuid AND pivot.issue_id = $1
+                     AND pivot.kind IN ($2, $3, $4, $5)))
+             ORDER BY occurred_at, change_event.id
+             LIMIT $7",
         )
         .bind(issue.as_id().to_string())
         .bind(created)
         .bind(field_changed)
         .bind(transitioned)
         .bind(commented)
+        .bind(after.map(|cursor| cursor.to_string()))
+        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
         .fetch_all(&mut *transaction)
         .await
         .map_err(issue_storage_error)?;

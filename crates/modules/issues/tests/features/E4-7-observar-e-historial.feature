@@ -127,6 +127,30 @@ Característica: Observar una tarea y ver su historial
       | IssueTransitioned | luis  |          |                       |                      | Por hacer | En curso  |
       | CommentAdded      | luis  |          |                       |                      |           |           |
 
+  Escenario: El historial se lee por páginas
+    Dado que el reloj marca "2026-11-24T10:00:00Z"
+    Cuando "luis" edita la tarea "PC-1" así:
+      | campo  | valor               |
+      | título | Publicar la versión |
+    Dado que el reloj avanza un segundo
+    Cuando "luis" edita la tarea "PC-1" así:
+      | campo     | valor |
+      | prioridad | alta  |
+    Dado que el reloj avanza un segundo
+    Cuando "luis" mueve la tarea "PC-1" de "Por hacer" a "En curso"
+    Y "sara" consulta el historial de la tarea "PC-1" de 3 en 3
+    Entonces ve este historial de la tarea "PC-1":
+      | tipo              | actor | campo    | antes                  | después             | origen | destino |
+      | IssueCreated      | luis  |          |                        |                     |        |         |
+      | IssueFieldChanged | luis  | title    | Publicar la aplicación | Publicar la versión |        |         |
+      | IssueFieldChanged | luis  | priority | null                   | high                |        |         |
+    Y quedan más entradas del historial
+    Cuando "sara" pide la siguiente página del historial de la tarea "PC-1"
+    Entonces ve este historial de la tarea "PC-1":
+      | tipo              | actor | campo | antes | después | origen    | destino  |
+      | IssueTransitioned | luis  |       |       |         | Por hacer | En curso |
+    Y no quedan más entradas del historial
+
   Escenario: El cambio de descripción se muestra sin el texto
     Cuando "luis" edita la tarea "PC-1" y le pone la descripción "Texto privado de la descripción"
     Y "sara" consulta el historial de la tarea "PC-1"

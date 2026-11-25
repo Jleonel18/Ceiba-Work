@@ -349,6 +349,14 @@ pub struct IssueHistoryEntry {
     pub comment_id: Option<String>,
 }
 
+/// One page of an issue's history (D50): its entries, and the `after` of
+/// the next page if more follow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueHistoryPage {
+    pub entries: Vec<IssueHistoryEntry>,
+    pub next: Option<String>,
+}
+
 /// What `PUT /issues/{issue}` sends (E4-2): every field, with the revision
 /// the edit was made from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -724,11 +732,12 @@ pub trait Gateway {
     ) -> Result<(), GatewayError>;
 
     /// `GET /organizations/{org}/projects/{project}/issues/{issue}/history`
-    /// (E4-7, D50).
+    /// (E4-7, D50): the first page, or the one after the cursor `after`.
     async fn issue_history(
         &self,
         organization: &OrganizationId,
         project: &ProjectId,
         issue: &IssueId,
-    ) -> Result<Vec<IssueHistoryEntry>, GatewayError>;
+        after: Option<&str>,
+    ) -> Result<IssueHistoryPage, GatewayError>;
 }

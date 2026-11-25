@@ -662,9 +662,9 @@ async fn rejected(world: &mut IssuesWorld, reason: String) {
                 .expect("no history was asked for")
             {
                 Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
-                Ok(events) => panic!(
+                Ok(page) => panic!(
                     "{} history events were listed; expected: {reason}",
-                    events.len()
+                    page.events.len()
                 ),
             }
         }

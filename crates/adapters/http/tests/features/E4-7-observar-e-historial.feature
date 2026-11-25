@@ -6,7 +6,10 @@ Característica: Observar una tarea y consultar su historial por HTTP
 
   Las rutas bajo la tarea son `GET /watchers`, `PUT /watchers/me`,
   `DELETE /watchers/me` y `GET /history` (D50). Todas responden con
-  `Cache-Control: no-store`; `me` es siempre la cuenta autenticada. Las cuatro
+  `Cache-Control: no-store`; `me` es siempre la cuenta autenticada. El
+  historial se pagina con `?after=<event_id>&limit=<n>` y responde `next`.
+  Cada cuenta puede mandar un número limitado de escrituras por minuto
+  (D51); al pasarse recibe 429 `too_many_requests` con `Retry-After`. Las cuatro
   acciones piden `ViewProject`: ningún papel del proyecto recibe 403
   `not_allowed` por su papel; quien fue expulsado de la organización sí recibe
   403 `not_allowed`. Quien no es miembro obtiene 404 `project_not_found`. Una
@@ -91,6 +94,49 @@ Característica: Observar una tarea y consultar su historial por HTTP
     Y el cuerpo de la respuesta contiene la propiedad "entries"
     Y cada entrada lleva event_id, actor_id y occurred_at en RFC 3339 y UTC
     Y los valores anterior y nuevo del cambio de descripción son nulos
+
+  Escenario: El historial se lee por páginas
+    Cuando "luis" comenta en el proyecto "APP" en la tarea "APP-1" con el cuerpo "Primera nota"
+    Entonces el servidor responde 201
+    Cuando "luis" comenta en el proyecto "APP" en la tarea "APP-1" con el cuerpo "Segunda nota"
+    Entonces el servidor responde 201
+    Cuando "sara" consulta el historial del proyecto "APP" de la tarea "APP-1" de 2 en 2
+    Entonces el servidor responde 200
+    Y la respuesta no se puede guardar en caché
+    Y la respuesta trae 2 entradas del historial y una página más
+    Cuando "sara" pide la siguiente página del historial del proyecto "APP" de la tarea "APP-1" de 2 en 2
+    Entonces el servidor responde 200
+    Y la respuesta trae 1 entradas del historial y ninguna página más
+    Y las páginas leídas traen 3 entradas distintas
+
+  Esquema del escenario: Una página mal pedida es malformed_request
+    Cuando "sara" consulta el historial del proyecto "APP" de la tarea "APP-1" con la consulta "<consulta>"
+    Entonces el servidor responde 400 con el error "malformed_request"
+    Y la respuesta no se puede guardar en caché
+
+    Ejemplos:
+      | consulta         |
+      | after=no-es-uuid |
+      | limit=muchas     |
+
+  Escenario: Cada cuenta tiene un límite de escrituras por minuto
+    Dado que el servidor permite 3 escrituras por minuto por cuenta
+    Cuando "sara" observa en el proyecto "APP" la tarea "APP-1"
+    Y "sara" deja de observar en el proyecto "APP" la tarea "APP-1"
+    Y "sara" observa en el proyecto "APP" la tarea "APP-1"
+    Entonces el servidor responde 204 sin cuerpo
+    Cuando "sara" deja de observar en el proyecto "APP" la tarea "APP-1"
+    Entonces el servidor responde 429 con el error "too_many_requests"
+    Y la respuesta pide reintentar en 60 segundos
+    Y la respuesta no se puede guardar en caché
+    Cuando "sara" consulta los observadores del proyecto "APP" de la tarea "APP-1"
+    Entonces el servidor responde 200
+    Y la respuesta trae un solo observador "sara"
+    Cuando "luis" observa en el proyecto "APP" la tarea "APP-1"
+    Entonces el servidor responde 204 sin cuerpo
+    Dado que pasan 60 segundos
+    Cuando "sara" deja de observar en el proyecto "APP" la tarea "APP-1"
+    Entonces el servidor responde 204 sin cuerpo
 
   Escenario: Quien no es miembro recibe project_not_found al observar
     Cuando "ana" observa en el proyecto "APP" la tarea "APP-1"

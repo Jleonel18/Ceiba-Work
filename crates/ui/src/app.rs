@@ -8,7 +8,7 @@ mod members;
 mod organization;
 
 use crate::gateway::{
-    AccountId, BoardIssue, GatewayError, IssueComment, IssueEdit, IssueHistoryEntry, IssueId,
+    AccountId, BoardIssue, GatewayError, IssueComment, IssueEdit, IssueHistoryPage, IssueId,
     IssueType, IssueWatcher, IssuedResetCode, Me, MyOrganization, NewAccount, NewIssue,
     NewOrganization, NewProject, OpenedProject, OrganizationId, OrganizationMember, Priority,
     ProjectId, ProjectMembership, ProjectRole, ProjectSummary, SessionId, SessionInfo, StatusGroup,
@@ -187,6 +187,8 @@ pub enum Msg {
     RetryWatchersPressed,
     IssuePanelTabSelected(IssuePanelTab),
     RetryIssueHistoryPressed,
+    /// «Cargar más» under the history: its next page (D50).
+    LoadMoreHistoryPressed,
     /// «Terminar de quitar» on a column being removed (D42).
     FinishRemovalPressed(StatusId),
     /// The wait of a `Command::Wait` is over.
@@ -270,7 +272,7 @@ pub enum Msg {
     IssueCommentAdded(Ticket, Result<IssueComment, GatewayError>),
     IssueWatchersLoaded(Ticket, Result<Vec<IssueWatcher>, GatewayError>),
     IssueWatchSaved(Ticket, Result<(), GatewayError>),
-    IssueHistoryLoaded(Ticket, Result<Vec<IssueHistoryEntry>, GatewayError>),
+    IssueHistoryLoaded(Ticket, Result<IssueHistoryPage, GatewayError>),
 }
 
 impl Msg {
@@ -367,7 +369,8 @@ pub enum Command {
     WatchIssue(Ticket, OrganizationId, ProjectId, IssueId),
     UnwatchIssue(Ticket, OrganizationId, ProjectId, IssueId),
     /// Reads the history only when its tab is opened (E4-7, D50).
-    LoadIssueHistory(Ticket, OrganizationId, ProjectId, IssueId),
+    /// With the cursor of the page after the loaded ones (D50).
+    LoadIssueHistory(Ticket, OrganizationId, ProjectId, IssueId, Option<String>),
     /// Wait `millis` milliseconds, then send `Msg::Waited`. The shell does
     /// it: `perform` has no clock.
     Wait(Ticket, u32),
@@ -760,6 +763,7 @@ impl App {
             Msg::IssueWatchSaved(ticket, answer) => self.issue_watch_saved(ticket, answer),
             Msg::IssuePanelTabSelected(tab) => self.select_issue_panel_tab(tab),
             Msg::RetryIssueHistoryPressed => self.load_issue_history(),
+            Msg::LoadMoreHistoryPressed => self.load_more_issue_history(),
             Msg::IssueHistoryLoaded(ticket, answer) => self.issue_history_loaded(ticket, answer),
             Msg::UsernameChanged(username) => {
                 if let Screen::Login(form) = &mut self.screen {

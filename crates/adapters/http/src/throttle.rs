@@ -13,14 +13,15 @@
 //! they are not concepts of the domain.
 
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Mutex, PoisonError};
 
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::{HeaderMap, HeaderName};
+use axum::http::{HeaderMap, HeaderName, Method};
 use axum::middleware::Next;
 use axum::response::Response;
-use ceiba_kernel::Clock;
+use ceiba_kernel::{Clock, Id};
 use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::error::ApiError;
@@ -119,9 +120,9 @@ impl Window {
     }
 }
 
-#[derive(Debug, Default)]
-struct Table {
-    windows: HashMap<ClientKey, Window>,
+#[derive(Debug)]
+struct Table<K> {
+    windows: HashMap<K, Window>,
     /// While the table is full: no window ends before this instant, so
     /// sweeping it before then would free nothing. It saves a sweep of the
     /// whole table on every request from a new address while it is full.
@@ -130,16 +131,20 @@ struct Table {
     nothing_ends_before: Option<i64>,
 }
 
-impl Table {
+// Not derived: deriving would require `K: Default`.
+impl<K> Default for Table<K> {
+    fn default() -> Self {
+        Self {
+            windows: HashMap::new(),
+            nothing_ends_before: None,
+        }
+    }
+}
+
+impl<K: Copy + Eq + Hash> Table<K> {
     /// Counts one request of `key` if its budget allows it; otherwise the
     /// seconds to wait.
-    fn spend(
-        &mut self,
-        key: ClientKey,
-        now_millis: i64,
-        budget: u32,
-        capacity: usize,
-    ) -> Result<(), u64> {
+    fn spend(&mut self, key: K, now_millis: i64, budget: u32, capacity: usize) -> Result<(), u64> {
         if !self.windows.contains_key(&key) {
             self.make_room(now_millis, capacity)?;
         }
@@ -195,7 +200,7 @@ pub(crate) struct ClientAddresses {
     header: Option<HeaderName>,
     /// Checking and counting happen under this one lock, with no `.await`
     /// inside, so requests at the same time can never all see room left.
-    table: Mutex<Table>,
+    table: Mutex<Table<ClientKey>>,
 }
 
 impl ClientAddresses {
@@ -259,6 +264,51 @@ pub(crate) async fn count_client_request<P: IdentityPorts>(
     let key = state.client_addresses.key_of(&request);
     state.client_addresses.spend(key, state.ports.clock())?;
     Ok(next.run(request).await)
+}
+
+// ---------------------------------------------------------------------------
+// Writes per account
+// ---------------------------------------------------------------------------
+
+/// The budgets of the accounts on the writes with session (D51): a fixed
+/// window per account, like the addresses', which starts with its first
+/// counted write and lasts a minute on the server's clock.
+#[derive(Debug)]
+pub(crate) struct AccountWrites {
+    budget: u32,
+    capacity: usize,
+    /// Checking and counting happen under this one lock, with no `.await`
+    /// inside, as for the addresses.
+    table: Mutex<Table<Id>>,
+}
+
+impl AccountWrites {
+    pub(crate) fn new(budget: u32) -> Self {
+        Self {
+            budget,
+            capacity: MAX_TRACKED_ADDRESSES,
+            table: Mutex::new(Table::default()),
+        }
+    }
+
+    /// Whether the method writes: only those spend the budget.
+    pub(crate) fn counts(method: &Method) -> bool {
+        matches!(
+            *method,
+            Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+        )
+    }
+
+    /// Spends one write of `account`'s budget, or refuses it with 429
+    /// `too_many_requests` and the seconds until its window ends. A
+    /// poisoned lock is recovered, as for the addresses.
+    pub(crate) fn spend(&self, account: Id, clock: &impl Clock) -> Result<(), ApiError> {
+        let mut table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
+        let now_millis = clock.now().as_unix_millis();
+        table
+            .spend(account, now_millis, self.budget, self.capacity)
+            .map_err(ApiError::too_many_requests)
+    }
 }
 
 // ---------------------------------------------------------------------------

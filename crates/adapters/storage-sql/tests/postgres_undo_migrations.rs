@@ -390,3 +390,68 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
     pool.close().await;
     drop_database(&url).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
+    let Some((pool, url)) = fresh_database("rewatch").await else {
+        return;
+    };
+    PostgresStorage::connect(&url).await.unwrap().close().await;
+    sqlx::query(
+        "INSERT INTO issue
+             (id, project_id, organization_id, number, type, title, status_id,
+              reporter_id, revision, created_at, updated_at)
+         VALUES ($1::uuid, $1::uuid, $1::uuid, 1, 'task', 'Tarea', $1::uuid, $1::uuid, 1,
+                 $2::timestamptz, $2::timestamptz)",
+    )
+    .bind(ISSUE)
+    .bind(AT)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let ana = new_id().to_string();
+    let luis = new_id().to_string();
+    let later = "2026-11-20T11:00:00.000Z";
+    // Ana watches; Luis watches and stops; someone watched an issue that
+    // no longer exists.
+    for (kind, issue, account, at) in [
+        ("IssueWatched", ISSUE.to_owned(), &ana, AT),
+        ("IssueWatched", ISSUE.to_owned(), &luis, AT),
+        ("IssueUnwatched", ISSUE.to_owned(), &luis, later),
+        ("IssueWatched", new_id().to_string(), &ana, AT),
+    ] {
+        let payload = serde_json::json!({
+            "organization_id": ISSUE,
+            "project_id": ISSUE,
+            "issue_id": issue,
+            "account_id": account,
+        });
+        sqlx::query(
+            "INSERT INTO change_event (id, kind, payload, occurred_at, created_at, updated_at)
+             VALUES ($1::uuid, $2, $3::jsonb, $4::timestamptz, $4::timestamptz, $4::timestamptz)",
+        )
+        .bind(new_id().to_string())
+        .bind(kind)
+        .bind(payload.to_string())
+        .bind(at)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    pool.close().await;
+
+    PostgresStorage::undo_migration(&url, ISSUE_WATCHERS_HISTORY)
+        .await
+        .unwrap();
+    PostgresStorage::connect(&url).await.unwrap().close().await;
+
+    let pool = reopen(&url).await;
+    let watchers: Vec<(String, String)> =
+        sqlx::query_as("SELECT issue_id::text, account_id::text FROM watcher")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(watchers, [(ISSUE.to_owned(), ana)]);
+    pool.close().await;
+    drop_database(&url).await;
+}

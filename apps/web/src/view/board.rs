@@ -1409,6 +1409,20 @@ fn IssuePanelDialog() -> impl IntoView {
             .unwrap_or(Loadable::Loading)
     });
     let history = move || history.get();
+    // The next page of the history (D50): whether one follows, whether it
+    // is on its way, and whether the last one failed.
+    let history_more = Memo::new(move |_| {
+        store.project(|page| {
+            page.board().panel().map_or((false, false, false), |panel| {
+                (
+                    panel.has_more_history(),
+                    panel.is_loading_more_history(),
+                    panel.more_history_failed(),
+                )
+            })
+        })
+    });
+    let history_more = move || history_more.get();
     let comment_draft = Memo::new(move |_| {
         store
             .project(|page| {
@@ -1678,6 +1692,9 @@ fn IssuePanelDialog() -> impl IntoView {
                             IssueWatchNotice::Unexpected => view! {
                                 <NoticeBox notice=move || bt().watch_unexpected dot="dot signal"/>
                             }.into_any(),
+                            IssueWatchNotice::TooFast => view! {
+                                <NoticeBox notice=move || bt().too_fast dot="dot signal"/>
+                            }.into_any(),
                         })}
                     </section>
                     <div class="issue-panel-tabs" role="tablist" aria-label=move || bt().issue_tabs_label>
@@ -1753,6 +1770,9 @@ fn IssuePanelDialog() -> impl IntoView {
                                         IssueCommentNotice::Unexpected => view! {
                                             <NoticeBox notice=move || t().unexpected dot="dot signal"/>
                                         }.into_any(),
+                                        IssueCommentNotice::TooFast => view! {
+                                            <NoticeBox notice=move || bt().too_fast dot="dot signal"/>
+                                        }.into_any(),
                                     })}
                                     <button class="btn go" type="submit" disabled=sending_comment>
                                         {move || if sending_comment() {
@@ -1800,6 +1820,18 @@ fn IssuePanelDialog() -> impl IntoView {
                                     }).collect_view()}
                                 </ol>
                             }.into_any(),
+                        }}
+                        {move || {
+                            let (more, loading, failed) = history_more();
+                            (more || failed).then(|| view! {
+                                {failed.then(|| view! {
+                                    <NoticeBox notice=move || bt().history_failed dot="dot signal"/>
+                                })}
+                                <button class="btn second" type="button" disabled=loading
+                                    on:click=move |_| store.send(Msg::LoadMoreHistoryPressed)>
+                                    {move || if failed { t().retry } else { bt().history_more }}
+                                </button>
+                            })
                         }}
                     </section>
                 })}

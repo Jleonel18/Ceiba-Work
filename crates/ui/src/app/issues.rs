@@ -6,7 +6,7 @@ use super::{App, Command, Screen, Ticket};
 use crate::gateway::{
     BoardIssue, GatewayError, IssueEdit, IssueId, IssueType, NewIssue, ProjectId, StatusId,
 };
-use crate::gateway::{IssueComment, IssueHistoryEntry, IssueWatcher};
+use crate::gateway::{IssueComment, IssueHistoryPage, IssueWatcher};
 use crate::screens::account::Loadable;
 use crate::screens::board::{
     IssueCommentError, IssueCommentNotice, IssueDeleteNotice, IssueEditError, IssueEditForm,
@@ -1149,6 +1149,11 @@ impl App {
                 self.screen = Screen::Project(ProjectView::NotFound);
                 Vec::new()
             }
+            // Refused before being saved: the text stays in the box (D51).
+            Some("too_many_requests") => {
+                panel.comment_notice = Some(IssueCommentNotice::TooFast);
+                Vec::new()
+            }
             Some(_) | None => {
                 panel.comment_notice = Some(IssueCommentNotice::Unexpected);
                 Vec::new()
@@ -1300,6 +1305,11 @@ impl App {
                     self.screen = Screen::Project(ProjectView::NotFound);
                     Vec::new()
                 }
+                // Refused before being saved; nothing changed (D51).
+                Some("too_many_requests") => {
+                    panel.watch_notice = Some(IssueWatchNotice::TooFast);
+                    Vec::new()
+                }
                 _ => {
                     panel.watch_notice = Some(IssueWatchNotice::Unexpected);
                     Vec::new()
@@ -1347,21 +1357,60 @@ impl App {
         let Some(panel) = page.board.panel.as_mut() else {
             return Vec::new();
         };
+        // From the first page again: a next page on its way is left behind.
         panel.history = Loadable::Loading;
         panel.history_loading = Some(ticket);
+        panel.history_next = None;
+        panel.history_more = None;
+        panel.history_more_failed = false;
         let issue = panel.issue.clone();
         vec![Command::LoadIssueHistory(
             ticket,
             organization,
             project,
             issue,
+            None,
+        )]
+    }
+
+    /// Asks for the page after the loaded history, once at a time (D50).
+    pub(super) fn load_more_issue_history(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let project = page.project.id.clone();
+        let Some(panel) = page.board.panel.as_mut() else {
+            return Vec::new();
+        };
+        if !matches!(panel.history, Loadable::Loaded(_))
+            || panel.history_loading.is_some()
+            || panel.history_more.is_some()
+        {
+            return Vec::new();
+        }
+        let Some(after) = panel.history_next.clone() else {
+            return Vec::new();
+        };
+        panel.history_more = Some(ticket);
+        panel.history_more_failed = false;
+        let issue = panel.issue.clone();
+        vec![Command::LoadIssueHistory(
+            ticket,
+            organization,
+            project,
+            issue,
+            Some(after),
         )]
     }
 
     pub(super) fn issue_history_loaded(
         &mut self,
         ticket: Ticket,
-        answer: Result<Vec<IssueHistoryEntry>, GatewayError>,
+        answer: Result<IssueHistoryPage, GatewayError>,
     ) -> Vec<Command> {
         if let Err(error) = &answer
             && self.ended(ticket, error)
@@ -1374,12 +1423,21 @@ impl App {
         let Some(panel) = page.board.panel.as_mut() else {
             return Vec::new();
         };
-        if panel.history_loading != Some(ticket) {
+        let first = panel.history_loading == Some(ticket);
+        let more = panel.history_more == Some(ticket);
+        if !first && !more {
             return Vec::new();
         }
         panel.history_loading = None;
+        panel.history_more = None;
         match answer {
-            Ok(history) => panel.history = Loadable::Loaded(history),
+            Ok(history) => {
+                panel.history_next = history.next;
+                match &mut panel.history {
+                    Loadable::Loaded(entries) if more => entries.extend(history.entries),
+                    _ => panel.history = Loadable::Loaded(history.entries),
+                }
+            }
             Err(error) => match error.code() {
                 Some("not_allowed") => {
                     page.board.panel = None;
@@ -1393,6 +1451,8 @@ impl App {
                     self.screen = Screen::Project(ProjectView::NotFound);
                     return Vec::new();
                 }
+                // What was loaded stays; only the next page failed.
+                _ if more => panel.history_more_failed = true,
                 _ => panel.history = Loadable::Failed,
             },
         }

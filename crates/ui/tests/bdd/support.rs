@@ -5,10 +5,11 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ceiba_ui::gateway::{
-    AccountId, Gateway, GatewayError, IssueHistoryEntry, IssueHistoryKind, IssueWatcher,
-    IssuedResetCode, Me, MyOrganization, NewAccount, NewOrganization, NewProject, OpenedProject,
-    OrganizationId, OrganizationMember, OrganizationRole, ProjectId, ProjectMembership,
-    ProjectRole, ProjectSummary, ProjectTemplate, SessionId, SessionInfo, SessionStatus,
+    AccountId, Gateway, GatewayError, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
+    IssueWatcher, IssuedResetCode, Me, MyOrganization, NewAccount, NewOrganization, NewProject,
+    OpenedProject, OrganizationId, OrganizationMember, OrganizationRole, ProjectId,
+    ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate, SessionId, SessionInfo,
+    SessionStatus,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, NewIssue, StatusGroup, StatusId,
@@ -18,6 +19,9 @@ use ceiba_ui::{Clipboard, Language, Storage};
 
 /// The password every account of the scenarios has unless one is given.
 pub const DEFAULT_PASSWORD: &str = "correcta-larga-1";
+
+/// The entries of a page of history when none is asked for (D50).
+pub const HISTORY_PAGE: usize = 50;
 
 /// A call of the gateway, to count and to fail on purpose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -185,6 +189,8 @@ pub struct FakeServer {
     pub watch_requests: RefCell<Vec<(IssueId, AccountId)>>,
     /// The history configured by a scenario (E4-7).
     pub issue_history: RefCell<Vec<(IssueId, IssueHistoryEntry)>>,
+    /// The cursor of every history request, in order (D50).
+    pub history_cursors: RefCell<Vec<Option<String>>>,
     /// Issues whose history was explicitly configured to be empty (E4-7).
     pub empty_histories: RefCell<HashSet<IssueId>>,
     /// Every comment asked to be written, refused or not (E4-4).
@@ -1291,10 +1297,14 @@ impl Gateway for FakeServer {
         organization: &OrganizationId,
         project: &ProjectId,
         issue: &IssueId,
-    ) -> Result<Vec<IssueHistoryEntry>, GatewayError> {
+        after: Option<&str>,
+    ) -> Result<IssueHistoryPage, GatewayError> {
         self.enter(Call::IssueHistory)?;
+        self.history_cursors
+            .borrow_mut()
+            .push(after.map(str::to_owned));
         self.project_role(organization, project)?;
-        self.with_project_id(project, |found| {
+        let entries = self.with_project_id(project, |found| {
             let Some(found_issue) = found.issues.iter().find(|stored| stored.id == *issue) else {
                 return Err(Self::code("issue_not_found"));
             };
@@ -1322,6 +1332,26 @@ impl Gateway for FakeServer {
                 to_status_name: None,
                 comment_id: None,
             }])
+        })?;
+        // Pages of 50 after the cursor entry, as the server does (D50).
+        let start = after.map_or(0, |after| {
+            entries
+                .iter()
+                .position(|entry| entry.id == after)
+                .map_or(entries.len(), |index| index + 1)
+        });
+        let page: Vec<_> = entries
+            .iter()
+            .skip(start)
+            .take(HISTORY_PAGE)
+            .cloned()
+            .collect();
+        let next = (start + page.len() < entries.len())
+            .then(|| page.last().map(|entry| entry.id.clone()))
+            .flatten();
+        Ok(IssueHistoryPage {
+            entries: page,
+            next,
         })
     }
 

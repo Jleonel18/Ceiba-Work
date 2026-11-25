@@ -25,6 +25,10 @@ pub struct HttpConfig {
     /// routes that need no session (found, register, log in, use a one-time
     /// code), all of them together (E1-11, D28). Zero refuses them all.
     pub requests_per_minute_without_session: u32,
+    /// How many writes (`POST`, `PUT`, `PATCH`, `DELETE`) each account may
+    /// send per minute to the routes with session, all of them together
+    /// (D51). Reads do not count. Zero refuses every write.
+    pub writes_per_minute_per_account: u32,
     /// The header that carries the client address, set by the operator's own
     /// reverse proxy (`X-Forwarded-For`, `CEIBA_CLIENT_IP_HEADER`). The last
     /// address in it is used: the one that proxy appended. Without it, or
@@ -52,6 +56,7 @@ impl Default for HttpConfig {
             session_policy: SessionPolicy::default(),
             login_throttle: LoginThrottlePolicy::default(),
             requests_per_minute_without_session: 20,
+            writes_per_minute_per_account: 120,
             client_address_header: None,
             max_password_checks: std::thread::available_parallelism()
                 .map(std::num::NonZeroUsize::get)
@@ -74,6 +79,10 @@ impl fmt::Debug for HttpConfig {
             .field(
                 "requests_per_minute_without_session",
                 &self.requests_per_minute_without_session,
+            )
+            .field(
+                "writes_per_minute_per_account",
+                &self.writes_per_minute_per_account,
             )
             .field("client_address_header", &self.client_address_header)
             .field("max_password_checks", &self.max_password_checks)

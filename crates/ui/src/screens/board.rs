@@ -900,6 +900,12 @@ pub struct IssuePanel {
     /// The history, loaded only when its tab is opened.
     pub(crate) history: Loadable<Vec<IssueHistoryEntry>>,
     pub(crate) history_loading: Option<Ticket>,
+    /// The cursor of the next page of the history, if more follow (D50).
+    pub(crate) history_next: Option<String>,
+    /// A next page on its way.
+    pub(crate) history_more: Option<Ticket>,
+    /// The last next page could not be read; what was loaded stays.
+    pub(crate) history_more_failed: bool,
 }
 
 /// A tab of the issue panel (D50).
@@ -915,6 +921,8 @@ pub enum IssueWatchNotice {
     /// The outcome is unknown; the list was read again, never re-sent.
     Unreachable,
     Unexpected,
+    /// The account sent too many writes this minute (D51); not saved.
+    TooFast,
 }
 
 /// A notice of the deletion of an issue, in its panel (E4-8, D48).
@@ -942,6 +950,8 @@ pub enum IssueCommentNotice {
     /// No answer: it may have been saved; the comments were read again.
     Unreachable,
     Unexpected,
+    /// The account sent too many writes this minute (D51); not saved.
+    TooFast,
 }
 
 /// A notice of the status selector of the panel (E4-3, D47).
@@ -982,6 +992,9 @@ impl IssuePanel {
             tab: IssuePanelTab::Comments,
             history: Loadable::Loading,
             history_loading: None,
+            history_next: None,
+            history_more: None,
+            history_more_failed: false,
         }
     }
 
@@ -1042,6 +1055,19 @@ impl IssuePanel {
 
     pub fn history(&self) -> &Loadable<Vec<IssueHistoryEntry>> {
         &self.history
+    }
+
+    /// Whether more history follows what is loaded (D50).
+    pub fn has_more_history(&self) -> bool {
+        self.history_next.is_some()
+    }
+
+    pub fn is_loading_more_history(&self) -> bool {
+        self.history_more.is_some()
+    }
+
+    pub fn more_history_failed(&self) -> bool {
+        self.history_more_failed
     }
 
     /// What is typed in the box of a new comment.

@@ -8,7 +8,8 @@ Característica: Observar una tarea y ver su historial desde el panel
   conmutador alterna observar y dejar de observar; después de guardar se vuelven a
   pedir los observadores, y una respuesta perdida no se reenvía sola. La
   pestaña «Comentarios» sigue abierta por defecto; el historial se pide cada
-  vez que se abre «Historial» y presenta eventos como texto, nunca como HTML.
+  vez que se abre «Historial», de 50 en 50 con «Cargar más», y presenta
+  eventos como texto, nunca como HTML.
 
   Antecedentes:
     Dado la organización "Taller Norte"
@@ -170,6 +171,31 @@ Característica: Observar una tarea y ver su historial desde el panel
     Y elige el estado "En curso" en el panel
     Entonces el historial de la tarea "PC-1" se ha pedido 2 veces
 
+  Escenario: El historial largo se carga por páginas con «Cargar más»
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Y que la tarea "PC-1" tiene 60 comentarios en su historial
+    Cuando abre el proyecto "PC"
+    Y abre la tarea "PC-1"
+    Y abre la pestaña «Historial»
+    Entonces el panel muestra 50 entradas del historial
+    Y el panel ofrece «Cargar más»
+    Cuando pulsa «Cargar más»
+    Entonces la siguiente página se pidió después de la última entrada cargada
+    Y el panel muestra 60 entradas del historial
+    Y el panel no ofrece «Cargar más»
+
+  Escenario: Si falla la página siguiente, se conserva lo cargado y se puede reintentar
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Y que la tarea "PC-1" tiene 60 comentarios en su historial
+    Cuando abre el proyecto "PC"
+    Y abre la tarea "PC-1"
+    Y abre la pestaña «Historial»
+    Y el servidor falla una vez al dar el historial de una tarea
+    Y pulsa «Cargar más»
+    Entonces el panel avisa de que no se pudo cargar más historial y conserva lo cargado
+    Cuando pulsa «Cargar más»
+    Entonces el panel muestra 60 entradas del historial
+
   Escenario: El historial vacío muestra el texto previsto
     Dado que "pedro.r" ya inició sesión en el navegador
     Y que el historial de la tarea "PC-1" está vacío
@@ -213,3 +239,21 @@ Característica: Observar una tarea y ver su historial desde el panel
     Cuando pulsa «Observar»
     Y el servidor responde 204 a la petición de observar
     Entonces se pide observar la tarea "PC-1" como "sofia.g"
+
+  Escenario: Si la cuenta va muy rápido al observar, el panel lo avisa y no reenvía
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Y que el servidor rechaza la siguiente petición de observar con "too_many_requests"
+    Cuando abre el proyecto "PC"
+    Y abre la tarea "PC-1"
+    Y pulsa «Observar»
+    Entonces el panel avisa de que va muy rápido al observar
+    Y se pidió observar una sola vez
+
+  Escenario: Si la cuenta va muy rápido al comentar, el texto se queda en la caja
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Y que el servidor rechaza el siguiente comentario con "too_many_requests"
+    Cuando abre el proyecto "PC"
+    Y abre la tarea "PC-1"
+    Y escribe el comentario "Revisado"
+    Y pulsa «Comentar»
+    Entonces el panel avisa de que va muy rápido al comentar y conserva "Revisado"

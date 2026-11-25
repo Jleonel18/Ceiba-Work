@@ -1445,7 +1445,10 @@ pub async fn watching_or_unwatching_a_deleted_issue_is_refused<R: IssueRepositor
         SavedUnwatch::IssueGone
     );
     assert_eq!(repository.list_watchers(issue.id()).await.unwrap(), None);
-    assert_eq!(repository.history(issue.id()).await.unwrap(), None);
+    assert_eq!(
+        repository.history(issue.id(), None, 100).await.unwrap(),
+        None
+    );
 }
 
 /// A deletion and a watch at the same time never leave watchers visible for
@@ -1471,12 +1474,15 @@ pub async fn a_watch_and_deletion_at_the_same_time_never_show_a_watcher<R: Issue
         SavedWatch::AlreadyWatching => panic!("a new watcher was not already watching"),
     }
     assert_eq!(repository.list_watchers(issue.id()).await.unwrap(), None);
-    assert_eq!(repository.history(issue.id()).await.unwrap(), None);
+    assert_eq!(
+        repository.history(issue.id(), None, 100).await.unwrap(),
+        None
+    );
 }
 
 /// History includes only issue changes, and SQL-like repositories must
-/// return it chronologically even if the rows were inserted out of order
-/// (D50). Every event being compared has a distinct instant.
+/// return it chronologically even if the rows were inserted out of order,
+/// a page at a time after a cursor event (D50). Every event being compared has a distinct instant.
 pub async fn history_is_filtered_and_ordered<R: IssueRepository>(repository: &R) {
     let project = Project::new();
     let (issue, created_event) =
@@ -1592,7 +1598,7 @@ pub async fn history_is_filtered_and_ordered<R: IssueRepository>(repository: &R)
     ));
 
     let history = repository
-        .history(issue.id())
+        .history(issue.id(), None, 100)
         .await
         .unwrap()
         .expect("the issue is seen");
@@ -1616,4 +1622,35 @@ pub async fn history_is_filtered_and_ordered<R: IssueRepository>(repository: &R)
     );
     assert!(!history.contains(&other_created_event));
     assert!(!history.contains(&other_comment_event));
+
+    // Pages by cursor: what follows an event, at most `limit` of them.
+    let first_page = repository
+        .history(issue.id(), None, 2)
+        .await
+        .unwrap()
+        .expect("the issue is seen");
+    assert_eq!(first_page, history[..2]);
+    let second_page = repository
+        .history(issue.id(), Some(history[1].id()), 10)
+        .await
+        .unwrap()
+        .expect("the issue is seen");
+    assert_eq!(second_page, history[2..]);
+    assert_eq!(
+        repository
+            .history(issue.id(), Some(history[3].id()), 10)
+            .await
+            .unwrap(),
+        Some(Vec::new())
+    );
+    // A cursor that is not an event of this issue's history: nothing.
+    for cursor in [new_id(), other_created_event.id()] {
+        assert_eq!(
+            repository
+                .history(issue.id(), Some(cursor), 10)
+                .await
+                .unwrap(),
+            Some(Vec::new())
+        );
+    }
 }

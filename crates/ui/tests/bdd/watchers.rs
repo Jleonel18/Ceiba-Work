@@ -375,6 +375,11 @@ fn history_is_slow(world: &mut UiWorld) {
     world.slow_issue_history = true;
 }
 
+#[when(expr = "el servidor falla una vez al dar el historial de una tarea")]
+fn history_fails_once_now(world: &mut UiWorld) {
+    history_fails_once(world);
+}
+
 #[given(expr = "que el servidor falla una vez al dar el historial de una tarea")]
 fn history_fails_once(world: &mut UiWorld) {
     world.server.fail_next(
@@ -428,6 +433,73 @@ fn comments_tab_is_selected(world: &mut UiWorld) {
 #[then(expr = "el panel muestra «Cargando historial…»")]
 fn shows_history_loading(world: &mut UiWorld) {
     assert_eq!(panel(world).history(), &Loadable::Loading);
+}
+
+#[given(expr = "que la tarea {string} tiene {int} comentarios en su historial")]
+fn has_many_history_entries(world: &mut UiWorld, key: String, count: usize) {
+    let issue = fixture_issue(world, &key);
+    world.server.empty_histories.borrow_mut().remove(&issue);
+    let mut history = world.server.issue_history.borrow_mut();
+    history.retain(|(stored, _)| *stored != issue);
+    for _ in 0..count {
+        history.push((
+            issue.clone(),
+            IssueHistoryEntry {
+                id: world.server.new_id(),
+                kind: IssueHistoryKind::Commented,
+                actor: account_of("lucia.m"),
+                occurred_at: "2026-11-24T15:00:00Z".to_owned(),
+                title: None,
+                issue_type: None,
+                field: None,
+                old_value: None,
+                new_value: None,
+                from_status_name: None,
+                to_status_name: None,
+                comment_id: Some(world.server.new_id()),
+            },
+        ));
+    }
+}
+
+#[then(expr = "el panel muestra {int} entradas del historial")]
+fn shows_history_entries(world: &mut UiWorld, count: usize) {
+    match panel(world).history() {
+        Loadable::Loaded(entries) => assert_eq!(entries.len(), count),
+        other => panic!("the history is not loaded: {other:?}"),
+    }
+}
+
+#[then("el panel ofrece «Cargar más»")]
+fn offers_more_history(world: &mut UiWorld) {
+    assert!(panel(world).has_more_history());
+}
+
+#[then("el panel no ofrece «Cargar más»")]
+fn offers_no_more_history(world: &mut UiWorld) {
+    assert!(!panel(world).has_more_history());
+}
+
+#[when("pulsa «Cargar más»")]
+async fn loads_more_history(world: &mut UiWorld) {
+    world.send(Msg::LoadMoreHistoryPressed).await;
+}
+
+#[then("la siguiente página se pidió después de la última entrada cargada")]
+fn next_page_after_last_entry(world: &mut UiWorld) {
+    let cursors = world.server.history_cursors.borrow();
+    let last_cursor = cursors.last().expect("a history request").clone();
+    let entries = match panel(world).history() {
+        Loadable::Loaded(entries) => entries,
+        other => panic!("the history is not loaded: {other:?}"),
+    };
+    assert_eq!(last_cursor.as_deref(), Some(entries[49].id.as_str()));
+}
+
+#[then("el panel avisa de que no se pudo cargar más historial y conserva lo cargado")]
+fn more_history_failed(world: &mut UiWorld) {
+    assert!(panel(world).more_history_failed());
+    assert!(matches!(panel(world).history(), Loadable::Loaded(entries) if entries.len() == 50));
 }
 
 #[when(expr = "el servidor termina de responder al historial")]
@@ -559,4 +631,27 @@ fn project_no_longer_seen(world: &mut UiWorld) {
 #[then(expr = "los comentarios se han pedido una sola vez")]
 fn comments_requested_once(world: &mut UiWorld) {
     assert_eq!(world.server.count(Call::ListComments), 1);
+}
+
+#[then("el panel avisa de que va muy rápido al observar")]
+fn watch_too_fast(world: &mut UiWorld) {
+    assert_eq!(
+        panel(world).watch_notice(),
+        Some(ceiba_ui::screens::board::IssueWatchNotice::TooFast)
+    );
+    assert!(!panel(world).is_saving_watch());
+}
+
+#[then(expr = "el panel avisa de que va muy rápido al comentar y conserva {string}")]
+fn comment_too_fast(world: &mut UiWorld, text: String) {
+    assert_eq!(
+        panel(world).comment_notice(),
+        Some(ceiba_ui::screens::board::IssueCommentNotice::TooFast)
+    );
+    assert_eq!(panel(world).comment_draft(), text);
+}
+
+#[then("se pidió observar una sola vez")]
+fn watch_asked_once(world: &mut UiWorld) {
+    assert_eq!(world.server.count(Call::WatchIssue), 1);
 }

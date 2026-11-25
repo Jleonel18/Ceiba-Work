@@ -11,6 +11,8 @@
 
 use std::future::Future;
 
+use ceiba_kernel::Id;
+
 use crate::domain::{
     AccountId, Comment, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueTransition,
     OrganizationId, ProjectId, ProjectKey, RetireAnswer, RetirementMark, Status, StatusId,
@@ -308,13 +310,17 @@ pub trait IssueRepository {
         issue: IssueId,
     ) -> impl Future<Output = Result<Option<Vec<Watcher>>, StorageError>> + Send;
 
-    /// Events that belong to the history of an issue that is seen, oldest
-    /// first by occurrence time and then event identifier (D50). Events at
-    /// the same instant have no relative order guarantee. `None` when the
+    /// At most `limit` events that belong to the history of an issue that is
+    /// seen, oldest first by occurrence time and then event identifier
+    /// (D50), starting after the event `after` if given. Events at the same
+    /// instant have no relative order guarantee. An `after` that is not an
+    /// event of this issue's history gives an empty list. `None` when the
     /// issue is not seen.
     fn history(
         &self,
         issue: IssueId,
+        after: Option<Id>,
+        limit: usize,
     ) -> impl Future<Output = Result<Option<Vec<IssueEvent>>, StorageError>> + Send;
 
     /// The decision about the status, if there is one.

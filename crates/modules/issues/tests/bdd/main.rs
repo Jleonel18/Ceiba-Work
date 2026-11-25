@@ -14,13 +14,13 @@ use std::collections::HashMap;
 
 use ceiba_issues::application::ports::StorageError;
 use ceiba_issues::application::{
-    AddCommentError, CreateIssueError, DeleteIssueError, EditIssueError, KeyedIssue,
+    AddCommentError, CreateIssueError, DeleteIssueError, EditIssueError, HistoryPage, KeyedIssue,
     ListIssueCommentsError, ListIssueHistoryError, ListIssueWatchersError, ListIssuesError,
     TransitionIssueError, UnwatchIssueError, WatchIssueError,
 };
 use ceiba_issues::domain::{
-    AccountId, Comment, CommentViolation, DateViolation, IssueEvent, IssueViolation,
-    LabelViolation, OrganizationId, ProjectId, RetireAnswer, TitleViolation, Watcher,
+    AccountId, Comment, CommentViolation, DateViolation, IssueViolation, LabelViolation,
+    OrganizationId, ProjectId, RetireAnswer, TitleViolation, Watcher,
 };
 use ceiba_issues::testing::InMemoryIssueRepository;
 use cucumber::World;
@@ -76,7 +76,9 @@ pub struct IssuesWorld {
     /// What the last read of issue watchers answered (E4-7, D50).
     pub listed_watchers: Option<Result<Vec<Watcher>, Rejection>>,
     /// What the last issue history query answered (E4-7, D50).
-    pub listed_history: Option<Result<Vec<IssueEvent>, Rejection>>,
+    pub listed_history: Option<Result<HistoryPage, Rejection>>,
+    /// The page size of the last read of the history (D50).
+    pub history_limit: Option<usize>,
 }
 
 impl Default for IssuesWorld {
@@ -108,6 +110,7 @@ impl Default for IssuesWorld {
             unwatched: None,
             listed_watchers: None,
             listed_history: None,
+            history_limit: None,
         }
     }
 }

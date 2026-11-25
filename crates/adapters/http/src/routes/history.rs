@@ -1,10 +1,11 @@
 //! The history of an issue (E4-7, D50).
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{RawQuery, State};
 use axum::http::HeaderName;
 use ceiba_issues::application::ListIssueHistory;
 use ceiba_issues::domain::IssueEvent;
+use ceiba_kernel::Id;
 use serde::Serialize;
 
 use crate::error::ApiError;
@@ -128,6 +129,38 @@ impl HistoryEntryResponse {
 #[derive(Serialize)]
 pub(crate) struct HistoryResponse {
     entries: Vec<HistoryEntryResponse>,
+    /// The `after` of the next page, or `null` when no more follow (D50).
+    next: Option<String>,
+}
+
+/// The page asked for: `?after=<event_id>&limit=<n>`, both optional. Their
+/// values are a UUID and digits, which need no percent-decoding, so the
+/// query is read by hand instead of adding axum's `query` feature. Other
+/// names are ignored; a value that does not parse is 400
+/// `malformed_request` (D50).
+fn page_asked(query: Option<&str>) -> Result<(Option<Id>, Option<usize>), ApiError> {
+    let mut after = None;
+    let mut limit = None;
+    for pair in query.unwrap_or_default().split('&') {
+        match pair.split_once('=') {
+            Some(("after", value)) => {
+                after = Some(
+                    value
+                        .parse::<Id>()
+                        .map_err(|_| ApiError::malformed_request())?,
+                );
+            }
+            Some(("limit", value)) => {
+                limit = Some(
+                    value
+                        .parse::<usize>()
+                        .map_err(|_| ApiError::malformed_request())?,
+                );
+            }
+            _ => {}
+        }
+    }
+    Ok((after, limit))
 }
 
 /// `GET /organizations/{org}/projects/{project}/issues/{issue}/history`.
@@ -135,21 +168,49 @@ pub(crate) async fn list<P: IssuePorts>(
     State(state): State<AppState<P>>,
     session: CurrentSession,
     PathParams((organization, project, issue)): PathParams<(String, String, String)>,
+    RawQuery(query): RawQuery,
 ) -> Result<([(HeaderName, String); 1], Json<HistoryResponse>), ApiError> {
     let (actor, organization, project) =
         wire::issue_place(&organization, &project, session.account_id)?;
     let issue = wire::issue_id(&issue)?;
+    let (after, limit) = page_asked(query.as_deref())?;
     let ports = &*state.ports;
-    let history = ListIssueHistory::new(ports.issues(), ports.issue_access())
-        .execute(actor, organization, project, issue)
+    let page = ListIssueHistory::new(ports.issues(), ports.issue_access())
+        .execute(actor, organization, project, issue, after, limit)
         .await?;
     Ok((
         [session::no_store()],
         Json(HistoryResponse {
-            entries: history
+            entries: page
+                .events
                 .into_iter()
                 .filter_map(HistoryEntryResponse::from_event)
                 .collect(),
+            next: page.next.map(wire::id),
         }),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::page_asked;
+
+    #[test]
+    fn the_page_is_read_from_the_query() {
+        let cursor = "0193a9a0-0000-7000-8000-000000000001";
+        assert_eq!(page_asked(None).unwrap(), (None, None));
+        let (after, limit) = page_asked(Some(&format!("after={cursor}&limit=20"))).unwrap();
+        assert_eq!(after.unwrap().to_string(), cursor);
+        assert_eq!(limit, Some(20));
+        assert_eq!(page_asked(Some("other=1")).unwrap(), (None, None));
+    }
+
+    #[test]
+    fn a_value_that_does_not_parse_is_malformed() {
+        for query in ["after=no-es-uuid", "limit=-1", "limit=muchas", "after="] {
+            assert!(page_asked(Some(query)).is_err(), "{query}");
+        }
+    }
 }

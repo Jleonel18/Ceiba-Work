@@ -457,6 +457,8 @@ pub struct BoardTexts {
     pub unknown_account: &'static str,
     pub comments_failed: Notice,
     pub comment_unreachable: Notice,
+    /// Too many writes this minute (D51).
+    pub too_fast: Notice,
     // Watchers and history of an issue (E4-7, D50).
     pub watching_count: &'static str,
     pub watchers_label: &'static str,
@@ -470,6 +472,7 @@ pub struct BoardTexts {
     pub issue_tabs_label: &'static str,
     pub history: &'static str,
     pub history_loading: &'static str,
+    pub history_more: &'static str,
     pub no_history: &'static str,
     pub history_failed: Notice,
     pub history_created: &'static str,
@@ -1163,6 +1166,10 @@ static SPANISH: Texts = Texts {
             title: "No pudimos cargar los comentarios.",
             detail: "Revisa tu conexión y vuelve a intentarlo.",
         },
+        too_fast: Notice {
+            title: "Vas muy rápido.",
+            detail: "Espera unos segundos y vuelve a intentarlo.",
+        },
         comment_unreachable: Notice {
             title: "No sabemos si se guardó el comentario.",
             detail: "Revisa la lista antes de volver a escribirlo: el servidor pudo haberlo guardado.",
@@ -1188,6 +1195,7 @@ static SPANISH: Texts = Texts {
         issue_tabs_label: "Comentarios e historial",
         history: "Historial",
         history_loading: "Cargando historial…",
+        history_more: "Cargar más",
         no_history: "Todavía no hay cambios.",
         history_failed: Notice {
             title: "No pudimos cargar el historial.",
@@ -1742,6 +1750,10 @@ static ENGLISH: Texts = Texts {
             title: "We couldn't load the comments.",
             detail: "Check your connection and try again.",
         },
+        too_fast: Notice {
+            title: "You're going too fast.",
+            detail: "Wait a few seconds and try again.",
+        },
         comment_unreachable: Notice {
             title: "We don't know whether the comment was saved.",
             detail: "Check the list before writing it again: the server may have saved it.",
@@ -1767,6 +1779,7 @@ static ENGLISH: Texts = Texts {
         issue_tabs_label: "Comments and history",
         history: "History",
         history_loading: "Loading history…",
+        history_more: "Load more",
         no_history: "No changes yet.",
         history_failed: Notice {
             title: "We couldn't load the history.",

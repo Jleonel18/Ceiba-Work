@@ -482,7 +482,12 @@ impl IssueRepository for InMemoryIssueRepository {
         Ok(Some(watchers))
     }
 
-    async fn history(&self, issue: IssueId) -> Result<Option<Vec<IssueEvent>>, StorageError> {
+    async fn history(
+        &self,
+        issue: IssueId,
+        after: Option<Id>,
+        limit: usize,
+    ) -> Result<Option<Vec<IssueEvent>>, StorageError> {
         yield_now().await;
         let state = self.state();
         if state.seen(issue).is_none() {
@@ -494,11 +499,16 @@ impl IssueRepository for InMemoryIssueRepository {
             .filter(|event| event.issue_id() == issue && event.belongs_to_history())
             .cloned()
             .collect();
-        events.sort_by(|one, other| {
-            one.occurred_at()
-                .cmp(&other.occurred_at())
-                .then_with(|| one.id().cmp(&other.id()))
-        });
-        Ok(Some(events))
+        events.sort_by_key(|event| (event.occurred_at(), event.id()));
+        // Keyset: what comes after the cursor event; an unknown cursor
+        // gives nothing, as in SQL.
+        let start = match after {
+            None => 0,
+            Some(cursor) => match events.iter().position(|event| event.id() == cursor) {
+                Some(index) => index + 1,
+                None => events.len(),
+            },
+        };
+        Ok(Some(events.into_iter().skip(start).take(limit).collect()))
     }
 }

@@ -16,3 +16,25 @@ ALTER TABLE change_event
     ADD COLUMN issue_id TEXT GENERATED ALWAYS AS (json_extract(payload, '$.issue_id')) VIRTUAL;
 
 CREATE INDEX change_event_issue_occurred ON change_event (issue_id, occurred_at);
+
+-- Applied again after `undo-migration 25`: the preferences come back from
+-- their events, which the undo keeps (D50). For each issue and account the
+-- last IssueWatched or IssueUnwatched decides; nothing on a new database.
+WITH ranked AS (
+    SELECT issue_id,
+           json_extract(payload, '$.account_id') AS account_id,
+           kind,
+           occurred_at,
+           ROW_NUMBER() OVER (
+               PARTITION BY issue_id, json_extract(payload, '$.account_id')
+               ORDER BY occurred_at DESC, id DESC
+           ) AS position
+    FROM change_event
+    WHERE kind IN ('IssueWatched', 'IssueUnwatched')
+)
+INSERT INTO watcher (issue_id, account_id, created_at, updated_at)
+SELECT issue_id, account_id, occurred_at, occurred_at
+FROM ranked
+WHERE position = 1
+  AND kind = 'IssueWatched'
+  AND issue_id IN (SELECT id FROM issue);

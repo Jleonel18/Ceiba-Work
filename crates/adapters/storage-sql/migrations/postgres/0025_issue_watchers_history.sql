@@ -16,3 +16,21 @@ ALTER TABLE change_event
     ADD COLUMN issue_id text GENERATED ALWAYS AS (payload ->> 'issue_id') STORED;
 
 CREATE INDEX change_event_issue_occurred ON change_event (issue_id, occurred_at);
+
+-- Applied again after `undo-migration 25`: the preferences come back from
+-- their events, which the undo keeps (D50). For each issue and account the
+-- last IssueWatched or IssueUnwatched decides; nothing on a new database.
+INSERT INTO watcher (issue_id, account_id, created_at, updated_at)
+SELECT latest.issue_id::uuid, latest.account_id::uuid, latest.occurred_at, latest.occurred_at
+FROM (
+    SELECT DISTINCT ON (issue_id, payload ->> 'account_id')
+           issue_id,
+           payload ->> 'account_id' AS account_id,
+           kind,
+           occurred_at
+    FROM change_event
+    WHERE kind IN ('IssueWatched', 'IssueUnwatched')
+    ORDER BY issue_id, payload ->> 'account_id', occurred_at DESC, id DESC
+) latest
+WHERE latest.kind = 'IssueWatched'
+  AND latest.issue_id::uuid IN (SELECT id FROM issue);

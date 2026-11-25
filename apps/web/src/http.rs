@@ -10,8 +10,9 @@ use ceiba_ui::gateway::{
     SessionId, SessionInfo, SessionStatus,
 };
 use ceiba_ui::gateway::{
-    BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueHistoryEntry, IssueHistoryKind, IssueId,
-    IssueType, IssueWatcher, NewIssue, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
+    BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueHistoryEntry, IssueHistoryKind,
+    IssueHistoryPage, IssueId, IssueType, IssueWatcher, NewIssue, Priority, StatusGroup, StatusId,
+    Workflow, WorkflowChange,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -906,17 +907,27 @@ impl Gateway for HttpGateway {
         organization: &OrganizationId,
         project: &ProjectId,
         issue: &IssueId,
-    ) -> Result<Vec<IssueHistoryEntry>, GatewayError> {
+        after: Option<&str>,
+    ) -> Result<IssueHistoryPage, GatewayError> {
+        // The cursor is an event identifier the server gave: a UUID, which
+        // needs no escaping in a query.
+        let cursor = after
+            .map(|after| format!("?after={after}"))
+            .unwrap_or_default();
         let path = format!(
-            "{}/{}/history",
+            "{}/{}/history{cursor}",
             project_path(organization, project, "/issues"),
             issue.0
         );
-        read::<HistoryBody>(&send("GET", &path, None).await?)?
-            .entries
-            .into_iter()
-            .map(HistoryEntryBody::entry)
-            .collect()
+        let body = read::<HistoryBody>(&send("GET", &path, None).await?)?;
+        Ok(IssueHistoryPage {
+            entries: body
+                .entries
+                .into_iter()
+                .map(HistoryEntryBody::entry)
+                .collect::<Result<_, _>>()?,
+            next: body.next,
+        })
     }
 }
 
@@ -966,6 +977,7 @@ impl WatcherBody {
 #[derive(Deserialize)]
 struct HistoryBody {
     entries: Vec<HistoryEntryBody>,
+    next: Option<String>,
 }
 
 #[derive(Deserialize)]

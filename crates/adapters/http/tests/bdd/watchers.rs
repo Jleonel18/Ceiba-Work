@@ -59,6 +59,111 @@ async fn lists_history(world: &mut HttpWorld, username: String, project: String,
     world.last = Some(send_without_body(world, &username, Method::GET, path).await);
 }
 
+#[when(
+    expr = "{string} consulta el historial del proyecto {string} de la tarea {string} de {int} en {int}"
+)]
+async fn lists_history_page(
+    world: &mut HttpWorld,
+    username: String,
+    project: String,
+    issue: String,
+    size: usize,
+    _same: usize,
+) {
+    let issue = issue_id_of(world, &issue);
+    let path = format!("{}?limit={size}", history_path(world, &project, &issue));
+    world.last = Some(send_without_body(world, &username, Method::GET, path).await);
+    remember_history_page(world);
+}
+
+#[when(
+    expr = "{string} pide la siguiente página del historial del proyecto {string} de la tarea {string} de {int} en {int}"
+)]
+async fn next_history_page(
+    world: &mut HttpWorld,
+    username: String,
+    project: String,
+    issue: String,
+    size: usize,
+    _same: usize,
+) {
+    let next = last_json(world)["next"]
+        .as_str()
+        .expect("a cursor for the next page")
+        .to_owned();
+    let issue = issue_id_of(world, &issue);
+    let path = format!(
+        "{}?after={next}&limit={size}",
+        history_path(world, &project, &issue)
+    );
+    world.last = Some(send_without_body(world, &username, Method::GET, path).await);
+    remember_history_page(world);
+}
+
+/// Keeps the identifiers of the entries of a page that was answered.
+fn remember_history_page(world: &mut HttpWorld) {
+    if world
+        .last
+        .as_ref()
+        .is_some_and(|answer| answer.status == 200)
+    {
+        let ids: Vec<String> = last_json(world)["entries"]
+            .as_array()
+            .expect("a list of history entries")
+            .iter()
+            .map(|entry| entry["event_id"].as_str().unwrap_or_default().to_owned())
+            .collect();
+        world.history_seen.extend(ids);
+    }
+}
+
+#[when(
+    expr = "{string} consulta el historial del proyecto {string} de la tarea {string} con la consulta {string}"
+)]
+async fn lists_history_with_query(
+    world: &mut HttpWorld,
+    username: String,
+    project: String,
+    issue: String,
+    query: String,
+) {
+    let issue = issue_id_of(world, &issue);
+    let path = format!("{}?{query}", history_path(world, &project, &issue));
+    world.last = Some(send_without_body(world, &username, Method::GET, path).await);
+}
+
+#[then(expr = "la respuesta trae {int} entradas del historial y una página más")]
+async fn page_with_more(world: &mut HttpWorld, count: usize) {
+    let body = last_json(world);
+    assert_eq!(body["entries"].as_array().map(Vec::len), Some(count));
+    assert!(body["next"].is_string(), "no cursor in {body}");
+}
+
+#[then(expr = "la respuesta trae {int} entradas del historial y ninguna página más")]
+async fn last_page(world: &mut HttpWorld, count: usize) {
+    let body = last_json(world);
+    assert_eq!(body["entries"].as_array().map(Vec::len), Some(count));
+    assert_eq!(body["next"], Value::Null);
+}
+
+#[then(expr = "las páginas leídas traen {int} entradas distintas")]
+async fn pages_are_disjoint(world: &mut HttpWorld, count: usize) {
+    let mut seen = world.history_seen.clone();
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), count);
+    assert_eq!(world.history_seen.len(), count);
+}
+
+#[given(expr = "que el servidor permite {int} escrituras por minuto por cuenta")]
+async fn server_allows_writes(world: &mut HttpWorld, writes: u32) {
+    let config = ceiba_http::HttpConfig {
+        writes_per_minute_per_account: writes,
+        ..world.config.clone()
+    };
+    world.reconfigure(config);
+}
+
 #[then("el servidor responde 204 sin cuerpo")]
 async fn answers_no_content(world: &mut HttpWorld) {
     let answer = world.last.as_ref().expect("an answer");

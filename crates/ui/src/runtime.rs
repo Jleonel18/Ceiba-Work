@@ -194,10 +194,14 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
             ticket,
             gateway.unwatch_issue(&organization, &project, &issue).await,
         ),
-        Command::LoadIssueHistory(ticket, organization, project, issue) => Msg::IssueHistoryLoaded(
-            ticket,
-            gateway.issue_history(&organization, &project, &issue).await,
-        ),
+        Command::LoadIssueHistory(ticket, organization, project, issue, after) => {
+            Msg::IssueHistoryLoaded(
+                ticket,
+                gateway
+                    .issue_history(&organization, &project, &issue, after.as_deref())
+                    .await,
+            )
+        }
         Command::LoadWorkflow(ticket, organization, project) => {
             Msg::WorkflowLoaded(ticket, gateway.workflow(&organization, &project).await)
         }

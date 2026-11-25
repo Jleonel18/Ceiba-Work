@@ -1,10 +1,13 @@
 //! Step definitions of watching issues and reading their history (E4-7, D50).
 
 use ceiba_issues::application::ports::IssueRepository;
-use ceiba_issues::application::{ListIssueHistory, ListIssueWatchers, UnwatchIssue, WatchIssue};
+use ceiba_issues::application::{
+    HistoryPage, ListIssueHistory, ListIssueWatchers, UnwatchIssue, WatchIssue,
+};
 use ceiba_issues::domain::{
     AccountId, IssueEvent, IssueField, IssueId, OrganizationId, ProjectId, Watcher,
 };
+use ceiba_kernel::Id;
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 
@@ -198,32 +201,77 @@ async fn list_watchers(world: &mut IssuesWorld, username: String, key: String, p
     world.last = Some(LastOperation::ListedWatchers);
 }
 
-#[when(expr = "{string} consulta el historial de la tarea {string}")]
-async fn lists_history(world: &mut IssuesWorld, username: String, key: String) {
-    let actor = account(world, &username);
-    let project = project_for_issue(world, &key);
+async fn read_history(
+    world: &mut IssuesWorld,
+    username: &str,
+    key: &str,
+    after: Option<Id>,
+    limit: Option<usize>,
+) {
+    let actor = account(world, username);
+    let project = project_for_issue(world, key);
     let listed = ListIssueHistory::new(&world.issues, &world.access)
         .execute(
             actor,
             organization(world, actor),
             project,
-            issue_id(world, &key),
+            issue_id(world, key),
+            after,
+            limit,
         )
         .await
         .map_err(Rejection::from);
+    world.history_limit = limit;
     world.listed_history = Some(listed);
     world.last = Some(LastOperation::ListedHistory);
 }
 
-fn history(world: &IssuesWorld) -> &[IssueEvent] {
+#[when(expr = "{string} consulta el historial de la tarea {string}")]
+async fn lists_history(world: &mut IssuesWorld, username: String, key: String) {
+    read_history(world, &username, &key, None, None).await;
+}
+
+#[when(expr = "{string} consulta el historial de la tarea {string} de {int} en {int}")]
+async fn lists_history_page(
+    world: &mut IssuesWorld,
+    username: String,
+    key: String,
+    size: usize,
+    _same: usize,
+) {
+    read_history(world, &username, &key, None, Some(size)).await;
+}
+
+#[when(expr = "{string} pide la siguiente página del historial de la tarea {string}")]
+async fn next_history_page(world: &mut IssuesWorld, username: String, key: String) {
+    let next = page(world).next.expect("another page follows");
+    let limit = world.history_limit;
+    read_history(world, &username, &key, Some(next), limit).await;
+}
+
+#[then("quedan más entradas del historial")]
+async fn more_history(world: &mut IssuesWorld) {
+    assert!(page(world).next.is_some());
+}
+
+#[then("no quedan más entradas del historial")]
+async fn no_more_history(world: &mut IssuesWorld) {
+    assert_eq!(page(world).next, None);
+}
+
+fn page(world: &IssuesWorld) -> &HistoryPage {
     match world
         .listed_history
         .as_ref()
         .expect("no history was asked for")
     {
-        Ok(events) => events,
+        Ok(page) => page,
         Err(rejection) => panic!("the history was refused: {rejection:?}"),
     }
+}
+
+fn history(world: &IssuesWorld) -> &[IssueEvent] {
+    &page(world).events
 }
 
 fn actor_name(world: &IssuesWorld, actor: AccountId) -> String {
