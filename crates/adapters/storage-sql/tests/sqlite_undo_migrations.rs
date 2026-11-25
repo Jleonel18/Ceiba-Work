@@ -145,7 +145,7 @@ async fn undo_all(path: &Path) {
 async fn each_undone_migration_leaves_the_schema_of_the_release_before() {
     let directory = tempfile::tempdir().unwrap();
     let undone = directory.path().join("undone.db");
-    SqliteStorage::open(&undone).await.unwrap();
+    SqliteStorage::open(&undone).await.unwrap().close().await;
     for version in UNDOABLE {
         SqliteStorage::undo_migration(&undone, version)
             .await
@@ -171,7 +171,7 @@ async fn each_undone_migration_leaves_the_schema_of_the_release_before() {
 async fn the_release_before_opens_it_and_the_issues_stay() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
-    SqliteStorage::open(&path).await.unwrap();
+    SqliteStorage::open(&path).await.unwrap().close().await;
     issue_with_fields(&pool(&path).await).await;
 
     undo_all(&path).await;
@@ -189,7 +189,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
     pool.close().await;
 
     // The current release migrates it again: the fields come back empty.
-    SqliteStorage::open(&path).await.unwrap();
+    SqliteStorage::open(&path).await.unwrap().close().await;
     let pool = self::pool(&path).await;
     assert_eq!(latest(&pool).await, ISSUE_WATCHERS_HISTORY);
     let priority: Option<String> = sqlx::query_scalar("SELECT priority FROM issue WHERE id = ?1")
@@ -204,7 +204,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
 async fn only_the_latest_migration_with_a_script_is_undone() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
-    SqliteStorage::open(&path).await.unwrap();
+    SqliteStorage::open(&path).await.unwrap().close().await;
 
     assert_eq!(
         SqliteStorage::undo_migration(&path, ISSUE_FIELDS - 1).await,
@@ -234,7 +234,7 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
 async fn a_migration_applied_with_another_content_is_not_undone() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
-    SqliteStorage::open(&path).await.unwrap();
+    SqliteStorage::open(&path).await.unwrap().close().await;
     SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY)
         .await
         .unwrap();
@@ -295,7 +295,7 @@ async fn nothing_is_undone_while_the_app_has_the_file_open() {
 async fn undoing_the_deletions_drops_the_deleted_issues() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
-    SqliteStorage::open(&path).await.unwrap();
+    SqliteStorage::open(&path).await.unwrap().close().await;
     let pool = pool(&path).await;
     issue_with_fields(&pool).await;
     let deleted = "0193a9a0-0000-7000-8000-000000000009";
@@ -340,4 +340,100 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
         .await
         .unwrap();
     assert_eq!(labels, ["backend"]);
+}
+
+/// A watch or unwatch event of `ISSUE` (or of `issue`) stored as the
+/// repository stores it.
+async fn watch_event(
+    pool: &SqlitePool,
+    id: &str,
+    kind: &str,
+    issue: &str,
+    account: &str,
+    at: &str,
+) {
+    let payload = serde_json::json!({
+        "organization_id": "0193a9a0-0000-7000-8000-000000000003",
+        "project_id": "0193a9a0-0000-7000-8000-000000000002",
+        "issue_id": issue,
+        "account_id": account,
+    });
+    sqlx::query(
+        "INSERT INTO change_event (id, kind, payload, occurred_at, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?4, ?4)",
+    )
+    .bind(id)
+    .bind(kind)
+    .bind(payload.to_string())
+    .bind(at)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    SqliteStorage::open(&path).await.unwrap().close().await;
+    let pool = pool(&path).await;
+    issue_with_fields(&pool).await;
+    let ana = "0193a9a0-0000-7000-8000-0000000000a1";
+    let luis = "0193a9a0-0000-7000-8000-0000000000a2";
+    let later = "2026-11-20T11:00:00.000Z";
+    // Ana watches; Luis watches and stops; someone watched an issue that
+    // no longer exists.
+    watch_event(
+        &pool,
+        "0193a9a0-0000-7000-8000-0000000000e1",
+        "IssueWatched",
+        ISSUE,
+        ana,
+        AT,
+    )
+    .await;
+    watch_event(
+        &pool,
+        "0193a9a0-0000-7000-8000-0000000000e2",
+        "IssueWatched",
+        ISSUE,
+        luis,
+        AT,
+    )
+    .await;
+    watch_event(
+        &pool,
+        "0193a9a0-0000-7000-8000-0000000000e3",
+        "IssueUnwatched",
+        ISSUE,
+        luis,
+        later,
+    )
+    .await;
+    watch_event(
+        &pool,
+        "0193a9a0-0000-7000-8000-0000000000e4",
+        "IssueWatched",
+        "0193a9a0-0000-7000-8000-0000000000ff",
+        ana,
+        AT,
+    )
+    .await;
+    pool.close().await;
+
+    SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY)
+        .await
+        .unwrap();
+    SqliteStorage::open(&path).await.unwrap().close().await;
+
+    let pool = self::pool(&path).await;
+    let watchers: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT issue_id, account_id, created_at FROM watcher")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        watchers,
+        [(ISSUE.to_owned(), ana.to_owned(), AT.to_owned())]
+    );
 }
