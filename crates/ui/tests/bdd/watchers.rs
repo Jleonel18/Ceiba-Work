@@ -285,14 +285,17 @@ fn has_history(world: &mut UiWorld, key: String, step: &Step) {
                 None,
             ),
             "field_changed" => {
-                // The API names a parent by its identifier, never its key.
-                let parent_id = |text: &str| {
-                    value(text).map(|text| {
-                        if row[2] == "parent" && text.starts_with("PC-") {
-                            fixture_issue(world, &text).0
-                        } else {
-                            text
+                // The API names a parent and an assignee by their identifiers,
+                // never a key or a username.
+                let api_value = |text: &str| {
+                    value(text).map(|text| match row[2].as_str() {
+                        "parent" if text.starts_with("PC-") => fixture_issue(world, &text).0,
+                        "assignee"
+                            if ["lucia.m", "pedro.r", "sofia.g"].contains(&text.as_str()) =>
+                        {
+                            account_of(&text).0
                         }
+                        _ => text,
                     })
                 };
                 (
@@ -300,8 +303,8 @@ fn has_history(world: &mut UiWorld, key: String, step: &Step) {
                     None,
                     None,
                     Some(row[2].clone()),
-                    parent_id(&row[3]),
-                    parent_id(&row[4]),
+                    api_value(&row[3]),
+                    api_value(&row[4]),
                     None,
                     None,
                 )
@@ -494,7 +497,7 @@ fn history_value(world: &UiWorld, field: &str, value: Option<&str>) -> String {
     match field {
         "assignee" => ["lucia.m", "pedro.r", "sofia.g"]
             .into_iter()
-            .find(|username| value == format!("id-{username}") || value == *username)
+            .find(|username| account_of(username).0 == value)
             .unwrap_or("Cuenta desconocida")
             .to_owned(),
         "priority" if value == "high" => "Alta".to_owned(),

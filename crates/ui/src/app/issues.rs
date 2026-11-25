@@ -362,6 +362,9 @@ impl App {
             && !board.panel.as_ref().is_some_and(|panel| {
                 panel.is_deleting()
                     || panel.is_sending_comment()
+                    // A watch change on its way: its answer re-reads the
+                    // watchers of this panel (D50).
+                    || panel.is_saving_watch()
                     || panel.form().is_some_and(|form| form.is_sending())
             })
         {
@@ -1064,21 +1067,29 @@ impl App {
                     panel.comment_draft.clear();
                     panel.comment_error = None;
                 }
+                // An open history may have been read without the comment: it
+                // is read again (D50).
+                let history_open = panel.tab == IssuePanelTab::History;
                 // Added to the list only when the list is whole and no read
                 // is on its way that could bring it back without the new
                 // comment. Otherwise the comments are read again: a list
                 // with only this comment would hide the others.
-                if panel.comments_loading.is_none()
+                let mut commands = if panel.comments_loading.is_none()
                     && let Loadable::Loaded(comments) = &mut panel.comments
                 {
                     // A read answered before this may already bring it.
                     if !comments.iter().any(|known| known.id == comment.id) {
                         comments.push(comment);
                     }
-                    return Vec::new();
+                    Vec::new()
+                } else {
+                    panel.comments = Loadable::Loading;
+                    self.load_issue_comments()
+                };
+                if history_open {
+                    commands.extend(self.load_issue_history());
                 }
-                panel.comments = Loadable::Loading;
-                return self.load_issue_comments();
+                return commands;
             }
             Err(error) => error,
         };
