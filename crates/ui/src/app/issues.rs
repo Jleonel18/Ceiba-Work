@@ -569,7 +569,9 @@ impl App {
                 GatewayError::Unreachable => IssueEditNotice::Unreachable,
                 GatewayError::Code(_) => IssueEditNotice::Unexpected,
             });
-            return self.load_issues();
+            let mut commands = self.load_issues();
+            commands.extend(self.reload_open_history());
+            return commands;
         }
         match error.code() {
             // The role changed: the project is asked for again, and the panel
@@ -744,7 +746,9 @@ impl App {
                     GatewayError::Code(_) => IssueMoveNotice::Unexpected,
                 },
             );
-            return self.load_issues();
+            let mut commands = self.load_issues();
+            commands.extend(self.reload_open_history());
+            return commands;
         }
         match error.code() {
             // Someone moved it meanwhile: the selector shows where it is
@@ -1100,7 +1104,9 @@ impl App {
                 GatewayError::Unreachable => IssueCommentNotice::Unreachable,
                 GatewayError::Code(_) => IssueCommentNotice::Unexpected,
             });
-            return self.load_issue_comments();
+            let mut commands = self.load_issue_comments();
+            commands.extend(self.reload_open_history());
+            return commands;
         }
         match comment.code() {
             // The text is the problem: it stays in the box, with the reason.
@@ -1297,6 +1303,20 @@ impl App {
             return Vec::new();
         }
         if tab == IssuePanelTab::History {
+            self.load_issue_history()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Reads the history again if its tab is open: a change that may have
+    /// been saved would be missing from it (D50).
+    pub(super) fn reload_open_history(&mut self) -> Vec<Command> {
+        let open = self
+            .board_mut()
+            .and_then(|board| board.panel.as_ref())
+            .is_some_and(|panel| panel.tab == IssuePanelTab::History);
+        if open {
             self.load_issue_history()
         } else {
             Vec::new()
