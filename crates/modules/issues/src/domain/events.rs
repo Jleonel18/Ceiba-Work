@@ -6,6 +6,14 @@ use super::issue::{IssueId, IssueKey, IssueNumber, IssueType};
 use super::references::{AccountId, OrganizationId, ProjectId, StatusId};
 use super::title::IssueTitle;
 
+/// Event kinds that describe changes to an issue and belong to its history.
+pub const HISTORY_KINDS: [&str; 4] = [
+    "IssueCreated",
+    "IssueFieldChanged",
+    "IssueTransitioned",
+    "CommentAdded",
+];
+
 /// Domain events of the issues module. Every state change emits one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IssueEvent {
@@ -80,6 +88,26 @@ pub enum IssueEvent {
         account_id: AccountId,
         occurred_at: Timestamp,
     },
+    /// An account started watching an issue (E4-7, D50). This changes the
+    /// account's preference, not the issue.
+    IssueWatched {
+        event_id: Id,
+        organization_id: OrganizationId,
+        project_id: ProjectId,
+        issue_id: IssueId,
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// An account stopped watching an issue (E4-7, D50). This changes the
+    /// account's preference, not the issue.
+    IssueUnwatched {
+        event_id: Id,
+        organization_id: OrganizationId,
+        project_id: ProjectId,
+        issue_id: IssueId,
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
     /// An issue was deleted (E4-8, D48): it is no longer seen, and its
     /// number is never given again. It carries the number and the title the
     /// issue had, so the history can name it.
@@ -103,6 +131,8 @@ impl IssueEvent {
             | Self::IssueFieldChanged { event_id, .. }
             | Self::IssueTransitioned { event_id, .. }
             | Self::CommentAdded { event_id, .. }
+            | Self::IssueWatched { event_id, .. }
+            | Self::IssueUnwatched { event_id, .. }
             | Self::IssueDeleted { event_id, .. } => *event_id,
         }
     }
@@ -114,6 +144,8 @@ impl IssueEvent {
             Self::IssueFieldChanged { .. } => "IssueFieldChanged",
             Self::IssueTransitioned { .. } => "IssueTransitioned",
             Self::CommentAdded { .. } => "CommentAdded",
+            Self::IssueWatched { .. } => "IssueWatched",
+            Self::IssueUnwatched { .. } => "IssueUnwatched",
             Self::IssueDeleted { .. } => "IssueDeleted",
         }
     }
@@ -124,6 +156,8 @@ impl IssueEvent {
             | Self::IssueFieldChanged { project_id, .. }
             | Self::IssueTransitioned { project_id, .. }
             | Self::CommentAdded { project_id, .. }
+            | Self::IssueWatched { project_id, .. }
+            | Self::IssueUnwatched { project_id, .. }
             | Self::IssueDeleted { project_id, .. } => *project_id,
         }
     }
@@ -134,6 +168,8 @@ impl IssueEvent {
             | Self::IssueFieldChanged { issue_id, .. }
             | Self::IssueTransitioned { issue_id, .. }
             | Self::CommentAdded { issue_id, .. }
+            | Self::IssueWatched { issue_id, .. }
+            | Self::IssueUnwatched { issue_id, .. }
             | Self::IssueDeleted { issue_id, .. } => *issue_id,
         }
     }
@@ -145,6 +181,8 @@ impl IssueEvent {
             | Self::IssueFieldChanged { account_id, .. }
             | Self::IssueTransitioned { account_id, .. }
             | Self::CommentAdded { account_id, .. }
+            | Self::IssueWatched { account_id, .. }
+            | Self::IssueUnwatched { account_id, .. }
             | Self::IssueDeleted { account_id, .. } => *account_id,
         }
     }
@@ -155,7 +193,138 @@ impl IssueEvent {
             | Self::IssueFieldChanged { occurred_at, .. }
             | Self::IssueTransitioned { occurred_at, .. }
             | Self::CommentAdded { occurred_at, .. }
+            | Self::IssueWatched { occurred_at, .. }
+            | Self::IssueUnwatched { occurred_at, .. }
             | Self::IssueDeleted { occurred_at, .. } => *occurred_at,
+        }
+    }
+
+    /// Whether this event describes a change to the issue, rather than a
+    /// personal preference or its deletion (D50).
+    pub fn belongs_to_history(&self) -> bool {
+        matches!(
+            self,
+            Self::IssueCreated { .. }
+                | Self::IssueFieldChanged { .. }
+                | Self::IssueTransitioned { .. }
+                | Self::CommentAdded { .. }
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use ceiba_kernel::{Id, Timestamp};
+
+    use super::super::references::ProjectKey;
+    use super::*;
+
+    fn id() -> Id {
+        Id::new_v7(Timestamp::UNIX_EPOCH)
+    }
+
+    #[test]
+    fn the_history_rule_and_kinds_match_every_event_variant() {
+        let organization_id = OrganizationId::new(id());
+        let project_id = ProjectId::new(id());
+        let issue_id = IssueId::new(id());
+        let account_id = AccountId::new(id());
+        let status_id = StatusId::new(id());
+        let events = [
+            IssueEvent::IssueCreated {
+                event_id: id(),
+                organization_id,
+                project_id,
+                issue_id,
+                number: IssueNumber::FIRST,
+                key: IssueKey::new(ProjectKey::new("PC"), IssueNumber::FIRST),
+                issue_type: IssueType::Task,
+                title: IssueTitle::new("Task").unwrap(),
+                status_id,
+                status_name: "To do".to_owned(),
+                parent_id: None,
+                account_id,
+                occurred_at: Timestamp::UNIX_EPOCH,
+            },
+            IssueEvent::IssueFieldChanged {
+                event_id: id(),
+                organization_id,
+                project_id,
+                issue_id,
+                revision: 2,
+                field: IssueField::Title,
+                old_value: Some("Old".to_owned()),
+                new_value: Some("New".to_owned()),
+                account_id,
+                occurred_at: Timestamp::UNIX_EPOCH,
+            },
+            IssueEvent::IssueTransitioned {
+                event_id: id(),
+                organization_id,
+                project_id,
+                issue_id,
+                revision: 2,
+                from_status_id: status_id,
+                from_status_name: "To do".to_owned(),
+                to_status_id: status_id,
+                to_status_name: "Done".to_owned(),
+                account_id,
+                occurred_at: Timestamp::UNIX_EPOCH,
+            },
+            IssueEvent::CommentAdded {
+                event_id: id(),
+                organization_id,
+                project_id,
+                issue_id,
+                comment_id: CommentId::new(id()),
+                account_id,
+                occurred_at: Timestamp::UNIX_EPOCH,
+            },
+            IssueEvent::IssueWatched {
+                event_id: id(),
+                organization_id,
+                project_id,
+                issue_id,
+                account_id,
+                occurred_at: Timestamp::UNIX_EPOCH,
+            },
+            IssueEvent::IssueUnwatched {
+                event_id: id(),
+                organization_id,
+                project_id,
+                issue_id,
+                account_id,
+                occurred_at: Timestamp::UNIX_EPOCH,
+            },
+            IssueEvent::IssueDeleted {
+                event_id: id(),
+                organization_id,
+                project_id,
+                issue_id,
+                number: IssueNumber::FIRST,
+                title: IssueTitle::new("Task").unwrap(),
+                account_id,
+                occurred_at: Timestamp::UNIX_EPOCH,
+            },
+        ];
+        assert_eq!(
+            HISTORY_KINDS,
+            [
+                "IssueCreated",
+                "IssueFieldChanged",
+                "IssueTransitioned",
+                "CommentAdded"
+            ]
+        );
+        for event in events {
+            assert_eq!(
+                event.belongs_to_history(),
+                HISTORY_KINDS.contains(&event.name()),
+                "{}",
+                event.name()
+            );
         }
     }
 }

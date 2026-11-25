@@ -2,12 +2,16 @@
 //! engines.
 
 use ceiba_identity::domain::IdentityEvent;
-use ceiba_issues::domain::IssueEvent;
-use ceiba_kernel::Timestamp;
+use ceiba_issues::domain::{
+    AccountId, CommentId, IssueEvent, IssueField, IssueId, IssueKey, IssueNumber, IssueTitle,
+    IssueType, OrganizationId, ProjectId, ProjectKey, StatusId,
+};
+use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::domain::ProjectEvent;
 use ceiba_workflow::domain::{Status, WorkflowEvent};
 use serde_json::json;
 
+use crate::error::issue_storage_error;
 use crate::issue_row::type_to_text;
 use crate::project_row::{role_to_text, template_to_text};
 use crate::workflow_row::{category_to_text, workflow_template_to_text};
@@ -411,6 +415,33 @@ pub(crate) fn issue_event_row(event: &IssueEvent) -> EventRow {
             "comment_id": comment_id.as_id().to_string(),
             "account_id": account_id.as_id().to_string(),
         }),
+        // Watching is a personal preference, identified without issue data.
+        IssueEvent::IssueWatched {
+            organization_id,
+            project_id,
+            issue_id,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "project_id": project_id.as_id().to_string(),
+            "issue_id": issue_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+        }),
+        IssueEvent::IssueUnwatched {
+            organization_id,
+            project_id,
+            issue_id,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "project_id": project_id.as_id().to_string(),
+            "issue_id": issue_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+        }),
         // Its number and title, so the history can name it (D48).
         IssueEvent::IssueDeleted {
             organization_id,
@@ -462,6 +493,179 @@ pub(crate) fn issue_event_row(event: &IssueEvent) -> EventRow {
     }
 }
 
+/// Decodes the issue events that can appear in its history (D50). Other
+/// issue events are intentionally not history entries.
+pub(crate) fn decode_issue_event(
+    kind: &str,
+    event_id: &str,
+    payload: &str,
+    occurred_at: Timestamp,
+) -> Result<IssueEvent, ceiba_issues::application::ports::StorageError> {
+    let payload: serde_json::Value = serde_json::from_str(payload).map_err(|error| {
+        issue_storage_error(format!("stored issue event payload is invalid: {error}"))
+    })?;
+    let string = |field: &str| -> Result<&str, ceiba_issues::application::ports::StorageError> {
+        payload
+            .get(field)
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                issue_storage_error(format!("stored issue event field {field:?} is not text"))
+            })
+    };
+    let optional_string =
+        |field: &str| -> Result<Option<String>, ceiba_issues::application::ports::StorageError> {
+            match payload.get(field) {
+                Some(serde_json::Value::Null) => Ok(None),
+                Some(serde_json::Value::String(value)) => Ok(Some(value.clone())),
+                _ => Err(issue_storage_error(format!(
+                    "stored issue event field {field:?} is not optional text"
+                ))),
+            }
+        };
+    let id =
+        |text: &str, what: &str| -> Result<Id, ceiba_issues::application::ports::StorageError> {
+            text.parse()
+                .map_err(|_| issue_storage_error(format!("stored {what} {text:?} is not a UUID")))
+        };
+    let event_id = id(event_id, "issue event id")?;
+    let organization_id = OrganizationId::new(id(string("organization_id")?, "organization id")?);
+    let project_id = ProjectId::new(id(string("project_id")?, "project id")?);
+    let issue_id = IssueId::new(id(string("issue_id")?, "issue id")?);
+    let account_id = AccountId::new(id(string("account_id")?, "account id")?);
+
+    match kind {
+        "IssueCreated" => {
+            let number = payload
+                .get("number")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|number| u32::try_from(number).ok())
+                .and_then(IssueNumber::new)
+                .ok_or_else(|| issue_storage_error("stored issue event number is invalid"))?;
+            let key = string("key")?;
+            let (project_key, key_number) = key.rsplit_once('-').ok_or_else(|| {
+                issue_storage_error(format!("stored issue event key {key:?} is invalid"))
+            })?;
+            if key_number.parse::<u32>().ok() != Some(number.get()) {
+                return Err(issue_storage_error(format!(
+                    "stored issue event key {key:?} does not match its number"
+                )));
+            }
+            let issue_type = match string("type")? {
+                "epic" => IssueType::Epic,
+                "story" => IssueType::Story,
+                "task" => IssueType::Task,
+                "bug" => IssueType::Bug,
+                "subtask" => IssueType::Subtask,
+                other => {
+                    return Err(issue_storage_error(format!(
+                        "stored issue type {other:?} is not known"
+                    )));
+                }
+            };
+            let title_text = string("title")?;
+            let title = IssueTitle::new(title_text).map_err(|violation| {
+                issue_storage_error(format!(
+                    "stored issue event title {title_text:?} is invalid: {violation:?}"
+                ))
+            })?;
+            let parent_id = match payload.get("parent_id") {
+                Some(serde_json::Value::Null) => None,
+                Some(serde_json::Value::String(value)) => {
+                    Some(IssueId::new(id(value, "parent issue id")?))
+                }
+                _ => return Err(issue_storage_error("stored parent issue id is invalid")),
+            };
+            Ok(IssueEvent::IssueCreated {
+                event_id,
+                organization_id,
+                project_id,
+                issue_id,
+                number,
+                key: IssueKey::new(ProjectKey::new(project_key), number),
+                issue_type,
+                title,
+                status_id: StatusId::new(id(string("status_id")?, "status id")?),
+                status_name: string("status_name")?.to_owned(),
+                parent_id,
+                account_id,
+                occurred_at,
+            })
+        }
+        "IssueFieldChanged" => {
+            let field = match string("field")? {
+                "title" => IssueField::Title,
+                "description" => IssueField::Description,
+                "assignee" => IssueField::Assignee,
+                "priority" => IssueField::Priority,
+                "points" => IssueField::Points,
+                "parent" => IssueField::Parent,
+                "labels" => IssueField::Labels,
+                "start_date" => IssueField::StartDate,
+                "due_date" => IssueField::DueDate,
+                other => {
+                    return Err(issue_storage_error(format!(
+                        "stored issue field {other:?} is not known"
+                    )));
+                }
+            };
+            let revision = payload
+                .get("revision")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or_else(|| issue_storage_error("stored issue event revision is invalid"))?;
+            // A field that keeps no values never shows them, even if an
+            // older row stored them (D45).
+            let (old_value, new_value) = if field.keeps_values() {
+                (optional_string("old_value")?, optional_string("new_value")?)
+            } else {
+                (None, None)
+            };
+            Ok(IssueEvent::IssueFieldChanged {
+                event_id,
+                organization_id,
+                project_id,
+                issue_id,
+                revision,
+                field,
+                old_value,
+                new_value,
+                account_id,
+                occurred_at,
+            })
+        }
+        "IssueTransitioned" => {
+            let revision = payload
+                .get("revision")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or_else(|| issue_storage_error("stored issue event revision is invalid"))?;
+            Ok(IssueEvent::IssueTransitioned {
+                event_id,
+                organization_id,
+                project_id,
+                issue_id,
+                revision,
+                from_status_id: StatusId::new(id(string("from_status_id")?, "source status id")?),
+                from_status_name: string("from_status_name")?.to_owned(),
+                to_status_id: StatusId::new(id(string("to_status_id")?, "destination status id")?),
+                to_status_name: string("to_status_name")?.to_owned(),
+                account_id,
+                occurred_at,
+            })
+        }
+        "CommentAdded" => Ok(IssueEvent::CommentAdded {
+            event_id,
+            organization_id,
+            project_id,
+            issue_id,
+            comment_id: CommentId::new(id(string("comment_id")?, "comment id")?),
+            account_id,
+            occurred_at,
+        }),
+        other => Err(issue_storage_error(format!(
+            "stored issue event kind {other:?} is not part of history"
+        ))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -501,6 +705,145 @@ mod tests {
                 })
             );
             assert!(!row.payload.contains("secret-hash"));
+        }
+    }
+
+    mod issue_history {
+        #![allow(clippy::unwrap_used)]
+
+        use ceiba_issues::domain::{
+            AccountId, CommentId, IssueEvent, IssueField, IssueId, IssueKey, IssueNumber,
+            IssueTitle, IssueType, OrganizationId, ProjectId, ProjectKey, StatusId,
+        };
+        use ceiba_kernel::{Id, Timestamp};
+
+        use super::super::{decode_issue_event, issue_event_row};
+
+        fn now() -> Timestamp {
+            Timestamp::parse_rfc3339("2026-11-24T15:00:00.123Z").unwrap()
+        }
+
+        fn new_id() -> Id {
+            Id::new_v7(now())
+        }
+
+        fn round_trip(event: IssueEvent) -> IssueEvent {
+            let row = issue_event_row(&event);
+            decode_issue_event(row.kind, &row.id, &row.payload, row.occurred_at).unwrap()
+        }
+
+        fn field_changed(field: IssueField, old: Option<&str>, new: Option<&str>) -> IssueEvent {
+            IssueEvent::IssueFieldChanged {
+                event_id: new_id(),
+                organization_id: OrganizationId::new(new_id()),
+                project_id: ProjectId::new(new_id()),
+                issue_id: IssueId::new(new_id()),
+                revision: 3,
+                field,
+                old_value: old.map(str::to_owned),
+                new_value: new.map(str::to_owned),
+                account_id: AccountId::new(new_id()),
+                occurred_at: now(),
+            }
+        }
+
+        #[test]
+        fn a_creation_survives_the_row_with_and_without_parent() {
+            for parent_id in [None, Some(IssueId::new(new_id()))] {
+                let number = IssueNumber::new(12).unwrap();
+                let event = IssueEvent::IssueCreated {
+                    event_id: new_id(),
+                    organization_id: OrganizationId::new(new_id()),
+                    project_id: ProjectId::new(new_id()),
+                    issue_id: IssueId::new(new_id()),
+                    number,
+                    key: IssueKey::new(ProjectKey::new("APP"), number),
+                    issue_type: IssueType::Subtask,
+                    title: IssueTitle::new("Publicar la aplicación").unwrap(),
+                    status_id: StatusId::new(new_id()),
+                    status_name: "Por hacer".to_owned(),
+                    parent_id,
+                    account_id: AccountId::new(new_id()),
+                    occurred_at: now(),
+                };
+                assert_eq!(round_trip(event.clone()), event);
+            }
+        }
+
+        #[test]
+        fn every_field_change_survives_the_row() {
+            let parent = new_id().to_string();
+            let assignee = new_id().to_string();
+            for event in [
+                field_changed(IssueField::Title, Some("Antes"), Some("Después")),
+                field_changed(IssueField::Assignee, None, Some(&assignee)),
+                field_changed(IssueField::Priority, None, Some("high")),
+                field_changed(IssueField::Points, Some("3"), None),
+                field_changed(IssueField::Parent, Some(&parent), None),
+                field_changed(IssueField::Labels, Some("api,web"), Some("web")),
+                field_changed(IssueField::StartDate, None, Some("2026-12-01")),
+                field_changed(IssueField::DueDate, Some("2026-12-31"), None),
+                field_changed(IssueField::Description, None, None),
+            ] {
+                assert_eq!(round_trip(event.clone()), event);
+            }
+        }
+
+        #[test]
+        fn a_description_text_stored_by_an_older_release_is_never_decoded() {
+            let stored = field_changed(IssueField::Description, Some("privado"), Some("secreto"));
+            let IssueEvent::IssueFieldChanged {
+                old_value,
+                new_value,
+                ..
+            } = round_trip(stored)
+            else {
+                panic!("a field change decodes as a field change");
+            };
+            assert_eq!((old_value, new_value), (None, None));
+        }
+
+        #[test]
+        fn a_transition_and_a_comment_survive_the_row() {
+            let transition = IssueEvent::IssueTransitioned {
+                event_id: new_id(),
+                organization_id: OrganizationId::new(new_id()),
+                project_id: ProjectId::new(new_id()),
+                issue_id: IssueId::new(new_id()),
+                revision: 2,
+                from_status_id: StatusId::new(new_id()),
+                from_status_name: "Por hacer".to_owned(),
+                to_status_id: StatusId::new(new_id()),
+                to_status_name: "En curso".to_owned(),
+                account_id: AccountId::new(new_id()),
+                occurred_at: now(),
+            };
+            let comment = IssueEvent::CommentAdded {
+                event_id: new_id(),
+                organization_id: OrganizationId::new(new_id()),
+                project_id: ProjectId::new(new_id()),
+                issue_id: IssueId::new(new_id()),
+                comment_id: CommentId::new(new_id()),
+                account_id: AccountId::new(new_id()),
+                occurred_at: now(),
+            };
+            for event in [transition, comment] {
+                assert_eq!(round_trip(event.clone()), event);
+            }
+        }
+
+        #[test]
+        fn a_kind_outside_the_history_is_not_decoded() {
+            let event = IssueEvent::IssueWatched {
+                event_id: new_id(),
+                organization_id: OrganizationId::new(new_id()),
+                project_id: ProjectId::new(new_id()),
+                issue_id: IssueId::new(new_id()),
+                account_id: AccountId::new(new_id()),
+                occurred_at: now(),
+            };
+            let row = issue_event_row(&event);
+            assert!(decode_issue_event(row.kind, &row.id, &row.payload, row.occurred_at).is_err());
         }
     }
 }

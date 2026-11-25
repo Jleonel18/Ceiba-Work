@@ -12,13 +12,14 @@ use std::time::Duration;
 
 use ceiba_ui::Msg;
 use ceiba_ui::gateway::{
-    BoardIssue, BoardStatus, IssueId, IssueType, Priority, ProjectRole, StatusGroup, StatusId,
+    AccountId, BoardIssue, BoardStatus, IssueHistoryEntry, IssueHistoryKind, IssueId, IssueType,
+    Priority, ProjectRole, StatusGroup, StatusId,
 };
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::board::{
     BoardNotice, EditField, IssueCommentError, IssueCommentNotice, IssueDeleteNotice,
-    IssueEditError, IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssueTitleError,
-    ParentError, StatusNameError,
+    IssueEditError, IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanelTab,
+    IssueTitleError, IssueWatchNotice, ParentError, StatusNameError,
 };
 use leptos::ev;
 use leptos::prelude::*;
@@ -28,6 +29,7 @@ use super::dialogs::{CloseButton, Modal};
 use super::organization::ConfirmFoot;
 use super::{NoticeBox, PlusIcon, Spinner, TextNotice, focus, focus_first_item, menu_keys, store};
 use crate::texts::{self, BoardTexts};
+use crate::time;
 
 const GROUPS: [StatusGroup; 3] = [
     StatusGroup::ToDo,
@@ -50,6 +52,94 @@ fn bt() -> &'static BoardTexts {
 
 fn around(pair: (&str, &str), value: &str) -> String {
     format!("{}{value}{}", pair.0, pair.1)
+}
+
+fn history_sentence(
+    entry: &IssueHistoryEntry,
+    text: &BoardTexts,
+    name_of: &impl Fn(&AccountId) -> String,
+    issue_label: &impl Fn(&str) -> Option<String>,
+) -> String {
+    let actor = name_of(&entry.actor);
+    match entry.kind {
+        IssueHistoryKind::Created => format!("{actor} {}", text.history_created),
+        IssueHistoryKind::FieldChanged => {
+            let field = entry.field.as_deref().unwrap_or_default();
+            if field == "description" {
+                return format!(
+                    "{actor} {} {}",
+                    text.history_changed, text.history_description
+                );
+            }
+            // The labels of the edit form, in lowercase inside the sentence
+            // (D50).
+            let label = match field {
+                "title" => text.title,
+                "assignee" => text.assignee,
+                "priority" => text.priority,
+                "points" => text.points,
+                "parent" => text.parent,
+                "labels" => text.labels,
+                "start_date" => text.start_date,
+                "due_date" => text.due_date,
+                _ => field,
+            }
+            .to_lowercase();
+            let old = history_value(
+                entry.old_value.as_deref(),
+                field,
+                text,
+                name_of,
+                issue_label,
+            );
+            let new = history_value(
+                entry.new_value.as_deref(),
+                field,
+                text,
+                name_of,
+                issue_label,
+            );
+            format!("{actor} {} {label}: {old} → {new}", text.history_changed)
+        }
+        IssueHistoryKind::Transitioned => format!(
+            "{actor} {} {} {} {}",
+            text.history_transitioned,
+            entry.from_status_name.as_deref().unwrap_or_default(),
+            text.history_transition_to,
+            entry.to_status_name.as_deref().unwrap_or_default()
+        ),
+        IssueHistoryKind::Commented => format!("{actor} {}", text.history_commented),
+    }
+}
+
+fn history_value(
+    value: Option<&str>,
+    field: &str,
+    text: &BoardTexts,
+    name_of: &impl Fn(&AccountId) -> String,
+    issue_label: &impl Fn(&str) -> Option<String>,
+) -> String {
+    let Some(value) = value else {
+        return text.history_empty.to_owned();
+    };
+    match field {
+        "assignee" => {
+            let account = AccountId(value.to_owned());
+            let name = name_of(&account);
+            if name == value {
+                text.unknown_account.to_owned()
+            } else {
+                name
+            }
+        }
+        // From the given texts, not the store's: the sentence is pure.
+        "priority" => Priority::parse(value)
+            .and_then(|priority| Priority::ALL.iter().position(|known| *known == priority))
+            .map(|index| text.priorities[index].to_owned())
+            .unwrap_or_else(|| value.to_owned()),
+        "parent" => issue_label(value).unwrap_or_else(|| text.history_unknown_parent.to_owned()),
+        _ => value.to_owned(),
+    }
 }
 
 /// A drag of a column on its way.
@@ -1210,6 +1300,7 @@ fn IssuePanelDialog() -> impl IntoView {
     use ceiba_ui::gateway::AccountId;
     let store = store();
     let t = move || store.texts();
+    let language = move || store.with(|app| app.language());
     let issue = Memo::new(move |_| {
         store.project(|page| {
             let board = page.board();
@@ -1272,6 +1363,52 @@ fn IssuePanelDialog() -> impl IntoView {
             .unwrap_or(Loadable::Loading)
     });
     let comments = move || comments.get();
+    let watchers = Memo::new(move |_| {
+        store
+            .project(|page| page.board().panel().map(|panel| panel.watchers().clone()))
+            .unwrap_or(Loadable::Loading)
+    });
+    let watchers = move || watchers.get();
+    let watching = Memo::new(move |_| {
+        let account = store.with(|app| app.session().map(|session| session.account_id.clone()));
+        store.project(|page| {
+            account.as_ref().is_some_and(|account| {
+                page.board()
+                    .panel()
+                    .is_some_and(|panel| panel.is_watching(account))
+            })
+        })
+    });
+    let watching = move || watching.get();
+    let knows_watchers = Memo::new(move |_| {
+        store.project(|page| {
+            page.board()
+                .panel()
+                .is_some_and(|panel| panel.knows_watchers())
+        })
+    });
+    let knows_watchers = move || knows_watchers.get();
+    let watch_saving = Memo::new(move |_| {
+        store.project(|page| {
+            page.board()
+                .panel()
+                .is_some_and(|panel| panel.is_saving_watch())
+        })
+    });
+    let watch_saving = move || watch_saving.get();
+    let watch_notice = Memo::new(move |_| {
+        store.project(|page| page.board().panel().and_then(|panel| panel.watch_notice()))
+    });
+    let watch_notice = move || watch_notice.get();
+    let panel_tab =
+        Memo::new(move |_| store.project(|page| page.board().panel().map(|panel| panel.tab())));
+    let panel_tab = move || panel_tab.get();
+    let history = Memo::new(move |_| {
+        store
+            .project(|page| page.board().panel().map(|panel| panel.history().clone()))
+            .unwrap_or(Loadable::Loading)
+    });
+    let history = move || history.get();
     let comment_draft = Memo::new(move |_| {
         store
             .project(|page| {
@@ -1348,6 +1485,18 @@ fn IssuePanelDialog() -> impl IntoView {
             .find(|member| member.account_id == *account)
             .map(|member| member.username.clone())
             .unwrap_or_else(|| bt().unknown_account.to_owned())
+    };
+    let issue_label = move |id: &str| {
+        store.project(|page| {
+            page.board()
+                .issues()
+                .iter()
+                .find(|issue| issue.id.0 == id)
+                .map(|issue| format!("{} · {}", issue.key, issue.title))
+        })
+    };
+    let history_line = move |entry: &IssueHistoryEntry| {
+        history_sentence(entry, bt(), &comment_author, &issue_label)
     };
     let assignees = move || {
         members()
@@ -1478,10 +1627,78 @@ fn IssuePanelDialog() -> impl IntoView {
                         })}
                     </div>
                 }.into_any())}
-                {move || form().is_none().then(|| {
+                {move || form().is_none().then(|| view! {
+                    <section class="issue-watchers" aria-label=move || bt().watchers_label>
+                        // The count only from a loaded list: never «0» while it is
+                        // unknown (D50).
+                        {move || match watchers() {
+                            Loadable::Loaded(watchers) => Some(view! {
+                                <div class="watcher-count">
+                                    <strong>{watchers.len()}</strong>
+                                    <span> {move || bt().watching_count}</span>
+                                </div>
+                            }),
+                            _ => None,
+                        }}
+                        {move || match watchers() {
+                            Loadable::Loading => view! {
+                                <p class="help">{move || bt().watchers_loading}</p>
+                            }.into_any(),
+                            Loadable::Failed => view! {
+                                <NoticeBox notice=move || bt().watchers_failed dot="dot signal"/>
+                                <button class="btn second" type="button"
+                                    on:click=move |_| store.send(Msg::RetryWatchersPressed)>
+                                    {move || t().retry}
+                                </button>
+                            }.into_any(),
+                            Loadable::Loaded(watchers) if !watchers.is_empty() => view! {
+                                <p class="watcher-names">
+                                    <span>{move || bt().watchers_label}</span>
+                                    <span> {watchers.iter().map(|watcher| comment_author(&watcher.account)).collect::<Vec<_>>().join(", ")}</span>
+                                </p>
+                            }.into_any(),
+                            Loadable::Loaded(_) => ().into_any(),
+                        }}
+                        <button class="btn second" type="button"
+                            aria-pressed=move || watching().to_string()
+                            disabled=move || watch_saving() || !knows_watchers()
+                            on:click=move |_| store.send(Msg::IssueWatchToggled)>
+                            {move || if watch_saving() {
+                                view! { <Spinner/> {move || bt().watch_saving} }.into_any()
+                            } else if watching() {
+                                view! { {move || bt().unwatch} }.into_any()
+                            } else {
+                                view! { {move || bt().watch} }.into_any()
+                            }}
+                        </button>
+                        {move || watch_notice().map(|notice| match notice {
+                            IssueWatchNotice::Unreachable => view! {
+                                <NoticeBox notice=move || bt().watch_unreachable dot="dot signal"/>
+                            }.into_any(),
+                            IssueWatchNotice::Unexpected => view! {
+                                <NoticeBox notice=move || bt().watch_unexpected dot="dot signal"/>
+                            }.into_any(),
+                        })}
+                    </section>
+                    <div class="issue-panel-tabs" role="tablist" aria-label=move || bt().issue_tabs_label>
+                        <button class="btn second" role="tab" type="button" id="issue-comments-tab"
+                            aria-selected=move || (panel_tab() == Some(IssuePanelTab::Comments)).to_string()
+                            aria-controls="issue-comments-panel"
+                            on:click=move |_| store.send(Msg::IssuePanelTabSelected(IssuePanelTab::Comments))>
+                            {move || bt().comments}
+                        </button>
+                        <button class="btn second" role="tab" type="button" id="issue-history-tab"
+                            aria-selected=move || (panel_tab() == Some(IssuePanelTab::History)).to_string()
+                            aria-controls="issue-history-panel"
+                            on:click=move |_| store.send(Msg::IssuePanelTabSelected(IssuePanelTab::History))>
+                            {move || bt().history}
+                        </button>
+                    </div>
+                })}
+                {move || (form().is_none() && panel_tab() == Some(IssuePanelTab::Comments)).then(|| {
                     view! {
-                        <section class="comments">
-                            <h3 class="label">{move || bt().comments}</h3>
+                        <section class="comments" id="issue-comments-panel" role="tabpanel"
+                            aria-labelledby="issue-comments-tab">
                             // The list apart from the box: a list read again
                             // or the members arriving never rebuild the box.
                             {move || match comments() {
@@ -1548,6 +1765,43 @@ fn IssuePanelDialog() -> impl IntoView {
                             })}
                         </section>
                     }
+                })}
+                {move || (form().is_none() && panel_tab() == Some(IssuePanelTab::History)).then(|| view! {
+                    <section class="issue-history" id="issue-history-panel" role="tabpanel"
+                        aria-labelledby="issue-history-tab">
+                        {move || match history() {
+                            Loadable::Loading => view! {
+                                <p class="help">{move || bt().history_loading}</p>
+                            }.into_any(),
+                            Loadable::Failed => view! {
+                                <NoticeBox notice=move || bt().history_failed dot="dot signal"/>
+                                <button class="btn second" type="button"
+                                    on:click=move |_| store.send(Msg::RetryIssueHistoryPressed)>
+                                    {move || t().retry}
+                                </button>
+                            }.into_any(),
+                            Loadable::Loaded(entries) if entries.is_empty() => view! {
+                                <p class="help">{move || bt().no_history}</p>
+                            }.into_any(),
+                            Loadable::Loaded(entries) => view! {
+                                <ol class="history-list">
+                                    {entries.into_iter().map(|entry| {
+                                        let line = history_line(&entry);
+                                        let occurred_at = entry.occurred_at.clone();
+                                        let datetime = entry.occurred_at;
+                                        view! {
+                                            <li>
+                                                <span>{line}</span>
+                                                <time datetime=datetime>
+                                                    {move || time::local(&occurred_at, language(), true)}
+                                                </time>
+                                            </li>
+                                        }
+                                    }).collect_view()}
+                                </ol>
+                            }.into_any(),
+                        }}
+                    </section>
                 })}
                 {move || form().map(|form| {
                     let title = form.title().to_owned();
@@ -1734,5 +1988,119 @@ fn IssuePanelDialog() -> impl IntoView {
                 }}
             </div>
         </Modal>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ceiba_ui::Language;
+    use ceiba_ui::gateway::{AccountId, IssueHistoryEntry, IssueHistoryKind};
+
+    use super::history_sentence;
+    use crate::texts;
+
+    const PARENT_ID: &str = "0193a9a0-0000-7000-8000-000000000002";
+
+    fn entry(kind: IssueHistoryKind) -> IssueHistoryEntry {
+        IssueHistoryEntry {
+            id: "event".to_owned(),
+            kind,
+            actor: AccountId("lucia".to_owned()),
+            occurred_at: "2026-11-24T15:00:00Z".to_owned(),
+            title: None,
+            issue_type: None,
+            field: None,
+            old_value: None,
+            new_value: None,
+            from_status_name: None,
+            to_status_name: None,
+            comment_id: None,
+        }
+    }
+
+    fn changed(field: &str, old: Option<&str>, new: Option<&str>) -> IssueHistoryEntry {
+        IssueHistoryEntry {
+            field: Some(field.to_owned()),
+            old_value: old.map(str::to_owned),
+            new_value: new.map(str::to_owned),
+            ..entry(IssueHistoryKind::FieldChanged)
+        }
+    }
+
+    /// The sentence as the panel shows it, with «lucia» and «pedro» as the
+    /// known members and PC-2 as the only issue on the board.
+    fn sentence(language: Language, entry: &IssueHistoryEntry) -> String {
+        let name_of = |account: &AccountId| match account.0.as_str() {
+            "lucia" => "lucia.m".to_owned(),
+            "pedro" => "pedro.r".to_owned(),
+            _ => texts::of(language).board.unknown_account.to_owned(),
+        };
+        let issue_label =
+            |id: &str| (id == PARENT_ID).then(|| "PC-2 · Acceso a la aplicación".to_owned());
+        history_sentence(entry, &texts::of(language).board, &name_of, &issue_label)
+    }
+
+    #[test]
+    fn each_kind_of_entry_reads_as_its_sentence() {
+        let spanish = |entry: &IssueHistoryEntry| sentence(Language::Spanish, entry);
+        assert_eq!(
+            spanish(&entry(IssueHistoryKind::Created)),
+            "lucia.m creó la tarea"
+        );
+        assert_eq!(
+            spanish(&changed("title", Some("Antes"), Some("Después"))),
+            "lucia.m cambió título: Antes → Después"
+        );
+        assert_eq!(
+            spanish(&changed("description", None, None)),
+            "lucia.m cambió la descripción"
+        );
+        assert_eq!(
+            spanish(&changed("priority", None, Some("high"))),
+            "lucia.m cambió prioridad: (vacío) → Alta"
+        );
+        assert_eq!(
+            spanish(&changed("assignee", Some("desconocida"), Some("pedro"))),
+            "lucia.m cambió asignado: Cuenta desconocida → pedro.r"
+        );
+        assert_eq!(
+            spanish(&changed(
+                "parent",
+                Some(PARENT_ID),
+                Some("0193a9a0-0000-7000-8000-000000000009")
+            )),
+            "lucia.m cambió padre: PC-2 · Acceso a la aplicación → una tarea que ya no se ve"
+        );
+        assert_eq!(
+            spanish(&changed("due_date", None, Some("2026-12-31"))),
+            "lucia.m cambió vencimiento: (vacío) → 2026-12-31"
+        );
+        assert_eq!(
+            spanish(&IssueHistoryEntry {
+                from_status_name: Some("Por hacer".to_owned()),
+                to_status_name: Some("En curso".to_owned()),
+                ..entry(IssueHistoryKind::Transitioned)
+            }),
+            "lucia.m movió la tarea de Por hacer a En curso"
+        );
+        assert_eq!(
+            spanish(&entry(IssueHistoryKind::Commented)),
+            "lucia.m comentó"
+        );
+        assert_eq!(
+            sentence(Language::English, &changed("parent", None, Some(PARENT_ID))),
+            "lucia.m changed parent: (empty) → PC-2 · Acceso a la aplicación"
+        );
+    }
+
+    #[test]
+    fn markup_written_by_a_person_stays_literal_text() {
+        assert_eq!(
+            sentence(
+                Language::Spanish,
+                &changed("title", Some("Antes"), Some("<img src=x onerror=alert(1)>"))
+            ),
+            "lucia.m cambió título: Antes → <img src=x onerror=alert(1)>"
+        );
     }
 }

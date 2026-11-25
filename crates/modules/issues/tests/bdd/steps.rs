@@ -630,6 +630,44 @@ async fn rejected(world: &mut IssuesWorld, reason: String) {
                 ),
             }
         }
+        Some(LastOperation::Watched) => {
+            match world.watched.as_ref().expect("no watch was attempted") {
+                Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
+                Ok(()) => panic!("the issue was watched; expected: {reason}"),
+            }
+        }
+        Some(LastOperation::Unwatched) => {
+            match world.unwatched.as_ref().expect("no unwatch was attempted") {
+                Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
+                Ok(()) => panic!("the issue was unwatched; expected: {reason}"),
+            }
+        }
+        Some(LastOperation::ListedWatchers) => {
+            match world
+                .listed_watchers
+                .as_ref()
+                .expect("no watchers were asked for")
+            {
+                Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
+                Ok(watchers) => panic!(
+                    "{} watchers were listed; expected: {reason}",
+                    watchers.len()
+                ),
+            }
+        }
+        Some(LastOperation::ListedHistory) => {
+            match world
+                .listed_history
+                .as_ref()
+                .expect("no history was asked for")
+            {
+                Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
+                Ok(events) => panic!(
+                    "{} history events were listed; expected: {reason}",
+                    events.len()
+                ),
+            }
+        }
         Some(LastOperation::Created) | None => {
             match world.created.as_ref().expect("no operation was attempted") {
                 Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),

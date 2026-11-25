@@ -25,7 +25,8 @@ use ceiba_identity::domain::{
 use ceiba_issues::application::ports::StorageError as IssueStorageError;
 use ceiba_issues::application::{
     AddCommentError, CreateIssueError, DeleteIssueError, EditIssueError, ListIssueCommentsError,
-    ListIssuesError, TransitionIssueError,
+    ListIssueHistoryError, ListIssueWatchersError, ListIssuesError, TransitionIssueError,
+    UnwatchIssueError, WatchIssueError,
 };
 use ceiba_issues::domain::{
     CommentViolation, DateViolation, IssueViolation, LabelViolation, TitleViolation,
@@ -627,6 +628,50 @@ impl From<ListIssueCommentsError> for ApiError {
             ListIssueCommentsError::NotFound => project_not_found(),
             ListIssueCommentsError::IssueNotFound => issue_not_found(),
             ListIssueCommentsError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<WatchIssueError> for ApiError {
+    fn from(error: WatchIssueError) -> Self {
+        match error {
+            WatchIssueError::NotAllowed => Self::not_allowed(),
+            WatchIssueError::NotFound => project_not_found(),
+            WatchIssueError::IssueNotFound => issue_not_found(),
+            WatchIssueError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<UnwatchIssueError> for ApiError {
+    fn from(error: UnwatchIssueError) -> Self {
+        match error {
+            UnwatchIssueError::NotAllowed => Self::not_allowed(),
+            UnwatchIssueError::NotFound => project_not_found(),
+            UnwatchIssueError::IssueNotFound => issue_not_found(),
+            UnwatchIssueError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ListIssueWatchersError> for ApiError {
+    fn from(error: ListIssueWatchersError) -> Self {
+        match error {
+            ListIssueWatchersError::NotAllowed => Self::not_allowed(),
+            ListIssueWatchersError::NotFound => project_not_found(),
+            ListIssueWatchersError::IssueNotFound => issue_not_found(),
+            ListIssueWatchersError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ListIssueHistoryError> for ApiError {
+    fn from(error: ListIssueHistoryError) -> Self {
+        match error {
+            ListIssueHistoryError::NotAllowed => Self::not_allowed(),
+            ListIssueHistoryError::NotFound => project_not_found(),
+            ListIssueHistoryError::IssueNotFound => issue_not_found(),
+            ListIssueHistoryError::Storage(error) => error.into(),
         }
     }
 }

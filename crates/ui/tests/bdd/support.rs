@@ -5,10 +5,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ceiba_ui::gateway::{
-    AccountId, Gateway, GatewayError, IssuedResetCode, Me, MyOrganization, NewAccount,
-    NewOrganization, NewProject, OpenedProject, OrganizationId, OrganizationMember,
-    OrganizationRole, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
-    SessionId, SessionInfo, SessionStatus,
+    AccountId, Gateway, GatewayError, IssueHistoryEntry, IssueHistoryKind, IssueWatcher,
+    IssuedResetCode, Me, MyOrganization, NewAccount, NewOrganization, NewProject, OpenedProject,
+    OrganizationId, OrganizationMember, OrganizationRole, ProjectId, ProjectMembership,
+    ProjectRole, ProjectSummary, ProjectTemplate, SessionId, SessionInfo, SessionStatus,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, NewIssue, StatusGroup, StatusId,
@@ -57,6 +57,10 @@ pub enum Call {
     DeleteIssue,
     ListComments,
     AddComment,
+    ListWatchers,
+    WatchIssue,
+    UnwatchIssue,
+    IssueHistory,
 }
 
 /// The account of a username, as the fake API names it: `id-<username>`,
@@ -175,6 +179,14 @@ pub struct FakeServer {
     pub delete_requests: RefCell<Vec<IssueId>>,
     /// The comments written in the scenario, by issue and in order (E4-4).
     pub comments: RefCell<Vec<(IssueId, IssueComment)>>,
+    /// The watchers configured by a scenario or added in the panel (E4-7).
+    pub watchers: RefCell<Vec<(IssueId, IssueWatcher)>>,
+    /// The current account and issue in each watch request (E4-7).
+    pub watch_requests: RefCell<Vec<(IssueId, AccountId)>>,
+    /// The history configured by a scenario (E4-7).
+    pub issue_history: RefCell<Vec<(IssueId, IssueHistoryEntry)>>,
+    /// Issues whose history was explicitly configured to be empty (E4-7).
+    pub empty_histories: RefCell<HashSet<IssueId>>,
     /// Every comment asked to be written, refused or not (E4-4).
     pub comment_requests: RefCell<Vec<(IssueId, String)>>,
     /// The keys of the issues deleted, in order (E4-8).
@@ -1194,6 +1206,123 @@ impl Gateway for FakeServer {
             .borrow_mut()
             .push((issue.clone(), comment.clone()));
         Ok(comment)
+    }
+
+    async fn list_watchers(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<Vec<IssueWatcher>, GatewayError> {
+        self.enter(Call::ListWatchers)?;
+        self.project_role(organization, project)?;
+        self.with_project_id(project, |found| {
+            if !found.issues.iter().any(|stored| stored.id == *issue) {
+                return Err(Self::code("issue_not_found"));
+            }
+            Ok(self
+                .watchers
+                .borrow()
+                .iter()
+                .filter(|(watched, _)| watched == issue)
+                .map(|(_, watcher)| watcher.clone())
+                .collect())
+        })
+    }
+
+    async fn watch_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::WatchIssue)?;
+        let (username, _) = self.project_role(organization, project)?;
+        self.with_project_id(project, |found| {
+            if !found.issues.iter().any(|stored| stored.id == *issue) {
+                return Err(Self::code("issue_not_found"));
+            }
+            Ok(())
+        })?;
+        let account = account_of(&username);
+        self.watch_requests
+            .borrow_mut()
+            .push((issue.clone(), account.clone()));
+        let mut watchers = self.watchers.borrow_mut();
+        if !watchers
+            .iter()
+            .any(|(watched, watcher)| watched == issue && watcher.account == account)
+        {
+            watchers.push((
+                issue.clone(),
+                IssueWatcher {
+                    account,
+                    since: "2026-11-24T15:00:00Z".to_owned(),
+                },
+            ));
+        }
+        drop(watchers);
+        self.answer(Call::WatchIssue)
+    }
+
+    async fn unwatch_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::UnwatchIssue)?;
+        let (username, _) = self.project_role(organization, project)?;
+        self.with_project_id(project, |found| {
+            if !found.issues.iter().any(|stored| stored.id == *issue) {
+                return Err(Self::code("issue_not_found"));
+            }
+            Ok(())
+        })?;
+        let account = account_of(&username);
+        self.watchers
+            .borrow_mut()
+            .retain(|(watched, watcher)| watched != issue || watcher.account != account);
+        self.answer(Call::UnwatchIssue)
+    }
+
+    async fn issue_history(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<Vec<IssueHistoryEntry>, GatewayError> {
+        self.enter(Call::IssueHistory)?;
+        self.project_role(organization, project)?;
+        self.with_project_id(project, |found| {
+            let Some(found_issue) = found.issues.iter().find(|stored| stored.id == *issue) else {
+                return Err(Self::code("issue_not_found"));
+            };
+            let entries: Vec<_> = self
+                .issue_history
+                .borrow()
+                .iter()
+                .filter(|(history_issue, _)| history_issue == issue)
+                .map(|(_, entry)| entry.clone())
+                .collect();
+            if !entries.is_empty() || self.empty_histories.borrow().contains(issue) {
+                return Ok(entries);
+            }
+            Ok(vec![IssueHistoryEntry {
+                id: self.new_id(),
+                kind: IssueHistoryKind::Created,
+                actor: account_of("lucia.m"),
+                occurred_at: "2026-11-24T15:00:00Z".to_owned(),
+                title: Some(found_issue.title.clone()),
+                issue_type: Some(found_issue.issue_type),
+                field: None,
+                old_value: None,
+                new_value: None,
+                from_status_name: None,
+                to_status_name: None,
+                comment_id: None,
+            }])
+        })
     }
 
     async fn workflow(

@@ -648,6 +648,19 @@ dialog.issue-panel .dlg-body { overflow-y: auto; align-content: start; }
 .facts p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .edit-issue { display: grid; gap: 18px; }
 
+/* Watchers and history of an issue (E4-7, D50). */
+.issue-watchers { display: grid; gap: 10px; margin-top: 20px; padding: 14px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.watcher-count { display: flex; align-items: baseline; gap: 5px; }
+.watcher-count strong { font-size: 18px; }
+.watcher-names, .issue-watchers .help { margin: 0; font-size: 13px; color: var(--ink-2); }
+.issue-watchers .notice { margin: 0; }
+.issue-panel-tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 18px; }
+.issue-panel-tabs [aria-selected="true"] { color: var(--ink); background: var(--white); box-shadow: 0 0 0 1px var(--ink); }
+.issue-history { display: grid; gap: 12px; margin-top: 16px; }
+.history-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.history-list li { display: grid; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--rule-soft); overflow-wrap: anywhere; }
+.history-list time { font-size: 12px; color: var(--ink-2); }
+
 /* The comments of an issue (E4-4, D49): the list, its authors and the box. */
 .comments { display: grid; gap: 12px; margin-top: 24px; border-top: 1px solid var(--rule); padding-top: 18px; }
 .comments .label { display: block; margin-bottom: 6px; }

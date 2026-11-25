@@ -12,12 +12,13 @@ mod references;
 mod retirement;
 mod title;
 mod transition;
+mod watcher;
 
 pub use comment::{
     Comment, CommentCreation, CommentId, CommentViolation, MAX_COMMENT_CHARS, NewComment,
 };
 pub use deletion::IssueDeletion;
-pub use events::IssueEvent;
+pub use events::{HISTORY_KINDS, IssueEvent};
 pub use fields::{
     DateViolation, FieldChange, IssueDate, IssueField, IssuePoints, Label, LabelViolation, Labels,
     MAX_LABEL_CHARS, MAX_LABELS, Priority,
@@ -30,3 +31,4 @@ pub use references::{AccountId, OrganizationId, ProjectId, ProjectKey, Status, S
 pub use retirement::{RetireAnswer, RetirementDecision, RetirementMark, StatusRetirement};
 pub use title::{IssueTitle, TitleViolation};
 pub use transition::IssueTransition;
+pub use watcher::Watcher;

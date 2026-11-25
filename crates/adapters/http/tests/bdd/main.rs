@@ -10,6 +10,7 @@
 mod comments;
 mod steps;
 mod support;
+mod watchers;
 
 use std::collections::HashMap;
 use std::fmt;

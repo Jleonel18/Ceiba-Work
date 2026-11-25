@@ -2,11 +2,12 @@ use std::collections::HashMap;
 
 use ceiba_issues::application::ports::{
     CreateOutcome, IssueRepository, ProjectWriters, SavedComment, SavedDeletion, SavedEdit,
-    SavedTransition, StorageError,
+    SavedTransition, SavedUnwatch, SavedWatch, StorageError,
 };
 use ceiba_issues::domain::{
-    AccountId, Comment, CommentId, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId,
-    IssueTransition, ProjectId, RetireAnswer, RetirementMark, StatusId, StatusRetirement,
+    AccountId, Comment, CommentId, HISTORY_KINDS, Issue, IssueDeletion, IssueDraft, IssueEvent,
+    IssueId, IssueTransition, ProjectId, RetireAnswer, RetirementMark, StatusId, StatusRetirement,
+    Watcher,
 };
 use ceiba_kernel::{Id, Timestamp};
 use sqlx::postgres::PgRow;
@@ -16,7 +17,7 @@ use time::OffsetDateTime;
 use super::account::insert_event_row;
 use super::{advisory_lock_key, timestamp_from_sql, timestamp_to_sql};
 use crate::error::issue_storage_error;
-use crate::event_row::issue_event_row;
+use crate::event_row::{decode_issue_event, issue_event_row};
 use crate::issue_row::{
     IssueColumns, RetirementColumns, count_from_column, date_to_text, issue_from_columns,
     number_from_column, priority_to_text, retirement_from_columns, type_to_text,
@@ -794,6 +795,163 @@ impl IssueRepository for PostgresIssueRepository {
         transaction.commit().await.map_err(issue_storage_error)?;
         rows.iter()
             .map(comment_from_row)
+            .collect::<Result<_, _>>()
+            .map(Some)
+    }
+
+    async fn watch(&self, watcher: Watcher, event: IssueEvent) -> Result<SavedWatch, StorageError> {
+        let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
+        let issue = watcher.issue_id();
+        let project = event.project_id();
+        let seen: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM issue
+             WHERE id = $1::uuid AND project_id = $2::uuid AND deleted_at IS NULL
+             FOR SHARE",
+        )
+        .bind(issue.as_id().to_string())
+        .bind(project.as_id().to_string())
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        if seen.is_none() {
+            return Ok(SavedWatch::IssueGone);
+        }
+        let inserted = sqlx::query(
+            "INSERT INTO watcher (issue_id, account_id, created_at, updated_at)
+             VALUES ($1::uuid, $2::uuid, $3, $3)
+             ON CONFLICT (issue_id, account_id) DO NOTHING",
+        )
+        .bind(issue.as_id().to_string())
+        .bind(watcher.account_id().as_id().to_string())
+        .bind(timestamp_to_sql(watcher.since()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        if inserted.rows_affected() == 0 {
+            return Ok(SavedWatch::AlreadyWatching);
+        }
+        insert_event_row(&mut transaction, issue_event_row(&event))
+            .await
+            .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        Ok(SavedWatch::Watched(Box::new(event)))
+    }
+
+    async fn unwatch(
+        &self,
+        issue: IssueId,
+        account: AccountId,
+        event: IssueEvent,
+    ) -> Result<SavedUnwatch, StorageError> {
+        let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
+        let seen: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM issue
+             WHERE id = $1::uuid AND project_id = $2::uuid AND deleted_at IS NULL
+             FOR SHARE",
+        )
+        .bind(issue.as_id().to_string())
+        .bind(event.project_id().as_id().to_string())
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        if seen.is_none() {
+            return Ok(SavedUnwatch::IssueGone);
+        }
+        let removed =
+            sqlx::query("DELETE FROM watcher WHERE issue_id = $1::uuid AND account_id = $2::uuid")
+                .bind(issue.as_id().to_string())
+                .bind(account.as_id().to_string())
+                .execute(&mut *transaction)
+                .await
+                .map_err(issue_storage_error)?;
+        if removed.rows_affected() == 0 {
+            return Ok(SavedUnwatch::NotWatching);
+        }
+        insert_event_row(&mut transaction, issue_event_row(&event))
+            .await
+            .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        Ok(SavedUnwatch::Unwatched(Box::new(event)))
+    }
+
+    async fn list_watchers(&self, issue: IssueId) -> Result<Option<Vec<Watcher>>, StorageError> {
+        let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .execute(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?;
+        let seen: Option<i32> =
+            sqlx::query_scalar("SELECT 1 FROM issue WHERE id = $1::uuid AND deleted_at IS NULL")
+                .bind(issue.as_id().to_string())
+                .fetch_optional(&mut *transaction)
+                .await
+                .map_err(issue_storage_error)?;
+        if seen.is_none() {
+            return Ok(None);
+        }
+        let rows = sqlx::query(
+            "SELECT account_id::text AS account_id, created_at FROM watcher
+             WHERE issue_id = $1::uuid ORDER BY created_at, account_id",
+        )
+        .bind(issue.as_id().to_string())
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        rows.iter()
+            .map(|row| {
+                let account_id = text(row, "account_id")?
+                    .parse::<Id>()
+                    .map_err(|_| issue_storage_error("stored watcher account id is not a UUID"))?;
+                let since = instant(row.try_get("created_at").map_err(issue_storage_error)?)?;
+                Ok(Watcher::new(issue, AccountId::new(account_id), since))
+            })
+            .collect::<Result<_, StorageError>>()
+            .map(Some)
+    }
+
+    async fn history(&self, issue: IssueId) -> Result<Option<Vec<IssueEvent>>, StorageError> {
+        // One placeholder per kind: a kind added to the history breaks this
+        // destructuring at compile time instead of being left out.
+        let [created, field_changed, transitioned, commented] = HISTORY_KINDS;
+        let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .execute(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?;
+        let seen: Option<i32> =
+            sqlx::query_scalar("SELECT 1 FROM issue WHERE id = $1::uuid AND deleted_at IS NULL")
+                .bind(issue.as_id().to_string())
+                .fetch_optional(&mut *transaction)
+                .await
+                .map_err(issue_storage_error)?;
+        if seen.is_none() {
+            return Ok(None);
+        }
+        let rows = sqlx::query(
+            "SELECT id::text AS id, kind, payload::text AS payload, occurred_at
+             FROM change_event
+             WHERE issue_id = $1 AND kind IN ($2, $3, $4, $5)
+             ORDER BY occurred_at, id",
+        )
+        .bind(issue.as_id().to_string())
+        .bind(created)
+        .bind(field_changed)
+        .bind(transitioned)
+        .bind(commented)
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        rows.iter()
+            .map(|row| {
+                let event_id = text(row, "id")?;
+                let kind = text(row, "kind")?;
+                let payload = text(row, "payload")?;
+                let occurred_at =
+                    instant(row.try_get("occurred_at").map_err(issue_storage_error)?)?;
+                decode_issue_event(&kind, &event_id, &payload, occurred_at)
+            })
             .collect::<Result<_, _>>()
             .map(Some)
     }

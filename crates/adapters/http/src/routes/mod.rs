@@ -9,6 +9,7 @@
 mod account;
 mod accounts;
 mod comments;
+mod history;
 mod issues;
 mod me;
 mod members;
@@ -18,13 +19,16 @@ mod projects;
 mod server;
 mod sessions;
 mod team_code;
+mod watchers;
 mod workflow;
 
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::DefaultBodyLimit;
-use axum::middleware;
+use axum::extract::{DefaultBodyLimit, Request};
+use axum::http::header::{CACHE_CONTROL, HeaderValue};
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::{delete, get, post, put};
 
 use crate::config::HttpConfig;
@@ -200,4 +204,30 @@ fn with_session<P: IssuePorts>() -> Router<AppState<P>> {
             "/organizations/{org}/projects/{project}/workflow/default-done",
             put(workflow::set_default_done::<P>),
         )
+        .merge(watchers_and_history::<P>())
+}
+
+fn watchers_and_history<P: IssuePorts>() -> Router<AppState<P>> {
+    Router::new()
+        .route(
+            "/organizations/{org}/projects/{project}/issues/{issue}/watchers",
+            get(watchers::list::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/issues/{issue}/watchers/me",
+            put(watchers::watch::<P>).delete(watchers::unwatch::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/issues/{issue}/history",
+            get(history::list::<P>),
+        )
+        .route_layer(middleware::from_fn(no_store))
+}
+
+async fn no_store(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }

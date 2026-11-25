@@ -14,7 +14,7 @@ use std::future::Future;
 use crate::domain::{
     AccountId, Comment, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueTransition,
     OrganizationId, ProjectId, ProjectKey, RetireAnswer, RetirementMark, Status, StatusId,
-    StatusRetirement,
+    StatusRetirement, Watcher,
 };
 /// Failure of the storage behind a port (database down, disk full...).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +96,30 @@ pub enum SavedComment {
     /// The copy of the writers knows that this account may not write in the
     /// project any more (D46): nothing was stored.
     NotAWriter(AccountId),
+}
+
+/// What storing a watch preference did (E4-7, D50).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedWatch {
+    /// The watcher and its `IssueWatched` event were stored together.
+    /// Boxed: much larger than the other answers.
+    Watched(Box<IssueEvent>),
+    /// The account was already watching; nothing changed.
+    AlreadyWatching,
+    /// The issue is no longer seen; nothing changed.
+    IssueGone,
+}
+
+/// What removing a watch preference did (E4-7, D50).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedUnwatch {
+    /// The watcher was removed with its `IssueUnwatched` event.
+    /// Boxed: much larger than the other answers.
+    Unwatched(Box<IssueEvent>),
+    /// The account was not watching; nothing changed.
+    NotWatching,
+    /// The issue is no longer seen; nothing changed.
+    IssueGone,
 }
 
 /// Where the issues live, and the decisions about the statuses being
@@ -256,6 +280,42 @@ pub trait IssueRepository {
         &self,
         issue: IssueId,
     ) -> impl Future<Output = Result<Option<Vec<Comment>>, StorageError>> + Send;
+
+    /// Stores a watcher and its `IssueWatched` event atomically (E4-7,
+    /// D50). An issue no longer seen is answered as [`SavedWatch::IssueGone`];
+    /// an existing preference is idempotent and emits no event.
+    fn watch(
+        &self,
+        watcher: Watcher,
+        event: IssueEvent,
+    ) -> impl Future<Output = Result<SavedWatch, StorageError>> + Send;
+
+    /// Removes a watcher and stores its `IssueUnwatched` event atomically
+    /// (E4-7, D50). An issue no longer seen is answered as
+    /// [`SavedUnwatch::IssueGone`]; a missing preference is idempotent and
+    /// emits no event.
+    fn unwatch(
+        &self,
+        issue: IssueId,
+        account: AccountId,
+        event: IssueEvent,
+    ) -> impl Future<Output = Result<SavedUnwatch, StorageError>> + Send;
+
+    /// Watchers of an issue that is seen, oldest first and then by account
+    /// identifier (D50). `None` when the issue is not seen.
+    fn list_watchers(
+        &self,
+        issue: IssueId,
+    ) -> impl Future<Output = Result<Option<Vec<Watcher>>, StorageError>> + Send;
+
+    /// Events that belong to the history of an issue that is seen, oldest
+    /// first by occurrence time and then event identifier (D50). Events at
+    /// the same instant have no relative order guarantee. `None` when the
+    /// issue is not seen.
+    fn history(
+        &self,
+        issue: IssueId,
+    ) -> impl Future<Output = Result<Option<Vec<IssueEvent>>, StorageError>> + Send;
 
     /// The decision about the status, if there is one.
     fn find_retirement(

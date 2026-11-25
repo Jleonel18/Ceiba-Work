@@ -15,13 +15,13 @@ use futures::channel::oneshot;
 
 use crate::application::ports::{
     CreateOutcome, IssueRepository, ProjectWriters, SavedComment, SavedDeletion, SavedEdit,
-    SavedTransition, StorageError,
+    SavedTransition, SavedUnwatch, SavedWatch, StorageError,
 };
 use crate::domain::{
     AccountId, Comment, CommentCreation, CommentId, Creation, Issue, IssueDeletion, IssueDraft,
     IssueEdit, IssueEvent, IssueField, IssueId, IssueNumber, IssueTransition, IssueType,
     NewComment, NewIssue, OrganizationId, Priority, ProjectId, ProjectKey, RetireAnswer,
-    RetirementDecision, RetirementMark, Status, StatusId, StatusRetirement,
+    RetirementDecision, RetirementMark, Status, StatusId, StatusRetirement, Watcher,
 };
 
 fn now() -> Timestamp {
@@ -92,6 +92,18 @@ fn later() -> Timestamp {
 
 fn later_still() -> Timestamp {
     Timestamp::parse_rfc3339("2026-11-22T10:00:00.123Z").unwrap()
+}
+
+fn latest() -> Timestamp {
+    Timestamp::parse_rfc3339("2026-11-23T10:00:00.123Z").unwrap()
+}
+
+fn latest_plus_one() -> Timestamp {
+    Timestamp::parse_rfc3339("2026-11-23T10:00:01.123Z").unwrap()
+}
+
+fn latest_plus_two() -> Timestamp {
+    Timestamp::parse_rfc3339("2026-11-23T10:00:02.123Z").unwrap()
 }
 
 /// An issue edited with every field of E4-2 set to something.
@@ -1200,4 +1212,408 @@ pub async fn a_comment_and_a_deletion_at_the_same_time_never_show_a_comment<R: I
         }
         SavedComment::NotAWriter(_) => panic!("nobody was in the copy as refused"),
     }
+}
+
+fn watch_event(
+    project: &Project,
+    issue: &Issue,
+    account: AccountId,
+    occurred_at: Timestamp,
+) -> IssueEvent {
+    IssueEvent::IssueWatched {
+        event_id: new_id(),
+        organization_id: project.organization,
+        project_id: project.id,
+        issue_id: issue.id(),
+        account_id: account,
+        occurred_at,
+    }
+}
+
+fn unwatch_event(
+    project: &Project,
+    issue: &Issue,
+    account: AccountId,
+    occurred_at: Timestamp,
+) -> IssueEvent {
+    IssueEvent::IssueUnwatched {
+        event_id: new_id(),
+        organization_id: project.organization,
+        project_id: project.id,
+        issue_id: issue.id(),
+        account_id: account,
+        occurred_at,
+    }
+}
+
+/// Watching is idempotent and watchers are listed by start time and account
+/// identifier without changing the issue (E4-7, D50).
+pub async fn watchers_are_idempotent_and_ordered<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (issue, _) = created(repository, project.draft(IssueType::Task, "Publicar", None)).await;
+    let oldest_account = AccountId::new(new_id());
+    let mut same_time_accounts = [AccountId::new(new_id()), AccountId::new(new_id())];
+    same_time_accounts.sort();
+    let oldest = Watcher::new(issue.id(), oldest_account, now());
+    let tied = [
+        Watcher::new(issue.id(), same_time_accounts[0], later()),
+        Watcher::new(issue.id(), same_time_accounts[1], later()),
+    ];
+    let original_issue = repository.find(issue.id()).await.unwrap();
+    let mut saved_events = Vec::new();
+    for watcher in [tied[1], oldest, tied[0]] {
+        let event = if watcher.since() == now() {
+            watch_event(&project, &issue, watcher.account_id(), now())
+        } else {
+            watch_event(&project, &issue, watcher.account_id(), later())
+        };
+        let saved = repository.watch(watcher, event.clone()).await.unwrap();
+        assert_eq!(saved, SavedWatch::Watched(Box::new(event.clone())));
+        saved_events.push(event);
+    }
+    let duplicate_event = watch_event(&project, &issue, oldest_account, later_still());
+    assert_eq!(
+        repository
+            .watch(oldest, duplicate_event.clone())
+            .await
+            .unwrap(),
+        SavedWatch::AlreadyWatching
+    );
+    let listed = repository
+        .list_watchers(issue.id())
+        .await
+        .unwrap()
+        .expect("the issue is seen");
+    assert_eq!(listed, [oldest, tied[0], tied[1]]);
+    assert_eq!(repository.find(issue.id()).await.unwrap(), original_issue);
+    let stored = stored_event_ids().await;
+    assert!(
+        saved_events
+            .iter()
+            .all(|event| stored.contains(&event.id()))
+    );
+    assert!(!stored.contains(&duplicate_event.id()));
+}
+
+/// Concurrent requests to start watching the same issue store one preference
+/// and one event (E4-7, D50).
+pub async fn concurrent_watch_requests_are_idempotent<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (issue, _) = created(repository, project.draft(IssueType::Task, "Publicar", None)).await;
+    let account = AccountId::new(new_id());
+    let watcher = Watcher::new(issue.id(), account, now());
+    let first_event = watch_event(&project, &issue, account, now());
+    let second_event = watch_event(&project, &issue, account, now());
+
+    let (first, second) = futures::join!(
+        repository.watch(watcher, first_event.clone()),
+        repository.watch(watcher, second_event.clone()),
+    );
+    let stored_event = match (first.unwrap(), second.unwrap()) {
+        (SavedWatch::Watched(event), SavedWatch::AlreadyWatching)
+        | (SavedWatch::AlreadyWatching, SavedWatch::Watched(event)) => *event,
+        (first, second) => {
+            panic!("the duplicate watches had unexpected answers: {first:?}, {second:?}")
+        }
+    };
+    let stored = stored_event_ids().await;
+    assert!(stored.contains(&stored_event.id()));
+    assert_ne!(
+        stored.contains(&first_event.id()),
+        stored.contains(&second_event.id())
+    );
+    assert_eq!(
+        repository.list_watchers(issue.id()).await.unwrap(),
+        Some(vec![watcher])
+    );
+}
+
+/// Unwatching removes the preference and stores one event; doing it again
+/// is a no-op (E4-7, D50).
+pub async fn unwatch_is_idempotent_and_stores_its_event<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (issue, _) = created(repository, project.draft(IssueType::Task, "Publicar", None)).await;
+    let account = AccountId::new(new_id());
+    let watcher = Watcher::new(issue.id(), account, now());
+    let watched_event = watch_event(&project, &issue, account, now());
+    assert_eq!(
+        repository
+            .watch(watcher, watched_event.clone())
+            .await
+            .unwrap(),
+        SavedWatch::Watched(Box::new(watched_event.clone()))
+    );
+    let unwatched_event = unwatch_event(&project, &issue, account, later());
+    assert_eq!(
+        repository
+            .unwatch(issue.id(), account, unwatched_event.clone())
+            .await
+            .unwrap(),
+        SavedUnwatch::Unwatched(Box::new(unwatched_event.clone()))
+    );
+    let duplicate_event = unwatch_event(&project, &issue, account, later_still());
+    assert_eq!(
+        repository
+            .unwatch(issue.id(), account, duplicate_event.clone())
+            .await
+            .unwrap(),
+        SavedUnwatch::NotWatching
+    );
+    assert_eq!(
+        repository.list_watchers(issue.id()).await.unwrap(),
+        Some(Vec::new())
+    );
+    let stored = stored_event_ids().await;
+    assert!(stored.contains(&watched_event.id()));
+    assert!(stored.contains(&unwatched_event.id()));
+    assert!(!stored.contains(&duplicate_event.id()));
+}
+
+/// Watching or unwatching an issue no longer seen, or through another
+/// project, is refused, and the watchers and history of a deleted issue
+/// are not listed (D48, D50).
+pub async fn watching_or_unwatching_a_deleted_issue_is_refused<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (issue, _) = created(repository, project.draft(IssueType::Task, "Publicar", None)).await;
+    let account = AccountId::new(new_id());
+    let watcher = Watcher::new(issue.id(), account, now());
+    assert!(matches!(
+        repository
+            .watch(watcher, watch_event(&project, &issue, account, now()),)
+            .await
+            .unwrap(),
+        SavedWatch::Watched(_)
+    ));
+    // The issue is not seen from another project either.
+    let elsewhere = Project::new();
+    let stranger = AccountId::new(new_id());
+    assert_eq!(
+        repository
+            .watch(
+                Watcher::new(issue.id(), stranger, now()),
+                watch_event(&elsewhere, &issue, stranger, now()),
+            )
+            .await
+            .unwrap(),
+        SavedWatch::IssueGone
+    );
+    assert_eq!(
+        repository
+            .unwatch(
+                issue.id(),
+                account,
+                unwatch_event(&elsewhere, &issue, account, now()),
+            )
+            .await
+            .unwrap(),
+        SavedUnwatch::IssueGone
+    );
+    assert_eq!(
+        repository.list_watchers(issue.id()).await.unwrap(),
+        Some(vec![watcher])
+    );
+    repository.delete(deletion(&issue), &[]).await.unwrap();
+    let other = AccountId::new(new_id());
+    assert_eq!(
+        repository
+            .watch(
+                Watcher::new(issue.id(), other, later()),
+                watch_event(&project, &issue, other, later()),
+            )
+            .await
+            .unwrap(),
+        SavedWatch::IssueGone
+    );
+    assert_eq!(
+        repository
+            .unwatch(
+                issue.id(),
+                account,
+                unwatch_event(&project, &issue, account, later()),
+            )
+            .await
+            .unwrap(),
+        SavedUnwatch::IssueGone
+    );
+    assert_eq!(repository.list_watchers(issue.id()).await.unwrap(), None);
+    assert_eq!(repository.history(issue.id()).await.unwrap(), None);
+}
+
+/// A deletion and a watch at the same time never leave watchers visible for
+/// the deleted issue (D48, D50).
+pub async fn a_watch_and_deletion_at_the_same_time_never_show_a_watcher<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (issue, _) = created(repository, project.draft(IssueType::Task, "Publicar", None)).await;
+    let account = AccountId::new(new_id());
+    let watcher = Watcher::new(issue.id(), account, now());
+    let event = watch_event(&project, &issue, account, now());
+    let event_id = event.id();
+    let (watched, deleted) = futures::join!(
+        repository.watch(watcher, event),
+        repository.delete(deletion(&issue), &[]),
+    );
+    assert!(matches!(deleted.unwrap(), SavedDeletion::Deleted(..)));
+    match watched.unwrap() {
+        SavedWatch::Watched(_) => assert!(stored_event_ids().await.contains(&event_id)),
+        SavedWatch::IssueGone => assert!(!stored_event_ids().await.contains(&event_id)),
+        SavedWatch::AlreadyWatching => panic!("a new watcher was not already watching"),
+    }
+    assert_eq!(repository.list_watchers(issue.id()).await.unwrap(), None);
+    assert_eq!(repository.history(issue.id()).await.unwrap(), None);
+}
+
+/// History includes only issue changes, and SQL-like repositories must
+/// return it chronologically even if the rows were inserted out of order
+/// (D50). Every event being compared has a distinct instant.
+pub async fn history_is_filtered_and_ordered<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (issue, created_event) =
+        created(repository, project.draft(IssueType::Task, "Publicar", None)).await;
+    let account = AccountId::new(new_id());
+    let (comment, comment_event) = comment_on(&project, &issue, account, "Listo", latest());
+    assert!(matches!(
+        repository
+            .add_comment(comment, comment_event.clone(), &[])
+            .await
+            .unwrap(),
+        SavedComment::Saved(_)
+    ));
+
+    let (other_issue, other_created_event) = created(
+        repository,
+        project.draft(IssueType::Task, "Otra tarea", None),
+    )
+    .await;
+    let (other_comment, other_comment_event) =
+        comment_on(&project, &other_issue, account, "También listo", later());
+    assert!(matches!(
+        repository
+            .add_comment(other_comment, other_comment_event.clone(), &[])
+            .await
+            .unwrap(),
+        SavedComment::Saved(_)
+    ));
+
+    let labels: Vec<String> = issue
+        .labels()
+        .iter()
+        .map(|label| label.as_str().to_owned())
+        .collect();
+    let start_date = issue.start_date().map(|date| date.to_string());
+    let due_date = issue.due_date().map(|date| date.to_string());
+    let edited = issue
+        .edit(
+            IssueEdit {
+                title: "Publicar versión nueva",
+                description: issue.description(),
+                assignee: issue.assignee_id(),
+                priority: issue.priority(),
+                points: issue.points().map(|points| points.get()),
+                parent: None,
+                labels: &labels,
+                start_date: start_date.as_deref(),
+                due_date: due_date.as_deref(),
+            },
+            later(),
+        )
+        .unwrap();
+    let edit_events: Vec<IssueEvent> = edited
+        .changes
+        .iter()
+        .map(|change| IssueEvent::IssueFieldChanged {
+            event_id: new_id(),
+            organization_id: project.organization,
+            project_id: project.id,
+            issue_id: issue.id(),
+            revision: edited.issue.revision(),
+            field: change.field,
+            old_value: change.old.clone(),
+            new_value: change.new.clone(),
+            account_id: account,
+            occurred_at: later(),
+        })
+        .collect();
+    assert_eq!(edit_events.len(), 1);
+    let field_event = edit_events[0].clone();
+    let edited_issue = match repository
+        .edit(edited.issue, issue.revision(), &edit_events, &[])
+        .await
+        .unwrap()
+    {
+        SavedEdit::Saved(issue) => *issue,
+        other => panic!("the title edit was not saved: {other:?}"),
+    };
+
+    let destination = Status {
+        id: StatusId::new(new_id()),
+        name: "En curso".to_owned(),
+    };
+    let transition = edited_issue
+        .transition(
+            &project.status,
+            &destination,
+            Creation {
+                event_id: new_id(),
+                actor: account,
+                now: later_still(),
+            },
+        )
+        .expect("the destination differs from the original status");
+    let (_, transition_event) = match repository.transition(transition, &[]).await.unwrap() {
+        SavedTransition::Moved(moved) => *moved,
+        other => panic!("the transition was not saved: {other:?}"),
+    };
+
+    let watcher = Watcher::new(issue.id(), account, latest_plus_one());
+    let watched_event = watch_event(&project, &issue, account, latest_plus_one());
+    assert!(matches!(
+        repository.watch(watcher, watched_event).await.unwrap(),
+        SavedWatch::Watched(_)
+    ));
+    let unwatched_event = unwatch_event(&project, &issue, account, latest_plus_two());
+    assert!(matches!(
+        repository
+            .unwatch(issue.id(), account, unwatched_event)
+            .await
+            .unwrap(),
+        SavedUnwatch::Unwatched(_)
+    ));
+
+    let history = repository
+        .history(issue.id())
+        .await
+        .unwrap()
+        .expect("the issue is seen");
+    assert_eq!(
+        history.iter().map(IssueEvent::name).collect::<Vec<_>>(),
+        [
+            "IssueCreated",
+            "IssueFieldChanged",
+            "IssueTransitioned",
+            "CommentAdded"
+        ]
+    );
+    assert_eq!(history[0], created_event);
+    assert_eq!(history[1], field_event);
+    assert_eq!(history[2], transition_event);
+    assert_eq!(history[3], comment_event);
+    assert!(
+        history
+            .iter()
+            .all(|event| event.issue_id() != other_issue.id())
+    );
+    assert!(!history.contains(&other_created_event));
+    assert!(!history.contains(&other_comment_event));
 }

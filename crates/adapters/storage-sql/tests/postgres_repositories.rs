@@ -3235,3 +3235,76 @@ async fn issue_a_comment_and_a_deletion_at_the_same_time_never_show_a_comment() 
     .await;
     database.drop().await;
 }
+
+// Watching and issue history (E4-7, D50)
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_watchers_are_idempotent_and_ordered() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::watchers_are_idempotent_and_ordered(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_concurrent_watch_requests_are_idempotent() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::concurrent_watch_requests_are_idempotent(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_unwatch_is_idempotent_and_stores_its_event() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::unwatch_is_idempotent_and_stores_its_event(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_watching_or_unwatching_a_deleted_issue_is_refused() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::watching_or_unwatching_a_deleted_issue_is_refused(&database.storage.issues())
+        .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_watch_and_deletion_at_the_same_time_never_show_a_watcher() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_watch_and_deletion_at_the_same_time_never_show_a_watcher(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_history_is_filtered_and_ordered() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::history_is_filtered_and_ordered(&database.storage.issues()).await;
+    database.drop().await;
+}

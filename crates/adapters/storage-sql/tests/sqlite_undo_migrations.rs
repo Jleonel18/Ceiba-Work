@@ -18,8 +18,15 @@ const ISSUE_FIELDS: i64 = 21;
 const ISSUE_WRITER: i64 = 22;
 const ISSUE_DELETED: i64 = 23;
 const ISSUE_COMMENTS: i64 = 24;
+const ISSUE_WATCHERS_HISTORY: i64 = 25;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 4] = [ISSUE_COMMENTS, ISSUE_DELETED, ISSUE_WRITER, ISSUE_FIELDS];
+const UNDOABLE: [i64; 5] = [
+    ISSUE_WATCHERS_HISTORY,
+    ISSUE_COMMENTS,
+    ISSUE_DELETED,
+    ISSUE_WRITER,
+    ISSUE_FIELDS,
+];
 const AT: &str = "2026-11-20T10:00:00.000Z";
 const ISSUE: &str = "0193a9a0-0000-7000-8000-000000000001";
 
@@ -51,7 +58,8 @@ async fn pool(path: &Path) -> SqlitePool {
     SqlitePool::connect_with(options).await.unwrap()
 }
 
-/// Every table and index with its columns, without the table of the
+/// Every table and index with its columns, generated ones too
+/// (`pragma_table_xinfo`), without the table of the
 /// migrations: what the release before E4-2 relies on.
 async fn schema(pool: &SqlitePool) -> Vec<String> {
     let mut schema = Vec::new();
@@ -71,19 +79,21 @@ async fn schema(pool: &SqlitePool) -> Vec<String> {
             object.get::<String, _>("tbl_name")
         ));
         if kind == "table" {
-            let columns =
-                sqlx::query("SELECT name, type, \"notnull\", pk FROM pragma_table_info(?1)")
-                    .bind(&name)
-                    .fetch_all(pool)
-                    .await
-                    .unwrap();
+            let columns = sqlx::query(
+                "SELECT name, type, \"notnull\", pk, hidden FROM pragma_table_xinfo(?1)",
+            )
+            .bind(&name)
+            .fetch_all(pool)
+            .await
+            .unwrap();
             for column in columns {
                 schema.push(format!(
-                    "  {} {} notnull={} pk={}",
+                    "  {} {} notnull={} pk={} hidden={}",
                     column.get::<String, _>("name"),
                     column.get::<String, _>("type"),
                     column.get::<i64, _>("notnull"),
                     column.get::<i64, _>("pk"),
+                    column.get::<i64, _>("hidden"),
                 ));
             }
         }
@@ -181,7 +191,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
     // The current release migrates it again: the fields come back empty.
     SqliteStorage::open(&path).await.unwrap();
     let pool = self::pool(&path).await;
-    assert_eq!(latest(&pool).await, ISSUE_COMMENTS);
+    assert_eq!(latest(&pool).await, ISSUE_WATCHERS_HISTORY);
     let priority: Option<String> = sqlx::query_scalar("SELECT priority FROM issue WHERE id = ?1")
         .bind(ISSUE)
         .fetch_one(&pool)
@@ -206,16 +216,16 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         SqliteStorage::undo_migration(&path, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: ISSUE_COMMENTS
+            latest: ISSUE_WATCHERS_HISTORY
         })
     );
-    SqliteStorage::undo_migration(&path, ISSUE_COMMENTS)
+    SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY)
         .await
         .unwrap();
     assert_eq!(
-        SqliteStorage::undo_migration(&path, ISSUE_COMMENTS).await,
+        SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY).await,
         Err(UndoMigrationError::NotApplied {
-            version: ISSUE_COMMENTS
+            version: ISSUE_WATCHERS_HISTORY
         })
     );
 }
@@ -225,6 +235,9 @@ async fn a_migration_applied_with_another_content_is_not_undone() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
     SqliteStorage::open(&path).await.unwrap();
+    SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY)
+        .await
+        .unwrap();
     let pool = pool(&path).await;
     sqlx::query("UPDATE _sqlx_migrations SET checksum = X'00' WHERE version = ?1")
         .bind(ISSUE_COMMENTS)
@@ -254,19 +267,19 @@ async fn nothing_is_undone_while_the_app_has_the_file_open() {
     // The app, with the database open in WAL.
     let app = SqliteStorage::open(&path).await.unwrap();
     issue_with_fields(&pool(&path).await).await;
-    match SqliteStorage::undo_migration(&path, ISSUE_COMMENTS).await {
+    match SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY).await {
         Err(UndoMigrationError::InUse { .. }) => {}
         other => panic!("expected the database in use, got {other:?}"),
     }
     let check = pool(&path).await;
-    assert_eq!(latest(&check).await, ISSUE_COMMENTS);
+    assert_eq!(latest(&check).await, ISSUE_WATCHERS_HISTORY);
     check.close().await;
     app.close().await;
-    SqliteStorage::undo_migration(&path, ISSUE_COMMENTS)
+    SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY)
         .await
         .unwrap();
     let check = pool(&path).await;
-    assert_eq!(latest(&check).await, ISSUE_DELETED);
+    assert_eq!(latest(&check).await, ISSUE_COMMENTS);
     // Back in WAL for the app.
     let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
         .fetch_one(&check)
@@ -306,6 +319,9 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
         .unwrap();
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ISSUE_COMMENTS)
         .await
         .unwrap();

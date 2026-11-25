@@ -274,3 +274,57 @@ fn a_comment_and_a_deletion_at_the_same_time_never_show_a_comment() {
         ),
     );
 }
+
+// Watching and history (E4-7, D50).
+
+#[test]
+fn watchers_are_idempotent_and_ordered() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(contract::watchers_are_idempotent_and_ordered(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn concurrent_watch_requests_are_idempotent() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(contract::concurrent_watch_requests_are_idempotent(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn unwatch_is_idempotent_and_stores_its_event() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(contract::unwatch_is_idempotent_and_stores_its_event(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn watching_or_unwatching_a_deleted_issue_is_refused() {
+    block_on(contract::watching_or_unwatching_a_deleted_issue_is_refused(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn a_watch_and_deletion_at_the_same_time_never_show_a_watcher() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(
+        contract::a_watch_and_deletion_at_the_same_time_never_show_a_watcher(
+            &repository,
+            stored_event_ids(&repository),
+        ),
+    );
+}
+
+#[test]
+fn history_is_filtered_and_ordered() {
+    block_on(contract::history_is_filtered_and_ordered(
+        &InMemoryIssueRepository::new(),
+    ));
+}
