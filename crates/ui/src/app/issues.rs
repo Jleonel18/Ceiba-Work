@@ -523,7 +523,14 @@ impl App {
             // Sent from a page that is gone: the board of the same project open
             // now may show the issue as it was before the edit.
             return match sent {
-                Some(project) if may_exist => self.reload_issues_if_open(&project, ticket),
+                Some(project) if may_exist => {
+                    // A panel opened again may show a history read without it.
+                    let mut commands = self.reload_issues_if_open(&project, ticket);
+                    if !commands.is_empty() {
+                        commands.extend(self.reload_open_history());
+                    }
+                    commands
+                }
                 _ => Vec::new(),
             };
         }
@@ -691,7 +698,12 @@ impl App {
             // where it was before someone else moved it (`changed_meanwhile`).
             return match sent {
                 Some(project) if may_exist || moved_meanwhile => {
-                    self.reload_issues_if_open(&project, ticket)
+                    // A panel opened again may show a history read without it.
+                    let mut commands = self.reload_issues_if_open(&project, ticket);
+                    if !commands.is_empty() {
+                        commands.extend(self.reload_open_history());
+                    }
+                    commands
                 }
                 _ => Vec::new(),
             };
