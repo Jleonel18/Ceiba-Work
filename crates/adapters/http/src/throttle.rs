@@ -17,10 +17,10 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Mutex, PoisonError};
 
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::{HeaderMap, HeaderName};
+use axum::http::{HeaderMap, HeaderName, Method};
 use axum::middleware::Next;
 use axum::response::Response;
-use ceiba_kernel::Clock;
+use ceiba_kernel::{BudgetAnswer, Clock, Id, WriteBudget};
 use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::error::ApiError;
@@ -259,6 +259,45 @@ pub(crate) async fn count_client_request<P: IdentityPorts>(
     let key = state.client_addresses.key_of(&request);
     state.client_addresses.spend(key, state.ports.clock())?;
     Ok(next.run(request).await)
+}
+
+// ---------------------------------------------------------------------------
+// Writes per account
+// ---------------------------------------------------------------------------
+
+/// Whether the method writes: only those spend the budget of writes (D51).
+pub(crate) fn is_write(method: &Method) -> bool {
+    matches!(
+        *method,
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    )
+}
+
+/// Spends one write of `account`'s budget, kept in the database through the
+/// [`WriteBudget`] port so every instance of the server counts against the
+/// same one (D51). Over the budget it is 429 `too_many_requests` with the
+/// seconds until the window ends; a storage failure is a 500.
+pub(crate) async fn spend_write<P: IdentityPorts>(
+    state: &AppState<P>,
+    account: Id,
+) -> Result<(), ApiError> {
+    let answer = state
+        .ports
+        .write_budget()
+        .spend(
+            account,
+            state.ports.clock().now(),
+            state.config.writes_per_minute_per_account,
+            WINDOW_MILLIS,
+        )
+        .await
+        .map_err(|error| ApiError::internal(error.message))?;
+    match answer {
+        BudgetAnswer::Spent => Ok(()),
+        BudgetAnswer::Exhausted { retry_after_millis } => Err(ApiError::too_many_requests(
+            retry_after_seconds(0, retry_after_millis).min(60),
+        )),
+    }
 }
 
 // ---------------------------------------------------------------------------

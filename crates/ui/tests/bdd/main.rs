@@ -13,6 +13,7 @@ mod issues;
 mod screens;
 mod steps;
 mod support;
+mod watchers;
 
 use std::collections::VecDeque;
 
@@ -55,6 +56,10 @@ pub struct UiWorld {
     /// «La respuesta del movimiento llega tarde»: a move of an issue is
     /// carried out when asked, and its answer waits in `held_answers` (E4-3).
     pub slow_move_answers: bool,
+    /// «El servidor tarda en responder al historial» (E4-7).
+    pub slow_issue_history: bool,
+    /// Holds the successful answer of the next watch or unwatch (E4-7).
+    pub slow_watch_answers: bool,
     pub held_answers: VecDeque<Msg>,
     /// The column whose removal the person finished (D42).
     pub finishing: Option<ceiba_ui::gateway::StatusId>,
@@ -89,6 +94,8 @@ impl Default for UiWorld {
             slow_issue_reads: false,
             slow_workflow_answers: false,
             slow_move_answers: false,
+            slow_issue_history: false,
+            slow_watch_answers: false,
             held_answers: VecDeque::new(),
             finishing: None,
             waits: VecDeque::new(),
@@ -174,11 +181,19 @@ impl UiWorld {
             let issue_read = matches!(command, Command::LoadIssues(..));
             let workflow_read = matches!(command, Command::LoadWorkflow(..));
             let issue_move = matches!(command, Command::MoveIssue(..));
+            let history_read = matches!(command, Command::LoadIssueHistory(..));
             if let Some(msg) = perform(&self.server, &self.storage, &self.clipboard, command).await
             {
+                let watch_answer =
+                    self.slow_watch_answers && matches!(&msg, Msg::IssueWatchSaved(_, Ok(())));
+                let slow_history_answer = self.slow_issue_history
+                    && history_read
+                    && matches!(&msg, Msg::IssueHistoryLoaded(_, Ok(_)));
                 if (self.slow_issue_reads && issue_read)
                     || (self.slow_workflow_answers && workflow_read)
                     || (self.slow_move_answers && issue_move)
+                    || watch_answer
+                    || slow_history_answer
                 {
                     self.held_answers.push_back(msg);
                     continue;
@@ -210,6 +225,8 @@ impl UiWorld {
         self.slow_issue_reads = false;
         self.slow_workflow_answers = false;
         self.slow_move_answers = false;
+        self.slow_issue_history = false;
+        self.slow_watch_answers = false;
         let answers: Vec<Msg> = self.held_answers.drain(..).collect();
         for msg in answers {
             let app = self.app.as_mut().expect("no page was opened");

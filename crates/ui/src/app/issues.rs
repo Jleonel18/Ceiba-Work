@@ -3,15 +3,15 @@
 //! (E4-3) and its deletion (E4-8).
 
 use super::{App, Command, Screen, Ticket};
-use crate::gateway::IssueComment;
 use crate::gateway::{
     BoardIssue, GatewayError, IssueEdit, IssueId, IssueType, NewIssue, ProjectId, StatusId,
 };
+use crate::gateway::{IssueComment, IssueHistoryPage, IssueWatcher};
 use crate::screens::account::Loadable;
 use crate::screens::board::{
     IssueCommentError, IssueCommentNotice, IssueDeleteNotice, IssueEditError, IssueEditForm,
-    IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanel, IssueTitleError, NewIssueForm,
-    ParentError,
+    IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanel, IssuePanelTab, IssueTitleError,
+    IssueWatchNotice, NewIssueForm, ParentError,
 };
 use crate::screens::project::ProjectView;
 
@@ -352,6 +352,7 @@ impl App {
             commands.extend(self.load_project_members());
         }
         commands.extend(self.load_issue_comments());
+        commands.extend(self.load_issue_watchers());
         commands
     }
 
@@ -361,6 +362,9 @@ impl App {
             && !board.panel.as_ref().is_some_and(|panel| {
                 panel.is_deleting()
                     || panel.is_sending_comment()
+                    // A watch change on its way: its answer re-reads the
+                    // watchers of this panel (D50).
+                    || panel.is_saving_watch()
                     || panel.form().is_some_and(|form| form.is_sending())
             })
         {
@@ -519,7 +523,14 @@ impl App {
             // Sent from a page that is gone: the board of the same project open
             // now may show the issue as it was before the edit.
             return match sent {
-                Some(project) if may_exist => self.reload_issues_if_open(&project, ticket),
+                Some(project) if may_exist => {
+                    // A panel opened again may show a history read without it.
+                    let mut commands = self.reload_issues_if_open(&project, ticket);
+                    if !commands.is_empty() {
+                        commands.extend(self.reload_open_history());
+                    }
+                    commands
+                }
                 _ => Vec::new(),
             };
         }
@@ -534,14 +545,20 @@ impl App {
                 {
                     *known = issue;
                 }
-                if let Some(panel) = page.board.panel.as_mut() {
+                // An open history would miss the edit: it is read again (D50).
+                let history_open = page.board.panel.as_mut().is_some_and(|panel| {
                     panel.form = None;
-                }
-                return if stale {
+                    panel.tab == IssuePanelTab::History
+                });
+                let mut commands = if stale {
                     self.load_issues()
                 } else {
                     Vec::new()
                 };
+                if history_open {
+                    commands.extend(self.load_issue_history());
+                }
+                return commands;
             }
             Err(error) => error,
         };
@@ -559,7 +576,9 @@ impl App {
                 GatewayError::Unreachable => IssueEditNotice::Unreachable,
                 GatewayError::Code(_) => IssueEditNotice::Unexpected,
             });
-            return self.load_issues();
+            let mut commands = self.load_issues();
+            commands.extend(self.reload_open_history());
+            return commands;
         }
         match error.code() {
             // The role changed: the project is asked for again, and the panel
@@ -679,7 +698,12 @@ impl App {
             // where it was before someone else moved it (`changed_meanwhile`).
             return match sent {
                 Some(project) if may_exist || moved_meanwhile => {
-                    self.reload_issues_if_open(&project, ticket)
+                    // A panel opened again may show a history read without it.
+                    let mut commands = self.reload_issues_if_open(&project, ticket);
+                    if !commands.is_empty() {
+                        commands.extend(self.reload_open_history());
+                    }
+                    commands
                 }
                 _ => Vec::new(),
             };
@@ -701,11 +725,21 @@ impl App {
                 {
                     *known = issue;
                 }
-                return if stale {
+                // An open history would miss the move: it is read again (D50).
+                let history_open = page
+                    .board
+                    .panel
+                    .as_ref()
+                    .is_some_and(|panel| panel.tab == IssuePanelTab::History);
+                let mut commands = if stale {
                     self.load_issues()
                 } else {
                     Vec::new()
                 };
+                if history_open {
+                    commands.extend(self.load_issue_history());
+                }
+                return commands;
             }
             Err(error) => error,
         };
@@ -724,7 +758,9 @@ impl App {
                     GatewayError::Code(_) => IssueMoveNotice::Unexpected,
                 },
             );
-            return self.load_issues();
+            let mut commands = self.load_issues();
+            commands.extend(self.reload_open_history());
+            return commands;
         }
         match error.code() {
             // Someone moved it meanwhile: the selector shows where it is
@@ -1047,21 +1083,29 @@ impl App {
                     panel.comment_draft.clear();
                     panel.comment_error = None;
                 }
+                // An open history may have been read without the comment: it
+                // is read again (D50).
+                let history_open = panel.tab == IssuePanelTab::History;
                 // Added to the list only when the list is whole and no read
                 // is on its way that could bring it back without the new
                 // comment. Otherwise the comments are read again: a list
                 // with only this comment would hide the others.
-                if panel.comments_loading.is_none()
+                let mut commands = if panel.comments_loading.is_none()
                     && let Loadable::Loaded(comments) = &mut panel.comments
                 {
                     // A read answered before this may already bring it.
                     if !comments.iter().any(|known| known.id == comment.id) {
                         comments.push(comment);
                     }
-                    return Vec::new();
+                    Vec::new()
+                } else {
+                    panel.comments = Loadable::Loading;
+                    self.load_issue_comments()
+                };
+                if history_open {
+                    commands.extend(self.load_issue_history());
                 }
-                panel.comments = Loadable::Loading;
-                return self.load_issue_comments();
+                return commands;
             }
             Err(error) => error,
         };
@@ -1072,7 +1116,9 @@ impl App {
                 GatewayError::Unreachable => IssueCommentNotice::Unreachable,
                 GatewayError::Code(_) => IssueCommentNotice::Unexpected,
             });
-            return self.load_issue_comments();
+            let mut commands = self.load_issue_comments();
+            commands.extend(self.reload_open_history());
+            return commands;
         }
         match comment.code() {
             // The text is the problem: it stays in the box, with the reason.
@@ -1103,10 +1149,313 @@ impl App {
                 self.screen = Screen::Project(ProjectView::NotFound);
                 Vec::new()
             }
+            // Refused before being saved: the text stays in the box (D51).
+            Some("too_many_requests") => {
+                panel.comment_notice = Some(IssueCommentNotice::TooFast);
+                Vec::new()
+            }
             Some(_) | None => {
                 panel.comment_notice = Some(IssueCommentNotice::Unexpected);
                 Vec::new()
             }
         }
+    }
+
+    /// Reads the watchers of the issue in the panel (E4-7, D50).
+    pub(super) fn load_issue_watchers(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let project = page.project.id.clone();
+        let Some(panel) = page.board.panel.as_mut() else {
+            return Vec::new();
+        };
+        panel.watchers_loading = Some(ticket);
+        let issue = panel.issue.clone();
+        vec![Command::LoadIssueWatchers(
+            ticket,
+            organization,
+            project,
+            issue,
+        )]
+    }
+
+    pub(super) fn issue_watchers_loaded(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<Vec<IssueWatcher>, GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let Some(panel) = page.board.panel.as_mut() else {
+            return Vec::new();
+        };
+        if panel.watchers_loading != Some(ticket) {
+            return Vec::new();
+        }
+        panel.watchers_loading = None;
+        match answer {
+            Ok(watchers) => panel.watchers = Loadable::Loaded(watchers),
+            Err(error) => match error.code() {
+                Some("not_allowed") => {
+                    page.board.panel = None;
+                    return self.refresh_project();
+                }
+                Some("issue_not_found") => {
+                    page.board.panel = None;
+                    return self.load_issues();
+                }
+                Some("project_not_found") => {
+                    self.screen = Screen::Project(ProjectView::NotFound);
+                    return Vec::new();
+                }
+                _ => panel.watchers = Loadable::Failed,
+            },
+        }
+        Vec::new()
+    }
+
+    /// Toggles the current account's watch preference; success and an
+    /// unknown outcome both re-read the server's watcher list (D50).
+    pub(super) fn toggle_issue_watch(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let Some(account) = self
+            .session
+            .as_ref()
+            .map(|session| session.account_id.clone())
+        else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let project = page.project.id.clone();
+        let Some(panel) = page.board.panel.as_mut() else {
+            return Vec::new();
+        };
+        // Only from a known preference: an unknown or old list would send
+        // the opposite of what the person sees.
+        if panel.saving_watch.is_some() || !panel.knows_watchers() {
+            return Vec::new();
+        }
+        let issue = panel.issue.clone();
+        let watching = panel.is_watching(&account);
+        panel.saving_watch = Some(ticket);
+        panel.watch_notice = None;
+        if watching {
+            vec![Command::UnwatchIssue(ticket, organization, project, issue)]
+        } else {
+            vec![Command::WatchIssue(ticket, organization, project, issue)]
+        }
+    }
+
+    pub(super) fn issue_watch_saved(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<(), GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let Some(panel) = page.board.panel.as_mut() else {
+            return Vec::new();
+        };
+        if panel.saving_watch != Some(ticket) {
+            return Vec::new();
+        }
+        panel.saving_watch = None;
+        match answer {
+            Ok(()) => {
+                panel.watch_notice = None;
+                self.load_issue_watchers()
+            }
+            Err(error) if error.outcome_unknown() => {
+                // Lost or unreadable: it may have been saved either way (D50).
+                panel.watch_notice = Some(IssueWatchNotice::Unreachable);
+                self.load_issue_watchers()
+            }
+            Err(error) => match error.code() {
+                Some("not_allowed") => {
+                    page.board.panel = None;
+                    self.refresh_project()
+                }
+                Some("issue_not_found") => {
+                    page.board.panel = None;
+                    self.load_issues()
+                }
+                Some("project_not_found") => {
+                    self.screen = Screen::Project(ProjectView::NotFound);
+                    Vec::new()
+                }
+                // Refused before being saved; nothing changed (D51).
+                Some("too_many_requests") => {
+                    panel.watch_notice = Some(IssueWatchNotice::TooFast);
+                    Vec::new()
+                }
+                _ => {
+                    panel.watch_notice = Some(IssueWatchNotice::Unexpected);
+                    Vec::new()
+                }
+            },
+        }
+    }
+
+    pub(super) fn select_issue_panel_tab(&mut self, tab: IssuePanelTab) -> Vec<Command> {
+        if let Some(panel) = self.board_mut().and_then(|board| board.panel.as_mut()) {
+            panel.tab = tab;
+        } else {
+            return Vec::new();
+        }
+        if tab == IssuePanelTab::History {
+            self.load_issue_history()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Reads the history again if its tab is open: a change that may have
+    /// been saved would be missing from it (D50).
+    pub(super) fn reload_open_history(&mut self) -> Vec<Command> {
+        let open = self
+            .board_mut()
+            .and_then(|board| board.panel.as_ref())
+            .is_some_and(|panel| panel.tab == IssuePanelTab::History);
+        if open {
+            self.load_issue_history()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub(super) fn load_issue_history(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let project = page.project.id.clone();
+        let Some(panel) = page.board.panel.as_mut() else {
+            return Vec::new();
+        };
+        // From the first page again: a next page on its way is left behind.
+        panel.history = Loadable::Loading;
+        panel.history_loading = Some(ticket);
+        panel.history_next = None;
+        panel.history_more = None;
+        panel.history_more_failed = false;
+        let issue = panel.issue.clone();
+        vec![Command::LoadIssueHistory(
+            ticket,
+            organization,
+            project,
+            issue,
+            None,
+        )]
+    }
+
+    /// Asks for the page after the loaded history, once at a time (D50).
+    pub(super) fn load_more_issue_history(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let project = page.project.id.clone();
+        let Some(panel) = page.board.panel.as_mut() else {
+            return Vec::new();
+        };
+        if !matches!(panel.history, Loadable::Loaded(_))
+            || panel.history_loading.is_some()
+            || panel.history_more.is_some()
+        {
+            return Vec::new();
+        }
+        let Some(after) = panel.history_next.clone() else {
+            return Vec::new();
+        };
+        panel.history_more = Some(ticket);
+        panel.history_more_failed = false;
+        let issue = panel.issue.clone();
+        vec![Command::LoadIssueHistory(
+            ticket,
+            organization,
+            project,
+            issue,
+            Some(after),
+        )]
+    }
+
+    pub(super) fn issue_history_loaded(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<IssueHistoryPage, GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let Some(panel) = page.board.panel.as_mut() else {
+            return Vec::new();
+        };
+        let first = panel.history_loading == Some(ticket);
+        let more = panel.history_more == Some(ticket);
+        if !first && !more {
+            return Vec::new();
+        }
+        panel.history_loading = None;
+        panel.history_more = None;
+        match answer {
+            Ok(history) => {
+                panel.history_next = history.next;
+                match &mut panel.history {
+                    Loadable::Loaded(entries) if more => entries.extend(history.entries),
+                    _ => panel.history = Loadable::Loaded(history.entries),
+                }
+            }
+            Err(error) => match error.code() {
+                Some("not_allowed") => {
+                    page.board.panel = None;
+                    return self.refresh_project();
+                }
+                Some("issue_not_found") => {
+                    page.board.panel = None;
+                    return self.load_issues();
+                }
+                Some("project_not_found") => {
+                    self.screen = Screen::Project(ProjectView::NotFound);
+                    return Vec::new();
+                }
+                // What was loaded stays; only the next page failed.
+                _ if more => panel.history_more_failed = true,
+                _ => panel.history = Loadable::Failed,
+            },
+        }
+        Vec::new()
     }
 }

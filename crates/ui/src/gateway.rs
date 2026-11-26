@@ -316,6 +316,47 @@ pub struct IssueComment {
     pub body: String,
 }
 
+/// A person watching an issue (E4-7, D50).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueWatcher {
+    pub account: AccountId,
+    pub since: String,
+}
+
+/// The kind of an entry in an issue's history (E4-7, D50).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueHistoryKind {
+    Created,
+    FieldChanged,
+    Transitioned,
+    Commented,
+}
+
+/// An issue-history entry as the API gives it to the panel (E4-7, D50).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueHistoryEntry {
+    pub id: String,
+    pub kind: IssueHistoryKind,
+    pub actor: AccountId,
+    pub occurred_at: String,
+    pub title: Option<String>,
+    pub issue_type: Option<IssueType>,
+    pub field: Option<String>,
+    pub old_value: Option<String>,
+    pub new_value: Option<String>,
+    pub from_status_name: Option<String>,
+    pub to_status_name: Option<String>,
+    pub comment_id: Option<String>,
+}
+
+/// One page of an issue's history (D50): its entries, and the `after` of
+/// the next page if more follow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueHistoryPage {
+    pub entries: Vec<IssueHistoryEntry>,
+    pub next: Option<String>,
+}
+
 /// What `PUT /issues/{issue}` sends (E4-2): every field, with the revision
 /// the edit was made from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -662,4 +703,41 @@ pub trait Gateway {
         issue: &IssueId,
         body: &str,
     ) -> Result<IssueComment, GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/issues/{issue}/watchers`
+    /// (E4-7, D50).
+    async fn list_watchers(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<Vec<IssueWatcher>, GatewayError>;
+
+    /// `PUT /organizations/{org}/projects/{project}/issues/{issue}/watchers/me`
+    /// (E4-7, D50).
+    async fn watch_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<(), GatewayError>;
+
+    /// `DELETE /organizations/{org}/projects/{project}/issues/{issue}/watchers/me`
+    /// (E4-7, D50).
+    async fn unwatch_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<(), GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/issues/{issue}/history`
+    /// (E4-7, D50): the first page, or the one after the cursor `after`.
+    async fn issue_history(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        after: Option<&str>,
+    ) -> Result<IssueHistoryPage, GatewayError>;
 }

@@ -3,15 +3,15 @@ use std::future::poll_fn;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Poll;
 
-use ceiba_kernel::Id;
+use ceiba_kernel::{Id, Timestamp};
 
 use crate::application::ports::{
     CreateOutcome, IssueRepository, ProjectWriters, SavedComment, SavedDeletion, SavedEdit,
-    SavedTransition, StorageError,
+    SavedTransition, SavedUnwatch, SavedWatch, StorageError,
 };
 use crate::domain::{
     AccountId, Comment, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueNumber,
-    IssueTransition, ProjectId, RetireAnswer, RetirementMark, StatusId, StatusRetirement,
+    IssueTransition, ProjectId, RetireAnswer, RetirementMark, StatusId, StatusRetirement, Watcher,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -45,9 +45,26 @@ struct State {
     deleted: HashSet<IssueId>,
     /// The comments of the issues (E4-4, D49).
     comments: Vec<Comment>,
+    /// The accounts watching each issue (E4-7, D50).
+    watchers: Vec<Watcher>,
 }
 
 impl State {
+    /// The instant of the last watch or unwatch of `issue` by `account`.
+    fn last_watch_change(&self, issue: IssueId, account: AccountId) -> Option<Timestamp> {
+        self.events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    IssueEvent::IssueWatched { .. } | IssueEvent::IssueUnwatched { .. }
+                ) && event.issue_id() == issue
+                    && event.actor() == account
+            })
+            .map(IssueEvent::occurred_at)
+            .max()
+    }
+
     /// The issue with that identifier, if it is seen (D48).
     fn seen(&self, issue: IssueId) -> Option<&Issue> {
         self.issues
@@ -409,5 +426,113 @@ impl IssueRepository for InMemoryIssueRepository {
                 .then_with(|| one.id().as_id().cmp(&other.id().as_id()))
         });
         Ok(Some(comments))
+    }
+
+    async fn watch(&self, watcher: Watcher, event: IssueEvent) -> Result<SavedWatch, StorageError> {
+        yield_now().await;
+        // One lock for visibility, preference and event: a watch never wins
+        // after deletion (D48, D50).
+        let mut state = self.state();
+        if state
+            .seen(watcher.issue_id())
+            .is_none_or(|found| found.project_id() != event.project_id())
+        {
+            return Ok(SavedWatch::IssueGone);
+        }
+        if state.watchers.iter().any(|stored| {
+            stored.issue_id() == watcher.issue_id() && stored.account_id() == watcher.account_id()
+        }) {
+            return Ok(SavedWatch::AlreadyWatching);
+        }
+        // Never the instant of the last change of this pair (D50).
+        let event = event
+            .occurring_after(state.last_watch_change(watcher.issue_id(), watcher.account_id()));
+        state.watchers.push(Watcher::new(
+            watcher.issue_id(),
+            watcher.account_id(),
+            event.occurred_at(),
+        ));
+        state.events.push(event.clone());
+        Ok(SavedWatch::Watched(Box::new(event)))
+    }
+
+    async fn unwatch(
+        &self,
+        issue: IssueId,
+        account: AccountId,
+        event: IssueEvent,
+    ) -> Result<SavedUnwatch, StorageError> {
+        yield_now().await;
+        // One lock for visibility, preference and event: an unwatch never
+        // wins after deletion (D48, D50).
+        let mut state = self.state();
+        if state
+            .seen(issue)
+            .is_none_or(|found| found.project_id() != event.project_id())
+        {
+            return Ok(SavedUnwatch::IssueGone);
+        }
+        let Some(index) = state
+            .watchers
+            .iter()
+            .position(|stored| stored.issue_id() == issue && stored.account_id() == account)
+        else {
+            return Ok(SavedUnwatch::NotWatching);
+        };
+        state.watchers.remove(index);
+        // Never the instant of the last change of this pair (D50).
+        let event = event.occurring_after(state.last_watch_change(issue, account));
+        state.events.push(event.clone());
+        Ok(SavedUnwatch::Unwatched(Box::new(event)))
+    }
+
+    async fn list_watchers(&self, issue: IssueId) -> Result<Option<Vec<Watcher>>, StorageError> {
+        yield_now().await;
+        let state = self.state();
+        if state.seen(issue).is_none() {
+            return Ok(None);
+        }
+        let mut watchers: Vec<Watcher> = state
+            .watchers
+            .iter()
+            .copied()
+            .filter(|watcher| watcher.issue_id() == issue)
+            .collect();
+        watchers.sort_by(|one, other| {
+            one.since()
+                .cmp(&other.since())
+                .then_with(|| one.account_id().cmp(&other.account_id()))
+        });
+        Ok(Some(watchers))
+    }
+
+    async fn history(
+        &self,
+        issue: IssueId,
+        after: Option<Id>,
+        limit: usize,
+    ) -> Result<Option<Vec<IssueEvent>>, StorageError> {
+        yield_now().await;
+        let state = self.state();
+        if state.seen(issue).is_none() {
+            return Ok(None);
+        }
+        let mut events: Vec<IssueEvent> = state
+            .events
+            .iter()
+            .filter(|event| event.issue_id() == issue && event.belongs_to_history())
+            .cloned()
+            .collect();
+        events.sort_by_key(|event| (event.occurred_at(), event.id()));
+        // Keyset: what comes after the cursor event; an unknown cursor
+        // gives nothing, as in SQL.
+        let start = match after {
+            None => 0,
+            Some(cursor) => match events.iter().position(|event| event.id() == cursor) {
+                Some(index) => index + 1,
+                None => events.len(),
+            },
+        };
+        Ok(Some(events.into_iter().skip(start).take(limit).collect()))
     }
 }

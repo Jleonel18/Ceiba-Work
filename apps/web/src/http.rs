@@ -10,8 +10,9 @@ use ceiba_ui::gateway::{
     SessionId, SessionInfo, SessionStatus,
 };
 use ceiba_ui::gateway::{
-    BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Priority,
-    StatusGroup, StatusId, Workflow, WorkflowChange,
+    BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueHistoryEntry, IssueHistoryKind,
+    IssueHistoryPage, IssueId, IssueType, IssueWatcher, NewIssue, Priority, StatusGroup, StatusId,
+    Workflow, WorkflowChange,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -854,6 +855,80 @@ impl Gateway for HttpGateway {
         let body = serde_json::json!({ "body": body });
         read::<CommentBody>(&send("POST", &path, Some(body.to_string())).await?)?.comment()
     }
+
+    async fn list_watchers(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<Vec<IssueWatcher>, GatewayError> {
+        let path = format!(
+            "{}/{}/watchers",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        read::<WatchersBody>(&send("GET", &path, None).await?)?
+            .watchers
+            .into_iter()
+            .map(WatcherBody::watcher)
+            .collect()
+    }
+
+    async fn watch_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<(), GatewayError> {
+        let path = format!(
+            "{}/{}/watchers/me",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        send("PUT", &path, None).await.map(|_| ())
+    }
+
+    async fn unwatch_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<(), GatewayError> {
+        let path = format!(
+            "{}/{}/watchers/me",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn issue_history(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        after: Option<&str>,
+    ) -> Result<IssueHistoryPage, GatewayError> {
+        // The cursor is an event identifier the server gave: a UUID, which
+        // needs no escaping in a query.
+        let cursor = after
+            .map(|after| format!("?after={after}"))
+            .unwrap_or_default();
+        let path = format!(
+            "{}/{}/history{cursor}",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        let body = read::<HistoryBody>(&send("GET", &path, None).await?)?;
+        Ok(IssueHistoryPage {
+            entries: body
+                .entries
+                .into_iter()
+                .map(HistoryEntryBody::entry)
+                .collect::<Result<_, _>>()?,
+            next: body.next,
+        })
+    }
 }
 
 /// The comments as the API writes them (E4-4, D49).
@@ -875,6 +950,201 @@ impl CommentBody {
             id: self.comment_id,
             author: AccountId(self.author_id),
             body: self.body,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct WatchersBody {
+    watchers: Vec<WatcherBody>,
+}
+
+#[derive(Deserialize)]
+struct WatcherBody {
+    account_id: String,
+    since: String,
+}
+
+impl WatcherBody {
+    fn watcher(self) -> Result<IssueWatcher, GatewayError> {
+        Ok(IssueWatcher {
+            account: AccountId(self.account_id),
+            since: self.since,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct HistoryBody {
+    entries: Vec<HistoryEntryBody>,
+    next: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum HistoryEntryBody {
+    Created {
+        event_id: String,
+        actor_id: String,
+        occurred_at: String,
+        title: String,
+        issue_type: String,
+        #[serde(rename = "status_id")]
+        _status_id: String,
+        #[serde(rename = "status_name")]
+        _status_name: String,
+    },
+    FieldChanged {
+        event_id: String,
+        actor_id: String,
+        occurred_at: String,
+        field: String,
+        old_value: Option<String>,
+        new_value: Option<String>,
+    },
+    Transitioned {
+        event_id: String,
+        actor_id: String,
+        occurred_at: String,
+        #[serde(rename = "from_status_id")]
+        _from_status_id: String,
+        from_status_name: String,
+        #[serde(rename = "to_status_id")]
+        _to_status_id: String,
+        to_status_name: String,
+    },
+    Commented {
+        event_id: String,
+        actor_id: String,
+        occurred_at: String,
+        comment_id: String,
+    },
+}
+
+impl HistoryEntryBody {
+    fn entry(self) -> Result<IssueHistoryEntry, GatewayError> {
+        let (
+            id,
+            actor,
+            occurred_at,
+            kind,
+            title,
+            issue_type,
+            field,
+            old_value,
+            new_value,
+            from_status_name,
+            to_status_name,
+            comment_id,
+        ) = match self {
+            Self::Created {
+                event_id,
+                actor_id,
+                occurred_at,
+                title,
+                issue_type,
+                _status_id: _,
+                _status_name: _,
+            } => (
+                event_id,
+                actor_id,
+                occurred_at,
+                IssueHistoryKind::Created,
+                Some(title),
+                Some(issue_type),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
+            Self::FieldChanged {
+                event_id,
+                actor_id,
+                occurred_at,
+                field,
+                old_value,
+                new_value,
+            } => (
+                event_id,
+                actor_id,
+                occurred_at,
+                IssueHistoryKind::FieldChanged,
+                None,
+                None,
+                Some(field),
+                old_value,
+                new_value,
+                None,
+                None,
+                None,
+            ),
+            Self::Transitioned {
+                event_id,
+                actor_id,
+                occurred_at,
+                _from_status_id: _,
+                from_status_name,
+                _to_status_id: _,
+                to_status_name,
+            } => (
+                event_id,
+                actor_id,
+                occurred_at,
+                IssueHistoryKind::Transitioned,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(from_status_name),
+                Some(to_status_name),
+                None,
+            ),
+            Self::Commented {
+                event_id,
+                actor_id,
+                occurred_at,
+                comment_id,
+            } => (
+                event_id,
+                actor_id,
+                occurred_at,
+                IssueHistoryKind::Commented,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(comment_id),
+            ),
+        };
+        let issue_type = issue_type
+            .map(|issue_type| match issue_type.as_str() {
+                "epic" => Ok(IssueType::Epic),
+                "story" => Ok(IssueType::Story),
+                "task" => Ok(IssueType::Task),
+                "bug" => Ok(IssueType::Bug),
+                "subtask" => Ok(IssueType::Subtask),
+                _ => Err(unreadable()),
+            })
+            .transpose()?;
+        Ok(IssueHistoryEntry {
+            id,
+            kind,
+            actor: AccountId(actor),
+            occurred_at,
+            title,
+            issue_type,
+            field,
+            old_value,
+            new_value,
+            from_status_name,
+            to_status_name,
+            comment_id,
         })
     }
 }

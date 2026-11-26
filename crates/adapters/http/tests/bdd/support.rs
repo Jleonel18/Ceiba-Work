@@ -1,6 +1,7 @@
 //! The ports the scenarios plug into the router: the in-memory adapters of
 //! `ceiba_identity::testing` and the test doubles the scenarios control.
 
+use ceiba_kernel::testing::InMemoryWriteBudget;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -395,6 +396,7 @@ pub struct TestPorts {
     pub initial_status: TestInitialStatus,
     pub workflow_status: TestWorkflowStatus,
     pub issue_events: RecordingIssueEvents,
+    pub write_budget: InMemoryWriteBudget,
 }
 
 impl Default for TestPorts {
@@ -438,6 +440,7 @@ impl Default for TestPorts {
             initial_status,
             workflow_status,
             issue_events: RecordingIssueEvents::default(),
+            write_budget: InMemoryWriteBudget::new(),
         }
     }
 }
@@ -455,6 +458,7 @@ impl IdentityPorts for TestPorts {
     type Events = RecordingEventPublisher;
     type Clock = FixedClock;
     type Ids = NewIds;
+    type WriteBudget = InMemoryWriteBudget;
 
     fn accounts(&self) -> &Self::Accounts {
         &self.accounts
@@ -491,6 +495,9 @@ impl IdentityPorts for TestPorts {
     }
     fn ids(&self) -> &Self::Ids {
         &self.ids
+    }
+    fn write_budget(&self) -> &Self::WriteBudget {
+        &self.write_budget
     }
 }
 

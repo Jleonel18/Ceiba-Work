@@ -8,7 +8,10 @@
 // key, that a subtask shows its parent, and that choosing another status in
 // the panel moves the card to that column and survives a reload, and that
 // deleting from the panel (E4-8, D48) asks first, refuses an issue with
-// children and makes a card go for good.
+// children and makes a card go for good, and that watching an issue and its
+// history (E4-7, D50) work: the watcher count and the toggle, kept after a
+// reload, and the history tab with the creation, the move and the comment,
+// with times shown in local format.
 //
 // Needs a server on a new, empty database, serving the built interface, as
 // `board.js` does (see there); it founds the organization itself, so it runs
@@ -135,6 +138,47 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
     await page.locator(`.card[aria-label^="${key}-2 "]`).click();
     await page.waitForSelector('dialog[open] .comment-body');
     check((await page.locator('dialog[open] .comment-body').innerText()).includes('Listo'), `${tag}: the comment survives a reload`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('dialog[open]', { state: 'detached' });
+
+    // Watching the issue and reading its history (E4-7, D50).
+    const watchButton = (name) => page.locator('dialog[open] .issue-watchers button', { hasText: name });
+    const watcherCount = () => page.locator('dialog[open] .watcher-count').innerText().then((text) => text.replace(/\s+/g, ' ').trim());
+    await page.locator(`.card[aria-label^="${key}-2 "]`).click();
+    await page.waitForSelector('dialog[open] .watcher-count');
+    check((await watcherCount()) === '0 observando', `${tag}: the issue starts with no watchers (${await watcherCount()})`);
+    check((await watchButton('Observar').getAttribute('aria-pressed')) === 'false', `${tag}: the toggle offers «Observar»`);
+    await watchButton('Observar').click();
+    await page.waitForFunction(() => {
+      const b = document.querySelector('dialog[open] .issue-watchers button');
+      return b && b.textContent.trim() === 'Dejar de observar' && b.getAttribute('aria-pressed') === 'true' && !b.disabled;
+    });
+    check((await watcherCount()) === '1 observando', `${tag}: the count shows one watcher (${await watcherCount()})`);
+    check((await page.locator('dialog[open] .watcher-names').innerText()).includes('lucia.m'), `${tag}: the watchers list names lucia.m`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('dialog[open]', { state: 'detached' });
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 3);
+    await page.locator(`.card[aria-label^="${key}-2 "]`).click();
+    await page.waitForSelector('dialog[open] .watcher-count');
+    check((await watcherCount()) === '1 observando', `${tag}: the watcher survives a reload`);
+    check((await watchButton('Dejar de observar').getAttribute('aria-pressed')) === 'true', `${tag}: the toggle still offers «Dejar de observar»`);
+    await page.locator('#issue-history-tab').click();
+    await page.waitForSelector('#issue-history-panel .history-list li');
+    const entries = await page.$$eval('#issue-history-panel .history-list li', (items) => items.map((li) => li.querySelector('span').textContent.trim()));
+    check(entries.some((e) => e.includes('lucia.m creó la tarea')), `${tag}: the history shows the creation (${entries.join(' | ')})`);
+    check(entries.some((e) => e.includes('lucia.m movió la tarea de Por hacer a En curso')), `${tag}: the history shows the move`);
+    check(entries.some((e) => e.includes('lucia.m comentó')), `${tag}: the history shows the comment`);
+    const times = await page.$$eval('#issue-history-panel .history-list time', (nodes) => nodes.map((n) => ({ datetime: n.getAttribute('datetime'), text: n.textContent.trim() })));
+    check(times.length > 0 && times.every((t) => t.datetime && !/\d{4}-\d{2}-\d{2}T/.test(t.text)), `${tag}: every time has a datetime and is shown local (${times.map((t) => t.text).join(' | ')})`);
+    await page.screenshot({ path: `${OUT}/issues-history-${tag}.png` });
+    // Unwatch, so the next pass starts from no watchers.
+    await watchButton('Dejar de observar').click();
+    await page.waitForFunction(() => {
+      const b = document.querySelector('dialog[open] .issue-watchers button');
+      return b && b.textContent.trim() === 'Observar' && !b.disabled;
+    });
+    check((await watcherCount()) === '0 observando', `${tag}: unwatching leaves no watchers`);
     await page.keyboard.press('Escape');
     await page.waitForSelector('dialog[open]', { state: 'detached' });
 

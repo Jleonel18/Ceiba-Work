@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use ceiba_kernel::testing::write_budget_contract;
 use std::time::Duration;
 
 use ceiba_identity::application::ports::LoginAttemptRepository;
@@ -2299,6 +2300,98 @@ async fn issue_a_comment_and_a_deletion_at_the_same_time_never_show_a_comment() 
     let database = TestDatabase::create().await;
     issue_contract::a_comment_and_a_deletion_at_the_same_time_never_show_a_comment(
         &database.storage.issues(),
+    )
+    .await;
+}
+
+// Watching and issue history (E4-7, D50)
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_watchers_are_idempotent_and_ordered() {
+    let database = TestDatabase::create().await;
+    issue_contract::watchers_are_idempotent_and_ordered(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_concurrent_watch_requests_are_idempotent() {
+    let database = TestDatabase::create().await;
+    issue_contract::concurrent_watch_requests_are_idempotent(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_unwatch_is_idempotent_and_stores_its_event() {
+    let database = TestDatabase::create().await;
+    issue_contract::unwatch_is_idempotent_and_stores_its_event(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_watching_or_unwatching_a_deleted_issue_is_refused() {
+    let database = TestDatabase::create().await;
+    issue_contract::watching_or_unwatching_a_deleted_issue_is_refused(&database.storage.issues())
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_watch_and_deletion_at_the_same_time_never_show_a_watcher() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_watch_and_deletion_at_the_same_time_never_show_a_watcher(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_history_is_filtered_and_ordered() {
+    let database = TestDatabase::create().await;
+    issue_contract::history_is_filtered_and_ordered(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_watch_changes_of_a_pair_never_share_an_instant() {
+    let database = TestDatabase::create().await;
+    issue_contract::watch_changes_of_a_pair_never_share_an_instant(&database.storage.issues())
+        .await;
+}
+
+// The budget of writes of each account (D51).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn write_budget_spends_the_budget_and_then_refuses() {
+    let database = TestDatabase::create().await;
+    write_budget_contract::spends_the_budget_and_then_refuses(&database.storage.write_budget())
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn write_budget_keys_are_apart_and_zero_refuses() {
+    let database = TestDatabase::create().await;
+    write_budget_contract::keys_are_apart_and_zero_refuses(&database.storage.write_budget()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn write_budget_skewed_callers_share_one_window() {
+    let database = TestDatabase::create().await;
+    write_budget_contract::skewed_callers_share_one_window(&database.storage.write_budget()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn write_budget_writes_at_the_same_time_spend_exactly_the_budget() {
+    let database = TestDatabase::create().await;
+    write_budget_contract::writes_at_the_same_time_spend_exactly_the_budget(
+        &database.storage.write_budget(),
     )
     .await;
 }

@@ -2,20 +2,21 @@ use std::collections::HashMap;
 
 use ceiba_issues::application::ports::{
     CreateOutcome, IssueRepository, ProjectWriters, SavedComment, SavedDeletion, SavedEdit,
-    SavedTransition, StorageError,
+    SavedTransition, SavedUnwatch, SavedWatch, StorageError,
 };
 use ceiba_issues::domain::{
-    AccountId, Comment, CommentId, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId,
-    IssueTransition, ProjectId, RetireAnswer, RetirementMark, StatusId, StatusRetirement,
+    AccountId, Comment, CommentId, HISTORY_KINDS, Issue, IssueDeletion, IssueDraft, IssueEvent,
+    IssueId, IssueTransition, ProjectId, RetireAnswer, RetirementMark, StatusId, StatusRetirement,
+    Watcher,
 };
-use ceiba_kernel::Id;
+use ceiba_kernel::{Id, Timestamp};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
 use super::account::insert_event_row;
 use super::{timestamp_from_text, timestamp_to_text};
 use crate::error::issue_storage_error;
-use crate::event_row::issue_event_row;
+use crate::event_row::{decode_issue_event, issue_event_row};
 use crate::issue_row::{
     IssueColumns, RetirementColumns, count_from_column, date_to_text, issue_from_columns,
     number_from_column, priority_to_text, retirement_from_columns, type_to_text,
@@ -55,6 +56,26 @@ impl SqliteIssueRepository {
             .await
             .map_err(issue_storage_error)
     }
+}
+
+/// The instant of the last watch or unwatch of `issue` by `account` (D50).
+async fn last_watch_change(
+    transaction: &mut Transaction<'static, Sqlite>,
+    issue: IssueId,
+    account: AccountId,
+) -> Result<Option<Timestamp>, StorageError> {
+    let last: Option<String> = sqlx::query_scalar(
+        "SELECT MAX(occurred_at) FROM change_event
+         WHERE issue_id = ?1 AND kind IN ('IssueWatched', 'IssueUnwatched')
+           AND json_extract(payload, '$.account_id') = ?2",
+    )
+    .bind(issue.as_id().to_string())
+    .bind(account.as_id().to_string())
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(issue_storage_error)?;
+    last.map(|text| timestamp_from_text(&text).map_err(|error| issue_storage_error(error.message)))
+        .transpose()
 }
 
 fn text(row: &SqliteRow, column: &str) -> Result<String, StorageError> {
@@ -691,6 +712,184 @@ impl IssueRepository for SqliteIssueRepository {
         transaction.commit().await.map_err(issue_storage_error)?;
         rows.iter()
             .map(comment_from_row)
+            .collect::<Result<_, _>>()
+            .map(Some)
+    }
+
+    async fn watch(&self, watcher: Watcher, event: IssueEvent) -> Result<SavedWatch, StorageError> {
+        let mut transaction = self.begin_immediate().await?;
+        let issue = watcher.issue_id();
+        let project = event.project_id();
+        let seen: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM issue
+             WHERE id = ?1 AND project_id = ?2 AND deleted_at IS NULL",
+        )
+        .bind(issue.as_id().to_string())
+        .bind(project.as_id().to_string())
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        if seen.is_none() {
+            return Ok(SavedWatch::IssueGone);
+        }
+        let inserted = sqlx::query(
+            "INSERT INTO watcher (issue_id, account_id, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?3)
+             ON CONFLICT (issue_id, account_id) DO NOTHING",
+        )
+        .bind(issue.as_id().to_string())
+        .bind(watcher.account_id().as_id().to_string())
+        .bind(timestamp_to_text(watcher.since()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        if inserted.rows_affected() == 0 {
+            return Ok(SavedWatch::AlreadyWatching);
+        }
+        // Never the instant of the last change of this pair; the preference
+        // starts when its event says (D50).
+        let previous = last_watch_change(&mut transaction, issue, watcher.account_id()).await?;
+        let event = event.occurring_after(previous);
+        if event.occurred_at() != watcher.since() {
+            sqlx::query(
+                "UPDATE watcher SET created_at = ?3, updated_at = ?3
+                 WHERE issue_id = ?1 AND account_id = ?2",
+            )
+            .bind(issue.as_id().to_string())
+            .bind(watcher.account_id().as_id().to_string())
+            .bind(timestamp_to_text(event.occurred_at()))
+            .execute(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?;
+        }
+        insert_event_row(&mut transaction, issue_event_row(&event))
+            .await
+            .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        Ok(SavedWatch::Watched(Box::new(event)))
+    }
+
+    async fn unwatch(
+        &self,
+        issue: IssueId,
+        account: AccountId,
+        event: IssueEvent,
+    ) -> Result<SavedUnwatch, StorageError> {
+        let mut transaction = self.begin_immediate().await?;
+        let seen: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM issue
+             WHERE id = ?1 AND project_id = ?2 AND deleted_at IS NULL",
+        )
+        .bind(issue.as_id().to_string())
+        .bind(event.project_id().as_id().to_string())
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        if seen.is_none() {
+            return Ok(SavedUnwatch::IssueGone);
+        }
+        let removed = sqlx::query("DELETE FROM watcher WHERE issue_id = ?1 AND account_id = ?2")
+            .bind(issue.as_id().to_string())
+            .bind(account.as_id().to_string())
+            .execute(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?;
+        if removed.rows_affected() == 0 {
+            return Ok(SavedUnwatch::NotWatching);
+        }
+        // Never the instant of the last change of this pair (D50).
+        let previous = last_watch_change(&mut transaction, issue, account).await?;
+        let event = event.occurring_after(previous);
+        insert_event_row(&mut transaction, issue_event_row(&event))
+            .await
+            .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        Ok(SavedUnwatch::Unwatched(Box::new(event)))
+    }
+
+    async fn list_watchers(&self, issue: IssueId) -> Result<Option<Vec<Watcher>>, StorageError> {
+        let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
+        let seen: Option<i32> =
+            sqlx::query_scalar("SELECT 1 FROM issue WHERE id = ?1 AND deleted_at IS NULL")
+                .bind(issue.as_id().to_string())
+                .fetch_optional(&mut *transaction)
+                .await
+                .map_err(issue_storage_error)?;
+        if seen.is_none() {
+            return Ok(None);
+        }
+        let rows = sqlx::query(
+            "SELECT account_id, created_at FROM watcher
+             WHERE issue_id = ?1 ORDER BY created_at, account_id",
+        )
+        .bind(issue.as_id().to_string())
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        rows.iter()
+            .map(|row| {
+                let account_id = text(row, "account_id")?
+                    .parse::<Id>()
+                    .map_err(|_| issue_storage_error("stored watcher account id is not a UUID"))?;
+                let since = timestamp_from_text(&text(row, "created_at")?)
+                    .map_err(|error| issue_storage_error(error.message))?;
+                Ok(Watcher::new(issue, AccountId::new(account_id), since))
+            })
+            .collect::<Result<_, StorageError>>()
+            .map(Some)
+    }
+
+    async fn history(
+        &self,
+        issue: IssueId,
+        after: Option<Id>,
+        limit: usize,
+    ) -> Result<Option<Vec<IssueEvent>>, StorageError> {
+        // One placeholder per kind: a kind added to the history breaks this
+        // destructuring at compile time instead of being left out.
+        let [created, field_changed, transitioned, commented] = HISTORY_KINDS;
+        let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
+        let seen: Option<i32> =
+            sqlx::query_scalar("SELECT 1 FROM issue WHERE id = ?1 AND deleted_at IS NULL")
+                .bind(issue.as_id().to_string())
+                .fetch_optional(&mut *transaction)
+                .await
+                .map_err(issue_storage_error)?;
+        if seen.is_none() {
+            return Ok(None);
+        }
+        let rows = sqlx::query(
+            // Keyset after the cursor event of this issue's history; an
+            // unknown cursor compares with NULL and gives nothing (D50).
+            "SELECT id, kind, payload, occurred_at FROM change_event
+             WHERE issue_id = ?1 AND kind IN (?2, ?3, ?4, ?5)
+               AND (?6 IS NULL OR (occurred_at, id) > (
+                   SELECT occurred_at, id FROM change_event
+                   WHERE id = ?6 AND issue_id = ?1 AND kind IN (?2, ?3, ?4, ?5)))
+             ORDER BY occurred_at, id
+             LIMIT ?7",
+        )
+        .bind(issue.as_id().to_string())
+        .bind(created)
+        .bind(field_changed)
+        .bind(transitioned)
+        .bind(commented)
+        .bind(after.map(|cursor| cursor.to_string()))
+        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        rows.iter()
+            .map(|row| {
+                let event_id = text(row, "id")?;
+                let kind = text(row, "kind")?;
+                let payload = text(row, "payload")?;
+                let occurred_at = timestamp_from_text(&text(row, "occurred_at")?)
+                    .map_err(|error| issue_storage_error(error.message))?;
+                decode_issue_event(&kind, &event_id, &payload, occurred_at)
+            })
             .collect::<Result<_, _>>()
             .map(Some)
     }

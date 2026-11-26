@@ -21,6 +21,7 @@ serde.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
+ceiba-kernel = { workspace = true, features = ["testing"] }
 ceiba-identity = { workspace = true, features = ["testing"] }
 ceiba-integration.workspace = true
 ceiba-issues = { workspace = true, features = ["testing"] }

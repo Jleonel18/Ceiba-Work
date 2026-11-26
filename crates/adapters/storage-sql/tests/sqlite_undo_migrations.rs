@@ -1,4 +1,4 @@
-//! Undoing migrations on SQLite: each one with a script (`0024_issue_comments`, `0023_issue_deleted`, `0022_issue_writer`,
+//! Undoing migrations on SQLite: each one with a script (`0026_write_budget`, `0025_issue_watchers_history`, `0024_issue_comments`, `0023_issue_deleted`, `0022_issue_writer`,
 //! then `0021_issue_fields`) leaves the schema of the release before it,
 //! that release opens the database again, the issues stay (without the
 //! fields of E4-2), and the current release migrates it again when it opens
@@ -18,8 +18,17 @@ const ISSUE_FIELDS: i64 = 21;
 const ISSUE_WRITER: i64 = 22;
 const ISSUE_DELETED: i64 = 23;
 const ISSUE_COMMENTS: i64 = 24;
+const ISSUE_WATCHERS_HISTORY: i64 = 25;
+const WRITE_BUDGET: i64 = 26;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 4] = [ISSUE_COMMENTS, ISSUE_DELETED, ISSUE_WRITER, ISSUE_FIELDS];
+const UNDOABLE: [i64; 6] = [
+    WRITE_BUDGET,
+    ISSUE_WATCHERS_HISTORY,
+    ISSUE_COMMENTS,
+    ISSUE_DELETED,
+    ISSUE_WRITER,
+    ISSUE_FIELDS,
+];
 const AT: &str = "2026-11-20T10:00:00.000Z";
 const ISSUE: &str = "0193a9a0-0000-7000-8000-000000000001";
 
@@ -51,7 +60,8 @@ async fn pool(path: &Path) -> SqlitePool {
     SqlitePool::connect_with(options).await.unwrap()
 }
 
-/// Every table and index with its columns, without the table of the
+/// Every table and index with its columns, generated ones too
+/// (`pragma_table_xinfo`), without the table of the
 /// migrations: what the release before E4-2 relies on.
 async fn schema(pool: &SqlitePool) -> Vec<String> {
     let mut schema = Vec::new();
@@ -71,19 +81,21 @@ async fn schema(pool: &SqlitePool) -> Vec<String> {
             object.get::<String, _>("tbl_name")
         ));
         if kind == "table" {
-            let columns =
-                sqlx::query("SELECT name, type, \"notnull\", pk FROM pragma_table_info(?1)")
-                    .bind(&name)
-                    .fetch_all(pool)
-                    .await
-                    .unwrap();
+            let columns = sqlx::query(
+                "SELECT name, type, \"notnull\", pk, hidden FROM pragma_table_xinfo(?1)",
+            )
+            .bind(&name)
+            .fetch_all(pool)
+            .await
+            .unwrap();
             for column in columns {
                 schema.push(format!(
-                    "  {} {} notnull={} pk={}",
+                    "  {} {} notnull={} pk={} hidden={}",
                     column.get::<String, _>("name"),
                     column.get::<String, _>("type"),
                     column.get::<i64, _>("notnull"),
                     column.get::<i64, _>("pk"),
+                    column.get::<i64, _>("hidden"),
                 ));
             }
         }
@@ -135,7 +147,7 @@ async fn undo_all(path: &Path) {
 async fn each_undone_migration_leaves_the_schema_of_the_release_before() {
     let directory = tempfile::tempdir().unwrap();
     let undone = directory.path().join("undone.db");
-    SqliteStorage::open(&undone).await.unwrap();
+    SqliteStorage::open(&undone).await.unwrap().close().await;
     for version in UNDOABLE {
         SqliteStorage::undo_migration(&undone, version)
             .await
@@ -161,7 +173,7 @@ async fn each_undone_migration_leaves_the_schema_of_the_release_before() {
 async fn the_release_before_opens_it_and_the_issues_stay() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
-    SqliteStorage::open(&path).await.unwrap();
+    SqliteStorage::open(&path).await.unwrap().close().await;
     issue_with_fields(&pool(&path).await).await;
 
     undo_all(&path).await;
@@ -179,9 +191,9 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
     pool.close().await;
 
     // The current release migrates it again: the fields come back empty.
-    SqliteStorage::open(&path).await.unwrap();
+    SqliteStorage::open(&path).await.unwrap().close().await;
     let pool = self::pool(&path).await;
-    assert_eq!(latest(&pool).await, ISSUE_COMMENTS);
+    assert_eq!(latest(&pool).await, WRITE_BUDGET);
     let priority: Option<String> = sqlx::query_scalar("SELECT priority FROM issue WHERE id = ?1")
         .bind(ISSUE)
         .fetch_one(&pool)
@@ -194,7 +206,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
 async fn only_the_latest_migration_with_a_script_is_undone() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
-    SqliteStorage::open(&path).await.unwrap();
+    SqliteStorage::open(&path).await.unwrap().close().await;
 
     assert_eq!(
         SqliteStorage::undo_migration(&path, ISSUE_FIELDS - 1).await,
@@ -206,16 +218,16 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         SqliteStorage::undo_migration(&path, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: ISSUE_COMMENTS
+            latest: WRITE_BUDGET
         })
     );
-    SqliteStorage::undo_migration(&path, ISSUE_COMMENTS)
+    SqliteStorage::undo_migration(&path, WRITE_BUDGET)
         .await
         .unwrap();
     assert_eq!(
-        SqliteStorage::undo_migration(&path, ISSUE_COMMENTS).await,
+        SqliteStorage::undo_migration(&path, WRITE_BUDGET).await,
         Err(UndoMigrationError::NotApplied {
-            version: ISSUE_COMMENTS
+            version: WRITE_BUDGET
         })
     );
 }
@@ -224,24 +236,27 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
 async fn a_migration_applied_with_another_content_is_not_undone() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
-    SqliteStorage::open(&path).await.unwrap();
+    SqliteStorage::open(&path).await.unwrap().close().await;
+    SqliteStorage::undo_migration(&path, WRITE_BUDGET)
+        .await
+        .unwrap();
     let pool = pool(&path).await;
     sqlx::query("UPDATE _sqlx_migrations SET checksum = X'00' WHERE version = ?1")
-        .bind(ISSUE_COMMENTS)
+        .bind(ISSUE_WATCHERS_HISTORY)
         .execute(&pool)
         .await
         .unwrap();
     pool.close().await;
 
     assert_eq!(
-        SqliteStorage::undo_migration(&path, ISSUE_COMMENTS).await,
+        SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY).await,
         Err(UndoMigrationError::Unknown {
-            version: ISSUE_COMMENTS
+            version: ISSUE_WATCHERS_HISTORY
         })
     );
-    // Nothing changed: the comments are still there.
+    // Nothing changed: the watchers are still there.
     let pool = self::pool(&path).await;
-    sqlx::query("SELECT body_md FROM comment")
+    sqlx::query("SELECT account_id FROM watcher")
         .fetch_all(&pool)
         .await
         .unwrap();
@@ -254,19 +269,19 @@ async fn nothing_is_undone_while_the_app_has_the_file_open() {
     // The app, with the database open in WAL.
     let app = SqliteStorage::open(&path).await.unwrap();
     issue_with_fields(&pool(&path).await).await;
-    match SqliteStorage::undo_migration(&path, ISSUE_COMMENTS).await {
+    match SqliteStorage::undo_migration(&path, WRITE_BUDGET).await {
         Err(UndoMigrationError::InUse { .. }) => {}
         other => panic!("expected the database in use, got {other:?}"),
     }
     let check = pool(&path).await;
-    assert_eq!(latest(&check).await, ISSUE_COMMENTS);
+    assert_eq!(latest(&check).await, WRITE_BUDGET);
     check.close().await;
     app.close().await;
-    SqliteStorage::undo_migration(&path, ISSUE_COMMENTS)
+    SqliteStorage::undo_migration(&path, WRITE_BUDGET)
         .await
         .unwrap();
     let check = pool(&path).await;
-    assert_eq!(latest(&check).await, ISSUE_DELETED);
+    assert_eq!(latest(&check).await, ISSUE_WATCHERS_HISTORY);
     // Back in WAL for the app.
     let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
         .fetch_one(&check)
@@ -282,7 +297,7 @@ async fn nothing_is_undone_while_the_app_has_the_file_open() {
 async fn undoing_the_deletions_drops_the_deleted_issues() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
-    SqliteStorage::open(&path).await.unwrap();
+    SqliteStorage::open(&path).await.unwrap().close().await;
     let pool = pool(&path).await;
     issue_with_fields(&pool).await;
     let deleted = "0193a9a0-0000-7000-8000-000000000009";
@@ -306,6 +321,12 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
         .unwrap();
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, WRITE_BUDGET)
+        .await
+        .unwrap();
+    SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ISSUE_COMMENTS)
         .await
         .unwrap();
@@ -324,4 +345,103 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
         .await
         .unwrap();
     assert_eq!(labels, ["backend"]);
+}
+
+/// A watch or unwatch event of `ISSUE` (or of `issue`) stored as the
+/// repository stores it.
+async fn watch_event(
+    pool: &SqlitePool,
+    id: &str,
+    kind: &str,
+    issue: &str,
+    account: &str,
+    at: &str,
+) {
+    let payload = serde_json::json!({
+        "organization_id": "0193a9a0-0000-7000-8000-000000000003",
+        "project_id": "0193a9a0-0000-7000-8000-000000000002",
+        "issue_id": issue,
+        "account_id": account,
+    });
+    sqlx::query(
+        "INSERT INTO change_event (id, kind, payload, occurred_at, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?4, ?4)",
+    )
+    .bind(id)
+    .bind(kind)
+    .bind(payload.to_string())
+    .bind(at)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    SqliteStorage::open(&path).await.unwrap().close().await;
+    let pool = pool(&path).await;
+    issue_with_fields(&pool).await;
+    let ana = "0193a9a0-0000-7000-8000-0000000000a1";
+    let luis = "0193a9a0-0000-7000-8000-0000000000a2";
+    let later = "2026-11-20T11:00:00.000Z";
+    // Ana watches; Luis watches and stops; someone watched an issue that
+    // no longer exists.
+    watch_event(
+        &pool,
+        "0193a9a0-0000-7000-8000-0000000000e1",
+        "IssueWatched",
+        ISSUE,
+        ana,
+        AT,
+    )
+    .await;
+    watch_event(
+        &pool,
+        "0193a9a0-0000-7000-8000-0000000000e2",
+        "IssueWatched",
+        ISSUE,
+        luis,
+        AT,
+    )
+    .await;
+    watch_event(
+        &pool,
+        "0193a9a0-0000-7000-8000-0000000000e3",
+        "IssueUnwatched",
+        ISSUE,
+        luis,
+        later,
+    )
+    .await;
+    watch_event(
+        &pool,
+        "0193a9a0-0000-7000-8000-0000000000e4",
+        "IssueWatched",
+        "0193a9a0-0000-7000-8000-0000000000ff",
+        ana,
+        AT,
+    )
+    .await;
+    pool.close().await;
+
+    SqliteStorage::undo_migration(&path, WRITE_BUDGET)
+        .await
+        .unwrap();
+    SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY)
+        .await
+        .unwrap();
+    SqliteStorage::open(&path).await.unwrap().close().await;
+
+    let pool = self::pool(&path).await;
+    let watchers: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT issue_id, account_id, created_at FROM watcher")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        watchers,
+        [(ISSUE.to_owned(), ana.to_owned(), AT.to_owned())]
+    );
 }

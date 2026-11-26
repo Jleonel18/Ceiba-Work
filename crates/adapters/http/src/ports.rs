@@ -7,7 +7,7 @@ use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, InitialStatus, IssueRepository,
     ProjectAccess as IssueAccess, WorkflowStatus,
 };
-use ceiba_kernel::{Clock, IdGenerator};
+use ceiba_kernel::{Clock, IdGenerator, WriteBudget};
 use ceiba_projects::application::ports::{
     EventPublisher as ProjectEventPublisher, OrganizationAccess, ProjectCodeGenerator,
     ProjectRepository,
@@ -39,6 +39,8 @@ pub trait IdentityPorts: Send + Sync + 'static {
     type Events: EventPublisher + Send + Sync;
     type Clock: Clock + Send + Sync;
     type Ids: IdGenerator + Send + Sync;
+    /// The budget of writes of each account (D51), shared by every instance.
+    type WriteBudget: WriteBudget + Send + Sync;
 
     fn accounts(&self) -> &Self::Accounts;
     fn organizations(&self) -> &Self::Organizations;
@@ -52,6 +54,7 @@ pub trait IdentityPorts: Send + Sync + 'static {
     fn events(&self) -> &Self::Events;
     fn clock(&self) -> &Self::Clock;
     fn ids(&self) -> &Self::Ids;
+    fn write_budget(&self) -> &Self::WriteBudget;
 }
 
 /// The implementations of the ports of the projects module (D30), on top

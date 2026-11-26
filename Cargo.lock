@@ -381,6 +381,7 @@ dependencies = [
 name = "ceiba-kernel"
 version = "0.1.0"
 dependencies = [
+ "ceiba-kernel",
  "futures",
  "time",
  "uuid",

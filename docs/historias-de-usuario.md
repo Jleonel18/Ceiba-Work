@@ -76,7 +76,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E4-4 | S5 · parcial | Como **miembro**, quiero comentar con formato y mencionar con @nombre.                                                            | ✅     |
 | E4-5 | —            | Como **miembro**, quiero registrar tiempo trabajado.                                                                              |       |
 | E4-6 | —            | Como **miembro**, quiero adjuntar archivos y ver una vista previa de las imágenes.                                                |       |
-| E4-7 | S5           | Como **miembro**, quiero observar una tarea y ver su historial de cambios.                                                        |       |
+| E4-7 | S5           | Como **miembro**, quiero observar una tarea y ver su historial de cambios.                                                        | ✅     |
 | E4-8 | S4           | Como **miembro**, quiero eliminar una tarea.                                                                                      | ✅     |
 
 ### E5 · Flujo de trabajo y tablero

@@ -23,8 +23,8 @@ Modelo de dominio derivado de las historias de usuario (Notion, página «Histor
 | `Version`                                 | versión                                 | Entrega; al publicarse genera notas.                                                                                                 |
 | `Rank`                                    | orden                                   | Posición de la tarea en backlog y tablero.                                                                                           |
 | `Worklog`                                 | tiempo trabajado                        | Registro de tiempo sobre una tarea.                                                                                                  |
-| `Watcher`                                 | observar, seguir                        | Cuenta que recibe avisos de una tarea.                                                                                               |
-| `ChangeEvent`                             | historial, actividad                    | Hecho ocurrido sobre una tarea o proyecto.                                                                                           |
+| `Watcher`                                 | observar                                | Preferencia de una cuenta para observar una tarea; el permiso necesario es verla.                                                     |
+| `ChangeEvent`                             | historial, actividad                    | Hecho ocurrido sobre una tarea o proyecto; el historial es una vista filtrada de estos eventos.                                      |
 | `Notification`                            | aviso                                   | Un `ChangeEvent` dirigido a una cuenta.                                                                                              |
 | `SavedFilter`                             | filtro guardado                         | Consulta JQL con nombre, privada o compartida.                                                                                       |
 | `AutomationRule`                          | regla                                   | Disparador, condiciones y acciones.                                                                                                  |
@@ -127,6 +127,7 @@ Esta tabla está en un único sitio, `Role::allows(ProjectAction)`, con una fila
   - cada cambio incrementa la revisión y emite un evento.
   - **Editar (E4-2):** `Issue::edit` cambia el título, la descripción, el asignado, la prioridad, los puntos, la épica, las etiquetas y las fechas de inicio y vencimiento, comprobando otra vez las reglas de la jerarquía y del título. El asignado debe poder escribir en el proyecto; una épica no lleva puntos; las etiquetas son hasta 10, de 1 a 32 caracteres, sin comas ni repetidas sin distinguir mayúsculas, y se guardan ordenadas; el inicio no puede ser posterior al vencimiento. Una edición que no cambia nada no sube la revisión ni emite eventos; una edición que cambia algo sube la revisión una sola vez, cambie los campos que cambie, y cada campo que cambia emite un `IssueFieldChanged` con sus valores antes y después, salvo la descripción, cuyo evento dice que cambió sin llevar el texto (D45). El guardado exige la revisión desde la que se editó y rechaza la de quien llegue tarde («cambió mientras tanto»). Crear y editar miran además, en su transacción, la copia que `issues` guarda de quién puede escribir en cada proyecto, y rechazan a quien actúa o al asignado si ya sabe que no pueden (D46).
 - **`Comment`** — lo escribe un miembro del proyecto en una tarea (E4-4, D49). Su cuerpo es Markdown y se guarda tal como se escribió, sin recortarlo; uno con solo espacios o saltos de línea cuenta como vacío y no se guarda, y su longitud máxima es de 10 000 caracteres (caracteres, no bytes). El autor es quien comenta (`AccountId`) y no se elige; el identificador es un UUID v7 generado por la aplicación y la fecha de creación va en UTC. Comentar no cambia la tarea: ni su revisión ni su última actualización. En el MVP no hay menciones (D23): `@nombre` se guarda y se muestra como texto, sin resolver ni avisar a nadie; los comentarios tampoco se editan ni se borran. Los comenta quien puede escribir en el proyecto (`WriteIssues`) y los ve quien puede verlo (`ViewProject`), también quien solo lee. Se leen del más viejo al más nuevo.
+- **`Watcher`** — preferencia de una cuenta por observar una tarea (E4-7, D50), con un `since` UTC. Hay como máximo uno por par tarea-cuenta; observar y dejar de observar piden `ViewProject`, también permitido a quien solo lee. Las operaciones son idempotentes y no cambian la revisión ni la última actualización de `Issue`; un cambio real emite `IssueWatched` o `IssueUnwatched`. La observación automática al crear, asignarse o comentar pertenece a las reglas de avisos de E9, no a E4-7.
 - **`Worklog`** — duración positiva, con fecha de inicio y autor.
 - **`Attachment`** — el contenido vive en el almacén de blobs; la tarea guarda la referencia.
 - El borrado es lógico: la tarea deja de verse, pero su clave no se reutiliza y el historial se conserva.
@@ -146,12 +147,12 @@ Esta tabla está en un único sitio, `Role::allows(ProjectAction)`, con una fila
 
 ### notifications
 
-- Se avisa al asignado, a los mencionados y a los observadores. Quien hace la acción no recibe aviso de su propia acción. El creador, el asignado y quien comenta pasan a observar la tarea automáticamente.
+- Regla prevista para E9: se avisará al asignado, a los mencionados y a los observadores; quien hace la acción no recibe aviso de su propia acción. El creador, el asignado y quien comenta pasarán a observar la tarea automáticamente. La observación manual de E4-7 no implementa todavía esas reglas.
 - La campana es el canal propio. El correo es un canal que aporta un plugin y solo se usa si la cuenta tiene correo.
 
 ### insights
 
-- La actividad del proyecto y el historial de la tarea son vistas del mismo flujo de `ChangeEvent`.
+- La actividad del proyecto y el historial de la tarea son vistas del mismo flujo de `ChangeEvent`. El historial de E4-7 incluye solo `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned` y `CommentAdded`; excluye las preferencias `IssueWatched`/`IssueUnwatched` y `IssueDeleted` (una tarea eliminada no se ve).
 - Burndown, velocidad y distribución se calculan a partir de esos eventos; por eso todo cambio de estado, puntos y sprint se registra con su fecha.
 
 ### automation
@@ -261,6 +262,12 @@ classDiagram
     +Timestamp createdAt
     +write()$
   }
+  class Watcher {
+    +IssueId issueId
+    +AccountId accountId
+    +Timestamp since
+    +watch()$
+  }
   class Worklog {
     +Duration spent
     +startedAt
@@ -353,6 +360,8 @@ classDiagram
   Issue "*" --> "0..1" Version
   Issue "1" *-- "*" Comment
   Account "1" --> "*" Comment : escribe
+  Issue "1" --> "*" Watcher
+  Account "1" --> "*" Watcher : observa
   Issue "1" *-- "*" Worklog
   Issue "1" *-- "*" Attachment
   Issue "1" --> "*" ChangeEvent
@@ -365,9 +374,9 @@ classDiagram
 
 ## Eventos de dominio principales
 
-`AccountRegistered`, `OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordChanged`, `PasswordResetIssued`, `PasswordResetCompleted`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `KnownDeviceAdded`, `KnownDeviceForgotten`, `ProjectCreated`, `ProjectKeyChanged`, `MemberAdded`, `MemberRoleChanged`, `MemberRemoved`, `ProjectCodeRegenerated`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `WorklogAdded`, `AttachmentAdded`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
+`AccountRegistered`, `OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordChanged`, `PasswordResetIssued`, `PasswordResetCompleted`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `KnownDeviceAdded`, `KnownDeviceForgotten`, `ProjectCreated`, `ProjectKeyChanged`, `MemberAdded`, `MemberRoleChanged`, `MemberRemoved`, `ProjectCodeRegenerated`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `IssueWatched`, `IssueUnwatched`, `WorklogAdded`, `AttachmentAdded`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
 
-Los eventos de proyecto llevan actor, proyecto, momento y, si aplica, la tarea. `IssueCreated` lleva además la organización, el número y la clave de la tarea, su tipo, su título, el estado inicial y el padre si tiene, pero no la descripción (D40); su actor (`account_id`) es quien la creó y queda como informante. `ProjectCreated` lleva además la organización, la clave, el nombre, la plantilla y el idioma en que se creó (D37); su actor (`account_id`) es quien lo creó y queda como admin. En `MemberAdded`, `MemberRoleChanged` y `MemberRemoved`, `account_id` es la cuenta afectada y el actor va en `added_by`, `changed_by` o `removed_by`, como en `MemberExpelled`; los dos primeros llevan además el papel. `MemberRoleChanged` lo emite un admin que cambia el papel de un miembro (E3-2), o la sucesión del owner. Cuando los provoca una expulsión de la organización, su actor es quien expulsó (D25). Los eventos de identidad se refieren a una cuenta: llevan `account_id` y momento, y no llevan proyecto; los que ocurren dentro de una organización (`OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordResetIssued`) llevan además `organization_id`. Ninguno lleva el código del equipo, ni el anterior ni el nuevo. En `TeamCodeRegenerated`, `account_id` es quien lo regeneró. `CommentAdded` lleva además el identificador del comentario, pero no su cuerpo (D49). Los consumen notificaciones, actividad e informes, automatización, tiempo real y los plugins.
+Los eventos de proyecto llevan actor, proyecto, momento y, si aplica, la tarea. `IssueCreated` lleva además la organización, el número y la clave de la tarea, su tipo, su título, el estado inicial y el padre si tiene, pero no la descripción (D40); su actor (`account_id`) es quien la creó y queda como informante. `ProjectCreated` lleva además la organización, la clave, el nombre, la plantilla y el idioma en que se creó (D37); su actor (`account_id`) es quien lo creó y queda como admin. En `MemberAdded`, `MemberRoleChanged` y `MemberRemoved`, `account_id` es la cuenta afectada y el actor va en `added_by`, `changed_by` o `removed_by`, como en `MemberExpelled`; los dos primeros llevan además el papel. `MemberRoleChanged` lo emite un admin que cambia el papel de un miembro (E3-2), o la sucesión del owner. Cuando los provoca una expulsión de la organización, su actor es quien expulsó (D25). Los eventos de identidad se refieren a una cuenta: llevan `account_id` y momento, y no llevan proyecto; los que ocurren dentro de una organización (`OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordResetIssued`) llevan además `organization_id`. Ninguno lleva el código del equipo, ni el anterior ni el nuevo. En `TeamCodeRegenerated`, `account_id` es quien lo regeneró. `CommentAdded` lleva además el identificador del comentario, pero no su cuerpo (D49). `IssueWatched` y `IssueUnwatched` llevan la organización, el proyecto, la tarea y la cuenta que cambia su preferencia; esta no pertenece al historial de cambios de la tarea (D50). Los consumen notificaciones, actividad e informes, automatización, tiempo real y los plugins.
 
 ## Pendiente de definir
 

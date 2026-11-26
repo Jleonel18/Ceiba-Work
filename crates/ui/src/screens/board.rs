@@ -4,8 +4,8 @@
 
 use crate::app::Ticket;
 use crate::gateway::{
-    AccountId, BoardIssue, BoardStatus, IssueComment, IssueId, IssueType, Priority, StatusGroup,
-    StatusId, Workflow, WorkflowChange,
+    AccountId, BoardIssue, BoardStatus, IssueComment, IssueHistoryEntry, IssueId, IssueType,
+    IssueWatcher, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use crate::screens::account::Loadable;
 
@@ -889,6 +889,40 @@ pub struct IssuePanel {
     pub(crate) comment_notice: Option<IssueCommentNotice>,
     /// What is wrong with the text of the box, under it.
     pub(crate) comment_error: Option<IssueCommentError>,
+    /// The people watching the issue (E4-7, D50).
+    pub(crate) watchers: Loadable<Vec<IssueWatcher>>,
+    pub(crate) watchers_loading: Option<Ticket>,
+    /// A preference change waiting for the server.
+    pub(crate) saving_watch: Option<Ticket>,
+    pub(crate) watch_notice: Option<IssueWatchNotice>,
+    /// The selected tab in the panel (D50).
+    pub(crate) tab: IssuePanelTab,
+    /// The history, loaded only when its tab is opened.
+    pub(crate) history: Loadable<Vec<IssueHistoryEntry>>,
+    pub(crate) history_loading: Option<Ticket>,
+    /// The cursor of the next page of the history, if more follow (D50).
+    pub(crate) history_next: Option<String>,
+    /// A next page on its way.
+    pub(crate) history_more: Option<Ticket>,
+    /// The last next page could not be read; what was loaded stays.
+    pub(crate) history_more_failed: bool,
+}
+
+/// A tab of the issue panel (D50).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssuePanelTab {
+    Comments,
+    History,
+}
+
+/// A notice about changing the watch preference (E4-7, D50).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueWatchNotice {
+    /// The outcome is unknown; the list was read again, never re-sent.
+    Unreachable,
+    Unexpected,
+    /// The account sent too many writes this minute (D51); not saved.
+    TooFast,
 }
 
 /// A notice of the deletion of an issue, in its panel (E4-8, D48).
@@ -916,6 +950,8 @@ pub enum IssueCommentNotice {
     /// No answer: it may have been saved; the comments were read again.
     Unreachable,
     Unexpected,
+    /// The account sent too many writes this minute (D51); not saved.
+    TooFast,
 }
 
 /// A notice of the status selector of the panel (E4-3, D47).
@@ -949,6 +985,16 @@ impl IssuePanel {
             comment_sent: String::new(),
             comment_notice: None,
             comment_error: None,
+            watchers: Loadable::Loading,
+            watchers_loading: None,
+            saving_watch: None,
+            watch_notice: None,
+            tab: IssuePanelTab::Comments,
+            history: Loadable::Loading,
+            history_loading: None,
+            history_next: None,
+            history_more: None,
+            history_more_failed: false,
         }
     }
 
@@ -979,6 +1025,49 @@ impl IssuePanel {
     /// The comments of the issue, as the panel reads them (E4-4, D49).
     pub fn comments(&self) -> &Loadable<Vec<IssueComment>> {
         &self.comments
+    }
+
+    pub fn watchers(&self) -> &Loadable<Vec<IssueWatcher>> {
+        &self.watchers
+    }
+
+    pub fn is_watching(&self, account: &AccountId) -> bool {
+        matches!(&self.watchers, Loadable::Loaded(watchers) if watchers.iter().any(|watcher| watcher.account == *account))
+    }
+
+    /// Whether the watchers are loaded and no read of them is on its way:
+    /// only then the count and the toggle say the current preference (D50).
+    pub fn knows_watchers(&self) -> bool {
+        matches!(self.watchers, Loadable::Loaded(_)) && self.watchers_loading.is_none()
+    }
+
+    pub fn is_saving_watch(&self) -> bool {
+        self.saving_watch.is_some()
+    }
+
+    pub fn watch_notice(&self) -> Option<IssueWatchNotice> {
+        self.watch_notice
+    }
+
+    pub fn tab(&self) -> IssuePanelTab {
+        self.tab
+    }
+
+    pub fn history(&self) -> &Loadable<Vec<IssueHistoryEntry>> {
+        &self.history
+    }
+
+    /// Whether more history follows what is loaded (D50).
+    pub fn has_more_history(&self) -> bool {
+        self.history_next.is_some()
+    }
+
+    pub fn is_loading_more_history(&self) -> bool {
+        self.history_more.is_some()
+    }
+
+    pub fn more_history_failed(&self) -> bool {
+        self.history_more_failed
     }
 
     /// What is typed in the box of a new comment.

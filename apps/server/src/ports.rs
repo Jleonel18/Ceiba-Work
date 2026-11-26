@@ -27,7 +27,7 @@ use ceiba_storage_sql::postgres::PostgresIssueRepository;
 use ceiba_storage_sql::postgres::{
     PostgresAccountRepository, PostgresKnownDeviceRepository, PostgresLoginAttemptRepository,
     PostgresOrganizationRepository, PostgresPasswordResetRepository, PostgresProjectRepository,
-    PostgresSessionRepository, PostgresStorage, PostgresWorkflowRepository,
+    PostgresSessionRepository, PostgresStorage, PostgresWorkflowRepository, PostgresWriteBudget,
 };
 use ceiba_workflow::application::ports::{
     EventPublisher as WorkflowEventPublisher, StorageError as WorkflowStorageError,
@@ -139,6 +139,7 @@ pub struct ServerPorts {
     events: DeliveryWaker,
     clock: SystemClock,
     ids: UuidV7Generator<SystemClock>,
+    write_budget: PostgresWriteBudget,
 }
 
 impl ServerPorts {
@@ -183,6 +184,7 @@ impl ServerPorts {
             events: waker,
             clock: SystemClock,
             ids: UuidV7Generator::new(SystemClock),
+            write_budget: storage.write_budget(),
         }
     }
 }
@@ -200,6 +202,7 @@ impl IdentityPorts for ServerPorts {
     type Events = DeliveryWaker;
     type Clock = SystemClock;
     type Ids = UuidV7Generator<SystemClock>;
+    type WriteBudget = PostgresWriteBudget;
 
     fn accounts(&self) -> &Self::Accounts {
         &self.accounts
@@ -236,6 +239,9 @@ impl IdentityPorts for ServerPorts {
     }
     fn ids(&self) -> &Self::Ids {
         &self.ids
+    }
+    fn write_budget(&self) -> &Self::WriteBudget {
+        &self.write_budget
     }
 }
 

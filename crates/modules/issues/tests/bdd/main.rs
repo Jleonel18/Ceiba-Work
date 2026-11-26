@@ -8,17 +8,19 @@
 mod comments;
 mod steps;
 mod support;
+mod watchers;
 
 use std::collections::HashMap;
 
 use ceiba_issues::application::ports::StorageError;
 use ceiba_issues::application::{
-    AddCommentError, CreateIssueError, DeleteIssueError, EditIssueError, KeyedIssue,
-    ListIssueCommentsError, ListIssuesError, TransitionIssueError,
+    AddCommentError, CreateIssueError, DeleteIssueError, EditIssueError, HistoryPage, KeyedIssue,
+    ListIssueCommentsError, ListIssueHistoryError, ListIssueWatchersError, ListIssuesError,
+    TransitionIssueError, UnwatchIssueError, WatchIssueError,
 };
 use ceiba_issues::domain::{
     AccountId, Comment, CommentViolation, DateViolation, IssueViolation, LabelViolation,
-    OrganizationId, ProjectId, RetireAnswer, TitleViolation,
+    OrganizationId, ProjectId, RetireAnswer, TitleViolation, Watcher,
 };
 use ceiba_issues::testing::InMemoryIssueRepository;
 use cucumber::World;
@@ -67,6 +69,16 @@ pub struct IssuesWorld {
     pub commented: Option<Result<Comment, Rejection>>,
     /// What the last read of the comments answered (E4-4, D49).
     pub listed_comments: Option<Result<Vec<Comment>, Rejection>>,
+    /// What the last watch request answered (E4-7, D50).
+    pub watched: Option<Result<(), Rejection>>,
+    /// What the last unwatch request answered (E4-7, D50).
+    pub unwatched: Option<Result<(), Rejection>>,
+    /// What the last read of issue watchers answered (E4-7, D50).
+    pub listed_watchers: Option<Result<Vec<Watcher>, Rejection>>,
+    /// What the last issue history query answered (E4-7, D50).
+    pub listed_history: Option<Result<HistoryPage, Rejection>>,
+    /// The page size of the last read of the history (D50).
+    pub history_limit: Option<usize>,
 }
 
 impl Default for IssuesWorld {
@@ -94,6 +106,11 @@ impl Default for IssuesWorld {
             retired: None,
             commented: None,
             listed_comments: None,
+            watched: None,
+            unwatched: None,
+            listed_watchers: None,
+            listed_history: None,
+            history_limit: None,
         }
     }
 }
@@ -108,6 +125,10 @@ pub enum LastOperation {
     Deleted,
     Commented,
     ListedComments,
+    Watched,
+    Unwatched,
+    ListedWatchers,
+    ListedHistory,
 }
 
 /// Why creating an issue was refused: the scenarios say «la operación se
@@ -300,6 +321,50 @@ impl From<ListIssueCommentsError> for Rejection {
             ListIssueCommentsError::NotFound => Self::NotFound,
             ListIssueCommentsError::IssueNotFound => Self::IssueNotFound,
             ListIssueCommentsError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<WatchIssueError> for Rejection {
+    fn from(error: WatchIssueError) -> Self {
+        match error {
+            WatchIssueError::NotAllowed => Self::NotAllowed,
+            WatchIssueError::NotFound => Self::NotFound,
+            WatchIssueError::IssueNotFound => Self::IssueNotFound,
+            WatchIssueError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<UnwatchIssueError> for Rejection {
+    fn from(error: UnwatchIssueError) -> Self {
+        match error {
+            UnwatchIssueError::NotAllowed => Self::NotAllowed,
+            UnwatchIssueError::NotFound => Self::NotFound,
+            UnwatchIssueError::IssueNotFound => Self::IssueNotFound,
+            UnwatchIssueError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<ListIssueWatchersError> for Rejection {
+    fn from(error: ListIssueWatchersError) -> Self {
+        match error {
+            ListIssueWatchersError::NotAllowed => Self::NotAllowed,
+            ListIssueWatchersError::NotFound => Self::NotFound,
+            ListIssueWatchersError::IssueNotFound => Self::IssueNotFound,
+            ListIssueWatchersError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<ListIssueHistoryError> for Rejection {
+    fn from(error: ListIssueHistoryError) -> Self {
+        match error {
+            ListIssueHistoryError::NotAllowed => Self::NotAllowed,
+            ListIssueHistoryError::NotFound => Self::NotFound,
+            ListIssueHistoryError::IssueNotFound => Self::IssueNotFound,
+            ListIssueHistoryError::Storage(error) => panic!("storage failed: {error:?}"),
         }
     }
 }

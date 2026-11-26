@@ -10,6 +10,7 @@
 mod comments;
 mod steps;
 mod support;
+mod watchers;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -109,6 +110,9 @@ pub struct HttpWorld {
     /// The identifier the API gave each issue the scenario created, by key
     /// (D43).
     pub issue_ids: HashMap<String, String>,
+    /// The identifiers of the history entries of the pages read so far
+    /// (E4-7, D50).
+    pub history_seen: Vec<String>,
 }
 
 /// More password checks at once than any scenario sends.
@@ -144,6 +148,7 @@ impl HttpWorld {
             reset_code: None,
             projects: HashMap::new(),
             issue_ids: HashMap::new(),
+            history_seen: Vec::new(),
         }
     }
 

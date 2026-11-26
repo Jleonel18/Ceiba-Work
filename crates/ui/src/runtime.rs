@@ -180,6 +180,28 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                     .await,
             )
         }
+        Command::LoadIssueWatchers(ticket, organization, project, issue) => {
+            Msg::IssueWatchersLoaded(
+                ticket,
+                gateway.list_watchers(&organization, &project, &issue).await,
+            )
+        }
+        Command::WatchIssue(ticket, organization, project, issue) => Msg::IssueWatchSaved(
+            ticket,
+            gateway.watch_issue(&organization, &project, &issue).await,
+        ),
+        Command::UnwatchIssue(ticket, organization, project, issue) => Msg::IssueWatchSaved(
+            ticket,
+            gateway.unwatch_issue(&organization, &project, &issue).await,
+        ),
+        Command::LoadIssueHistory(ticket, organization, project, issue, after) => {
+            Msg::IssueHistoryLoaded(
+                ticket,
+                gateway
+                    .issue_history(&organization, &project, &issue, after.as_deref())
+                    .await,
+            )
+        }
         Command::LoadWorkflow(ticket, organization, project) => {
             Msg::WorkflowLoaded(ticket, gateway.workflow(&organization, &project).await)
         }
