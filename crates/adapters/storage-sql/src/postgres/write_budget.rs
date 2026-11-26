@@ -20,29 +20,35 @@ impl WriteBudget for PostgresWriteBudget {
     async fn spend(
         &self,
         key: Id,
-        now: Timestamp,
+        _now: Timestamp,
         budget: u32,
         window_millis: i64,
     ) -> Result<BudgetAnswer, BudgetError> {
-        let now_millis = now.as_unix_millis();
-        // The SET expressions see the row as it was, so both use the same
-        // test of whether its window is over (`window_is_over`).
-        let (started, spent): (i64, i64) = sqlx::query_as(
-            "INSERT INTO write_budget (account_id, window_started_ms, spent)
-             VALUES ($1::uuid, $2, 1)
+        // `_now` is this process's clock; several servers may share the
+        // table with skewed clocks, and each would keep restarting the
+        // others' window. So the window follows the database's own clock,
+        // the same for all (D51). The SET expressions see the row as it
+        // was; EXCLUDED holds the instant of this write.
+        let (started, spent, now_millis): (i64, i64, i64) = sqlx::query_as(
+            "INSERT INTO write_budget (account_id, window_started_ms, spent, counted_at_ms)
+             SELECT $1::uuid, clock.now_ms, 1, clock.now_ms
+             FROM (SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now_ms) AS clock
+             WHERE true
              ON CONFLICT (account_id) DO UPDATE SET
                  window_started_ms = CASE
-                     WHEN $2 >= write_budget.window_started_ms + $3
-                       OR $2 < write_budget.window_started_ms - $3 THEN $2
+                     WHEN EXCLUDED.counted_at_ms >= write_budget.window_started_ms + $2
+                       OR EXCLUDED.counted_at_ms < write_budget.window_started_ms - $2
+                     THEN EXCLUDED.counted_at_ms
                      ELSE write_budget.window_started_ms END,
                  spent = CASE
-                     WHEN $2 >= write_budget.window_started_ms + $3
-                       OR $2 < write_budget.window_started_ms - $3 THEN 1
-                     ELSE write_budget.spent + 1 END
-             RETURNING window_started_ms, spent",
+                     WHEN EXCLUDED.counted_at_ms >= write_budget.window_started_ms + $2
+                       OR EXCLUDED.counted_at_ms < write_budget.window_started_ms - $2
+                     THEN 1
+                     ELSE write_budget.spent + 1 END,
+                 counted_at_ms = EXCLUDED.counted_at_ms
+             RETURNING window_started_ms, spent, counted_at_ms",
         )
         .bind(key.to_string())
-        .bind(now_millis)
         .bind(window_millis)
         .fetch_one(&self.pool)
         .await

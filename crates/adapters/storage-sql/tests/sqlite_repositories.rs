@@ -2369,12 +2369,10 @@ async fn issue_watch_changes_of_a_pair_never_share_an_instant() {
 // The budget of writes of each account (D51).
 
 #[tokio::test(flavor = "multi_thread")]
-async fn write_budget_spends_within_a_window_and_starts_another() {
+async fn write_budget_spends_the_budget_and_then_refuses() {
     let database = TestDatabase::create().await;
-    write_budget_contract::spends_within_a_window_and_starts_another(
-        &database.storage.write_budget(),
-    )
-    .await;
+    write_budget_contract::spends_the_budget_and_then_refuses(&database.storage.write_budget())
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2384,10 +2382,9 @@ async fn write_budget_keys_are_apart_and_zero_refuses() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn write_budget_a_clock_far_back_starts_another_window() {
+async fn write_budget_skewed_callers_share_one_window() {
     let database = TestDatabase::create().await;
-    write_budget_contract::a_clock_far_back_starts_another_window(&database.storage.write_budget())
-        .await;
+    write_budget_contract::skewed_callers_share_one_window(&database.storage.write_budget()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

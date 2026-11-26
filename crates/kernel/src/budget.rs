@@ -28,6 +28,10 @@ pub trait WriteBudget {
     /// than a window, another starts. Within a window, the first `budget`
     /// writes are [`BudgetAnswer::Spent`] and the rest
     /// [`BudgetAnswer::Exhausted`] until it ends.
+    ///
+    /// `now` is the caller's clock. An adapter shared by several processes
+    /// counts with one clock of its own instead, the same for every caller,
+    /// so processes with skewed clocks do not restart each other's window.
     fn spend(
         &self,
         key: Id,

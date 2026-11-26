@@ -15,6 +15,31 @@ fn fresh() -> Id {
     Id::new_v7(Timestamp::UNIX_EPOCH)
 }
 
+// Every adapter.
+
+/// Within a window the budget is spent, and then refused with the time
+/// left of the window.
+pub async fn spends_the_budget_and_then_refuses<B: WriteBudget>(budget: &B) {
+    let account = fresh();
+    for _ in 0..3 {
+        assert_eq!(
+            budget.spend(account, at(0), 3, WINDOW).await.unwrap(),
+            BudgetAnswer::Spent
+        );
+    }
+    match budget.spend(account, at(0), 3, WINDOW).await.unwrap() {
+        BudgetAnswer::Exhausted { retry_after_millis } => {
+            assert!(
+                (1..=WINDOW).contains(&retry_after_millis),
+                "{retry_after_millis}"
+            );
+        }
+        BudgetAnswer::Spent => panic!("a fourth write within the window is refused"),
+    }
+}
+
+// Adapters that count with the instant they are given (one process).
+
 /// Within a window, the budget is spent and then refused until it ends;
 /// a new window starts after it.
 pub async fn spends_within_a_window_and_starts_another<B: WriteBudget>(budget: &B) {
@@ -79,6 +104,8 @@ pub async fn a_clock_far_back_starts_another_window<B: WriteBudget>(budget: &B) 
     );
 }
 
+// Every adapter.
+
 /// Writes at the same time never all see room left: exactly the budget is
 /// spent.
 pub async fn writes_at_the_same_time_spend_exactly_the_budget<B: WriteBudget + Sync>(budget: &B) {
@@ -90,4 +117,25 @@ pub async fn writes_at_the_same_time_spend_exactly_the_budget<B: WriteBudget + S
         .filter(|answer| *answer.as_ref().unwrap() == BudgetAnswer::Spent)
         .count();
     assert_eq!(spent, 4);
+}
+
+// Adapters shared by several processes (D51): they count with one clock of
+// their own, so callers with skewed clocks still share one window.
+
+/// Callers whose clocks differ by more than a window do not restart each
+/// other's window: the budget still runs out.
+pub async fn skewed_callers_share_one_window<B: WriteBudget>(budget: &B) {
+    let account = fresh();
+    assert_eq!(
+        budget.spend(account, at(0), 2, WINDOW).await.unwrap(),
+        BudgetAnswer::Spent
+    );
+    assert_eq!(
+        budget.spend(account, at(120_000), 2, WINDOW).await.unwrap(),
+        BudgetAnswer::Spent
+    );
+    assert!(matches!(
+        budget.spend(account, at(0), 2, WINDOW).await.unwrap(),
+        BudgetAnswer::Exhausted { .. }
+    ));
 }

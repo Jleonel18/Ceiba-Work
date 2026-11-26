@@ -4,7 +4,8 @@ use std::sync::{Mutex, PoisonError};
 use crate::budget::{answer, window_is_over};
 use crate::{BudgetAnswer, BudgetError, Id, Timestamp, WriteBudget};
 
-/// The budgets in memory, under one lock (D51).
+/// The budgets in memory, under one lock (D51): one process, so it counts
+/// with the instant it is given.
 #[derive(Debug, Default)]
 pub struct InMemoryWriteBudget {
     /// Per key: the start of its window and the writes counted in it.
@@ -50,6 +51,13 @@ mod tests {
     #[test]
     fn spends_within_a_window_and_starts_another() {
         futures::executor::block_on(contract::spends_within_a_window_and_starts_another(
+            &InMemoryWriteBudget::new(),
+        ));
+    }
+
+    #[test]
+    fn spends_the_budget_and_then_refuses() {
+        futures::executor::block_on(contract::spends_the_budget_and_then_refuses(
             &InMemoryWriteBudget::new(),
         ));
     }
