@@ -37,7 +37,7 @@ use crate::json::MAX_BODY_BYTES;
 use crate::origin;
 use crate::ports::{IdentityPorts, IssuePorts};
 use crate::state::AppState;
-use crate::throttle::{self, AccountWrites, ClientAddresses, PasswordChecks};
+use crate::throttle::{self, ClientAddresses, PasswordChecks};
 
 /// Every route lives under this prefix.
 pub const API_PREFIX: &str = "/api/v1";
@@ -70,7 +70,6 @@ pub fn router<P: IssuePorts>(ports: Arc<P>, config: HttpConfig) -> Router {
             config.requests_per_minute_without_session,
             config.client_address_header.as_deref(),
         )),
-        account_writes: Arc::new(AccountWrites::new(config.writes_per_minute_per_account)),
         config: Arc::clone(&config),
     };
     let api = open::<P>()

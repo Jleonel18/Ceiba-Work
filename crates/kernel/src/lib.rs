@@ -6,11 +6,13 @@
 //!
 //! Each piece is added by the first user story that needs it.
 
+mod budget;
 mod clock;
 mod events;
 mod id;
 mod language;
 
+pub use budget::{BudgetAnswer, BudgetError, WriteBudget, answer as budget_answer, window_is_over};
 pub use clock::{Clock, InvalidTimestamp, SystemClock, Timestamp};
 pub use events::{
     DEFAULT_DELIVERY_BATCH, DeliverPendingEvents, DeliveryError, DeliveryReport, EventHandler,
@@ -18,3 +20,6 @@ pub use events::{
 };
 pub use id::{Id, IdGenerator, InvalidId, UuidV7Generator};
 pub use language::{Language, UnknownLanguage};
+
+#[cfg(feature = "testing")]
+pub mod testing;

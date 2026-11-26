@@ -121,6 +121,8 @@ Característica: Observar una tarea y consultar su historial por HTTP
 
   Escenario: Cada cuenta tiene un límite de escrituras por minuto
     Dado que el servidor permite 3 escrituras por minuto por cuenta
+    # Una ventana nueva: las escrituras de los antecedentes ya cuentan.
+    Y que pasan 60 segundos
     Cuando "sara" observa en el proyecto "APP" la tarea "APP-1"
     Y "sara" deja de observar en el proyecto "APP" la tarea "APP-1"
     Y "sara" observa en el proyecto "APP" la tarea "APP-1"
@@ -137,6 +139,16 @@ Característica: Observar una tarea y consultar su historial por HTTP
     Dado que pasan 60 segundos
     Cuando "sara" deja de observar en el proyecto "APP" la tarea "APP-1"
     Entonces el servidor responde 204 sin cuerpo
+
+  Escenario: El límite de escrituras se comparte entre instancias del servidor
+    Dado que el servidor permite 2 escrituras por minuto por cuenta
+    Y que pasan 60 segundos
+    Cuando "sara" observa en el proyecto "APP" la tarea "APP-1"
+    Y "sara" deja de observar en el proyecto "APP" la tarea "APP-1"
+    Entonces el servidor responde 204 sin cuerpo
+    Dado que otra instancia del servidor atiende las siguientes peticiones
+    Cuando "sara" observa en el proyecto "APP" la tarea "APP-1"
+    Entonces el servidor responde 429 con el error "too_many_requests"
 
   Escenario: Quien no es miembro recibe project_not_found al observar
     Cuando "ana" observa en el proyecto "APP" la tarea "APP-1"

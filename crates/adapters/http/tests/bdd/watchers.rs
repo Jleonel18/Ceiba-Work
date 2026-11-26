@@ -164,6 +164,13 @@ async fn server_allows_writes(world: &mut HttpWorld, writes: u32) {
     world.reconfigure(config);
 }
 
+#[given("que otra instancia del servidor atiende las siguientes peticiones")]
+async fn another_instance(world: &mut HttpWorld) {
+    // A new router over the same storage: nothing kept in memory survives.
+    let config = world.config.clone();
+    world.reconfigure(config);
+}
+
 #[then("el servidor responde 204 sin cuerpo")]
 async fn answers_no_content(world: &mut HttpWorld) {
     let answer = world.last.as_ref().expect("an answer");

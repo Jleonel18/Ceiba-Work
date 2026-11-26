@@ -1298,6 +1298,71 @@ pub async fn watchers_are_idempotent_and_ordered<R: IssueRepository>(
     assert!(!stored.contains(&duplicate_event.id()));
 }
 
+/// Changes of the same issue and account never share an instant, even when
+/// asked at the same one, so the last one by time is the last one made; the
+/// stored event is the one answered (D50).
+pub async fn watch_changes_of_a_pair_never_share_an_instant<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (issue, _) = created(repository, project.draft(IssueType::Task, "Publicar", None)).await;
+    let account = AccountId::new(new_id());
+    let millis = |event: &IssueEvent| event.occurred_at().as_unix_millis();
+    let start = now().as_unix_millis();
+
+    let SavedWatch::Watched(first) = repository
+        .watch(
+            Watcher::new(issue.id(), account, now()),
+            watch_event(&project, &issue, account, now()),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("a new watcher is stored");
+    };
+    let SavedUnwatch::Unwatched(second) = repository
+        .unwatch(
+            issue.id(),
+            account,
+            unwatch_event(&project, &issue, account, now()),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("a watcher is removed");
+    };
+    let SavedWatch::Watched(third) = repository
+        .watch(
+            Watcher::new(issue.id(), account, now()),
+            watch_event(&project, &issue, account, now()),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("a new watcher is stored");
+    };
+    assert_eq!(
+        [millis(&first), millis(&second), millis(&third)],
+        [start, start + 1, start + 2]
+    );
+    // The preference starts when its event says.
+    assert_eq!(
+        repository.list_watchers(issue.id()).await.unwrap(),
+        Some(vec![Watcher::new(issue.id(), account, third.occurred_at())])
+    );
+    // Another account is not moved by this one.
+    let other = AccountId::new(new_id());
+    let SavedWatch::Watched(theirs) = repository
+        .watch(
+            Watcher::new(issue.id(), other, now()),
+            watch_event(&project, &issue, other, now()),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("a new watcher is stored");
+    };
+    assert_eq!(millis(&theirs), start);
+}
+
 /// Concurrent requests to start watching the same issue store one preference
 /// and one event (E4-7, D50).
 pub async fn concurrent_watch_requests_are_idempotent<R: IssueRepository>(

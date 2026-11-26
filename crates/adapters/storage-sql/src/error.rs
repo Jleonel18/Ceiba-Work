@@ -36,6 +36,13 @@ pub(crate) fn workflow_storage_error(
     }
 }
 
+/// The same, for the budget of writes of the kernel (D51).
+pub(crate) fn budget_error(error: impl Display) -> ceiba_kernel::BudgetError {
+    ceiba_kernel::BudgetError {
+        message: error.to_string(),
+    }
+}
+
 /// The same, for the event inbox of the kernel (D29).
 pub(crate) fn delivery_error(error: impl Display) -> ceiba_kernel::DeliveryError {
     ceiba_kernel::DeliveryError {

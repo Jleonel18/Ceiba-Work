@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use ceiba_kernel::testing::write_budget_contract;
 use std::time::Duration;
 
 use ceiba_identity::application::ports::LoginAttemptRepository;
@@ -2356,4 +2357,44 @@ async fn issue_a_watch_and_deletion_at_the_same_time_never_show_a_watcher() {
 async fn issue_history_is_filtered_and_ordered() {
     let database = TestDatabase::create().await;
     issue_contract::history_is_filtered_and_ordered(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_watch_changes_of_a_pair_never_share_an_instant() {
+    let database = TestDatabase::create().await;
+    issue_contract::watch_changes_of_a_pair_never_share_an_instant(&database.storage.issues())
+        .await;
+}
+
+// The budget of writes of each account (D51).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn write_budget_spends_within_a_window_and_starts_another() {
+    let database = TestDatabase::create().await;
+    write_budget_contract::spends_within_a_window_and_starts_another(
+        &database.storage.write_budget(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn write_budget_keys_are_apart_and_zero_refuses() {
+    let database = TestDatabase::create().await;
+    write_budget_contract::keys_are_apart_and_zero_refuses(&database.storage.write_budget()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn write_budget_a_clock_far_back_starts_another_window() {
+    let database = TestDatabase::create().await;
+    write_budget_contract::a_clock_far_back_starts_another_window(&database.storage.write_budget())
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn write_budget_writes_at_the_same_time_spend_exactly_the_budget() {
+    let database = TestDatabase::create().await;
+    write_budget_contract::writes_at_the_same_time_spend_exactly_the_budget(
+        &database.storage.write_budget(),
+    )
+    .await;
 }

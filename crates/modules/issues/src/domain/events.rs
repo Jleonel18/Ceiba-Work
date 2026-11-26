@@ -199,6 +199,35 @@ impl IssueEvent {
         }
     }
 
+    /// This event, moved to the millisecond after `previous` unless it
+    /// already falls in a later millisecond (D50): two watch preference
+    /// changes of the same issue and account never share an instant, so the
+    /// last one by time is the last one made. Milliseconds, because that is
+    /// what SQLite keeps.
+    pub fn occurring_after(mut self, previous: Option<Timestamp>) -> Self {
+        let Some(previous) = previous else {
+            return self;
+        };
+        let previous_millis = previous.as_unix_millis();
+        if self.occurred_at().as_unix_millis() > previous_millis {
+            return self;
+        }
+        // Past the last representable instant nothing is later: kept as is.
+        let Ok(next) = Timestamp::from_unix_millis(previous_millis.saturating_add(1)) else {
+            return self;
+        };
+        match &mut self {
+            Self::IssueCreated { occurred_at, .. }
+            | Self::IssueFieldChanged { occurred_at, .. }
+            | Self::IssueTransitioned { occurred_at, .. }
+            | Self::CommentAdded { occurred_at, .. }
+            | Self::IssueWatched { occurred_at, .. }
+            | Self::IssueUnwatched { occurred_at, .. }
+            | Self::IssueDeleted { occurred_at, .. } => *occurred_at = next,
+        }
+        self
+    }
+
     /// Whether this event describes a change to the issue, rather than a
     /// personal preference or its deletion (D50).
     pub fn belongs_to_history(&self) -> bool {
@@ -223,6 +252,37 @@ mod tests {
 
     fn id() -> Id {
         Id::new_v7(Timestamp::UNIX_EPOCH)
+    }
+
+    fn watched_at(millis: i64) -> IssueEvent {
+        IssueEvent::IssueWatched {
+            event_id: id(),
+            organization_id: OrganizationId::new(id()),
+            project_id: ProjectId::new(id()),
+            issue_id: IssueId::new(id()),
+            account_id: AccountId::new(id()),
+            occurred_at: Timestamp::from_unix_millis(millis).unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_preference_change_never_shares_the_millisecond_of_the_last() {
+        let at = |millis| Timestamp::from_unix_millis(millis).unwrap();
+        // Nothing before, or already later: unchanged.
+        assert_eq!(watched_at(10).occurring_after(None).occurred_at(), at(10));
+        assert_eq!(
+            watched_at(11).occurring_after(Some(at(10))).occurred_at(),
+            at(11)
+        );
+        // The same millisecond, or earlier: the one after the last.
+        assert_eq!(
+            watched_at(10).occurring_after(Some(at(10))).occurred_at(),
+            at(11)
+        );
+        assert_eq!(
+            watched_at(7).occurring_after(Some(at(10))).occurred_at(),
+            at(11)
+        );
     }
 
     #[test]

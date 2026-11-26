@@ -14,7 +14,7 @@ use crate::cookie;
 use crate::error::ApiError;
 use crate::ports::IdentityPorts;
 use crate::state::AppState;
-use crate::throttle::AccountWrites;
+use crate::throttle;
 use crate::wire;
 
 /// The account and session of a request whose session cookie works. A
@@ -36,11 +36,12 @@ impl<P: IdentityPorts> FromRequestParts<AppState<P>> for CurrentSession {
         match authenticate(parts, state).await {
             // A write spends its account's budget once the session is
             // known, before the handler reads the body (D51).
-            Ok(Some(session)) if AccountWrites::counts(&parts.method) => state
-                .account_writes
-                .spend(session.account_id.as_id(), state.ports.clock())
-                .map(|()| session)
-                .map_err(IntoResponse::into_response),
+            Ok(Some(session)) if throttle::is_write(&parts.method) => {
+                throttle::spend_write(state, session.account_id.as_id())
+                    .await
+                    .map_err(IntoResponse::into_response)?;
+                Ok(session)
+            }
             Ok(Some(session)) => Ok(session),
             Ok(None) => Err(ApiError::invalid_session().into_response()),
             // A cookie that no longer works is useless to the browser: it is

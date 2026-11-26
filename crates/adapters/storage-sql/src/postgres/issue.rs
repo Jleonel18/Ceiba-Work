@@ -76,6 +76,25 @@ async fn lock_project(
     Ok(())
 }
 
+/// The instant of the last watch or unwatch of `issue` by `account` (D50).
+async fn last_watch_change(
+    transaction: &mut Transaction<'static, Postgres>,
+    issue: IssueId,
+    account: AccountId,
+) -> Result<Option<Timestamp>, StorageError> {
+    let last: Option<OffsetDateTime> = sqlx::query_scalar(
+        "SELECT MAX(occurred_at) FROM change_event
+         WHERE issue_id = $1 AND kind IN ('IssueWatched', 'IssueUnwatched')
+           AND payload ->> 'account_id' = $2",
+    )
+    .bind(issue.as_id().to_string())
+    .bind(account.as_id().to_string())
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(issue_storage_error)?;
+    last.map(instant).transpose()
+}
+
 fn text(row: &PgRow, column: &str) -> Result<String, StorageError> {
     row.try_get(column).map_err(issue_storage_error)
 }
@@ -830,6 +849,23 @@ impl IssueRepository for PostgresIssueRepository {
         if inserted.rows_affected() == 0 {
             return Ok(SavedWatch::AlreadyWatching);
         }
+        // Read after the insert: a change of this pair it waited for is
+        // committed and seen by now. Never its instant; the preference
+        // starts when its event says (D50).
+        let previous = last_watch_change(&mut transaction, issue, watcher.account_id()).await?;
+        let event = event.occurring_after(previous);
+        if event.occurred_at() != watcher.since() {
+            sqlx::query(
+                "UPDATE watcher SET created_at = $3, updated_at = $3
+                 WHERE issue_id = $1::uuid AND account_id = $2::uuid",
+            )
+            .bind(issue.as_id().to_string())
+            .bind(watcher.account_id().as_id().to_string())
+            .bind(timestamp_to_sql(event.occurred_at()))
+            .execute(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?;
+        }
         insert_event_row(&mut transaction, issue_event_row(&event))
             .await
             .map_err(issue_storage_error)?;
@@ -867,6 +903,9 @@ impl IssueRepository for PostgresIssueRepository {
         if removed.rows_affected() == 0 {
             return Ok(SavedUnwatch::NotWatching);
         }
+        // Read after the delete, for the same reason as watching (D50).
+        let previous = last_watch_change(&mut transaction, issue, account).await?;
+        let event = event.occurring_after(previous);
         insert_event_row(&mut transaction, issue_event_row(&event))
             .await
             .map_err(issue_storage_error)?;

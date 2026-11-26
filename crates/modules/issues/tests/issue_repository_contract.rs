@@ -328,3 +328,10 @@ fn history_is_filtered_and_ordered() {
         &InMemoryIssueRepository::new(),
     ));
 }
+
+#[test]
+fn watch_changes_of_a_pair_never_share_an_instant() {
+    block_on(contract::watch_changes_of_a_pair_never_share_an_instant(
+        &InMemoryIssueRepository::new(),
+    ));
+}

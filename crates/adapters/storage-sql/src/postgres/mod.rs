@@ -10,6 +10,7 @@ mod password_reset;
 mod project;
 mod session;
 mod workflow;
+mod write_budget;
 
 use ceiba_identity::application::ports::StorageError;
 use ceiba_kernel::Timestamp;
@@ -30,6 +31,7 @@ pub use password_reset::PostgresPasswordResetRepository;
 pub use project::PostgresProjectRepository;
 pub use session::PostgresSessionRepository;
 pub use workflow::PostgresWorkflowRepository;
+pub use write_budget::PostgresWriteBudget;
 
 use crate::error::storage_error;
 use crate::rollback::{self, UndoMigrationError};
@@ -85,6 +87,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
     (
         25,
         include_str!("../../rollbacks/postgres/0025_issue_watchers_history.sql"),
+    ),
+    (
+        26,
+        include_str!("../../rollbacks/postgres/0026_write_budget.sql"),
     ),
 ];
 
@@ -218,6 +224,12 @@ impl PostgresStorage {
 
     pub fn accounts(&self) -> PostgresAccountRepository {
         PostgresAccountRepository::new(self.pool.clone())
+    }
+
+    /// The budgets of writes of the accounts (D51), shared by everyone
+    /// using this database.
+    pub fn write_budget(&self) -> PostgresWriteBudget {
+        PostgresWriteBudget::new(self.pool.clone())
     }
 
     /// The stored identity events and what each subscriber has handled of

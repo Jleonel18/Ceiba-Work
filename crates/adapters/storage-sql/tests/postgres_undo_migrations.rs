@@ -1,5 +1,6 @@
 //! Undoing migrations on PostgreSQL: each one with a script
-//! (`0024_issue_comments`, `0023_issue_deleted`, `0022_issue_writer`, then
+//! (`0026_write_budget`, `0025_issue_watchers_history`, `0024_issue_comments`,
+//! `0023_issue_deleted`, `0022_issue_writer`, then
 //! `0021_issue_fields`) leaves the schema of the
 //! release before it, that release opens the database again, the issues
 //! stay (without the fields of E4-2), and the current release migrates it
@@ -22,8 +23,10 @@ const ISSUE_WRITER: i64 = 22;
 const ISSUE_DELETED: i64 = 23;
 const ISSUE_COMMENTS: i64 = 24;
 const ISSUE_WATCHERS_HISTORY: i64 = 25;
+const WRITE_BUDGET: i64 = 26;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 5] = [
+const UNDOABLE: [i64; 6] = [
+    WRITE_BUDGET,
     ISSUE_WATCHERS_HISTORY,
     ISSUE_COMMENTS,
     ISSUE_DELETED,
@@ -253,7 +256,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
 
     // The current release migrates it again: the fields come back empty.
     PostgresStorage::connect(&url).await.unwrap().close().await;
-    assert_eq!(latest(&pool).await, ISSUE_WATCHERS_HISTORY);
+    assert_eq!(latest(&pool).await, WRITE_BUDGET);
     let priority: Option<String> =
         sqlx::query_scalar("SELECT priority FROM issue WHERE id = $1::uuid")
             .bind(ISSUE)
@@ -283,16 +286,16 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         PostgresStorage::undo_migration(&url, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: ISSUE_WATCHERS_HISTORY
+            latest: WRITE_BUDGET
         })
     );
-    PostgresStorage::undo_migration(&url, ISSUE_WATCHERS_HISTORY)
+    PostgresStorage::undo_migration(&url, WRITE_BUDGET)
         .await
         .unwrap();
     assert_eq!(
-        PostgresStorage::undo_migration(&url, ISSUE_WATCHERS_HISTORY).await,
+        PostgresStorage::undo_migration(&url, WRITE_BUDGET).await,
         Err(UndoMigrationError::NotApplied {
-            version: ISSUE_WATCHERS_HISTORY
+            version: WRITE_BUDGET
         })
     );
     drop_database(&url).await;
@@ -307,23 +310,23 @@ async fn nothing_is_undone_while_anything_uses_the_database() {
     // Any other connection, not only a server: here, a plain pool, as an
     // older server or a console would have.
     sqlx::query("SELECT 1").execute(&other).await.unwrap();
-    match PostgresStorage::undo_migration(&url, ISSUE_WATCHERS_HISTORY).await {
+    match PostgresStorage::undo_migration(&url, WRITE_BUDGET).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     other.close().await;
     // A server connected to the database, as `ceiba-server` connects.
     let server = PostgresStorage::connect(&url).await.unwrap();
-    match PostgresStorage::undo_migration(&url, ISSUE_WATCHERS_HISTORY).await {
+    match PostgresStorage::undo_migration(&url, WRITE_BUDGET).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     server.close().await;
-    PostgresStorage::undo_migration(&url, ISSUE_WATCHERS_HISTORY)
+    PostgresStorage::undo_migration(&url, WRITE_BUDGET)
         .await
         .unwrap();
     let pool = reopen(&url).await;
-    assert_eq!(latest(&pool).await, ISSUE_COMMENTS);
+    assert_eq!(latest(&pool).await, ISSUE_WATCHERS_HISTORY);
     pool.close().await;
     drop_database(&url).await;
 }
@@ -366,6 +369,9 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, WRITE_BUDGET)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, ISSUE_WATCHERS_HISTORY)
         .await
         .unwrap();
@@ -440,6 +446,9 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, WRITE_BUDGET)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, ISSUE_WATCHERS_HISTORY)
         .await
         .unwrap();

@@ -9,9 +9,18 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Test support for the crates that implement the kernel's ports: in-memory
+# adapters and the contract tests of the ports. Never enabled in the shipped
+# binaries.
+testing = ["dep:futures"]
+
 [dependencies]
+futures = { workspace = true, optional = true }
 time.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+# Enables the `testing` feature for this crate's own tests.
+ceiba-kernel = { path = ".", features = ["testing"] }
 futures.workspace = true

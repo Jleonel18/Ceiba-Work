@@ -10,6 +10,7 @@ mod password_reset;
 mod project;
 mod session;
 mod workflow;
+mod write_budget;
 
 use std::path::Path;
 
@@ -29,6 +30,7 @@ pub use password_reset::SqlitePasswordResetRepository;
 pub use project::SqliteProjectRepository;
 pub use session::SqliteSessionRepository;
 pub use workflow::SqliteWorkflowRepository;
+pub use write_budget::SqliteWriteBudget;
 
 use crate::error::storage_error;
 use crate::rollback::{self, UndoMigrationError};
@@ -58,6 +60,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
     (
         25,
         include_str!("../../rollbacks/sqlite/0025_issue_watchers_history.sql"),
+    ),
+    (
+        26,
+        include_str!("../../rollbacks/sqlite/0026_write_budget.sql"),
     ),
 ];
 
@@ -177,6 +183,12 @@ impl SqliteStorage {
 
     pub fn accounts(&self) -> SqliteAccountRepository {
         SqliteAccountRepository::new(self.pool.clone())
+    }
+
+    /// The budgets of writes of the accounts (D51), shared by everyone
+    /// using this database.
+    pub fn write_budget(&self) -> SqliteWriteBudget {
+        SqliteWriteBudget::new(self.pool.clone())
     }
 
     /// The stored identity events and what each subscriber has handled of

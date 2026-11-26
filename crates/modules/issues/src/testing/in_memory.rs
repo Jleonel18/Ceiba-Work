@@ -3,7 +3,7 @@ use std::future::poll_fn;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Poll;
 
-use ceiba_kernel::Id;
+use ceiba_kernel::{Id, Timestamp};
 
 use crate::application::ports::{
     CreateOutcome, IssueRepository, ProjectWriters, SavedComment, SavedDeletion, SavedEdit,
@@ -50,6 +50,21 @@ struct State {
 }
 
 impl State {
+    /// The instant of the last watch or unwatch of `issue` by `account`.
+    fn last_watch_change(&self, issue: IssueId, account: AccountId) -> Option<Timestamp> {
+        self.events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    IssueEvent::IssueWatched { .. } | IssueEvent::IssueUnwatched { .. }
+                ) && event.issue_id() == issue
+                    && event.actor() == account
+            })
+            .map(IssueEvent::occurred_at)
+            .max()
+    }
+
     /// The issue with that identifier, if it is seen (D48).
     fn seen(&self, issue: IssueId) -> Option<&Issue> {
         self.issues
@@ -429,7 +444,14 @@ impl IssueRepository for InMemoryIssueRepository {
         }) {
             return Ok(SavedWatch::AlreadyWatching);
         }
-        state.watchers.push(watcher);
+        // Never the instant of the last change of this pair (D50).
+        let event = event
+            .occurring_after(state.last_watch_change(watcher.issue_id(), watcher.account_id()));
+        state.watchers.push(Watcher::new(
+            watcher.issue_id(),
+            watcher.account_id(),
+            event.occurred_at(),
+        ));
         state.events.push(event.clone());
         Ok(SavedWatch::Watched(Box::new(event)))
     }
@@ -458,6 +480,8 @@ impl IssueRepository for InMemoryIssueRepository {
             return Ok(SavedUnwatch::NotWatching);
         };
         state.watchers.remove(index);
+        // Never the instant of the last change of this pair (D50).
+        let event = event.occurring_after(state.last_watch_change(issue, account));
         state.events.push(event.clone());
         Ok(SavedUnwatch::Unwatched(Box::new(event)))
     }

@@ -1,4 +1,4 @@
-//! Undoing migrations on SQLite: each one with a script (`0024_issue_comments`, `0023_issue_deleted`, `0022_issue_writer`,
+//! Undoing migrations on SQLite: each one with a script (`0026_write_budget`, `0025_issue_watchers_history`, `0024_issue_comments`, `0023_issue_deleted`, `0022_issue_writer`,
 //! then `0021_issue_fields`) leaves the schema of the release before it,
 //! that release opens the database again, the issues stay (without the
 //! fields of E4-2), and the current release migrates it again when it opens
@@ -19,8 +19,10 @@ const ISSUE_WRITER: i64 = 22;
 const ISSUE_DELETED: i64 = 23;
 const ISSUE_COMMENTS: i64 = 24;
 const ISSUE_WATCHERS_HISTORY: i64 = 25;
+const WRITE_BUDGET: i64 = 26;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 5] = [
+const UNDOABLE: [i64; 6] = [
+    WRITE_BUDGET,
     ISSUE_WATCHERS_HISTORY,
     ISSUE_COMMENTS,
     ISSUE_DELETED,
@@ -191,7 +193,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
     // The current release migrates it again: the fields come back empty.
     SqliteStorage::open(&path).await.unwrap().close().await;
     let pool = self::pool(&path).await;
-    assert_eq!(latest(&pool).await, ISSUE_WATCHERS_HISTORY);
+    assert_eq!(latest(&pool).await, WRITE_BUDGET);
     let priority: Option<String> = sqlx::query_scalar("SELECT priority FROM issue WHERE id = ?1")
         .bind(ISSUE)
         .fetch_one(&pool)
@@ -216,16 +218,16 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         SqliteStorage::undo_migration(&path, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: ISSUE_WATCHERS_HISTORY
+            latest: WRITE_BUDGET
         })
     );
-    SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY)
+    SqliteStorage::undo_migration(&path, WRITE_BUDGET)
         .await
         .unwrap();
     assert_eq!(
-        SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY).await,
+        SqliteStorage::undo_migration(&path, WRITE_BUDGET).await,
         Err(UndoMigrationError::NotApplied {
-            version: ISSUE_WATCHERS_HISTORY
+            version: WRITE_BUDGET
         })
     );
 }
@@ -235,26 +237,26 @@ async fn a_migration_applied_with_another_content_is_not_undone() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
     SqliteStorage::open(&path).await.unwrap().close().await;
-    SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY)
+    SqliteStorage::undo_migration(&path, WRITE_BUDGET)
         .await
         .unwrap();
     let pool = pool(&path).await;
     sqlx::query("UPDATE _sqlx_migrations SET checksum = X'00' WHERE version = ?1")
-        .bind(ISSUE_COMMENTS)
+        .bind(ISSUE_WATCHERS_HISTORY)
         .execute(&pool)
         .await
         .unwrap();
     pool.close().await;
 
     assert_eq!(
-        SqliteStorage::undo_migration(&path, ISSUE_COMMENTS).await,
+        SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY).await,
         Err(UndoMigrationError::Unknown {
-            version: ISSUE_COMMENTS
+            version: ISSUE_WATCHERS_HISTORY
         })
     );
-    // Nothing changed: the comments are still there.
+    // Nothing changed: the watchers are still there.
     let pool = self::pool(&path).await;
-    sqlx::query("SELECT body_md FROM comment")
+    sqlx::query("SELECT account_id FROM watcher")
         .fetch_all(&pool)
         .await
         .unwrap();
@@ -267,19 +269,19 @@ async fn nothing_is_undone_while_the_app_has_the_file_open() {
     // The app, with the database open in WAL.
     let app = SqliteStorage::open(&path).await.unwrap();
     issue_with_fields(&pool(&path).await).await;
-    match SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY).await {
+    match SqliteStorage::undo_migration(&path, WRITE_BUDGET).await {
         Err(UndoMigrationError::InUse { .. }) => {}
         other => panic!("expected the database in use, got {other:?}"),
     }
     let check = pool(&path).await;
-    assert_eq!(latest(&check).await, ISSUE_WATCHERS_HISTORY);
+    assert_eq!(latest(&check).await, WRITE_BUDGET);
     check.close().await;
     app.close().await;
-    SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY)
+    SqliteStorage::undo_migration(&path, WRITE_BUDGET)
         .await
         .unwrap();
     let check = pool(&path).await;
-    assert_eq!(latest(&check).await, ISSUE_COMMENTS);
+    assert_eq!(latest(&check).await, ISSUE_WATCHERS_HISTORY);
     // Back in WAL for the app.
     let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
         .fetch_one(&check)
@@ -319,6 +321,9 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
         .unwrap();
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, WRITE_BUDGET)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY)
         .await
         .unwrap();
@@ -421,6 +426,9 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     .await;
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, WRITE_BUDGET)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ISSUE_WATCHERS_HISTORY)
         .await
         .unwrap();

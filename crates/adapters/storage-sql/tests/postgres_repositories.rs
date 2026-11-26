@@ -22,6 +22,7 @@ use ceiba_identity::testing::organization_repository_contract as organization_co
 use ceiba_identity::testing::password_reset_repository_contract as reset_contract;
 use ceiba_identity::testing::session_repository_contract as session_contract;
 use ceiba_issues::testing::issue_repository_contract as issue_contract;
+use ceiba_kernel::testing::write_budget_contract;
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::domain as projects;
 use ceiba_projects::testing::project_repository_contract as project_contract;
@@ -3306,5 +3307,60 @@ async fn issue_history_is_filtered_and_ordered() {
         return;
     };
     issue_contract::history_is_filtered_and_ordered(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_watch_changes_of_a_pair_never_share_an_instant() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::watch_changes_of_a_pair_never_share_an_instant(&database.storage.issues())
+        .await;
+    database.drop().await;
+}
+
+// The budget of writes of each account (D51).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn write_budget_spends_within_a_window_and_starts_another() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    write_budget_contract::spends_within_a_window_and_starts_another(
+        &database.storage.write_budget(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn write_budget_keys_are_apart_and_zero_refuses() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    write_budget_contract::keys_are_apart_and_zero_refuses(&database.storage.write_budget()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn write_budget_a_clock_far_back_starts_another_window() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    write_budget_contract::a_clock_far_back_starts_another_window(&database.storage.write_budget())
+        .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn write_budget_writes_at_the_same_time_spend_exactly_the_budget() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    write_budget_contract::writes_at_the_same_time_spend_exactly_the_budget(
+        &database.storage.write_budget(),
+    )
+    .await;
     database.drop().await;
 }
