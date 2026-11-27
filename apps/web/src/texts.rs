@@ -312,6 +312,8 @@ pub struct Texts {
 
     // The board of a project (E5-1, D39).
     pub board: BoardTexts,
+    // Sprints of a project (E6-1).
+    pub sprints: SprintsTexts,
 }
 
 /// The words of the board of a project (E5-1, D39).
@@ -483,6 +485,32 @@ pub struct BoardTexts {
     pub history_commented: &'static str,
     pub history_empty: &'static str,
     pub history_unknown_parent: &'static str,
+}
+
+/// The words of the sprints tab and its create/edit dialog (E6-1).
+#[derive(Debug)]
+pub struct SprintsTexts {
+    pub tab: &'static str,
+    pub create: &'static str,
+    pub new_title: &'static str,
+    pub edit_title: &'static str,
+    pub goal: &'static str,
+    pub start: &'static str,
+    pub end: &'static str,
+    pub no_dates: &'static str,
+    /// Before the only date of a sprint that has a start but no end.
+    pub from: &'static str,
+    /// Before the only date of a sprint that has an end but no start.
+    pub until: &'static str,
+    pub planned: &'static str,
+    pub active: &'static str,
+    pub name_too_long: &'static str,
+    pub goal_too_long: &'static str,
+    pub dates_reversed: &'static str,
+    pub date_malformed: &'static str,
+    pub changed_meanwhile: Notice,
+    pub unreachable: Notice,
+    pub closed: Notice,
 }
 
 /// The words of `language`.
@@ -1210,6 +1238,36 @@ static SPANISH: Texts = Texts {
         history_empty: "(vacío)",
         history_unknown_parent: "una tarea que ya no se ve",
     },
+    sprints: SprintsTexts {
+        tab: "Sprints",
+        create: "Crear sprint",
+        new_title: "Nuevo sprint",
+        edit_title: "Editar sprint",
+        goal: "Objetivo",
+        start: "Inicio",
+        end: "Fin",
+        no_dates: "Sin fechas",
+        from: "Desde",
+        until: "Hasta",
+        planned: "Planificado",
+        active: "Activo",
+        name_too_long: "El nombre no puede pasar de 64 caracteres.",
+        goal_too_long: "El objetivo no puede pasar de 1000 caracteres.",
+        dates_reversed: "La fecha de inicio no puede ser posterior a la fecha de fin.",
+        date_malformed: "Escribe una fecha válida en formato AAAA-MM-DD.",
+        changed_meanwhile: Notice {
+            title: "Alguien cambió el sprint mientras tanto.",
+            detail: "Volvimos a cargar la lista; inténtalo otra vez.",
+        },
+        unreachable: Notice {
+            title: "No sabemos si se guardó.",
+            detail: "",
+        },
+        closed: Notice {
+            title: "Este sprint ya está cerrado.",
+            detail: "Ya no se puede editar. Volvimos a cargar la lista.",
+        },
+    },
 };
 
 /// Approved by the product owner with D35.
@@ -1793,5 +1851,35 @@ static ENGLISH: Texts = Texts {
         history_commented: "commented",
         history_empty: "(empty)",
         history_unknown_parent: "an issue no longer shown",
+    },
+    sprints: SprintsTexts {
+        tab: "Sprints",
+        create: "Create sprint",
+        new_title: "New sprint",
+        edit_title: "Edit sprint",
+        goal: "Goal",
+        start: "Start",
+        end: "End",
+        no_dates: "No dates",
+        from: "From",
+        until: "Until",
+        planned: "Planned",
+        active: "Active",
+        name_too_long: "The name can't be longer than 64 characters.",
+        goal_too_long: "The goal can't be longer than 1,000 characters.",
+        dates_reversed: "The start date can't be after the end date.",
+        date_malformed: "Enter a valid date in YYYY-MM-DD format.",
+        changed_meanwhile: Notice {
+            title: "Someone changed the sprint meanwhile.",
+            detail: "We reloaded the list; try again.",
+        },
+        unreachable: Notice {
+            title: "We don't know whether it was saved.",
+            detail: "",
+        },
+        closed: Notice {
+            title: "This sprint is already closed.",
+            detail: "It can't be edited anymore. We reloaded the list.",
+        },
     },
 };

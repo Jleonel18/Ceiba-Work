@@ -58,3 +58,12 @@ pub(crate) fn issue_storage_error(
         message: error.to_string(),
     }
 }
+
+/// The same, for the ports of the planning module.
+pub(crate) fn planning_storage_error(
+    error: impl Display,
+) -> ceiba_planning::application::ports::StorageError {
+    ceiba_planning::application::ports::StorageError {
+        message: error.to_string(),
+    }
+}

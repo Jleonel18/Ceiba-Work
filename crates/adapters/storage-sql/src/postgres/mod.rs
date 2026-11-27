@@ -9,6 +9,7 @@ mod organization;
 mod password_reset;
 mod project;
 mod session;
+mod sprint;
 mod workflow;
 mod write_budget;
 
@@ -30,6 +31,7 @@ pub use organization::PostgresOrganizationRepository;
 pub use password_reset::PostgresPasswordResetRepository;
 pub use project::PostgresProjectRepository;
 pub use session::PostgresSessionRepository;
+pub use sprint::PostgresSprintRepository;
 pub use workflow::PostgresWorkflowRepository;
 pub use write_budget::PostgresWriteBudget;
 
@@ -91,6 +93,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
     (
         26,
         include_str!("../../rollbacks/postgres/0026_write_budget.sql"),
+    ),
+    (
+        27,
+        include_str!("../../rollbacks/postgres/0027_sprints.sql"),
     ),
 ];
 
@@ -270,6 +276,11 @@ impl PostgresStorage {
 
     pub fn sessions(&self) -> PostgresSessionRepository {
         PostgresSessionRepository::new(self.pool.clone())
+    }
+
+    /// The sprints of each project and their events (E6-1).
+    pub fn sprints(&self) -> PostgresSprintRepository {
+        PostgresSprintRepository::new(self.pool.clone())
     }
 
     /// The issues of each project, their numbers and the decisions about

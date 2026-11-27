@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use ceiba_http::{IdentityPorts, IssuePorts, ProjectPorts, WorkflowPorts};
+use ceiba_http::{IdentityPorts, IssuePorts, PlanningPorts, ProjectPorts, WorkflowPorts};
 use ceiba_identity::application::ports::{
     AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SecurityError, StorageError,
     TeamCodeGenerator,
@@ -22,7 +22,7 @@ use ceiba_identity::testing::{
 };
 use ceiba_integration::{
     IdentityOrganizationAccess, IssuesStatusRetirement, ProjectsIssueAccess,
-    ProjectsWorkflowAccess, WorkflowInitialStatus, WorkflowStatuses,
+    ProjectsPlanningAccess, ProjectsWorkflowAccess, WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, StorageError as IssueStorageError,
@@ -30,6 +30,7 @@ use ceiba_issues::application::ports::{
 use ceiba_issues::domain::IssueEvent;
 use ceiba_issues::testing::InMemoryIssueRepository;
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
+use ceiba_planning::testing::InMemorySprintRepository;
 use ceiba_projects::application::ports::{
     CodeGenerationError, EventPublisher as ProjectEventPublisher, ProjectCodeGenerator,
     StorageError as ProjectStorageError,
@@ -211,6 +212,9 @@ pub type TestStatusRetirement = IssuesStatusRetirement<InMemoryIssueRepository>;
 /// What workflow asks of projects: the bridge of `ceiba-integration` over
 /// the same in-memory projects the API uses.
 pub type TestWorkflowAccess = ProjectsWorkflowAccess<InMemoryProjectRepository, TestAccess>;
+/// What planning asks of projects: the bridge of `ceiba-integration` over
+/// the same in-memory repositories as the API.
+pub type TestPlanningAccess = ProjectsPlanningAccess<InMemoryProjectRepository, TestAccess>;
 
 /// What projects asks of identity: the bridge of `ceiba-integration` over
 /// the same in-memory accounts and organizations the API uses.
@@ -396,6 +400,8 @@ pub struct TestPorts {
     pub initial_status: TestInitialStatus,
     pub workflow_status: TestWorkflowStatus,
     pub issue_events: RecordingIssueEvents,
+    pub sprints: InMemorySprintRepository,
+    pub planning_access: TestPlanningAccess,
     pub write_budget: InMemoryWriteBudget,
 }
 
@@ -412,6 +418,7 @@ impl Default for TestPorts {
         let status_retirement = IssuesStatusRetirement::new(issues.clone());
         let workflows = InMemoryWorkflowRepository::new();
         let issue_access = ProjectsIssueAccess::new(projects.clone(), access.clone());
+        let planning_access = ProjectsPlanningAccess::new(projects.clone(), access.clone());
         let initial_status = WorkflowInitialStatus::new(workflows.clone());
         let workflow_status = WorkflowStatuses::new(workflows.clone());
         Self {
@@ -440,6 +447,8 @@ impl Default for TestPorts {
             initial_status,
             workflow_status,
             issue_events: RecordingIssueEvents::default(),
+            sprints: InMemorySprintRepository::new(),
+            planning_access,
             write_budget: InMemoryWriteBudget::new(),
         }
     }
@@ -562,5 +571,17 @@ impl IssuePorts for TestPorts {
     }
     fn issue_events(&self) -> &Self::IssueEvents {
         &self.issue_events
+    }
+}
+
+impl PlanningPorts for TestPorts {
+    type Sprints = InMemorySprintRepository;
+    type PlanningAccess = TestPlanningAccess;
+
+    fn sprints(&self) -> &Self::Sprints {
+        &self.sprints
+    }
+    fn planning_access(&self) -> &Self::PlanningAccess {
+        &self.planning_access
     }
 }

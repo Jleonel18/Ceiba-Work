@@ -32,6 +32,9 @@ use ceiba_issues::domain::{
     CommentViolation, DateViolation, IssueViolation, LabelViolation, TitleViolation,
 };
 use ceiba_kernel::Timestamp;
+use ceiba_planning::application::ports::StorageError as PlanningStorageError;
+use ceiba_planning::application::{CreateSprintError, EditSprintError, ListSprintsError};
+use ceiba_planning::domain::SprintViolation;
 use ceiba_projects::application::ports::{
     CodeGenerationError, StorageError as ProjectsStorageError,
 };
@@ -550,6 +553,65 @@ impl From<ConfigureWorkflowError> for ApiError {
             // Move its issues first (E4-3, D40, D42).
             ConfigureWorkflowError::StatusHasIssues => conflict("status_has_issues"),
             ConfigureWorkflowError::Storage(error) => error.into(),
+        }
+    }
+}
+
+// --- Planning (E6-1) ---
+
+impl From<PlanningStorageError> for ApiError {
+    fn from(error: PlanningStorageError) -> Self {
+        Self::internal(format!("storage: {}", error.message))
+    }
+}
+
+impl From<SprintViolation> for ApiError {
+    fn from(violation: SprintViolation) -> Self {
+        match violation {
+            SprintViolation::NameMissing => unprocessable("sprint_name_missing"),
+            SprintViolation::NameTooLong => unprocessable("sprint_name_too_long"),
+            SprintViolation::GoalTooLong => unprocessable("sprint_goal_too_long"),
+            SprintViolation::DateMalformed => unprocessable("sprint_date_malformed"),
+            SprintViolation::DatesReversed => unprocessable("sprint_dates_reversed"),
+            SprintViolation::SprintClosed => conflict("sprint_closed"),
+        }
+    }
+}
+
+pub(crate) fn sprint_not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "sprint_not_found")
+}
+
+impl From<CreateSprintError> for ApiError {
+    fn from(error: CreateSprintError) -> Self {
+        match error {
+            CreateSprintError::NotAllowed => Self::not_allowed(),
+            CreateSprintError::NotFound => project_not_found(),
+            CreateSprintError::Violation(violation) => violation.into(),
+            CreateSprintError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<EditSprintError> for ApiError {
+    fn from(error: EditSprintError) -> Self {
+        match error {
+            EditSprintError::NotAllowed => Self::not_allowed(),
+            EditSprintError::NotFound => project_not_found(),
+            EditSprintError::SprintNotFound => sprint_not_found(),
+            EditSprintError::Violation(violation) => violation.into(),
+            EditSprintError::ChangedMeanwhile => changed_meanwhile(),
+            EditSprintError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ListSprintsError> for ApiError {
+    fn from(error: ListSprintsError) -> Self {
+        match error {
+            ListSprintsError::NotAllowed => Self::not_allowed(),
+            ListSprintsError::NotFound => project_not_found(),
+            ListSprintsError::Storage(error) => error.into(),
         }
     }
 }

@@ -16,7 +16,12 @@ use ceiba_identity::application::ports::{
 use ceiba_identity::domain::{
     Account, AccountId, OrganizationId, OrganizationMember, OrganizationRole, TeamCode, Username,
 };
-use ceiba_kernel::{Clock, Id, Language, Timestamp};
+use ceiba_kernel::{Clock, Id, IdGenerator, Language, Timestamp};
+use ceiba_planning::application::ports::SprintRepository;
+use ceiba_planning::domain::{
+    AccountId as PlanningAccountId, OrganizationId as PlanningOrganizationId,
+    ProjectId as PlanningProjectId, Sprint, SprintEvent, SprintId, SprintName, SprintState,
+};
 use ceiba_projects::domain::{ProjectCode, ProjectEvent};
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
@@ -3046,4 +3051,343 @@ async fn project_lacks_issue(world: &mut HttpWorld, key: String, issue_key: Stri
         .map(|issue| issue["key"].as_str().expect("a key"))
         .collect();
     assert!(!keys.contains(&issue_key.as_str()), "{keys:?}");
+}
+
+// Sprints (E6-1)
+
+fn sprints_path(world: &HttpWorld, key: &str) -> String {
+    format!("{}/sprints", project_path(world, key))
+}
+
+fn sprint_path(world: &HttpWorld, key: &str, name: &str) -> String {
+    let sprint = world
+        .sprint_ids
+        .get(name)
+        .unwrap_or_else(|| panic!("no sprint {name:?} was created"));
+    format!("{}/{sprint}", sprints_path(world, key))
+}
+
+fn expand_sprint_body(body: &str) -> Value {
+    let expanded = body
+        .replace("<65 caracteres>", &"a".repeat(65))
+        .replace("<1001 caracteres>", &"a".repeat(1001));
+    serde_json::from_str(&expanded).unwrap_or_else(|error| panic!("invalid scenario body: {error}"))
+}
+
+async fn create_sprint(world: &mut HttpWorld, username: &str, key: &str, body: &str) -> Answer {
+    let call = Call {
+        body: Some(expand_sprint_body(body)),
+        ..Call::new(Method::POST, sprints_path(world, key))
+    };
+    let answer = send_from(world, username, call).await;
+    if answer.status == 201
+        && let Some(json) = &answer.json
+        && let (Some(name), Some(id)) = (json["name"].as_str(), json["sprint_id"].as_str())
+    {
+        world.sprint_ids.insert(name.to_owned(), id.to_owned());
+    }
+    answer
+}
+
+async fn edit_sprint(
+    world: &mut HttpWorld,
+    username: &str,
+    key: &str,
+    name: &str,
+    body: &str,
+) -> Answer {
+    let path = sprint_path(world, key, name);
+    let call = Call {
+        body: Some(expand_sprint_body(body)),
+        ..Call::new(Method::PUT, path)
+    };
+    send_from(world, username, call).await
+}
+
+#[given(
+    expr = "que el proyecto {string} tiene un sprint planificado llamado {string} con inicio {string} y fin {string}"
+)]
+async fn project_has_planned_sprint(
+    world: &mut HttpWorld,
+    key: String,
+    name: String,
+    start_date: String,
+    end_date: String,
+) {
+    let body = format!(
+        r#"{{"name":{},"start_date":{},"end_date":{}}}"#,
+        json!(name),
+        json!(start_date),
+        json!(end_date)
+    );
+    let answer = create_sprint(world, "luis", &key, &body).await;
+    assert_eq!(answer.status, 201, "{}", answer.text);
+}
+
+async fn given_sprint_created(world: &mut HttpWorld, username: &str, key: &str, name: &str) {
+    let body = format!(r#"{{"name":{}}}"#, json!(name));
+    let answer = create_sprint(world, username, key, &body).await;
+    assert_eq!(answer.status, 201, "{}", answer.text);
+}
+
+#[given(expr = "que {string} creó en el proyecto {string} el sprint {string} en la revisión {int}")]
+async fn created_sprint_at_revision(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    name: String,
+    revision: u64,
+) {
+    given_sprint_created(world, &username, &key, &name).await;
+    assert_eq!(revision, 1, "a newly created sprint starts at revision 1");
+}
+
+#[given(expr = "que {string} creó en el proyecto {string} el sprint {string}")]
+async fn created_sprint(world: &mut HttpWorld, username: String, key: String, name: String) {
+    given_sprint_created(world, &username, &key, &name).await;
+}
+
+#[given("que el sprint ya se editó y quedó en la revisión 2")]
+async fn sprint_was_edited(world: &mut HttpWorld) {
+    let answer = edit_sprint(
+        world,
+        "luis",
+        "APP",
+        "Sprint 1",
+        r#"{"revision":1,"name":"Sprint 1 editado"}"#,
+    )
+    .await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+    assert_eq!(answer.json.unwrap()["revision"], 2);
+}
+
+#[given(expr = "que el proyecto {string} tiene un sprint cerrado llamado {string}")]
+async fn project_has_closed_sprint(world: &mut HttpWorld, key: String, name: String) {
+    let organization = PlanningOrganizationId::new(organization(world).parse().unwrap());
+    let project = PlanningProjectId::new(
+        world
+            .projects
+            .get(&key)
+            .expect("the project exists")
+            .parse()
+            .unwrap(),
+    );
+    let actor = PlanningAccountId::new(account_id_text(world, "luis").await.parse().unwrap());
+    let sprint_id = SprintId::new(world.ports.ids.generate());
+    let event_id = world.ports.ids.generate();
+    let now = world.ports.clock.now();
+    let sprint_name = SprintName::new(&name).unwrap();
+    let sprint = Sprint::restore(
+        sprint_id,
+        organization,
+        project,
+        sprint_name.clone(),
+        None,
+        None,
+        None,
+        SprintState::Closed,
+        1,
+        now,
+        now,
+    );
+    let event = SprintEvent::SprintCreated {
+        event_id,
+        organization_id: organization,
+        project_id: project,
+        sprint_id,
+        name: sprint_name,
+        start_date: None,
+        end_date: None,
+        account_id: actor,
+        occurred_at: now,
+    };
+    world.ports.sprints.create(sprint, event).await.unwrap();
+    world.sprint_ids.insert(name, sprint_id.as_id().to_string());
+}
+
+#[when(regex = r#"^"([^\"]+)" crea en el proyecto "([^\"]+)" un sprint con el cuerpo (.+)$"#)]
+async fn creates_sprint(world: &mut HttpWorld, username: String, key: String, body: String) {
+    world.last = Some(create_sprint(world, &username, &key, &body).await);
+}
+
+#[when(
+    regex = r#"^"([^\"]+)" envía un cuerpo JSON mal formado para crear un sprint en el proyecto "([^\"]+)"$"#
+)]
+async fn sends_malformed_sprint_body(world: &mut HttpWorld, username: String, key: String) {
+    let call = Call {
+        raw_body: Some("{\"name\":".to_owned()),
+        ..Call::new(Method::POST, sprints_path(world, &key))
+    };
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[when(expr = "{string} lista los sprints del proyecto {string}")]
+async fn lists_sprints(world: &mut HttpWorld, username: String, key: String) {
+    let call = Call::new(Method::GET, sprints_path(world, &key));
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[when(regex = r#"^"([^\"]+)" edita el sprint en el proyecto "([^\"]+)" con el cuerpo (.+)$"#)]
+async fn edits_sprint_with_body(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    body: String,
+) {
+    world.last = Some(edit_sprint(world, &username, &key, "Sprint 1", &body).await);
+}
+
+#[when(expr = "{string} edita el sprint en el proyecto {string} con la revisión {int}")]
+async fn edits_sprint_with_revision(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    revision: u64,
+) {
+    let body = format!(r#"{{"revision":{revision},"name":"Cambio obsoleto"}}"#);
+    world.last = Some(edit_sprint(world, &username, &key, "Sprint 1", &body).await);
+}
+
+#[when(expr = "{string} edita el sprint cerrado en el proyecto {string}")]
+async fn edits_closed_sprint(world: &mut HttpWorld, username: String, key: String) {
+    let body = r#"{"revision":1,"name":"Sprint cerrado"}"#;
+    world.last = Some(edit_sprint(world, &username, &key, "Sprint cerrado", body).await);
+}
+
+#[when(expr = "{string} edita en el proyecto {string} el sprint de {string}")]
+async fn edits_sprint_from_another_project(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    other_key: String,
+) {
+    let id = world
+        .sprint_ids
+        .get("Sprint WEB")
+        .unwrap_or_else(|| panic!("no sprint in {other_key:?}"))
+        .clone();
+    let call = Call {
+        body: Some(json!({"revision": 1, "name": "No pertenece"})),
+        ..Call::new(Method::PUT, format!("{}/{}", sprints_path(world, &key), id))
+    };
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[when(expr = "{string} edita en el proyecto {string} el sprint con identificador {string}")]
+async fn edits_sprint_with_invalid_id(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    id: String,
+) {
+    let call = Call {
+        body: Some(json!({"revision": 1, "name": "No existe"})),
+        ..Call::new(Method::PUT, format!("{}/{}", sprints_path(world, &key), id))
+    };
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[then("el sprint de la respuesta tiene todos los campos previstos")]
+async fn answer_has_sprint_fields(world: &mut HttpWorld) {
+    let json = last_json(world);
+    let object = json.as_object().expect("a sprint object");
+    assert_eq!(object.len(), 9);
+    for field in [
+        "sprint_id",
+        "name",
+        "goal",
+        "start_date",
+        "end_date",
+        "state",
+        "revision",
+        "created_at",
+        "updated_at",
+    ] {
+        assert!(
+            object.contains_key(field),
+            "missing {field:?} in {object:?}"
+        );
+    }
+    assert_identifier(json["sprint_id"].as_str().unwrap());
+    assert!(json["created_at"].is_string());
+    assert!(json["updated_at"].is_string());
+}
+
+#[then(expr = "el sprint de la respuesta tiene el nombre {string} y el objetivo {string}")]
+async fn answer_has_sprint_name_and_goal(world: &mut HttpWorld, name: String, goal: String) {
+    let json = last_json(world);
+    assert_eq!(json["name"], json!(name));
+    assert_eq!(json["goal"], json!(goal));
+}
+
+#[then(expr = "el sprint de la respuesta tiene las fechas {string} y {string}")]
+async fn answer_has_sprint_dates(world: &mut HttpWorld, start: String, end: String) {
+    let json = last_json(world);
+    assert_eq!(json["start_date"], json!(start));
+    assert_eq!(json["end_date"], json!(end));
+}
+
+#[then(expr = "el sprint de la respuesta tiene el estado {string} y revisión {int}")]
+async fn answer_has_sprint_state_and_revision(world: &mut HttpWorld, state: String, revision: u64) {
+    let json = last_json(world);
+    assert_eq!(json["state"], json!(state));
+    assert_eq!(json["revision"], json!(revision));
+}
+
+#[then(expr = "el sprint de la respuesta tiene objetivo, inicio y fin {string}")]
+async fn answer_has_null_sprint_fields(world: &mut HttpWorld, null: String) {
+    assert_eq!(null, "null");
+    let json = last_json(world);
+    assert!(json["goal"].is_null());
+    assert!(json["start_date"].is_null());
+    assert!(json["end_date"].is_null());
+}
+
+#[then(expr = "el servidor responde {int} con el objeto {string}")]
+async fn server_answers_with_collection(world: &mut HttpWorld, status: u16, field: String) {
+    let answer = last(world);
+    assert_eq!(answer.status, status, "{}", answer.text);
+    assert!(last_json(world)[&field].is_array());
+}
+
+#[then("el primer sprint tiene todos los campos previstos")]
+async fn first_sprint_has_fields(world: &mut HttpWorld) {
+    let first = &last_json(world)["sprints"]
+        .as_array()
+        .expect("a sprint list")[0];
+    let object = first.as_object().expect("a sprint object");
+    assert_eq!(object.len(), 9);
+    for field in [
+        "sprint_id",
+        "name",
+        "goal",
+        "start_date",
+        "end_date",
+        "state",
+        "revision",
+        "created_at",
+        "updated_at",
+    ] {
+        assert!(object.contains_key(field), "missing {field:?}");
+    }
+}
+
+#[then(expr = "el estado del primer sprint está en {string}")]
+async fn first_sprint_state_is_snake_case(world: &mut HttpWorld, case: String) {
+    assert_eq!(case, "snake_case");
+    let state = last_json(world)["sprints"][0]["state"]
+        .as_str()
+        .expect("a sprint state");
+    assert!(matches!(state, "planned" | "active" | "closed"));
+}
+
+#[then(expr = "el sprint de la respuesta tiene el nombre {string} y revisión {int}")]
+async fn answer_has_sprint_name_and_revision(world: &mut HttpWorld, name: String, revision: u64) {
+    assert_eq!(last_json(world)["name"], json!(name));
+    assert_eq!(last_json(world)["revision"], json!(revision));
+}
+
+#[then(expr = "el sprint de la respuesta tiene el estado {string}")]
+async fn answer_has_sprint_state(world: &mut HttpWorld, state: String) {
+    assert_eq!(last_json(world)["state"], json!(state));
 }

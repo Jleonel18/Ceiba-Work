@@ -1,0 +1,77 @@
+//! Output ports of the planning module. Adapters implement storage and the
+//! project permission bridge.
+
+use std::future::Future;
+
+use crate::domain::{AccountId, OrganizationId, ProjectId, Sprint, SprintEvent, SprintId};
+
+/// Failure of the storage behind a port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StorageError {
+    pub message: String,
+}
+
+/// What an optimistic sprint edit saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedSprintEdit {
+    Saved(Box<Sprint>),
+    ChangedMeanwhile,
+}
+
+/// Where sprints and their events live.
+pub trait SprintRepository {
+    /// Saves a new sprint and its creation event together.
+    fn create(
+        &self,
+        sprint: Sprint,
+        event: SprintEvent,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// Finds a sprint by identifier, regardless of its project.
+    fn find(
+        &self,
+        sprint: SprintId,
+    ) -> impl Future<Output = Result<Option<Sprint>, StorageError>> + Send;
+
+    /// All sprints of a project, ordered by creation time and identifier.
+    fn list(
+        &self,
+        project: ProjectId,
+    ) -> impl Future<Output = Result<Vec<Sprint>, StorageError>> + Send;
+
+    /// Saves an edit and its event atomically only if the stored revision is
+    /// `expected_revision`.
+    fn edit(
+        &self,
+        sprint: Sprint,
+        expected_revision: u64,
+        event: SprintEvent,
+    ) -> impl Future<Output = Result<SavedSprintEdit, StorageError>> + Send;
+}
+
+/// What a planning action asks projects to authorize.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanningAction {
+    View,
+    Manage,
+}
+
+/// Answer from the projects module's permission check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectPermission {
+    Allowed,
+    NotAllowed,
+    NotFound,
+}
+
+/// Project permissions are owned by `projects`, so planning asks through
+/// this port and the composition root provides the bridge.
+pub trait ProjectAccess {
+    fn permission(
+        &self,
+        actor: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+        action: PlanningAction,
+    ) -> impl Future<Output = Result<ProjectPermission, StorageError>> + Send;
+}

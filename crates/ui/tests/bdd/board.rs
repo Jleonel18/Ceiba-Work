@@ -304,6 +304,7 @@ fn sees_tab(world: &mut UiWorld, tab: String) {
     let project = page(world).project().id.clone();
     let route = match expected {
         ProjectTab::Board => Route::Project(project),
+        ProjectTab::Sprints => Route::ProjectSprints(project),
         ProjectTab::Members => Route::ProjectMembers(project),
     };
     assert_eq!(world.app().route(), &route);

@@ -11,6 +11,7 @@ mod board;
 mod comments;
 mod issues;
 mod screens;
+mod sprints;
 mod steps;
 mod support;
 mod watchers;

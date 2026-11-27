@@ -5,10 +5,11 @@
 //! `docs/mockups/proyecto-miembros.html` (D36).
 
 use crate::app::Ticket;
-use crate::gateway::{AccountId, OpenedProject, ProjectId, ProjectRole};
+use crate::gateway::{AccountId, OpenedProject, ProjectId, ProjectRole, Sprint};
 use crate::screens::account::Loadable;
 use crate::screens::board::Board;
 use crate::screens::organization::CopyTarget;
+use crate::screens::sprints::SprintForm;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectView {
@@ -82,6 +83,7 @@ impl ProjectDialog {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectTab {
     Board,
+    Sprints,
     Members,
 }
 
@@ -90,6 +92,9 @@ pub struct ProjectPage {
     pub(crate) project: OpenedProject,
     pub(crate) tab: ProjectTab,
     pub(crate) board: Board,
+    pub(crate) sprints: Loadable<Vec<Sprint>>,
+    pub(crate) sprints_loading: Option<Ticket>,
+    pub(crate) sprint_form: Option<SprintForm>,
     pub(crate) members: Loadable<Vec<ProjectMember>>,
     pub(crate) loading: Option<Ticket>,
     /// The active people of the organization not in the project.
@@ -114,6 +119,9 @@ impl ProjectPage {
             project,
             tab,
             board: Board::new(),
+            sprints: Loadable::Loading,
+            sprints_loading: None,
+            sprint_form: None,
             members: Loadable::Loading,
             loading: None,
             candidates: Vec::new(),
@@ -140,6 +148,14 @@ impl ProjectPage {
         &self.board
     }
 
+    pub fn sprints(&self) -> &Loadable<Vec<Sprint>> {
+        &self.sprints
+    }
+
+    pub fn sprint_form(&self) -> Option<&SprintForm> {
+        self.sprint_form.as_ref()
+    }
+
     /// The admin of the project configures its workflow; the rule lives in
     /// the domain (`ProjectAction::ConfigureProject`, D26).
     pub fn configures(&self) -> bool {
@@ -150,6 +166,11 @@ impl ProjectPage {
     /// only reads does not (`ProjectAction::WriteIssues`, D44).
     pub fn writes(&self) -> bool {
         self.project.role != ProjectRole::ReadOnly
+    }
+
+    /// Members and admins manage planning; read-only members only view it.
+    pub fn manages_planning(&self) -> bool {
+        self.writes()
     }
 
     /// The admin of the project manages its members and its code; the rule

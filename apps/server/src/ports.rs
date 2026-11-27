@@ -1,14 +1,14 @@
 //! The real implementations of the identity and projects ports the HTTP
 //! adapter calls the use cases with.
 
-use ceiba_http::{IdentityPorts, IssuePorts, ProjectPorts, WorkflowPorts};
+use ceiba_http::{IdentityPorts, IssuePorts, PlanningPorts, ProjectPorts, WorkflowPorts};
 use std::sync::Arc;
 
 use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublisher, StorageError};
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
     IdentityOrganizationAccess, IssuesStatusRetirement, ProjectsIssueAccess,
-    ProjectsWorkflowAccess, WorkflowInitialStatus, WorkflowStatuses,
+    ProjectsPlanningAccess, ProjectsWorkflowAccess, WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssuesEventPublisher, StorageError as IssuesStorageError,
@@ -23,12 +23,12 @@ use ceiba_security::{
     Argon2idPasswordHasher, RandomProjectCodeGenerator, RandomSessionTokens,
     RandomTeamCodeGenerator,
 };
-use ceiba_storage_sql::postgres::PostgresIssueRepository;
 use ceiba_storage_sql::postgres::{
     PostgresAccountRepository, PostgresKnownDeviceRepository, PostgresLoginAttemptRepository,
     PostgresOrganizationRepository, PostgresPasswordResetRepository, PostgresProjectRepository,
     PostgresSessionRepository, PostgresStorage, PostgresWorkflowRepository, PostgresWriteBudget,
 };
+use ceiba_storage_sql::postgres::{PostgresIssueRepository, PostgresSprintRepository};
 use ceiba_workflow::application::ports::{
     EventPublisher as WorkflowEventPublisher, StorageError as WorkflowStorageError,
 };
@@ -110,6 +110,9 @@ type PostgresStatusRetirement = IssuesStatusRetirement<PostgresIssueRepository>;
 /// PostgreSQL repositories.
 type PostgresIssueAccess =
     ProjectsIssueAccess<PostgresProjectRepository, PostgresOrganizationAccess>;
+/// What planning asks of projects, over the same PostgreSQL repositories.
+type PostgresPlanningAccess =
+    ProjectsPlanningAccess<PostgresProjectRepository, PostgresOrganizationAccess>;
 type PostgresInitialStatus = WorkflowInitialStatus<PostgresWorkflowRepository>;
 type PostgresWorkflowStatus = WorkflowStatuses<PostgresWorkflowRepository>;
 
@@ -130,6 +133,8 @@ pub struct ServerPorts {
     status_retirement: PostgresStatusRetirement,
     issues: PostgresIssueRepository,
     issue_access: PostgresIssueAccess,
+    sprints: PostgresSprintRepository,
+    planning_access: PostgresPlanningAccess,
     initial_status: PostgresInitialStatus,
     workflow_status: PostgresWorkflowStatus,
     hasher: YieldingPasswordHasher<Argon2idPasswordHasher>,
@@ -177,6 +182,11 @@ impl ServerPorts {
             },
             initial_status: WorkflowInitialStatus::new(storage.workflows()),
             workflow_status: WorkflowStatuses::new(storage.workflows()),
+            sprints: storage.sprints(),
+            planning_access: ProjectsPlanningAccess::new(
+                storage.projects(),
+                IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
+            ),
             hasher: YieldingPasswordHasher::new(Argon2idPasswordHasher::default()),
             tokens: RandomSessionTokens,
             team_codes: RandomTeamCodeGenerator,
@@ -309,5 +319,17 @@ impl IssuePorts for ServerPorts {
     }
     fn issue_events(&self) -> &Self::IssueEvents {
         &self.events
+    }
+}
+
+impl PlanningPorts for ServerPorts {
+    type Sprints = PostgresSprintRepository;
+    type PlanningAccess = PostgresPlanningAccess;
+
+    fn sprints(&self) -> &Self::Sprints {
+        &self.sprints
+    }
+    fn planning_access(&self) -> &Self::PlanningAccess {
+        &self.planning_access
     }
 }

@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use ceiba_ui::gateway::{
     AccountId, Gateway, GatewayError, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
     IssueWatcher, IssuedResetCode, Me, MyOrganization, NewAccount, NewOrganization, NewProject,
-    OpenedProject, OrganizationId, OrganizationMember, OrganizationRole, ProjectId,
+    NewSprint, OpenedProject, OrganizationId, OrganizationMember, OrganizationRole, ProjectId,
     ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate, SessionId, SessionInfo,
-    SessionStatus,
+    SessionStatus, Sprint, SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, NewIssue, StatusGroup, StatusId,
@@ -65,6 +65,9 @@ pub enum Call {
     WatchIssue,
     UnwatchIssue,
     IssueHistory,
+    ListSprints,
+    CreateSprint,
+    EditSprint,
 }
 
 /// The account of a username, as the fake API names it: `id-<username>`,
@@ -115,6 +118,10 @@ pub struct FakeProject {
     pub issues: Vec<BoardIssue>,
     /// The next number of an issue.
     pub next_issue: u32,
+    /// Sprints shown by the planning tab (E6-1).
+    pub sprints: Vec<Sprint>,
+    /// The next sprint number, used for deterministic fake timestamps.
+    pub next_sprint: u32,
 }
 
 /// The columns of the Scrum template, named in `language` (D37).
@@ -271,6 +278,8 @@ impl FakeServer {
             workflow: Some(workflow),
             issues: Vec::new(),
             next_issue: 1,
+            sprints: Vec::new(),
+            next_sprint: 1,
         });
         id
     }
@@ -478,6 +487,35 @@ fn normalized_code(code: &str) -> String {
         .filter(|character| *character != '-' && !character.is_whitespace())
         .flat_map(char::to_uppercase)
         .collect()
+}
+
+fn valid_sprint_date(date: &str) -> bool {
+    let bytes = date.as_bytes();
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| matches!(index, 4 | 7) || byte.is_ascii_digit())
+    {
+        return false;
+    }
+    let year = date[..4].parse::<u32>().ok();
+    let month = date[5..7].parse::<u32>().ok();
+    let day = date[8..10].parse::<u32>().ok();
+    let (Some(year), Some(month), Some(day)) = (year, month, day) else {
+        return false;
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&day)
 }
 
 impl Gateway for FakeServer {
@@ -838,6 +876,180 @@ impl Gateway for FakeServer {
         }
         project.members.insert(username, ProjectRole::Member);
         Ok(Self::opened(project, ProjectRole::Member, false))
+    }
+
+    async fn list_sprints(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<Sprint>, GatewayError> {
+        self.enter(Call::ListSprints)?;
+        self.project_role(organization, project)?;
+        let sprints = self.with_project_id(project, |found| {
+            let mut sprints: Vec<Sprint> = found
+                .sprints
+                .iter()
+                .filter(|sprint| sprint.state != SprintState::Closed)
+                .cloned()
+                .collect();
+            sprints.sort_by(|left, right| {
+                left.created_at
+                    .cmp(&right.created_at)
+                    .then_with(|| left.id.cmp(&right.id))
+            });
+            sprints
+        });
+        Ok(sprints)
+    }
+
+    async fn create_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &NewSprint,
+    ) -> Result<Sprint, GatewayError> {
+        self.enter(Call::CreateSprint)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let name = sprint.name.trim();
+        if name.is_empty() {
+            return Err(Self::code("sprint_name_missing"));
+        }
+        if name.chars().count() > 64 {
+            return Err(Self::code("sprint_name_too_long"));
+        }
+        let goal = sprint
+            .goal
+            .as_deref()
+            .map(str::trim)
+            .filter(|goal| !goal.is_empty());
+        if goal.is_some_and(|goal| goal.chars().count() > 1000) {
+            return Err(Self::code("sprint_goal_too_long"));
+        }
+        if sprint
+            .start_date
+            .as_deref()
+            .is_some_and(|date| !valid_sprint_date(date))
+            || sprint
+                .end_date
+                .as_deref()
+                .is_some_and(|date| !valid_sprint_date(date))
+        {
+            return Err(Self::code("sprint_date_malformed"));
+        }
+        if sprint
+            .start_date
+            .as_ref()
+            .zip(sprint.end_date.as_ref())
+            .is_some_and(|(start, end)| start > end)
+        {
+            return Err(Self::code("sprint_dates_reversed"));
+        }
+        let created = self.with_project_id(project, |found| {
+            let sequence = found.next_sprint;
+            found.next_sprint += 1;
+            let now = format!("2026-01-01T00:00:{sequence:02}Z");
+            let created = Sprint {
+                id: self.new_id(),
+                name: name.to_owned(),
+                goal: goal.map(str::to_owned),
+                start_date: sprint.start_date.clone(),
+                end_date: sprint.end_date.clone(),
+                state: SprintState::Planned,
+                revision: 1,
+                created_at: now.clone(),
+                updated_at: now,
+            };
+            found.sprints.push(created.clone());
+            created
+        });
+        self.answer(Call::CreateSprint)?;
+        Ok(created)
+    }
+
+    async fn edit_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &str,
+        edit: &SprintEdit,
+    ) -> Result<Sprint, GatewayError> {
+        if let Err(error) = self.enter(Call::EditSprint) {
+            if error.code() == Some("not_allowed")
+                && let Some(username) = self.session.borrow().clone()
+            {
+                self.with_project_id(project, |found| {
+                    found.members.insert(username, ProjectRole::ReadOnly);
+                });
+            }
+            return Err(error);
+        }
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let name = edit.name.trim();
+        if name.is_empty() {
+            return Err(Self::code("sprint_name_missing"));
+        }
+        if name.chars().count() > 64 {
+            return Err(Self::code("sprint_name_too_long"));
+        }
+        let goal = edit
+            .goal
+            .as_deref()
+            .map(str::trim)
+            .filter(|goal| !goal.is_empty());
+        if goal.is_some_and(|goal| goal.chars().count() > 1000) {
+            return Err(Self::code("sprint_goal_too_long"));
+        }
+        if edit
+            .start_date
+            .as_deref()
+            .is_some_and(|date| !valid_sprint_date(date))
+            || edit
+                .end_date
+                .as_deref()
+                .is_some_and(|date| !valid_sprint_date(date))
+        {
+            return Err(Self::code("sprint_date_malformed"));
+        }
+        if edit
+            .start_date
+            .as_ref()
+            .zip(edit.end_date.as_ref())
+            .is_some_and(|(start, end)| start > end)
+        {
+            return Err(Self::code("sprint_dates_reversed"));
+        }
+        let edited = self.with_project_id(project, |found| {
+            let Some(current) = found.sprints.iter_mut().find(|saved| saved.id == sprint) else {
+                return Err(Self::code("sprint_not_found"));
+            };
+            if current.state == SprintState::Closed {
+                return Err(Self::code("sprint_closed"));
+            }
+            if current.revision != edit.revision {
+                return Err(Self::code("changed_meanwhile"));
+            }
+            let changed = current.name != name
+                || current.goal.as_deref() != goal
+                || current.start_date != edit.start_date
+                || current.end_date != edit.end_date;
+            if changed {
+                current.name = name.to_owned();
+                current.goal = goal.map(str::to_owned);
+                current.start_date = edit.start_date.clone();
+                current.end_date = edit.end_date.clone();
+                current.revision += 1;
+                current.updated_at = "2026-01-01T00:01:00Z".to_owned();
+            }
+            Ok(current.clone())
+        })?;
+        self.answer(Call::EditSprint)?;
+        Ok(edited)
     }
 
     async fn list_project_members(

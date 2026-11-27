@@ -8,6 +8,10 @@ use ceiba_issues::domain::{
     Priority, ProjectId as IssueProjectId,
 };
 use ceiba_kernel::{Id, Language, Timestamp};
+use ceiba_planning::domain::{
+    AccountId as PlanningAccountId, OrganizationId as PlanningOrganizationId,
+    ProjectId as PlanningProjectId, SprintId,
+};
 use ceiba_projects::domain::{
     AccountId as ProjectsAccountId, OrganizationId as ProjectsOrganizationId, ProjectId,
     ProjectTemplate, Role as ProjectRole,
@@ -160,6 +164,27 @@ pub(crate) fn issue_place(
         IssueOrganizationId::new(organization.as_id()),
         IssueProjectId::new(project.as_id()),
     ))
+}
+
+/// The actor, organization and project for planning use cases (E6-1).
+pub(crate) fn planning_place(
+    organization: &str,
+    project: &str,
+    actor: ceiba_identity::domain::AccountId,
+) -> Result<(PlanningAccountId, PlanningOrganizationId, PlanningProjectId), ApiError> {
+    let organization = organization_id(organization)?;
+    let project = project_id(project)?;
+    Ok((
+        PlanningAccountId::new(actor.as_id()),
+        PlanningOrganizationId::new(organization.as_id()),
+        PlanningProjectId::new(project.as_id()),
+    ))
+}
+
+/// An invalid sprint UUID becomes an identifier that no sprint has. The
+/// use case checks project permission before looking it up (D52).
+pub(crate) fn sprint_id(text: &str) -> SprintId {
+    SprintId::new(text.parse::<Id>().unwrap_or(Id::NIL))
 }
 
 /// The type of an issue as the API writes it (D43).

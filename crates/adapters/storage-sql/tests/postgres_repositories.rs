@@ -24,6 +24,7 @@ use ceiba_identity::testing::session_repository_contract as session_contract;
 use ceiba_issues::testing::issue_repository_contract as issue_contract;
 use ceiba_kernel::testing::write_budget_contract;
 use ceiba_kernel::{Id, Timestamp};
+use ceiba_planning::testing::sprint_repository_contract as sprint_contract;
 use ceiba_projects::domain as projects;
 use ceiba_projects::testing::project_repository_contract as project_contract;
 use ceiba_storage_sql::postgres::PostgresStorage;
@@ -2641,6 +2642,65 @@ async fn workflow_of_two_saves_at_the_same_time_only_one_is_stored() {
     };
     workflow_contract::of_two_saves_at_the_same_time_only_one_is_stored(
         &database.storage.workflows(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+// The sprint repository (E6-1).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_an_unknown_sprint_is_not_found() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    sprint_contract::an_unknown_sprint_is_not_found(&database.storage.sprints()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_a_new_sprint_is_found_with_its_event() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    sprint_contract::a_new_sprint_is_found_with_its_event(
+        &database.storage.sprints(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_sprints_are_listed_by_creation_time() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    sprint_contract::project_sprints_are_listed_by_creation_time(&database.storage.sprints()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_an_edit_is_saved_with_its_event() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    sprint_contract::an_edit_saves_the_new_revision_with_its_event(
+        &database.storage.sprints(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_an_old_revision_saves_nothing() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    sprint_contract::an_old_revision_saves_nothing(
+        &database.storage.sprints(),
         database.stored_event_ids(),
     )
     .await;

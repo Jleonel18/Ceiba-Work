@@ -5,7 +5,7 @@
 // scrolls sideways while the board does, that the controls are big enough
 // for a finger on a phone, that the menu and the form stay inside the
 // screen, and that dragging, moving from the menu, adding and renaming a
-// column work against the real server.
+// column, and creating and editing a sprint work against the real server.
 //
 // Needs a server on a new, empty database, serving the built interface:
 //
@@ -170,6 +170,48 @@ async function inViewport(page, selector, tag) {
     await page.locator('.ptabs a', { hasText: 'Miembros' }).click();
     await page.waitForURL(/\/members$/);
     check(page.url().endsWith(`/projects/${project}/members`), `${tag}: «Miembros» has its own address`);
+    await page.locator('.ptabs a', { hasText: 'Tablero' }).click();
+    await page.waitForSelector('.kcol[data-status]');
+
+    // Creating and editing a sprint through the project tab (E6-1).
+    await page.locator('.ptabs a', { hasText: 'Sprints' }).click();
+    await page.waitForURL(/\/sprints$/);
+    await page.waitForSelector('.sprint-list', { state: 'attached' });
+    check(await page.locator('.ptabs a[aria-current=page]').innerText() === 'Sprints', `${tag}: the tab «Sprints» is the current one`);
+    await page.getByRole('button', { name: 'Crear sprint' }).click();
+    await page.waitForSelector('dialog[open] #sprint-name');
+    check(await page.inputValue('#sprint-name') === `${key} Sprint 1`, `${tag}: the new sprint has its suggested name`);
+    await page.fill('#sprint-name', `${key} Sprint <i>humo</i>`);
+    await page.fill('#sprint-goal', 'Comprobar la planificación en el navegador');
+    await page.fill('#sprint-start', '2026-12-01');
+    await page.fill('#sprint-end', '2026-12-14');
+    await page.locator('dialog[open] button[type=submit]').click();
+    await page.waitForSelector('dialog[open]', { state: 'detached' });
+    const sprint = page.locator('.sprint-card').filter({ has: page.getByRole('heading', { name: `${key} Sprint <i>humo</i>` }) });
+    await sprint.waitFor();
+    // A name written by a person is painted as text, never as HTML (D52).
+    check(await sprint.locator('h3').innerText() === `${key} Sprint <i>humo</i>`, `${tag}: the sprint name is shown as text`);
+    check(await sprint.locator('h3 i').count() === 0, `${tag}: the sprint name adds no HTML element`);
+    check((await sprint.locator('.sprint-state').innerText()) === 'Planificado', `${tag}: the new sprint is planned`);
+    await sprint.getByRole('button', { name: 'Editar' }).click();
+    await page.waitForSelector('dialog[open] #sprint-name');
+    check(await page.inputValue('#sprint-name') === `${key} Sprint <i>humo</i>`, `${tag}: editing opens with the saved name`);
+    check(await page.inputValue('#sprint-goal') === 'Comprobar la planificación en el navegador', `${tag}: editing opens with the saved goal`);
+    await page.fill('#sprint-name', `${key} Sprint editado`);
+    await page.fill('#sprint-goal', 'El sprint se creó y editó correctamente');
+    await page.locator('dialog[open] button[type=submit]').click();
+    await page.waitForSelector('dialog[open]', { state: 'detached' });
+    const editedSprint = page.locator('.sprint-card').filter({ has: page.getByRole('heading', { name: `${key} Sprint editado` }) });
+    await editedSprint.waitFor();
+    check((await editedSprint.locator('.sprint-state').innerText()) === 'Planificado', `${tag}: the edited sprint remains planned`);
+    check(!(await editedSprint.locator('.sprint-dates').innerText()).includes('2026-12-01'), `${tag}: sprint dates are not shown as raw ISO text`);
+    await editedSprint.getByRole('button', { name: 'Editar' }).click();
+    await page.waitForSelector('dialog[open] #sprint-name');
+    check(await page.inputValue('#sprint-goal') === 'El sprint se creó y editó correctamente', `${tag}: the edited goal survives reopening`);
+    check(await page.inputValue('#sprint-start') === '2026-12-01' && await page.inputValue('#sprint-end') === '2026-12-14', `${tag}: the dates survive editing`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('dialog[open]', { state: 'detached' });
+
     await page.locator('.ptabs a', { hasText: 'Tablero' }).click();
     await page.waitForSelector('.kcol[data-status]');
     await noPageScroll(page, `${tag} at the end`);

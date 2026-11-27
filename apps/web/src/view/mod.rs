@@ -9,6 +9,7 @@ mod login;
 mod organization;
 mod project;
 mod projects;
+mod sprints;
 
 use ceiba_ui::{Msg, Route, Screen};
 use leptos::ev;

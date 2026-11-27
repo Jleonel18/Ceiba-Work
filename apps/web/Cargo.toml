@@ -33,6 +33,7 @@ web-sys = { workspace = true, features = [
     "History",
     "HtmlDialogElement",
     "HtmlElement",
+    "HtmlInputElement",
     "KeyboardEvent",
     "Location",
     "Navigator",
@@ -46,5 +47,6 @@ web-sys = { workspace = true, features = [
     "ScrollIntoViewOptions",
     "ScrollLogicalPosition",
     "Storage",
+    "ValidityState",
     "Window",
 ] }

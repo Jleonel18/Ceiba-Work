@@ -9,6 +9,7 @@ mod organization;
 mod password_reset;
 mod project;
 mod session;
+mod sprint;
 mod workflow;
 mod write_budget;
 
@@ -29,6 +30,7 @@ pub use organization::SqliteOrganizationRepository;
 pub use password_reset::SqlitePasswordResetRepository;
 pub use project::SqliteProjectRepository;
 pub use session::SqliteSessionRepository;
+pub use sprint::SqliteSprintRepository;
 pub use workflow::SqliteWorkflowRepository;
 pub use write_budget::SqliteWriteBudget;
 
@@ -65,6 +67,7 @@ const ROLLBACKS: &[(i64, &str)] = &[
         26,
         include_str!("../../rollbacks/sqlite/0026_write_budget.sql"),
     ),
+    (27, include_str!("../../rollbacks/sqlite/0027_sprints.sql")),
 ];
 
 /// Undoes migration `version` if it is the latest one applied and has a
@@ -229,6 +232,11 @@ impl SqliteStorage {
 
     pub fn sessions(&self) -> SqliteSessionRepository {
         SqliteSessionRepository::new(self.pool.clone())
+    }
+
+    /// The sprints of each project and their events (E6-1).
+    pub fn sprints(&self) -> SqliteSprintRepository {
+        SqliteSprintRepository::new(self.pool.clone())
     }
 
     /// The issues of each project, their numbers and the decisions about

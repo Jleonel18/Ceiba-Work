@@ -1,0 +1,319 @@
+//! The sprints tab and create/edit dialog (E6-1).
+
+use super::{App, Command, Screen, Ticket};
+use crate::gateway::{GatewayError, NewSprint, Sprint, SprintEdit};
+use crate::screens::account::Loadable;
+use crate::screens::project::ProjectView;
+use crate::screens::sprints::{SprintForm, SprintFormError, SprintFormNotice};
+
+impl App {
+    pub(super) fn load_sprints(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let project = page.project.id.clone();
+        page.sprints_loading = Some(ticket);
+        vec![Command::LoadSprints(ticket, organization, project)]
+    }
+
+    pub(super) fn sprints_loaded(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<Vec<Sprint>, GatewayError>,
+    ) -> Vec<Command> {
+        let current = self
+            .project_page_mut()
+            .is_some_and(|page| page.sprints_loading == Some(ticket));
+        if !current {
+            return Vec::new();
+        }
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        if let Err(error) = &answer {
+            match error.code() {
+                Some("project_not_found") => {
+                    self.screen = Screen::Project(ProjectView::NotFound);
+                    return Vec::new();
+                }
+                Some("not_allowed") => {
+                    // If the role turns out unchanged the page stays, so the
+                    // list must be retryable rather than wait for this answer.
+                    if let Some(page) = self.project_page_mut() {
+                        page.sprints_loading = None;
+                        page.sprints = Loadable::Failed;
+                    }
+                    return self.refresh_project();
+                }
+                _ => {}
+            }
+        }
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        page.sprints_loading = None;
+        page.sprints = match answer {
+            Ok(sprints) => Loadable::Loaded(sprints),
+            Err(_) => Loadable::Failed,
+        };
+        if let (Some(form), Loadable::Loaded(sprints)) = (page.sprint_form.as_mut(), &page.sprints)
+            && form.notice == Some(SprintFormNotice::ChangedMeanwhile)
+            && let Some(sprint_id) = form.sprint_id.as_deref()
+        {
+            if let Some(now) = sprints.iter().find(|sprint| sprint.id == sprint_id) {
+                form.reconcile(now);
+            } else {
+                form.notice = Some(SprintFormNotice::Unexpected);
+            }
+        }
+        Vec::new()
+    }
+
+    pub(super) fn open_new_sprint(&mut self) -> Vec<Command> {
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        if !page.manages_planning() || page.sprint_form.is_some() {
+            return Vec::new();
+        }
+        let Loadable::Loaded(sprints) = &page.sprints else {
+            return Vec::new();
+        };
+        let name = format!("{} Sprint {}", page.project.key, sprints.len() + 1);
+        page.sprint_form = Some(SprintForm::create(name));
+        Vec::new()
+    }
+
+    pub(super) fn open_edit_sprint(&mut self, sprint_id: &str) -> Vec<Command> {
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        if !page.manages_planning() || page.sprint_form.is_some() {
+            return Vec::new();
+        }
+        let Some(sprint) = page
+            .sprints
+            .loaded()
+            .and_then(|sprints| sprints.iter().find(|sprint| sprint.id == sprint_id))
+        else {
+            return Vec::new();
+        };
+        page.sprint_form = Some(SprintForm::edit(sprint));
+        Vec::new()
+    }
+
+    pub(super) fn edit_sprint_form(&mut self, edit: impl FnOnce(&mut SprintForm)) -> Vec<Command> {
+        if let Some(form) = self
+            .project_page_mut()
+            .and_then(|page| page.sprint_form.as_mut())
+            && !form.is_sending()
+        {
+            edit(form);
+        }
+        Vec::new()
+    }
+
+    pub(super) fn close_sprint_dialog(&mut self) -> Vec<Command> {
+        if let Some(page) = self.project_page_mut()
+            && !page
+                .sprint_form
+                .as_ref()
+                .is_some_and(SprintForm::is_sending)
+        {
+            page.sprint_form = None;
+        }
+        Vec::new()
+    }
+
+    pub(super) fn submit_sprint(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        if !page.manages_planning() {
+            return Vec::new();
+        }
+        let project = page.project.id.clone();
+        let Some(form) = page.sprint_form.as_mut() else {
+            return Vec::new();
+        };
+        if form.is_sending() {
+            return Vec::new();
+        }
+        form.pending = Some(ticket);
+        form.error = None;
+        form.notice = None;
+        let goal = (!form.goal.trim().is_empty()).then(|| form.goal.clone());
+        let start_date = (!form.start_date.trim().is_empty()).then(|| form.start_date.clone());
+        let end_date = (!form.end_date.trim().is_empty()).then(|| form.end_date.clone());
+        let command = match form.sprint_id.as_deref() {
+            Some(sprint) => Command::EditSprint(
+                ticket,
+                organization,
+                project.clone(),
+                sprint.to_owned(),
+                SprintEdit {
+                    revision: form.revision,
+                    name: form.name.clone(),
+                    goal,
+                    start_date,
+                    end_date,
+                },
+            ),
+            None => Command::CreateSprint(
+                ticket,
+                organization,
+                project.clone(),
+                NewSprint {
+                    name: form.name.clone(),
+                    goal,
+                    start_date,
+                    end_date,
+                },
+            ),
+        };
+        self.sent_sprints.push((ticket, project));
+        vec![command]
+    }
+
+    pub(super) fn sprint_created(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<Sprint, GatewayError>,
+    ) -> Vec<Command> {
+        self.sprint_saved(ticket, answer)
+    }
+
+    pub(super) fn sprint_edited(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<Sprint, GatewayError>,
+    ) -> Vec<Command> {
+        self.sprint_saved(ticket, answer)
+    }
+
+    fn sprint_saved(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<Sprint, GatewayError>,
+    ) -> Vec<Command> {
+        let sent = self
+            .sent_sprints
+            .iter()
+            .position(|(asked, _)| *asked == ticket)
+            .map(|index| self.sent_sprints.remove(index).1);
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let owned = self
+            .project_page_mut()
+            .and_then(|page| page.sprint_form.as_ref())
+            .is_some_and(|form| form.pending == Some(ticket));
+        if !owned {
+            return match sent {
+                Some(project)
+                    if answer.is_ok()
+                        || answer.as_ref().is_err_and(GatewayError::outcome_unknown) =>
+                {
+                    self.reload_sprints_if_open(&project, ticket)
+                }
+                _ => Vec::new(),
+            };
+        }
+        match answer {
+            Ok(_) => {
+                if let Some(page) = self.project_page_mut() {
+                    page.sprint_form = None;
+                }
+                self.load_sprints()
+            }
+            Err(error) if error.outcome_unknown() => {
+                if let Some(form) = self
+                    .project_page_mut()
+                    .and_then(|page| page.sprint_form.as_mut())
+                {
+                    form.pending = None;
+                    form.notice = Some(match error {
+                        GatewayError::Unreachable => SprintFormNotice::Unreachable,
+                        GatewayError::Code(_) => SprintFormNotice::Unexpected,
+                    });
+                }
+                self.load_sprints()
+            }
+            Err(error) => self.sprint_rejected(error),
+        }
+    }
+
+    fn sprint_rejected(&mut self, error: GatewayError) -> Vec<Command> {
+        let Some(form) = self
+            .project_page_mut()
+            .and_then(|page| page.sprint_form.as_mut())
+        else {
+            return Vec::new();
+        };
+        form.pending = None;
+        match error.code() {
+            Some(
+                "sprint_name_missing"
+                | "sprint_name_too_long"
+                | "sprint_goal_too_long"
+                | "sprint_dates_reversed"
+                | "sprint_date_malformed",
+            ) => {
+                form.error = SprintFormError::of(error.code());
+                Vec::new()
+            }
+            Some("changed_meanwhile") => {
+                form.notice = Some(SprintFormNotice::ChangedMeanwhile);
+                self.load_sprints()
+            }
+            Some("not_allowed") => {
+                if let Some(page) = self.project_page_mut() {
+                    page.sprint_form = None;
+                }
+                self.refresh_project()
+            }
+            Some("project_not_found") => {
+                self.screen = Screen::Project(ProjectView::NotFound);
+                Vec::new()
+            }
+            Some("sprint_closed") => {
+                form.notice = Some(SprintFormNotice::Closed);
+                self.load_sprints()
+            }
+            Some("sprint_not_found") => {
+                form.notice = Some(SprintFormNotice::Unexpected);
+                self.load_sprints()
+            }
+            Some(_) | None => {
+                form.notice = Some(SprintFormNotice::Unexpected);
+                Vec::new()
+            }
+        }
+    }
+
+    fn reload_sprints_if_open(
+        &mut self,
+        project: &crate::gateway::ProjectId,
+        ticket: Ticket,
+    ) -> Vec<Command> {
+        if ticket.0 <= self.session_began {
+            return Vec::new();
+        }
+        match self.project_page_mut() {
+            Some(page) if page.project.id == *project => self.load_sprints(),
+            _ => Vec::new(),
+        }
+    }
+}

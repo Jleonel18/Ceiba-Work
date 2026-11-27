@@ -95,6 +95,47 @@ pub struct OpenedProject {
     pub role: ProjectRole,
 }
 
+/// A sprint as the API gives it (E6-1). The interface keeps its identifiers
+/// opaque and its civil dates as `YYYY-MM-DD` text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SprintState {
+    Planned,
+    Active,
+    Closed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sprint {
+    pub id: String,
+    pub name: String,
+    pub goal: Option<String>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+    pub state: SprintState,
+    pub revision: u64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// What `POST /sprints` sends (E6-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewSprint {
+    pub name: String,
+    pub goal: Option<String>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+}
+
+/// What `PUT /sprints/{sprint}` sends (E6-1), from the revision edited.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SprintEdit {
+    pub revision: u64,
+    pub name: String,
+    pub goal: Option<String>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+}
+
 /// What to create (E2-1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewProject {
@@ -636,6 +677,30 @@ pub trait Gateway {
         project: &ProjectId,
         change: &WorkflowChange,
     ) -> Result<Workflow, GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/sprints` (E6-1).
+    async fn list_sprints(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<Sprint>, GatewayError>;
+
+    /// `POST /organizations/{org}/projects/{project}/sprints` (E6-1).
+    async fn create_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &NewSprint,
+    ) -> Result<Sprint, GatewayError>;
+
+    /// `PUT /organizations/{org}/projects/{project}/sprints/{sprint}` (E6-1).
+    async fn edit_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &str,
+        edit: &SprintEdit,
+    ) -> Result<Sprint, GatewayError>;
 
     /// `GET /organizations/{org}/projects/{project}/issues` (E4-1, D43):
     /// every issue of the project, by number.
