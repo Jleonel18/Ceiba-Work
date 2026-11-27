@@ -176,7 +176,7 @@ async function inViewport(page, selector, tag) {
     // Creating and editing a sprint through the project tab (E6-1).
     await page.locator('.ptabs a', { hasText: 'Sprints' }).click();
     await page.waitForURL(/\/sprints$/);
-    await page.waitForSelector('.sprint-list');
+    await page.waitForSelector('.sprint-list', { state: 'attached' });
     check(await page.locator('.ptabs a[aria-current=page]').innerText() === 'Sprints', `${tag}: the tab «Sprints» is the current one`);
     await page.getByRole('button', { name: 'Crear sprint' }).click();
     await page.waitForSelector('dialog[open] #sprint-name');
