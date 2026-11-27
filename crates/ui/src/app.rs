@@ -6,13 +6,14 @@ mod entry;
 mod issues;
 mod members;
 mod organization;
+mod sprints;
 
 use crate::gateway::{
     AccountId, BoardIssue, GatewayError, IssueComment, IssueEdit, IssueHistoryPage, IssueId,
     IssueType, IssueWatcher, IssuedResetCode, Me, MyOrganization, NewAccount, NewIssue,
-    NewOrganization, NewProject, OpenedProject, OrganizationId, OrganizationMember, Priority,
-    ProjectId, ProjectMembership, ProjectRole, ProjectSummary, SessionId, SessionInfo, StatusGroup,
-    StatusId, Workflow, WorkflowChange,
+    NewOrganization, NewProject, NewSprint, OpenedProject, OrganizationId, OrganizationMember,
+    Priority, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, SessionId, SessionInfo,
+    Sprint, SprintEdit, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -24,6 +25,7 @@ use crate::screens::login::{LoginField, LoginForm, LoginNotice};
 use crate::screens::organization::{CopyTarget, MemberFilter, OrganizationPage};
 use crate::screens::project::{ProjectDialog, ProjectPage, ProjectView};
 use crate::screens::projects::{Dialog, ListStatus, ProjectList, RoleFilter};
+use crate::screens::sprints::SprintFormError;
 
 /// Where the person asked to go: what the address bar says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +42,8 @@ pub enum Route {
     Project(ProjectId),
     /// A project, on its members (D39).
     ProjectMembers(ProjectId),
+    /// A project, on its sprints (E6-1).
+    ProjectSprints(ProjectId),
     /// «Mi cuenta» (E1-3, E1-4).
     Account,
     /// The tab «Organización» (E1-5 to E1-8).
@@ -273,6 +277,22 @@ pub enum Msg {
     IssueWatchersLoaded(Ticket, Result<Vec<IssueWatcher>, GatewayError>),
     IssueWatchSaved(Ticket, Result<(), GatewayError>),
     IssueHistoryLoaded(Ticket, Result<IssueHistoryPage, GatewayError>),
+    SprintsLoaded(Ticket, Result<Vec<Sprint>, GatewayError>),
+    SprintCreated(Ticket, Result<Sprint, GatewayError>),
+    SprintEdited(Ticket, Result<Sprint, GatewayError>),
+    // The sprints of a project (E6-1).
+    RetrySprintsPressed,
+    NewSprintPressed,
+    EditSprintPressed(String),
+    SprintNameTyped(String),
+    SprintGoalTyped(String),
+    SprintStartDateTyped(String),
+    SprintEndDateTyped(String),
+    SprintSubmitted,
+    /// The browser could not read a date typed in the dialog, so nothing is
+    /// sent: an empty value would clear the date (E6-1).
+    SprintDateUnreadable,
+    SprintDialogClosed,
 }
 
 impl Msg {
@@ -346,6 +366,9 @@ pub enum Command {
     LoadWorkflow(Ticket, OrganizationId, ProjectId),
     ChangeWorkflow(Ticket, OrganizationId, ProjectId, WorkflowChange),
     LoadIssues(Ticket, OrganizationId, ProjectId),
+    LoadSprints(Ticket, OrganizationId, ProjectId),
+    CreateSprint(Ticket, OrganizationId, ProjectId, NewSprint),
+    EditSprint(Ticket, OrganizationId, ProjectId, String, SprintEdit),
     CreateIssue(Ticket, OrganizationId, ProjectId, NewIssue),
     EditIssue(Ticket, OrganizationId, ProjectId, IssueId, IssueEdit),
     /// Moves the issue from the first status to the second (E4-3).
@@ -424,6 +447,8 @@ pub struct App {
     sent_moves: Vec<(Ticket, ProjectId)>,
     /// The deletions of issues on their way, with their project (E4-8).
     sent_deletes: Vec<(Ticket, ProjectId)>,
+    /// The sprints sent to be created or edited, with their project (E6-1).
+    sent_sprints: Vec<(Ticket, ProjectId)>,
 }
 
 impl App {
@@ -457,6 +482,7 @@ impl App {
             sent_edits: Vec::new(),
             sent_moves: Vec::new(),
             sent_deletes: Vec::new(),
+            sent_sprints: Vec::new(),
         };
         (app, vec![Command::LoadServer])
     }
@@ -765,6 +791,33 @@ impl App {
             Msg::RetryIssueHistoryPressed => self.load_issue_history(),
             Msg::LoadMoreHistoryPressed => self.load_more_issue_history(),
             Msg::IssueHistoryLoaded(ticket, answer) => self.issue_history_loaded(ticket, answer),
+            Msg::RetrySprintsPressed => self.load_sprints(),
+            Msg::NewSprintPressed => self.open_new_sprint(),
+            Msg::EditSprintPressed(sprint) => self.open_edit_sprint(&sprint),
+            Msg::SprintNameTyped(name) => self.edit_sprint_form(|form| {
+                form.name = name;
+                form.error = None;
+            }),
+            Msg::SprintGoalTyped(goal) => self.edit_sprint_form(|form| {
+                form.goal = goal;
+                form.error = None;
+            }),
+            Msg::SprintStartDateTyped(date) => self.edit_sprint_form(|form| {
+                form.start_date = date;
+                form.error = None;
+            }),
+            Msg::SprintEndDateTyped(date) => self.edit_sprint_form(|form| {
+                form.end_date = date;
+                form.error = None;
+            }),
+            Msg::SprintSubmitted => self.submit_sprint(),
+            Msg::SprintDateUnreadable => self.edit_sprint_form(|form| {
+                form.error = Some(SprintFormError::DateMalformed);
+            }),
+            Msg::SprintDialogClosed => self.close_sprint_dialog(),
+            Msg::SprintsLoaded(ticket, answer) => self.sprints_loaded(ticket, answer),
+            Msg::SprintCreated(ticket, answer) => self.sprint_created(ticket, answer),
+            Msg::SprintEdited(ticket, answer) => self.sprint_edited(ticket, answer),
             Msg::UsernameChanged(username) => {
                 if let Screen::Login(form) = &mut self.screen {
                     form.username = username;
@@ -921,7 +974,9 @@ impl App {
                 });
                 vec![Command::ListProjects(ticket, organization)]
             }
-            Route::Project(project) | Route::ProjectMembers(project) => {
+            Route::Project(project)
+            | Route::ProjectMembers(project)
+            | Route::ProjectSprints(project) => {
                 let ticket = self.ticket();
                 self.opening = Some(ticket);
                 self.screen = Screen::Project(ProjectView::Loading(project.clone()));

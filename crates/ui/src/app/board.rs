@@ -19,6 +19,7 @@ impl App {
     pub(super) fn route_tab(&self) -> ProjectTab {
         match self.route {
             Route::ProjectMembers(_) => ProjectTab::Members,
+            Route::ProjectSprints(_) => ProjectTab::Sprints,
             _ => ProjectTab::Board,
         }
     }
@@ -29,6 +30,7 @@ impl App {
         let (project, tab) = match route {
             Route::Project(project) => (project, ProjectTab::Board),
             Route::ProjectMembers(project) => (project, ProjectTab::Members),
+            Route::ProjectSprints(project) => (project, ProjectTab::Sprints),
             _ => return None,
         };
         let page = self.project_page_mut()?;
@@ -52,15 +54,26 @@ impl App {
         }
         let needs = match tab {
             ProjectTab::Board => matches!(page.board.workflow, Loadable::Failed),
+            ProjectTab::Sprints => {
+                matches!(page.sprints, Loadable::Loading | Loadable::Failed)
+                    && page.sprints_loading.is_none()
+            }
             ProjectTab::Members => {
                 matches!(page.members, Loadable::Loading | Loadable::Failed)
                     && page.loading.is_none()
             }
         };
-        let never_loaded = tab == ProjectTab::Board
-            && page.board.loading.is_none()
-            && page.board.waiting.is_none()
-            && matches!(page.board.workflow, Loadable::Loading);
+        let never_loaded = match tab {
+            ProjectTab::Board => {
+                page.board.loading.is_none()
+                    && page.board.waiting.is_none()
+                    && matches!(page.board.workflow, Loadable::Loading)
+            }
+            ProjectTab::Sprints => {
+                page.sprints_loading.is_none() && matches!(page.sprints, Loadable::Loading)
+            }
+            ProjectTab::Members => false,
+        };
         Some(if needs || never_loaded {
             self.load_tab()
         } else {
@@ -78,6 +91,7 @@ impl App {
     pub(super) fn load_tab(&mut self) -> Vec<Command> {
         match self.project_page_mut().map(|page| page.tab) {
             Some(ProjectTab::Board) => self.load_board(),
+            Some(ProjectTab::Sprints) => self.load_sprints(),
             Some(ProjectTab::Members) => self.load_project_members(),
             None => Vec::new(),
         }

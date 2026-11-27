@@ -6,6 +6,7 @@ members = [
     "crates/modules/identity",
     "crates/modules/issues",
     "crates/modules/projects",
+    "crates/modules/planning",
     "crates/modules/workflow",
     "crates/adapters/http",
     "crates/adapters/security",
@@ -40,6 +41,7 @@ ceiba-identity = { path = "crates/modules/identity" }
 ceiba-issues = { path = "crates/modules/issues" }
 ceiba-kernel = { path = "crates/kernel" }
 ceiba-projects = { path = "crates/modules/projects" }
+ceiba-planning = { path = "crates/modules/planning" }
 ceiba-security = { path = "crates/adapters/security" }
 # No engine here: each crate that uses it picks its own (D5).
 ceiba-storage-sql = { path = "crates/adapters/storage-sql" }

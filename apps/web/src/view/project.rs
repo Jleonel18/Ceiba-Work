@@ -1,7 +1,8 @@
-//! The page of one project: its header and two tabs (D39). «Tablero» is its
-//! board (E5-1, `docs/mockups/proyecto-flujo.html`, in `board.rs`);
-//! «Miembros», its members (E3-1, E3-2), with its code for the admin
-//! (E3-5), as approved in `docs/mockups/proyecto-miembros.html` (D36).
+//! The page of one project: its header and tabs (D39). «Tablero» is its
+//! board (E5-1, `docs/mockups/proyecto-flujo.html`, in `board.rs`); «Sprints»
+//! its planned iterations (E6-1); and «Miembros», its members (E3-1, E3-2),
+//! with its code for the admin (E3-5), as approved in
+//! `docs/mockups/proyecto-miembros.html` (D36).
 
 use ceiba_ui::gateway::{AccountId, ProjectRole, ProjectTemplate};
 use ceiba_ui::screens::account::Loadable;
@@ -16,6 +17,7 @@ use leptos::prelude::*;
 use super::board::BoardTab;
 use super::dialogs::{CloseButton, Modal};
 use super::organization::{CodeBox, ConfirmFoot};
+use super::sprints::SprintsTab;
 use super::{NoticeBox, PlusIcon, TextNotice, TopBar, store};
 use crate::{address, texts};
 
@@ -104,6 +106,13 @@ fn Loaded() -> impl IntoView {
     let tab = Memo::new(move |_| store.project(|page| Some(page.tab())));
     move || match tab.get() {
         Some(ProjectTab::Members) => view! { <MembersTab/> }.into_any(),
+        Some(ProjectTab::Sprints) => view! {
+            <main class="board-page">
+                <ProjectHead/>
+                <SprintsTab/>
+            </main>
+        }
+        .into_any(),
         _ => view! {
             <main class="board-page">
                 <ProjectHead/>
@@ -142,6 +151,7 @@ fn ProjectHead() -> impl IntoView {
             .unwrap_or(ceiba_ui::gateway::ProjectId(String::new()));
         match which {
             ProjectTab::Board => Route::Project(id),
+            ProjectTab::Sprints => Route::ProjectSprints(id),
             ProjectTab::Members => Route::ProjectMembers(id),
         }
     };
@@ -173,6 +183,7 @@ fn ProjectHead() -> impl IntoView {
             </p>
             <nav class="ptabs" aria-label=move || t().board.tabs_label>
                 {tab_link(ProjectTab::Board, |t| t.board.tab_board)}
+                {tab_link(ProjectTab::Sprints, |t| t.sprints.tab)}
                 {tab_link(ProjectTab::Members, |t| t.board.tab_members)}
             </nav>
         </div>

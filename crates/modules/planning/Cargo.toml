@@ -1,0 +1,28 @@
+[package]
+name = "ceiba-planning"
+description = "Planning module: project sprints."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+testing = ["dep:futures"]
+
+[dependencies]
+ceiba-kernel.workspace = true
+futures = { workspace = true, optional = true }
+time.workspace = true
+
+[dev-dependencies]
+ceiba-planning = { path = ".", features = ["testing"] }
+cucumber.workspace = true
+futures.workspace = true
+
+[[test]]
+name = "bdd"
+path = "tests/bdd/main.rs"
+harness = false

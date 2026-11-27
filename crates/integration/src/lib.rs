@@ -24,12 +24,14 @@
 //!   halfway (D42).
 
 mod issues;
+mod planning;
 mod workflow;
 
 pub use issues::{
     IssuesStatusRetirement, PROJECT_WRITERS, ProjectWritersReaction, ProjectsIssueAccess,
     WorkflowInitialStatus, WorkflowStatuses,
 };
+pub use planning::ProjectsPlanningAccess;
 pub use workflow::{
     ProjectTemplateReaction, ProjectsWorkflowAccess, STATUS_REMOVAL, StatusRemovalReaction,
     WORKFLOW_FROM_TEMPLATE,

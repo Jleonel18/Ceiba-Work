@@ -8,6 +8,7 @@ use ceiba_issues::application::ports::{
     ProjectAccess as IssueAccess, WorkflowStatus,
 };
 use ceiba_kernel::{Clock, IdGenerator, WriteBudget};
+use ceiba_planning::application::ports::{ProjectAccess as PlanningAccess, SprintRepository};
 use ceiba_projects::application::ports::{
     EventPublisher as ProjectEventPublisher, OrganizationAccess, ProjectCodeGenerator,
     ProjectRepository,
@@ -124,4 +125,14 @@ pub trait IssuePorts: WorkflowPorts {
     fn initial_status(&self) -> &Self::InitialStatus;
     fn workflow_status(&self) -> &Self::WorkflowStatus;
     fn issue_events(&self) -> &Self::IssueEvents;
+}
+
+/// The implementations of planning's ports (E6-1), on top of [`IssuePorts`].
+/// Its access bridge is the only place planning meets project permissions.
+pub trait PlanningPorts: IssuePorts {
+    type Sprints: SprintRepository + Send + Sync;
+    type PlanningAccess: PlanningAccess + Send + Sync;
+
+    fn sprints(&self) -> &Self::Sprints;
+    fn planning_access(&self) -> &Self::PlanningAccess;
 }

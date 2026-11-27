@@ -211,6 +211,17 @@ h1 { font-size: 40px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.
 .project .role { color: var(--ink-2); margin-top: 8px; }
 .project .loading { color: var(--ink-3); }
 
+/* sprints of a project (E6-1) */
+.sprint-section { margin-top: 24px; }
+.sprint-section .section-head h2 { font-size: 24px; font-weight: 600; }
+.sprint-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.sprint-card { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 20px 24px; background: var(--white); border-radius: 12px; box-shadow: 0 0 0 1px var(--rule), 0 8px 24px -16px rgba(0,0,0,.25); }
+.sprint-info { min-width: 0; display: grid; gap: 6px; }
+.sprint-info h3 { font-weight: 600; overflow-wrap: anywhere; }
+.sprint-dates { color: var(--ink-2); }
+.sprint-state { width: fit-content; padding: 3px 8px; border-radius: 999px; background: var(--panel); color: var(--ink-2); font-size: 12px; }
+.sprint-date-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+
 /* expelled from the only organization (D32) */
 .out { min-height: 100vh; padding: 40px 48px; display: grid; grid-template-rows: auto 1fr; background: var(--panel); }
 .out section { align-self: center; justify-self: center; max-width: 520px; display: grid; gap: 12px; }

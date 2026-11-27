@@ -14,6 +14,7 @@ axum.workspace = true
 ceiba-identity.workspace = true
 ceiba-issues.workspace = true
 ceiba-kernel.workspace = true
+ceiba-planning.workspace = true
 ceiba-projects.workspace = true
 ceiba-workflow.workspace = true
 serde.workspace = true
@@ -26,6 +27,7 @@ ceiba-identity = { workspace = true, features = ["testing"] }
 ceiba-integration.workspace = true
 ceiba-issues = { workspace = true, features = ["testing"] }
 ceiba-projects = { workspace = true, features = ["testing"] }
+ceiba-planning = { workspace = true, features = ["testing"] }
 ceiba-workflow = { workspace = true, features = ["testing"] }
 cucumber.workspace = true
 serde_json.workspace = true

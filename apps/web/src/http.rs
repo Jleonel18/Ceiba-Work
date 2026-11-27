@@ -5,9 +5,9 @@
 
 use ceiba_ui::gateway::{
     AccountId, Gateway, GatewayError, IssuedResetCode, Me, MyOrganization, NewAccount,
-    NewOrganization, NewProject, OpenedProject, OrganizationId, OrganizationMember,
+    NewOrganization, NewProject, NewSprint, OpenedProject, OrganizationId, OrganizationMember,
     OrganizationRole, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
-    SessionId, SessionInfo, SessionStatus,
+    SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueHistoryEntry, IssueHistoryKind,
@@ -144,6 +144,41 @@ struct ProjectMemberBody {
     role: String,
 }
 
+#[derive(Deserialize)]
+struct SprintsBody {
+    sprints: Vec<SprintBody>,
+}
+
+#[derive(Deserialize)]
+struct SprintBody {
+    sprint_id: String,
+    name: String,
+    goal: Option<String>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+    state: String,
+    revision: u64,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Serialize)]
+struct NewSprintBody<'a> {
+    name: &'a str,
+    goal: Option<&'a str>,
+    start_date: Option<&'a str>,
+    end_date: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct EditSprintBody<'a> {
+    revision: u64,
+    name: &'a str,
+    goal: Option<&'a str>,
+    start_date: Option<&'a str>,
+    end_date: Option<&'a str>,
+}
+
 #[derive(Serialize)]
 struct AddMemberBody<'a> {
     account_id: &'a str,
@@ -230,6 +265,31 @@ fn session_status(status: &str) -> Result<SessionStatus, GatewayError> {
         "revoked" => Ok(SessionStatus::Revoked),
         "expired" => Ok(SessionStatus::Expired),
         _ => Err(unreadable()),
+    }
+}
+
+fn sprint_state(state: &str) -> Result<SprintState, GatewayError> {
+    match state {
+        "planned" => Ok(SprintState::Planned),
+        "active" => Ok(SprintState::Active),
+        "closed" => Ok(SprintState::Closed),
+        _ => Err(unreadable()),
+    }
+}
+
+impl SprintBody {
+    fn sprint(self) -> Result<Sprint, GatewayError> {
+        Ok(Sprint {
+            id: self.sprint_id,
+            name: self.name,
+            goal: self.goal,
+            start_date: self.start_date,
+            end_date: self.end_date,
+            state: sprint_state(&self.state)?,
+            revision: self.revision,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        })
     }
 }
 
@@ -614,6 +674,56 @@ impl Gateway for HttpGateway {
                 })
             })
             .collect()
+    }
+
+    async fn list_sprints(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<Sprint>, GatewayError> {
+        let path = project_path(organization, project, "/sprints");
+        let body: SprintsBody = read(&send("GET", &path, None).await?)?;
+        body.sprints.into_iter().map(SprintBody::sprint).collect()
+    }
+
+    async fn create_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &NewSprint,
+    ) -> Result<Sprint, GatewayError> {
+        let path = project_path(organization, project, "/sprints");
+        let body = write(&NewSprintBody {
+            name: &sprint.name,
+            goal: sprint.goal.as_deref(),
+            start_date: sprint.start_date.as_deref(),
+            end_date: sprint.end_date.as_deref(),
+        })?;
+        let response = send("POST", &path, Some(body)).await?;
+        read::<SprintBody>(&response)?.sprint()
+    }
+
+    async fn edit_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &str,
+        edit: &SprintEdit,
+    ) -> Result<Sprint, GatewayError> {
+        let path = format!(
+            "{}/{}",
+            project_path(organization, project, "/sprints"),
+            sprint
+        );
+        let body = write(&EditSprintBody {
+            revision: edit.revision,
+            name: &edit.name,
+            goal: edit.goal.as_deref(),
+            start_date: edit.start_date.as_deref(),
+            end_date: edit.end_date.as_deref(),
+        })?;
+        let response = send("PUT", &path, Some(body)).await?;
+        read::<SprintBody>(&response)?.sprint()
     }
 
     async fn add_project_member(

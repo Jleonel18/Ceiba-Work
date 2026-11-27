@@ -31,6 +31,19 @@ pub fn local(iso: &str, language: Language, with_time: bool) -> String {
         .into()
 }
 
+/// A civil date has no timezone: format it in UTC so the browser's locale
+/// does not move it to the previous or following day.
+pub fn civil(iso: &str, language: Language) -> String {
+    let Some(date) = date(&format!("{iso}T00:00:00.000Z")) else {
+        return iso.to_owned();
+    };
+    date.to_locale_date_string(
+        language.tag(),
+        &options(&[("dateStyle", "medium"), ("timeZone", "UTC")]),
+    )
+    .into()
+}
+
 /// The date and the time apart: «19 nov 2026» and «10:42».
 pub fn date_and_time(iso: &str, language: Language) -> (String, String) {
     let Some(date) = date(iso) else {
