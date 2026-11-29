@@ -14,6 +14,8 @@ pub enum SprintViolation {
     DateMalformed,
     DatesReversed,
     SprintClosed,
+    SprintAlreadyActive,
+    DatesRequired,
 }
 
 /// A sprint name, trimmed and limited by characters rather than bytes.
@@ -238,6 +240,9 @@ impl Sprint {
             start_date,
             end_date,
         } = Self::validated(attributes)?;
+        if self.state == SprintState::Active && (start_date.is_none() || end_date.is_none()) {
+            return Err(SprintViolation::DatesRequired);
+        }
         if self.name == name
             && self.goal == goal
             && self.start_date == start_date
@@ -269,6 +274,44 @@ impl Sprint {
             occurred_at: updated_at,
         };
         Ok((sprint, Some(event)))
+    }
+
+    pub fn start(
+        &self,
+        event_id: Id,
+        actor: AccountId,
+        now: Timestamp,
+    ) -> Result<(Self, SprintEvent), SprintViolation> {
+        if self.state == SprintState::Closed {
+            return Err(SprintViolation::SprintClosed);
+        }
+        if self.state == SprintState::Active {
+            return Err(SprintViolation::SprintAlreadyActive);
+        }
+        let (Some(start_date), Some(end_date)) = (self.start_date, self.end_date) else {
+            return Err(SprintViolation::DatesRequired);
+        };
+        let revision = self.revision + 1;
+        let updated_at = now.max(self.updated_at);
+        let sprint = Self {
+            state: SprintState::Active,
+            revision,
+            updated_at,
+            ..self.clone()
+        };
+        let event = SprintEvent::SprintStarted {
+            event_id,
+            organization_id: self.organization_id,
+            project_id: self.project_id,
+            sprint_id: self.id,
+            revision,
+            name: self.name.clone(),
+            start_date,
+            end_date,
+            account_id: actor,
+            occurred_at: updated_at,
+        };
+        Ok((sprint, event))
     }
 
     fn validated(
@@ -482,6 +525,152 @@ mod tests {
                 },
             ),
             Err(SprintViolation::DatesReversed)
+        );
+    }
+
+    #[test]
+    fn starting_a_planned_sprint_changes_its_state_revision_and_timestamp() {
+        let now = Timestamp::parse_rfc3339("2026-11-20T10:00:00Z").unwrap();
+        let later = Timestamp::parse_rfc3339("2026-11-21T10:00:00Z").unwrap();
+        let organization = OrganizationId::new(id());
+        let project = ProjectId::new(id());
+        let actor = AccountId::new(id());
+        let (sprint, _) = Sprint::create(
+            SprintId::new(id()),
+            organization,
+            project,
+            SprintAttributes {
+                name: "Sprint 1",
+                goal: Some("Goal"),
+                start_date: Some("2026-12-01"),
+                end_date: Some("2026-12-14"),
+            },
+            SprintCreation {
+                event_id: id(),
+                actor,
+                now,
+            },
+        )
+        .unwrap();
+
+        let (started, event) = sprint.start(id(), actor, later).unwrap();
+
+        assert_eq!(started.state(), SprintState::Active);
+        assert_eq!(started.revision(), 2);
+        assert_eq!(started.updated_at(), later);
+        assert!(matches!(
+            event,
+            SprintEvent::SprintStarted {
+                revision: 2,
+                start_date,
+                end_date,
+                ..
+            } if start_date.to_string() == "2026-12-01" && end_date.to_string() == "2026-12-14"
+        ));
+        assert!(!format!("{event:?}").contains("goal"));
+    }
+
+    #[test]
+    fn starting_requires_both_dates_and_rejects_active_or_closed_sprints() {
+        let now = Timestamp::parse_rfc3339("2026-11-20T10:00:00Z").unwrap();
+        let organization = OrganizationId::new(id());
+        let project = ProjectId::new(id());
+        let actor = AccountId::new(id());
+        let (planned, _) = Sprint::create(
+            SprintId::new(id()),
+            organization,
+            project,
+            SprintAttributes {
+                name: "Sprint 1",
+                goal: None,
+                start_date: Some("2026-12-01"),
+                end_date: None,
+            },
+            SprintCreation {
+                event_id: id(),
+                actor,
+                now,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            planned.start(id(), actor, now),
+            Err(SprintViolation::DatesRequired)
+        );
+
+        for state in [SprintState::Active, SprintState::Closed] {
+            let sprint = Sprint::restore(
+                planned.id(),
+                planned.organization_id(),
+                planned.project_id(),
+                planned.name().clone(),
+                planned.goal().cloned(),
+                Some(SprintDate::parse("2026-12-01").unwrap()),
+                Some(SprintDate::parse("2026-12-14").unwrap()),
+                state,
+                planned.revision(),
+                planned.created_at(),
+                planned.updated_at(),
+            );
+            let expected = if state == SprintState::Active {
+                SprintViolation::SprintAlreadyActive
+            } else {
+                SprintViolation::SprintClosed
+            };
+            assert_eq!(sprint.start(id(), actor, now), Err(expected));
+        }
+    }
+
+    #[test]
+    fn editing_an_active_sprint_requires_both_dates() {
+        let now = Timestamp::parse_rfc3339("2026-11-20T10:00:00Z").unwrap();
+        let organization = OrganizationId::new(id());
+        let project = ProjectId::new(id());
+        let actor = AccountId::new(id());
+        let (planned, _) = Sprint::create(
+            SprintId::new(id()),
+            organization,
+            project,
+            SprintAttributes {
+                name: "Sprint 1",
+                goal: None,
+                start_date: Some("2026-12-01"),
+                end_date: Some("2026-12-14"),
+            },
+            SprintCreation {
+                event_id: id(),
+                actor,
+                now,
+            },
+        )
+        .unwrap();
+        let active = Sprint::restore(
+            planned.id(),
+            planned.organization_id(),
+            planned.project_id(),
+            planned.name().clone(),
+            planned.goal().cloned(),
+            planned.start_date(),
+            planned.end_date(),
+            SprintState::Active,
+            planned.revision(),
+            planned.created_at(),
+            planned.updated_at(),
+        );
+
+        assert_eq!(
+            active.edit(
+                SprintAttributes {
+                    name: "Sprint 1",
+                    goal: None,
+                    start_date: None,
+                    end_date: Some("2026-12-14"),
+                },
+                id(),
+                actor,
+                now,
+            ),
+            Err(SprintViolation::DatesRequired)
         );
     }
 }

@@ -68,6 +68,7 @@ pub enum Call {
     ListSprints,
     CreateSprint,
     EditSprint,
+    StartSprint,
 }
 
 /// The account of a username, as the fake API names it: `id-<username>`,
@@ -204,6 +205,8 @@ pub struct FakeServer {
     pub comment_requests: RefCell<Vec<(IssueId, String)>>,
     /// The keys of the issues deleted, in order (E4-8).
     pub deleted_keys: RefCell<Vec<String>>,
+    /// Every requested start of a sprint, with the displayed revision (E6-2).
+    pub start_requests: RefCell<Vec<(String, u64)>>,
     /// Every change of a workflow asked for, refused or not (E5-1).
     pub workflow_changes: RefCell<Vec<WorkflowChange>>,
     /// The statuses that have issues: removing one brings it back to the
@@ -1050,6 +1053,64 @@ impl Gateway for FakeServer {
         })?;
         self.answer(Call::EditSprint)?;
         Ok(edited)
+    }
+
+    async fn start_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &str,
+        revision: u64,
+    ) -> Result<Sprint, GatewayError> {
+        self.start_requests
+            .borrow_mut()
+            .push((sprint.to_owned(), revision));
+        if let Err(error) = self.enter(Call::StartSprint) {
+            if error.code() == Some("not_allowed")
+                && let Some(username) = self.session.borrow().clone()
+            {
+                self.with_project_id(project, |found| {
+                    found.members.insert(username, ProjectRole::ReadOnly);
+                });
+            }
+            return Err(error);
+        }
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let started = self.with_project_id(project, |found| {
+            let Some(current) = found.sprints.iter().find(|saved| saved.id == sprint) else {
+                return Err(Self::code("sprint_not_found"));
+            };
+            if current.revision != revision {
+                return Err(Self::code("changed_meanwhile"));
+            }
+            match current.state {
+                SprintState::Closed => return Err(Self::code("sprint_closed")),
+                SprintState::Active => return Err(Self::code("sprint_already_active")),
+                SprintState::Planned => {}
+            }
+            if current.start_date.is_none() || current.end_date.is_none() {
+                return Err(Self::code("sprint_dates_required"));
+            }
+            if found
+                .sprints
+                .iter()
+                .any(|other| other.id != sprint && other.state == SprintState::Active)
+            {
+                return Err(Self::code("another_sprint_active"));
+            }
+            let Some(current) = found.sprints.iter_mut().find(|saved| saved.id == sprint) else {
+                return Err(Self::code("sprint_not_found"));
+            };
+            current.state = SprintState::Active;
+            current.revision += 1;
+            current.updated_at = "2026-01-01T00:01:00Z".to_owned();
+            Ok(current.clone())
+        })?;
+        self.answer(Call::StartSprint)?;
+        Ok(started)
     }
 
     async fn list_project_members(

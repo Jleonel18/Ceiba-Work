@@ -2,8 +2,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use ceiba_kernel::Id;
 
-use crate::application::ports::{SavedSprintEdit, SprintRepository, StorageError};
-use crate::domain::{ProjectId, Sprint, SprintEvent, SprintId};
+use crate::application::ports::{
+    SavedSprintEdit, SavedSprintStart, SprintRepository, StorageError,
+};
+use crate::domain::{ProjectId, Sprint, SprintEvent, SprintId, SprintState};
 
 #[derive(Debug, Default)]
 struct State {
@@ -90,5 +92,38 @@ impl SprintRepository for InMemorySprintRepository {
         state.sprints[index] = sprint.clone();
         state.events.push(event);
         Ok(SavedSprintEdit::Saved(Box::new(sprint)))
+    }
+
+    async fn start(
+        &self,
+        sprint: Sprint,
+        expected_revision: u64,
+        event: SprintEvent,
+    ) -> Result<SavedSprintStart, StorageError> {
+        let mut state = self.state();
+        // Same order as the SQL adapters: the guarded update matches no row
+        // on an old revision before the unique index is ever checked.
+        let Some(index) = state
+            .sprints
+            .iter()
+            .position(|stored| stored.id() == sprint.id())
+        else {
+            return Err(StorageError {
+                message: "the sprint is not stored".to_owned(),
+            });
+        };
+        if state.sprints[index].revision() != expected_revision {
+            return Ok(SavedSprintStart::ChangedMeanwhile);
+        }
+        if state.sprints.iter().any(|stored| {
+            stored.id() != sprint.id()
+                && stored.project_id() == sprint.project_id()
+                && stored.state() == SprintState::Active
+        }) {
+            return Ok(SavedSprintStart::AnotherSprintActive);
+        }
+        state.sprints[index] = sprint.clone();
+        state.events.push(event);
+        Ok(SavedSprintStart::Saved(Box::new(sprint)))
     }
 }

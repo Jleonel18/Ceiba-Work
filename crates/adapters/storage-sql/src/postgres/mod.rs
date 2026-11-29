@@ -98,6 +98,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
         27,
         include_str!("../../rollbacks/postgres/0027_sprints.sql"),
     ),
+    (
+        28,
+        include_str!("../../rollbacks/postgres/0028_one_active_sprint.sql"),
+    ),
 ];
 
 /// Undoes migration `version` if it is the latest one applied and has a

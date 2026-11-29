@@ -9,7 +9,7 @@ use crate::gateway::{AccountId, OpenedProject, ProjectId, ProjectRole, Sprint};
 use crate::screens::account::Loadable;
 use crate::screens::board::Board;
 use crate::screens::organization::CopyTarget;
-use crate::screens::sprints::SprintForm;
+use crate::screens::sprints::{SprintForm, SprintStartConfirmation, SprintStartNotice};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectView {
@@ -95,6 +95,8 @@ pub struct ProjectPage {
     pub(crate) sprints: Loadable<Vec<Sprint>>,
     pub(crate) sprints_loading: Option<Ticket>,
     pub(crate) sprint_form: Option<SprintForm>,
+    pub(crate) sprint_start: Option<SprintStartConfirmation>,
+    pub(crate) sprint_notice: Option<SprintStartNotice>,
     pub(crate) members: Loadable<Vec<ProjectMember>>,
     pub(crate) loading: Option<Ticket>,
     /// The active people of the organization not in the project.
@@ -122,6 +124,8 @@ impl ProjectPage {
             sprints: Loadable::Loading,
             sprints_loading: None,
             sprint_form: None,
+            sprint_start: None,
+            sprint_notice: None,
             members: Loadable::Loading,
             loading: None,
             candidates: Vec::new(),
@@ -154,6 +158,23 @@ impl ProjectPage {
 
     pub fn sprint_form(&self) -> Option<&SprintForm> {
         self.sprint_form.as_ref()
+    }
+
+    pub fn sprint_start(&self) -> Option<&SprintStartConfirmation> {
+        self.sprint_start.as_ref()
+    }
+
+    pub fn sprint_notice(&self) -> Option<SprintStartNotice> {
+        self.sprint_notice
+    }
+
+    pub fn can_start_sprint(&self, id: &str) -> bool {
+        self.manages_planning()
+            && self.sprints.loaded().is_some_and(|sprints| {
+                sprints.iter().any(|sprint| {
+                    sprint.id == id && sprint.state == crate::gateway::SprintState::Planned
+                })
+            })
     }
 
     /// The admin of the project configures its workflow; the rule lives in

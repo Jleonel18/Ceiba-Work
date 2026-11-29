@@ -492,6 +492,9 @@ pub struct BoardTexts {
 pub struct SprintsTexts {
     pub tab: &'static str,
     pub create: &'static str,
+    pub start_action: &'static str,
+    pub start_title: &'static str,
+    pub start_sprint: &'static str,
     pub new_title: &'static str,
     pub edit_title: &'static str,
     pub goal: &'static str,
@@ -508,6 +511,11 @@ pub struct SprintsTexts {
     pub goal_too_long: &'static str,
     pub dates_reversed: &'static str,
     pub date_malformed: &'static str,
+    pub dates_required: Notice,
+    pub another_sprint_active: Notice,
+    pub already_active: Notice,
+    pub start_closed: Notice,
+    pub active_dates_required: &'static str,
     pub changed_meanwhile: Notice,
     pub unreachable: Notice,
     pub closed: Notice,
@@ -1241,6 +1249,9 @@ static SPANISH: Texts = Texts {
     sprints: SprintsTexts {
         tab: "Sprints",
         create: "Crear sprint",
+        start_action: "Iniciar",
+        start_title: "Iniciar sprint",
+        start_sprint: "Iniciar sprint",
         new_title: "Nuevo sprint",
         edit_title: "Editar sprint",
         goal: "Objetivo",
@@ -1255,6 +1266,23 @@ static SPANISH: Texts = Texts {
         goal_too_long: "El objetivo no puede pasar de 1000 caracteres.",
         dates_reversed: "La fecha de inicio no puede ser posterior a la fecha de fin.",
         date_malformed: "Escribe una fecha válida en formato AAAA-MM-DD.",
+        dates_required: Notice {
+            title: "Ponle fecha de inicio y de fin antes de iniciarlo.",
+            detail: "",
+        },
+        another_sprint_active: Notice {
+            title: "Ya hay un sprint activo en este proyecto. Ciérralo antes de iniciar otro. Volvimos a cargar la lista.",
+            detail: "",
+        },
+        already_active: Notice {
+            title: "Este sprint ya está activo. Volvimos a cargar la lista.",
+            detail: "",
+        },
+        start_closed: Notice {
+            title: "Este sprint ya está cerrado. Volvimos a cargar la lista.",
+            detail: "",
+        },
+        active_dates_required: "Un sprint activo necesita fecha de inicio y de fin.",
         changed_meanwhile: Notice {
             title: "Alguien cambió el sprint mientras tanto.",
             detail: "Volvimos a cargar la lista; inténtalo otra vez.",
@@ -1855,6 +1883,9 @@ static ENGLISH: Texts = Texts {
     sprints: SprintsTexts {
         tab: "Sprints",
         create: "Create sprint",
+        start_action: "Start",
+        start_title: "Start sprint",
+        start_sprint: "Start sprint",
         new_title: "New sprint",
         edit_title: "Edit sprint",
         goal: "Goal",
@@ -1869,6 +1900,23 @@ static ENGLISH: Texts = Texts {
         goal_too_long: "The goal can't be longer than 1,000 characters.",
         dates_reversed: "The start date can't be after the end date.",
         date_malformed: "Enter a valid date in YYYY-MM-DD format.",
+        dates_required: Notice {
+            title: "Give it a start and end date before starting it.",
+            detail: "",
+        },
+        another_sprint_active: Notice {
+            title: "There's already an active sprint in this project. Close it before starting another. We reloaded the list.",
+            detail: "",
+        },
+        already_active: Notice {
+            title: "This sprint is already active. We reloaded the list.",
+            detail: "",
+        },
+        start_closed: Notice {
+            title: "This sprint is already closed. We reloaded the list.",
+            detail: "",
+        },
+        active_dates_required: "An active sprint needs a start and end date.",
         changed_meanwhile: Notice {
             title: "Someone changed the sprint meanwhile.",
             detail: "We reloaded the list; try again.",

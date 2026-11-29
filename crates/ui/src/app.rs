@@ -280,10 +280,14 @@ pub enum Msg {
     SprintsLoaded(Ticket, Result<Vec<Sprint>, GatewayError>),
     SprintCreated(Ticket, Result<Sprint, GatewayError>),
     SprintEdited(Ticket, Result<Sprint, GatewayError>),
+    SprintStarted(Ticket, Result<Sprint, GatewayError>),
     // The sprints of a project (E6-1).
     RetrySprintsPressed,
     NewSprintPressed,
     EditSprintPressed(String),
+    StartSprintPressed(String),
+    SprintStartConfirmed,
+    SprintStartCancelled,
     SprintNameTyped(String),
     SprintGoalTyped(String),
     SprintStartDateTyped(String),
@@ -369,6 +373,7 @@ pub enum Command {
     LoadSprints(Ticket, OrganizationId, ProjectId),
     CreateSprint(Ticket, OrganizationId, ProjectId, NewSprint),
     EditSprint(Ticket, OrganizationId, ProjectId, String, SprintEdit),
+    StartSprint(Ticket, OrganizationId, ProjectId, String, u64),
     CreateIssue(Ticket, OrganizationId, ProjectId, NewIssue),
     EditIssue(Ticket, OrganizationId, ProjectId, IssueId, IssueEdit),
     /// Moves the issue from the first status to the second (E4-3).
@@ -449,6 +454,8 @@ pub struct App {
     sent_deletes: Vec<(Ticket, ProjectId)>,
     /// The sprints sent to be created or edited, with their project (E6-1).
     sent_sprints: Vec<(Ticket, ProjectId)>,
+    /// The sprints sent to be started, with their project (E6-2).
+    sent_sprint_starts: Vec<(Ticket, ProjectId)>,
 }
 
 impl App {
@@ -483,6 +490,7 @@ impl App {
             sent_moves: Vec::new(),
             sent_deletes: Vec::new(),
             sent_sprints: Vec::new(),
+            sent_sprint_starts: Vec::new(),
         };
         (app, vec![Command::LoadServer])
     }
@@ -794,6 +802,9 @@ impl App {
             Msg::RetrySprintsPressed => self.load_sprints(),
             Msg::NewSprintPressed => self.open_new_sprint(),
             Msg::EditSprintPressed(sprint) => self.open_edit_sprint(&sprint),
+            Msg::StartSprintPressed(sprint) => self.open_start_sprint(&sprint),
+            Msg::SprintStartConfirmed => self.start_sprint(),
+            Msg::SprintStartCancelled => self.close_sprint_start(),
             Msg::SprintNameTyped(name) => self.edit_sprint_form(|form| {
                 form.name = name;
                 form.error = None;
@@ -818,6 +829,7 @@ impl App {
             Msg::SprintsLoaded(ticket, answer) => self.sprints_loaded(ticket, answer),
             Msg::SprintCreated(ticket, answer) => self.sprint_created(ticket, answer),
             Msg::SprintEdited(ticket, answer) => self.sprint_edited(ticket, answer),
+            Msg::SprintStarted(ticket, answer) => self.sprint_started(ticket, answer),
             Msg::UsernameChanged(username) => {
                 if let Screen::Login(form) = &mut self.screen {
                     form.username = username;

@@ -11,6 +11,7 @@ pub enum SprintFormError {
     GoalTooLong,
     DatesReversed,
     DateMalformed,
+    DatesRequired,
 }
 
 impl SprintFormError {
@@ -21,8 +22,45 @@ impl SprintFormError {
             Some("sprint_goal_too_long") => Some(Self::GoalTooLong),
             Some("sprint_dates_reversed") => Some(Self::DatesReversed),
             Some("sprint_date_malformed") => Some(Self::DateMalformed),
+            Some("sprint_dates_required") => Some(Self::DatesRequired),
             _ => None,
         }
+    }
+}
+
+/// A notice after the interface asks to start a sprint (E6-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SprintStartNotice {
+    DatesRequired,
+    AnotherSprintActive,
+    AlreadyActive,
+    ChangedMeanwhile,
+    Unreachable,
+    Closed,
+    Unexpected,
+}
+
+/// The confirmation of starting one planned sprint (E6-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SprintStartConfirmation {
+    pub(crate) sprint: Box<Sprint>,
+    pub(crate) pending: Option<Ticket>,
+}
+
+impl SprintStartConfirmation {
+    pub(crate) fn new(sprint: &Sprint) -> Self {
+        Self {
+            sprint: Box::new(sprint.clone()),
+            pending: None,
+        }
+    }
+
+    pub fn sprint(&self) -> &Sprint {
+        &self.sprint
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.pending.is_some()
     }
 }
 

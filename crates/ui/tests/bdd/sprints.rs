@@ -4,7 +4,7 @@
 use ceiba_ui::gateway::{GatewayError, Sprint, SprintState};
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::project::{ProjectPage, ProjectView};
-use ceiba_ui::screens::sprints::{SprintFormError, SprintFormNotice};
+use ceiba_ui::screens::sprints::{SprintFormError, SprintFormNotice, SprintStartNotice};
 use ceiba_ui::{Msg, Route, Screen};
 use cucumber::{given, then, when};
 
@@ -55,6 +55,22 @@ fn add_sprint(
     });
 }
 
+fn add_active_sprint(server: &FakeServer, key: &str, name: String) {
+    add_sprint(
+        server,
+        key,
+        name,
+        None,
+        Some("2026-11-17".to_owned()),
+        Some("2026-11-30".to_owned()),
+    );
+    server.with_project(key, |project| {
+        let active = project.sprints.last_mut().expect("sprint was not added");
+        active.state = SprintState::Active;
+        active.revision += 1;
+    });
+}
+
 async fn open_sprints(world: &mut UiWorld, key: &str) {
     world.go(Route::Projects).await;
     let id = world.server.with_project(key, |project| project.id.clone());
@@ -92,6 +108,11 @@ fn planned_sprint(world: &mut UiWorld, key: String, name: String) {
     add_sprint(&world.server, &key, name, None, None, None);
 }
 
+#[given(regex = r#"^que el proyecto "([^\"]*)" tiene el sprint activo "([^\"]*)" con fechas$"#)]
+fn active_sprint(world: &mut UiWorld, key: String, name: String) {
+    add_active_sprint(&world.server, &key, name);
+}
+
 #[given(expr = "que el servidor rechaza la siguiente escritura con {string}")]
 fn create_fails(world: &mut UiWorld, code: String) {
     world
@@ -106,9 +127,21 @@ fn edit_fails(world: &mut UiWorld, code: String) {
         .fail_next(Call::EditSprint, GatewayError::Code(code.clone()));
 }
 
+#[given(expr = "que el servidor rechaza el siguiente inicio de sprint con {string}")]
+fn start_fails(world: &mut UiWorld, code: String) {
+    world
+        .server
+        .fail_next(Call::StartSprint, GatewayError::Code(code));
+}
+
 #[given("que el servidor no responde a la siguiente creación de sprint")]
 fn create_answer_lost(world: &mut UiWorld) {
     world.server.lost.borrow_mut().push(Call::CreateSprint);
+}
+
+#[given("que el servidor no responde al siguiente inicio de sprint")]
+fn start_answer_lost(world: &mut UiWorld) {
+    world.server.lost.borrow_mut().push(Call::StartSprint);
 }
 
 #[given(expr = "que el servidor responde {string} al pedir la lista de sprints")]
@@ -133,6 +166,29 @@ async fn press_create_sprint(world: &mut UiWorld) {
 async fn press_edit_sprint(world: &mut UiWorld, name: String) {
     let id = sprint(world, &name).id.clone();
     world.send(Msg::EditSprintPressed(id)).await;
+}
+
+#[when(regex = r#"^pulsa «Iniciar» en el sprint "([^\"]*)"$"#)]
+async fn press_start_sprint(world: &mut UiWorld, name: String) {
+    let id = sprint(world, &name).id.clone();
+    world.send(Msg::StartSprintPressed(id)).await;
+}
+
+#[when(regex = r#"^pulsa «Iniciar» en el sprint "([^\"]*)" y confirma$"#)]
+async fn press_and_confirm_start(world: &mut UiWorld, name: String) {
+    press_start_sprint(world, name).await;
+    world.send(Msg::SprintStartConfirmed).await;
+}
+
+#[when(regex = r#"^confirma «Iniciar sprint» en el sprint "([^\"]*)"$"#)]
+async fn confirm_start_sprint(world: &mut UiWorld, name: String) {
+    press_and_confirm_start(world, name).await;
+}
+
+#[when("quita una fecha y pulsa «Guardar» en el diálogo de sprint")]
+async fn clear_date_and_save_sprint(world: &mut UiWorld) {
+    world.send(Msg::SprintStartDateTyped(String::new())).await;
+    world.send(Msg::SprintSubmitted).await;
 }
 
 #[when(regex = r#"^edita el sprint "([^\"]*)" y pulsa «Guardar»$"#)]
@@ -237,9 +293,56 @@ fn sees_sprint(world: &mut UiWorld, name: String) {
     assert_eq!(sprint(world, &name).name, name);
 }
 
+#[then(regex = r#"^ve «Iniciar» en el sprint planificado "([^\"]*)"$"#)]
+fn sees_start_on_planned_sprint(world: &mut UiWorld, name: String) {
+    let id = &sprint(world, &name).id;
+    assert!(page(world).can_start_sprint(id));
+}
+
+#[then(regex = r#"^no ve «Iniciar» en el sprint activo "([^\"]*)"$"#)]
+fn does_not_see_start_on_active_sprint(world: &mut UiWorld, name: String) {
+    let id = &sprint(world, &name).id;
+    assert!(!page(world).can_start_sprint(id));
+}
+
+#[then(
+    regex = r#"^se abre la confirmación «Iniciar sprint» con nombre "([^\"]*)" e inicio "([^\"]*)" y fin "([^\"]*)"$"#
+)]
+fn start_confirmation_open(world: &mut UiWorld, name: String, start: String, end: String) {
+    let confirmation = page(world)
+        .sprint_start()
+        .expect("start confirmation is not open");
+    let sprint = confirmation.sprint();
+    assert_eq!(sprint.name, name);
+    assert_eq!(sprint.start_date.as_deref(), Some(start.as_str()));
+    assert_eq!(sprint.end_date.as_deref(), Some(end.as_str()));
+}
+
+#[then("la confirmación ofrece «Iniciar sprint» y «Cancelar»")]
+fn start_confirmation_actions(world: &mut UiWorld) {
+    assert!(page(world).sprint_start().is_some());
+}
+
+#[then("se cierra la confirmación")]
+fn start_confirmation_closed(world: &mut UiWorld) {
+    assert!(page(world).sprint_start().is_none());
+}
+
+#[then(regex = r#"^el sprint "([^\"]*)" aparece activo$"#)]
+fn sprint_appears_active(world: &mut UiWorld, name: String) {
+    assert_eq!(sprint(world, &name).state, SprintState::Active);
+}
+
 #[then("no ve «Crear sprint» ni «Editar»")]
 fn no_sprint_actions(world: &mut UiWorld) {
     assert!(!page(world).manages_planning());
+    assert!(page(world).sprint_form().is_none());
+}
+
+#[then("no ve acciones de sprint, incluido «Iniciar»")]
+fn no_sprint_actions_including_start(world: &mut UiWorld) {
+    assert!(!page(world).manages_planning());
+    assert!(!page(world).can_start_sprint(&sprint(world, "Sprint 1").id));
     assert!(page(world).sprint_form().is_none());
 }
 
@@ -261,6 +364,51 @@ fn sprint_notice(world: &mut UiWorld) {
     );
 }
 
+#[then("ve el aviso de cambio al iniciar")]
+fn start_changed_notice(world: &mut UiWorld) {
+    assert_eq!(
+        page(world).sprint_notice(),
+        Some(SprintStartNotice::ChangedMeanwhile)
+    );
+}
+
+#[then("ve el aviso de resultado incierto al iniciar")]
+fn start_unreachable_notice(world: &mut UiWorld) {
+    assert_eq!(
+        page(world).sprint_notice(),
+        Some(SprintStartNotice::Unreachable)
+    );
+}
+
+#[then("ve el aviso de que ya hay otro sprint activo")]
+fn another_sprint_active_notice(world: &mut UiWorld) {
+    assert_eq!(
+        page(world).sprint_notice(),
+        Some(SprintStartNotice::AnotherSprintActive)
+    );
+}
+
+#[then("ve el aviso de que el sprint ya está activo")]
+fn sprint_already_active_notice(world: &mut UiWorld) {
+    assert_eq!(
+        page(world).sprint_notice(),
+        Some(SprintStartNotice::AlreadyActive)
+    );
+}
+
+#[then("ve el aviso de que el sprint ya está cerrado al iniciar")]
+fn sprint_closed_start_notice(world: &mut UiWorld) {
+    assert_eq!(page(world).sprint_notice(), Some(SprintStartNotice::Closed));
+}
+
+#[then("ve el aviso de fechas requeridas al iniciar")]
+fn sprint_start_dates_required_notice(world: &mut UiWorld) {
+    assert_eq!(
+        page(world).sprint_notice(),
+        Some(SprintStartNotice::DatesRequired)
+    );
+}
+
 #[then("se vuelve a pedir la lista de sprints")]
 fn sprints_requested_again(world: &mut UiWorld) {
     assert!(world.server.count(Call::ListSprints) >= 2);
@@ -277,6 +425,11 @@ fn uncertain_save_notice(world: &mut UiWorld) {
 #[then("se envió una sola petición para crear el sprint")]
 fn one_create_sprint_request(world: &mut UiWorld) {
     assert_eq!(world.server.count(Call::CreateSprint), 1);
+}
+
+#[then("se envió una sola petición para iniciar un sprint")]
+fn one_start_sprint_request(world: &mut UiWorld) {
+    assert_eq!(world.server.start_requests.borrow().len(), 1);
 }
 
 #[then(expr = "se vuelve a pedir el proyecto {string}")]
@@ -316,6 +469,14 @@ fn date_error_shown(world: &mut UiWorld) {
         .expect("sprint dialog is not open");
     assert_eq!(form.error(), Some(SprintFormError::DateMalformed));
     assert!(!form.is_sending());
+}
+
+#[then("ve junto a las fechas que un sprint activo necesita inicio y fin")]
+fn active_sprint_dates_required_error(world: &mut UiWorld) {
+    let form = page(world)
+        .sprint_form()
+        .expect("sprint dialog is not open");
+    assert_eq!(form.error(), Some(SprintFormError::DatesRequired));
 }
 
 #[then("no se envió ninguna edición de sprint")]

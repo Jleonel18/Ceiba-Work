@@ -49,3 +49,50 @@ fn an_old_revision_saves_nothing() {
         stored_event_ids(&repository),
     ));
 }
+
+#[test]
+fn a_start_saves_the_active_sprint_with_its_event() {
+    let repository = InMemorySprintRepository::new();
+    block_on(contract::a_start_saves_the_active_sprint_with_its_event(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn an_old_start_revision_saves_nothing() {
+    let repository = InMemorySprintRepository::new();
+    block_on(contract::an_old_start_revision_saves_nothing(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn another_active_sprint_prevents_a_start() {
+    let repository = InMemorySprintRepository::new();
+    block_on(contract::another_active_sprint_prevents_a_start(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn an_old_start_revision_is_reported_before_another_active_sprint() {
+    let repository = InMemorySprintRepository::new();
+    block_on(
+        contract::an_old_start_revision_is_reported_before_another_active_sprint(
+            &repository,
+            stored_event_ids(&repository),
+        ),
+    );
+}
+
+#[test]
+fn an_active_sprint_in_another_project_does_not_prevent_a_start() {
+    block_on(
+        contract::an_active_sprint_in_another_project_does_not_prevent_a_start(
+            &InMemorySprintRepository::new(),
+        ),
+    );
+}

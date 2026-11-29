@@ -537,6 +537,27 @@ pub(crate) fn sprint_event_row(event: &SprintEvent) -> EventRow {
             "end_date": end_date.map(|date| date.to_string()),
             "account_id": account_id.as_id().to_string(),
         }),
+        SprintEvent::SprintStarted {
+            organization_id,
+            project_id,
+            sprint_id,
+            revision,
+            name,
+            start_date,
+            end_date,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "project_id": project_id.as_id().to_string(),
+            "sprint_id": sprint_id.as_id().to_string(),
+            "revision": revision,
+            "name": name.as_str(),
+            "start_date": start_date.to_string(),
+            "end_date": end_date.to_string(),
+            "account_id": account_id.as_id().to_string(),
+        }),
     };
     EventRow {
         id: event.id().to_string(),
@@ -544,7 +565,8 @@ pub(crate) fn sprint_event_row(event: &SprintEvent) -> EventRow {
         payload: payload.to_string(),
         occurred_at: match event {
             SprintEvent::SprintCreated { occurred_at, .. }
-            | SprintEvent::SprintEdited { occurred_at, .. } => *occurred_at,
+            | SprintEvent::SprintEdited { occurred_at, .. }
+            | SprintEvent::SprintStarted { occurred_at, .. } => *occurred_at,
         },
     }
 }
@@ -931,8 +953,10 @@ mod sprint_history {
         let sprint_id = SprintId::new(id());
         let account_id = AccountId::new(id());
         let name = SprintName::new("Entrega").unwrap();
-        let start_date = Some(SprintDate::parse("2026-12-01").unwrap());
-        let end_date = Some(SprintDate::parse("2026-12-14").unwrap());
+        let sprint_start_date = SprintDate::parse("2026-12-01").unwrap();
+        let sprint_end_date = SprintDate::parse("2026-12-14").unwrap();
+        let start_date = Some(sprint_start_date);
+        let end_date = Some(sprint_end_date);
         let events = [
             SprintEvent::SprintCreated {
                 event_id,
@@ -957,9 +981,25 @@ mod sprint_history {
                 account_id,
                 occurred_at: now(),
             },
+            SprintEvent::SprintStarted {
+                event_id,
+                organization_id,
+                project_id,
+                sprint_id,
+                revision: 3,
+                name: SprintName::new("Entrega").unwrap(),
+                start_date: sprint_start_date,
+                end_date: sprint_end_date,
+                account_id,
+                occurred_at: now(),
+            },
         ];
 
-        for (event, kind) in events.into_iter().zip(["SprintCreated", "SprintEdited"]) {
+        for (event, kind) in
+            events
+                .into_iter()
+                .zip(["SprintCreated", "SprintEdited", "SprintStarted"])
+        {
             let row = sprint_event_row(&event);
             let payload: serde_json::Value = serde_json::from_str(&row.payload).unwrap();
             assert_eq!(row.id, event_id.to_string());
@@ -978,6 +1018,9 @@ mod sprint_history {
             assert!(payload.get("goal").is_none());
             if kind == "SprintEdited" {
                 assert_eq!(payload["revision"], 2);
+            }
+            if kind == "SprintStarted" {
+                assert_eq!(payload["revision"], 3);
             }
         }
     }

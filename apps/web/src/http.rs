@@ -180,6 +180,11 @@ struct EditSprintBody<'a> {
 }
 
 #[derive(Serialize)]
+struct StartSprintBody {
+    revision: u64,
+}
+
+#[derive(Serialize)]
 struct AddMemberBody<'a> {
     account_id: &'a str,
     role: &'static str,
@@ -723,6 +728,23 @@ impl Gateway for HttpGateway {
             end_date: edit.end_date.as_deref(),
         })?;
         let response = send("PUT", &path, Some(body)).await?;
+        read::<SprintBody>(&response)?.sprint()
+    }
+
+    async fn start_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &str,
+        revision: u64,
+    ) -> Result<Sprint, GatewayError> {
+        let path = format!(
+            "{}/{}/start",
+            project_path(organization, project, "/sprints"),
+            sprint
+        );
+        let body = write(&StartSprintBody { revision })?;
+        let response = send("POST", &path, Some(body)).await?;
         read::<SprintBody>(&response)?.sprint()
     }
 

@@ -3,7 +3,7 @@
 use ceiba_ui::Msg;
 use ceiba_ui::gateway::{Sprint, SprintState};
 use ceiba_ui::screens::account::Loadable;
-use ceiba_ui::screens::sprints::{SprintFormError, SprintFormNotice};
+use ceiba_ui::screens::sprints::{SprintFormError, SprintFormNotice, SprintStartNotice};
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
@@ -87,9 +87,21 @@ pub fn SprintsTab() -> impl IntoView {
                     </button>
                 })}
             </div>
+            {move || store.project(|page| page.sprint_notice()).map(|notice| view! {
+                <NoticeBox notice=move || match notice {
+                    SprintStartNotice::DatesRequired => t().sprints.dates_required,
+                    SprintStartNotice::AnotherSprintActive => t().sprints.another_sprint_active,
+                    SprintStartNotice::AlreadyActive => t().sprints.already_active,
+                    SprintStartNotice::ChangedMeanwhile => t().sprints.changed_meanwhile,
+                    SprintStartNotice::Unreachable => t().sprints.unreachable,
+                    SprintStartNotice::Closed => t().sprints.start_closed,
+                    SprintStartNotice::Unexpected => t().unexpected,
+                } dot="dot signal"/>
+            })}
             <div class="status" role="status">{list}</div>
         </section>
         <SprintDialog/>
+        <SprintStartDialog/>
     }
 }
 
@@ -121,10 +133,18 @@ fn SprintRow(
             </div>
             {move || {
                 let id = row_id.clone();
+                let edit_id = id.clone();
                 manages().then(|| view! {
-                    <button class="btn second" type="button" on:click=move |_| store.send(Msg::EditSprintPressed(id.clone()))>
-                        {move || store.texts().board.edit}
-                    </button>
+                    <div class="sprint-actions">
+                        { (sprint.state == SprintState::Planned).then(|| view! {
+                            <button class="btn second" type="button" on:click=move |_| store.send(Msg::StartSprintPressed(id.clone()))>
+                                {move || store.texts().sprints.start_action}
+                            </button>
+                        })}
+                        <button class="btn second" type="button" on:click=move |_| store.send(Msg::EditSprintPressed(edit_id.clone()))>
+                            {move || store.texts().board.edit}
+                        </button>
+                    </div>
                 })
             }}
         </li>
@@ -162,6 +182,7 @@ fn SprintDialog() -> impl IntoView {
         SprintFormError::GoalTooLong => t().sprints.goal_too_long,
         SprintFormError::DatesReversed => t().sprints.dates_reversed,
         SprintFormError::DateMalformed => t().sprints.date_malformed,
+        SprintFormError::DatesRequired => t().sprints.active_dates_required,
     };
     let notice = move || form().and_then(|form| form.notice());
     let start_input = NodeRef::<html::Input>::new();
@@ -213,20 +234,20 @@ fn SprintDialog() -> impl IntoView {
                             <div class="field">
                                 <label class="label" for="sprint-start">{move || t().sprints.start}</label>
                                 <input id="sprint-start" class="input" type="date" readonly=sending node_ref=start_input
-                                    aria-invalid=move || (error() == Some(SprintFormError::DateMalformed) || error() == Some(SprintFormError::DatesReversed)).to_string()
+                                    aria-invalid=move || (error() == Some(SprintFormError::DateMalformed) || error() == Some(SprintFormError::DatesReversed) || error() == Some(SprintFormError::DatesRequired)).to_string()
                                     aria-describedby="sprint-date-error" prop:value=start_date
                                     on:input=move |ev| store.send(Msg::SprintStartDateTyped(event_target_value(&ev)))/>
                             </div>
                             <div class="field">
                                 <label class="label" for="sprint-end">{move || t().sprints.end}</label>
                                 <input id="sprint-end" class="input" type="date" readonly=sending node_ref=end_input
-                                    aria-invalid=move || (error() == Some(SprintFormError::DateMalformed) || error() == Some(SprintFormError::DatesReversed)).to_string()
+                                    aria-invalid=move || (error() == Some(SprintFormError::DateMalformed) || error() == Some(SprintFormError::DatesReversed) || error() == Some(SprintFormError::DatesRequired)).to_string()
                                     aria-describedby="sprint-date-error" prop:value=end_date
                                     on:input=move |ev| store.send(Msg::SprintEndDateTyped(event_target_value(&ev)))/>
                             </div>
                         </div>
                         <div id="sprint-date-error">
-                            {move || error().filter(|error| matches!(error, SprintFormError::DatesReversed | SprintFormError::DateMalformed))
+                            {move || error().filter(|error| matches!(error, SprintFormError::DatesReversed | SprintFormError::DateMalformed | SprintFormError::DatesRequired))
                                 .map(|error| view! { <p class="err"><i class="dot sm signal"></i>{error_text(error)}</p> })}
                         </div>
                         {move || notice().map(|notice| match notice {
@@ -257,6 +278,59 @@ fn SprintDialog() -> impl IntoView {
                     </div>
                 </form>
             </Modal>
+        })
+    }
+}
+
+#[component]
+fn SprintStartDialog() -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let confirmation = move || store.project(|page| page.sprint_start().cloned());
+    let sending = move || confirmation().is_some_and(|confirmation| confirmation.is_sending());
+    move || {
+        confirmation().map(|confirmation| {
+            let sprint = confirmation.sprint().clone();
+            let name = sprint.name.clone();
+            let dates = move || {
+                let language = store.with(|app| app.language());
+                dates_text(
+                    sprint.start_date.as_deref(),
+                    sprint.end_date.as_deref(),
+                    &store.texts().sprints,
+                    |date| time::civil(date, language),
+                )
+            };
+            view! {
+                <Modal title_id="sprint-start-title" help_id="sprint-start-help" close=Msg::SprintStartCancelled>
+                    <div class="create">
+                        <div class="dlg-head">
+                            <div>
+                                <h2 id="sprint-start-title">{move || t().sprints.start_title}</h2>
+                                <p>{move || t().sprints.tab}</p>
+                            </div>
+                            <CloseButton close=Msg::SprintStartCancelled/>
+                        </div>
+                        // The dialog is described by what it starts: the name and dates.
+                        <div class="dlg-body" id="sprint-start-help">
+                            <p class="sprint-start-name">{name}</p>
+                            <p class="sprint-dates">{dates}</p>
+                        </div>
+                        <div class="dlg-foot">
+                            <button class="btn second" type="button" disabled=sending
+                                on:click=move |_| store.send(Msg::SprintStartCancelled)>{move || t().cancel}</button>
+                            <button class="btn go" type="button" disabled=sending
+                                on:click=move |_| store.send(Msg::SprintStartConfirmed)>
+                                {move || if sending() {
+                                    view! { <Spinner/>{move || t().board.saving} }.into_any()
+                                } else {
+                                    view! { {move || t().sprints.start_sprint} }.into_any()
+                                }}
+                            </button>
+                        </div>
+                    </div>
+                </Modal>
+            }
         })
     }
 }
@@ -320,5 +394,58 @@ mod tests {
         assert_eq!(state_text(SprintState::Active, spanish), "Activo");
         let english = &texts::of(Language::English).sprints;
         assert_eq!(state_text(SprintState::Planned, english), "Planned");
+    }
+
+    #[test]
+    fn start_sprint_copy_is_translated_in_both_languages() {
+        let spanish = &texts::of(Language::Spanish).sprints;
+        assert_eq!(spanish.start_action, "Iniciar");
+        assert_eq!(spanish.start_title, "Iniciar sprint");
+        assert_eq!(spanish.start_sprint, "Iniciar sprint");
+        assert_eq!(
+            spanish.dates_required.title,
+            "Ponle fecha de inicio y de fin antes de iniciarlo."
+        );
+        assert_eq!(
+            spanish.another_sprint_active.title,
+            "Ya hay un sprint activo en este proyecto. Ciérralo antes de iniciar otro. Volvimos a cargar la lista."
+        );
+        assert_eq!(
+            spanish.already_active.title,
+            "Este sprint ya está activo. Volvimos a cargar la lista."
+        );
+        assert_eq!(
+            spanish.start_closed.title,
+            "Este sprint ya está cerrado. Volvimos a cargar la lista."
+        );
+        assert_eq!(
+            spanish.active_dates_required,
+            "Un sprint activo necesita fecha de inicio y de fin."
+        );
+
+        let english = &texts::of(Language::English).sprints;
+        assert_eq!(english.start_action, "Start");
+        assert_eq!(english.start_title, "Start sprint");
+        assert_eq!(english.start_sprint, "Start sprint");
+        assert_eq!(
+            english.dates_required.title,
+            "Give it a start and end date before starting it."
+        );
+        assert_eq!(
+            english.another_sprint_active.title,
+            "There's already an active sprint in this project. Close it before starting another. We reloaded the list."
+        );
+        assert_eq!(
+            english.already_active.title,
+            "This sprint is already active. We reloaded the list."
+        );
+        assert_eq!(
+            english.start_closed.title,
+            "This sprint is already closed. We reloaded the list."
+        );
+        assert_eq!(
+            english.active_dates_required,
+            "An active sprint needs a start and end date."
+        );
     }
 }

@@ -1,4 +1,6 @@
-use ceiba_planning::application::ports::{SavedSprintEdit, SprintRepository, StorageError};
+use ceiba_planning::application::ports::{
+    SavedSprintEdit, SavedSprintStart, SprintRepository, StorageError,
+};
 use ceiba_planning::domain::{ProjectId, Sprint, SprintEvent, SprintId};
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -8,7 +10,7 @@ use super::account::insert_event_row;
 use super::{timestamp_from_sql, timestamp_to_sql};
 use crate::error::planning_storage_error;
 use crate::event_row::sprint_event_row;
-use crate::sprint_row::{SprintColumns, sprint_from_columns};
+use crate::sprint_row::{SprintColumns, is_active_sprint_conflict, sprint_from_columns};
 
 /// Sprints of projects and their events in the PostgreSQL database (E6-1).
 #[derive(Debug, Clone)]
@@ -153,5 +155,44 @@ impl SprintRepository for PostgresSprintRepository {
             .map_err(planning_storage_error)?;
         transaction.commit().await.map_err(planning_storage_error)?;
         Ok(SavedSprintEdit::Saved(Box::new(sprint)))
+    }
+
+    async fn start(
+        &self,
+        sprint: Sprint,
+        expected_revision: u64,
+        event: SprintEvent,
+    ) -> Result<SavedSprintStart, StorageError> {
+        let mut transaction = self.pool.begin().await.map_err(planning_storage_error)?;
+        let updated = match sqlx::query(
+            "UPDATE sprint
+             SET state = $1, revision = $2, updated_at = $3
+             WHERE id = $4::uuid AND revision = $5",
+        )
+        .bind(sprint.state().as_str())
+        .bind(i64::try_from(sprint.revision()).map_err(planning_storage_error)?)
+        .bind(timestamp_to_sql(sprint.updated_at()))
+        .bind(sprint.id().as_id().to_string())
+        .bind(i64::try_from(expected_revision).map_err(planning_storage_error)?)
+        .execute(&mut *transaction)
+        .await
+        {
+            Ok(updated) => updated,
+            Err(sqlx::Error::Database(error))
+                if error.is_unique_violation() && is_active_sprint_conflict(error.as_ref()) =>
+            {
+                drop(transaction);
+                return Ok(SavedSprintStart::AnotherSprintActive);
+            }
+            Err(error) => return Err(planning_storage_error(error)),
+        };
+        if updated.rows_affected() == 0 {
+            return Ok(SavedSprintStart::ChangedMeanwhile);
+        }
+        insert_event_row(&mut transaction, sprint_event_row(&event))
+            .await
+            .map_err(planning_storage_error)?;
+        transaction.commit().await.map_err(planning_storage_error)?;
+        Ok(SavedSprintStart::Saved(Box::new(sprint)))
     }
 }
