@@ -18,6 +18,14 @@ pub enum SavedSprintEdit {
     ChangedMeanwhile,
 }
 
+/// What an optimistic sprint start saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedSprintStart {
+    Saved(Box<Sprint>),
+    ChangedMeanwhile,
+    AnotherSprintActive,
+}
+
 /// Where sprints and their events live.
 pub trait SprintRepository {
     /// Saves a new sprint and its creation event together.
@@ -47,6 +55,15 @@ pub trait SprintRepository {
         expected_revision: u64,
         event: SprintEvent,
     ) -> impl Future<Output = Result<SavedSprintEdit, StorageError>> + Send;
+
+    /// Saves a start and its event atomically only if the stored revision is
+    /// `expected_revision` and no other sprint of the project is active.
+    fn start(
+        &self,
+        sprint: Sprint,
+        expected_revision: u64,
+        event: SprintEvent,
+    ) -> impl Future<Output = Result<SavedSprintStart, StorageError>> + Send;
 }
 
 /// What a planning action asks projects to authorize.

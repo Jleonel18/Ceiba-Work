@@ -2707,6 +2707,163 @@ async fn sprint_an_old_revision_saves_nothing() {
     database.drop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_a_start_saves_the_active_sprint_with_its_event() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    sprint_contract::a_start_saves_the_active_sprint_with_its_event(
+        &database.storage.sprints(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_an_old_start_revision_saves_nothing() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    sprint_contract::an_old_start_revision_saves_nothing(
+        &database.storage.sprints(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_another_active_sprint_prevents_a_start() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    sprint_contract::another_active_sprint_prevents_a_start(
+        &database.storage.sprints(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_an_old_start_revision_is_reported_before_another_active_sprint() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    sprint_contract::an_old_start_revision_is_reported_before_another_active_sprint(
+        &database.storage.sprints(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_an_active_sprint_in_another_project_does_not_prevent_a_start() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    sprint_contract::an_active_sprint_in_another_project_does_not_prevent_a_start(
+        &database.storage.sprints(),
+    )
+    .await;
+    database.drop().await;
+}
+
+mod sprint_races {
+    use ceiba_kernel::{Id, Timestamp};
+    use ceiba_planning::application::ports::{SavedSprintStart, SprintRepository};
+    use ceiba_planning::domain::{
+        AccountId, OrganizationId, ProjectId, Sprint, SprintAttributes, SprintCreation, SprintId,
+    };
+
+    use super::TestDatabase;
+
+    fn new_id() -> Id {
+        Id::new_v7(Timestamp::UNIX_EPOCH)
+    }
+
+    fn now() -> Timestamp {
+        Timestamp::parse_rfc3339("2026-11-20T10:00:00Z").unwrap()
+    }
+
+    fn later() -> Timestamp {
+        Timestamp::parse_rfc3339("2026-11-21T10:00:00Z").unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn starting_two_sprints_in_one_project_at_once_saves_exactly_one() {
+        let Some(database) = TestDatabase::create().await else {
+            return;
+        };
+        let sprints = database.storage.sprints();
+        let project_id = ProjectId::new(new_id());
+        let organization_id = OrganizationId::new(new_id());
+        let actor = AccountId::new(new_id());
+        let (first, first_created) = Sprint::create(
+            SprintId::new(new_id()),
+            organization_id,
+            project_id,
+            SprintAttributes {
+                name: "Sprint 1",
+                goal: None,
+                start_date: Some("2026-12-01"),
+                end_date: Some("2026-12-14"),
+            },
+            SprintCreation {
+                event_id: new_id(),
+                actor,
+                now: now(),
+            },
+        )
+        .unwrap();
+        let (second, second_created) = Sprint::create(
+            SprintId::new(new_id()),
+            organization_id,
+            project_id,
+            SprintAttributes {
+                name: "Sprint 2",
+                goal: None,
+                start_date: Some("2026-12-15"),
+                end_date: Some("2026-12-28"),
+            },
+            SprintCreation {
+                event_id: new_id(),
+                actor,
+                now: now(),
+            },
+        )
+        .unwrap();
+        sprints.create(first.clone(), first_created).await.unwrap();
+        sprints
+            .create(second.clone(), second_created)
+            .await
+            .unwrap();
+        let (first_started, first_event) = first.start(new_id(), actor, later()).unwrap();
+        let (second_started, second_event) = second.start(new_id(), actor, later()).unwrap();
+
+        let (first_result, second_result) = tokio::join!(
+            sprints.start(first_started, first.revision(), first_event),
+            sprints.start(second_started, second.revision(), second_event),
+        );
+        let first_result = first_result.unwrap();
+        let second_result = second_result.unwrap();
+        let saved = usize::from(matches!(&first_result, SavedSprintStart::Saved(_)))
+            + usize::from(matches!(&second_result, SavedSprintStart::Saved(_)));
+        let blocked = usize::from(matches!(
+            &first_result,
+            SavedSprintStart::AnotherSprintActive
+        )) + usize::from(matches!(
+            &second_result,
+            SavedSprintStart::AnotherSprintActive
+        ));
+        assert_eq!(saved, 1);
+        assert_eq!(blocked, 1);
+        database.drop().await;
+    }
+}
+
 // The issue repository and the decisions about statuses being removed (E4-1, D40, D42).
 
 #[tokio::test(flavor = "multi_thread")]

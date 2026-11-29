@@ -216,6 +216,7 @@ h1 { font-size: 40px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.
 .sprint-section .section-head h2 { font-size: 24px; font-weight: 600; }
 .sprint-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
 .sprint-card { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 20px 24px; background: var(--white); border-radius: 12px; box-shadow: 0 0 0 1px var(--rule), 0 8px 24px -16px rgba(0,0,0,.25); }
+.sprint-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
 .sprint-info { min-width: 0; display: grid; gap: 6px; }
 .sprint-info h3 { font-weight: 600; overflow-wrap: anywhere; }
 .sprint-dates { color: var(--ink-2); }

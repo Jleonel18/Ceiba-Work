@@ -33,7 +33,9 @@ use ceiba_issues::domain::{
 };
 use ceiba_kernel::Timestamp;
 use ceiba_planning::application::ports::StorageError as PlanningStorageError;
-use ceiba_planning::application::{CreateSprintError, EditSprintError, ListSprintsError};
+use ceiba_planning::application::{
+    CreateSprintError, EditSprintError, ListSprintsError, StartSprintError,
+};
 use ceiba_planning::domain::SprintViolation;
 use ceiba_projects::application::ports::{
     CodeGenerationError, StorageError as ProjectsStorageError,
@@ -574,6 +576,8 @@ impl From<SprintViolation> for ApiError {
             SprintViolation::DateMalformed => unprocessable("sprint_date_malformed"),
             SprintViolation::DatesReversed => unprocessable("sprint_dates_reversed"),
             SprintViolation::SprintClosed => conflict("sprint_closed"),
+            SprintViolation::SprintAlreadyActive => conflict("sprint_already_active"),
+            SprintViolation::DatesRequired => unprocessable("sprint_dates_required"),
         }
     }
 }
@@ -602,6 +606,20 @@ impl From<EditSprintError> for ApiError {
             EditSprintError::Violation(violation) => violation.into(),
             EditSprintError::ChangedMeanwhile => changed_meanwhile(),
             EditSprintError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<StartSprintError> for ApiError {
+    fn from(error: StartSprintError) -> Self {
+        match error {
+            StartSprintError::NotAllowed => Self::not_allowed(),
+            StartSprintError::NotFound => project_not_found(),
+            StartSprintError::SprintNotFound => sprint_not_found(),
+            StartSprintError::Violation(violation) => violation.into(),
+            StartSprintError::ChangedMeanwhile => changed_meanwhile(),
+            StartSprintError::AnotherSprintActive => conflict("another_sprint_active"),
+            StartSprintError::Storage(error) => error.into(),
         }
     }
 }

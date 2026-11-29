@@ -5,7 +5,7 @@ use std::fmt::Debug;
 
 use ceiba_kernel::{Id, Timestamp};
 
-use crate::application::ports::{SavedSprintEdit, SprintRepository};
+use crate::application::ports::{SavedSprintEdit, SavedSprintStart, SprintRepository};
 use crate::domain::{
     AccountId, OrganizationId, ProjectId, Sprint, SprintAttributes, SprintCreation, SprintEvent,
     SprintId, SprintState,
@@ -186,4 +186,120 @@ pub async fn an_old_revision_saves_nothing<R: SprintRepository>(
     assert_eq!(must(repository.find(sprint.id()).await), Some(updated));
     assert_eq!(stored_event_ids().await, before);
     assert!(!stored_event_ids().await.contains(&stale_event.id()));
+}
+
+pub async fn a_start_saves_the_active_sprint_with_its_event<R: SprintRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = ProjectId::new(new_id());
+    let organization = OrganizationId::new(new_id());
+    let (sprint, created_event) = created(project, organization, now(), SprintState::Planned);
+    must(repository.create(sprint.clone(), created_event).await);
+    let actor = AccountId::new(new_id());
+    let (started, event) = must(sprint.start(new_id(), actor, later()));
+
+    assert_eq!(
+        must(
+            repository
+                .start(started.clone(), sprint.revision(), event.clone())
+                .await
+        ),
+        SavedSprintStart::Saved(Box::new(started.clone()))
+    );
+    assert_eq!(must(repository.find(sprint.id()).await), Some(started));
+    assert!(stored_event_ids().await.contains(&event.id()));
+}
+
+pub async fn an_old_start_revision_saves_nothing<R: SprintRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = ProjectId::new(new_id());
+    let organization = OrganizationId::new(new_id());
+    let (sprint, created_event) = created(project, organization, now(), SprintState::Planned);
+    must(repository.create(sprint.clone(), created_event).await);
+    let actor = AccountId::new(new_id());
+    let (started, event) = must(sprint.start(new_id(), actor, later()));
+    let before = stored_event_ids().await;
+
+    assert_eq!(
+        must(repository.start(started, 0, event.clone()).await),
+        SavedSprintStart::ChangedMeanwhile
+    );
+    assert_eq!(must(repository.find(sprint.id()).await), Some(sprint));
+    assert_eq!(stored_event_ids().await, before);
+    assert!(!stored_event_ids().await.contains(&event.id()));
+}
+
+pub async fn another_active_sprint_prevents_a_start<R: SprintRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = ProjectId::new(new_id());
+    let organization = OrganizationId::new(new_id());
+    let (active, active_event) = created(project, organization, now(), SprintState::Active);
+    let (planned, planned_event) = created(project, organization, later(), SprintState::Planned);
+    must(repository.create(active, active_event).await);
+    must(repository.create(planned.clone(), planned_event).await);
+    let actor = AccountId::new(new_id());
+    let (started, event) = must(planned.start(new_id(), actor, later()));
+    let before = stored_event_ids().await;
+
+    assert_eq!(
+        must(
+            repository
+                .start(started, planned.revision(), event.clone())
+                .await
+        ),
+        SavedSprintStart::AnotherSprintActive
+    );
+    assert_eq!(must(repository.find(planned.id()).await), Some(planned));
+    assert_eq!(stored_event_ids().await, before);
+    assert!(!stored_event_ids().await.contains(&event.id()));
+}
+
+pub async fn an_old_start_revision_is_reported_before_another_active_sprint<R: SprintRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = ProjectId::new(new_id());
+    let organization = OrganizationId::new(new_id());
+    let (active, active_event) = created(project, organization, now(), SprintState::Active);
+    let (planned, planned_event) = created(project, organization, later(), SprintState::Planned);
+    must(repository.create(active, active_event).await);
+    must(repository.create(planned.clone(), planned_event).await);
+    let (started, event) = must(planned.start(new_id(), AccountId::new(new_id()), later()));
+    let before = stored_event_ids().await;
+
+    assert_eq!(
+        must(repository.start(started, 0, event).await),
+        SavedSprintStart::ChangedMeanwhile
+    );
+    assert_eq!(must(repository.find(planned.id()).await), Some(planned));
+    assert_eq!(stored_event_ids().await, before);
+}
+
+pub async fn an_active_sprint_in_another_project_does_not_prevent_a_start<R: SprintRepository>(
+    repository: &R,
+) {
+    let organization = OrganizationId::new(new_id());
+    let active_project = ProjectId::new(new_id());
+    let target_project = ProjectId::new(new_id());
+    let (active, active_event) = created(active_project, organization, now(), SprintState::Active);
+    let (planned, planned_event) =
+        created(target_project, organization, later(), SprintState::Planned);
+    must(repository.create(active, active_event).await);
+    must(repository.create(planned.clone(), planned_event).await);
+    let (started, event) = must(planned.start(new_id(), AccountId::new(new_id()), later()));
+
+    assert_eq!(
+        must(
+            repository
+                .start(started.clone(), planned.revision(), event)
+                .await
+        ),
+        SavedSprintStart::Saved(Box::new(started.clone()))
+    );
+    assert_eq!(must(repository.find(planned.id()).await), Some(started));
 }

@@ -1,6 +1,8 @@
 use ceiba_kernel::IdGenerator;
 use ceiba_planning::application::ports::SprintRepository as _;
-use ceiba_planning::application::{CreateSprint, EditSprint, ListSprints, SprintDraft, SprintEdit};
+use ceiba_planning::application::{
+    CreateSprint, EditSprint, ListSprints, SprintDraft, SprintEdit, SprintStart, StartSprint,
+};
 use ceiba_planning::domain::{
     AccountId, Sprint, SprintEvent, SprintId, SprintState, SprintViolation,
 };
@@ -98,6 +100,28 @@ async fn edit_current(
     .await;
 }
 
+async fn start_sprint(
+    world: &mut PlanningWorld,
+    username: &str,
+    key: &str,
+    sprint_id: SprintId,
+    revision: u64,
+) {
+    let actor = account(world, username);
+    let result = StartSprint::new(&world.sprints, &world.access, &world.clock, &world.ids)
+        .execute(
+            actor,
+            world.organization,
+            project_id(world, key),
+            sprint_id,
+            SprintStart { revision },
+        )
+        .await
+        .map_err(Into::into);
+    world.last_sprint_id = Some(sprint_id);
+    world.last = Some(result);
+}
+
 fn last_error(world: &PlanningWorld) -> &Rejection {
     match &world.last {
         Some(Err(error)) => error,
@@ -186,6 +210,64 @@ async fn created_named_sprint(
     name: String,
 ) {
     create_sprint(world, &username, &key, name, None, None, None).await;
+}
+
+#[given(
+    regex = r#"^que "([^"]+)" creó en el proyecto "([^"]+)" un sprint con nombre "([^"]+)", inicio "([^"]+)" y fin "([^"]+)"$"#
+)]
+async fn created_sprint_with_dates(
+    world: &mut PlanningWorld,
+    username: String,
+    key: String,
+    name: String,
+    start_date: String,
+    end_date: String,
+) {
+    create_sprint(
+        world,
+        &username,
+        &key,
+        name,
+        None,
+        Some(start_date),
+        Some(end_date),
+    )
+    .await;
+}
+
+#[given(expr = "que el proyecto {string} tiene el sprint activo {string} con fechas")]
+async fn project_has_active_sprint(world: &mut PlanningWorld, key: String, name: String) {
+    let sprint = seed_sprint(
+        world,
+        project_id(world, &key),
+        &name,
+        SprintState::Active,
+        timestamp("2026-11-20T10:00:00Z"),
+    )
+    .await;
+    world.last = Some(Ok(sprint.clone()));
+    world.last_sprint_id = Some(sprint.id());
+}
+
+#[given(
+    expr = "que {string} creó en el proyecto {string} un sprint con solo fecha de fin {string}"
+)]
+async fn created_sprint_with_only_end_date(
+    world: &mut PlanningWorld,
+    username: String,
+    key: String,
+    end_date: String,
+) {
+    create_sprint(
+        world,
+        &username,
+        &key,
+        "Sprint sin inicio".to_owned(),
+        None,
+        None,
+        Some(end_date),
+    )
+    .await;
 }
 
 #[given(
@@ -366,6 +448,64 @@ async fn creates_sprint_with_malformed_date(
 }
 
 #[when(
+    regex = r#"^"([^\"]+)" inicia el sprint actual en el proyecto "([^\"]+)" con revisión (\d+)$"#
+)]
+async fn starts_current_sprint(
+    world: &mut PlanningWorld,
+    username: String,
+    key: String,
+    revision: u64,
+) {
+    let sprint_id = current_sprint(world).id();
+    start_sprint(world, &username, &key, sprint_id, revision).await;
+}
+
+#[when(regex = r#"^"([^\"]+)" inicia ese sprint en el proyecto "([^\"]+)" con revisión (\d+)$"#)]
+async fn starts_sprint_from_another_project(
+    world: &mut PlanningWorld,
+    username: String,
+    key: String,
+    revision: u64,
+) {
+    let sprint_id = current_sprint(world).id();
+    start_sprint(world, &username, &key, sprint_id, revision).await;
+}
+
+#[when(expr = "{string} edita el sprint activo quitando la fecha de inicio")]
+async fn edits_active_sprint_without_start_date(world: &mut PlanningWorld, username: String) {
+    let sprint = current_sprint(world).clone();
+    edit_sprint(
+        world,
+        &username,
+        "PC",
+        sprint.id(),
+        sprint.revision(),
+        sprint.name().as_str().to_owned(),
+        sprint.goal().map(|goal| goal.as_str().to_owned()),
+        None,
+        sprint.end_date().map(|date| date.to_string()),
+    )
+    .await;
+}
+
+#[when(expr = "{string} edita el nombre del sprint activo a {string}")]
+async fn edits_active_sprint_name(world: &mut PlanningWorld, username: String, name: String) {
+    let sprint = current_sprint(world).clone();
+    edit_sprint(
+        world,
+        &username,
+        "PC",
+        sprint.id(),
+        sprint.revision(),
+        name,
+        sprint.goal().map(|goal| goal.as_str().to_owned()),
+        sprint.start_date().map(|date| date.to_string()),
+        sprint.end_date().map(|date| date.to_string()),
+    )
+    .await;
+}
+
+#[when(
     regex = r#"^"([^"]+)" edita el sprint con nombre "([^"]+)", revisión (\d+), nuevo nombre "([^"]+)", objetivo "([^"]+)", inicio "([^"]+)" y fin "([^"]+)"$"#
 )]
 #[allow(clippy::too_many_arguments)]
@@ -520,6 +660,26 @@ async fn sprint_has_state(world: &mut PlanningWorld, state: String) {
     assert_eq!(current_sprint(world).state().as_str(), state.to_lowercase());
 }
 
+#[then(expr = "el sprint sigue en estado {string}")]
+async fn sprint_still_has_state(world: &mut PlanningWorld, state: String) {
+    let sprint_id = world
+        .last_sprint_id
+        .unwrap_or_else(|| panic!("no sprint was just started"));
+    let sprint = world
+        .sprints
+        .find(sprint_id)
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("the sprint was not stored"));
+    assert_eq!(sprint.state().as_str(), state.to_lowercase());
+}
+
+#[then(expr = "el sprint tiene el nombre {string} y sigue en estado {string}")]
+async fn sprint_has_name_and_state(world: &mut PlanningWorld, name: String, state: String) {
+    assert_eq!(current_sprint(world).name().as_str(), name);
+    assert_eq!(current_sprint(world).state().as_str(), state.to_lowercase());
+}
+
 #[then(expr = "el sprint no tiene objetivo ni fechas")]
 async fn sprint_has_no_optional_fields(world: &mut PlanningWorld) {
     assert_eq!(current_sprint(world).goal(), None);
@@ -585,6 +745,21 @@ async fn operation_is_rejected_for(world: &mut PlanningWorld, reason: String) {
         "el sprint cambió mientras tanto" => {
             assert_eq!(last_error(world), &Rejection::ChangedMeanwhile)
         }
+        "faltan las fechas del sprint" => assert_eq!(
+            last_error(world),
+            &Rejection::Violation(SprintViolation::DatesRequired)
+        ),
+        "el sprint ya está activo" => assert_eq!(
+            last_error(world),
+            &Rejection::Violation(SprintViolation::SprintAlreadyActive)
+        ),
+        "ya hay otro sprint activo" => {
+            assert_eq!(last_error(world), &Rejection::AnotherSprintActive)
+        }
+        "un sprint activo necesita sus dos fechas" => assert_eq!(
+            last_error(world),
+            &Rejection::Violation(SprintViolation::DatesRequired)
+        ),
         "el sprint no se encuentra" => assert_eq!(last_error(world), &Rejection::SprintNotFound),
         other => panic!("unknown rejection reason {other:?}"),
     }

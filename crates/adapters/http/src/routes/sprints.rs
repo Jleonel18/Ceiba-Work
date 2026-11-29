@@ -3,7 +3,9 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderName, StatusCode};
-use ceiba_planning::application::{CreateSprint, EditSprint, ListSprints, SprintDraft, SprintEdit};
+use ceiba_planning::application::{
+    CreateSprint, EditSprint, ListSprints, SprintDraft, SprintEdit, SprintStart, StartSprint,
+};
 use ceiba_planning::domain::{Sprint, SprintState};
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +43,11 @@ impl From<&Sprint> for SprintResponse {
             updated_at: wire::instant(sprint.updated_at()),
         }
     }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct StartSprintRequest {
+    revision: u64,
 }
 
 #[derive(Serialize)]
@@ -156,4 +163,34 @@ pub(crate) async fn edit<P: PlanningPorts>(
         SprintState::Planned | SprintState::Active
     ));
     Ok(([session::no_store()], Json(SprintResponse::from(&edited))))
+}
+
+/// `POST /organizations/{org}/projects/{project}/sprints/{sprint}/start`.
+pub(crate) async fn start<P: PlanningPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams((organization, project, sprint)): PathParams<(String, String, String)>,
+    JsonBody(request): JsonBody<StartSprintRequest>,
+) -> Result<([(HeaderName, String); 1], Json<SprintResponse>), ApiError> {
+    let (actor, organization, project) =
+        wire::planning_place(&organization, &project, session.account_id)?;
+    let sprint_id = wire::sprint_id(&sprint);
+    let ports = &*state.ports;
+    let started = StartSprint::new(
+        ports.sprints(),
+        ports.planning_access(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(
+        actor,
+        organization,
+        project,
+        sprint_id,
+        SprintStart {
+            revision: request.revision,
+        },
+    )
+    .await?;
+    Ok(([session::no_store()], Json(SprintResponse::from(&started))))
 }

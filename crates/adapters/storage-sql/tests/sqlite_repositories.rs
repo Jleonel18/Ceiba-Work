@@ -2088,6 +2088,136 @@ async fn sprint_an_old_revision_saves_nothing() {
     .await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_a_start_saves_the_active_sprint_with_its_event() {
+    let database = TestDatabase::create().await;
+    sprint_contract::a_start_saves_the_active_sprint_with_its_event(
+        &database.storage.sprints(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_an_old_start_revision_saves_nothing() {
+    let database = TestDatabase::create().await;
+    sprint_contract::an_old_start_revision_saves_nothing(
+        &database.storage.sprints(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_another_active_sprint_prevents_a_start() {
+    let database = TestDatabase::create().await;
+    sprint_contract::another_active_sprint_prevents_a_start(
+        &database.storage.sprints(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_an_old_start_revision_is_reported_before_another_active_sprint() {
+    let database = TestDatabase::create().await;
+    sprint_contract::an_old_start_revision_is_reported_before_another_active_sprint(
+        &database.storage.sprints(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_an_active_sprint_in_another_project_does_not_prevent_a_start() {
+    let database = TestDatabase::create().await;
+    sprint_contract::an_active_sprint_in_another_project_does_not_prevent_a_start(
+        &database.storage.sprints(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_the_active_sprint_index_reports_its_sqlite_conflict_message() {
+    use ceiba_planning::application::ports::{SavedSprintStart, SprintRepository};
+    use ceiba_planning::domain::{
+        AccountId, OrganizationId, ProjectId, Sprint, SprintAttributes, SprintCreation, SprintId,
+    };
+
+    let database = TestDatabase::create().await;
+    let repository = database.storage.sprints();
+    let project = ProjectId::new(Id::new_v7(Timestamp::UNIX_EPOCH));
+    let organization = OrganizationId::new(Id::new_v7(Timestamp::UNIX_EPOCH));
+    let actor = AccountId::new(Id::new_v7(Timestamp::UNIX_EPOCH));
+    let now = Timestamp::parse_rfc3339("2026-11-20T10:00:00Z").unwrap();
+    let (active, active_event) = Sprint::create(
+        SprintId::new(Id::new_v7(Timestamp::UNIX_EPOCH)),
+        organization,
+        project,
+        SprintAttributes {
+            name: "Sprint activo",
+            goal: None,
+            start_date: Some("2026-12-01"),
+            end_date: Some("2026-12-14"),
+        },
+        SprintCreation {
+            event_id: Id::new_v7(Timestamp::UNIX_EPOCH),
+            actor,
+            now,
+        },
+    )
+    .unwrap();
+    let (planned, planned_event) = Sprint::create(
+        SprintId::new(Id::new_v7(Timestamp::UNIX_EPOCH)),
+        organization,
+        project,
+        SprintAttributes {
+            name: "Sprint planificado",
+            goal: None,
+            start_date: Some("2026-12-15"),
+            end_date: Some("2026-12-28"),
+        },
+        SprintCreation {
+            event_id: Id::new_v7(Timestamp::UNIX_EPOCH),
+            actor,
+            now,
+        },
+    )
+    .unwrap();
+    repository
+        .create(active.clone(), active_event)
+        .await
+        .unwrap();
+    repository
+        .create(planned.clone(), planned_event)
+        .await
+        .unwrap();
+    let later = Timestamp::parse_rfc3339("2026-11-21T10:00:00Z").unwrap();
+    let (started, event) = active.start(Id::new_v7(later), actor, later).unwrap();
+    assert!(matches!(
+        repository
+            .start(started, active.revision(), event)
+            .await
+            .unwrap(),
+        SavedSprintStart::Saved(_)
+    ));
+
+    let path = database.directory.path().join("ceiba.db");
+    let pool = SqlitePool::connect_with(SqliteConnectOptions::new().filename(path))
+        .await
+        .unwrap();
+    let error = sqlx::query("UPDATE sprint SET state = 'active' WHERE id = ?1")
+        .bind(planned.id().as_id().to_string())
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.as_database_error().unwrap().message(),
+        "UNIQUE constraint failed: sprint.project_id"
+    );
+    pool.close().await;
+}
+
 // The issue repository and the decisions about statuses being removed (E4-1, D40, D42).
 
 #[tokio::test(flavor = "multi_thread")]

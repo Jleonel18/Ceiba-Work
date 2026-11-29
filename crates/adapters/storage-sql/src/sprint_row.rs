@@ -80,3 +80,11 @@ pub(crate) fn sprint_from_columns(columns: SprintColumns) -> Result<Sprint, Stor
         columns.updated_at,
     ))
 }
+
+/// Whether a unique violation is about the one-active-sprint index (E6-2).
+/// PostgreSQL names the index; SQLite only lists its columns, so its message
+/// must match exactly, or another unique index over `project_id` would pass.
+pub(crate) fn is_active_sprint_conflict(error: &dyn sqlx::error::DatabaseError) -> bool {
+    error.constraint() == Some("sprint_one_active_per_project")
+        || error.message() == "UNIQUE constraint failed: sprint.project_id"
+}

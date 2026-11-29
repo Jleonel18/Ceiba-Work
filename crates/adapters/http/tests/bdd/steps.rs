@@ -20,7 +20,8 @@ use ceiba_kernel::{Clock, Id, IdGenerator, Language, Timestamp};
 use ceiba_planning::application::ports::SprintRepository;
 use ceiba_planning::domain::{
     AccountId as PlanningAccountId, OrganizationId as PlanningOrganizationId,
-    ProjectId as PlanningProjectId, Sprint, SprintEvent, SprintId, SprintName, SprintState,
+    ProjectId as PlanningProjectId, Sprint, SprintDate, SprintEvent, SprintId, SprintName,
+    SprintState,
 };
 use ceiba_projects::domain::{ProjectCode, ProjectEvent};
 use cucumber::gherkin::Step;
@@ -3104,6 +3105,21 @@ async fn edit_sprint(
     send_from(world, username, call).await
 }
 
+async fn start_sprint(
+    world: &mut HttpWorld,
+    username: &str,
+    key: &str,
+    name: &str,
+    revision: u64,
+) -> Answer {
+    let path = format!("{}/start", sprint_path(world, key, name));
+    let call = Call {
+        body: Some(json!({ "revision": revision })),
+        ..Call::new(Method::POST, path)
+    };
+    send_from(world, username, call).await
+}
+
 #[given(
     expr = "que el proyecto {string} tiene un sprint planificado llamado {string} con inicio {string} y fin {string}"
 )]
@@ -3205,6 +3221,52 @@ async fn project_has_closed_sprint(world: &mut HttpWorld, key: String, name: Str
     world.sprint_ids.insert(name, sprint_id.as_id().to_string());
 }
 
+#[given(expr = "que el proyecto {string} tiene el sprint activo {string} con fechas")]
+async fn project_has_active_sprint(world: &mut HttpWorld, key: String, name: String) {
+    let organization = PlanningOrganizationId::new(organization(world).parse().unwrap());
+    let project = PlanningProjectId::new(
+        world
+            .projects
+            .get(&key)
+            .expect("the project exists")
+            .parse()
+            .unwrap(),
+    );
+    let actor = PlanningAccountId::new(account_id_text(world, "luis").await.parse().unwrap());
+    let sprint_id = SprintId::new(world.ports.ids.generate());
+    let event_id = world.ports.ids.generate();
+    let now = world.ports.clock.now();
+    let sprint_name = SprintName::new(&name).unwrap();
+    let start_date = SprintDate::parse("2026-12-01").unwrap();
+    let end_date = SprintDate::parse("2026-12-14").unwrap();
+    let sprint = Sprint::restore(
+        sprint_id,
+        organization,
+        project,
+        sprint_name.clone(),
+        None,
+        Some(start_date),
+        Some(end_date),
+        SprintState::Active,
+        1,
+        now,
+        now,
+    );
+    let event = SprintEvent::SprintCreated {
+        event_id,
+        organization_id: organization,
+        project_id: project,
+        sprint_id,
+        name: sprint_name,
+        start_date: Some(start_date),
+        end_date: Some(end_date),
+        account_id: actor,
+        occurred_at: now,
+    };
+    world.ports.sprints.create(sprint, event).await.unwrap();
+    world.sprint_ids.insert(name, sprint_id.as_id().to_string());
+}
+
 #[when(regex = r#"^"([^\"]+)" crea en el proyecto "([^\"]+)" un sprint con el cuerpo (.+)$"#)]
 async fn creates_sprint(world: &mut HttpWorld, username: String, key: String, body: String) {
     world.last = Some(create_sprint(world, &username, &key, &body).await);
@@ -3285,6 +3347,84 @@ async fn edits_sprint_with_invalid_id(
         ..Call::new(Method::PUT, format!("{}/{}", sprints_path(world, &key), id))
     };
     world.last = Some(send_from(world, &username, call).await);
+}
+
+#[when(expr = "{string} inicia el sprint {string} en el proyecto {string} con revisión {int}")]
+async fn starts_sprint(
+    world: &mut HttpWorld,
+    username: String,
+    name: String,
+    key: String,
+    revision: u64,
+) {
+    world.last = Some(start_sprint(world, &username, &key, &name, revision).await);
+}
+
+#[when(expr = "{string} inicia en el proyecto {string} el sprint de {string} con revisión {int}")]
+async fn starts_sprint_from_another_project(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    other_key: String,
+    revision: u64,
+) {
+    let id = world
+        .sprint_ids
+        .get("Sprint WEB")
+        .unwrap_or_else(|| panic!("no sprint in {other_key:?}"));
+    let call = Call {
+        body: Some(json!({ "revision": revision })),
+        ..Call::new(
+            Method::POST,
+            format!("{}/{id}/start", sprints_path(world, &key)),
+        )
+    };
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[when(expr = "{string} inicia en el proyecto {string} el sprint con identificador {string}")]
+async fn starts_sprint_with_invalid_id(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    id: String,
+) {
+    let call = Call {
+        body: Some(json!({ "revision": 1 })),
+        ..Call::new(
+            Method::POST,
+            format!("{}/{id}/start", sprints_path(world, &key)),
+        )
+    };
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[when(expr = "{string} inicia el sprint {string} en el proyecto {string} sin enviar revisión")]
+async fn starts_sprint_without_revision(
+    world: &mut HttpWorld,
+    username: String,
+    name: String,
+    key: String,
+) {
+    let path = format!("{}/start", sprint_path(world, &key, &name));
+    let call = Call {
+        body: Some(json!({})),
+        ..Call::new(Method::POST, path)
+    };
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[when(expr = "{string} edita el sprint activo en el proyecto {string} con fechas ausentes")]
+async fn edits_active_sprint_without_dates(world: &mut HttpWorld, username: String, key: String) {
+    let answer = edit_sprint(
+        world,
+        &username,
+        &key,
+        "Sprint 1",
+        r#"{"revision":1,"name":"Sprint 1","goal":null,"start_date":null,"end_date":null}"#,
+    )
+    .await;
+    world.last = Some(answer);
 }
 
 #[then("el sprint de la respuesta tiene todos los campos previstos")]

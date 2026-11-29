@@ -95,7 +95,7 @@ pub struct OpenedProject {
     pub role: ProjectRole,
 }
 
-/// A sprint as the API gives it (E6-1). The interface keeps its identifiers
+/// A sprint as the API gives it (E6-1, E6-2). The interface keeps its identifiers
 /// opaque and its civil dates as `YYYY-MM-DD` text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SprintState {
@@ -700,6 +700,16 @@ pub trait Gateway {
         project: &ProjectId,
         sprint: &str,
         edit: &SprintEdit,
+    ) -> Result<Sprint, GatewayError>;
+
+    /// `POST /organizations/{org}/projects/{project}/sprints/{sprint}/start`
+    /// (E6-2): starts the sprint at the revision shown in the list.
+    async fn start_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &str,
+        revision: u64,
     ) -> Result<Sprint, GatewayError>;
 
     /// `GET /organizations/{org}/projects/{project}/issues` (E4-1, D43):

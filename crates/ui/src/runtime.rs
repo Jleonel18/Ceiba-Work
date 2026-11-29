@@ -158,6 +158,14 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                 .edit_sprint(&organization, &project, &sprint, &edit)
                 .await,
         ),
+        Command::StartSprint(ticket, organization, project, sprint, revision) => {
+            Msg::SprintStarted(
+                ticket,
+                gateway
+                    .start_sprint(&organization, &project, &sprint, revision)
+                    .await,
+            )
+        }
         Command::LoadIssues(ticket, organization, project) => {
             Msg::IssuesLoaded(ticket, gateway.list_issues(&organization, &project).await)
         }

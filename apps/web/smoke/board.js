@@ -211,6 +211,16 @@ async function inViewport(page, selector, tag) {
     check(await page.inputValue('#sprint-start') === '2026-12-01' && await page.inputValue('#sprint-end') === '2026-12-14', `${tag}: the dates survive editing`);
     await page.keyboard.press('Escape');
     await page.waitForSelector('dialog[open]', { state: 'detached' });
+    await editedSprint.getByRole('button', { name: 'Iniciar' }).click();
+    await page.waitForSelector('dialog[open] #sprint-start-title');
+    const startDialog = page.locator('dialog[open]');
+    check((await startDialog.innerText()).includes(`${key} Sprint editado`), `${tag}: start confirmation names the sprint`);
+    check(!(await startDialog.locator('.sprint-dates').innerText()).includes('2026-12-01'), `${tag}: start confirmation formats the dates like the list`);
+    await startDialog.getByRole('button', { name: 'Iniciar sprint' }).click();
+    await page.waitForSelector('dialog[open] #sprint-start-title', { state: 'detached' });
+    await page.waitForFunction((name) => [...document.querySelectorAll('.sprint-card')].some((card) =>
+      card.querySelector('h3')?.textContent === name && card.querySelector('.sprint-state')?.textContent === 'Activo'), `${key} Sprint editado`);
+    check((await editedSprint.locator('.sprint-state').innerText()) === 'Activo', `${tag}: the started sprint is active`);
 
     await page.locator('.ptabs a', { hasText: 'Tablero' }).click();
     await page.waitForSelector('.kcol[data-status]');

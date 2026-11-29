@@ -5,7 +5,7 @@ use ceiba_kernel::{Clock, IdGenerator, Timestamp, UuidV7Generator};
 use ceiba_planning::application::ports::{
     PlanningAction, ProjectAccess, ProjectPermission, SprintRepository as _, StorageError,
 };
-use ceiba_planning::domain::{AccountId, OrganizationId, ProjectId, Sprint, SprintEvent};
+use ceiba_planning::domain::{AccountId, OrganizationId, ProjectId, Sprint, SprintEvent, SprintId};
 use ceiba_planning::testing::InMemorySprintRepository;
 use cucumber::World;
 
@@ -107,6 +107,7 @@ pub enum Rejection {
     SprintNotFound,
     Violation(ceiba_planning::domain::SprintViolation),
     ChangedMeanwhile,
+    AnotherSprintActive,
     Storage,
 }
 
@@ -136,6 +137,21 @@ impl From<ceiba_planning::application::EditSprintError> for Rejection {
     }
 }
 
+impl From<ceiba_planning::application::StartSprintError> for Rejection {
+    fn from(error: ceiba_planning::application::StartSprintError) -> Self {
+        use ceiba_planning::application::StartSprintError as E;
+        match error {
+            E::NotAllowed => Self::NotAllowed,
+            E::NotFound => Self::NotFound,
+            E::SprintNotFound => Self::SprintNotFound,
+            E::Violation(violation) => Self::Violation(violation),
+            E::ChangedMeanwhile => Self::ChangedMeanwhile,
+            E::AnotherSprintActive => Self::AnotherSprintActive,
+            E::Storage(_) => Self::Storage,
+        }
+    }
+}
+
 impl From<ceiba_planning::application::ListSprintsError> for Rejection {
     fn from(error: ceiba_planning::application::ListSprintsError) -> Self {
         use ceiba_planning::application::ListSprintsError as E;
@@ -157,6 +173,7 @@ pub struct PlanningWorld {
     pub accounts: HashMap<String, AccountId>,
     pub projects: HashMap<String, ProjectId>,
     pub last: Option<Result<Sprint, Rejection>>,
+    pub last_sprint_id: Option<SprintId>,
     pub listed: Option<Result<Vec<Sprint>, Rejection>>,
 }
 
@@ -173,6 +190,7 @@ impl Default for PlanningWorld {
             accounts: HashMap::new(),
             projects: HashMap::new(),
             last: None,
+            last_sprint_id: None,
             listed: None,
         }
     }
@@ -219,8 +237,13 @@ pub async fn seed_sprint(
     name: &str,
     state: ceiba_planning::domain::SprintState,
     created_at: Timestamp,
-) {
+) -> Sprint {
     let actor = world.accounts.values().next().copied().unwrap();
+    let (start_date, end_date) = if state == ceiba_planning::domain::SprintState::Active {
+        (Some("2026-12-01"), Some("2026-12-14"))
+    } else {
+        (None, None)
+    };
     let (created, event) = Sprint::create(
         ceiba_planning::domain::SprintId::new(world.ids.generate()),
         world.organization,
@@ -228,8 +251,8 @@ pub async fn seed_sprint(
         ceiba_planning::domain::SprintAttributes {
             name,
             goal: None,
-            start_date: None,
-            end_date: None,
+            start_date,
+            end_date,
         },
         ceiba_planning::domain::SprintCreation {
             event_id: world.ids.generate(),
@@ -251,7 +274,8 @@ pub async fn seed_sprint(
         created.created_at(),
         created.updated_at(),
     );
-    world.sprints.create(sprint, event).await.unwrap();
+    world.sprints.create(sprint.clone(), event).await.unwrap();
+    sprint
 }
 
 pub fn timestamp(text: &str) -> Timestamp {

@@ -4,7 +4,9 @@ use super::{App, Command, Screen, Ticket};
 use crate::gateway::{GatewayError, NewSprint, Sprint, SprintEdit};
 use crate::screens::account::Loadable;
 use crate::screens::project::ProjectView;
-use crate::screens::sprints::{SprintForm, SprintFormError, SprintFormNotice};
+use crate::screens::sprints::{
+    SprintForm, SprintFormError, SprintFormNotice, SprintStartConfirmation, SprintStartNotice,
+};
 
 impl App {
     pub(super) fn load_sprints(&mut self) -> Vec<Command> {
@@ -79,13 +81,14 @@ impl App {
         let Some(page) = self.project_page_mut() else {
             return Vec::new();
         };
-        if !page.manages_planning() || page.sprint_form.is_some() {
+        if !page.manages_planning() || page.sprint_form.is_some() || page.sprint_start.is_some() {
             return Vec::new();
         }
         let Loadable::Loaded(sprints) = &page.sprints else {
             return Vec::new();
         };
         let name = format!("{} Sprint {}", page.project.key, sprints.len() + 1);
+        page.sprint_notice = None;
         page.sprint_form = Some(SprintForm::create(name));
         Vec::new()
     }
@@ -94,7 +97,7 @@ impl App {
         let Some(page) = self.project_page_mut() else {
             return Vec::new();
         };
-        if !page.manages_planning() || page.sprint_form.is_some() {
+        if !page.manages_planning() || page.sprint_form.is_some() || page.sprint_start.is_some() {
             return Vec::new();
         }
         let Some(sprint) = page
@@ -104,8 +107,75 @@ impl App {
         else {
             return Vec::new();
         };
+        page.sprint_notice = None;
         page.sprint_form = Some(SprintForm::edit(sprint));
         Vec::new()
+    }
+
+    pub(super) fn open_start_sprint(&mut self, sprint_id: &str) -> Vec<Command> {
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        if !page.can_start_sprint(sprint_id)
+            || page.sprint_form.is_some()
+            || page.sprint_start.is_some()
+        {
+            return Vec::new();
+        }
+        let Some(sprint) = page
+            .sprints
+            .loaded()
+            .and_then(|sprints| sprints.iter().find(|sprint| sprint.id == sprint_id))
+        else {
+            return Vec::new();
+        };
+        page.sprint_notice = None;
+        page.sprint_start = Some(SprintStartConfirmation::new(sprint));
+        Vec::new()
+    }
+
+    pub(super) fn close_sprint_start(&mut self) -> Vec<Command> {
+        if let Some(page) = self.project_page_mut()
+            && !page
+                .sprint_start
+                .as_ref()
+                .is_some_and(SprintStartConfirmation::is_sending)
+        {
+            page.sprint_start = None;
+        }
+        Vec::new()
+    }
+
+    pub(super) fn start_sprint(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        if !page.manages_planning() {
+            return Vec::new();
+        }
+        let project = page.project.id.clone();
+        let Some(confirmation) = page.sprint_start.as_mut() else {
+            return Vec::new();
+        };
+        if confirmation.is_sending() {
+            return Vec::new();
+        }
+        let sprint = confirmation.sprint.id.clone();
+        let revision = confirmation.sprint.revision;
+        confirmation.pending = Some(ticket);
+        page.sprint_notice = None;
+        self.sent_sprint_starts.push((ticket, project.clone()));
+        vec![Command::StartSprint(
+            ticket,
+            organization,
+            project,
+            sprint,
+            revision,
+        )]
     }
 
     pub(super) fn edit_sprint_form(&mut self, edit: impl FnOnce(&mut SprintForm)) -> Vec<Command> {
@@ -201,6 +271,102 @@ impl App {
         self.sprint_saved(ticket, answer)
     }
 
+    pub(super) fn sprint_started(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<Sprint, GatewayError>,
+    ) -> Vec<Command> {
+        let sent = self
+            .sent_sprint_starts
+            .iter()
+            .position(|(asked, _)| *asked == ticket)
+            .map(|index| self.sent_sprint_starts.remove(index).1);
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let owned = self
+            .project_page_mut()
+            .and_then(|page| page.sprint_start.as_ref())
+            .is_some_and(|confirmation| confirmation.pending == Some(ticket));
+        if !owned {
+            return match sent {
+                Some(project)
+                    if answer.is_ok()
+                        || answer.as_ref().is_err_and(GatewayError::outcome_unknown) =>
+                {
+                    self.reload_sprints_if_open(&project, ticket)
+                }
+                _ => Vec::new(),
+            };
+        }
+        match answer {
+            Ok(_) => {
+                if let Some(page) = self.project_page_mut() {
+                    page.sprint_start = None;
+                    page.sprint_notice = None;
+                }
+                self.load_sprints()
+            }
+            Err(error) if error.outcome_unknown() => {
+                if let Some(page) = self.project_page_mut() {
+                    page.sprint_start = None;
+                    page.sprint_notice = Some(SprintStartNotice::Unreachable);
+                }
+                self.load_sprints()
+            }
+            Err(error) => self.sprint_start_rejected(error),
+        }
+    }
+
+    fn sprint_start_rejected(&mut self, error: GatewayError) -> Vec<Command> {
+        if let Some(page) = self.project_page_mut() {
+            page.sprint_start = None;
+        }
+        match error.code() {
+            Some("sprint_dates_required") => {
+                self.set_sprint_start_notice(SprintStartNotice::DatesRequired);
+                self.load_sprints()
+            }
+            Some("another_sprint_active") => {
+                self.set_sprint_start_notice(SprintStartNotice::AnotherSprintActive);
+                self.load_sprints()
+            }
+            Some("sprint_already_active") => {
+                self.set_sprint_start_notice(SprintStartNotice::AlreadyActive);
+                self.load_sprints()
+            }
+            Some("changed_meanwhile") => {
+                self.set_sprint_start_notice(SprintStartNotice::ChangedMeanwhile);
+                self.load_sprints()
+            }
+            Some("sprint_closed") => {
+                self.set_sprint_start_notice(SprintStartNotice::Closed);
+                self.load_sprints()
+            }
+            Some("not_allowed") => self.refresh_project(),
+            Some("project_not_found") => {
+                self.screen = Screen::Project(ProjectView::NotFound);
+                Vec::new()
+            }
+            Some("sprint_not_found") => {
+                self.set_sprint_start_notice(SprintStartNotice::Unexpected);
+                self.load_sprints()
+            }
+            Some(_) | None => {
+                self.set_sprint_start_notice(SprintStartNotice::Unexpected);
+                Vec::new()
+            }
+        }
+    }
+
+    fn set_sprint_start_notice(&mut self, notice: SprintStartNotice) {
+        if let Some(page) = self.project_page_mut() {
+            page.sprint_notice = Some(notice);
+        }
+    }
+
     fn sprint_saved(
         &mut self,
         ticket: Ticket,
@@ -269,7 +435,8 @@ impl App {
                 | "sprint_name_too_long"
                 | "sprint_goal_too_long"
                 | "sprint_dates_reversed"
-                | "sprint_date_malformed",
+                | "sprint_date_malformed"
+                | "sprint_dates_required",
             ) => {
                 form.error = SprintFormError::of(error.code());
                 Vec::new()
