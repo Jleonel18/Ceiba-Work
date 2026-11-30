@@ -189,6 +189,39 @@ impl ProjectPage {
         self.project.role != ProjectRole::ReadOnly
     }
 
+    /// Whether a card of the board may be dragged (E5-4, D54): whoever may
+    /// write in the project, one move at a time.
+    pub fn can_drag_cards(&self) -> bool {
+        self.writes() && self.board.may_move_cards()
+    }
+
+    /// «Subir» in the panel of the issue (E5-4, D54): not on the first card
+    /// of its column.
+    pub fn can_move_up(&self) -> bool {
+        self.can_reorder_panel_issue(false)
+    }
+
+    /// «Bajar» in the panel of the issue (E5-4, D54): not on the last card
+    /// of its column.
+    pub fn can_move_down(&self) -> bool {
+        self.can_reorder_panel_issue(true)
+    }
+
+    /// Like the status selector (E4-3): whoever may write, while nothing
+    /// else of the issue is on its way, it is not being edited nor its
+    /// deletion confirmed, and no other move is on its way.
+    fn can_reorder_panel_issue(&self, below: bool) -> bool {
+        let Some(panel) = self.board.panel() else {
+            return false;
+        };
+        self.writes()
+            && self.board.may_move_cards()
+            && !panel.is_busy()
+            && !panel.is_editing()
+            && !panel.is_confirming_delete()
+            && self.board.neighbour(panel.issue(), below).is_some()
+    }
+
     /// Members and admins manage planning; read-only members only view it.
     pub fn manages_planning(&self) -> bool {
         self.writes()

@@ -7,6 +7,15 @@
 // screen, and that dragging, moving from the menu, adding and renaming a
 // column, and creating and editing a sprint work against the real server.
 //
+// The cards (E5-4, D54): on the computer, the mouse drags a card to another
+// column and within its column (both survive a reload), dropping in the same
+// place sends nothing, Escape puts the card back and a plain click opens the
+// panel; on the phone, a real finger (CDP touch input) that holds a card
+// lifts it and drags it without scrolling the board, while a quick swipe
+// lifts nothing and scrolls it; in the panel, «Subir» and «Bajar» move
+// the card one place, the ends are `aria-disabled`, and on the phone both
+// buttons are at least 44 × 44 px.
+//
 // Needs a server on a new, empty database, serving the built interface:
 //
 //   (cd apps/web && trunk build)
@@ -30,6 +39,87 @@ async function settled(page) {
 
 async function names(page) {
   return page.$$eval('.kcol[data-status] h3', (hs) => hs.map((h) => h.textContent.trim()));
+}
+
+// The keys of the cards of a column, in order.
+const column = (page, name) => page.locator(`.kcol[aria-label^="${name}"]`);
+const keysOf = (page, name) => column(page, name).locator('.card .key').allInnerTexts();
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Waits until the cards are not waiting for the server and the board is quiet.
+async function cardsSettled(page) {
+  await page.waitForFunction(() => !document.querySelector('.card.waiting') && !document.querySelector('.kanban.dragging'));
+  await page.waitForLoadState('networkidle');
+}
+
+async function reloaded(page, count) {
+  await page.reload();
+  await page.waitForFunction((n) => document.querySelectorAll('.card').length === n, count);
+}
+
+// A mouse drag: press on `card`, move past the slop, then to `to`. It leaves
+// the button down when `release` is false.
+async function mouseDrag(page, card, to, { release = true } = {}) {
+  const from = await card.boundingBox();
+  const x = from.x + from.width / 2;
+  const y = from.y + from.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 8, { steps: 2 });
+  await page.mouse.move(to.x, to.y, { steps: 10 });
+  if (release) await page.mouse.up();
+}
+
+// A real finger on the card `key`, through the browser's own touch input
+// (CDP), so the browser decides whether the board scrolls: the handlers see
+// the pointer events and `touchmove` it makes, and a drag must stop the
+// board from scrolling. The card's column is brought to the left edge, and
+// the finger ends in the part of `targetName` that peeks in at the right,
+// short of the edge where a drag scrolls the board (EDGE, 48 px).
+// `hold` is how long it rests first; `swipe` moves it left instead, to
+// scroll the board; `end` is `touchEnd` or `touchCancel`.
+async function touchDrag(page, key, targetName, { hold, swipe = false, end = 'touchEnd' }) {
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+  const card = page.locator(`.card[aria-label^="${key} "]`);
+  const scrolled = () => page.$eval('.kanban', (board) => board.scrollLeft);
+  // A swipe before may still be gliding or snapping: the board must be
+  // still before the card is measured and touched.
+  const still = async () => {
+    let last = await scrolled();
+    for (let quiet = 0; quiet < 3;) {
+      await page.waitForTimeout(100);
+      const now = await scrolled();
+      quiet = now === last ? quiet + 1 : 0;
+      last = now;
+    }
+  };
+  await still();
+  await card.evaluate((el) => el.closest('.kcol').scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'instant' }));
+  await still();
+  const scrollBefore = await scrolled();
+  const c = await card.boundingBox();
+  const x = c.x + c.width / 2;
+  const y = c.y + Math.min(c.height / 2, 24);
+  const t = await column(page, targetName).boundingBox();
+  const kb = await page.locator('.kanban').boundingBox();
+  const edge = kb.x + kb.width - 48;
+  const tx = swipe ? x - 160 : (t.x + Math.min(edge, t.x + t.width)) / 2;
+  const ty = swipe ? y : t.y + 100;
+  const aimed = swipe || (tx > t.x && tx < edge);
+  await touch('touchStart', [{ x, y, id: 1 }]);
+  await page.waitForTimeout(hold);
+  for (let i = 1; i <= 8; i += 1) {
+    await touch('touchMove', [{ x: x + ((tx - x) * i) / 8, y: y + ((ty - y) * i) / 8, id: 1 }]);
+  }
+  const state = await page.evaluate(() => ({
+    lifted: document.querySelectorAll('.card.lifted').length,
+    dragging: document.querySelector('.kanban.dragging') !== null,
+  }));
+  await touch(end, []);
+  await cdp.detach();
+  await page.waitForTimeout(400);
+  return { ...state, aimed, scrolled: (await scrolled()) !== scrollBefore };
 }
 
 async function noPageScroll(page, tag) {
@@ -172,6 +262,143 @@ async function inViewport(page, selector, tag) {
     check(page.url().endsWith(`/projects/${project}/members`), `${tag}: «Miembros» has its own address`);
     await page.locator('.ptabs a', { hasText: 'Tablero' }).click();
     await page.waitForSelector('.kcol[data-status]');
+
+    // The cards of the board (E5-4, D54): four issues in the first column.
+    const puts = [];
+    page.on('request', (req) => { if (req.method() === 'PUT' && /\/issues\/[^/]+\/status$/.test(req.url())) puts.push(req.url()); });
+    for (let n = 1; n <= 4; n += 1) {
+      await page.getByRole('button', { name: 'Nueva tarea' }).click();
+      await page.waitForSelector('dialog[open] #issue-title-input');
+      await page.fill('#issue-title-input', `Tarjeta ${n}`);
+      await page.locator('dialog[open] button[type=submit]').click();
+      await page.waitForSelector('dialog[open]', { state: 'detached' });
+      await page.waitForFunction((count) => document.querySelectorAll('.card').length === count, n);
+    }
+    const all = [1, 2, 3, 4].map((n) => `${key}-${n}`);
+    check(same(await keysOf(page, 'Por hacer'), all), `${tag}: four cards in «Por hacer» (${await keysOf(page, 'Por hacer')})`);
+    check(await page.locator('.card.draggable[aria-describedby="card-help"][aria-roledescription]').count() === 4, `${tag}: the cards of a writer are draggable and described`);
+    const cardOf = (k) => page.locator(`.card[aria-label^="${k} "]`);
+
+    if (tag === 'computer') {
+      // To another column, with the gap drawn while dragging.
+      const doing = await column(page, 'Haciendo').boundingBox();
+      const intoDoing = { x: doing.x + doing.width / 2, y: doing.y + 120 };
+      await mouseDrag(page, cardOf(all[0]), intoDoing, { release: false });
+      check(await page.locator('.card.lifted').count() === 1, `${tag}: the dragged card is lifted`);
+      check(await page.locator('.kanban.dragging').count() === 1, `${tag}: the board shows it is dragging`);
+      check(await column(page, 'Haciendo').locator('.kcol-body.gap-end').count() === 1, `${tag}: the empty column draws the gap at its end`);
+      await page.screenshot({ path: `${OUT}/${tag}-card-dragging.png` });
+      await page.mouse.up();
+      await cardsSettled(page);
+      check(same(await keysOf(page, 'Haciendo'), [all[0]]) && same(await keysOf(page, 'Por hacer'), all.slice(1)), `${tag}: dragging a card to another column moves it`);
+      await reloaded(page, 4);
+      check(same(await keysOf(page, 'Haciendo'), [all[0]]) && same(await keysOf(page, 'Por hacer'), all.slice(1)), `${tag}: the card stays in its new column after a reload`);
+
+      // Within its column: the last card above the first.
+      const first = await cardOf(all[1]).boundingBox();
+      await mouseDrag(page, cardOf(all[3]), { x: first.x + first.width / 2, y: first.y + 4 }, { release: false });
+      check(await page.locator(`.card.gap-above[aria-label^="${all[1]} "]`).count() === 1, `${tag}: the gap is drawn above the card it would land over`);
+      await page.mouse.up();
+      await cardsSettled(page);
+      const reordered = [all[3], all[1], all[2]];
+      check(same(await keysOf(page, 'Por hacer'), reordered), `${tag}: dragging within the column reorders it (${await keysOf(page, 'Por hacer')})`);
+      await reloaded(page, 4);
+      check(same(await keysOf(page, 'Por hacer'), reordered), `${tag}: the new order survives a reload`);
+
+      // The same place: nothing is sent.
+      let before = puts.length;
+      const own = await cardOf(all[1]).boundingBox();
+      await mouseDrag(page, cardOf(all[1]), { x: own.x + own.width / 2, y: own.y + own.height / 2 + 10 });
+      await cardsSettled(page);
+      check(puts.length === before, `${tag}: dropping in the same place sends no request`);
+      check(same(await keysOf(page, 'Por hacer'), reordered), `${tag}: dropping in the same place changes nothing`);
+
+      // Escape puts the card back.
+      before = puts.length;
+      await mouseDrag(page, cardOf(all[2]), intoDoing, { release: false });
+      check(await page.locator('.card.lifted').count() === 1, `${tag}: a card is lifted before Escape`);
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await cardsSettled(page);
+      check(await page.locator('.card.lifted').count() === 0 && await page.locator('.kanban.dragging').count() === 0, `${tag}: Escape ends the drag`);
+      check(puts.length === before && same(await keysOf(page, 'Por hacer'), reordered), `${tag}: Escape sends nothing and the card is back`);
+
+      // A plain click opens the panel, a dragged card does not.
+      await cardOf(all[1]).click();
+      await page.waitForSelector('dialog[open] #issue-status');
+      check(await page.locator('dialog[open] #issue-status').count() === 1, `${tag}: a plain click on a card opens the panel`);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('dialog[open]', { state: 'detached' });
+    }
+
+    if (tag === 'phone') {
+      // A quick swipe, without holding, lifts nothing: the board scrolls.
+      let before = puts.length;
+      let state = await touchDrag(page, all[0], 'Haciendo', { hold: 30, swipe: true });
+      check(state.lifted === 0 && !state.dragging, `${tag}: a quick swipe does not lift a card`);
+      check(state.scrolled, `${tag}: a quick swipe scrolls the board`);
+      check(await page.locator('.card.lifted').count() === 0, `${tag}: no card is lifted after the swipe`);
+      check(puts.length === before && same(await keysOf(page, 'Por hacer'), all), `${tag}: the swipe moves nothing`);
+      // A finger that holds, then moves, drags the card to another column,
+      // and the board does not scroll under it.
+      state = await touchDrag(page, all[0], 'Haciendo', { hold: 350 });
+      check(state.aimed, `${tag}: the finger ends inside «Haciendo», short of the edge`);
+      check(state.lifted === 1 && state.dragging, `${tag}: a long press lifts the card`);
+      check(!state.scrolled, `${tag}: dragging a card does not scroll the board`);
+      await cardsSettled(page);
+      check(same(await keysOf(page, 'Haciendo'), [all[0]]) && same(await keysOf(page, 'Por hacer'), all.slice(1)), `${tag}: a long press and a move drags the card to another column`);
+      await reloaded(page, 4);
+      check(same(await keysOf(page, 'Haciendo'), [all[0]]), `${tag}: the touch move survives a reload`);
+      // A cancelled touch puts a lifted card back.
+      before = puts.length;
+      state = await touchDrag(page, all[1], 'Haciendo', { hold: 350, end: 'touchCancel' });
+      await cardsSettled(page);
+      check(state.lifted === 1 && await page.locator('.card.lifted').count() === 0 && puts.length === before, `${tag}: a cancelled touch puts the card back`);
+    }
+
+    // «Subir» and «Bajar» in the panel, on the three cards of «Por hacer».
+    const todo = await keysOf(page, 'Por hacer');
+    check(todo.length === 3, `${tag}: three cards left in «Por hacer» (${todo})`);
+    const disabled = (id) => page.locator(id).getAttribute('aria-disabled').then((v) => v === 'true');
+    const panelMoved = async () => {
+      await page.waitForFunction(() => !document.querySelector('dialog[open] [aria-busy=true]') && !document.querySelector('.card.waiting'));
+      await page.waitForLoadState('networkidle');
+    };
+    await cardOf(todo[0]).click();
+    await page.waitForSelector('dialog[open] #issue-move-up');
+    check(await disabled('#issue-move-up') && !await disabled('#issue-move-down'), `${tag}: the first card cannot go up, it can go down`);
+    if (tag === 'phone') {
+      for (const id of ['#issue-move-up', '#issue-move-down']) {
+        const box = await page.locator(id).boundingBox();
+        check(box && box.width >= 44 && box.height >= 44, `phone: ${id} is big enough for a finger (${box && Math.round(box.width)}×${box && Math.round(box.height)})`);
+      }
+    }
+    await page.screenshot({ path: `${OUT}/${tag}-card-panel.png` });
+    let before = puts.length;
+    // Playwright waits for an `aria-disabled` button to be enabled: the
+    // press is forced, as a person can still press it.
+    await page.locator('#issue-move-up').click({ force: true });
+    await page.waitForTimeout(300);
+    check(puts.length === before, `${tag}: an unavailable «Subir» sends nothing`);
+    await page.locator('#issue-move-down').click();
+    await panelMoved();
+    check(same(await keysOf(page, 'Por hacer'), [todo[1], todo[0], todo[2]]), `${tag}: «Bajar» moves the card one place (${await keysOf(page, 'Por hacer')})`);
+    check(!await disabled('#issue-move-up') && !await disabled('#issue-move-down'), `${tag}: in the middle both buttons are available`);
+    await page.locator('#issue-move-down').click();
+    await panelMoved();
+    check(same(await keysOf(page, 'Por hacer'), [todo[1], todo[2], todo[0]]) && await disabled('#issue-move-down'), `${tag}: the last card cannot go down`);
+    await page.locator('#issue-move-up').click();
+    await panelMoved();
+    await page.locator('#issue-move-up').click();
+    await panelMoved();
+    check(same(await keysOf(page, 'Por hacer'), todo) && await disabled('#issue-move-up'), `${tag}: «Subir» moves it back to the top, where it is disabled`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('dialog[open]', { state: 'detached' });
+    await reloaded(page, 4);
+    check(same(await keysOf(page, 'Por hacer'), todo), `${tag}: the order of the panel survives a reload`);
+    check(await page.locator('.card-notice .notice[role=alert]').count() === 0, `${tag}: no refusal on the board after the moves`);
+    await noPageScroll(page, `${tag} with the cards`);
+    await page.screenshot({ path: `${OUT}/${tag}-cards.png`, fullPage: true });
 
     // Creating and editing a sprint through the project tab (E6-1).
     await page.locator('.ptabs a', { hasText: 'Sprints' }).click();

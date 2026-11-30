@@ -2326,6 +2326,79 @@ a.btn {
   }
 }
 
+/* ---------- dragging the cards (E5-4, D54) ---------- */
+.card {
+  position: relative;
+  cursor: pointer;
+}
+/* whoever writes drags a card; a finger still scrolls the board until it
+   holds the card, so no touch-action here */
+.card.draggable {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+/* the card being dragged lifts, like a column */
+.card.lifted {
+  transform: rotate(-1.5deg) translateY(-3px);
+  box-shadow:
+    0 0 0 1px var(--ink),
+    0 14px 28px -14px rgba(27, 27, 26, 0.45);
+  z-index: 2;
+  cursor: grabbing;
+  transition: transform 0.12s ease-out;
+}
+/* where it would land: a bar in the gap above a card, or after the last */
+.card.gap-above::before,
+.kcol-body.gap-end::after {
+  content: "";
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ink);
+  pointer-events: none;
+}
+.card.gap-above::before {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -6px;
+}
+.kcol-body.gap-end::after {
+  display: block;
+}
+/* dropped, waiting for the server */
+.card.waiting {
+  opacity: 0.55;
+  cursor: progress;
+}
+.card-notice:not(:last-child) {
+  margin-bottom: 12px;
+}
+/* «Subir» and «Bajar» in the panel of an issue */
+.panel-order {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.panel-order .btn[aria-disabled="true"] {
+  color: var(--ink-3);
+  cursor: not-allowed;
+  box-shadow: 0 0 0 1px var(--rule-soft);
+}
+@media (max-width: 900px) {
+  .panel-order .btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card.lifted {
+    transform: none;
+    transition: none;
+  }
+}
+
 /* The panel of an issue (E4-2): a dialog on the right, as tall as the
    window. The body scrolls inside it; the page behind stays put. */
 dialog.issue-panel {

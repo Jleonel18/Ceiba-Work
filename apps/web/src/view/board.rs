@@ -17,9 +17,9 @@ use ceiba_ui::gateway::{
 };
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::board::{
-    BoardNotice, EditField, IssueCommentError, IssueCommentNotice, IssueDeleteNotice,
-    IssueEditError, IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanelTab,
-    IssueTitleError, IssueWatchNotice, ParentError, StatusNameError,
+    BoardNotice, CardMoveNotice, EditField, IssueCommentError, IssueCommentNotice,
+    IssueDeleteNotice, IssueEditError, IssueEditNotice, IssueFormNotice, IssueMoveNotice,
+    IssuePanelTab, IssueTitleError, IssueWatchNotice, ParentError, StatusNameError,
 };
 use leptos::ev;
 use leptos::prelude::*;
@@ -28,6 +28,7 @@ use wasm_bindgen::JsCast;
 use super::dialogs::{CloseButton, Modal};
 use super::organization::ConfirmFoot;
 use super::{NoticeBox, PlusIcon, Spinner, TextNotice, focus, focus_first_item, menu_keys, store};
+use crate::store::Store;
 use crate::texts::{self, BoardTexts};
 use crate::time;
 
@@ -205,34 +206,329 @@ impl Dragging {
         let Some(board) = document().query_selector(".kanban").ok().flatten() else {
             return;
         };
-        let bounds = board.get_bounding_client_rect();
-        if x < bounds.left() + EDGE {
-            board.scroll_by_with_x_and_y(-STEP, 0.0);
-        } else if x > bounds.right() - EDGE {
-            board.scroll_by_with_x_and_y(STEP, 0.0);
-        }
-        let Ok(columns) = board.query_selector_all(".kcol[data-status]") else {
-            return;
-        };
-        let mut before = None;
-        for index in 0..columns.length() {
-            let Some(column) = columns
-                .item(index)
-                .and_then(|node| node.dyn_into::<web_sys::Element>().ok())
-            else {
-                continue;
-            };
-            let rect = column.get_bounding_client_rect();
-            if x < rect.left() + rect.width() / 2.0 {
-                before = column.get_attribute("data-status").map(StatusId);
-                break;
-            }
-        }
+        scroll_near_edges(&board, x);
+        let before = elements(&board, ".kcol[data-status]")
+            .find(|column| {
+                let rect = column.get_bounding_client_rect();
+                x < rect.left() + rect.width() / 2.0
+            })
+            .and_then(|column| column.get_attribute("data-status"))
+            .map(StatusId);
         if drag.before != before {
             drag.before = before;
             self.drag.set(Some(drag));
         }
     }
+}
+
+/// Scrolls the board sideways while a drag nears one of its edges (D39).
+fn scroll_near_edges(board: &web_sys::Element, x: f64) {
+    let bounds = board.get_bounding_client_rect();
+    if x < bounds.left() + EDGE {
+        board.scroll_by_with_x_and_y(-STEP, 0.0);
+    } else if x > bounds.right() - EDGE {
+        board.scroll_by_with_x_and_y(STEP, 0.0);
+    }
+}
+
+/// The elements inside `parent` that match `selector`, in document order.
+fn elements(parent: &web_sys::Element, selector: &str) -> impl Iterator<Item = web_sys::Element> {
+    let found = parent.query_selector_all(selector).ok();
+    let length = found.as_ref().map_or(0, web_sys::NodeList::length);
+    (0..length).filter_map(move |index| {
+        found
+            .as_ref()
+            .and_then(|list| list.item(index))
+            .and_then(|node| node.dyn_into::<web_sys::Element>().ok())
+    })
+}
+
+/// How far a mouse or a pen moves, pressed on a card, before the card lifts
+/// (D54): a click without that move still opens the panel.
+const SLOP: f64 = 5.0;
+
+/// How far a finger may wander while it holds a card, before [`HOLD`], and
+/// still lift it; further, the board scrolls instead.
+const TOUCH_SLOP: f64 = 10.0;
+
+/// Where a dragged card would land (D54): the column and the gap among its
+/// cards without the dragged one (0 is above the first), and the card right
+/// below that gap, if any, to draw the gap.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CardTarget {
+    status: StatusId,
+    gap: usize,
+    below: Option<IssueId>,
+}
+
+/// A drag of a card on its way. Without a target, the pointer is over no
+/// column that takes it, and letting go puts it back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CardDrag {
+    issue: IssueId,
+    pointer: i32,
+    target: Option<CardTarget>,
+}
+
+/// A card pressed that has not lifted yet: a mouse or a pen until it moves
+/// [`SLOP`], a finger until it holds [`HOLD`].
+#[derive(Debug, Clone)]
+struct Press {
+    issue: IssueId,
+    pointer: i32,
+    x: f64,
+    y: f64,
+    touch: bool,
+}
+
+/// The state of a drag of a card, shared by the cards of one board (E5-4,
+/// D54). Only signals are read inside the event handlers, untracked.
+#[derive(Clone, Copy)]
+struct CardDragging {
+    /// Taken once: the timer of [`HOLD`] and the listener of Escape run
+    /// outside the components, where the context is out of reach.
+    store: Store,
+    drag: RwSignal<Option<CardDrag>>,
+    press: StoredValue<Option<Press>>,
+    /// A finger holding a card, waiting for [`HOLD`].
+    hold: StoredValue<Option<TimeoutHandle>>,
+    /// The click that follows a drag is not a click: it opens no panel.
+    swallow_click: StoredValue<bool>,
+}
+
+impl CardDragging {
+    fn new() -> Self {
+        Self {
+            store: store(),
+            drag: RwSignal::new(None),
+            press: StoredValue::new(None),
+            hold: StoredValue::new(None),
+            swallow_click: StoredValue::new(false),
+        }
+    }
+
+    // The `try_` reads and writes: a card leaving the board may end a drag
+    // while the board itself is being taken down.
+
+    /// Whether `issue` is pressed or dragged.
+    fn holds(self, issue: &IssueId) -> bool {
+        self.drag
+            .try_with_untracked(|drag| drag.as_ref().is_some_and(|drag| drag.issue == *issue))
+            .unwrap_or(false)
+            || self
+                .press
+                .try_with_value(|press| press.as_ref().is_some_and(|press| press.issue == *issue))
+                .unwrap_or(false)
+    }
+
+    fn is_busy(self) -> bool {
+        self.drag
+            .try_with_untracked(Option::is_some)
+            .unwrap_or(false)
+            || self.press.try_with_value(Option::is_some).unwrap_or(false)
+    }
+
+    fn forget_press(self) {
+        self.press.try_set_value(None);
+        if let Some(handle) = self.hold.try_update_value(Option::take).flatten() {
+            handle.clear();
+        }
+    }
+
+    /// A pointer pressed on a card: it lifts once it moves (a mouse, a pen)
+    /// or once it holds still (a finger). Nothing is prevented here, so a
+    /// finger still scrolls the board and a click still focuses the card.
+    fn pressed(self, ev: &ev::PointerEvent, issue: IssueId) {
+        self.forget_press();
+        self.swallow_click.set_value(false);
+        if ev.button() != 0
+            || self.drag.with_untracked(Option::is_some)
+            || !self.store.peek_project(|page| page.can_drag_cards())
+        {
+            return;
+        }
+        let Some(card) = ev
+            .current_target()
+            .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+        else {
+            return;
+        };
+        let press = Press {
+            issue,
+            pointer: ev.pointer_id(),
+            x: f64::from(ev.client_x()),
+            y: f64::from(ev.client_y()),
+            touch: ev.pointer_type() == "touch",
+        };
+        let touch = press.touch;
+        self.press.set_value(Some(press));
+        // A mouse or a pen is followed from the start, so a press that
+        // leaves the card before it lifts still ends where it is let go;
+        // a finger already is, by the browser.
+        if !touch {
+            let _ = card.set_pointer_capture(ev.pointer_id());
+        }
+        if touch {
+            let timer = set_timeout_with_handle(
+                move || {
+                    self.hold.set_value(None);
+                    let Some(press) = self.press.try_update_value(Option::take).flatten() else {
+                        return;
+                    };
+                    if self.store.peek_project(|page| page.can_drag_cards()) {
+                        self.start(press.issue, press.pointer, &card, press.x, press.y);
+                    }
+                },
+                HOLD,
+            )
+            .ok();
+            self.hold.set_value(timer);
+        }
+    }
+
+    fn moved(self, ev: &ev::PointerEvent) {
+        let pointer = ev.pointer_id();
+        let (x, y) = (f64::from(ev.client_x()), f64::from(ev.client_y()));
+        if self
+            .drag
+            .with_untracked(|drag| drag.as_ref().is_some_and(|drag| drag.pointer == pointer))
+        {
+            ev.prevent_default();
+            self.follow(x, y);
+            return;
+        }
+        let Some(press) = self
+            .press
+            .get_value()
+            .filter(|press| press.pointer == pointer)
+        else {
+            return;
+        };
+        let distance = (x - press.x).hypot(y - press.y);
+        if press.touch {
+            // The finger moved before the hold: the board scrolls.
+            if distance > TOUCH_SLOP {
+                self.forget_press();
+            }
+        } else if distance >= SLOP {
+            self.forget_press();
+            let Some(card) = ev
+                .current_target()
+                .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+            else {
+                return;
+            };
+            ev.prevent_default();
+            self.start(press.issue, pointer, &card, x, y);
+        }
+    }
+
+    fn start(self, issue: IssueId, pointer: i32, card: &web_sys::Element, x: f64, y: f64) {
+        let _ = card.set_pointer_capture(pointer);
+        self.swallow_click.set_value(true);
+        if self
+            .store
+            .peek_project(|page| page.board().menu().is_some())
+        {
+            self.store.send(Msg::ColumnMenuClosed);
+        }
+        self.drag.set(Some(CardDrag {
+            issue,
+            pointer,
+            target: None,
+        }));
+        self.follow(x, y);
+    }
+
+    /// The pointer let go: the card drops where its gap is, if any.
+    fn released(self, ev: &ev::PointerEvent) {
+        let pointer = ev.pointer_id();
+        if self
+            .drag
+            .with_untracked(|drag| drag.as_ref().is_some_and(|drag| drag.pointer == pointer))
+        {
+            self.end(true);
+        } else {
+            self.forget_press();
+        }
+    }
+
+    /// Ends the drag: drops the card where its gap is, or puts it back
+    /// (Escape, a pointer cancelled, a column that does not take it).
+    fn end(self, drop: bool) {
+        self.forget_press();
+        let Some(drag) = self.drag.try_get_untracked().flatten() else {
+            return;
+        };
+        self.drag.try_set(None);
+        let selector = format!(".card[data-issue=\"{}\"]", drag.issue.0);
+        if let Some(card) = document().query_selector(&selector).ok().flatten()
+            && card.has_pointer_capture(drag.pointer)
+        {
+            let _ = card.release_pointer_capture(drag.pointer);
+        }
+        if let (true, Some(target)) = (drop, drag.target) {
+            self.store.send(Msg::CardDropped {
+                issue: drag.issue,
+                to: target.status,
+                gap: target.gap,
+            });
+        }
+    }
+
+    /// Follows the pointer: the column under it and the gap among its cards
+    /// it is nearest to, and the board scrolls near its edges.
+    fn follow(self, x: f64, y: f64) {
+        let Some(mut drag) = self.drag.get_untracked() else {
+            return;
+        };
+        let Some(board) = document().query_selector(".kanban").ok().flatten() else {
+            return;
+        };
+        scroll_near_edges(&board, x);
+        let target = card_target(self.store, &board, &drag.issue, x, y);
+        if drag.target != target {
+            drag.target = target;
+            self.drag.set(Some(drag));
+        }
+    }
+}
+
+/// Where a card dragged to (`x`, `y`) would land: the column under the
+/// pointer, if it takes cards, and the gap whose cards' middles it lies
+/// between, counted without the dragged card.
+fn card_target(
+    store: Store,
+    board: &web_sys::Element,
+    issue: &IssueId,
+    x: f64,
+    y: f64,
+) -> Option<CardTarget> {
+    let column = elements(board, ".kcol[data-status]").find(|column| {
+        let rect = column.get_bounding_client_rect();
+        x >= rect.left() && x <= rect.right()
+    })?;
+    let status = StatusId(column.get_attribute("data-status")?);
+    if !store.peek_project(|page| page.board().can_drop_in(&status)) {
+        return None;
+    }
+    let mut gap = 0;
+    let mut below = None;
+    for card in elements(&column, ".card[data-issue]") {
+        let Some(id) = card.get_attribute("data-issue") else {
+            continue;
+        };
+        if id == issue.0 {
+            continue;
+        }
+        let rect = card.get_bounding_client_rect();
+        if y < rect.top() + rect.height() / 2.0 {
+            below = Some(IssueId(id));
+            break;
+        }
+        gap += 1;
+    }
+    Some(CardTarget { status, gap, below })
 }
 
 /// Scrolls the board until `selector` is in view, without moving the page
@@ -384,6 +680,30 @@ pub fn BoardTab() -> impl IntoView {
             })}
         }
     };
+    // What the last card dropped answered (E5-4, D54). The issues are read
+    // again by themselves; if that read fails, its own notice offers
+    // «Volver a intentar».
+    let card_notice = move || {
+        store
+            .project(|page| page.board().card_move_notice())
+            .map(|notice| {
+                let text = move || match notice {
+                    CardMoveNotice::ChangedMeanwhile => bt().card_changed_meanwhile,
+                    CardMoveNotice::StatusGone => bt().card_status_gone,
+                    CardMoveNotice::RankExhausted => bt().card_rank_exhausted,
+                    CardMoveNotice::Unreachable => bt().card_unreachable,
+                    CardMoveNotice::OutcomeUnknown => bt().card_outcome_unknown,
+                    CardMoveNotice::NotAllowed => bt().card_not_allowed,
+                    CardMoveNotice::IssueGone => bt().card_issue_gone,
+                    CardMoveNotice::Unexpected => bt().card_unexpected,
+                };
+                view! {
+                    <div class="card-notice">
+                        <NoticeBox notice=text dot="dot signal"/>
+                    </div>
+                }
+            })
+    };
     let body = move || {
         match state.get() {
         0 => view! { <p class="loading" aria-busy="true">{move || bt().loading}</p> }.into_any(),
@@ -413,7 +733,7 @@ pub fn BoardTab() -> impl IntoView {
                 </button>
             </div>
         })}
-        <div class="status" role="status">{notice}{issues_notice}</div>
+        <div class="status" role="status">{notice}{card_notice}{issues_notice}</div>
         {body}
         <RemoveColumnDialog/>
         {move || creating().then(|| view! { <NewIssueDialog/> })}
@@ -425,6 +745,19 @@ pub fn BoardTab() -> impl IntoView {
 fn Columns() -> impl IntoView {
     let store = store();
     let dragging = Dragging::new();
+    let cards = CardDragging::new();
+    // Escape puts a dragged card back, wherever the focus is (D54).
+    let escape = window_event_listener(ev::keydown, move |ev: ev::KeyboardEvent| {
+        if ev.key() == "Escape" && cards.is_busy() {
+            ev.prevent_default();
+            cards.end(false);
+        }
+    });
+    on_cleanup(move || {
+        escape.remove();
+        cards.end(false);
+    });
+    let writes = Memo::new(move |_| store.project(|page| page.writes()));
     let configures = Memo::new(move |_| store.project(|page| page.configures()));
     let configures = move || configures.get();
     // Only a change of the columns draws them again: a column keeps its
@@ -453,11 +786,16 @@ fn Columns() -> impl IntoView {
         {move || menu_open().then(|| view! {
             <div class="menu-scrim" on:click=move |_| store.send(Msg::ColumnMenuClosed)></div>
         })}
-        <div class="kanban" role="list" aria-label=move || bt().columns_label class:dragging=move || dragging.drag.with(Option::is_some)>
+        // How to move a card without a pointer, read with every card.
+        {move || writes.get().then(|| view! {
+            <p class="sr-only" id="card-help">{move || bt().card_help}</p>
+        })}
+        <div class="kanban" role="list" aria-label=move || bt().columns_label
+            class:dragging=move || dragging.drag.with(Option::is_some) || cards.drag.with(Option::is_some)>
             <For
                 each=move || columns.get()
                 key=|column| (column.id.clone(), column.name.clone(), column.group, column.retiring)
-                children=move |column| view! { <Column column=column dragging=dragging/> }
+                children=move |column| view! { <Column column=column dragging=dragging cards=cards/> }
             />
             {move || configures().then(|| view! { <AddColumn end=drop_at_end/> })}
         </div>
@@ -465,7 +803,7 @@ fn Columns() -> impl IntoView {
 }
 
 #[component]
-fn Column(column: BoardStatus, dragging: Dragging) -> impl IntoView {
+fn Column(column: BoardStatus, dragging: Dragging, cards: CardDragging) -> impl IntoView {
     let store = store();
     let id = column.id.clone();
     let name = column.name.clone();
@@ -598,26 +936,61 @@ fn Column(column: BoardStatus, dragging: Dragging) -> impl IntoView {
             })
         }
     };
-    // The cards of the column: its issues, by number (D44).
-    let cards = {
+    // The cards of the column: its issues by rank, then by number (D44,
+    // D54). A memo and a list with keys, so that a card keeps its element
+    // (and a press or a drag its pointer) while anything else changes,
+    // other cards of its column included (D39).
+    let card_list = {
         let id = id.clone();
-        move || {
-            let issues: Vec<(BoardIssue, Option<String>)> = store.project(|page| {
+        Memo::new(move |_| {
+            store.project(|page| {
                 let board = page.board();
-                board
+                let issues: Vec<(BoardIssue, Option<String>)> = board
                     .issues_in(&id)
                     .into_iter()
                     .map(|issue| (issue.clone(), board.parent_key(issue).map(str::to_owned)))
-                    .collect()
-            });
-            if issues.is_empty() {
-                return view! { <div class="kcol-empty">{move || bt().no_issues}</div> }.into_any();
-            }
-            issues
-                .into_iter()
-                .map(|(issue, parent)| view! { <IssueCard issue=issue parent=parent/> })
-                .collect_view()
-                .into_any()
+                    .collect();
+                (issues, page.writes())
+            })
+        })
+    };
+    let empty = move || {
+        card_list
+            .with(|(issues, _)| issues.is_empty())
+            .then(|| view! { <div class="kcol-empty">{move || bt().no_issues}</div> })
+    };
+    let card_views = {
+        let id = id.clone();
+        view! {
+            <For
+                each=move || {
+                    let (issues, writes) = card_list.get();
+                    issues
+                        .into_iter()
+                        .map(move |(issue, parent)| (issue, parent, writes))
+                        .collect::<Vec<_>>()
+                }
+                // What the card shows: an edit or a move changes the
+                // revision, a new order only the rank (D54.7).
+                key=|(issue, parent, writes)| {
+                    (issue.id.clone(), issue.revision, issue.rank.clone(), parent.clone(), *writes)
+                }
+                children=move |(issue, parent, writes)| view! {
+                    <IssueCard issue=issue parent=parent column=id.clone() writes=writes cards=cards/>
+                }
+            />
+        }
+    };
+    // The gap at the end of the column, where a dragged card would land
+    // below every other card (D54).
+    let gap_at_end = {
+        let id = id.clone();
+        move || {
+            cards.drag.with(|drag| {
+                drag.as_ref()
+                    .and_then(|drag| drag.target.as_ref())
+                    .is_some_and(|target| target.status == id && target.below.is_none())
+            })
         }
     };
     let label = if retiring {
@@ -632,7 +1005,7 @@ fn Column(column: BoardStatus, dragging: Dragging) -> impl IntoView {
             class:lifted=lifted
             class:drop-before=drop_before>
             <div class="kcol-head">{header}</div>
-            <div class="kcol-body">{cards}</div>
+            <div class="kcol-body" class:gap-end=gap_at_end>{empty}{card_views}</div>
             {menu}
         </section>
     }
@@ -1066,34 +1439,128 @@ fn type_class(issue_type: IssueType) -> &'static str {
 }
 
 /// A card of the board: the key, the type and the title of an issue
-/// (D44). Opening and moving it come with E4-2, E4-3 and E5-4.
+/// (D44). A click opens its panel (E4-2); whoever may write drags it to
+/// another place or column (E5-4, D54): a mouse or a pen once it moves a
+/// few pixels, a finger once it holds it for [`HOLD`]. Whoever only reads
+/// gets no handler to drag it.
 #[component]
-fn IssueCard(issue: BoardIssue, parent: Option<String>) -> impl IntoView {
+fn IssueCard(
+    issue: BoardIssue,
+    parent: Option<String>,
+    column: StatusId,
+    writes: bool,
+    cards: CardDragging,
+) -> impl IntoView {
     let store = store();
-    let opened = issue.id.clone();
-    let typed = issue.id.clone();
+    let id = issue.id.clone();
     let label = format!("{} · {}", issue.key, issue.title);
     let issue_type = issue.issue_type;
+    let content = view! {
+        <div class="card-top">
+            <span class="key">{issue.key.clone()}</span>
+            <span class=type_class(issue_type)>{move || type_name(issue_type)}</span>
+        </div>
+        <p class="card-title">{issue.title.clone()}</p>
+        {parent.map(|parent| {
+            let words = move || if issue_type == IssueType::Subtask { bt().parent_of } else { bt().in_epic };
+            view! { <p class="card-parent">{move || around(words(), &parent)}</p> }
+        })}
+    };
+    let opened = id.clone();
+    let typed = id.clone();
+    let open_on_key = move |ev: ev::KeyboardEvent| {
+        if ev.key() == "Enter" || ev.key() == " " {
+            ev.prevent_default();
+            store.send(Msg::IssueOpened(typed.clone()));
+        }
+    };
+    if !writes {
+        return view! {
+            <article class="card" role="button" tabindex="0" aria-label=label data-issue=id.0.clone()
+                on:click=move |_| store.send(Msg::IssueOpened(opened.clone()))
+                on:keydown=open_on_key>
+                {content}
+            </article>
+        }
+        .into_any();
+    }
+    // A card that leaves the board while it is pressed or dragged (its
+    // issues read again, the page left) puts the drag away.
+    {
+        let id = id.clone();
+        on_cleanup(move || {
+            if cards.holds(&id) {
+                cards.end(false);
+            }
+        });
+    }
+    let draggable = Memo::new(move |_| store.project(|page| page.can_drag_cards()));
+    let lifted = {
+        let id = id.clone();
+        move || {
+            cards
+                .drag
+                .with(|drag| drag.as_ref().is_some_and(|drag| drag.issue == id))
+        }
+    };
+    // The gap above this card, where the dragged one would land.
+    let gap_above = {
+        let id = id.clone();
+        move || {
+            cards.drag.with(|drag| {
+                drag.as_ref().is_some_and(|drag| {
+                    drag.issue != id
+                        && drag.target.as_ref().is_some_and(|target| {
+                            target.status == column && target.below.as_ref() == Some(&id)
+                        })
+                })
+            })
+        }
+    };
+    // Dropped, with its move on its way.
+    let waiting = {
+        let id = id.clone();
+        Memo::new(move |_| store.project(|page| page.board().moving_card() == Some(&id)))
+    };
+    let pressed = id.clone();
     view! {
-        <article class="card" role="button" tabindex="0" aria-label=label
-            on:click=move |_| store.send(Msg::IssueOpened(opened.clone()))
-            on:keydown=move |ev: ev::KeyboardEvent| {
-                if ev.key() == "Enter" || ev.key() == " " {
+        <article class="card" role="button" tabindex="0" aria-label=label data-issue=id.0.clone()
+            aria-roledescription=move || bt().card_role
+            aria-describedby="card-help"
+            aria-busy=move || waiting.get().to_string()
+            class:draggable=move || draggable.get()
+            class:lifted=lifted
+            class:gap-above=gap_above
+            class:waiting=move || waiting.get()
+            on:click=move |_| {
+                if cards.swallow_click.get_value() {
+                    cards.swallow_click.set_value(false);
+                    return;
+                }
+                store.send(Msg::IssueOpened(opened.clone()));
+            }
+            on:keydown=open_on_key
+            on:pointerdown=move |ev: ev::PointerEvent| cards.pressed(&ev, pressed.clone())
+            on:pointermove=move |ev: ev::PointerEvent| cards.moved(&ev)
+            on:pointerup=move |ev: ev::PointerEvent| cards.released(&ev)
+            on:pointercancel=move |_| cards.end(false)
+            on:lostpointercapture=move |_| cards.end(false)
+            // A finger that lifted a card drags it; the board stays put.
+            on:touchmove=move |ev| {
+                if cards.drag.with_untracked(Option::is_some) {
                     ev.prevent_default();
-                    store.send(Msg::IssueOpened(typed.clone()));
+                }
+            }
+            // Holding a finger on a card opens no menu of the browser.
+            on:contextmenu=move |ev| {
+                if cards.is_busy() {
+                    ev.prevent_default();
                 }
             }>
-            <div class="card-top">
-                <span class="key">{issue.key.clone()}</span>
-                <span class=type_class(issue_type)>{move || type_name(issue_type)}</span>
-            </div>
-            <p class="card-title">{issue.title.clone()}</p>
-            {parent.map(|parent| {
-                let words = move || if issue_type == IssueType::Subtask { bt().parent_of } else { bt().in_epic };
-                view! { <p class="card-parent">{move || around(words(), &parent)}</p> }
-            })}
+            {content}
         </article>
     }
+    .into_any()
 }
 
 fn title_error_text(error: IssueTitleError) -> &'static str {
@@ -1329,10 +1796,20 @@ fn IssuePanelDialog() -> impl IntoView {
         store.project(|page| page.board().panel().is_some_and(|panel| panel.is_moving()))
     });
     let moving = move || moving.get();
+    // Any move of the project on its way, also a card dropped on the board
+    // or one sent from a panel closed: one at a time (D54).
+    let other_move = Memo::new(move |_| store.project(|page| page.board().is_moving_an_issue()));
+    let other_move = move || other_move.get();
     let move_notice = Memo::new(move |_| {
         store.project(|page| page.board().panel().and_then(|panel| panel.move_notice()))
     });
     let move_notice = move || move_notice.get();
+    // «Subir» and «Bajar» (E5-4, D54): disabled with `aria-disabled`, so
+    // the button keeps the focus while its move is on its way.
+    let can_move_up = Memo::new(move |_| store.project(|page| page.can_move_up()));
+    let can_move_up = move || can_move_up.get();
+    let can_move_down = Memo::new(move |_| store.project(|page| page.can_move_down()));
+    let can_move_down = move || can_move_down.get();
     // Deleting the issue (E4-8).
     let confirming = Memo::new(move |_| {
         store.project(|page| {
@@ -1537,8 +2014,10 @@ fn IssuePanelDialog() -> impl IntoView {
         })
     };
     let field_error = move |field: EditField| error().filter(|error| error.field() == field);
-    let is_epic = issue().is_some_and(|issue| issue.issue_type == IssueType::Epic);
-    let subtask = issue().is_some_and(|issue| issue.issue_type == IssueType::Subtask);
+    // Read once and untracked, when the panel opens: the type of an issue
+    // does not change.
+    let is_epic = untrack(issue).is_some_and(|issue| issue.issue_type == IssueType::Epic);
+    let subtask = untrack(issue).is_some_and(|issue| issue.issue_type == IssueType::Subtask);
     view! {
         <Modal title_id="issue-panel-title" help_id="issue-panel-help"
             class="issue-panel" close=Msg::IssuePanelClosed>
@@ -1559,7 +2038,7 @@ fn IssuePanelDialog() -> impl IntoView {
                     view! {
                         <div class="field">
                             <label class="label" for="issue-status">{move || bt().status}</label>
-                            <select id="issue-status" class="input" disabled=move || moving() || confirming() || deleting()
+                            <select id="issue-status" class="input" disabled=move || other_move() || confirming() || deleting()
                                 aria-busy=move || moving().to_string()
                                 prop:value=status_id
                                 on:change=move |ev| {
@@ -1570,6 +2049,22 @@ fn IssuePanelDialog() -> impl IntoView {
                                     <option value=id>{name}</option>
                                 }).collect_view()}
                             </select>
+                            // One place up or down in its column, for the
+                            // keyboard and screen readers (E5-4, D54).
+                            <div class="panel-order" role="group" aria-label=move || bt().order_label>
+                                <button class="btn second small" type="button" id="issue-move-up"
+                                    aria-label=move || bt().move_up_label
+                                    aria-disabled=move || (!can_move_up()).to_string()
+                                    on:click=move |_| store.send(Msg::MoveUpPressed)>
+                                    {menu_icon("M3 10l5-5 5 5")}{move || bt().move_up}
+                                </button>
+                                <button class="btn second small" type="button" id="issue-move-down"
+                                    aria-label=move || bt().move_down_label
+                                    aria-disabled=move || (!can_move_down()).to_string()
+                                    on:click=move |_| store.send(Msg::MoveDownPressed)>
+                                    {menu_icon("M3 6l5 5 5-5")}{move || bt().move_down}
+                                </button>
+                            </div>
                             {move || moving().then(|| view! {
                                 <p class="help"><Spinner/> {move || bt().moving}</p>
                             })}
@@ -1605,6 +2100,9 @@ fn IssuePanelDialog() -> impl IntoView {
                     }.into_any(),
                     IssueMoveNotice::Unreachable => view! {
                         <NoticeBox notice=move || bt().move_unreachable dot="dot signal"/>
+                    }.into_any(),
+                    IssueMoveNotice::RankExhausted => view! {
+                        <NoticeBox notice=move || bt().move_rank_exhausted dot="dot signal"/>
                     }.into_any(),
                     IssueMoveNotice::Unexpected => view! {
                         <NoticeBox notice=move || bt().move_unexpected dot="dot signal"/>

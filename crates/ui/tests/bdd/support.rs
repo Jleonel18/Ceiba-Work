@@ -12,8 +12,8 @@ use ceiba_ui::gateway::{
     SessionStatus, Sprint, SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
-    BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, NewIssue, StatusGroup, StatusId,
-    Workflow, WorkflowChange,
+    BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, NewIssue, Placement, StatusGroup,
+    StatusId, Workflow, WorkflowChange,
 };
 use ceiba_ui::{Clipboard, Language, Storage};
 
@@ -186,7 +186,7 @@ pub struct FakeServer {
     /// Every edit of an issue asked for, refused or not (E4-2).
     pub edit_requests: RefCell<Vec<(IssueId, IssueEdit)>>,
     /// Every move of an issue asked for, refused or not (E4-3).
-    pub move_requests: RefCell<Vec<(IssueId, StatusId, StatusId)>>,
+    pub move_requests: RefCell<Vec<(IssueId, StatusId, StatusId, Placement)>>,
     /// Every deletion of an issue asked for, refused or not (E4-8).
     pub delete_requests: RefCell<Vec<IssueId>>,
     /// The comments written in the scenario, by issue and in order (E4-4).
@@ -1295,6 +1295,7 @@ impl Gateway for FakeServer {
                 start_date: None,
                 due_date: None,
                 revision: 1,
+                rank: rank_after_last(&found.issues),
             };
             found.issues.push(created.clone());
             Ok(created)
@@ -1360,10 +1361,14 @@ impl Gateway for FakeServer {
         issue: &IssueId,
         from: &StatusId,
         to: &StatusId,
+        placement: &Placement,
     ) -> Result<BoardIssue, GatewayError> {
-        self.move_requests
-            .borrow_mut()
-            .push((issue.clone(), from.clone(), to.clone()));
+        self.move_requests.borrow_mut().push((
+            issue.clone(),
+            from.clone(),
+            to.clone(),
+            placement.clone(),
+        ));
         self.enter(Call::MoveIssue)?;
         let (_, role) = self.project_role(organization, project)?;
         if role == ProjectRole::ReadOnly {
@@ -1375,7 +1380,9 @@ impl Gateway for FakeServer {
                 .as_ref()
                 .and_then(|workflow| workflow.statuses.iter().find(|column| column.id == *to))
                 .ok_or_else(|| Self::code("status_not_found"))?;
-            if column.retiring {
+            // Reordering inside a column being removed is allowed: nothing
+            // new goes into it (D54.8).
+            if column.retiring && from != to {
                 return Err(Self::code("status_retiring"));
             }
             let stored = found
@@ -1385,6 +1392,44 @@ impl Gateway for FakeServer {
                 .ok_or_else(|| Self::code("issue_not_found"))?;
             if stored.status != *from {
                 return Err(Self::code("changed_meanwhile"));
+            }
+            let mut ranks: Vec<String> = Vec::new();
+            let mut neighbour_rank = None;
+            let neighbour = match placement {
+                Placement::Keep => None,
+                Placement::After(id) | Placement::Before(id) => Some(id),
+            };
+            for other in found.issues.iter().filter(|other| other.id != *issue) {
+                ranks.push(other.rank.clone());
+                if Some(&other.id) == neighbour && other.status == *to {
+                    neighbour_rank = Some(other.rank.clone());
+                }
+            }
+            ranks.sort();
+            let new_rank = match (placement, neighbour_rank) {
+                (Placement::Keep, _) => None,
+                (_, None) => return Err(Self::code("changed_meanwhile")),
+                (Placement::After(_), Some(rank)) => {
+                    let upper = ranks.iter().find(|other| **other > rank).cloned();
+                    Some(rank_between(&rank, upper.as_deref()))
+                }
+                (Placement::Before(_), Some(rank)) => {
+                    let lower = ranks
+                        .iter()
+                        .rev()
+                        .find(|other| **other < rank)
+                        .cloned()
+                        .unwrap_or_default();
+                    Some(rank_between(&lower, Some(&rank)))
+                }
+            };
+            let stored = found
+                .issues
+                .iter_mut()
+                .find(|stored| stored.id == *issue)
+                .ok_or_else(|| Self::code("issue_not_found"))?;
+            if let Some(rank) = new_rank {
+                stored.rank = rank;
             }
             if stored.status != *to {
                 stored.status = to.clone();
@@ -1796,5 +1841,64 @@ impl Clipboard for MemoryClipboard {
     async fn copy(&self, text: &str) -> bool {
         *self.text.borrow_mut() = Some(text.to_owned());
         true
+    }
+}
+
+/// The rank of an issue created after every issue of the project (D54).
+pub fn rank_after_last(issues: &[BoardIssue]) -> String {
+    match issues.iter().map(|issue| issue.rank.as_str()).max() {
+        Some(last) => rank_between(last, None),
+        None => "0000000001i".to_owned(),
+    }
+}
+
+/// The rank of the issue the scenarios seed with that number: the default
+/// order of the board is the order by number.
+pub fn rank_of_number(number: u32) -> String {
+    format!("{number:010}i")
+}
+
+/// A rank strictly between `lower` (empty for none) and `upper` (`None` for
+/// none), in byte order over the alphabet `0-9a-z` (D54). Test-only.
+pub fn rank_between(lower: &str, upper: Option<&str>) -> String {
+    fn digit(byte: u8) -> u32 {
+        if byte.is_ascii_digit() {
+            u32::from(byte - b'0')
+        } else {
+            u32::from(byte - b'a') + 10
+        }
+    }
+    const ALPHABET: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let Some(upper) = upper else {
+        return format!("{lower}i");
+    };
+    // Equal or inverted bounds have nothing between them: the loop below
+    // would never end, or underflow.
+    assert!(
+        lower < upper,
+        "no rank between {lower:?} and {upper:?}: seed different ranks"
+    );
+    let (low, high) = (lower.as_bytes(), upper.as_bytes());
+    let mut position = 0;
+    loop {
+        let a = low.get(position).map_or(0, |byte| digit(*byte));
+        let b = high.get(position).map_or(0, |byte| digit(*byte));
+        if a != b {
+            let mut rank: Vec<u8> = low.iter().copied().take(position + 1).collect();
+            while rank.len() < position + 1 {
+                rank.push(b'0');
+            }
+            if b - a > 1 {
+                rank[position] = ALPHABET[((a + b) / 2) as usize];
+                return String::from_utf8_lossy(&rank).into_owned();
+            }
+            let mut rank = low.to_vec();
+            while rank.len() < position + 1 {
+                rank.push(b'0');
+            }
+            rank.push(b'i');
+            return String::from_utf8_lossy(&rank).into_owned();
+        }
+        position += 1;
     }
 }

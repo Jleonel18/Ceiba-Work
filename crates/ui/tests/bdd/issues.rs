@@ -2,7 +2,8 @@
 //! columns and creating them (E4-1, D44).
 
 use ceiba_ui::gateway::{
-    BoardIssue, GatewayError, IssueEdit, IssueId, IssueType, NewIssue, Priority, StatusId,
+    BoardIssue, GatewayError, IssueEdit, IssueId, IssueType, NewIssue, Placement, Priority,
+    StatusId,
 };
 use ceiba_ui::screens::board::{
     Board, BoardNotice, IssueDeleteNotice, IssueEditError, IssueEditForm, IssueEditNotice,
@@ -14,7 +15,7 @@ use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 
 use crate::UiWorld;
-use crate::support::Call;
+use crate::support::{Call, rank_after_last, rank_of_number};
 
 fn page(world: &UiWorld) -> &ProjectPage {
     match world.app().screen() {
@@ -103,6 +104,7 @@ fn project_issues(world: &mut UiWorld, key: String, step: &Step) {
                 start_date: None,
                 due_date: None,
                 revision: 1,
+                rank: rank_of_number(number),
             });
             project.next_issue = number + 1;
         }
@@ -140,6 +142,7 @@ fn someone_creates(world: &mut UiWorld, key: String, column: String) {
             start_date: None,
             due_date: None,
             revision: 1,
+            rank: rank_after_last(&project.issues),
         });
     });
 }
@@ -754,7 +757,7 @@ async fn chooses_status(world: &mut UiWorld, name: String) {
 
 #[then(expr = "se pide mover la tarea {string} de {string} a {string}")]
 fn asked_to_move(world: &mut UiWorld, key: String, from: String, to: String) {
-    let (issue_id, sent_from, sent_to) = world
+    let (issue_id, sent_from, sent_to, placement) = world
         .server
         .move_requests
         .borrow()
@@ -764,6 +767,9 @@ fn asked_to_move(world: &mut UiWorld, key: String, from: String, to: String) {
     assert_eq!(issue_id, issue(world, &key).id);
     assert_eq!(sent_from, column_named(world, &from));
     assert_eq!(sent_to, column_named(world, &to));
+    // The selector of the panel keeps the rank: only the status changes
+    // (D54.5).
+    assert_eq!(placement, Placement::Keep);
 }
 
 #[then(expr = "la tarjeta {string} está en la columna {string}")]

@@ -179,12 +179,14 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                 .edit_issue(&organization, &project, &issue, &edit)
                 .await,
         ),
-        Command::MoveIssue(ticket, organization, project, issue, from, to) => Msg::IssueMoved(
-            ticket,
-            gateway
-                .move_issue(&organization, &project, &issue, &from, &to)
-                .await,
-        ),
+        Command::MoveIssue(ticket, organization, project, issue, from, to, placement) => {
+            Msg::IssueMoved(
+                ticket,
+                gateway
+                    .move_issue(&organization, &project, &issue, &from, &to, &placement)
+                    .await,
+            )
+        }
         Command::DeleteIssue(ticket, organization, project, issue) => Msg::IssueDeleted(
             ticket,
             gateway.delete_issue(&organization, &project, &issue).await,
