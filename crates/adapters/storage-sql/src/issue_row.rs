@@ -4,7 +4,7 @@
 use ceiba_issues::application::ports::StorageError;
 use ceiba_issues::domain::{
     AccountId, Issue, IssueDate, IssueId, IssueNumber, IssuePoints, IssueTitle, IssueType, Labels,
-    OrganizationId, Priority, ProjectId, RetirementDecision, RetirementMark, StatusId,
+    OrganizationId, Priority, ProjectId, Rank, RetirementDecision, RetirementMark, StatusId,
     StatusRetirement,
 };
 use ceiba_kernel::{Id, Timestamp};
@@ -47,6 +47,28 @@ pub(crate) fn number_from_column(number: i64) -> Result<IssueNumber, StorageErro
         .ok_or_else(|| issue_storage_error(format!("stored issue number {number} is not valid")))
 }
 
+/// A rank read from its stored text (E5-4, D54). An empty or malformed text
+/// is an error: the migration fills every row and a creation always writes
+/// one, so an invalid rank is never sorted as if it were a position.
+pub(crate) fn rank_from_text(text: &str) -> Result<Rank, StorageError> {
+    Rank::parse(text).map_err(|violation| {
+        issue_storage_error(format!(
+            "stored issue rank {text:?} is not valid: {violation:?}"
+        ))
+    })
+}
+
+/// The rank of a new issue: after `max`, the highest rank of its project,
+/// deleted issues included, or the middle of the empty project (E5-4, D54).
+pub(crate) fn rank_after(max: Option<&str>) -> Result<Rank, StorageError> {
+    let max = max.map(rank_from_text).transpose()?;
+    Rank::between(max.as_ref(), None).map_err(|violation| {
+        issue_storage_error(format!(
+            "no rank fits after the last issue of the project: {violation:?}"
+        ))
+    })
+}
+
 /// The values of an `issue` row, as both engines read them.
 pub(crate) struct IssueColumns {
     pub id: String,
@@ -67,6 +89,7 @@ pub(crate) struct IssueColumns {
     pub revision: i64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    pub rank: String,
 }
 
 /// The priority as it is stored (E4-2).
@@ -167,6 +190,7 @@ pub(crate) fn issue_from_columns(
         columns.created_at,
         columns.updated_at,
         revision,
+        rank_from_text(&columns.rank)?,
     ))
 }
 

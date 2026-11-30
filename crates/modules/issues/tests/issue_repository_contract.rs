@@ -194,6 +194,93 @@ fn a_move_by_someone_who_may_not_write_is_refused() {
 }
 
 #[test]
+fn a_move_after_a_neighbour_sets_an_intermediate_rank() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(
+        contract::a_move_after_a_neighbour_sets_an_intermediate_rank(
+            &repository,
+            stored_event_ids(&repository),
+        ),
+    );
+}
+
+#[test]
+fn a_move_before_a_neighbour_sets_an_intermediate_rank() {
+    block_on(
+        contract::a_move_before_a_neighbour_sets_an_intermediate_rank(
+            &InMemoryIssueRepository::new(),
+        ),
+    );
+}
+
+#[test]
+fn reordering_alone_does_not_raise_revision() {
+    block_on(contract::reordering_alone_does_not_raise_revision(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn an_invalid_neighbour_is_stale_without_changes_or_events() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(
+        contract::an_invalid_neighbour_is_stale_without_changes_or_events(
+            &repository,
+            stored_event_ids(&repository),
+        ),
+    );
+}
+
+#[test]
+fn a_new_issue_is_appended_after_deleted_issues() {
+    block_on(contract::a_new_issue_is_appended_after_deleted_issues(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn many_new_issues_keep_getting_a_rank() {
+    block_on(contract::many_new_issues_keep_getting_a_rank(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn a_move_after_a_neighbour_leaves_the_rank_of_a_deleted_issue() {
+    block_on(
+        contract::a_move_after_a_neighbour_leaves_the_rank_of_a_deleted_issue(
+            &InMemoryIssueRepository::new(),
+        ),
+    );
+}
+
+#[test]
+fn a_reordering_inside_a_retired_status_is_not_refused() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(
+        contract::a_reordering_inside_a_retired_status_is_not_refused(&repository, |issue| {
+            match repository.seed_issue(issue) {
+                Ok(()) => (),
+                Err(error) => panic!("failed to seed issue: {error:?}"),
+            }
+        }),
+    );
+}
+
+#[test]
+fn an_exhausted_rank_is_refused_without_changes() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(contract::an_exhausted_rank_is_refused_without_changes(
+        &repository,
+        |issue| match repository.seed_issue(issue) {
+            Ok(()) => (),
+            Err(error) => panic!("failed to seed issue: {error:?}"),
+        },
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
 fn a_deleted_issue_is_no_longer_seen() {
     let repository = InMemoryIssueRepository::new();
     block_on(contract::a_deleted_issue_is_no_longer_seen(

@@ -14,6 +14,7 @@ use ceiba_identity::testing::login_attempt_repository_contract as login_contract
 use ceiba_identity::testing::organization_repository_contract as organization_contract;
 use ceiba_identity::testing::password_reset_repository_contract as reset_contract;
 use ceiba_identity::testing::session_repository_contract as session_contract;
+use ceiba_issues::domain::Issue;
 use ceiba_issues::testing::issue_repository_contract as issue_contract;
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_planning::testing::sprint_repository_contract as sprint_contract;
@@ -202,6 +203,46 @@ impl TestDatabase {
                 .unwrap();
             pool.close().await;
             ids.iter().map(|id| id.parse().unwrap()).collect()
+        }
+    }
+
+    /// Stores an issue straight in the file, behind the adapter's back, with
+    /// the rank it carries: the exhausted-gap case needs ranks no creation
+    /// would give.
+    fn store_issue_alone(&self) -> impl Fn(Issue) {
+        let path = self.directory.path().join("ceiba.db");
+        move |issue: Issue| {
+            // The contract seeds from a closure that cannot wait; the file is
+            // written on a connection of its own, outside the adapter.
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    let pool =
+                        SqlitePool::connect_with(SqliteConnectOptions::new().filename(&path))
+                            .await
+                            .unwrap();
+                    sqlx::query(
+                        "INSERT INTO issue
+                             (id, project_id, organization_id, number, type, title, status_id,
+                              reporter_id, revision, created_at, updated_at, rank)
+                         VALUES (?1, ?2, ?3, ?4, 'task', ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    )
+                    .bind(issue.id().as_id().to_string())
+                    .bind(issue.project_id().as_id().to_string())
+                    .bind(issue.organization_id().as_id().to_string())
+                    .bind(i64::from(issue.number().get()))
+                    .bind(issue.title().as_str())
+                    .bind(issue.status_id().as_id().to_string())
+                    .bind(issue.reporter_id().as_id().to_string())
+                    .bind(i64::try_from(issue.revision()).unwrap())
+                    .bind(issue.created_at().to_string())
+                    .bind(issue.updated_at().to_string())
+                    .bind(issue.rank().as_str())
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                    pool.close().await;
+                })
+            })
         }
     }
 }
@@ -2397,6 +2438,83 @@ async fn issue_a_move_by_someone_who_may_not_write_is_refused() {
     let database = TestDatabase::create().await;
     issue_contract::a_move_by_someone_who_may_not_write_is_refused(&database.storage.issues())
         .await;
+}
+
+// Ordering an issue (E5-4, D54)
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_move_after_a_neighbour_sets_an_intermediate_rank() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_move_after_a_neighbour_sets_an_intermediate_rank(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_move_before_a_neighbour_sets_an_intermediate_rank() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_move_before_a_neighbour_sets_an_intermediate_rank(&database.storage.issues())
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_reordering_alone_does_not_raise_revision() {
+    let database = TestDatabase::create().await;
+    issue_contract::reordering_alone_does_not_raise_revision(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_invalid_neighbour_is_stale_without_changes_or_events() {
+    let database = TestDatabase::create().await;
+    issue_contract::an_invalid_neighbour_is_stale_without_changes_or_events(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_new_issue_is_appended_after_deleted_issues() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_new_issue_is_appended_after_deleted_issues(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_many_new_issues_keep_getting_a_rank() {
+    let database = TestDatabase::create().await;
+    issue_contract::many_new_issues_keep_getting_a_rank(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_move_after_a_neighbour_leaves_the_rank_of_a_deleted_issue() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_move_after_a_neighbour_leaves_the_rank_of_a_deleted_issue(
+        &database.storage.issues(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_reordering_inside_a_retired_status_is_not_refused() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_reordering_inside_a_retired_status_is_not_refused(
+        &database.storage.issues(),
+        database.store_issue_alone(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_exhausted_rank_is_refused_without_changes() {
+    let database = TestDatabase::create().await;
+    issue_contract::an_exhausted_rank_is_refused_without_changes(
+        &database.storage.issues(),
+        database.store_issue_alone(),
+        database.stored_event_ids(),
+    )
+    .await;
 }
 
 // Deleting an issue (E4-8, D48)

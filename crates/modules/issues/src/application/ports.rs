@@ -56,12 +56,12 @@ pub enum SavedEdit {
     ParentGone,
 }
 
-/// What storing a move did (E4-3, D47).
+/// What storing a move or rank change did (E4-3, E5-4, D47, D54).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SavedTransition {
-    /// The issue as it was stored, in its new status, and its event.
+    /// The issue as it was stored, with every event emitted by the change.
     /// Boxed: much larger than the other answers.
-    Moved(Box<(Issue, IssueEvent)>),
+    Moved(Box<(Issue, Vec<IssueEvent>)>),
     /// The stored issue is no longer in the status the move leaves (or is
     /// gone): someone moved it meanwhile, and nothing was stored.
     Stale,
@@ -70,6 +70,8 @@ pub enum SavedTransition {
     /// The copy of the writers knows that this account may not write in the
     /// project any more (D46), and nothing was stored.
     NotAWriter(AccountId),
+    /// No valid rank fits between the requested neighbours (D54).
+    RankExhausted,
 }
 
 /// What storing a deletion did (E4-8, D48).
@@ -198,13 +200,13 @@ pub trait IssueRepository {
         writers: &[AccountId],
     ) -> impl Future<Output = Result<SavedEdit, StorageError>> + Send;
 
-    /// Moves an issue (E4-3, D47), in one transaction: applies the
-    /// transition to the issue as it is stored
-    /// ([`IssueTransition::applied_to`]), so an edit made meanwhile is kept
-    /// and the revision grows from the stored one, and stores the moved
-    /// issue and its event. If the stored issue is no longer in the status
-    /// the move leaves, nothing is stored and it answers
-    /// [`SavedTransition::Stale`].
+    /// Moves or orders an issue (E4-3, E5-4, D47, D54), in one transaction.
+    /// It resolves and validates a requested neighbour, finds the contiguous
+    /// rank including deleted issues but excluding the issue being moved,
+    /// and applies the calculated rank. It checks status retirement only
+    /// when [`IssueTransition::changes_status`] is true. It stores the issue
+    /// and all its events together. A stale issue or invalid neighbour stores
+    /// nothing and answers [`SavedTransition::Stale`].
     ///
     /// In the same transaction it looks at the decision about the status
     /// the issue goes to, as [`IssueRepository::create`] does: if it does

@@ -6,7 +6,7 @@ use super::ports::{
     SavedTransition, StatusInWorkflow, StorageError, WorkflowStatus,
 };
 use super::writers::may_write_now;
-use crate::domain::{AccountId, Creation, IssueId, OrganizationId, ProjectId, StatusId};
+use crate::domain::{AccountId, Creation, IssueId, OrganizationId, Placement, ProjectId, StatusId};
 
 /// What a member of the project asks to move (E4-3): an issue, from the
 /// status the interface showed to another one.
@@ -17,6 +17,7 @@ pub struct TransitionIssueCommand {
     /// stored (D47).
     pub from: StatusId,
     pub to: StatusId,
+    pub placement: Placement,
 }
 
 /// Why the move was not stored.
@@ -35,6 +36,8 @@ pub enum TransitionIssueError {
     StatusRetiring,
     /// Someone else moved the issue meanwhile: read it again (D47).
     ChangedMeanwhile,
+    /// There is no available rank between the requested neighbours (D54).
+    RankExhausted,
     Storage(StorageError),
 }
 
@@ -112,16 +115,11 @@ where
         if issue.status_id() != command.from {
             return Err(TransitionIssueError::ChangedMeanwhile);
         }
-        if command.to == command.from {
+        if command.to == command.from && command.placement == Placement::Keep {
             // Already there: no event and no new revision (D47).
             let key = issue.key(&project_key);
             return Ok(KeyedIssue { issue, key });
         }
-        let to = match self.statuses.find(project, command.to).await? {
-            StatusInWorkflow::Offered(status) => status,
-            StatusInWorkflow::Retiring(_) => return Err(TransitionIssueError::StatusRetiring),
-            StatusInWorkflow::Missing => return Err(TransitionIssueError::StatusNotFound),
-        };
         // The status it leaves, for its name in the event. Leaving a status
         // that is retiring is how it is emptied (D47).
         let from = match self.statuses.find(project, command.from).await? {
@@ -130,14 +128,29 @@ where
             // changed since the issue was read.
             StatusInWorkflow::Missing => return Err(TransitionIssueError::ChangedMeanwhile),
         };
+        let to = if command.to == command.from {
+            from.clone()
+        } else {
+            match self.statuses.find(project, command.to).await? {
+                StatusInWorkflow::Offered(status) => status,
+                StatusInWorkflow::Retiring(_) => {
+                    return Err(TransitionIssueError::StatusRetiring);
+                }
+                StatusInWorkflow::Missing => return Err(TransitionIssueError::StatusNotFound),
+            }
+        };
+        // `IssueRanked` and `IssueTransitioned` are stored in separate rows,
+        // each with its own identifier (D54).
         let Some(transition) = issue.transition(
             &from,
             &to,
+            command.placement,
             Creation {
                 event_id: self.ids.generate(),
                 actor,
                 now: self.clock.now(),
             },
+            self.ids.generate(),
         ) else {
             let key = issue.key(&project_key);
             return Ok(KeyedIssue { issue, key });
@@ -164,15 +177,18 @@ where
                 saved => break saved,
             }
         };
-        let (issue, event) = match saved {
+        let (issue, events) = match saved {
             SavedTransition::Moved(moved) => *moved,
             SavedTransition::Stale => return Err(TransitionIssueError::ChangedMeanwhile),
             SavedTransition::StatusRetired => return Err(TransitionIssueError::StatusRetiring),
             SavedTransition::NotAWriter(_) => return Err(TransitionIssueError::NotAllowed),
+            SavedTransition::RankExhausted => return Err(TransitionIssueError::RankExhausted),
         };
         // Already stored with the issue; telling the others is best effort,
         // as in the other modules.
-        let _ = self.events.publish(event).await;
+        for event in events {
+            let _ = self.events.publish(event).await;
+        }
         let key = issue.key(&project_key);
         Ok(KeyedIssue { issue, key })
     }

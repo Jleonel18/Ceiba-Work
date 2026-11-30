@@ -1,7 +1,7 @@
 //! Step definitions of commenting an issue (E4-4, D49).
 
 use ceiba_issues::application::{AddComment, AddCommentCommand, DeleteIssue, ListIssueComments};
-use ceiba_issues::domain::{AccountId, Comment, IssueId, OrganizationId};
+use ceiba_issues::domain::{AccountId, Comment, IssueEvent, IssueId, OrganizationId};
 use ceiba_kernel::Clock;
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
@@ -319,14 +319,27 @@ async fn emitted_event_for_issue(
 ) {
     let actor = account(world, &username);
     let issue = issue_id(world, &issue);
-    assert!(
-        world
-            .events
-            .published()
-            .iter()
-            .any(|published| published.name() == event
-                && published.actor() == actor
-                && published.issue_id() == issue),
-        "no {event} by {username} for the issue"
-    );
+    let published = world.events.published();
+    let matching = published
+        .iter()
+        .find(|published| {
+            published.name() == event && published.actor() == actor && published.issue_id() == issue
+        })
+        .unwrap_or_else(|| panic!("no {event} by {username} for the issue"));
+    if event == "IssueRanked" {
+        let IssueEvent::IssueRanked {
+            project_id, rank, ..
+        } = matching
+        else {
+            panic!("the event named IssueRanked has another variant")
+        };
+        let stored = world
+            .issues
+            .issues_of(*project_id)
+            .into_iter()
+            .find(|stored| stored.id() == issue)
+            .unwrap_or_else(|| panic!("the ranked issue is not stored"));
+        assert_eq!(rank, stored.rank());
+        assert!(world.issues.stored_event_ids().contains(&matching.id()));
+    }
 }

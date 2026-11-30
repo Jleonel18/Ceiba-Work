@@ -1,4 +1,4 @@
-//! Moving an issue from one status of its workflow to another (E4-3, D47).
+//! Moving and ordering an issue (E4-3, E5-4, D47, D54).
 //!
 //! The transitions are free: any status of the workflow to any other. What
 //! a move compares is the status it leaves, not the revision: it is stored
@@ -9,12 +9,21 @@ use ceiba_kernel::{Id, Timestamp};
 
 use super::events::IssueEvent;
 use super::issue::{Creation, Issue, IssueId};
+use super::rank::{Rank, RankViolation};
 use super::references::{AccountId, OrganizationId, ProjectId, Status, StatusId};
 
-/// A move of an issue, planned from the issue as it was read: the status it
-/// leaves, the one it goes to, who moves it and when. The repository applies
-/// it to the issue as it is stored, with [`IssueTransition::applied_to`], in
-/// the transaction that stores it.
+/// How an issue is placed relative to a neighbour; `Keep` preserves its rank.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    Keep,
+    After(IssueId),
+    Before(IssueId),
+}
+
+/// A move or reordering of an issue, planned from the issue as it was read:
+/// the status it leaves, the one it goes to, its placement, who moves it and
+/// when. The repository applies it to the issue as stored, with
+/// [`IssueTransition::applied_to`], in the transaction that stores it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueTransition {
     issue_id: IssueId,
@@ -22,28 +31,39 @@ pub struct IssueTransition {
     organization_id: OrganizationId,
     from: Status,
     to: Status,
+    placement: Placement,
     event_id: Id,
+    /// The two event rows have a primary key on `event_id`; an order change
+    /// alongside a status change therefore needs its own identifier.
+    rank_event_id: Id,
     actor: AccountId,
     now: Timestamp,
 }
 
 impl Issue {
-    /// Plans moving the issue from `from` to `to` (D47). `None` when `to` is
-    /// the status it leaves: moving an issue to the status it is in changes
-    /// nothing, so it raises no revision and emits no event.
+    /// Plans a status change or placement change (D47, D54). `None` only when
+    /// `from` and `to` are the same status and placement is [`Placement::Keep`].
+    ///
+    /// `rank_event_id` identifies the `IssueRanked` event, and
+    /// `creation.event_id` the `IssueTransitioned` one: a move that changes
+    /// both stores two events, each with its own identifier.
     pub fn transition(
         &self,
         from: &Status,
         to: &Status,
+        placement: Placement,
         creation: Creation,
+        rank_event_id: Id,
     ) -> Option<IssueTransition> {
-        (from.id != to.id).then(|| IssueTransition {
+        (from.id != to.id || placement != Placement::Keep).then(|| IssueTransition {
             issue_id: self.id(),
             project_id: self.project_id(),
             organization_id: self.organization_id(),
             from: from.clone(),
             to: to.clone(),
+            placement,
             event_id: creation.event_id,
+            rank_event_id,
             actor: creation.actor,
             now: creation.now,
         })
@@ -53,6 +73,14 @@ impl Issue {
 impl IssueTransition {
     pub fn issue_id(&self) -> IssueId {
         self.issue_id
+    }
+
+    pub fn changes_status(&self) -> bool {
+        self.from.id != self.to.id
+    }
+
+    pub fn placement(&self) -> &Placement {
+        &self.placement
     }
 
     pub fn project_id(&self) -> ProjectId {
@@ -93,18 +121,51 @@ impl IssueTransition {
         }
     }
 
-    /// The issue as it is stored, moved: in the new status, updated now and
-    /// at its next revision, with every other field as it is stored (an edit
-    /// made meanwhile is kept). `None` when the stored issue is another one
-    /// or is no longer in the status the move leaves: someone moved it
-    /// meanwhile, and nothing is stored.
-    pub fn applied_to(&self, stored: &Issue) -> Option<(Issue, IssueEvent)> {
+    /// The issue as stored, with the requested status and optional rank.
+    /// Status changes raise the revision and update its timestamp; a rank-only
+    /// change does neither. `None` when the stored issue is another one or no
+    /// longer in the status the transition leaves.
+    pub fn applied_to(
+        &self,
+        stored: &Issue,
+        rank: Option<Rank>,
+    ) -> Option<(Issue, Vec<IssueEvent>)> {
         if stored.id() != self.issue_id || stored.status_id() != self.from.id {
             return None;
         }
-        let moved = stored.moved(self.to.id, self.now);
-        let event = self.event(moved.revision());
-        Some((moved, event))
+        let mut applied = stored.clone();
+        let mut events = Vec::new();
+        if self.changes_status() {
+            applied = applied.moved(self.to.id, self.now);
+            events.push(self.event(applied.revision()));
+        }
+        if let Some(rank) = rank.filter(|rank| rank != stored.rank()) {
+            applied = applied.ranked(rank.clone());
+            events.push(IssueEvent::IssueRanked {
+                event_id: self.rank_event_id,
+                organization_id: self.organization_id,
+                project_id: self.project_id,
+                issue_id: self.issue_id,
+                rank,
+                account_id: self.actor,
+                occurred_at: self.now,
+            });
+        }
+        Some((applied, events))
+    }
+}
+
+/// Calculates the rank to insert adjacent to `neighbour` in the requested
+/// direction. `Keep` does not describe an insertion and is refused.
+pub fn rank_for(
+    placement: &Placement,
+    neighbour: &Rank,
+    adjacent: Option<&Rank>,
+) -> Result<Rank, RankViolation> {
+    match placement {
+        Placement::Keep => Err(RankViolation::NotOrdered),
+        Placement::After(_) => Rank::between(Some(neighbour), adjacent),
+        Placement::Before(_) => Rank::between(adjacent, Some(neighbour)),
     }
 }
 
@@ -147,6 +208,7 @@ mod tests {
             Timestamp::UNIX_EPOCH,
             Timestamp::UNIX_EPOCH,
             revision,
+            Rank::between(None, None).unwrap(),
         )
     }
 
@@ -173,6 +235,7 @@ mod tests {
             read.created_at(),
             read.updated_at(),
             revision,
+            read.rank().clone(),
         )
     }
 
@@ -189,21 +252,24 @@ mod tests {
         let (to_do, doing) = (status("Por hacer"), status("En curso"));
         let issue = issue_in(&to_do, 1);
         let now = Timestamp::parse_rfc3339("2026-11-24T10:00:00Z").unwrap();
-        let transition = issue.transition(&to_do, &doing, creation(now)).unwrap();
-        let (moved, event) = transition.applied_to(&issue).unwrap();
+        let transition = issue
+            .transition(&to_do, &doing, Placement::Keep, creation(now), id())
+            .unwrap();
+        let (moved, events) = transition.applied_to(&issue, None).unwrap();
         assert_eq!(moved.status_id(), doing.id);
         assert_eq!(moved.revision(), 2);
         assert_eq!(moved.updated_at(), now);
+        assert_eq!(events.len(), 1);
         let IssueEvent::IssueTransitioned {
             revision,
             from_status_name,
             to_status_name,
             ..
-        } = event
+        } = &events[0]
         else {
             panic!("a move emits IssueTransitioned");
         };
-        assert_eq!(revision, 2);
+        assert_eq!(*revision, 2);
         assert_eq!(from_status_name, "Por hacer");
         assert_eq!(to_status_name, "En curso");
     }
@@ -214,7 +280,13 @@ mod tests {
         let issue = issue_in(&to_do, 1);
         assert!(
             issue
-                .transition(&to_do, &to_do, creation(Timestamp::UNIX_EPOCH))
+                .transition(
+                    &to_do,
+                    &to_do,
+                    Placement::Keep,
+                    creation(Timestamp::UNIX_EPOCH),
+                    id(),
+                )
                 .is_none()
         );
     }
@@ -224,11 +296,17 @@ mod tests {
         let (to_do, doing) = (status("Por hacer"), status("En curso"));
         let read = issue_in(&to_do, 1);
         let transition = read
-            .transition(&to_do, &doing, creation(Timestamp::UNIX_EPOCH))
+            .transition(
+                &to_do,
+                &doing,
+                Placement::Keep,
+                creation(Timestamp::UNIX_EPOCH),
+                id(),
+            )
             .unwrap();
         // Edited after it was read: revision 2 and another title.
         let stored = stored_as(&read, to_do.id, "Publicar la versión", 2);
-        let (moved, _) = transition.applied_to(&stored).unwrap();
+        let (moved, _) = transition.applied_to(&stored, None).unwrap();
         assert_eq!(moved.title().as_str(), "Publicar la versión");
         assert_eq!(moved.revision(), 3);
     }
@@ -238,10 +316,79 @@ mod tests {
         let (to_do, doing, done) = (status("Por hacer"), status("En curso"), status("Hecho"));
         let read = issue_in(&to_do, 1);
         let transition = read
-            .transition(&to_do, &done, creation(Timestamp::UNIX_EPOCH))
+            .transition(
+                &to_do,
+                &done,
+                Placement::Keep,
+                creation(Timestamp::UNIX_EPOCH),
+                id(),
+            )
             .unwrap();
         let moved_meanwhile = stored_as(&read, doing.id, "Publicar la aplicación", 2);
-        assert!(transition.applied_to(&moved_meanwhile).is_none());
+        assert!(transition.applied_to(&moved_meanwhile, None).is_none());
+    }
+
+    #[test]
+    fn ranking_alone_does_not_raise_revision_or_update_time() {
+        let to_do = status("Por hacer");
+        let issue = issue_in(&to_do, 3);
+        let rank_event_id = Id::new_v7(Timestamp::from_unix_millis(1).unwrap());
+        let transition = issue
+            .transition(
+                &to_do,
+                &to_do,
+                Placement::After(IssueId::new(id())),
+                creation(Timestamp::UNIX_EPOCH),
+                rank_event_id,
+            )
+            .unwrap();
+        let rank = Rank::between(Some(issue.rank()), None).unwrap();
+        let (ranked, events) = transition.applied_to(&issue, Some(rank.clone())).unwrap();
+        assert_eq!(ranked.rank(), &rank);
+        assert_eq!(ranked.revision(), issue.revision());
+        assert_eq!(ranked.updated_at(), issue.updated_at());
+        assert_eq!(events.len(), 1);
+        let IssueEvent::IssueRanked {
+            event_id,
+            rank: event_rank,
+            ..
+        } = &events[0]
+        else {
+            panic!("a rank change emits IssueRanked");
+        };
+        assert_eq!(*event_id, rank_event_id);
+        assert_eq!(event_rank, &rank);
+    }
+
+    #[test]
+    fn ranking_and_changing_status_emit_events_with_distinct_ids() {
+        let (to_do, doing) = (status("Por hacer"), status("En curso"));
+        let issue = issue_in(&to_do, 1);
+        let rank_event_id = Id::new_v7(Timestamp::from_unix_millis(1).unwrap());
+        let transition = issue
+            .transition(
+                &to_do,
+                &doing,
+                Placement::After(IssueId::new(id())),
+                creation(Timestamp::UNIX_EPOCH),
+                rank_event_id,
+            )
+            .unwrap();
+        let rank = Rank::between(Some(issue.rank()), None).unwrap();
+        let (moved, events) = transition.applied_to(&issue, Some(rank)).unwrap();
+        assert_eq!(moved.revision(), issue.revision() + 1);
+        assert_eq!(events.len(), 2);
+        assert_ne!(events[0].id(), events[1].id());
+        assert_eq!(events[1].id(), rank_event_id);
+    }
+
+    #[test]
+    fn placement_calculates_a_rank_before_or_after_its_neighbour() {
+        let neighbour = Rank::parse("i").unwrap();
+        let after = rank_for(&Placement::After(IssueId::new(id())), &neighbour, None).unwrap();
+        let before = rank_for(&Placement::Before(IssueId::new(id())), &neighbour, None).unwrap();
+        assert!(after > neighbour);
+        assert!(before < neighbour);
     }
 }
 
@@ -277,6 +424,7 @@ mod last_update {
             Timestamp::UNIX_EPOCH,
             updated_at,
             revision,
+            Rank::between(None, None).unwrap(),
         )
     }
 
@@ -297,11 +445,13 @@ mod last_update {
             .transition(
                 &to_do,
                 &doing,
+                Placement::Keep,
                 Creation {
                     event_id: Id::new_v7(Timestamp::UNIX_EPOCH),
                     actor: AccountId::new(Id::new_v7(Timestamp::UNIX_EPOCH)),
                     now: at("2026-11-24T10:00:00Z"),
                 },
+                Id::new_v7(Timestamp::UNIX_EPOCH),
             )
             .unwrap();
         let edited = Issue::restore(
@@ -324,8 +474,9 @@ mod last_update {
             read.created_at(),
             at("2026-11-24T10:01:00Z"),
             2,
+            read.rank().clone(),
         );
-        let (moved, _) = transition.applied_to(&edited).unwrap();
+        let (moved, _) = transition.applied_to(&edited, None).unwrap();
         assert_eq!(moved.updated_at(), at("2026-11-24T10:01:00Z"));
         assert_eq!(moved.revision(), 3);
     }

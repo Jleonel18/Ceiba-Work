@@ -187,6 +187,12 @@ pub(crate) fn sprint_id(text: &str) -> SprintId {
     SprintId::new(text.parse::<Id>().unwrap_or(Id::NIL))
 }
 
+/// An invalid neighboring issue UUID becomes an identifier that no issue
+/// has. The use case checks project permission before looking it up (D54).
+pub(crate) fn issue_neighbour_id(text: &str) -> IssueId {
+    IssueId::new(text.parse::<Id>().unwrap_or(Id::NIL))
+}
+
 /// The type of an issue as the API writes it (D43).
 pub(crate) fn issue_type(issue_type: IssueType) -> &'static str {
     match issue_type {

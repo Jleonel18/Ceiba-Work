@@ -6,8 +6,8 @@ use ceiba_issues::application::ports::{
 };
 use ceiba_issues::domain::{
     AccountId, Comment, CommentId, HISTORY_KINDS, Issue, IssueDeletion, IssueDraft, IssueEvent,
-    IssueId, IssueTransition, ProjectId, RetireAnswer, RetirementMark, StatusId, StatusRetirement,
-    Watcher,
+    IssueId, IssueTransition, Placement, ProjectId, RankViolation, RetireAnswer, RetirementMark,
+    StatusId, StatusRetirement, Watcher, rank_for,
 };
 use ceiba_kernel::{Id, Timestamp};
 use sqlx::sqlite::SqliteRow;
@@ -19,12 +19,13 @@ use crate::error::issue_storage_error;
 use crate::event_row::{decode_issue_event, issue_event_row};
 use crate::issue_row::{
     IssueColumns, RetirementColumns, count_from_column, date_to_text, issue_from_columns,
-    number_from_column, priority_to_text, retirement_from_columns, type_to_text,
+    number_from_column, priority_to_text, rank_after, rank_from_text, retirement_from_columns,
+    type_to_text,
 };
 
 const ISSUE_COLUMNS: &str = "id, project_id, organization_id, number, type, title, description, \
                              status_id, parent_id, assignee_id, priority, points, start_date, \
-                             due_date, reporter_id, revision, created_at, updated_at";
+                             due_date, reporter_id, revision, created_at, updated_at, rank";
 
 const RETIREMENT_COLUMNS: &str = "project_id, status_id, mark_revision, retired";
 
@@ -110,6 +111,7 @@ fn issue_from_row(row: &SqliteRow, labels: Vec<String>) -> Result<Issue, Storage
             revision: row.try_get("revision").map_err(issue_storage_error)?,
             created_at: instant("created_at")?,
             updated_at: instant("updated_at")?,
+            rank: text(row, "rank")?,
         },
         labels,
     )
@@ -298,7 +300,7 @@ async fn insert_issue(
 ) -> Result<(), StorageError> {
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO issue ({ISSUE_COLUMNS})
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)"
     )))
     .bind(issue.id().as_id().to_string())
     .bind(issue.project_id().as_id().to_string())
@@ -322,6 +324,7 @@ async fn insert_issue(
     .bind(i64::try_from(issue.revision()).map_err(issue_storage_error)?)
     .bind(timestamp_to_text(issue.created_at()))
     .bind(timestamp_to_text(issue.updated_at()))
+    .bind(issue.rank().as_str())
     .execute(&mut **transaction)
     .await
     .map_err(issue_storage_error)?;
@@ -361,7 +364,16 @@ impl IssueRepository for SqliteIssueRepository {
         .fetch_one(&mut *transaction)
         .await
         .map_err(issue_storage_error)?;
-        let (issue, event) = draft.numbered(number_from_column(number)?);
+        // Under the lock of the write: the highest rank of the project,
+        // deleted issues included, so the new one goes last (E5-4, D54).
+        let last_rank: Option<String> =
+            sqlx::query_scalar("SELECT max(rank) FROM issue WHERE project_id = ?1")
+                .bind(draft.project_id().as_id().to_string())
+                .fetch_one(&mut *transaction)
+                .await
+                .map_err(issue_storage_error)?;
+        let rank = rank_after(last_rank.as_deref())?;
+        let (issue, event) = draft.numbered(number_from_column(number)?, rank);
         insert_issue(&mut transaction, &issue).await?;
         insert_event_row(&mut transaction, issue_event_row(&event))
             .await
@@ -477,10 +489,16 @@ impl IssueRepository for SqliteIssueRepository {
         // creation or edit of the project runs meanwhile (D47).
         let mut transaction = self.begin_immediate().await?;
         let project = transition.project_id();
-        let decision = find_decision(&mut transaction, project, transition.to_status_id()).await?;
-        if decision.is_some_and(|decision| !decision.admits_issues()) {
-            // Rolled back: nothing goes into a retired status (D42).
-            return Ok(SavedTransition::StatusRetired);
+        // Only a move changes status, and only a move can enter a status
+        // that no longer admits issues; reordering inside the same column
+        // checks nothing (D42, D54).
+        if transition.changes_status() {
+            let decision =
+                find_decision(&mut transaction, project, transition.to_status_id()).await?;
+            if decision.is_some_and(|decision| !decision.admits_issues()) {
+                // Rolled back: nothing goes into a retired status (D42).
+                return Ok(SavedTransition::StatusRetired);
+            }
         }
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ISSUE_COLUMNS} FROM issue WHERE id = ?1 AND deleted_at IS NULL"
@@ -494,7 +512,79 @@ impl IssueRepository for SqliteIssueRepository {
         };
         let labels = labels_of_issue(&mut transaction, transition.issue_id()).await?;
         let stored = issue_from_row(&row, labels)?;
-        let Some((moved, event)) = transition.applied_to(&stored) else {
+        if stored.status_id() != transition.from_status_id() {
+            // Rolled back: someone moved it meanwhile (D47).
+            return Ok(SavedTransition::Stale);
+        }
+        let placement = *transition.placement();
+        let rank = match placement {
+            Placement::Keep => None,
+            Placement::After(neighbour) | Placement::Before(neighbour) => {
+                let neighbour_row = sqlx::query(
+                    "SELECT id, status_id, rank FROM issue
+                     WHERE id = ?1 AND project_id = ?2 AND deleted_at IS NULL",
+                )
+                .bind(neighbour.as_id().to_string())
+                .bind(project.as_id().to_string())
+                .fetch_optional(&mut *transaction)
+                .await
+                .map_err(issue_storage_error)?;
+                let Some(neighbour_row) = neighbour_row else {
+                    // The neighbour is gone or was deleted meanwhile (D54).
+                    return Ok(SavedTransition::Stale);
+                };
+                // Next to itself, or next to an issue of another column, is
+                // no placement at all (D54).
+                if text(&neighbour_row, "id")? == transition.issue_id().as_id().to_string()
+                    || text(&neighbour_row, "status_id")?
+                        != transition.to_status_id().as_id().to_string()
+                {
+                    return Ok(SavedTransition::Stale);
+                }
+                let neighbour_rank = rank_from_text(&text(&neighbour_row, "rank")?)?;
+                // The contiguous rank of the project, deleted issues
+                // included and without the issue that moves: the unique
+                // index covers them too, so leaving them out would split a
+                // gap that is taken (D54).
+                let adjacent: Option<String> = if matches!(placement, Placement::After(_)) {
+                    sqlx::query_scalar(
+                        "SELECT min(rank) FROM issue
+                         WHERE project_id = ?1 AND rank > ?2 AND id <> ?3",
+                    )
+                    .bind(project.as_id().to_string())
+                    .bind(neighbour_rank.as_str())
+                    .bind(transition.issue_id().as_id().to_string())
+                    .fetch_one(&mut *transaction)
+                    .await
+                    .map_err(issue_storage_error)?
+                } else {
+                    sqlx::query_scalar(
+                        "SELECT max(rank) FROM issue
+                         WHERE project_id = ?1 AND rank < ?2 AND id <> ?3",
+                    )
+                    .bind(project.as_id().to_string())
+                    .bind(neighbour_rank.as_str())
+                    .bind(transition.issue_id().as_id().to_string())
+                    .fetch_one(&mut *transaction)
+                    .await
+                    .map_err(issue_storage_error)?
+                };
+                let adjacent = adjacent.as_deref().map(rank_from_text).transpose()?;
+                match rank_for(&placement, &neighbour_rank, adjacent.as_ref()) {
+                    Ok(rank) => Some(rank),
+                    Err(RankViolation::Exhausted) => {
+                        // Rolled back: the gap has no room left (D54).
+                        return Ok(SavedTransition::RankExhausted);
+                    }
+                    Err(violation) => {
+                        return Err(issue_storage_error(format!(
+                            "could not place the issue next to its neighbour: {violation:?}"
+                        )));
+                    }
+                }
+            }
+        };
+        let Some((applied, events)) = transition.applied_to(&stored, rank) else {
             // Rolled back: someone moved it meanwhile (D47).
             return Ok(SavedTransition::Stale);
         };
@@ -502,24 +592,60 @@ impl IssueRepository for SqliteIssueRepository {
             // Rolled back (D46).
             return Ok(SavedTransition::NotAWriter(account));
         }
-        sqlx::query(
-            "UPDATE issue SET status_id = ?1, revision = ?2, updated_at = ?3
-             WHERE id = ?4 AND status_id = ?5 AND revision = ?6",
-        )
-        .bind(moved.status_id().as_id().to_string())
-        .bind(i64::try_from(moved.revision()).map_err(issue_storage_error)?)
-        .bind(timestamp_to_text(moved.updated_at()))
-        .bind(moved.id().as_id().to_string())
-        .bind(stored.status_id().as_id().to_string())
-        .bind(i64::try_from(stored.revision()).map_err(issue_storage_error)?)
-        .execute(&mut *transaction)
-        .await
-        .map_err(issue_storage_error)?;
-        insert_event_row(&mut transaction, issue_event_row(&event))
+        // Only the columns that change: a status change raises the revision
+        // and the last update, a reordering touches neither (D54).
+        let status_changed = applied.status_id() != stored.status_id();
+        let rank_changed = applied.rank() != stored.rank();
+        let updated = match (status_changed, rank_changed) {
+            (true, true) => sqlx::query(
+                "UPDATE issue
+                 SET status_id = ?1, revision = ?2, updated_at = ?3, rank = ?4
+                 WHERE id = ?5 AND status_id = ?6 AND revision = ?7",
+            )
+            .bind(applied.status_id().as_id().to_string())
+            .bind(i64::try_from(applied.revision()).map_err(issue_storage_error)?)
+            .bind(timestamp_to_text(applied.updated_at()))
+            .bind(applied.rank().as_str())
+            .bind(applied.id().as_id().to_string())
+            .bind(stored.status_id().as_id().to_string())
+            .bind(i64::try_from(stored.revision()).map_err(issue_storage_error)?)
+            .execute(&mut *transaction)
             .await
-            .map_err(issue_storage_error)?;
+            .map_err(issue_storage_error)?,
+            (true, false) => sqlx::query(
+                "UPDATE issue SET status_id = ?1, revision = ?2, updated_at = ?3
+                 WHERE id = ?4 AND status_id = ?5 AND revision = ?6",
+            )
+            .bind(applied.status_id().as_id().to_string())
+            .bind(i64::try_from(applied.revision()).map_err(issue_storage_error)?)
+            .bind(timestamp_to_text(applied.updated_at()))
+            .bind(applied.id().as_id().to_string())
+            .bind(stored.status_id().as_id().to_string())
+            .bind(i64::try_from(stored.revision()).map_err(issue_storage_error)?)
+            .execute(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?,
+            (false, true) => sqlx::query("UPDATE issue SET rank = ?1 WHERE id = ?2")
+                .bind(applied.rank().as_str())
+                .bind(applied.id().as_id().to_string())
+                .execute(&mut *transaction)
+                .await
+                .map_err(issue_storage_error)?,
+            // Nothing changed: no update and no event.
+            (false, false) => return Ok(SavedTransition::Moved(Box::new((applied, events)))),
+        };
+        if status_changed && updated.rows_affected() == 0 {
+            // Rolled back: someone moved it meanwhile (D47).
+            return Ok(SavedTransition::Stale);
+        }
+        // Every event of the change, each in its own row (D54).
+        for event in &events {
+            insert_event_row(&mut transaction, issue_event_row(event))
+                .await
+                .map_err(issue_storage_error)?;
+        }
         transaction.commit().await.map_err(issue_storage_error)?;
-        Ok(SavedTransition::Moved(Box::new((moved, event))))
+        Ok(SavedTransition::Moved(Box::new((applied, events))))
     }
 
     async fn delete(

@@ -11,7 +11,8 @@ use crate::application::ports::{
 };
 use crate::domain::{
     AccountId, Comment, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueNumber,
-    IssueTransition, ProjectId, RetireAnswer, RetirementMark, StatusId, StatusRetirement, Watcher,
+    IssueTransition, Placement, ProjectId, Rank, RankViolation, RetireAnswer, RetirementMark,
+    StatusId, StatusRetirement, Watcher, rank_for,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -109,6 +110,29 @@ impl InMemoryIssueRepository {
         self.state.lock().unwrap()
     }
 
+    /// Seeds an already restored issue for repository contract cases that
+    /// need persisted ranks which ordinary creation cannot produce quickly.
+    pub fn seed_issue(&self, issue: Issue) -> Result<(), StorageError> {
+        let mut state = self.state();
+        if state.issues.iter().any(|stored| stored.id() == issue.id()) {
+            return Err(StorageError {
+                message: "an issue with that identifier is already stored".to_owned(),
+            });
+        }
+        let next = issue.number().next().ok_or_else(|| StorageError {
+            message: "the project has run out of issue numbers".to_owned(),
+        })?;
+        if state
+            .counters
+            .get(&issue.project_id())
+            .is_none_or(|current| *current < next)
+        {
+            state.counters.insert(issue.project_id(), next);
+        }
+        state.issues.push(issue);
+        Ok(())
+    }
+
     /// Whether the issue was deleted (D48).
     pub fn is_deleted(&self, issue: IssueId) -> bool {
         self.state().deleted.contains(&issue)
@@ -191,8 +215,19 @@ impl IssueRepository for InMemoryIssueRepository {
         let next = number.next().ok_or_else(|| StorageError {
             message: "the project has run out of issue numbers".to_owned(),
         })?;
+        // The project-wide order includes deleted issues, just like the
+        // unique rank index will (D54).
+        let last_rank = state
+            .issues
+            .iter()
+            .filter(|issue| issue.project_id() == draft.project_id())
+            .map(Issue::rank)
+            .max();
+        let rank = Rank::between(last_rank, None).map_err(|violation| StorageError {
+            message: format!("could not rank a new issue: {violation:?}"),
+        })?;
         state.counters.insert(draft.project_id(), next);
-        let (issue, event) = draft.numbered(number);
+        let (issue, event) = draft.numbered(number, rank);
         state.issues.push(issue.clone());
         state.events.push(event.clone());
         Ok(CreateOutcome::Created(Box::new((issue, event))))
@@ -265,27 +300,82 @@ impl IssueRepository for InMemoryIssueRepository {
         // retirement (D47).
         let mut state = self.state();
         let project = transition.project_id();
-        let refused = state
-            .retirements
-            .get(&(project, transition.to_status_id()))
-            .is_some_and(|decision| !decision.admits_issues());
+        let refused = transition.changes_status()
+            && state
+                .retirements
+                .get(&(project, transition.to_status_id()))
+                .is_some_and(|decision| !decision.admits_issues());
         if refused {
             return Ok(SavedTransition::StatusRetired);
         }
+        // Found by its identifier alone, as the two SQL adapters do.
         let Some(index) = state.issues.iter().position(|stored| {
             stored.id() == transition.issue_id() && !state.deleted.contains(&stored.id())
         }) else {
             return Ok(SavedTransition::Stale);
         };
-        let Some((moved, event)) = transition.applied_to(&state.issues[index]) else {
+        if state.issues[index].status_id() != transition.from_status_id() {
+            // Someone moved it meanwhile: answered before the neighbour is
+            // looked at, as the SQL adapters do (D47, D54).
+            return Ok(SavedTransition::Stale);
+        }
+        let rank = match *transition.placement() {
+            Placement::Keep => None,
+            placement @ (Placement::After(neighbour_id) | Placement::Before(neighbour_id)) => {
+                let Some(neighbour) = state.issues.iter().find(|candidate| {
+                    candidate.id() == neighbour_id
+                        && candidate.id() != transition.issue_id()
+                        && candidate.project_id() == project
+                        && candidate.status_id() == transition.to_status_id()
+                        && !state.deleted.contains(&candidate.id())
+                }) else {
+                    return Ok(SavedTransition::Stale);
+                };
+                // Ranks are unique project-wide, so the adjacent rank is
+                // searched across all issues, including deleted ones.
+                let adjacent = match placement {
+                    Placement::After(_) => state
+                        .issues
+                        .iter()
+                        .filter(|candidate| {
+                            candidate.project_id() == project
+                                && candidate.id() != transition.issue_id()
+                                && candidate.rank() > neighbour.rank()
+                        })
+                        .map(Issue::rank)
+                        .min(),
+                    Placement::Before(_) => state
+                        .issues
+                        .iter()
+                        .filter(|candidate| {
+                            candidate.project_id() == project
+                                && candidate.id() != transition.issue_id()
+                                && candidate.rank() < neighbour.rank()
+                        })
+                        .map(Issue::rank)
+                        .max(),
+                    Placement::Keep => None,
+                };
+                Some(match rank_for(&placement, neighbour.rank(), adjacent) {
+                    Ok(rank) => rank,
+                    Err(RankViolation::Exhausted) => return Ok(SavedTransition::RankExhausted),
+                    Err(violation) => {
+                        return Err(StorageError {
+                            message: format!("could not rank an issue: {violation:?}"),
+                        });
+                    }
+                })
+            }
+        };
+        let Some((moved, events)) = transition.applied_to(&state.issues[index], rank) else {
             return Ok(SavedTransition::Stale);
         };
         if let Some(account) = state.not_a_writer(project, writers) {
             return Ok(SavedTransition::NotAWriter(account));
         }
         state.issues[index] = moved.clone();
-        state.events.push(event.clone());
-        Ok(SavedTransition::Moved(Box::new((moved, event))))
+        state.events.extend(events.iter().cloned());
+        Ok(SavedTransition::Moved(Box::new((moved, events))))
     }
 
     async fn delete(

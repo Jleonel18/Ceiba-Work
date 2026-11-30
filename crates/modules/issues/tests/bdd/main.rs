@@ -20,7 +20,7 @@ use ceiba_issues::application::{
 };
 use ceiba_issues::domain::{
     AccountId, Comment, CommentViolation, DateViolation, IssueViolation, LabelViolation,
-    OrganizationId, ProjectId, RetireAnswer, TitleViolation, Watcher,
+    OrganizationId, ProjectId, Rank, RetireAnswer, TitleViolation, Watcher,
 };
 use ceiba_issues::testing::InMemoryIssueRepository;
 use cucumber::World;
@@ -56,6 +56,8 @@ pub struct IssuesWorld {
     pub edited: Option<Result<KeyedIssue, Rejection>>,
     /// What the last move answered (E4-3).
     pub moved: Option<Result<KeyedIssue, Rejection>>,
+    /// The rank of the issue before the most recent move request (E5-4).
+    pub rank_before_move: Option<Rank>,
     /// What the last deletion answered (E4-8).
     pub deleted: Option<Result<(), Rejection>>,
     /// Which of the two answers above came last, so «la operación se
@@ -100,6 +102,7 @@ impl Default for IssuesWorld {
             listed: None,
             edited: None,
             moved: None,
+            rank_before_move: None,
             deleted: None,
             last: None,
             simultaneous: Vec::new(),
@@ -142,6 +145,7 @@ pub enum Rejection {
     IssueNotFound,
     AssigneeNotAllowed,
     ChangedMeanwhile,
+    RankExhausted,
     StatusNotFound,
     StatusRetiring,
     HasChildren,
@@ -174,6 +178,7 @@ impl Rejection {
             "la tarea no se encuentra" => Self::IssueNotFound,
             "el asignado no puede escribir" => Self::AssigneeNotAllowed,
             "la tarea cambió mientras tanto" => Self::ChangedMeanwhile,
+            "el rango está agotado" => Self::RankExhausted,
             "el estado no se encuentra" => Self::StatusNotFound,
             "el estado se está retirando" => Self::StatusRetiring,
             "la tarea tiene hijas" => Self::HasChildren,
@@ -256,6 +261,7 @@ impl From<TransitionIssueError> for Rejection {
             TransitionIssueError::StatusNotFound => Self::StatusNotFound,
             TransitionIssueError::StatusRetiring => Self::StatusRetiring,
             TransitionIssueError::ChangedMeanwhile => Self::ChangedMeanwhile,
+            TransitionIssueError::RankExhausted => Self::RankExhausted,
             TransitionIssueError::Storage(error) => panic!("storage failed: {error:?}"),
         }
     }

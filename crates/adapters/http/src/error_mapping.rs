@@ -801,6 +801,8 @@ impl From<TransitionIssueError> for ApiError {
             TransitionIssueError::StatusRetiring => conflict("status_retiring"),
             // Someone else moved the issue meanwhile (D47).
             TransitionIssueError::ChangedMeanwhile => changed_meanwhile(),
+            // There is no available position between the requested neighbours (D54).
+            TransitionIssueError::RankExhausted => conflict("rank_exhausted"),
             TransitionIssueError::Storage(error) => error.into(),
         }
     }
