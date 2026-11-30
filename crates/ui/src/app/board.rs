@@ -251,6 +251,11 @@ impl App {
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };
+        // The wait for the issues of a sprint just closed (E6-3, D56).
+        if board.release_wait == Some(ticket) {
+            board.release_wait = None;
+            return self.load_issues();
+        }
         if board.waiting != Some(ticket) {
             return Vec::new();
         }

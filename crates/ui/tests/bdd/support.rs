@@ -211,6 +211,13 @@ pub struct FakeServer {
     /// Every requested close of a sprint: the sprint, the revision and where
     /// its unfinished issues go (E6-3).
     pub close_requests: RefCell<Vec<(String, u64, Option<String>)>>,
+    /// When set, the unfinished issues of a closed sprint move only after
+    /// this many more reads of the issues, as the reaction of the real
+    /// server does an instant after the answer (D56).
+    pub release_after_reads: Cell<Option<u32>>,
+    /// The move of the issues of a closed sprint still to happen: the
+    /// project key, the sprint and where they go.
+    pub pending_release: RefCell<Option<(String, String, Option<String>)>>,
     /// Every change of a workflow asked for, refused or not (E5-1).
     pub workflow_changes: RefCell<Vec<WorkflowChange>>,
     /// The statuses that have issues: removing one brings it back to the
@@ -1171,11 +1178,14 @@ impl Gateway for FakeServer {
                         .collect()
                 })
                 .unwrap_or_default();
-            for issue in found.issues.iter_mut() {
-                if issue.sprint.as_deref() == Some(sprint) && !done.contains(&issue.status) {
-                    issue.sprint = move_to.map(str::to_owned);
-                    issue.revision += 1;
-                }
+            if self.release_after_reads.get().is_some() {
+                *self.pending_release.borrow_mut() = Some((
+                    found.key.clone(),
+                    sprint.to_owned(),
+                    move_to.map(str::to_owned),
+                ));
+            } else {
+                release(found, sprint, move_to, &done);
             }
             let Some(current) = found.sprints.iter_mut().find(|saved| saved.id == sprint) else {
                 return Err(Self::code("sprint_not_found"));
@@ -1323,6 +1333,7 @@ impl Gateway for FakeServer {
         project: &ProjectId,
     ) -> Result<Vec<BoardIssue>, GatewayError> {
         self.enter(Call::ListIssues)?;
+        self.maybe_release();
         self.project_role(organization, project)?;
         Ok(self.with_project_id(project, |found| found.issues.clone()))
     }
@@ -1998,5 +2009,50 @@ pub fn rank_between(lower: &str, upper: Option<&str>) -> String {
             return String::from_utf8_lossy(&rank).into_owned();
         }
         position += 1;
+    }
+}
+
+/// Moves the unfinished issues of a closed sprint where its close said
+/// (D56).
+fn release(found: &mut FakeProject, sprint: &str, move_to: Option<&str>, done: &[StatusId]) {
+    for issue in found.issues.iter_mut() {
+        if issue.sprint.as_deref() == Some(sprint) && !done.contains(&issue.status) {
+            issue.sprint = move_to.map(str::to_owned);
+            issue.revision += 1;
+        }
+    }
+}
+
+impl FakeServer {
+    /// The move of the issues of a closed sprint, once its reads are over.
+    fn maybe_release(&self) {
+        let Some(left) = self.release_after_reads.get() else {
+            return;
+        };
+        if self.pending_release.borrow().is_none() {
+            return;
+        }
+        if left > 0 {
+            self.release_after_reads.set(Some(left - 1));
+            return;
+        }
+        let Some((key, sprint, move_to)) = self.pending_release.borrow_mut().take() else {
+            return;
+        };
+        self.with_project(&key, |found| {
+            let done: Vec<StatusId> = found
+                .workflow
+                .as_ref()
+                .map(|workflow| {
+                    workflow
+                        .statuses
+                        .iter()
+                        .filter(|status| status.group == StatusGroup::Done)
+                        .map(|status| status.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            release(found, &sprint, move_to.as_deref(), &done);
+        });
     }
 }

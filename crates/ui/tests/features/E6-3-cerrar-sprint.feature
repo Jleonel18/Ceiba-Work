@@ -119,3 +119,16 @@ Característica: Cerrar el sprint activo desde la pestaña Sprints
     Y pulsa «Cerrar» en el sprint "Sprint 1"
     Y confirma «Cerrar sprint»
     Entonces se vuelve a pedir el proyecto "PC"
+
+  Escenario: Si el servidor tarda en mover lo pendiente, el tablero vuelve a leer las tareas
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Y que el servidor mueve lo pendiente de un sprint cerrado después de 2 lecturas de las tareas
+    Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Sprints»
+    Y pulsa «Cerrar» en el sprint "Sprint 1"
+    Y elige llevar lo pendiente a "Sprint 2"
+    Y confirma «Cerrar sprint»
+    Y pasa un momento
+    Y pasa un momento
+    Entonces en el tablero la tarea "PC-1" está en el sprint "Sprint 2"
+    Y en el tablero la tarea "PC-2" está en el sprint "Sprint 1"

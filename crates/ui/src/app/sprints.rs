@@ -320,8 +320,14 @@ impl App {
                 _ => Vec::new(),
             };
         }
-        if let Some(page) = self.project_page_mut() {
-            page.sprint_close = None;
+        let closed_sprint = self
+            .project_page_mut()
+            .and_then(|page| page.sprint_close.take())
+            .map(|confirmation| confirmation.sprint.id.clone());
+        if answer.is_ok()
+            && let (Some(sprint), Some(page)) = (closed_sprint, self.project_page_mut())
+        {
+            page.board.released = Some((sprint, super::issues::RELEASE_READS));
         }
         let notice = match &answer {
             Ok(_) => None,

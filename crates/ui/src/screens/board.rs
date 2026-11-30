@@ -332,6 +332,13 @@ pub struct Board {
     /// The active sprint, once the sprints are read; none when there is
     /// none, and the board shows every issue.
     pub(crate) active_sprint: Option<ActiveSprint>,
+    /// A sprint closed from this page whose unfinished issues the server
+    /// moves an instant after answering (E6-3, D56), and how many more reads
+    /// may wait for it: while a read still shows one of them in it, the
+    /// issues are read again after a short wait.
+    pub(crate) released: Option<(String, u8)>,
+    /// The wait before that read.
+    pub(crate) release_wait: Option<Ticket>,
 }
 
 impl Board {
@@ -364,7 +371,26 @@ impl Board {
             read_while_moving: false,
             scope: BoardScope::ActiveSprint,
             active_sprint: None,
+            released: None,
+            release_wait: None,
         }
+    }
+
+    /// Whether an issue read is still unfinished in the sprint just closed
+    /// (E6-3, D56): its move has not been stored yet.
+    pub(crate) fn awaits_release(&self, sprint: &str) -> bool {
+        let Loadable::Loaded(workflow) = &self.workflow else {
+            return false;
+        };
+        let done: Vec<&StatusId> = workflow
+            .statuses
+            .iter()
+            .filter(|status| status.group == StatusGroup::Done)
+            .map(|status| &status.id)
+            .collect();
+        self.issues()
+            .iter()
+            .any(|issue| issue.sprint.as_deref() == Some(sprint) && !done.contains(&&issue.status))
     }
 
     /// Which issues the board shows (E6-2, D55).

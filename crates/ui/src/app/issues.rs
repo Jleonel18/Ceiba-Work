@@ -19,6 +19,13 @@ use crate::screens::project::ProjectView;
 /// Reads of the workflow in a row for an issue in a status it lacks.
 const UNKNOWN_READS: u8 = 2;
 
+/// How long the board waits before reading the issues again while the
+/// unfinished issues of a sprint just closed have not moved (E6-3, D56).
+pub(super) const RELEASE_WAIT_MS: u32 = 400;
+
+/// How many reads wait for them at most.
+pub(super) const RELEASE_READS: u8 = 5;
+
 impl App {
     /// Asks for the issues of the project open. A read already on its way
     /// is left behind: it may have started before what this one is asked
@@ -79,7 +86,9 @@ impl App {
                         board.unsure_move = Some(unsure);
                     }
                 }
-                return self.read_unknown_statuses();
+                let mut commands = self.wait_for_release();
+                commands.extend(self.read_unknown_statuses());
+                return commands;
             }
             // Issues already shown stay; only a board without them says it.
             Err(_) => {
@@ -89,6 +98,25 @@ impl App {
             }
         }
         Vec::new()
+    }
+
+    /// After closing a sprint (E6-3, D56): while a read still shows an
+    /// unfinished issue in it, the server has not moved it yet, and the
+    /// issues are read again after a short wait, a few times at most.
+    fn wait_for_release(&mut self) -> Vec<Command> {
+        let ticket = self.ticket();
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        let Some((sprint, reads_left)) = board.released.take() else {
+            return Vec::new();
+        };
+        if !board.awaits_release(&sprint) || reads_left == 0 {
+            return Vec::new();
+        }
+        board.released = Some((sprint, reads_left - 1));
+        board.release_wait = Some(ticket);
+        vec![Command::Wait(ticket, RELEASE_WAIT_MS)]
     }
 
     pub(super) fn open_new_issue(&mut self) -> Vec<Command> {

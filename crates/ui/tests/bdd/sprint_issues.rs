@@ -320,3 +320,10 @@ fn close_notice(world: &mut UiWorld, words: String) {
     };
     assert_eq!(page(world).sprint_notice(), Some(expected));
 }
+
+#[given(
+    regex = r"^que el servidor mueve lo pendiente de un sprint cerrado después de (\d+) lecturas de las tareas$"
+)]
+fn release_later(world: &mut UiWorld, reads: u32) {
+    world.server.release_after_reads.set(Some(reads));
+}
