@@ -6,7 +6,8 @@ use crate::screens::account::Loadable;
 use crate::screens::board::ActiveSprint;
 use crate::screens::project::ProjectView;
 use crate::screens::sprints::{
-    SprintForm, SprintFormError, SprintFormNotice, SprintStartConfirmation, SprintStartNotice,
+    SprintCloseConfirmation, SprintForm, SprintFormError, SprintFormNotice,
+    SprintStartConfirmation, SprintStartNotice,
 };
 
 impl App {
@@ -93,7 +94,11 @@ impl App {
         let Some(page) = self.project_page_mut() else {
             return Vec::new();
         };
-        if !page.manages_planning() || page.sprint_form.is_some() || page.sprint_start.is_some() {
+        if !page.manages_planning()
+            || page.sprint_form.is_some()
+            || page.sprint_start.is_some()
+            || page.sprint_close.is_some()
+        {
             return Vec::new();
         }
         let Loadable::Loaded(sprints) = &page.sprints else {
@@ -109,7 +114,11 @@ impl App {
         let Some(page) = self.project_page_mut() else {
             return Vec::new();
         };
-        if !page.manages_planning() || page.sprint_form.is_some() || page.sprint_start.is_some() {
+        if !page.manages_planning()
+            || page.sprint_form.is_some()
+            || page.sprint_start.is_some()
+            || page.sprint_close.is_some()
+        {
             return Vec::new();
         }
         let Some(sprint) = page
@@ -131,6 +140,7 @@ impl App {
         if !page.can_start_sprint(sprint_id)
             || page.sprint_form.is_some()
             || page.sprint_start.is_some()
+            || page.sprint_close.is_some()
         {
             return Vec::new();
         }
@@ -188,6 +198,169 @@ impl App {
             sprint,
             revision,
         )]
+    }
+
+    // Closing the active sprint (E6-3, D56)
+
+    pub(super) fn open_close_sprint(&mut self, sprint_id: &str) -> Vec<Command> {
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        if !page.can_close_sprint(sprint_id)
+            || page.sprint_form.is_some()
+            || page.sprint_start.is_some()
+            || page.sprint_close.is_some()
+        {
+            return Vec::new();
+        }
+        let Some(sprint) = page
+            .sprints
+            .loaded()
+            .and_then(|sprints| sprints.iter().find(|sprint| sprint.id == sprint_id))
+        else {
+            return Vec::new();
+        };
+        page.sprint_notice = None;
+        page.sprint_close = Some(SprintCloseConfirmation::new(sprint));
+        Vec::new()
+    }
+
+    pub(super) fn choose_close_destination(&mut self, move_to: Option<String>) -> Vec<Command> {
+        if let Some(page) = self.project_page_mut() {
+            let offered = move_to.as_deref().is_none_or(|chosen| {
+                page.close_destinations()
+                    .iter()
+                    .any(|sprint| sprint.id == chosen)
+            });
+            if let Some(confirmation) = page.sprint_close.as_mut()
+                && !confirmation.is_sending()
+                && offered
+            {
+                confirmation.move_to = move_to;
+            }
+        }
+        Vec::new()
+    }
+
+    pub(super) fn cancel_close_sprint(&mut self) -> Vec<Command> {
+        if let Some(page) = self.project_page_mut()
+            && !page
+                .sprint_close
+                .as_ref()
+                .is_some_and(SprintCloseConfirmation::is_sending)
+        {
+            page.sprint_close = None;
+        }
+        Vec::new()
+    }
+
+    /// Sends the close once, with the revision listed; never again by
+    /// itself.
+    pub(super) fn close_sprint(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        if !page.manages_planning() {
+            return Vec::new();
+        }
+        let project = page.project.id.clone();
+        let Some(confirmation) = page.sprint_close.as_mut() else {
+            return Vec::new();
+        };
+        if confirmation.is_sending() {
+            return Vec::new();
+        }
+        let sprint = confirmation.sprint.id.clone();
+        let revision = confirmation.sprint.revision;
+        let move_to = confirmation.move_to.clone();
+        confirmation.pending = Some(ticket);
+        page.sprint_notice = None;
+        self.sent_sprint_closes.push((ticket, project.clone()));
+        vec![Command::CloseSprint(
+            ticket,
+            organization,
+            project,
+            sprint,
+            revision,
+            move_to,
+        )]
+    }
+
+    pub(super) fn sprint_closed(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<Sprint, GatewayError>,
+    ) -> Vec<Command> {
+        let sent = self
+            .sent_sprint_closes
+            .iter()
+            .position(|(asked, _)| *asked == ticket)
+            .map(|index| self.sent_sprint_closes.remove(index).1);
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let owned = self
+            .project_page_mut()
+            .and_then(|page| page.sprint_close.as_ref())
+            .is_some_and(|confirmation| confirmation.pending == Some(ticket));
+        if !owned {
+            return match sent {
+                Some(project)
+                    if answer.is_ok()
+                        || answer.as_ref().is_err_and(GatewayError::outcome_unknown) =>
+                {
+                    self.reload_sprints_if_open(&project, ticket)
+                }
+                _ => Vec::new(),
+            };
+        }
+        if let Some(page) = self.project_page_mut() {
+            page.sprint_close = None;
+        }
+        let notice = match &answer {
+            Ok(_) => None,
+            Err(error) if error.outcome_unknown() => Some(SprintStartNotice::Unreachable),
+            Err(error) => match error.code() {
+                Some("not_allowed") => return self.refresh_project(),
+                Some("project_not_found") => {
+                    self.screen = Screen::Project(ProjectView::NotFound);
+                    return Vec::new();
+                }
+                Some("sprint_not_active") => Some(SprintStartNotice::NotActive),
+                Some("sprint_closed") => Some(SprintStartNotice::AlreadyClosed),
+                Some("changed_meanwhile") => Some(SprintStartNotice::ChangedMeanwhile),
+                Some("destination_not_planned") => Some(SprintStartNotice::DestinationNotPlanned),
+                Some(_) | None => Some(SprintStartNotice::Unexpected),
+            },
+        };
+        if let Some(page) = self.project_page_mut() {
+            page.sprint_notice = notice;
+        }
+        // The sprints are read again, and the issues too: the unfinished
+        // ones of the closed sprint went elsewhere (D56).
+        let mut commands = self.load_sprints();
+        if answer.is_ok() || notice == Some(SprintStartNotice::Unreachable) {
+            commands.extend(self.reload_loaded_issues());
+        }
+        commands
+    }
+
+    /// Reads the issues of the board again, if they were read before.
+    fn reload_loaded_issues(&mut self) -> Vec<Command> {
+        let loaded = self
+            .project_page_mut()
+            .is_some_and(|page| matches!(page.board.issues, Loadable::Loaded(_)));
+        if loaded {
+            self.load_issues()
+        } else {
+            Vec::new()
+        }
     }
 
     pub(super) fn edit_sprint_form(&mut self, edit: impl FnOnce(&mut SprintForm)) -> Vec<Command> {

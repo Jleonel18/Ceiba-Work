@@ -551,6 +551,15 @@ pub struct SprintsTexts {
     pub changed_meanwhile: Notice,
     pub unreachable: Notice,
     pub closed: Notice,
+    /// Closing the active sprint (E6-3, D56).
+    pub close_action: &'static str,
+    pub close_title: &'static str,
+    pub close_sprint: &'static str,
+    pub close_help: &'static str,
+    pub move_to: &'static str,
+    pub backlog: &'static str,
+    pub not_active: Notice,
+    pub destination_not_planned: Notice,
 }
 
 /// The words of `language`.
@@ -1378,6 +1387,20 @@ static SPANISH: Texts = Texts {
             title: "Este sprint ya está cerrado.",
             detail: "Ya no se puede editar. Volvimos a cargar la lista.",
         },
+        close_action: "Cerrar",
+        close_title: "Cerrar sprint",
+        close_sprint: "Cerrar sprint",
+        close_help: "Las tareas terminadas se quedan en este sprint.",
+        move_to: "Lo que no se terminó va a",
+        backlog: "Backlog",
+        not_active: Notice {
+            title: "Este sprint ya no está activo. Volvimos a cargar la lista.",
+            detail: "",
+        },
+        destination_not_planned: Notice {
+            title: "El sprint elegido para lo pendiente ya no está planificado.",
+            detail: "Volvimos a cargar la lista; elige otro.",
+        },
     },
 };
 
@@ -2062,6 +2085,20 @@ static ENGLISH: Texts = Texts {
         closed: Notice {
             title: "This sprint is already closed.",
             detail: "It can't be edited anymore. We reloaded the list.",
+        },
+        close_action: "Close",
+        close_title: "Close sprint",
+        close_sprint: "Close sprint",
+        close_help: "Finished issues stay in this sprint.",
+        move_to: "Unfinished issues go to",
+        backlog: "Backlog",
+        not_active: Notice {
+            title: "This sprint is no longer active. We reloaded the list.",
+            detail: "",
+        },
+        destination_not_planned: Notice {
+            title: "The sprint chosen for unfinished issues is no longer planned.",
+            detail: "We reloaded the list; choose another.",
         },
     },
 };

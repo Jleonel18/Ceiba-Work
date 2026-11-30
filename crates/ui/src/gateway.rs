@@ -731,6 +731,18 @@ pub trait Gateway {
         revision: u64,
     ) -> Result<Sprint, GatewayError>;
 
+    /// `POST /organizations/{org}/projects/{project}/sprints/{sprint}/close`
+    /// (E6-3, D56): closes the active sprint at the revision read; its
+    /// unfinished issues go to `move_to`, a planned sprint, or the backlog.
+    async fn close_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &str,
+        revision: u64,
+        move_to: Option<&str>,
+    ) -> Result<Sprint, GatewayError>;
+
     /// `GET /organizations/{org}/projects/{project}/issues` (E4-1, D43):
     /// every issue of the project, by number.
     async fn list_issues(

@@ -69,6 +69,7 @@ pub enum Call {
     CreateSprint,
     EditSprint,
     StartSprint,
+    CloseSprint,
 }
 
 /// The account of a username, as the fake API names it: `id-<username>`,
@@ -207,6 +208,9 @@ pub struct FakeServer {
     pub deleted_keys: RefCell<Vec<String>>,
     /// Every requested start of a sprint, with the displayed revision (E6-2).
     pub start_requests: RefCell<Vec<(String, u64)>>,
+    /// Every requested close of a sprint: the sprint, the revision and where
+    /// its unfinished issues go (E6-3).
+    pub close_requests: RefCell<Vec<(String, u64, Option<String>)>>,
     /// Every change of a workflow asked for, refused or not (E5-1).
     pub workflow_changes: RefCell<Vec<WorkflowChange>>,
     /// The statuses that have issues: removing one brings it back to the
@@ -1111,6 +1115,78 @@ impl Gateway for FakeServer {
         })?;
         self.answer(Call::StartSprint)?;
         Ok(started)
+    }
+
+    /// Closes the active sprint as the server does (D56): its unfinished
+    /// issues, those not in a status of the done group, go where asked at
+    /// once, as the reaction of issues does an instant later.
+    async fn close_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &str,
+        revision: u64,
+        move_to: Option<&str>,
+    ) -> Result<Sprint, GatewayError> {
+        self.close_requests.borrow_mut().push((
+            sprint.to_owned(),
+            revision,
+            move_to.map(str::to_owned),
+        ));
+        self.enter(Call::CloseSprint)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let closed = self.with_project_id(project, |found| {
+            let Some(current) = found.sprints.iter().find(|saved| saved.id == sprint) else {
+                return Err(Self::code("sprint_not_found"));
+            };
+            if current.revision != revision {
+                return Err(Self::code("changed_meanwhile"));
+            }
+            match current.state {
+                SprintState::Closed => return Err(Self::code("sprint_closed")),
+                SprintState::Planned => return Err(Self::code("sprint_not_active")),
+                SprintState::Active => {}
+            }
+            if let Some(destination) = move_to
+                && !found.sprints.iter().any(|other| {
+                    other.id == destination
+                        && other.id != sprint
+                        && other.state == SprintState::Planned
+                })
+            {
+                return Err(Self::code("destination_not_planned"));
+            }
+            let done: Vec<StatusId> = found
+                .workflow
+                .as_ref()
+                .map(|workflow| {
+                    workflow
+                        .statuses
+                        .iter()
+                        .filter(|status| status.group == StatusGroup::Done)
+                        .map(|status| status.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            for issue in found.issues.iter_mut() {
+                if issue.sprint.as_deref() == Some(sprint) && !done.contains(&issue.status) {
+                    issue.sprint = move_to.map(str::to_owned);
+                    issue.revision += 1;
+                }
+            }
+            let Some(current) = found.sprints.iter_mut().find(|saved| saved.id == sprint) else {
+                return Err(Self::code("sprint_not_found"));
+            };
+            current.state = SprintState::Closed;
+            current.revision += 1;
+            current.updated_at = "2026-01-01T00:02:00Z".to_owned();
+            Ok(current.clone())
+        })?;
+        self.answer(Call::CloseSprint)?;
+        Ok(closed)
     }
 
     async fn list_project_members(

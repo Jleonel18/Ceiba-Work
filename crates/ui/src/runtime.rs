@@ -166,6 +166,20 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                     .await,
             )
         }
+        Command::CloseSprint(ticket, organization, project, sprint, revision, move_to) => {
+            Msg::SprintClosed(
+                ticket,
+                gateway
+                    .close_sprint(
+                        &organization,
+                        &project,
+                        &sprint,
+                        revision,
+                        move_to.as_deref(),
+                    )
+                    .await,
+            )
+        }
         Command::LoadIssues(ticket, organization, project) => {
             Msg::IssuesLoaded(ticket, gateway.list_issues(&organization, &project).await)
         }

@@ -282,13 +282,13 @@ fn change_unreachable(world: &mut UiWorld) {
 
 // ---------- tabs ----------
 
-#[when(regex = r"^pulsa la pestaña «(Tablero|Miembros)»$")]
+#[when(regex = r"^pulsa la pestaña «(Tablero|Miembros|Sprints)»$")]
 async fn press_tab(world: &mut UiWorld, tab: String) {
     let project = page(world).project().id.clone();
-    let route = if tab == "Tablero" {
-        Route::Project(project)
-    } else {
-        Route::ProjectMembers(project)
+    let route = match tab.as_str() {
+        "Tablero" => Route::Project(project),
+        "Sprints" => Route::ProjectSprints(project),
+        _ => Route::ProjectMembers(project),
     };
     world.send(Msg::Navigate(route)).await;
 }

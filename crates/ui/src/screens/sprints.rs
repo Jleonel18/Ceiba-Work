@@ -28,7 +28,8 @@ impl SprintFormError {
     }
 }
 
-/// A notice after the interface asks to start a sprint (E6-2).
+/// A notice after the interface asks to start a sprint (E6-2) or to close
+/// one (E6-3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SprintStartNotice {
     DatesRequired,
@@ -38,6 +39,46 @@ pub enum SprintStartNotice {
     Unreachable,
     Closed,
     Unexpected,
+    /// `sprint_not_active`: only the active sprint is closed (E6-3, D56).
+    NotActive,
+    /// `destination_not_planned`: the sprint chosen for the unfinished
+    /// issues is no longer planned (E6-3, D56).
+    DestinationNotPlanned,
+    /// `sprint_closed` when closing: someone else closed it first.
+    AlreadyClosed,
+}
+
+/// The confirmation of closing the active sprint (E6-3, D56), with where
+/// its unfinished issues go: a planned sprint, or the backlog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SprintCloseConfirmation {
+    pub(crate) sprint: Box<Sprint>,
+    pub(crate) move_to: Option<String>,
+    pub(crate) pending: Option<Ticket>,
+}
+
+impl SprintCloseConfirmation {
+    pub(crate) fn new(sprint: &Sprint) -> Self {
+        Self {
+            sprint: Box::new(sprint.clone()),
+            move_to: None,
+            pending: None,
+        }
+    }
+
+    pub fn sprint(&self) -> &Sprint {
+        &self.sprint
+    }
+
+    /// Where the unfinished issues go: a planned sprint, or none for the
+    /// backlog.
+    pub fn move_to(&self) -> Option<&str> {
+        self.move_to.as_deref()
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.pending.is_some()
+    }
 }
 
 /// The confirmation of starting one planned sprint (E6-2).

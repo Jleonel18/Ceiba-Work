@@ -9,7 +9,9 @@ use crate::gateway::{AccountId, OpenedProject, ProjectId, ProjectRole, Sprint, S
 use crate::screens::account::Loadable;
 use crate::screens::board::Board;
 use crate::screens::organization::CopyTarget;
-use crate::screens::sprints::{SprintForm, SprintStartConfirmation, SprintStartNotice};
+use crate::screens::sprints::{
+    SprintCloseConfirmation, SprintForm, SprintStartConfirmation, SprintStartNotice,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectView {
@@ -96,6 +98,8 @@ pub struct ProjectPage {
     pub(crate) sprints_loading: Option<Ticket>,
     pub(crate) sprint_form: Option<SprintForm>,
     pub(crate) sprint_start: Option<SprintStartConfirmation>,
+    /// The confirmation of closing the active sprint (E6-3, D56).
+    pub(crate) sprint_close: Option<SprintCloseConfirmation>,
     pub(crate) sprint_notice: Option<SprintStartNotice>,
     pub(crate) members: Loadable<Vec<ProjectMember>>,
     pub(crate) loading: Option<Ticket>,
@@ -125,6 +129,7 @@ impl ProjectPage {
             sprints_loading: None,
             sprint_form: None,
             sprint_start: None,
+            sprint_close: None,
             sprint_notice: None,
             members: Loadable::Loading,
             loading: None,
@@ -186,6 +191,35 @@ impl ProjectPage {
 
     pub fn sprint_start(&self) -> Option<&SprintStartConfirmation> {
         self.sprint_start.as_ref()
+    }
+
+    pub fn sprint_close(&self) -> Option<&SprintCloseConfirmation> {
+        self.sprint_close.as_ref()
+    }
+
+    /// Whether «Cerrar» is offered on that sprint (E6-3, D56): it is the
+    /// active one, and the person manages the planning.
+    pub fn can_close_sprint(&self, id: &str) -> bool {
+        self.manages_planning()
+            && self.sprints.loaded().is_some_and(|sprints| {
+                sprints.iter().any(|sprint| {
+                    sprint.id == id && sprint.state == crate::gateway::SprintState::Active
+                })
+            })
+    }
+
+    /// The sprints the unfinished issues of a closed sprint may go to: the
+    /// planned ones (E6-3, D56).
+    pub fn close_destinations(&self) -> Vec<&Sprint> {
+        self.sprints
+            .loaded()
+            .map(|sprints| {
+                sprints
+                    .iter()
+                    .filter(|sprint| sprint.state == crate::gateway::SprintState::Planned)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub fn sprint_notice(&self) -> Option<SprintStartNotice> {

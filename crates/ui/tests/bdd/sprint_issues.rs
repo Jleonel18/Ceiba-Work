@@ -2,13 +2,16 @@
 
 use ceiba_ui::Msg;
 use ceiba_ui::Screen;
+use ceiba_ui::gateway::GatewayError;
 use ceiba_ui::gateway::{BoardIssue, SprintState};
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::board::{Board, BoardScope, IssueEditError, IssueEditForm};
 use ceiba_ui::screens::project::{ProjectPage, ProjectView};
+use ceiba_ui::screens::sprints::SprintStartNotice;
 use cucumber::{given, then, when};
 
 use crate::UiWorld;
+use crate::support::Call;
 
 fn page(world: &UiWorld) -> &ProjectPage {
     match world.app().screen() {
@@ -182,4 +185,138 @@ fn sprint_back(world: &mut UiWorld) {
         .clone();
     assert_eq!(form(world).sprint().map(str::to_owned), had);
     assert!(matches!(page(world).sprints(), Loadable::Loaded(_)));
+}
+
+// Closing the active sprint (E6-3, D56)
+
+fn sprint_named(world: &UiWorld, name: &str) -> String {
+    sprint_id(world, "PC", name)
+}
+
+fn close_requests(world: &UiWorld) -> Vec<(String, u64, Option<String>)> {
+    world.server.close_requests.borrow().clone()
+}
+
+#[given(expr = "que el servidor rechaza el siguiente cierre de sprint con {string}")]
+fn refuses_next_close(world: &mut UiWorld, code: String) {
+    world
+        .server
+        .fail_next(Call::CloseSprint, GatewayError::Code(code));
+}
+
+#[given("que el servidor no responde al siguiente cierre de sprint")]
+fn close_answer_lost(world: &mut UiWorld) {
+    world.server.lost.borrow_mut().push(Call::CloseSprint);
+}
+
+#[then(regex = r#"^(ve|no ve) «Cerrar» en el sprint "([^"]*)"$"#)]
+fn sees_close(world: &mut UiWorld, sees: String, name: String) {
+    let sprint = sprint_named(world, &name);
+    assert_eq!(page(world).can_close_sprint(&sprint), sees == "ve");
+}
+
+#[when(regex = r#"^pulsa «Cerrar» en el sprint "([^"]*)"$"#)]
+async fn presses_close(world: &mut UiWorld, name: String) {
+    let sprint = sprint_named(world, &name);
+    world.send(Msg::CloseSprintPressed(sprint)).await;
+}
+
+#[when(regex = r#"^elige llevar lo pendiente a "([^"]*)"$"#)]
+async fn chooses_destination(world: &mut UiWorld, name: String) {
+    let sprint = sprint_named(world, &name);
+    world
+        .send(Msg::SprintCloseDestinationChosen(Some(sprint)))
+        .await;
+}
+
+#[when("confirma «Cerrar sprint»")]
+async fn confirms_close(world: &mut UiWorld) {
+    world.send(Msg::SprintCloseConfirmed).await;
+}
+
+#[when("cancela «Cerrar sprint»")]
+async fn cancels_close(world: &mut UiWorld) {
+    world.send(Msg::SprintCloseCancelled).await;
+}
+
+#[then(regex = r#"^se abre la confirmación «Cerrar sprint» del sprint "([^"]*)"$"#)]
+fn close_confirmation(world: &mut UiWorld, name: String) {
+    let confirmation = page(world).sprint_close().expect("the confirmation");
+    assert_eq!(confirmation.sprint().name, name);
+}
+
+#[then("lo pendiente va al backlog")]
+fn goes_to_backlog(world: &mut UiWorld) {
+    let confirmation = page(world).sprint_close().expect("the confirmation");
+    assert_eq!(confirmation.move_to(), None);
+}
+
+#[then(regex = r#"^se ofrece llevar lo pendiente a "([^"]*)"$"#)]
+fn offers_destination(world: &mut UiWorld, name: String) {
+    let names: Vec<&str> = page(world)
+        .close_destinations()
+        .iter()
+        .map(|sprint| sprint.name.as_str())
+        .collect();
+    assert_eq!(names, [name.as_str()]);
+}
+
+#[then(
+    regex = r#"^se pide cerrar el sprint "([^"]*)" en la revisión (\d+) llevando lo pendiente (al backlog|a "([^"]*)")$"#
+)]
+fn close_requested(
+    world: &mut UiWorld,
+    name: String,
+    revision: u64,
+    _destination: String,
+    move_to: String,
+) {
+    let expected = (
+        sprint_named(world, &name),
+        revision,
+        (!move_to.is_empty()).then(|| sprint_named(world, &move_to)),
+    );
+    assert_eq!(close_requests(world), [expected]);
+}
+
+#[then("se cierra la confirmación de cierre")]
+fn close_confirmation_gone(world: &mut UiWorld) {
+    assert!(page(world).sprint_close().is_none());
+}
+
+#[then("no se pidió cerrar ningún sprint")]
+fn no_close(world: &mut UiWorld) {
+    assert!(close_requests(world).is_empty());
+}
+
+#[then("se envió una sola petición para cerrar un sprint")]
+fn one_close(world: &mut UiWorld) {
+    assert_eq!(close_requests(world).len(), 1);
+}
+
+#[then(regex = r#"^ya no ve el sprint "([^"]*)"$"#)]
+fn sprint_gone(world: &mut UiWorld, name: String) {
+    let Loadable::Loaded(sprints) = page(world).sprints() else {
+        panic!("the sprints are loaded");
+    };
+    assert!(sprints.iter().all(|sprint| sprint.name != name));
+}
+
+#[then(regex = r#"^en el tablero la tarea "([^"]*)" está en el sprint "([^"]*)"$"#)]
+fn board_issue_in_sprint(world: &mut UiWorld, key: String, name: String) {
+    let sprint = sprint_named(world, &name);
+    assert_eq!(issue(world, &key).sprint.as_deref(), Some(sprint.as_str()));
+}
+
+#[then(regex = r#"^ve el aviso de cierre "([^"]*)"$"#)]
+fn close_notice(world: &mut UiWorld, words: String) {
+    let expected = match words.as_str() {
+        "el sprint no está activo" => SprintStartNotice::NotActive,
+        "el sprint ya está cerrado" => SprintStartNotice::AlreadyClosed,
+        "el sprint cambió" => SprintStartNotice::ChangedMeanwhile,
+        "el destino ya no vale" => SprintStartNotice::DestinationNotPlanned,
+        "no se sabe si se cerró" => SprintStartNotice::Unreachable,
+        other => panic!("unknown notice {other:?}"),
+    };
+    assert_eq!(page(world).sprint_notice(), Some(expected));
 }

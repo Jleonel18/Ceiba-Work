@@ -184,6 +184,13 @@ struct StartSprintBody {
     revision: u64,
 }
 
+/// What closing a sprint sends (E6-3, D56).
+#[derive(Serialize)]
+struct CloseSprintBody<'a> {
+    revision: u64,
+    move_to: Option<&'a str>,
+}
+
 #[derive(Serialize)]
 struct AddMemberBody<'a> {
     account_id: &'a str,
@@ -744,6 +751,24 @@ impl Gateway for HttpGateway {
             sprint
         );
         let body = write(&StartSprintBody { revision })?;
+        let response = send("POST", &path, Some(body)).await?;
+        read::<SprintBody>(&response)?.sprint()
+    }
+
+    async fn close_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &str,
+        revision: u64,
+        move_to: Option<&str>,
+    ) -> Result<Sprint, GatewayError> {
+        let path = format!(
+            "{}/{}/close",
+            project_path(organization, project, "/sprints"),
+            sprint
+        );
+        let body = write(&CloseSprintBody { revision, move_to })?;
         let response = send("POST", &path, Some(body)).await?;
         read::<SprintBody>(&response)?.sprint()
     }
