@@ -5,7 +5,7 @@
 //! `docs/mockups/proyecto-miembros.html` (D36).
 
 use crate::app::Ticket;
-use crate::gateway::{AccountId, OpenedProject, ProjectId, ProjectRole, Sprint};
+use crate::gateway::{AccountId, OpenedProject, ProjectId, ProjectRole, Sprint, SprintState};
 use crate::screens::account::Loadable;
 use crate::screens::board::Board;
 use crate::screens::organization::CopyTarget;
@@ -150,6 +150,30 @@ impl ProjectPage {
 
     pub fn board(&self) -> &Board {
         &self.board
+    }
+
+    /// The sprints an issue may go to (E6-2, D55): the planned and the
+    /// active ones, as the list read them. None until they are read.
+    pub fn sprint_options(&self) -> Vec<&Sprint> {
+        match &self.sprints {
+            Loadable::Loaded(sprints) => sprints
+                .iter()
+                .filter(|sprint| sprint.state != SprintState::Closed)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The name of a sprint of the list, if it is in it: a closed sprint is
+    /// not listed (D52), so the interface calls it «Sprint cerrado».
+    pub fn sprint_name(&self, id: &str) -> Option<&str> {
+        match &self.sprints {
+            Loadable::Loaded(sprints) => sprints
+                .iter()
+                .find(|sprint| sprint.id == id)
+                .map(|sprint| sprint.name.as_str()),
+            _ => None,
+        }
     }
 
     pub fn sprints(&self) -> &Loadable<Vec<Sprint>> {

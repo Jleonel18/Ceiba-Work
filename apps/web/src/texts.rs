@@ -507,6 +507,16 @@ pub struct BoardTexts {
     pub history_commented: &'static str,
     pub history_empty: &'static str,
     pub history_unknown_parent: &'static str,
+    /// The sprint of an issue (E6-2, D55).
+    pub sprint: &'static str,
+    pub backlog: &'static str,
+    /// A sprint that is not listed: it was closed (D52).
+    pub closed_sprint: &'static str,
+    pub scope_label: &'static str,
+    pub scope_active: &'static str,
+    pub scope_all: &'static str,
+    pub sprint_unavailable: &'static str,
+    pub sprint_not_allowed: &'static str,
 }
 
 /// The words of the sprints tab and its create/edit dialog (E6-1).
@@ -1310,6 +1320,14 @@ static SPANISH: Texts = Texts {
         history_commented: "comentó",
         history_empty: "(vacío)",
         history_unknown_parent: "una tarea que ya no se ve",
+        sprint: "Sprint",
+        backlog: "Backlog",
+        closed_sprint: "Sprint cerrado",
+        scope_label: "Qué tareas muestra el tablero",
+        scope_active: "Sprint activo",
+        scope_all: "Todas",
+        sprint_unavailable: "Ese sprint ya no admite tareas. Volvimos a cargar los sprints.",
+        sprint_not_allowed: "Una épica o una subtarea no tienen sprint propio.",
     },
     sprints: SprintsTexts {
         tab: "Sprints",
@@ -1987,6 +2005,14 @@ static ENGLISH: Texts = Texts {
         history_commented: "commented",
         history_empty: "(empty)",
         history_unknown_parent: "an issue no longer shown",
+        sprint: "Sprint",
+        backlog: "Backlog",
+        closed_sprint: "Closed sprint",
+        scope_label: "Which issues the board shows",
+        scope_active: "Active sprint",
+        scope_all: "All",
+        sprint_unavailable: "That sprint no longer takes issues. We reloaded the sprints.",
+        sprint_not_allowed: "An epic or a subtask has no sprint of its own.",
     },
     sprints: SprintsTexts {
         tab: "Sprints",

@@ -12,8 +12,8 @@ use ceiba_ui::gateway::{
     SessionStatus, Sprint, SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
-    BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, NewIssue, Placement, StatusGroup,
-    StatusId, Workflow, WorkflowChange,
+    BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement,
+    StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use ceiba_ui::{Clipboard, Language, Storage};
 
@@ -1294,6 +1294,7 @@ impl Gateway for FakeServer {
                 labels: Vec::new(),
                 start_date: None,
                 due_date: None,
+                sprint: None,
                 revision: 1,
                 rank: rank_after_last(&found.issues),
             };
@@ -1330,7 +1331,28 @@ impl Gateway for FakeServer {
             if stored.revision != edit.revision {
                 return Err(Self::code("changed_meanwhile"));
             }
+            // The sprint, as the server checks it (D55): only a story, a task
+            // or a bug takes one, and only an open sprint of the project.
+            if edit.sprint.is_some() && edit.sprint != stored.sprint {
+                match stored.issue_type {
+                    IssueType::Epic => return Err(Self::code("epic_with_sprint")),
+                    IssueType::Subtask => return Err(Self::code("subtask_with_sprint")),
+                    _ => {}
+                }
+                match found
+                    .sprints
+                    .iter()
+                    .find(|sprint| Some(&sprint.id) == edit.sprint.as_ref())
+                {
+                    None => return Err(Self::code("sprint_not_found")),
+                    Some(sprint) if sprint.state == SprintState::Closed => {
+                        return Err(Self::code("sprint_closed"));
+                    }
+                    Some(_) => {}
+                }
+            }
             let mut edited = stored.clone();
+            edited.sprint = edit.sprint.clone();
             edited.title = edit.title.trim().to_owned();
             edited.description = edit.description.clone();
             edited.parent = edit.parent.clone();

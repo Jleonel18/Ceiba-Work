@@ -17,9 +17,10 @@ use ceiba_ui::gateway::{
 };
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::board::{
-    BoardNotice, CardMoveNotice, EditField, IssueCommentError, IssueCommentNotice,
-    IssueDeleteNotice, IssueEditError, IssueEditNotice, IssueFormNotice, IssueMoveNotice,
-    IssuePanelTab, IssueTitleError, IssueWatchNotice, ParentError, StatusNameError,
+    Board, BoardNotice, BoardScope, CardMoveNotice, EditField, IssueCommentError,
+    IssueCommentNotice, IssueDeleteNotice, IssueEditError, IssueEditNotice, IssueFormNotice,
+    IssueMoveNotice, IssuePanelTab, IssueTitleError, IssueWatchNotice, ParentError,
+    StatusNameError,
 };
 use leptos::ev;
 use leptos::prelude::*;
@@ -83,6 +84,7 @@ fn history_sentence(
                 "labels" => text.labels,
                 "start_date" => text.start_date,
                 "due_date" => text.due_date,
+                "sprint" => text.sprint,
                 _ => field,
             }
             .to_lowercase();
@@ -139,6 +141,8 @@ fn history_value(
             .map(|index| text.priorities[index].to_owned())
             .unwrap_or_else(|| value.to_owned()),
         "parent" => issue_label(value).unwrap_or_else(|| text.history_unknown_parent.to_owned()),
+        // A sprint that is not listed any more was closed (D52, D55).
+        "sprint" => issue_label(value).unwrap_or_else(|| text.closed_sprint.to_owned()),
         _ => value.to_owned(),
     }
 }
@@ -726,6 +730,7 @@ pub fn BoardTab() -> impl IntoView {
             </div>
             <p class="mode">{move || bt().mode.0}<b>{move || bt().mode.1}</b>{move || bt().mode.2}</p>
         </div>
+        <BoardScopeChoice/>
         {move || writes().then(|| view! {
             <div class="board-actions">
                 <button class="btn go" type="button" on:click=move |_| store.send(Msg::NewIssuePressed)>
@@ -738,6 +743,42 @@ pub fn BoardTab() -> impl IntoView {
         <RemoveColumnDialog/>
         {move || creating().then(|| view! { <NewIssueDialog/> })}
         {move || panel().then(|| view! { <IssuePanelDialog/> })}
+    }
+}
+
+/// «Sprint activo» or «Todas» above the board (E6-2, D55), only while the
+/// project has an active sprint: without one, the board shows every issue
+/// and there is nothing to choose.
+#[component]
+fn BoardScopeChoice() -> impl IntoView {
+    let store = store();
+    let active = Memo::new(move |_| {
+        store.project(|page| {
+            page.board()
+                .active_sprint()
+                .map(|sprint| sprint.name.clone())
+        })
+    });
+    // Read only on a loaded project, so the default is never shown.
+    let showing_all =
+        Memo::new(move |_| store.project(|page| page.board().scope() == BoardScope::All));
+    move || {
+        active.get().map(|name| {
+            view! {
+                <div class="board-scope" role="group" aria-label=move || bt().scope_label>
+                    <button type="button" class="filter"
+                        aria-pressed=move || (!showing_all.get()).to_string()
+                        on:click=move |_| store.send(Msg::BoardScopeChosen(BoardScope::ActiveSprint))>
+                        {move || format!("{} · {name}", bt().scope_active)}
+                    </button>
+                    <button type="button" class="filter"
+                        aria-pressed=move || showing_all.get().to_string()
+                        on:click=move |_| store.send(Msg::BoardScopeChosen(BoardScope::All))>
+                        {move || bt().scope_all}
+                    </button>
+                </div>
+            }
+        })
     }
 }
 
@@ -945,10 +986,22 @@ fn Column(column: BoardStatus, dragging: Dragging, cards: CardDragging) -> impl 
         Memo::new(move |_| {
             store.project(|page| {
                 let board = page.board();
-                let issues: Vec<(BoardIssue, Option<String>)> = board
+                // The sprint of each card (E6-2, D55): its name, «Sprint
+                // cerrado» for one no longer listed, or none in the backlog.
+                let issues: Vec<(BoardIssue, Option<String>, Option<String>)> = board
                     .issues_in(&id)
                     .into_iter()
-                    .map(|issue| (issue.clone(), board.parent_key(issue).map(str::to_owned)))
+                    .map(|issue| {
+                        let sprint = board.sprint_of(issue).map(|sprint| {
+                            page.sprint_name(sprint)
+                                .map_or_else(|| bt().closed_sprint.to_owned(), str::to_owned)
+                        });
+                        (
+                            issue.clone(),
+                            board.parent_key(issue).map(str::to_owned),
+                            sprint,
+                        )
+                    })
                     .collect();
                 (issues, page.writes())
             })
@@ -967,16 +1020,16 @@ fn Column(column: BoardStatus, dragging: Dragging, cards: CardDragging) -> impl 
                     let (issues, writes) = card_list.get();
                     issues
                         .into_iter()
-                        .map(move |(issue, parent)| (issue, parent, writes))
+                        .map(move |(issue, parent, sprint)| (issue, parent, sprint, writes))
                         .collect::<Vec<_>>()
                 }
                 // What the card shows: an edit or a move changes the
                 // revision, a new order only the rank (D54.7).
-                key=|(issue, parent, writes)| {
-                    (issue.id.clone(), issue.revision, issue.rank.clone(), parent.clone(), *writes)
+                key=|(issue, parent, sprint, writes)| {
+                    (issue.id.clone(), issue.revision, issue.rank.clone(), parent.clone(), sprint.clone(), *writes)
                 }
-                children=move |(issue, parent, writes)| view! {
-                    <IssueCard issue=issue parent=parent column=id.clone() writes=writes cards=cards/>
+                children=move |(issue, parent, sprint, writes)| view! {
+                    <IssueCard issue=issue parent=parent sprint=sprint column=id.clone() writes=writes cards=cards/>
                 }
             />
         }
@@ -1447,6 +1500,8 @@ fn type_class(issue_type: IssueType) -> &'static str {
 fn IssueCard(
     issue: BoardIssue,
     parent: Option<String>,
+    /// The name of its sprint, if it is in one (E6-2, D55).
+    sprint: Option<String>,
     column: StatusId,
     writes: bool,
     cards: CardDragging,
@@ -1465,6 +1520,7 @@ fn IssueCard(
             let words = move || if issue_type == IssueType::Subtask { bt().parent_of } else { bt().in_epic };
             view! { <p class="card-parent">{move || around(words(), &parent)}</p> }
         })}
+        {sprint.map(|sprint| view! { <p class="card-sprint">{sprint}</p> })}
     };
     let opened = id.clone();
     let typed = id.clone();
@@ -1749,6 +1805,8 @@ fn edit_error_text(error: IssueEditError) -> &'static str {
         IssueEditError::LabelInvalidCharacter => bt().label_invalid_character,
         IssueEditError::StartAfterDue => bt().start_after_due,
         IssueEditError::InvalidDate => bt().invalid_date,
+        IssueEditError::SprintUnavailable => bt().sprint_unavailable,
+        IssueEditError::SprintNotAllowed => bt().sprint_not_allowed,
     }
 }
 
@@ -1961,6 +2019,43 @@ fn IssuePanelDialog() -> impl IntoView {
         let issue = issue()?;
         store.project(|page| page.board().parent_key(&issue).map(str::to_owned))
     };
+    // Where the issue is planned (E6-2, D55): its sprint, its parent's for a
+    // subtask, or the backlog. An epic is in none.
+    let sprint_name = move || {
+        let issue = issue()?;
+        if issue.issue_type == IssueType::Epic {
+            return None;
+        }
+        store.project(|page| {
+            Some(match page.board().sprint_of(&issue) {
+                Some(sprint) => page
+                    .sprint_name(sprint)
+                    .map_or_else(|| bt().closed_sprint.to_owned(), str::to_owned),
+                None => bt().backlog.to_owned(),
+            })
+        })
+    };
+    // The sprints an issue may go to (E6-2, D55), and the one it has even if
+    // it was closed, so the selector keeps showing it.
+    let sprint_options = move || {
+        let kept = issue().and_then(|issue| issue.sprint);
+        store.project(|page| {
+            let mut options: Vec<(String, String)> = page
+                .sprint_options()
+                .into_iter()
+                .map(|sprint| (sprint.id.clone(), sprint.name.clone()))
+                .collect();
+            if let Some(kept) = kept
+                && !options.iter().any(|(id, _)| *id == kept)
+            {
+                let name = page
+                    .sprint_name(&kept)
+                    .map_or_else(|| bt().closed_sprint.to_owned(), str::to_owned);
+                options.push((kept, name));
+            }
+            options
+        })
+    };
     let name_of = move |account: &AccountId| {
         members()
             .iter()
@@ -1977,6 +2072,8 @@ fn IssuePanelDialog() -> impl IntoView {
             .map(|member| member.username.clone())
             .unwrap_or_else(|| bt().unknown_account.to_owned())
     };
+    // An issue of the board by its key and title, or a sprint of the list by
+    // its name (E6-2, D55): both are UUIDs, so one never passes for the other.
     let issue_label = move |id: &str| {
         store.project(|page| {
             page.board()
@@ -1984,6 +2081,7 @@ fn IssuePanelDialog() -> impl IntoView {
                 .iter()
                 .find(|issue| issue.id.0 == id)
                 .map(|issue| format!("{} · {}", issue.key, issue.title))
+                .or_else(|| page.sprint_name(id).map(str::to_owned))
         })
     };
     let history_line = move |entry: &IssueHistoryEntry| {
@@ -2018,6 +2116,8 @@ fn IssuePanelDialog() -> impl IntoView {
     // does not change.
     let is_epic = untrack(issue).is_some_and(|issue| issue.issue_type == IssueType::Epic);
     let subtask = untrack(issue).is_some_and(|issue| issue.issue_type == IssueType::Subtask);
+    // Only a story, a task or a bug has a sprint of its own (E6-2, D55).
+    let takes_sprint = untrack(issue).is_some_and(|issue| Board::takes_sprint(&issue));
     view! {
         <Modal title_id="issue-panel-title" help_id="issue-panel-help"
             class="issue-panel" close=Msg::IssuePanelClosed>
@@ -2127,6 +2227,9 @@ fn IssuePanelDialog() -> impl IntoView {
                         </div>
                         {move || parent_key().map(|key| view! {
                             <div><span class="label">{move || bt().epic}</span><span>{key}</span></div>
+                        })}
+                        {move || sprint_name().map(|name| view! {
+                            <div><span class="label">{move || bt().sprint}</span><span>{name}</span></div>
                         })}
                         {(!issue.labels.is_empty()).then(|| view! {
                             <div><span class="label">{move || bt().labels}</span><span>{issue.labels.join(", ")}</span></div>
@@ -2343,6 +2446,7 @@ fn IssuePanelDialog() -> impl IntoView {
                     let chosen_priority = form.priority();
                     let chosen_assignee = form.assignee().map(|account| account.0.clone());
                     let chosen_parent = form.parent().map(|parent| parent.0.clone());
+                    let chosen_sprint = form.sprint().map(str::to_owned);
                     view! {
                     <form class="edit-issue" novalidate on:submit=move |ev: ev::SubmitEvent| {
                         ev.prevent_default();
@@ -2427,6 +2531,26 @@ fn IssuePanelDialog() -> impl IntoView {
                                     }).collect_view()}
                                 </select>
                                 {move || field_error(EditField::Parent).map(|error| view! {
+                                    <p class="err"><i class="dot sm signal"></i>{edit_error_text(error)}</p>
+                                })}
+                            </div>
+                        })}
+                        {takes_sprint.then(|| view! {
+                            <div class="field">
+                                <label class="label" for="edit-sprint">{move || bt().sprint}</label>
+                                <select id="edit-sprint" class="input" disabled=sending
+                                    aria-invalid=move || field_error(EditField::Sprint).is_some().to_string()
+                                    prop:value=move || chosen_sprint.clone().unwrap_or_default()
+                                    on:change=move |ev| {
+                                        let value = event_target_value(&ev);
+                                        store.send(Msg::IssueSprintChosen((!value.is_empty()).then_some(value)));
+                                    }>
+                                    <option value="">{move || bt().backlog}</option>
+                                    {move || sprint_options().into_iter().map(|(id, name)| view! {
+                                        <option value=id>{name}</option>
+                                    }).collect_view()}
+                                </select>
+                                {move || field_error(EditField::Sprint).map(|error| view! {
                                     <p class="err"><i class="dot sm signal"></i>{edit_error_text(error)}</p>
                                 })}
                             </div>
@@ -2620,6 +2744,30 @@ mod tests {
         assert_eq!(
             sentence(Language::English, &changed("parent", None, Some(PARENT_ID))),
             "lucia.m changed parent: (empty) → PC-2 · Acceso a la aplicación"
+        );
+    }
+
+    #[test]
+    fn a_change_of_sprint_names_the_sprints() {
+        // A sprint of the list by its name; one no longer listed was closed
+        // (E6-2, D55).
+        let sprint = "0193a9a0-0000-7000-8000-000000000003";
+        let name_of = |_: &AccountId| "lucia.m".to_owned();
+        let label = |id: &str| (id == sprint).then(|| "PC Sprint 2".to_owned());
+        let spanish = |entry: &IssueHistoryEntry| {
+            history_sentence(entry, &texts::of(Language::Spanish).board, &name_of, &label)
+        };
+        assert_eq!(
+            spanish(&changed("sprint", None, Some(sprint))),
+            "lucia.m cambió sprint: (vacío) → PC Sprint 2"
+        );
+        assert_eq!(
+            spanish(&changed(
+                "sprint",
+                Some("0193a9a0-0000-7000-8000-000000000009"),
+                None
+            )),
+            "lucia.m cambió sprint: Sprint cerrado → (vacío)"
         );
     }
 

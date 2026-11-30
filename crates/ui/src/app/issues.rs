@@ -490,6 +490,7 @@ impl App {
             labels: form.labels_value(),
             start_date: IssueEditForm::date_value(&form.start_date),
             due_date: IssueEditForm::date_value(&form.due_date),
+            sprint: form.sprint.clone(),
         };
         form.pending = Some(ticket);
         self.sent_edits
@@ -619,6 +620,15 @@ impl App {
                 if form.error == Some(IssueEditError::ParentNoLongerFits) {
                     form.parent = None;
                     return self.load_issues();
+                }
+                if form.error == Some(IssueEditError::SprintUnavailable) {
+                    // The sprint was closed or is gone (E6-2, D55): the form
+                    // goes back to the sprint the issue has, and the sprints
+                    // and the issues are read again.
+                    form.sprint = form.opened.sprint.clone();
+                    let mut commands = self.load_sprints();
+                    commands.extend(self.load_issues());
+                    return commands;
                 }
                 if form.error.is_none() {
                     form.notice = Some(IssueEditNotice::Unexpected);

@@ -919,6 +919,7 @@ impl Gateway for HttpGateway {
             "labels": edit.labels,
             "start_date": edit.start_date,
             "due_date": edit.due_date,
+            "sprint_id": edit.sprint,
         });
         read::<IssueBody>(&send("PUT", &path, Some(body.to_string())).await?)?.issue()
     }
@@ -1312,6 +1313,9 @@ struct IssueBody {
     labels: Vec<String>,
     start_date: Option<String>,
     due_date: Option<String>,
+    /// E6-2, D55: absent from an older server is no sprint.
+    #[serde(default)]
+    sprint_id: Option<String>,
     revision: u64,
     rank: String,
 }
@@ -1346,6 +1350,7 @@ impl IssueBody {
             labels: self.labels,
             start_date: self.start_date,
             due_date: self.due_date,
+            sprint: self.sprint_id,
             revision: self.revision,
             rank: self.rank,
         })

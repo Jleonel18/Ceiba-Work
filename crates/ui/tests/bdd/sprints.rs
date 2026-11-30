@@ -74,7 +74,9 @@ fn add_active_sprint(server: &FakeServer, key: &str, name: String) {
 async fn open_sprints(world: &mut UiWorld, key: &str) {
     world.go(Route::Projects).await;
     let id = world.server.with_project(key, |project| project.id.clone());
-    world.send(Msg::OpenPressed(id.clone())).await;
+    // Straight to the tab: opening the board first would also read the
+    // sprints (E6-2, D55) and take the answer a scenario prepared for the
+    // tab.
     world.send(Msg::Navigate(Route::ProjectSprints(id))).await;
 }
 

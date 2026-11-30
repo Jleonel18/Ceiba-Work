@@ -94,7 +94,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | ID   | Sprint       | Historia                                                                                        | Hecha                                              |
 | ---- | ------------ | ----------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | E6-1 | S5           | Como **miembro**, quiero crear y editar sprints.                                                | ✅                                                 |
-| E6-2 | S5           | Como **miembro**, quiero iniciar un sprint.                                                     | Parte 1 (D53); falta el campo sprint de las tareas |
+| E6-2 | S5           | Como **miembro**, quiero iniciar un sprint.                                                     | ✅                                                 |
 | E6-3 | S5           | Como **miembro**, quiero cerrar un sprint y mover lo pendiente a otro.                          |                                                    |
 | E6-4 | S6 · parcial | Como **miembro**, quiero ordenar el backlog arrastrando y ver el panel de épicas con su avance. |                                                    |
 

@@ -17,7 +17,7 @@ use crate::gateway::{
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
-use crate::screens::board::IssuePanelTab;
+use crate::screens::board::{BoardScope, IssuePanelTab};
 use crate::screens::create::{CreateDialog, CreateNotice, KeyError, NameError, suggest_key};
 use crate::screens::entry::{EntryField, EntryForm, EntryKind};
 use crate::screens::join::{JoinDialog, JoinNotice};
@@ -154,6 +154,8 @@ pub enum Msg {
     RemoveColumnPressed(StatusId),
     /// The issues on the board (E4-1, D44).
     RetryIssuesPressed,
+    /// «Sprint activo» or «Todas» above the board (E6-2, D55).
+    BoardScopeChosen(BoardScope),
     NewIssuePressed,
     NewIssueTypeChosen(IssueType),
     NewIssueTitleTyped(String),
@@ -175,6 +177,8 @@ pub enum Msg {
     IssueLabelsTyped(String),
     IssueStartDateTyped(String),
     IssueDueDateTyped(String),
+    /// The sprint chosen in the edit form (E6-2, D55); none is the backlog.
+    IssueSprintChosen(Option<String>),
     IssueEditSubmitted,
     /// A status chosen in the selector of the panel (E4-3).
     IssueStatusChosen(StatusId),
@@ -813,6 +817,16 @@ impl App {
                 form.due_date = date;
                 form.error = None;
             }),
+            Msg::IssueSprintChosen(sprint) => self.edit_issue_form(|form| {
+                form.sprint = sprint;
+                form.error = None;
+            }),
+            Msg::BoardScopeChosen(scope) => {
+                if let Some(board) = self.board_mut() {
+                    board.scope = scope;
+                }
+                Vec::new()
+            }
             Msg::IssueEditSubmitted => self.submit_issue_edit(),
             Msg::IssueEdited(ticket, answer) => self.issue_edited(ticket, answer),
             Msg::IssueStatusChosen(status) => self.move_issue(status),

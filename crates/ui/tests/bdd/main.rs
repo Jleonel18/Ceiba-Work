@@ -12,6 +12,7 @@ mod comments;
 mod drag;
 mod issues;
 mod screens;
+mod sprint_issues;
 mod sprints;
 mod steps;
 mod support;

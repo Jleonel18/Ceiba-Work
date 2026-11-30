@@ -1999,6 +1999,24 @@ a.btn {
   font-size: 12px;
   color: var(--ink-3);
 }
+/* the sprint of a card, and the choice of the board (E6-2, D55) */
+.card-sprint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.board-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 12px;
+}
+.board-scope .filter {
+  width: auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .seg.types {
   grid-template-columns: repeat(5, 1fr);
 }

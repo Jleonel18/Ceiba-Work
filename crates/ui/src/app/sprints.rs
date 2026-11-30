@@ -1,8 +1,9 @@
 //! The sprints tab and create/edit dialog (E6-1).
 
 use super::{App, Command, Screen, Ticket};
-use crate::gateway::{GatewayError, NewSprint, Sprint, SprintEdit};
+use crate::gateway::{GatewayError, NewSprint, Sprint, SprintEdit, SprintState};
 use crate::screens::account::Loadable;
+use crate::screens::board::ActiveSprint;
 use crate::screens::project::ProjectView;
 use crate::screens::sprints::{
     SprintForm, SprintFormError, SprintFormNotice, SprintStartConfirmation, SprintStartNotice,
@@ -64,6 +65,17 @@ impl App {
             Ok(sprints) => Loadable::Loaded(sprints),
             Err(_) => Loadable::Failed,
         };
+        // The board shows the issues of the active sprint (E6-2, D55). A
+        // failed read keeps the one the board knew.
+        if let Loadable::Loaded(sprints) = &page.sprints {
+            page.board.active_sprint = sprints
+                .iter()
+                .find(|sprint| sprint.state == SprintState::Active)
+                .map(|sprint| ActiveSprint {
+                    id: sprint.id.clone(),
+                    name: sprint.name.clone(),
+                });
+        }
         if let (Some(form), Loadable::Loaded(sprints)) = (page.sprint_form.as_mut(), &page.sprints)
             && form.notice == Some(SprintFormNotice::ChangedMeanwhile)
             && let Some(sprint_id) = form.sprint_id.as_deref()

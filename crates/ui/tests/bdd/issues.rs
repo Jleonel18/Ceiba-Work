@@ -103,6 +103,7 @@ fn project_issues(world: &mut UiWorld, key: String, step: &Step) {
                 labels: Vec::new(),
                 start_date: None,
                 due_date: None,
+                sprint: None,
                 revision: 1,
                 rank: rank_of_number(number),
             });
@@ -141,6 +142,7 @@ fn someone_creates(world: &mut UiWorld, key: String, column: String) {
             labels: Vec::new(),
             start_date: None,
             due_date: None,
+            sprint: None,
             revision: 1,
             rank: rank_after_last(&project.issues),
         });

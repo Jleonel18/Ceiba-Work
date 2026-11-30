@@ -343,6 +343,9 @@ pub struct BoardIssue {
     pub start_date: Option<String>,
     /// `YYYY-MM-DD`.
     pub due_date: Option<String>,
+    /// The sprint of a story, a task or a bug (E6-2, D55); a subtask is
+    /// where its parent is, and none is the backlog.
+    pub sprint: Option<String>,
     /// The revision the issue is at (E4-2).
     pub revision: u64,
     /// The position of the issue in its project (E5-4, D54): opaque text,
@@ -428,6 +431,8 @@ pub struct IssueEdit {
     pub start_date: Option<String>,
     /// `YYYY-MM-DD`.
     pub due_date: Option<String>,
+    /// The sprint (E6-2, D55); none is the backlog.
+    pub sprint: Option<String>,
 }
 
 /// What `POST /issues` sends (D43).
