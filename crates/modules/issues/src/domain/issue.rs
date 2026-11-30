@@ -7,6 +7,7 @@ use super::fields::{
     DateViolation, FieldChange, IssueDate, IssueField, IssuePoints, LabelViolation, Labels,
     Priority,
 };
+use super::rank::Rank;
 use super::references::{AccountId, OrganizationId, ProjectId, ProjectKey, Status, StatusId};
 use super::title::{IssueTitle, TitleViolation};
 
@@ -236,7 +237,7 @@ impl IssueDraft {
 
     /// The issue with its number, and the `IssueCreated` event to store
     /// with it.
-    pub fn numbered(self, number: IssueNumber) -> (Issue, IssueEvent) {
+    pub fn numbered(self, number: IssueNumber, rank: Rank) -> (Issue, IssueEvent) {
         let event = IssueEvent::IssueCreated {
             event_id: self.creation.event_id,
             organization_id: self.organization_id,
@@ -272,6 +273,7 @@ impl IssueDraft {
             created_at: self.creation.now,
             updated_at: self.creation.now,
             revision: 1,
+            rank,
         };
         (issue, event)
     }
@@ -306,6 +308,7 @@ pub struct Issue {
     updated_at: Timestamp,
     /// Starts at 1 and grows with every edit (E4-2).
     revision: u64,
+    rank: Rank,
 }
 
 impl Issue {
@@ -474,6 +477,14 @@ impl Issue {
         }
     }
 
+    /// Reorders the issue without changing its revision or last update.
+    pub(crate) fn ranked(&self, rank: Rank) -> Self {
+        Self {
+            rank,
+            ..self.clone()
+        }
+    }
+
     /// Rebuilds an issue already stored, as an adapter reads it. It does not
     /// check the rules again: they were checked when it was created.
     #[allow(clippy::too_many_arguments)]
@@ -497,6 +508,7 @@ impl Issue {
         created_at: Timestamp,
         updated_at: Timestamp,
         revision: u64,
+        rank: Rank,
     ) -> Self {
         Self {
             id,
@@ -518,6 +530,7 @@ impl Issue {
             created_at,
             updated_at,
             revision,
+            rank,
         }
     }
 
@@ -604,6 +617,10 @@ impl Issue {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+
+    pub fn rank(&self) -> &Rank {
+        &self.rank
+    }
 }
 
 #[cfg(test)]
@@ -614,6 +631,10 @@ mod tests {
 
     fn id() -> Id {
         Id::new_v7(Timestamp::UNIX_EPOCH)
+    }
+
+    fn rank() -> Rank {
+        Rank::between(None, None).unwrap()
     }
 
     fn creation() -> Creation {
@@ -668,7 +689,7 @@ mod tests {
         fn issue(&self, issue_type: IssueType, parent: Option<&Issue>) -> Issue {
             self.create(issue_type, parent)
                 .unwrap()
-                .numbered(IssueNumber::FIRST)
+                .numbered(IssueNumber::FIRST, rank())
                 .0
         }
     }
@@ -887,9 +908,10 @@ mod tests {
         let (issue, event) = project
             .create(IssueType::Task, None)
             .unwrap()
-            .numbered(number);
+            .numbered(number, rank());
         assert_eq!(issue.number(), number);
         assert_eq!(issue.revision(), 1);
+        assert_eq!(issue.rank(), &rank());
         assert_eq!(issue.created_at(), issue.updated_at());
         let IssueEvent::IssueCreated {
             issue_id,

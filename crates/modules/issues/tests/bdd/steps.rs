@@ -6,8 +6,8 @@ use ceiba_issues::application::{
     ListIssues, RecordWriter, RetireStatus, TransitionIssue, TransitionIssueCommand,
 };
 use ceiba_issues::domain::{
-    AccountId, Issue, IssueEvent, IssueField, IssueId, IssueType, OrganizationId, Priority,
-    ProjectId, RetireAnswer, RetirementMark, StatusId, StatusRetirement,
+    AccountId, Issue, IssueEvent, IssueField, IssueId, IssueType, OrganizationId, Placement,
+    Priority, ProjectId, RetireAnswer, RetirementMark, StatusId, StatusRetirement,
 };
 use ceiba_kernel::Timestamp;
 use cucumber::gherkin::Step;
@@ -1397,22 +1397,35 @@ async fn move_and_keep(
     key: &str,
     from: &str,
     to: (&str, &str),
+    placement: Placement,
 ) {
     let actor = account(world, username);
+    world.rank_before_move = find_issue(world, key).map(|issue| issue.rank().clone());
     let command = TransitionIssueCommand {
         issue: issue_id(world, key),
         from: status_named(world, project_of_key(key), from),
         to: status_named(world, to.1, to.0),
+        placement,
     };
     let result = move_as(world, actor, project, command).await;
     world.moved = Some(result);
     world.last = Some(LastOperation::Moved);
 }
 
+#[given(expr = "{string} mueve la tarea {string} de {string} a {string}")]
 #[when(expr = "{string} mueve la tarea {string} de {string} a {string}")]
 async fn moves(world: &mut IssuesWorld, username: String, key: String, from: String, to: String) {
     let project = project_of_key(&key).to_owned();
-    move_and_keep(world, &username, &project, &key, &from, (&to, &project)).await;
+    move_and_keep(
+        world,
+        &username,
+        &project,
+        &key,
+        &from,
+        (&to, &project),
+        Placement::Keep,
+    )
+    .await;
 }
 
 #[when(
@@ -1427,7 +1440,16 @@ async fn moves_to_status_of(
     to_project: String,
 ) {
     let project = project_of_key(&key).to_owned();
-    move_and_keep(world, &username, &project, &key, &from, (&to, &to_project)).await;
+    move_and_keep(
+        world,
+        &username,
+        &project,
+        &key,
+        &from,
+        (&to, &to_project),
+        Placement::Keep,
+    )
+    .await;
 }
 
 #[when(expr = "{string} mueve en el proyecto {string} la tarea {string} de {string} a {string}")]
@@ -1447,6 +1469,95 @@ async fn moves_in_project(
         &key,
         &from,
         (&to, &issue_project),
+        Placement::Keep,
+    )
+    .await;
+}
+
+#[when(expr = "{string} mueve la tarea {string} de {string} a {string} después de {string}")]
+async fn moves_after(
+    world: &mut IssuesWorld,
+    username: String,
+    key: String,
+    from: String,
+    to: String,
+    neighbour: String,
+) {
+    let project = project_of_key(&key).to_owned();
+    let placement = Placement::After(issue_id(world, &neighbour));
+    move_and_keep(
+        world,
+        &username,
+        &project,
+        &key,
+        &from,
+        (&to, &project),
+        placement,
+    )
+    .await;
+}
+
+#[when(expr = "{string} reordena la tarea {string} en la columna {string} después de {string}")]
+async fn reorders_after(
+    world: &mut IssuesWorld,
+    username: String,
+    key: String,
+    column: String,
+    neighbour: String,
+) {
+    let project = project_of_key(&key).to_owned();
+    let placement = Placement::After(issue_id(world, &neighbour));
+    move_and_keep(
+        world,
+        &username,
+        &project,
+        &key,
+        &column,
+        (&column, &project),
+        placement,
+    )
+    .await;
+}
+
+#[when(expr = "{string} reordena la tarea {string} en la columna {string} antes de {string}")]
+async fn reorders_before(
+    world: &mut IssuesWorld,
+    username: String,
+    key: String,
+    column: String,
+    neighbour: String,
+) {
+    let project = project_of_key(&key).to_owned();
+    let placement = Placement::Before(issue_id(world, &neighbour));
+    move_and_keep(
+        world,
+        &username,
+        &project,
+        &key,
+        &column,
+        (&column, &project),
+        placement,
+    )
+    .await;
+}
+
+#[when(expr = "{string} mueve la tarea {string} de {string} a {string} sin vecina")]
+async fn moves_without_neighbour(
+    world: &mut IssuesWorld,
+    username: String,
+    key: String,
+    from: String,
+    to: String,
+) {
+    let project = project_of_key(&key).to_owned();
+    move_and_keep(
+        world,
+        &username,
+        &project,
+        &key,
+        &from,
+        (&to, &project),
+        Placement::Keep,
     )
     .await;
 }
@@ -1476,6 +1587,7 @@ async fn move_and_retire_at_once(
         issue: issue_id(world, &key),
         from: status_named(world, &project, &from),
         to: status_named(world, &project, &to),
+        placement: Placement::Keep,
     };
     let (project_id, status) = status_of(world, &name, &project);
     let retirement = RetireStatus::new(&world.issues);
@@ -1487,6 +1599,84 @@ async fn move_and_retire_at_once(
     world.retired = Some(retired);
     world.moved = Some(moved);
     world.last = Some(LastOperation::Moved);
+}
+
+#[then(expr = "la tarea {string} queda justo debajo de {string} en la columna {string}")]
+async fn immediately_after(
+    world: &mut IssuesWorld,
+    key: String,
+    neighbour: String,
+    column: String,
+) {
+    assert_adjacent(world, &key, &neighbour, &column, true);
+}
+
+#[then(expr = "la tarea {string} queda justo encima de {string} en la columna {string}")]
+async fn immediately_before(
+    world: &mut IssuesWorld,
+    key: String,
+    neighbour: String,
+    column: String,
+) {
+    assert_adjacent(world, &key, &neighbour, &column, false);
+}
+
+fn assert_adjacent(world: &IssuesWorld, key: &str, neighbour: &str, column: &str, after: bool) {
+    let project = project_id(world, project_of_key(key));
+    let status = status_named(world, project_of_key(key), column);
+    let issue_id = issue(world, key).id();
+    let neighbour_id = issue(world, neighbour).id();
+    let mut ordered: Vec<Issue> = world
+        .issues
+        .issues_of(project)
+        .into_iter()
+        .filter(|candidate| {
+            candidate.status_id() == status && !world.issues.is_deleted(candidate.id())
+        })
+        .collect();
+    ordered.sort_by(|left, right| left.rank().cmp(right.rank()));
+    let issue_position = ordered
+        .iter()
+        .position(|candidate| candidate.id() == issue_id)
+        .expect("the issue is in the column");
+    let neighbour_position = ordered
+        .iter()
+        .position(|candidate| candidate.id() == neighbour_id)
+        .expect("the neighbour is in the column");
+    let expected_position = if after {
+        neighbour_position + 1
+    } else {
+        neighbour_position
+            .checked_sub(1)
+            .expect("a preceding issue has a previous position")
+    };
+    assert_eq!(issue_position, expected_position);
+}
+
+#[then(expr = "la tarea {string} queda al final de la columna {string}")]
+async fn at_end_of_column(world: &mut IssuesWorld, key: String, column: String) {
+    let project = project_id(world, project_of_key(&key));
+    let status = status_named(world, project_of_key(&key), &column);
+    let issue_id = issue(world, &key).id();
+    let mut ordered: Vec<Issue> = world
+        .issues
+        .issues_of(project)
+        .into_iter()
+        .filter(|candidate| {
+            candidate.status_id() == status && !world.issues.is_deleted(candidate.id())
+        })
+        .collect();
+    ordered.sort_by(|left, right| left.rank().cmp(right.rank()));
+    assert_eq!(ordered.last().map(Issue::id), Some(issue_id));
+}
+
+#[then(expr = "la tarea {string} conserva su rango original")]
+async fn rank_is_preserved(world: &mut IssuesWorld, key: String) {
+    let before = world
+        .rank_before_move
+        .as_ref()
+        .expect("the issue rank was not captured before the move");
+    assert_eq!(issue(world, &key).rank(), before);
 }
 
 #[then(
@@ -1565,6 +1755,7 @@ async fn delete_and_keep(world: &mut IssuesWorld, username: &str, project: &str,
     world.last = Some(LastOperation::Deleted);
 }
 
+#[given(expr = "{string} elimina la tarea {string}")]
 #[when(expr = "{string} elimina la tarea {string}")]
 async fn deletes(world: &mut IssuesWorld, username: String, key: String) {
     let project = project_of_key(&key).to_owned();

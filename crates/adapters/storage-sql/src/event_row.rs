@@ -4,7 +4,7 @@
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_issues::domain::{
     AccountId, CommentId, IssueEvent, IssueField, IssueId, IssueKey, IssueNumber, IssueTitle,
-    IssueType, OrganizationId, ProjectId, ProjectKey, StatusId,
+    IssueType, OrganizationId, ProjectId, ProjectKey, Rank, StatusId,
 };
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_planning::domain::SprintEvent;
@@ -485,6 +485,23 @@ pub(crate) fn issue_event_row(event: &IssueEvent) -> EventRow {
             "to_status_name": to_status_name,
             "account_id": account_id.as_id().to_string(),
         }),
+        // The rank it was placed at, so the order it had is recoverable
+        // (E5-4, D54). It is not a history entry.
+        IssueEvent::IssueRanked {
+            organization_id,
+            project_id,
+            issue_id,
+            rank,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "project_id": project_id.as_id().to_string(),
+            "issue_id": issue_id.as_id().to_string(),
+            "rank": rank.as_str(),
+            "account_id": account_id.as_id().to_string(),
+        }),
     };
     EventRow {
         id: event.id().to_string(),
@@ -729,6 +746,23 @@ pub(crate) fn decode_issue_event(
                 occurred_at,
             })
         }
+        "IssueRanked" => {
+            let rank_text = string("rank")?;
+            let rank = Rank::parse(rank_text).map_err(|violation| {
+                issue_storage_error(format!(
+                    "stored issue event rank {rank_text:?} is invalid: {violation:?}"
+                ))
+            })?;
+            Ok(IssueEvent::IssueRanked {
+                event_id,
+                organization_id,
+                project_id,
+                issue_id,
+                rank,
+                account_id,
+                occurred_at,
+            })
+        }
         "CommentAdded" => Ok(IssueEvent::CommentAdded {
             event_id,
             organization_id,
@@ -791,7 +825,7 @@ mod tests {
 
         use ceiba_issues::domain::{
             AccountId, CommentId, IssueEvent, IssueField, IssueId, IssueKey, IssueNumber,
-            IssueTitle, IssueType, OrganizationId, ProjectId, ProjectKey, StatusId,
+            IssueTitle, IssueType, OrganizationId, ProjectId, ProjectKey, Rank, StatusId,
         };
         use ceiba_kernel::{Id, Timestamp};
 
@@ -908,6 +942,20 @@ mod tests {
             for event in [transition, comment] {
                 assert_eq!(round_trip(event.clone()), event);
             }
+        }
+
+        #[test]
+        fn a_rank_change_survives_the_row() {
+            let event = IssueEvent::IssueRanked {
+                event_id: new_id(),
+                organization_id: OrganizationId::new(new_id()),
+                project_id: ProjectId::new(new_id()),
+                issue_id: IssueId::new(new_id()),
+                rank: Rank::parse("a5").unwrap(),
+                account_id: AccountId::new(new_id()),
+                occurred_at: now(),
+            };
+            assert_eq!(round_trip(event.clone()), event);
         }
 
         #[test]

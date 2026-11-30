@@ -121,6 +121,7 @@ impl HistoryEntryResponse {
             }),
             IssueEvent::IssueWatched { .. }
             | IssueEvent::IssueUnwatched { .. }
+            | IssueEvent::IssueRanked { .. }
             | IssueEvent::IssueDeleted { .. } => None,
         }
     }

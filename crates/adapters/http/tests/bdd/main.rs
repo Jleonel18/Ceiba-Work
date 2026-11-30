@@ -110,6 +110,8 @@ pub struct HttpWorld {
     /// The identifier the API gave each issue the scenario created, by key
     /// (D43).
     pub issue_ids: HashMap<String, String>,
+    /// The rank each issue had when the scenario noted it, by key (E5-4).
+    pub ranks: HashMap<String, String>,
     /// The identifier the API gave each sprint the scenario created, by
     /// name (E6-1).
     pub sprint_ids: HashMap<String, String>,
@@ -151,6 +153,7 @@ impl HttpWorld {
             reset_code: None,
             projects: HashMap::new(),
             issue_ids: HashMap::new(),
+            ranks: HashMap::new(),
             sprint_ids: HashMap::new(),
             history_seen: Vec::new(),
         }

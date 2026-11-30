@@ -1,10 +1,10 @@
-//! Undoing migrations on SQLite: each one with a script (`0028_one_active_sprint`,
-//! `0027_sprints`, `0026_write_budget`, `0025_issue_watchers_history`,
-//! `0024_issue_comments`, `0023_issue_deleted`, `0022_issue_writer`,
-//! then `0021_issue_fields`) leaves the schema of the release before it,
-//! that release opens the database again, the issues stay (without the
-//! fields of E4-2), and the current release migrates it again when it opens
-//! it.
+//! Undoing migrations on SQLite: each one with a script (`0029_issue_rank`,
+//! `0028_one_active_sprint`, `0027_sprints`, `0026_write_budget`,
+//! `0025_issue_watchers_history`, `0024_issue_comments`, `0023_issue_deleted`,
+//! `0022_issue_writer`, then `0021_issue_fields`) leaves the schema of the
+//! release before it, that release opens the database again, the issues stay
+//! (without the fields of E4-2), and the current release migrates it again
+//! when it opens it.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -24,8 +24,10 @@ const ISSUE_WATCHERS_HISTORY: i64 = 25;
 const WRITE_BUDGET: i64 = 26;
 const SPRINTS: i64 = 27;
 const ONE_ACTIVE_SPRINT: i64 = 28;
+const ISSUE_RANK: i64 = 29;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 8] = [
+const UNDOABLE: [i64; 9] = [
+    ISSUE_RANK,
     ONE_ACTIVE_SPRINT,
     SPRINTS,
     WRITE_BUDGET,
@@ -122,9 +124,9 @@ async fn issue_with_fields(pool: &SqlitePool) {
         "INSERT INTO issue
              (id, project_id, organization_id, number, type, title, status_id, reporter_id,
               revision, created_at, updated_at, assignee_id, priority, points, start_date,
-              due_date)
+              due_date, rank)
          VALUES (?1, ?2, ?3, 1, 'task', 'Publicar la aplicación', ?4, ?5, 2, ?6, ?6, ?5,
-                 'high', 5, '2026-12-01', '2026-12-31')",
+                 'high', 5, '2026-12-01', '2026-12-31', '0000000001i')",
     )
     .bind(ISSUE)
     .bind("0193a9a0-0000-7000-8000-000000000002")
@@ -176,6 +178,63 @@ async fn each_undone_migration_leaves_the_schema_of_the_release_before() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn upgrading_to_the_ranks_keeps_the_order_by_number() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    let before = pool(&path).await;
+    release_before_migration(ISSUE_RANK)
+        .run(&before)
+        .await
+        .unwrap();
+    for (number, id) in [
+        (1, "0193a9a0-0000-7000-8000-000000000101"),
+        (2, "0193a9a0-0000-7000-8000-000000000102"),
+        (3, "0193a9a0-0000-7000-8000-000000000103"),
+    ] {
+        sqlx::query(
+            "INSERT INTO issue
+                 (id, project_id, organization_id, number, type, title, status_id, reporter_id,
+                  revision, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 'task', 'Tarea', ?5, ?6, 1, ?7, ?7)",
+        )
+        .bind(id)
+        .bind("0193a9a0-0000-7000-8000-000000000002")
+        .bind("0193a9a0-0000-7000-8000-000000000003")
+        .bind(number)
+        .bind("0193a9a0-0000-7000-8000-000000000004")
+        .bind("0193a9a0-0000-7000-8000-000000000005")
+        .bind(AT)
+        .execute(&before)
+        .await
+        .unwrap();
+    }
+    before.close().await;
+
+    // The current release migrates it: the rank of every row is its number,
+    // so the order by rank is the order by number (E5-4, D54).
+    SqliteStorage::open(&path).await.unwrap().close().await;
+    let pool = self::pool(&path).await;
+    let by_rank: Vec<i64> = sqlx::query_scalar("SELECT number FROM issue ORDER BY rank")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    let by_number: Vec<i64> = sqlx::query_scalar("SELECT number FROM issue ORDER BY number")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(by_rank, [1, 2, 3]);
+    assert_eq!(by_rank, by_number);
+    // No row keeps the empty default, which is not a rank.
+    let ranks: Vec<String> = sqlx::query_scalar("SELECT rank FROM issue ORDER BY rank")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(ranks, ["0000000001i", "0000000002i", "0000000003i"]);
+    assert_eq!(latest(&pool).await, ISSUE_RANK);
+    pool.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_release_before_opens_it_and_the_issues_stay() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
@@ -201,7 +260,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
     // The current release migrates it again: the fields come back empty.
     SqliteStorage::open(&path).await.unwrap().close().await;
     let pool = self::pool(&path).await;
-    assert_eq!(latest(&pool).await, ONE_ACTIVE_SPRINT);
+    assert_eq!(latest(&pool).await, ISSUE_RANK);
     let priority: Option<String> = sqlx::query_scalar("SELECT priority FROM issue WHERE id = ?1")
         .bind(ISSUE)
         .fetch_one(&pool)
@@ -226,9 +285,12 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         SqliteStorage::undo_migration(&path, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: ONE_ACTIVE_SPRINT
+            latest: ISSUE_RANK
         })
     );
+    SqliteStorage::undo_migration(&path, ISSUE_RANK)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ONE_ACTIVE_SPRINT)
         .await
         .unwrap();
@@ -249,6 +311,9 @@ async fn a_migration_applied_with_another_content_is_not_undone() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
     SqliteStorage::open(&path).await.unwrap().close().await;
+    SqliteStorage::undo_migration(&path, ISSUE_RANK)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ONE_ACTIVE_SPRINT)
         .await
         .unwrap();
@@ -292,9 +357,12 @@ async fn nothing_is_undone_while_the_app_has_the_file_open() {
         other => panic!("expected the database in use, got {other:?}"),
     }
     let check = pool(&path).await;
-    assert_eq!(latest(&check).await, ONE_ACTIVE_SPRINT);
+    assert_eq!(latest(&check).await, ISSUE_RANK);
     check.close().await;
     app.close().await;
+    SqliteStorage::undo_migration(&path, ISSUE_RANK)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ONE_ACTIVE_SPRINT)
         .await
         .unwrap();
@@ -323,9 +391,9 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
     sqlx::query(
         "INSERT INTO issue
              (id, project_id, organization_id, number, type, title, status_id, reporter_id,
-              revision, created_at, updated_at, deleted_at)
+              revision, created_at, updated_at, deleted_at, rank)
          SELECT ?1, project_id, organization_id, 2, 'task', 'Eliminada', status_id,
-                reporter_id, 1, created_at, updated_at, created_at
+                reporter_id, 1, created_at, updated_at, created_at, '0000000002i'
          FROM issue WHERE id = ?2",
     )
     .bind(deleted)
@@ -340,6 +408,9 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
         .unwrap();
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, ISSUE_RANK)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ONE_ACTIVE_SPRINT)
         .await
         .unwrap();
@@ -449,6 +520,9 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     .await;
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, ISSUE_RANK)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ONE_ACTIVE_SPRINT)
         .await
         .unwrap();

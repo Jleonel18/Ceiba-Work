@@ -8,6 +8,7 @@ mod deletion;
 mod events;
 mod fields;
 mod issue;
+mod rank;
 mod references;
 mod retirement;
 mod title;
@@ -27,8 +28,9 @@ pub use issue::{
     Creation, EditOutcome, Issue, IssueDraft, IssueEdit, IssueId, IssueKey, IssueNumber, IssueType,
     IssueViolation, NewIssue,
 };
+pub use rank::{Rank, RankViolation};
 pub use references::{AccountId, OrganizationId, ProjectId, ProjectKey, Status, StatusId};
 pub use retirement::{RetireAnswer, RetirementDecision, RetirementMark, StatusRetirement};
 pub use title::{IssueTitle, TitleViolation};
-pub use transition::IssueTransition;
+pub use transition::{IssueTransition, Placement, rank_for};
 pub use watcher::Watcher;

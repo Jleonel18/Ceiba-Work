@@ -325,6 +325,7 @@ fn history_row(world: &IssuesWorld, event: &IssueEvent) -> Vec<String> {
         ),
         IssueEvent::IssueWatched { .. }
         | IssueEvent::IssueUnwatched { .. }
+        | IssueEvent::IssueRanked { .. }
         | IssueEvent::IssueDeleted { .. } => panic!("non-history event in the issue history"),
     };
     vec![

@@ -3,6 +3,7 @@ use ceiba_kernel::{Id, Timestamp};
 use super::comment::CommentId;
 use super::fields::IssueField;
 use super::issue::{IssueId, IssueKey, IssueNumber, IssueType};
+use super::rank::Rank;
 use super::references::{AccountId, OrganizationId, ProjectId, StatusId};
 use super::title::IssueTitle;
 
@@ -75,6 +76,17 @@ pub enum IssueEvent {
         account_id: AccountId,
         occurred_at: Timestamp,
     },
+    /// An issue changed its position in the project (E5-4, D54). This is a
+    /// board update, not part of the issue's history.
+    IssueRanked {
+        event_id: Id,
+        organization_id: OrganizationId,
+        project_id: ProjectId,
+        issue_id: IssueId,
+        rank: Rank,
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
     /// A comment was written on an issue (E4-4, D49), with its identifier.
     /// It does not carry the body: the history is append-only, and whoever
     /// wants it reads the comments.
@@ -130,6 +142,7 @@ impl IssueEvent {
             Self::IssueCreated { event_id, .. }
             | Self::IssueFieldChanged { event_id, .. }
             | Self::IssueTransitioned { event_id, .. }
+            | Self::IssueRanked { event_id, .. }
             | Self::CommentAdded { event_id, .. }
             | Self::IssueWatched { event_id, .. }
             | Self::IssueUnwatched { event_id, .. }
@@ -143,6 +156,7 @@ impl IssueEvent {
             Self::IssueCreated { .. } => "IssueCreated",
             Self::IssueFieldChanged { .. } => "IssueFieldChanged",
             Self::IssueTransitioned { .. } => "IssueTransitioned",
+            Self::IssueRanked { .. } => "IssueRanked",
             Self::CommentAdded { .. } => "CommentAdded",
             Self::IssueWatched { .. } => "IssueWatched",
             Self::IssueUnwatched { .. } => "IssueUnwatched",
@@ -155,6 +169,7 @@ impl IssueEvent {
             Self::IssueCreated { project_id, .. }
             | Self::IssueFieldChanged { project_id, .. }
             | Self::IssueTransitioned { project_id, .. }
+            | Self::IssueRanked { project_id, .. }
             | Self::CommentAdded { project_id, .. }
             | Self::IssueWatched { project_id, .. }
             | Self::IssueUnwatched { project_id, .. }
@@ -167,6 +182,7 @@ impl IssueEvent {
             Self::IssueCreated { issue_id, .. }
             | Self::IssueFieldChanged { issue_id, .. }
             | Self::IssueTransitioned { issue_id, .. }
+            | Self::IssueRanked { issue_id, .. }
             | Self::CommentAdded { issue_id, .. }
             | Self::IssueWatched { issue_id, .. }
             | Self::IssueUnwatched { issue_id, .. }
@@ -180,6 +196,7 @@ impl IssueEvent {
             Self::IssueCreated { account_id, .. }
             | Self::IssueFieldChanged { account_id, .. }
             | Self::IssueTransitioned { account_id, .. }
+            | Self::IssueRanked { account_id, .. }
             | Self::CommentAdded { account_id, .. }
             | Self::IssueWatched { account_id, .. }
             | Self::IssueUnwatched { account_id, .. }
@@ -192,6 +209,7 @@ impl IssueEvent {
             Self::IssueCreated { occurred_at, .. }
             | Self::IssueFieldChanged { occurred_at, .. }
             | Self::IssueTransitioned { occurred_at, .. }
+            | Self::IssueRanked { occurred_at, .. }
             | Self::CommentAdded { occurred_at, .. }
             | Self::IssueWatched { occurred_at, .. }
             | Self::IssueUnwatched { occurred_at, .. }
@@ -220,6 +238,7 @@ impl IssueEvent {
             Self::IssueCreated { occurred_at, .. }
             | Self::IssueFieldChanged { occurred_at, .. }
             | Self::IssueTransitioned { occurred_at, .. }
+            | Self::IssueRanked { occurred_at, .. }
             | Self::CommentAdded { occurred_at, .. }
             | Self::IssueWatched { occurred_at, .. }
             | Self::IssueUnwatched { occurred_at, .. }
@@ -330,6 +349,15 @@ mod tests {
                 from_status_name: "To do".to_owned(),
                 to_status_id: status_id,
                 to_status_name: "Done".to_owned(),
+                account_id,
+                occurred_at: Timestamp::UNIX_EPOCH,
+            },
+            IssueEvent::IssueRanked {
+                event_id: id(),
+                organization_id,
+                project_id,
+                issue_id,
+                rank: Rank::parse("i").unwrap(),
                 account_id,
                 occurred_at: Timestamp::UNIX_EPOCH,
             },

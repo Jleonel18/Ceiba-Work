@@ -21,6 +21,11 @@ use ceiba_identity::testing::login_attempt_repository_contract as login_contract
 use ceiba_identity::testing::organization_repository_contract as organization_contract;
 use ceiba_identity::testing::password_reset_repository_contract as reset_contract;
 use ceiba_identity::testing::session_repository_contract as session_contract;
+use ceiba_issues::application::ports::{CreateOutcome, IssueRepository, SavedTransition};
+use ceiba_issues::domain::{
+    AccountId, Creation, Issue, IssueEvent, IssueId, IssueType, NewIssue, OrganizationId,
+    Placement, ProjectId, ProjectKey, Status, StatusId,
+};
 use ceiba_issues::testing::issue_repository_contract as issue_contract;
 use ceiba_kernel::testing::write_budget_contract;
 use ceiba_kernel::{Id, Timestamp};
@@ -202,6 +207,44 @@ impl TestDatabase {
         }
     }
 
+    /// Stores an issue straight in the database, behind the adapter's back,
+    /// with the rank it carries: the exhausted-gap case needs ranks no
+    /// creation would give.
+    fn store_issue_alone(&self) -> impl Fn(Issue) {
+        let url = self.url.clone();
+        move |issue: Issue| {
+            // The contract seeds from a closure that cannot wait; the row is
+            // written on a connection of its own, outside the adapter.
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    let pool = PgPool::connect(&url).await.unwrap();
+                    sqlx::query(
+                        "INSERT INTO issue
+                             (id, project_id, organization_id, number, type, title, status_id,
+                              reporter_id, revision, created_at, updated_at, rank)
+                         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'task', $5, $6::uuid,
+                                 $7::uuid, $8, $9::timestamptz, $10::timestamptz, $11)",
+                    )
+                    .bind(issue.id().as_id().to_string())
+                    .bind(issue.project_id().as_id().to_string())
+                    .bind(issue.organization_id().as_id().to_string())
+                    .bind(i64::from(issue.number().get()))
+                    .bind(issue.title().as_str())
+                    .bind(issue.status_id().as_id().to_string())
+                    .bind(issue.reporter_id().as_id().to_string())
+                    .bind(i64::try_from(issue.revision()).unwrap())
+                    .bind(issue.created_at().to_string())
+                    .bind(issue.updated_at().to_string())
+                    .bind(issue.rank().as_str())
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                    pool.close().await;
+                })
+            })
+        }
+    }
+
     /// Starts `race`, calls at the same time, with `table` locked by a
     /// connection of its own until every connection of the storage's pool
     /// is waiting for a lock (of that table or any other), and only then
@@ -211,6 +254,18 @@ impl TestDatabase {
     async fn held_back_until_they_overlap<F: Future>(
         &self,
         table: &str,
+        start: impl FnOnce() -> F,
+    ) -> F::Output {
+        self.held_back_until_waiting(table, POOL_SIZE, start).await
+    }
+
+    /// Like [`Self::held_back_until_they_overlap`], but lets them go once
+    /// `waiters` connections are waiting for a lock: for races of fewer
+    /// calls than the pool has connections.
+    async fn held_back_until_waiting<F: Future>(
+        &self,
+        table: &str,
+        waiters: i64,
         start: impl FnOnce() -> F,
     ) -> F::Output {
         let blocker = PgPool::connect(&self.url).await.unwrap();
@@ -233,7 +288,7 @@ impl TestDatabase {
                 .fetch_one(&watcher)
                 .await
                 .unwrap();
-                if waiting >= POOL_SIZE {
+                if waiting >= waiters {
                     break;
                 }
                 sqlx::query("SELECT pg_sleep(0.005)")
@@ -245,7 +300,7 @@ impl TestDatabase {
             waiting
         };
         let (output, waiting) = tokio::join!(start(), release);
-        assert_eq!(waiting, POOL_SIZE, "the calls never overlapped");
+        assert!(waiting >= waiters, "the calls never overlapped");
         blocker.close().await;
         output
     }
@@ -3341,6 +3396,222 @@ async fn issue_a_move_by_someone_who_may_not_write_is_refused() {
     };
     issue_contract::a_move_by_someone_who_may_not_write_is_refused(&database.storage.issues())
         .await;
+    database.drop().await;
+}
+
+// Ordering an issue (E5-4, D54)
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_move_after_a_neighbour_sets_an_intermediate_rank() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_move_after_a_neighbour_sets_an_intermediate_rank(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_move_before_a_neighbour_sets_an_intermediate_rank() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_move_before_a_neighbour_sets_an_intermediate_rank(&database.storage.issues())
+        .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_reordering_alone_does_not_raise_revision() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::reordering_alone_does_not_raise_revision(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_invalid_neighbour_is_stale_without_changes_or_events() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::an_invalid_neighbour_is_stale_without_changes_or_events(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_new_issue_is_appended_after_deleted_issues() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_new_issue_is_appended_after_deleted_issues(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_many_new_issues_keep_getting_a_rank() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::many_new_issues_keep_getting_a_rank(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_move_after_a_neighbour_leaves_the_rank_of_a_deleted_issue() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_move_after_a_neighbour_leaves_the_rank_of_a_deleted_issue(
+        &database.storage.issues(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_reordering_inside_a_retired_status_is_not_refused() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_reordering_inside_a_retired_status_is_not_refused(
+        &database.storage.issues(),
+        database.store_issue_alone(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_exhausted_rank_is_refused_without_changes() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::an_exhausted_rank_is_refused_without_changes(
+        &database.storage.issues(),
+        database.store_issue_alone(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+/// Two issues placed after the same neighbour at the same time: both are
+/// stored, each with its own rank, and both stay between the neighbour and
+/// the issue that followed it (E5-4, D54). The lock of the project makes the
+/// second read what the first committed, so the two never take the same gap.
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_two_moves_after_the_same_neighbour_at_the_same_time_get_distinct_ranks() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let repository = database.storage.issues();
+    let project = ProjectId::new(Id::new_v7(Timestamp::UNIX_EPOCH));
+    let organization = OrganizationId::new(Id::new_v7(Timestamp::UNIX_EPOCH));
+    let key = ProjectKey::new("PC");
+    let status = Status {
+        id: StatusId::new(Id::new_v7(Timestamp::UNIX_EPOCH)),
+        name: "Por hacer".to_owned(),
+    };
+    let now = Timestamp::parse_rfc3339("2026-11-27T10:00:00Z").unwrap();
+    let draft = |title: &str| {
+        Issue::create(
+            NewIssue {
+                id: IssueId::new(Id::new_v7(Timestamp::UNIX_EPOCH)),
+                project_id: project,
+                organization_id: organization,
+                project_key: &key,
+                issue_type: IssueType::Task,
+                title,
+                description: None,
+                parent: None,
+                status: &status,
+            },
+            Creation {
+                event_id: Id::new_v7(Timestamp::UNIX_EPOCH),
+                actor: AccountId::new(Id::new_v7(Timestamp::UNIX_EPOCH)),
+                now,
+            },
+        )
+        .unwrap()
+    };
+    let mut created = Vec::new();
+    // The neighbour and the issue after it, then the two that move: they
+    // start after both, so a placement after the neighbour must fit between
+    // it and the next one.
+    for title in ["Vecina", "Siguiente", "Primera", "Segunda"] {
+        match repository.create(draft(title), &[]).await.unwrap() {
+            CreateOutcome::Created(issue) => created.push(issue.0),
+            other => panic!("the issue is created: {other:?}"),
+        }
+    }
+    let [neighbour, following, first, second] = created.as_slice() else {
+        panic!("four issues were created");
+    };
+    let later = Timestamp::parse_rfc3339("2026-11-27T11:00:00Z").unwrap();
+    let plan = |issue: &Issue| {
+        issue
+            .transition(
+                &status,
+                &status,
+                Placement::After(neighbour.id()),
+                Creation {
+                    event_id: Id::new_v7(later),
+                    actor: AccountId::new(Id::new_v7(later)),
+                    now: later,
+                },
+                Id::new_v7(later),
+            )
+            .unwrap()
+    };
+    let (first_plan, second_plan) = (plan(first), plan(second));
+
+    // The table is held until both moves are waiting for a lock: the two
+    // overlap, and it is the lock of the project that puts them in order,
+    // not the time they started.
+    let (first_result, second_result) = database
+        .held_back_until_waiting("issue", 2, || async {
+            tokio::join!(
+                repository.transition(first_plan, &[]),
+                repository.transition(second_plan, &[]),
+            )
+        })
+        .await;
+
+    let SavedTransition::Moved(first_saved) = first_result.unwrap() else {
+        panic!("the first move is stored");
+    };
+    let SavedTransition::Moved(second_saved) = second_result.unwrap() else {
+        panic!("the second move is stored");
+    };
+    let (first_moved, first_events) = *first_saved;
+    let (second_moved, second_events) = *second_saved;
+    assert_ne!(first_moved.rank(), second_moved.rank());
+    for (moved, events) in [
+        (&first_moved, &first_events),
+        (&second_moved, &second_events),
+    ] {
+        assert!(moved.rank() > neighbour.rank(), "{:?}", moved.rank());
+        assert!(moved.rank() < following.rank(), "{:?}", moved.rank());
+        assert_eq!(events.len(), 1);
+        assert!(matches!(&events[0], IssueEvent::IssueRanked { .. }));
+    }
+    // The ranks the moves answered are the ones stored.
+    let stored = repository.list(project).await.unwrap();
+    for moved in [&first_moved, &second_moved] {
+        let Some(found) = stored.iter().find(|issue| issue.id() == moved.id()) else {
+            panic!("the moved issue is listed");
+        };
+        assert_eq!(found.rank(), moved.rank());
+        assert_eq!(found.revision(), moved.revision());
+    }
     database.drop().await;
 }
 

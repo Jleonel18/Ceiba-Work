@@ -16,6 +16,7 @@ use ceiba_identity::application::ports::{
 use ceiba_identity::domain::{
     Account, AccountId, OrganizationId, OrganizationMember, OrganizationRole, TeamCode, Username,
 };
+use ceiba_issues::domain::Rank;
 use ceiba_kernel::{Clock, Id, IdGenerator, Language, Timestamp};
 use ceiba_planning::application::ports::SprintRepository;
 use ceiba_planning::domain::{
@@ -2689,6 +2690,102 @@ async fn answer_has_issues(world: &mut HttpWorld, one: String, other: String) {
     assert_eq!(keys, [one.as_str(), other.as_str()]);
 }
 
+#[given(
+    expr = "que en el estado {string} del proyecto {string} las tareas {string} y {string} no dejan hueco entre ellas"
+)]
+async fn issues_without_a_gap(
+    world: &mut HttpWorld,
+    name: String,
+    key: String,
+    lower_key: String,
+    upper_key: String,
+) {
+    use ceiba_issues::domain::{
+        AccountId, Issue, IssueId, IssueNumber, IssueTitle, IssueType, Labels, OrganizationId,
+    };
+    // No rank fits between these two (D54); no sequence of moves through
+    // the API reaches that quickly, so they are stored directly.
+    let (project, status) = issues_place(world, &key, &name).await;
+    let now = world.ports.clock.now();
+    let lower = Rank::parse(&"a".repeat(Rank::MAX_LEN)).unwrap();
+    let upper = Rank::parse(&format!("{}b", "a".repeat(Rank::MAX_LEN - 1))).unwrap();
+    for (issue_key, rank) in [(lower_key, lower), (upper_key, upper)] {
+        let number: u32 = issue_key
+            .rsplit('-')
+            .next()
+            .and_then(|number| number.parse().ok())
+            .unwrap_or_else(|| panic!("{issue_key:?} has no number"));
+        let id = IssueId::new(Id::new_v7(now));
+        let issue = Issue::restore(
+            id,
+            project,
+            OrganizationId::new(Id::new_v7(now)),
+            IssueNumber::new(number).unwrap(),
+            IssueType::Task,
+            IssueTitle::new("Tarea sin hueco").unwrap(),
+            None,
+            status,
+            None,
+            None,
+            None,
+            None,
+            Labels::default(),
+            None,
+            None,
+            AccountId::new(Id::new_v7(now)),
+            now,
+            now,
+            1,
+            rank,
+        );
+        world.ports.issues.seed_issue(issue).unwrap();
+        world.issue_ids.insert(issue_key, id.as_id().to_string());
+    }
+}
+
+#[then(expr = "la tarea {string} conserva el rango que tenía")]
+async fn answer_keeps_rank(world: &mut HttpWorld, key: String) {
+    let before = world
+        .ranks
+        .get(&key)
+        .unwrap_or_else(|| panic!("the rank of {key:?} was not seen before"))
+        .clone();
+    assert_eq!(last_json(world)["rank"].as_str(), Some(before.as_str()));
+}
+
+#[given(expr = "que se anota el rango de la tarea {string}")]
+async fn notes_rank(world: &mut HttpWorld, key: String) {
+    use ceiba_issues::application::ports::IssueRepository;
+    use ceiba_issues::domain::IssueId;
+    let id = IssueId::new(issue_id_of(world, &key).parse().unwrap());
+    let issue = world.ports.issues.find(id).await.unwrap().unwrap();
+    world.ranks.insert(key, issue.rank().as_str().to_owned());
+}
+
+fn assert_issue_rank(issue: &Value, field: &str) {
+    let rank = issue[field].as_str().expect("a rank string");
+    assert!(!rank.is_empty(), "a non-empty rank");
+    assert!(Rank::parse(rank).is_ok(), "a valid rank");
+}
+
+#[then(expr = "la tarea de la respuesta incluye el campo {string}")]
+async fn answer_issue_has_rank(world: &mut HttpWorld, field: String) {
+    let answer = last_json(world);
+    assert!(answer.is_object(), "an issue object");
+    assert_issue_rank(answer, &field);
+}
+
+#[then(expr = "las tareas de la respuesta incluyen el campo {string}")]
+async fn answer_issues_have_rank(world: &mut HttpWorld, field: String) {
+    let issues = last_json(world)["issues"]
+        .as_array()
+        .expect("a list of issues");
+    for issue in issues {
+        assert!(issue.is_object(), "an issue object");
+        assert_issue_rank(issue, &field);
+    }
+}
+
 // Editing issues (E4-2)
 
 /// The body of an edit, with the identifiers the scenario knows put in
@@ -2933,6 +3030,14 @@ async fn moves_issue_with_body(
     body: String,
 ) {
     let mut body = body;
+    let issue_ids: Vec<(String, String)> = world
+        .issue_ids
+        .iter()
+        .map(|(key, id)| (format!("<{key}>"), id.clone()))
+        .collect();
+    for (placeholder, id) in issue_ids {
+        body = body.replace(&placeholder, &id);
+    }
     for name in ["Por hacer", "En curso", "Hecho"] {
         let id = status_id_of(world, &key, name).await;
         body = body.replace(&format!("<{name}>"), &id);

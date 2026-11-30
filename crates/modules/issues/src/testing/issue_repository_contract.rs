@@ -19,9 +19,10 @@ use crate::application::ports::{
 };
 use crate::domain::{
     AccountId, Comment, CommentCreation, CommentId, Creation, Issue, IssueDeletion, IssueDraft,
-    IssueEdit, IssueEvent, IssueField, IssueId, IssueNumber, IssueTransition, IssueType,
-    NewComment, NewIssue, OrganizationId, Priority, ProjectId, ProjectKey, RetireAnswer,
-    RetirementDecision, RetirementMark, Status, StatusId, StatusRetirement, Watcher,
+    IssueEdit, IssueEvent, IssueField, IssueId, IssueNumber, IssueTitle, IssueTransition,
+    IssueType, Labels, NewComment, NewIssue, OrganizationId, Placement, Priority, ProjectId,
+    ProjectKey, Rank, RankViolation, RetireAnswer, RetirementDecision, RetirementMark, Status,
+    StatusId, StatusRetirement, Watcher,
 };
 
 fn now() -> Timestamp {
@@ -143,7 +144,9 @@ pub async fn a_new_issue_is_found_as_it_was_created<R: IssueRepository>(
     let project = Project::new();
     let draft = project.draft(IssueType::Story, "Iniciar sesión con correo", None);
     // What the domain makes of the draft: every field must survive.
-    let (expected, expected_event) = draft.clone().numbered(IssueNumber::FIRST);
+    let (expected, expected_event) = draft
+        .clone()
+        .numbered(IssueNumber::FIRST, Rank::between(None, None).unwrap());
     let (issue, event) = created(repository, draft).await;
     assert_eq!(issue, expected);
     assert_eq!(event, expected_event);
@@ -692,17 +695,53 @@ fn doing() -> Status {
 /// The move of the issue, as it was read, from the status of the project to
 /// `to`.
 fn transition(project: &Project, issue: &Issue, to: &Status) -> IssueTransition {
+    transition_with_placement(issue, &project.status, to, Placement::Keep)
+}
+
+fn transition_with_placement(
+    issue: &Issue,
+    from: &Status,
+    to: &Status,
+    placement: Placement,
+) -> IssueTransition {
     issue
         .transition(
-            &project.status,
+            from,
             to,
+            placement,
             Creation {
                 event_id: new_id(),
                 actor: AccountId::new(new_id()),
                 now: later(),
             },
+            new_id(),
         )
-        .expect("another status")
+        .expect("the transition changes status or placement")
+}
+
+fn restored_issue(project: &Project, status: &Status, issue_number: u32, rank: Rank) -> Issue {
+    Issue::restore(
+        IssueId::new(new_id()),
+        project.id,
+        project.organization,
+        number(issue_number),
+        IssueType::Task,
+        IssueTitle::new("Stored task").unwrap(),
+        None,
+        status.id,
+        None,
+        None,
+        None,
+        None,
+        Labels::default(),
+        None,
+        None,
+        AccountId::new(new_id()),
+        now(),
+        now(),
+        1,
+        rank,
+    )
 }
 
 /// A move is stored with its event, keeps an edit made after the issue was
@@ -730,7 +769,8 @@ pub async fn a_move_is_stored_with_its_event<R: IssueRepository>(
     let SavedTransition::Moved(moved) = repository.transition(planned, &[]).await.unwrap() else {
         panic!("the issue is still in the status the move leaves");
     };
-    let (moved, event) = *moved;
+    let (moved, events) = *moved;
+    assert_eq!(events.len(), 1);
     assert_eq!(moved.status_id(), to.id);
     assert_eq!(moved.revision(), edited.revision() + 1);
     assert_eq!(moved.updated_at(), later());
@@ -744,7 +784,7 @@ pub async fn a_move_is_stored_with_its_event<R: IssueRepository>(
         revision,
         to_status_id,
         ..
-    } = &event
+    } = &events[0]
     else {
         panic!("a move emits IssueTransitioned");
     };
@@ -752,7 +792,7 @@ pub async fn a_move_is_stored_with_its_event<R: IssueRepository>(
     assert_eq!(*to_status_id, to.id);
     let after = stored_event_ids().await;
     assert_eq!(after.len(), before + 1);
-    assert!(after.contains(&event.id()));
+    assert!(after.contains(&events[0].id()));
     // It counts in its new status, not in the old one.
     let listed = repository.list(project.id).await.unwrap();
     assert_eq!(listed, [moved]);
@@ -864,6 +904,309 @@ pub async fn a_move_by_someone_who_may_not_write_is_refused<R: IssueRepository>(
             .unwrap(),
         SavedTransition::Moved(..)
     ));
+}
+
+// Ordering an issue (E5-4, D54)
+
+pub async fn a_move_after_a_neighbour_sets_an_intermediate_rank<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (moving, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Moving task", None),
+    )
+    .await;
+    let (neighbour, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Neighbour task", None),
+    )
+    .await;
+    let destination = doing();
+    assert!(matches!(
+        repository
+            .transition(transition(&project, &neighbour, &destination), &[])
+            .await
+            .unwrap(),
+        SavedTransition::Moved(..)
+    ));
+    let before = stored_event_ids().await.len();
+    let planned = transition_with_placement(
+        &moving,
+        &project.status,
+        &destination,
+        Placement::After(neighbour.id()),
+    );
+    let SavedTransition::Moved(saved) = repository.transition(planned, &[]).await.unwrap() else {
+        panic!("a valid neighbour accepts the move");
+    };
+    let (moved, events) = *saved;
+    assert_eq!(moved.status_id(), destination.id);
+    assert!(moved.rank() > neighbour.rank());
+    assert_eq!(moved.revision(), moving.revision() + 1);
+    assert_eq!(events.len(), 2);
+    assert!(matches!(&events[0], IssueEvent::IssueTransitioned { .. }));
+    assert!(matches!(&events[1], IssueEvent::IssueRanked { .. }));
+    assert_ne!(events[0].id(), events[1].id());
+    let after = stored_event_ids().await;
+    assert_eq!(after.len(), before + 2);
+    assert!(after.contains(&events[0].id()));
+    assert!(after.contains(&events[1].id()));
+}
+
+pub async fn a_move_before_a_neighbour_sets_an_intermediate_rank<R: IssueRepository>(
+    repository: &R,
+) {
+    let project = Project::new();
+    let (neighbour, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Neighbour task", None),
+    )
+    .await;
+    let (moving, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Moving task", None),
+    )
+    .await;
+    let destination = doing();
+    assert!(matches!(
+        repository
+            .transition(transition(&project, &neighbour, &destination), &[])
+            .await
+            .unwrap(),
+        SavedTransition::Moved(..)
+    ));
+    let planned = transition_with_placement(
+        &moving,
+        &project.status,
+        &destination,
+        Placement::Before(neighbour.id()),
+    );
+    let SavedTransition::Moved(saved) = repository.transition(planned, &[]).await.unwrap() else {
+        panic!("a valid neighbour accepts the move");
+    };
+    let (moved, events) = *saved;
+    assert!(moved.rank() < neighbour.rank());
+    assert_eq!(events.len(), 2);
+    assert!(matches!(&events[1], IssueEvent::IssueRanked { .. }));
+}
+
+pub async fn reordering_alone_does_not_raise_revision<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (moving, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Moving task", None),
+    )
+    .await;
+    let (neighbour, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Neighbour task", None),
+    )
+    .await;
+    let planned = transition_with_placement(
+        &moving,
+        &project.status,
+        &project.status,
+        Placement::After(neighbour.id()),
+    );
+    let SavedTransition::Moved(saved) = repository.transition(planned, &[]).await.unwrap() else {
+        panic!("the issue is still in the same column");
+    };
+    let (ranked, events) = *saved;
+    assert!(ranked.rank() > neighbour.rank());
+    assert_eq!(ranked.revision(), moving.revision());
+    assert_eq!(ranked.updated_at(), moving.updated_at());
+    assert_eq!(events.len(), 1);
+    assert!(matches!(&events[0], IssueEvent::IssueRanked { .. }));
+}
+
+pub async fn an_invalid_neighbour_is_stale_without_changes_or_events<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (moving, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Moving task", None),
+    )
+    .await;
+    let (neighbour, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Neighbour task", None),
+    )
+    .await;
+    let destination = doing();
+    let before = stored_event_ids().await;
+    let planned = transition_with_placement(
+        &moving,
+        &project.status,
+        &destination,
+        Placement::After(neighbour.id()),
+    );
+    assert_eq!(
+        repository.transition(planned, &[]).await.unwrap(),
+        SavedTransition::Stale
+    );
+    assert_eq!(repository.find(moving.id()).await.unwrap(), Some(moving));
+    assert_eq!(stored_event_ids().await, before);
+}
+
+pub async fn a_new_issue_is_appended_after_deleted_issues<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (first, _) = created(
+        repository,
+        project.draft(IssueType::Task, "First task", None),
+    )
+    .await;
+    let (last, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Last task", None),
+    )
+    .await;
+    assert!(matches!(
+        repository.delete(deletion(&last), &[]).await.unwrap(),
+        SavedDeletion::Deleted(..)
+    ));
+    let (appended, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Appended task", None),
+    )
+    .await;
+    assert!(appended.rank() > last.rank());
+    assert!(last.rank() > first.rank());
+}
+
+/// Creating always ranks the new issue after the highest one, so the ranks
+/// of a busy project must not run out: well past the few hundred issues
+/// that halving towards the open end allowed (D54).
+pub async fn many_new_issues_keep_getting_a_rank<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let mut last: Option<Issue> = None;
+    for count in 0..500 {
+        let (issue, _) = created(
+            repository,
+            project.draft(IssueType::Task, "Another task", None),
+        )
+        .await;
+        if let Some(last) = &last {
+            assert!(
+                issue.rank() > last.rank(),
+                "issue {count}: {:?}",
+                issue.rank()
+            );
+        }
+        assert!(issue.rank().as_str().len() <= 11, "{:?}", issue.rank());
+        last = Some(issue);
+    }
+}
+
+/// The rank next to the neighbour counts deleted issues: their ranks are
+/// still in the unique index, so a placement must not take one (D54).
+pub async fn a_move_after_a_neighbour_leaves_the_rank_of_a_deleted_issue<R: IssueRepository>(
+    repository: &R,
+) {
+    let project = Project::new();
+    let (neighbour, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Neighbour task", None),
+    )
+    .await;
+    let (deleted, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Deleted task", None),
+    )
+    .await;
+    let (moving, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Moving task", None),
+    )
+    .await;
+    assert!(matches!(
+        repository.delete(deletion(&deleted), &[]).await.unwrap(),
+        SavedDeletion::Deleted(..)
+    ));
+    let planned = transition_with_placement(
+        &moving,
+        &project.status,
+        &project.status,
+        Placement::After(neighbour.id()),
+    );
+    let SavedTransition::Moved(saved) = repository.transition(planned, &[]).await.unwrap() else {
+        panic!("a valid neighbour accepts the move");
+    };
+    let (ranked, _) = *saved;
+    assert!(ranked.rank() > neighbour.rank(), "{:?}", ranked.rank());
+    assert!(ranked.rank() < deleted.rank(), "{:?}", ranked.rank());
+}
+
+/// Reordering inside a status checks nothing about its retirement: nothing
+/// new goes into it (D54). The status is retired while empty and the issues
+/// are stored in it afterwards, so a check of the decision would refuse.
+pub async fn a_reordering_inside_a_retired_status_is_not_refused<R: IssueRepository>(
+    repository: &R,
+    seed_issue: impl Fn(Issue),
+) {
+    let project = Project::new();
+    let column = doing();
+    assert_eq!(
+        repository
+            .retire(project.id, column.id, mark(2))
+            .await
+            .unwrap(),
+        RetireAnswer::Retired
+    );
+    let neighbour = restored_issue(&project, &column, 1, Rank::parse("i").unwrap());
+    let moving = restored_issue(&project, &column, 2, Rank::parse("r").unwrap());
+    seed_issue(neighbour.clone());
+    seed_issue(moving.clone());
+    let planned =
+        transition_with_placement(&moving, &column, &column, Placement::Before(neighbour.id()));
+    let SavedTransition::Moved(saved) = repository.transition(planned, &[]).await.unwrap() else {
+        panic!("reordering inside a retired status is not refused");
+    };
+    let (ranked, events) = *saved;
+    assert!(ranked.rank() < neighbour.rank(), "{:?}", ranked.rank());
+    assert_eq!(ranked.status_id(), column.id);
+    assert_eq!(events.len(), 1);
+    assert!(matches!(&events[0], IssueEvent::IssueRanked { .. }));
+}
+
+pub async fn an_exhausted_rank_is_refused_without_changes<R: IssueRepository>(
+    repository: &R,
+    seed_issue: impl Fn(Issue),
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (moving, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Moving task", None),
+    )
+    .await;
+    let lower = Rank::parse(&"a".repeat(Rank::MAX_LEN)).unwrap();
+    let upper = Rank::parse(&format!("{}b", "a".repeat(Rank::MAX_LEN - 1))).unwrap();
+    assert_eq!(
+        Rank::between(Some(&lower), Some(&upper)),
+        Err(RankViolation::Exhausted)
+    );
+    let destination = doing();
+    let neighbour = restored_issue(&project, &destination, 100, lower);
+    let adjacent = restored_issue(&project, &destination, 101, upper);
+    seed_issue(neighbour.clone());
+    seed_issue(adjacent);
+    let before = stored_event_ids().await;
+    let planned = transition_with_placement(
+        &moving,
+        &project.status,
+        &destination,
+        Placement::After(neighbour.id()),
+    );
+    assert_eq!(
+        repository.transition(planned, &[]).await.unwrap(),
+        SavedTransition::RankExhausted
+    );
+    assert_eq!(repository.find(moving.id()).await.unwrap(), Some(moving));
+    assert_eq!(stored_event_ids().await, before);
 }
 
 // Deleting an issue (E4-8, D48)
@@ -1635,16 +1978,21 @@ pub async fn history_is_filtered_and_ordered<R: IssueRepository>(repository: &R)
         .transition(
             &project.status,
             &destination,
+            Placement::Keep,
             Creation {
                 event_id: new_id(),
                 actor: account,
                 now: later_still(),
             },
+            new_id(),
         )
         .expect("the destination differs from the original status");
-    let (_, transition_event) = match repository.transition(transition, &[]).await.unwrap() {
+    let (_, transition_events) = match repository.transition(transition, &[]).await.unwrap() {
         SavedTransition::Moved(moved) => *moved,
         other => panic!("the transition was not saved: {other:?}"),
+    };
+    let [transition_event] = transition_events.as_slice() else {
+        panic!("a status move emits one transition event");
     };
 
     let watcher = Watcher::new(issue.id(), account, latest_plus_one());
@@ -1678,7 +2026,7 @@ pub async fn history_is_filtered_and_ordered<R: IssueRepository>(repository: &R)
     );
     assert_eq!(history[0], created_event);
     assert_eq!(history[1], field_event);
-    assert_eq!(history[2], transition_event);
+    assert_eq!(history[2], *transition_event);
     assert_eq!(history[3], comment_event);
     assert!(
         history

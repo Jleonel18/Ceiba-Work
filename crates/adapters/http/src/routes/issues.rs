@@ -9,6 +9,7 @@ use ceiba_issues::application::{
     CreateIssue, CreateIssueCommand, DeleteIssue, EditIssue, EditIssueCommand, KeyedIssue,
     ListIssues, TransitionIssue, TransitionIssueCommand,
 };
+use ceiba_issues::domain::Placement;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
@@ -23,6 +24,7 @@ pub(crate) struct IssueResponse {
     issue_id: String,
     key: String,
     number: u32,
+    rank: String,
     #[serde(rename = "type")]
     issue_type: &'static str,
     title: String,
@@ -48,6 +50,7 @@ impl From<&KeyedIssue> for IssueResponse {
             issue_id: wire::id(issue.id().as_id()),
             key: keyed.key.to_string(),
             number: issue.number().get(),
+            rank: issue.rank().as_str().to_owned(),
             issue_type: wire::issue_type(issue.issue_type()),
             title: issue.title().as_str().to_owned(),
             description: issue.description().map(str::to_owned),
@@ -231,6 +234,9 @@ pub(crate) struct TransitionIssueRequest {
     /// Read as text so that one that is not a UUID is `status_not_found`,
     /// after the permission.
     to: String,
+    /// An optional neighboring issue placed before or after this issue.
+    after: Option<String>,
+    before: Option<String>,
 }
 
 /// `PUT /organizations/{org}/projects/{project}/issues/{issue}/status`
@@ -241,6 +247,12 @@ pub(crate) async fn transition<P: IssuePorts>(
     PathParams((organization, project, issue)): PathParams<(String, String, String)>,
     JsonBody(request): JsonBody<TransitionIssueRequest>,
 ) -> Result<([(HeaderName, String); 1], Json<IssueResponse>), ApiError> {
+    let placement = match (request.after.as_deref(), request.before.as_deref()) {
+        (Some(_), Some(_)) => return Err(ApiError::malformed_request()),
+        (Some(after), None) => Placement::After(wire::issue_neighbour_id(after)),
+        (None, Some(before)) => Placement::Before(wire::issue_neighbour_id(before)),
+        (None, None) => Placement::Keep,
+    };
     let (actor, organization, project) =
         wire::issue_place(&organization, &project, session.account_id)?;
     let issue = wire::issue_id(&issue)?;
@@ -261,6 +273,7 @@ pub(crate) async fn transition<P: IssuePorts>(
             issue,
             from: wire::issue_status_id(&request.from),
             to: wire::issue_status_id(&request.to),
+            placement,
         },
     )
     .await?;

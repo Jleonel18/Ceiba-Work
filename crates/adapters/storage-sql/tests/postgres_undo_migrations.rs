@@ -1,12 +1,12 @@
 //! Undoing migrations on PostgreSQL: each one with a script
-//! (`0028_one_active_sprint`, `0027_sprints`, `0026_write_budget`,
-//! `0025_issue_watchers_history`, `0024_issue_comments`, `0023_issue_deleted`,
-//! `0022_issue_writer`, then
-//! `0021_issue_fields`) leaves the schema of the
-//! release before it, that release opens the database again, the issues
-//! stay (without the fields of E4-2), and the current release migrates it
-//! again when it connects. Like the other PostgreSQL tests, it
-//! needs `CEIBA_TEST_POSTGRES_URL`; without it, it is skipped with a notice.
+//! (`0029_issue_rank`, `0028_one_active_sprint`, `0027_sprints`,
+//! `0026_write_budget`, `0025_issue_watchers_history`, `0024_issue_comments`,
+//! `0023_issue_deleted`, `0022_issue_writer`, then `0021_issue_fields`)
+//! leaves the schema of the release before it, that release opens the
+//! database again, the issues stay (without the fields of E4-2), and the
+//! current release migrates it again when it connects. Like the other
+//! PostgreSQL tests, it needs `CEIBA_TEST_POSTGRES_URL`; without it, it is
+//! skipped with a notice.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -27,8 +27,10 @@ const ISSUE_WATCHERS_HISTORY: i64 = 25;
 const WRITE_BUDGET: i64 = 26;
 const SPRINTS: i64 = 27;
 const ONE_ACTIVE_SPRINT: i64 = 28;
+const ISSUE_RANK: i64 = 29;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 8] = [
+const UNDOABLE: [i64; 9] = [
+    ISSUE_RANK,
     ONE_ACTIVE_SPRINT,
     SPRINTS,
     WRITE_BUDGET,
@@ -225,10 +227,10 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
         "INSERT INTO issue
              (id, project_id, organization_id, number, type, title, status_id, reporter_id,
               revision, created_at, updated_at, assignee_id, priority, points, start_date,
-              due_date)
+              due_date, rank)
          VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'task', 'Publicar la aplicación', $4::uuid,
                  $5::uuid, 2, $6::timestamptz, $6::timestamptz, $5::uuid, 'high', 5,
-                 '2026-12-01', '2026-12-31')",
+                 '2026-12-01', '2026-12-31', '0000000001i')",
     )
     .bind(ISSUE)
     .bind(new_id().to_string())
@@ -261,7 +263,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
 
     // The current release migrates it again: the fields come back empty.
     PostgresStorage::connect(&url).await.unwrap().close().await;
-    assert_eq!(latest(&pool).await, ONE_ACTIVE_SPRINT);
+    assert_eq!(latest(&pool).await, ISSUE_RANK);
     let priority: Option<String> =
         sqlx::query_scalar("SELECT priority FROM issue WHERE id = $1::uuid")
             .bind(ISSUE)
@@ -291,9 +293,12 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         PostgresStorage::undo_migration(&url, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: ONE_ACTIVE_SPRINT
+            latest: ISSUE_RANK
         })
     );
+    PostgresStorage::undo_migration(&url, ISSUE_RANK)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, ONE_ACTIVE_SPRINT)
         .await
         .unwrap();
@@ -321,18 +326,21 @@ async fn nothing_is_undone_while_anything_uses_the_database() {
     // Any other connection, not only a server: here, a plain pool, as an
     // older server or a console would have.
     sqlx::query("SELECT 1").execute(&other).await.unwrap();
-    match PostgresStorage::undo_migration(&url, ONE_ACTIVE_SPRINT).await {
+    match PostgresStorage::undo_migration(&url, ISSUE_RANK).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     other.close().await;
     // A server connected to the database, as `ceiba-server` connects.
     let server = PostgresStorage::connect(&url).await.unwrap();
-    match PostgresStorage::undo_migration(&url, ONE_ACTIVE_SPRINT).await {
+    match PostgresStorage::undo_migration(&url, ISSUE_RANK).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     server.close().await;
+    PostgresStorage::undo_migration(&url, ISSUE_RANK)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, ONE_ACTIVE_SPRINT)
         .await
         .unwrap();
@@ -359,9 +367,9 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
         sqlx::query(
             "INSERT INTO issue
                  (id, project_id, organization_id, number, type, title, status_id,
-                  reporter_id, revision, created_at, updated_at, deleted_at)
+                  reporter_id, revision, created_at, updated_at, deleted_at, rank)
              VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'task', 'Tarea', $5::uuid, $6::uuid, 1,
-                     $7::timestamptz, $7::timestamptz, $8::timestamptz)",
+                     $7::timestamptz, $7::timestamptz, $8::timestamptz, $9)",
         )
         .bind(&id)
         .bind(ISSUE)
@@ -371,6 +379,7 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
         .bind(ISSUE)
         .bind(AT)
         .bind(deleted_at)
+        .bind(format!("{number:010}i"))
         .execute(&pool)
         .await
         .unwrap();
@@ -383,6 +392,9 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, ISSUE_RANK)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, ONE_ACTIVE_SPRINT)
         .await
         .unwrap();
@@ -426,9 +438,9 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     sqlx::query(
         "INSERT INTO issue
              (id, project_id, organization_id, number, type, title, status_id,
-              reporter_id, revision, created_at, updated_at)
+              reporter_id, revision, created_at, updated_at, rank)
          VALUES ($1::uuid, $1::uuid, $1::uuid, 1, 'task', 'Tarea', $1::uuid, $1::uuid, 1,
-                 $2::timestamptz, $2::timestamptz)",
+                 $2::timestamptz, $2::timestamptz, '0000000001i')",
     )
     .bind(ISSUE)
     .bind(AT)
@@ -466,6 +478,9 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, ISSUE_RANK)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, ONE_ACTIVE_SPRINT)
         .await
         .unwrap();
