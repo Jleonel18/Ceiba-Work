@@ -345,6 +345,20 @@ pub struct BoardIssue {
     pub due_date: Option<String>,
     /// The revision the issue is at (E4-2).
     pub revision: u64,
+    /// The position of the issue in its project (E5-4, D54): opaque text,
+    /// compared byte by byte.
+    pub rank: String,
+}
+
+/// Where a moved issue lands in its destination column (E5-4, D54).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Placement {
+    /// Keep its rank: only the status changes.
+    Keep,
+    /// Right below that issue in the destination column.
+    After(IssueId),
+    /// Right above that issue, when it lands at the top of the column.
+    Before(IssueId),
 }
 
 /// A comment of an issue (E4-4, D49), as the panel shows it: who wrote it
@@ -740,8 +754,8 @@ pub trait Gateway {
     ) -> Result<BoardIssue, GatewayError>;
 
     /// `PUT /organizations/{org}/projects/{project}/issues/{issue}/status`
-    /// (E4-3): moves the issue from `from` to `to` and answers it as it was
-    /// stored.
+    /// (E4-3, E5-4): moves the issue from `from` to `to`, placed as
+    /// `placement` says, and answers it as it was stored.
     async fn move_issue(
         &self,
         organization: &OrganizationId,
@@ -749,6 +763,7 @@ pub trait Gateway {
         issue: &IssueId,
         from: &StatusId,
         to: &StatusId,
+        placement: &Placement,
     ) -> Result<BoardIssue, GatewayError>;
 
     /// `DELETE /organizations/{org}/projects/{project}/issues/{issue}`

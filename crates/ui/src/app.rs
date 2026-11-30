@@ -12,8 +12,8 @@ use crate::gateway::{
     AccountId, BoardIssue, GatewayError, IssueComment, IssueEdit, IssueHistoryPage, IssueId,
     IssueType, IssueWatcher, IssuedResetCode, Me, MyOrganization, NewAccount, NewIssue,
     NewOrganization, NewProject, NewSprint, OpenedProject, OrganizationId, OrganizationMember,
-    Priority, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, SessionId, SessionInfo,
-    Sprint, SprintEdit, StatusGroup, StatusId, Workflow, WorkflowChange,
+    Placement, Priority, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, SessionId,
+    SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -178,6 +178,17 @@ pub enum Msg {
     IssueEditSubmitted,
     /// A status chosen in the selector of the panel (E4-3).
     IssueStatusChosen(StatusId),
+    /// A card dropped on the board (E5-4, D54): in the column `to`, in the
+    /// gap `gap` among its cards, counted without the one dragged (0 is
+    /// above the first one).
+    CardDropped {
+        issue: IssueId,
+        to: StatusId,
+        gap: usize,
+    },
+    /// «Subir» and «Bajar» in the panel of an issue (E5-4, D54).
+    MoveUpPressed,
+    MoveDownPressed,
     /// «Eliminar» in the panel, its confirmation and its cancel (E4-8).
     IssueDeletePressed,
     IssueDeleteConfirmed,
@@ -376,7 +387,8 @@ pub enum Command {
     StartSprint(Ticket, OrganizationId, ProjectId, String, u64),
     CreateIssue(Ticket, OrganizationId, ProjectId, NewIssue),
     EditIssue(Ticket, OrganizationId, ProjectId, IssueId, IssueEdit),
-    /// Moves the issue from the first status to the second (E4-3).
+    /// Moves the issue from the first status to the second, placed as the
+    /// last field says (E4-3, E5-4).
     MoveIssue(
         Ticket,
         OrganizationId,
@@ -384,6 +396,7 @@ pub enum Command {
         IssueId,
         StatusId,
         StatusId,
+        Placement,
     ),
     /// Deletes the issue (E4-8).
     DeleteIssue(Ticket, OrganizationId, ProjectId, IssueId),
@@ -553,7 +566,29 @@ impl App {
     /// Applies a message and answers the commands to carry out.
     pub fn update(&mut self, msg: Msg) -> Vec<Command> {
         let commands = self.apply(msg);
+        self.note_moves_on_their_way();
         self.hold_sign_in(commands)
+    }
+
+    /// Tells the board open which moves of its project are on their way,
+    /// wherever they were sent from: a panel closed or a page left still
+    /// has its move unanswered, and only one goes at a time (E5-4, D54).
+    fn note_moves_on_their_way(&mut self) {
+        let began = self.session_began;
+        let moves: Vec<(Ticket, ProjectId)> = self
+            .sent_moves
+            .iter()
+            .filter(|(sent, _)| sent.0 > began)
+            .cloned()
+            .collect();
+        if let Some(page) = self.project_page_mut() {
+            let project = page.project.id.clone();
+            page.board.moves_on_their_way = moves
+                .into_iter()
+                .filter(|(_, sent)| *sent == project)
+                .map(|(ticket, _)| ticket)
+                .collect();
+        }
     }
 
     /// A sign-in sent while a sign-out waits for the server waits for it
@@ -782,6 +817,9 @@ impl App {
             Msg::IssueEdited(ticket, answer) => self.issue_edited(ticket, answer),
             Msg::IssueStatusChosen(status) => self.move_issue(status),
             Msg::IssueMoved(ticket, answer) => self.issue_moved(ticket, answer),
+            Msg::CardDropped { issue, to, gap } => self.drop_card(issue, to, gap),
+            Msg::MoveUpPressed => self.move_issue_within(false),
+            Msg::MoveDownPressed => self.move_issue_within(true),
             Msg::IssueDeletePressed => self.ask_to_delete_issue(),
             Msg::IssueDeleteCancelled => self.cancel_issue_deletion(),
             Msg::IssueDeleteConfirmed => self.delete_issue(),

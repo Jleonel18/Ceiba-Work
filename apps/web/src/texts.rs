@@ -434,6 +434,28 @@ pub struct BoardTexts {
     pub move_status_gone: Notice,
     pub move_unreachable: Notice,
     pub move_unexpected: Notice,
+    /// `rank_exhausted` after «Subir» or «Bajar» (E5-4, D54).
+    pub move_rank_exhausted: Notice,
+    /// «Subir» and «Bajar» in the panel: their words, their accessible
+    /// names and the name of the pair (E5-4, D54).
+    pub move_up: &'static str,
+    pub move_down: &'static str,
+    pub move_up_label: &'static str,
+    pub move_down_label: &'static str,
+    pub order_label: &'static str,
+    /// Dragging the cards of the board (E5-4, D54): what a card is to a
+    /// screen reader, how to move one without a pointer, and the notices
+    /// about the last card dropped.
+    pub card_role: &'static str,
+    pub card_help: &'static str,
+    pub card_changed_meanwhile: Notice,
+    pub card_status_gone: Notice,
+    pub card_rank_exhausted: Notice,
+    pub card_unreachable: Notice,
+    pub card_outcome_unknown: Notice,
+    pub card_not_allowed: Notice,
+    pub card_issue_gone: Notice,
+    pub card_unexpected: Notice,
     /// Deleting the issue from its panel (E4-8).
     pub delete: &'static str,
     pub deleting: &'static str,
@@ -1181,6 +1203,49 @@ static SPANISH: Texts = Texts {
             title: "No pudimos mover la tarea.",
             detail: "Revisa tu conexión y vuelve a intentarlo.",
         },
+        move_rank_exhausted: Notice {
+            title: "No queda sitio entre esas dos tarjetas.",
+            detail: "Volvimos a cargar las tareas; muévela a otro lugar.",
+        },
+        move_up: "Subir",
+        move_down: "Bajar",
+        move_up_label: "Subir una posición en su columna",
+        move_down_label: "Bajar una posición en su columna",
+        order_label: "Orden en su columna",
+        card_role: "tarjeta arrastrable",
+        card_help: "Para mover una tarjeta con el teclado, ábrela: el panel tiene el selector de estado, «Subir» y «Bajar».",
+        card_changed_meanwhile: Notice {
+            title: "Alguien movió esta tarjeta mientras tanto.",
+            detail: "El tablero muestra dónde está ahora.",
+        },
+        card_status_gone: Notice {
+            title: "Esa columna ya no está disponible.",
+            detail: "Se está quitando del flujo; la tarjeta volvió a su sitio y el tablero se ha vuelto a leer.",
+        },
+        card_rank_exhausted: Notice {
+            title: "No queda sitio entre esas dos tarjetas.",
+            detail: "Suéltala en otro lugar.",
+        },
+        card_unreachable: Notice {
+            title: "No sabemos si la tarjeta se movió: no hubo respuesta.",
+            detail: "El tablero se ha vuelto a leer; revisa dónde está antes de moverla otra vez.",
+        },
+        card_outcome_unknown: Notice {
+            title: "No sabemos si la tarjeta se movió: no pudimos leer la respuesta.",
+            detail: "El tablero se ha vuelto a leer; revisa dónde está antes de moverla otra vez.",
+        },
+        card_not_allowed: Notice {
+            title: "Tu papel ya no te deja mover tarjetas.",
+            detail: "La tarjeta volvió a su sitio. Puede que te lo hayan cambiado; volvimos a cargar el proyecto.",
+        },
+        card_issue_gone: Notice {
+            title: "Esa tarea ya no existe.",
+            detail: "Alguien la eliminó mientras tanto; el tablero se ha vuelto a leer.",
+        },
+        card_unexpected: Notice {
+            title: "No pudimos mover la tarjeta.",
+            detail: "Volvió a su sitio; inténtalo otra vez.",
+        },
         failed: Notice {
             title: "No pudimos cargar el tablero.",
             detail: "Revisa tu conexión y vuelve a intentarlo.",
@@ -1814,6 +1879,49 @@ static ENGLISH: Texts = Texts {
         move_unexpected: Notice {
             title: "We couldn't move the issue.",
             detail: "Check your connection and try again.",
+        },
+        move_rank_exhausted: Notice {
+            title: "There is no room left between those two cards.",
+            detail: "We reloaded the issues; move it somewhere else.",
+        },
+        move_up: "Move up",
+        move_down: "Move down",
+        move_up_label: "Move up one place in its column",
+        move_down_label: "Move down one place in its column",
+        order_label: "Order in its column",
+        card_role: "draggable card",
+        card_help: "To move a card with the keyboard, open it: its panel has the status selector, «Move up» and «Move down».",
+        card_changed_meanwhile: Notice {
+            title: "Someone moved this card meanwhile.",
+            detail: "The board shows where it is now.",
+        },
+        card_status_gone: Notice {
+            title: "That column is no longer available.",
+            detail: "It is being removed from the workflow; the card went back and we reloaded the board.",
+        },
+        card_rank_exhausted: Notice {
+            title: "There is no room left between those two cards.",
+            detail: "Drop it somewhere else.",
+        },
+        card_unreachable: Notice {
+            title: "We don't know whether the card moved: there was no answer.",
+            detail: "We reloaded the board; check where it is before moving it again.",
+        },
+        card_outcome_unknown: Notice {
+            title: "We don't know whether the card moved: we couldn't read the answer.",
+            detail: "We reloaded the board; check where it is before moving it again.",
+        },
+        card_not_allowed: Notice {
+            title: "Your role no longer lets you move cards.",
+            detail: "The card went back. It may have been changed; we reloaded the project.",
+        },
+        card_issue_gone: Notice {
+            title: "That issue no longer exists.",
+            detail: "Someone deleted it meanwhile; we reloaded the board.",
+        },
+        card_unexpected: Notice {
+            title: "We couldn't move the card.",
+            detail: "It went back; try again.",
         },
         failed: Notice {
             title: "We could not load the board.",

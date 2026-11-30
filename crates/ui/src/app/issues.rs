@@ -1,17 +1,18 @@
 //! The issues on the board of a project: its cards, the modal that creates
 //! one (E4-1, D44), the panel that edits one (E4-2), its status selector
-//! (E4-3) and its deletion (E4-8).
+//! (E4-3), its deletion (E4-8) and dragging cards (E5-4).
 
 use super::{App, Command, Screen, Ticket};
 use crate::gateway::{
-    BoardIssue, GatewayError, IssueEdit, IssueId, IssueType, NewIssue, ProjectId, StatusId,
+    BoardIssue, GatewayError, IssueEdit, IssueId, IssueType, NewIssue, OrganizationId, ProjectId,
+    StatusId,
 };
-use crate::gateway::{IssueComment, IssueHistoryPage, IssueWatcher};
+use crate::gateway::{IssueComment, IssueHistoryPage, IssueWatcher, Placement};
 use crate::screens::account::Loadable;
 use crate::screens::board::{
-    IssueCommentError, IssueCommentNotice, IssueDeleteNotice, IssueEditError, IssueEditForm,
-    IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanel, IssuePanelTab, IssueTitleError,
-    IssueWatchNotice, NewIssueForm, ParentError,
+    CardMove, CardMoveNotice, IssueCommentError, IssueCommentNotice, IssueDeleteNotice,
+    IssueEditError, IssueEditForm, IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanel,
+    IssuePanelTab, IssueTitleError, IssueWatchNotice, NewIssueForm, ParentError,
 };
 use crate::screens::project::ProjectView;
 
@@ -66,6 +67,18 @@ impl App {
                     form.reconcile(now);
                 }
                 board.issues = Loadable::Loaded(issues);
+                if board.is_moving_an_issue() {
+                    board.read_while_moving = true;
+                }
+                // A card that got no answer: once the board shows it where
+                // it was dropped, it did move and its notice goes (D54).
+                if let Some(unsure) = board.unsure_move.take() {
+                    if board.shows_dropped(&unsure) {
+                        board.card_move_notice = None;
+                    } else {
+                        board.unsure_move = Some(unsure);
+                    }
+                }
                 return self.read_unknown_statuses();
             }
             // Issues already shown stay; only a board without them says it.
@@ -639,6 +652,10 @@ impl App {
         if panel.is_busy() || panel.is_editing() || panel.is_confirming_delete() {
             return Vec::new();
         }
+        // One move at a time, from the board, a panel or a page left (D54).
+        if board.is_moving_an_issue() {
+            return Vec::new();
+        }
         let Some(issue) = board.issue(&panel.issue).cloned() else {
             return Vec::new();
         };
@@ -650,6 +667,103 @@ impl App {
             panel.moving = Some(ticket);
             panel.move_notice = None;
         }
+        self.send_move(ticket, organization, project, issue, to, Placement::Keep)
+    }
+
+    /// «Subir» or «Bajar» in the panel (E5-4, D54): the issue goes right
+    /// above the card above it, or right below the card below it, in its
+    /// own column, even one being removed. Like the status selector, once,
+    /// never again by itself.
+    pub(super) fn move_issue_within(&mut self, below: bool) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let allowed = if below {
+            page.can_move_down()
+        } else {
+            page.can_move_up()
+        };
+        if !allowed {
+            return Vec::new();
+        }
+        let project = page.project.id.clone();
+        let board = &mut page.board;
+        let Some(panel) = board.panel.as_ref() else {
+            return Vec::new();
+        };
+        let Some(issue) = board.issue(&panel.issue).cloned() else {
+            return Vec::new();
+        };
+        let Some(neighbour) = board.neighbour(&issue.id, below) else {
+            return Vec::new();
+        };
+        let placement = if below {
+            Placement::After(neighbour.id.clone())
+        } else {
+            Placement::Before(neighbour.id.clone())
+        };
+        if let Some(panel) = board.panel.as_mut() {
+            panel.moving = Some(ticket);
+            panel.move_notice = None;
+        }
+        let to = issue.status.clone();
+        self.send_move(ticket, organization, project, issue, to, placement)
+    }
+
+    // Dragging cards on the board (E5-4, D54)
+
+    /// A card dropped in the gap `gap` of the column `to`, counted among
+    /// its cards without the one dragged. It is drawn there at once and its
+    /// move is sent once, never again by itself; dropping it where it was
+    /// sends nothing.
+    pub(super) fn drop_card(&mut self, issue: IssueId, to: StatusId, gap: usize) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        if !page.can_drag_cards() || !page.board.can_drop_in(&to) {
+            return Vec::new();
+        }
+        let project = page.project.id.clone();
+        let board = &mut page.board;
+        let Some(card) = board.issue(&issue).cloned() else {
+            return Vec::new();
+        };
+        let Some(placement) = board.placement(&issue, &to, gap) else {
+            return Vec::new();
+        };
+        board.card_move = Some(CardMove {
+            ticket,
+            issue,
+            to: to.clone(),
+            placement: placement.clone(),
+        });
+        board.card_move_notice = None;
+        board.unsure_move = None;
+        self.send_move(ticket, organization, project, card, to, placement)
+    }
+
+    /// Sends the move of `issue` from the status it is in, remembering its
+    /// project for an answer that arrives once the page is gone.
+    fn send_move(
+        &mut self,
+        ticket: Ticket,
+        organization: OrganizationId,
+        project: ProjectId,
+        issue: BoardIssue,
+        to: StatusId,
+        placement: Placement,
+    ) -> Vec<Command> {
+        if let Some(board) = self.board_mut() {
+            board.read_while_moving = false;
+        }
         self.sent_moves
             .retain(|(sent, _)| sent.0 > self.session_began);
         self.sent_moves.push((ticket, project.clone()));
@@ -660,6 +774,7 @@ impl App {
             issue.id,
             issue.status,
             to,
+            placement,
         )]
     }
 
@@ -692,6 +807,14 @@ impl App {
             .panel
             .as_ref()
             .is_some_and(|panel| panel.moving == Some(ticket));
+        let dropped = page
+            .board
+            .card_move
+            .as_ref()
+            .is_some_and(|dropped| dropped.ticket == ticket);
+        if dropped {
+            return self.card_moved(answer);
+        }
         if !owned {
             // Sent from a panel or a page that is gone: the board of the
             // same project open now may show the issue where it was, or
@@ -712,35 +835,7 @@ impl App {
             panel.moving = None;
         }
         let error = match answer {
-            Ok(issue) => {
-                // The card goes to its column without reading the board; a
-                // read started before the move would show it where it was,
-                // so it is left behind and asked again (D47).
-                let stale = page.board.issues_loading.take().is_some();
-                // A read that already brought a later revision of the issue
-                // is kept: the answer of the move is older than it.
-                if let Loadable::Loaded(issues) = &mut page.board.issues
-                    && let Some(known) = issues.iter_mut().find(|known| known.id == issue.id)
-                    && known.revision <= issue.revision
-                {
-                    *known = issue;
-                }
-                // An open history would miss the move: it is read again (D50).
-                let history_open = page
-                    .board
-                    .panel
-                    .as_ref()
-                    .is_some_and(|panel| panel.tab == IssuePanelTab::History);
-                let mut commands = if stale {
-                    self.load_issues()
-                } else {
-                    Vec::new()
-                };
-                if history_open {
-                    commands.extend(self.load_issue_history());
-                }
-                return commands;
-            }
+            Ok(issue) => return self.take_moved(issue),
             Err(error) => error,
         };
         let notice = |page: &mut crate::screens::project::ProjectPage, notice| {
@@ -789,9 +884,127 @@ impl App {
                 page.board.panel = None;
                 self.load_issues()
             }
+            // No room left in that gap (D54): the issues are read again.
+            Some("rank_exhausted") => {
+                notice(page, IssueMoveNotice::RankExhausted);
+                self.load_issues()
+            }
             Some(_) | None => {
                 notice(page, IssueMoveNotice::Unexpected);
                 Vec::new()
+            }
+        }
+    }
+
+    /// The issue as the move stored it. The card goes to its column, and to
+    /// its place in it, without reading the board; a read started before
+    /// the move would show it where it was, so it is left behind and asked
+    /// again (D47). A read that already brought a later revision of the
+    /// issue is kept: the answer of the move is older than it. A move that
+    /// only changes the order keeps the revision (D54), so the same one is
+    /// replaced; if a read arrived meanwhile with another rank at that
+    /// revision, which one is newer cannot be told, so the issues are read
+    /// again.
+    fn take_moved(&mut self, issue: BoardIssue) -> Vec<Command> {
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        let read_while_moving = std::mem::take(&mut board.read_while_moving);
+        let doubtful = read_while_moving
+            && board
+                .issue(&issue.id)
+                .is_some_and(|known| known.revision == issue.revision && known.rank != issue.rank);
+        let stale = board.issues_loading.take().is_some() || doubtful;
+        // An open history of the issue would miss the move: it is read
+        // again (D50).
+        let history_open = board
+            .panel
+            .as_ref()
+            .is_some_and(|panel| panel.tab == IssuePanelTab::History && panel.issue == issue.id);
+        if let Loadable::Loaded(issues) = &mut board.issues
+            && let Some(known) = issues.iter_mut().find(|known| known.id == issue.id)
+            && known.revision <= issue.revision
+        {
+            *known = issue;
+        }
+        let mut commands = if stale {
+            self.load_issues()
+        } else {
+            Vec::new()
+        };
+        if history_open {
+            commands.extend(self.load_issue_history());
+        }
+        commands
+    }
+
+    /// The answer to the move of a card dropped on this board (E5-4, D54).
+    /// Refused, the card goes back by itself, the board says why and the
+    /// issues are read again; with no answer it may have moved, so it is
+    /// never sent again by itself.
+    fn card_moved(&mut self, answer: Result<BoardIssue, GatewayError>) -> Vec<Command> {
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let dropped = page.board.card_move.take();
+        let error = match answer {
+            Ok(issue) => return self.take_moved(issue),
+            Err(error) => error,
+        };
+        let notice = if error.outcome_unknown() {
+            match error {
+                GatewayError::Unreachable => Some(CardMoveNotice::Unreachable),
+                GatewayError::Code(_) => Some(CardMoveNotice::OutcomeUnknown),
+            }
+        } else {
+            match error.code() {
+                Some("changed_meanwhile") => Some(CardMoveNotice::ChangedMeanwhile),
+                Some("status_retiring" | "status_not_found") => Some(CardMoveNotice::StatusGone),
+                Some("rank_exhausted") => Some(CardMoveNotice::RankExhausted),
+                Some("not_allowed") => Some(CardMoveNotice::NotAllowed),
+                Some("issue_not_found") => Some(CardMoveNotice::IssueGone),
+                Some("project_not_found") => None,
+                Some(_) | None => Some(CardMoveNotice::Unexpected),
+            }
+        };
+        page.board.card_move_notice = notice;
+        // It may have moved: its notice goes once a read shows it there.
+        if error.outcome_unknown() {
+            page.board.unsure_move = dropped.clone();
+        }
+        match error.code() {
+            // The column is being removed or is gone: the board is read
+            // again, and its columns with it (D42).
+            Some("status_retiring" | "status_not_found") => self.load_board(),
+            // The role changed: the project is asked for again, and the
+            // panel goes with it (D47).
+            Some("not_allowed") => {
+                page.board.panel = None;
+                self.refresh_project()
+            }
+            Some("project_not_found") => {
+                self.screen = Screen::Project(ProjectView::NotFound);
+                Vec::new()
+            }
+            // The issue was deleted meanwhile: a panel open on it closes,
+            // as in E4-3, and the issues are read again.
+            Some("issue_not_found") => {
+                if dropped.is_some_and(|dropped| {
+                    page.board
+                        .panel
+                        .as_ref()
+                        .is_some_and(|panel| panel.issue == dropped.issue)
+                }) {
+                    page.board.panel = None;
+                }
+                self.load_issues()
+            }
+            _ => {
+                let mut commands = self.load_issues();
+                if error.outcome_unknown() {
+                    commands.extend(self.reload_open_history());
+                }
+                commands
             }
         }
     }

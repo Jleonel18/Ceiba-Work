@@ -5,7 +5,7 @@
 use crate::app::Ticket;
 use crate::gateway::{
     AccountId, BoardIssue, BoardStatus, IssueComment, IssueHistoryEntry, IssueId, IssueType,
-    IssueWatcher, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
+    IssueWatcher, Placement, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use crate::screens::account::Loadable;
 
@@ -294,6 +294,22 @@ pub struct Board {
     pub(crate) created: Option<String>,
     /// The issue open in its panel (E4-2), if any.
     pub(crate) panel: Option<IssuePanel>,
+    /// The card dropped whose move is on its way (E5-4, D54).
+    pub(crate) card_move: Option<CardMove>,
+    /// What the last card dropped answered, when it went back or may have
+    /// moved.
+    pub(crate) card_move_notice: Option<CardMoveNotice>,
+    /// The card dropped that got no answer: once a read shows it where it
+    /// was dropped, its notice goes (as with the columns, D39).
+    pub(crate) unsure_move: Option<CardMove>,
+    /// Every move of an issue of this project on its way, from this board,
+    /// from a panel that was closed or from a page that was left (D54: one
+    /// move at a time). Kept by `App` after every message.
+    pub(crate) moves_on_their_way: Vec<Ticket>,
+    /// A read of the issues arrived while a move was on its way: an answer
+    /// that only changes the order cannot tell, by its revision, whether
+    /// that read was older or newer (D54.7).
+    pub(crate) read_while_moving: bool,
 }
 
 impl Board {
@@ -319,6 +335,11 @@ impl Board {
             creating: None,
             created: None,
             panel: None,
+            card_move: None,
+            card_move_notice: None,
+            unsure_move: None,
+            moves_on_their_way: Vec::new(),
+            read_while_moving: false,
         }
     }
 
@@ -334,12 +355,135 @@ impl Board {
         }
     }
 
-    /// The cards of a column: the issues in that status, by number.
+    /// The cards of a column: the issues in that status, by rank, then by
+    /// number (D54). A card dropped whose move is on its way is drawn where
+    /// it was dropped (E5-4): the issues loaded are left as they are, so a
+    /// read arriving meanwhile does not undo it, and a move refused sends
+    /// it back by itself.
     pub fn issues_in(&self, status: &StatusId) -> Vec<&BoardIssue> {
-        self.issues()
+        let dropped = self.card_move.as_ref();
+        let mut cards: Vec<&BoardIssue> = self
+            .issues()
             .iter()
             .filter(|issue| issue.status == *status)
-            .collect()
+            .filter(|issue| dropped.is_none_or(|dropped| dropped.issue != issue.id))
+            .collect();
+        cards.sort_by(|a, b| a.rank.cmp(&b.rank).then(a.number.cmp(&b.number)));
+        if let Some(dropped) = dropped
+            && dropped.to == *status
+            && let Some(issue) = self.issue(&dropped.issue)
+        {
+            let at = Self::landing(&cards, issue, &dropped.placement);
+            cards.insert(at, issue);
+        }
+        cards
+    }
+
+    /// Where a card dropped lands among the other cards of its column: next
+    /// to its neighbour, or by its rank when it keeps it.
+    fn landing(cards: &[&BoardIssue], issue: &BoardIssue, placement: &Placement) -> usize {
+        let next_to = |neighbour: &IssueId| cards.iter().position(|card| card.id == *neighbour);
+        let by_rank = || {
+            cards
+                .iter()
+                .position(|card| (&card.rank, card.number) > (&issue.rank, issue.number))
+                .unwrap_or(cards.len())
+        };
+        match placement {
+            Placement::After(neighbour) => next_to(neighbour).map_or_else(by_rank, |at| at + 1),
+            Placement::Before(neighbour) => next_to(neighbour).unwrap_or_else(by_rank),
+            Placement::Keep => by_rank(),
+        }
+    }
+
+    /// Where a card dropped in the gap `gap` of the column `to` lands
+    /// (E5-4, D54): the gaps are counted among the cards of that column
+    /// without the one dragged. A column without other cards keeps its
+    /// rank; the first gap is above the first card; any other one is right
+    /// below the card above it. `None` when the card would stay where it is.
+    pub(crate) fn placement(
+        &self,
+        issue: &IssueId,
+        to: &StatusId,
+        gap: usize,
+    ) -> Option<Placement> {
+        let card = self.issue(issue)?;
+        let cards = self.issues_in(to);
+        let others: Vec<&BoardIssue> = cards
+            .iter()
+            .copied()
+            .filter(|other| other.id != *issue)
+            .collect();
+        let gap = gap.min(others.len());
+        let stays =
+            card.status == *to && cards.iter().position(|other| other.id == *issue) == Some(gap);
+        if stays {
+            return None;
+        }
+        match gap.checked_sub(1) {
+            _ if others.is_empty() => Some(Placement::Keep),
+            None => others
+                .first()
+                .map(|below| Placement::Before(below.id.clone())),
+            Some(above) => others
+                .get(above)
+                .map(|above| Placement::After(above.id.clone())),
+        }
+    }
+
+    /// The card right above or below the issue in its column, for «Subir»
+    /// and «Bajar» (E5-4, D54).
+    pub(crate) fn neighbour(&self, issue: &IssueId, below: bool) -> Option<&BoardIssue> {
+        let status = &self.issue(issue)?.status;
+        let cards = self.issues_in(status);
+        let at = cards.iter().position(|card| card.id == *issue)?;
+        let other = if below {
+            at.checked_add(1)?
+        } else {
+            at.checked_sub(1)?
+        };
+        cards.get(other).copied()
+    }
+
+    /// Whether a card may start being dragged (E5-4, D54): the issues are
+    /// loaded and no move is on its way. Whether the person may write is up
+    /// to the page.
+    pub(crate) fn may_move_cards(&self) -> bool {
+        matches!(self.issues, Loadable::Loaded(_)) && !self.is_moving_an_issue()
+    }
+
+    /// Whether a move of an issue of this project is on its way (D54: one
+    /// at a time), from this board, from a panel or from a page left.
+    pub fn is_moving_an_issue(&self) -> bool {
+        !self.moves_on_their_way.is_empty()
+            || self.card_move.is_some()
+            || self.panel.as_ref().is_some_and(IssuePanel::is_moving)
+    }
+
+    /// Whether the issues read show the card where it was dropped: next to
+    /// its neighbour, or in its column when it kept its rank.
+    pub(crate) fn shows_dropped(&self, dropped: &CardMove) -> bool {
+        if self
+            .issue(&dropped.issue)
+            .is_none_or(|issue| issue.status != dropped.to)
+        {
+            return false;
+        }
+        let cards = self.issues_in(&dropped.to);
+        let Some(at) = cards.iter().position(|card| card.id == dropped.issue) else {
+            return false;
+        };
+        match &dropped.placement {
+            Placement::Keep => true,
+            Placement::After(neighbour) => at
+                .checked_sub(1)
+                .and_then(|above| cards.get(above))
+                .is_some_and(|above| above.id == *neighbour),
+            Placement::Before(neighbour) => at
+                .checked_add(1)
+                .and_then(|below| cards.get(below))
+                .is_some_and(|below| below.id == *neighbour),
+        }
     }
 
     /// The key of the parent of an issue, if it has one on the board.
@@ -600,12 +744,67 @@ impl Board {
                 .any(|issue| self.column(&issue.status).is_none())
     }
 
+    /// A card may be dropped in a column that is not being removed, not
+    /// even one of its own cards (E5-4, D54); its cards may be dragged out.
+    pub fn can_drop_in(&self, status: &StatusId) -> bool {
+        self.settled(status)
+    }
+
+    /// The card dropped whose move is on its way, to draw it as waiting.
+    pub fn moving_card(&self) -> Option<&IssueId> {
+        self.card_move.as_ref().map(|dropped| &dropped.issue)
+    }
+
+    /// What the last card dropped answered, when it went back or may have
+    /// moved (E5-4).
+    pub fn card_move_notice(&self) -> Option<CardMoveNotice> {
+        self.card_move_notice
+    }
+
     pub(crate) fn is_sending(&self) -> bool {
         self.shown.is_some()
             || self.adding.as_ref().is_some_and(NewStatus::is_sending)
             || self.renaming.as_ref().is_some_and(Renaming::is_sending)
             || self.removing.as_ref().is_some_and(Removing::is_sending)
     }
+}
+
+/// A card dropped on the board whose move is on its way (E5-4, D54): it is
+/// drawn where it was dropped until the server answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CardMove {
+    pub(crate) ticket: Ticket,
+    pub(crate) issue: IssueId,
+    pub(crate) to: StatusId,
+    pub(crate) placement: Placement,
+}
+
+/// A notice above the board about the last card dropped (E5-4, D54): the
+/// card went back to where it was, or it may have moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardMoveNotice {
+    /// `changed_meanwhile`: someone moved it, or its neighbour, meanwhile;
+    /// the issues were read again.
+    ChangedMeanwhile,
+    /// `status_retiring` or `status_not_found`: the column is being removed
+    /// or is gone; the board was read again.
+    StatusGone,
+    /// `rank_exhausted`: no room left in that gap; the issues were read
+    /// again.
+    RankExhausted,
+    /// No answer: it may have moved; the issues were read again. It goes
+    /// once a read shows the card where it was dropped.
+    Unreachable,
+    /// An answer that could not be read: it may have moved too, and goes
+    /// the same way.
+    OutcomeUnknown,
+    /// `not_allowed`: the role changed; the project was asked for again.
+    NotAllowed,
+    /// `issue_not_found`: the issue was deleted meanwhile; the issues were
+    /// read again.
+    IssueGone,
+    /// Any other refusal: the card went back.
+    Unexpected,
 }
 
 /// The field of an edited issue that an error is about (E4-2).
@@ -965,6 +1164,9 @@ pub enum IssueMoveNotice {
     StatusGone,
     /// No answer: it may have moved; the issues were read again.
     Unreachable,
+    /// `rank_exhausted`: no room left in that gap (D54); the issues were
+    /// read again.
+    RankExhausted,
     Unexpected,
 }
 

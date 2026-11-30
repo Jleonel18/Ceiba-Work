@@ -9,6 +9,7 @@
 
 mod board;
 mod comments;
+mod drag;
 mod issues;
 mod screens;
 mod sprints;

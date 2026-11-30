@@ -11,8 +11,8 @@ use ceiba_ui::gateway::{
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueHistoryEntry, IssueHistoryKind,
-    IssueHistoryPage, IssueId, IssueType, IssueWatcher, NewIssue, Priority, StatusGroup, StatusId,
-    Workflow, WorkflowChange,
+    IssueHistoryPage, IssueId, IssueType, IssueWatcher, NewIssue, Placement, Priority, StatusGroup,
+    StatusId, Workflow, WorkflowChange,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -930,13 +930,19 @@ impl Gateway for HttpGateway {
         issue: &IssueId,
         from: &StatusId,
         to: &StatusId,
+        placement: &Placement,
     ) -> Result<BoardIssue, GatewayError> {
         let path = format!(
             "{}/{}/status",
             project_path(organization, project, "/issues"),
             issue.0
         );
-        let body = serde_json::json!({ "from": from.0, "to": to.0 });
+        let mut body = serde_json::json!({ "from": from.0, "to": to.0 });
+        match placement {
+            Placement::Keep => {}
+            Placement::After(neighbour) => body["after"] = neighbour.0.clone().into(),
+            Placement::Before(neighbour) => body["before"] = neighbour.0.clone().into(),
+        }
         read::<IssueBody>(&send("PUT", &path, Some(body.to_string())).await?)?.issue()
     }
 
@@ -1307,6 +1313,7 @@ struct IssueBody {
     start_date: Option<String>,
     due_date: Option<String>,
     revision: u64,
+    rank: String,
 }
 
 impl IssueBody {
@@ -1340,6 +1347,7 @@ impl IssueBody {
             start_date: self.start_date,
             due_date: self.due_date,
             revision: self.revision,
+            rank: self.rank,
         })
     }
 }

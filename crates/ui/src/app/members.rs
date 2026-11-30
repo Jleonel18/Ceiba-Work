@@ -472,10 +472,14 @@ impl App {
         }
         let notice = page.notice.take();
         let board_notice = page.board.notice.take();
+        // A card refused because the role changed says so on the new page
+        // too (E5-4, D54).
+        let card_notice = page.board.card_move_notice.take();
         let tab = page.tab;
         *page = ProjectPage::new(opened, tab);
         page.notice = notice;
         page.board.notice = board_notice;
+        page.board.card_move_notice = card_notice;
         self.load_tab()
     }
 
