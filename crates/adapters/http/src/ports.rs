@@ -4,7 +4,7 @@ use ceiba_identity::application::ports::{
     SessionTokens, TeamCodeGenerator,
 };
 use ceiba_issues::application::ports::{
-    EventPublisher as IssueEventPublisher, InitialStatus, IssueRepository,
+    EventPublisher as IssueEventPublisher, InitialStatus, IssueRepository, PlanningSprint,
     ProjectAccess as IssueAccess, WorkflowStatus,
 };
 use ceiba_kernel::{Clock, IdGenerator, WriteBudget};
@@ -118,12 +118,15 @@ pub trait IssuePorts: WorkflowPorts {
     type InitialStatus: InitialStatus + Send + Sync;
     /// What a status is in the workflow, before an issue moves to it (D47).
     type WorkflowStatus: WorkflowStatus + Send + Sync;
+    /// What a sprint is in the planning, before an issue goes to it (D55).
+    type IssueSprints: PlanningSprint + Send + Sync;
     type IssueEvents: IssueEventPublisher + Send + Sync;
 
     fn issues(&self) -> &Self::Issues;
     fn issue_access(&self) -> &Self::IssueAccess;
     fn initial_status(&self) -> &Self::InitialStatus;
     fn workflow_status(&self) -> &Self::WorkflowStatus;
+    fn issue_sprints(&self) -> &Self::IssueSprints;
     fn issue_events(&self) -> &Self::IssueEvents;
 }
 

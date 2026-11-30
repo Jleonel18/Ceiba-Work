@@ -667,6 +667,10 @@ impl From<IssueViolation> for ApiError {
             // E4-2.
             IssueViolation::EpicWithPoints => unprocessable("epic_with_points"),
             IssueViolation::StartAfterDue => unprocessable("start_after_due"),
+            // E6-2, D55.
+            IssueViolation::EpicWithSprint => unprocessable("epic_with_sprint"),
+            IssueViolation::SubtaskWithSprint => unprocessable("subtask_with_sprint"),
+            IssueViolation::SprintNotFound => sprint_not_found(),
             IssueViolation::Label(LabelViolation::Empty) => unprocessable("label_empty"),
             IssueViolation::Label(LabelViolation::TooLong) => unprocessable("label_too_long"),
             IssueViolation::Label(LabelViolation::TooMany) => unprocessable("too_many_labels"),
@@ -772,6 +776,7 @@ impl From<EditIssueError> for ApiError {
             EditIssueError::AssigneeNotAllowed => unprocessable("assignee_not_allowed"),
             EditIssueError::Violation(violation) => violation.into(),
             EditIssueError::ChangedMeanwhile => changed_meanwhile(),
+            EditIssueError::SprintClosed => conflict("sprint_closed"),
             EditIssueError::Storage(error) => error.into(),
         }
     }

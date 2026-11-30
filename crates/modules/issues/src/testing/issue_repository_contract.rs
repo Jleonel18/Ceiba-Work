@@ -21,8 +21,8 @@ use crate::domain::{
     AccountId, Comment, CommentCreation, CommentId, Creation, Issue, IssueDeletion, IssueDraft,
     IssueEdit, IssueEvent, IssueField, IssueId, IssueNumber, IssueTitle, IssueTransition,
     IssueType, Labels, NewComment, NewIssue, OrganizationId, Placement, Priority, ProjectId,
-    ProjectKey, Rank, RankViolation, RetireAnswer, RetirementDecision, RetirementMark, Status,
-    StatusId, StatusRetirement, Watcher,
+    ProjectKey, Rank, RankViolation, RetireAnswer, RetirementDecision, RetirementMark, SprintId,
+    Status, StatusId, StatusRetirement, Watcher,
 };
 
 fn now() -> Timestamp {
@@ -121,6 +121,8 @@ fn edited(issue: &Issue, labels: &[String]) -> Issue {
                 labels,
                 start_date: Some("2026-12-01"),
                 due_date: Some("2026-12-31"),
+                // Stored and read back with the rest of the fields (D55).
+                sprint: Some(SprintId::new(new_id())),
             },
             later(),
         )
@@ -736,6 +738,7 @@ fn restored_issue(project: &Project, status: &Status, issue_number: u32, rank: R
         Labels::default(),
         None,
         None,
+        None,
         AccountId::new(new_id()),
         now(),
         now(),
@@ -1335,6 +1338,7 @@ pub async fn an_edit_under_a_deleted_parent_is_refused<R: IssueRepository>(repos
                 labels: &labels,
                 start_date: None,
                 due_date: None,
+                sprint: None,
             },
             later(),
         )
@@ -1939,6 +1943,7 @@ pub async fn history_is_filtered_and_ordered<R: IssueRepository>(repository: &R)
                 labels: &labels,
                 start_date: start_date.as_deref(),
                 due_date: due_date.as_deref(),
+                sprint: issue.sprint_id(),
             },
             later(),
         )

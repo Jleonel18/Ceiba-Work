@@ -1,10 +1,16 @@
-//! The bridge from planning's project-access port to projects' permission
-//! check.
+//! The bridges of the planning module: its project-access port over
+//! projects' permission check, and what issues asks it about a sprint
+//! (E6-2, D55).
 
-use ceiba_planning::application::ports::{
-    PlanningAction, ProjectAccess, ProjectPermission, StorageError,
+use ceiba_issues::application::ports::{
+    PlanningSprint, SprintInPlanning, StorageError as IssuesStorageError,
 };
-use ceiba_planning::domain::{AccountId, OrganizationId, ProjectId};
+use ceiba_issues::domain::{ProjectId as IssuesProjectId, SprintId as IssuesSprintId};
+use ceiba_planning::application::FindSprint;
+use ceiba_planning::application::ports::{
+    PlanningAction, ProjectAccess, ProjectPermission, SprintRepository, StorageError,
+};
+use ceiba_planning::domain::{AccountId, OrganizationId, ProjectId, SprintId, SprintState};
 use ceiba_projects::application::ports::{OrganizationAccess, ProjectRepository};
 use ceiba_projects::application::{CheckProjectPermission, ProjectPermission as ProjectsAnswer};
 use ceiba_projects::domain::{
@@ -59,6 +65,45 @@ where
             ProjectsAnswer::Allowed { .. } => ProjectPermission::Allowed,
             ProjectsAnswer::NotAllowed => ProjectPermission::NotAllowed,
             ProjectsAnswer::NotFound => ProjectPermission::NotFound,
+        })
+    }
+}
+
+/// Issues' [`PlanningSprint`] over planning's `FindSprint` (E6-2, D55): what
+/// a sprint is in the planning of a project before an issue goes to it.
+#[derive(Debug, Clone)]
+pub struct PlanningSprints<S> {
+    sprints: S,
+}
+
+impl<S> PlanningSprints<S> {
+    pub fn new(sprints: S) -> Self {
+        Self { sprints }
+    }
+}
+
+impl<S> PlanningSprint for PlanningSprints<S>
+where
+    S: SprintRepository + Sync,
+{
+    async fn find(
+        &self,
+        project: IssuesProjectId,
+        sprint: IssuesSprintId,
+    ) -> Result<SprintInPlanning, IssuesStorageError> {
+        let found = FindSprint::new(&self.sprints)
+            .execute(
+                ProjectId::new(project.as_id()),
+                SprintId::new(sprint.as_id()),
+            )
+            .await
+            .map_err(|error| IssuesStorageError {
+                message: error.message,
+            })?;
+        Ok(match found.map(|sprint| sprint.state()) {
+            None => SprintInPlanning::Missing,
+            Some(SprintState::Closed) => SprintInPlanning::Closed,
+            Some(SprintState::Planned | SprintState::Active) => SprintInPlanning::Open,
         })
     }
 }

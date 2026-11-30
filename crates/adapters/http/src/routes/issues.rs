@@ -37,6 +37,9 @@ pub(crate) struct IssueResponse {
     labels: Vec<String>,
     start_date: Option<String>,
     due_date: Option<String>,
+    /// The sprint of a story, a task or a bug (E6-2, D55); a subtask is
+    /// where its parent is.
+    sprint_id: Option<String>,
     reporter_id: String,
     revision: u64,
     created_at: String,
@@ -66,6 +69,7 @@ impl From<&KeyedIssue> for IssueResponse {
                 .collect(),
             start_date: issue.start_date().map(|date| date.to_string()),
             due_date: issue.due_date().map(|date| date.to_string()),
+            sprint_id: issue.sprint_id().map(|sprint| wire::id(sprint.as_id())),
             reporter_id: wire::id(issue.reporter_id().as_id()),
             revision: issue.revision(),
             created_at: wire::instant(issue.created_at()),
@@ -175,6 +179,9 @@ pub(crate) struct EditIssueRequest {
     /// `YYYY-MM-DD`; anything else is `invalid_date`.
     start_date: Option<String>,
     due_date: Option<String>,
+    /// The sprint (E6-2, D55); none is the backlog. Read as text so that one
+    /// that is not a UUID is `sprint_not_found`.
+    sprint_id: Option<String>,
 }
 
 /// `PUT /organizations/{org}/projects/{project}/issues/{issue}` (E4-2):
@@ -198,6 +205,7 @@ pub(crate) async fn edit<P: IssuePorts>(
     let edited = EditIssue::new(
         ports.issues(),
         ports.issue_access(),
+        ports.issue_sprints(),
         ports.issue_events(),
         ports.clock(),
         ports.ids(),
@@ -218,6 +226,7 @@ pub(crate) async fn edit<P: IssuePorts>(
             labels: request.labels,
             start_date: request.start_date,
             due_date: request.due_date,
+            sprint: request.sprint_id.as_deref().map(wire::issue_sprint_id),
         },
     )
     .await?;

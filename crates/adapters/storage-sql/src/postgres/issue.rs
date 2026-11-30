@@ -30,7 +30,8 @@ const ISSUE_COLUMNS: &str = "id::text AS id, project_id::text AS project_id, \
                              parent_id::text AS parent_id, assignee_id::text AS assignee_id, \
                              priority, points, to_char(start_date, 'YYYY-MM-DD') AS start_date, \
                              to_char(due_date, 'YYYY-MM-DD') AS due_date, reporter_id::text AS reporter_id, \
-                             revision, created_at, updated_at, rank";
+                             revision, created_at, updated_at, rank, \
+                             sprint_id::text AS sprint_id";
 
 const RETIREMENT_COLUMNS: &str = "project_id::text AS project_id, status_id::text AS status_id, \
                                   mark_revision, retired";
@@ -127,6 +128,7 @@ fn issue_from_row(row: &PgRow, labels: Vec<String>) -> Result<Issue, StorageErro
             points: points_of(row, "points")?,
             start_date: row.try_get("start_date").map_err(issue_storage_error)?,
             due_date: row.try_get("due_date").map_err(issue_storage_error)?,
+            sprint_id: row.try_get("sprint_id").map_err(issue_storage_error)?,
             reporter_id: text(row, "reporter_id")?,
             revision: row.try_get("revision").map_err(issue_storage_error)?,
             created_at: at("created_at")?,
@@ -350,9 +352,9 @@ async fn insert_issue(
         "INSERT INTO issue
              (id, project_id, organization_id, number, type, title, description, status_id,
               parent_id, assignee_id, priority, points, start_date, due_date, reporter_id,
-              revision, created_at, updated_at, rank)
+              revision, created_at, updated_at, rank, sprint_id)
          VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8::uuid, $9::uuid, $10::uuid,
-                 $11, $12, $13::date, $14::date, $15::uuid, $16, $17, $18, $19)",
+                 $11, $12, $13::date, $14::date, $15::uuid, $16, $17, $18, $19, $20::uuid)",
     )
     .bind(issue.id().as_id().to_string())
     .bind(issue.project_id().as_id().to_string())
@@ -377,6 +379,7 @@ async fn insert_issue(
     .bind(timestamp_to_sql(issue.created_at()))
     .bind(timestamp_to_sql(issue.updated_at()))
     .bind(issue.rank().as_str())
+    .bind(issue.sprint_id().map(|sprint| sprint.as_id().to_string()))
     .execute(&mut **transaction)
     .await
     .map_err(issue_storage_error)?;
@@ -508,7 +511,7 @@ impl IssueRepository for PostgresIssueRepository {
             "UPDATE issue
              SET title = $1, description = $2, parent_id = $3::uuid, assignee_id = $4::uuid,
                  priority = $5, points = $6, start_date = $7::date, due_date = $8::date,
-                 revision = $9, updated_at = $10
+                 revision = $9, updated_at = $10, sprint_id = $13::uuid
              WHERE id = $11::uuid AND revision = $12 AND deleted_at IS NULL",
         )
         .bind(issue.title().as_str())
@@ -527,6 +530,7 @@ impl IssueRepository for PostgresIssueRepository {
         .bind(timestamp_to_sql(issue.updated_at()))
         .bind(issue.id().as_id().to_string())
         .bind(i64::try_from(expected_revision).map_err(issue_storage_error)?)
+        .bind(issue.sprint_id().map(|sprint| sprint.as_id().to_string()))
         .execute(&mut *transaction)
         .await
         .map_err(issue_storage_error)?;

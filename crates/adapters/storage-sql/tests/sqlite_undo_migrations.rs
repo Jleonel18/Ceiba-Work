@@ -1,4 +1,5 @@
-//! Undoing migrations on SQLite: each one with a script (`0029_issue_rank`,
+//! Undoing migrations on SQLite: each one with a script (`0030_issue_sprint`,
+//! `0029_issue_rank`,
 //! `0028_one_active_sprint`, `0027_sprints`, `0026_write_budget`,
 //! `0025_issue_watchers_history`, `0024_issue_comments`, `0023_issue_deleted`,
 //! `0022_issue_writer`, then `0021_issue_fields`) leaves the schema of the
@@ -25,8 +26,10 @@ const WRITE_BUDGET: i64 = 26;
 const SPRINTS: i64 = 27;
 const ONE_ACTIVE_SPRINT: i64 = 28;
 const ISSUE_RANK: i64 = 29;
+const ISSUE_SPRINT: i64 = 30;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 9] = [
+const UNDOABLE: [i64; 10] = [
+    ISSUE_SPRINT,
     ISSUE_RANK,
     ONE_ACTIVE_SPRINT,
     SPRINTS,
@@ -230,7 +233,7 @@ async fn upgrading_to_the_ranks_keeps_the_order_by_number() {
         .await
         .unwrap();
     assert_eq!(ranks, ["0000000001i", "0000000002i", "0000000003i"]);
-    assert_eq!(latest(&pool).await, ISSUE_RANK);
+    assert_eq!(latest(&pool).await, ISSUE_SPRINT);
     pool.close().await;
 }
 
@@ -260,7 +263,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
     // The current release migrates it again: the fields come back empty.
     SqliteStorage::open(&path).await.unwrap().close().await;
     let pool = self::pool(&path).await;
-    assert_eq!(latest(&pool).await, ISSUE_RANK);
+    assert_eq!(latest(&pool).await, ISSUE_SPRINT);
     let priority: Option<String> = sqlx::query_scalar("SELECT priority FROM issue WHERE id = ?1")
         .bind(ISSUE)
         .fetch_one(&pool)
@@ -285,9 +288,12 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         SqliteStorage::undo_migration(&path, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: ISSUE_RANK
+            latest: ISSUE_SPRINT
         })
     );
+    SqliteStorage::undo_migration(&path, ISSUE_SPRINT)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ISSUE_RANK)
         .await
         .unwrap();
@@ -311,6 +317,9 @@ async fn a_migration_applied_with_another_content_is_not_undone() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
     SqliteStorage::open(&path).await.unwrap().close().await;
+    SqliteStorage::undo_migration(&path, ISSUE_SPRINT)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ISSUE_RANK)
         .await
         .unwrap();
@@ -357,9 +366,12 @@ async fn nothing_is_undone_while_the_app_has_the_file_open() {
         other => panic!("expected the database in use, got {other:?}"),
     }
     let check = pool(&path).await;
-    assert_eq!(latest(&check).await, ISSUE_RANK);
+    assert_eq!(latest(&check).await, ISSUE_SPRINT);
     check.close().await;
     app.close().await;
+    SqliteStorage::undo_migration(&path, ISSUE_SPRINT)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ISSUE_RANK)
         .await
         .unwrap();
@@ -407,6 +419,10 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
         .await
         .unwrap();
     pool.close().await;
+
+    SqliteStorage::undo_migration(&path, ISSUE_SPRINT)
+        .await
+        .unwrap();
 
     SqliteStorage::undo_migration(&path, ISSUE_RANK)
         .await
@@ -519,6 +535,10 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     )
     .await;
     pool.close().await;
+
+    SqliteStorage::undo_migration(&path, ISSUE_SPRINT)
+        .await
+        .unwrap();
 
     SqliteStorage::undo_migration(&path, ISSUE_RANK)
         .await

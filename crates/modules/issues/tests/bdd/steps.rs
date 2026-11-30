@@ -16,7 +16,7 @@ use cucumber::{given, then, when};
 use crate::support::{Group, Role, status};
 use crate::{IssuesWorld, LastOperation, Rejection, project_id};
 
-fn account(world: &mut IssuesWorld, username: &str) -> AccountId {
+pub(crate) fn account(world: &mut IssuesWorld, username: &str) -> AccountId {
     let id = world.ids.fresh();
     *world
         .accounts
@@ -80,7 +80,7 @@ fn find_issue(world: &IssuesWorld, key: &str) -> Option<Issue> {
         .find(|issue| issue.number().get() == number)
 }
 
-fn issue(world: &IssuesWorld, key: &str) -> Issue {
+pub(crate) fn issue(world: &IssuesWorld, key: &str) -> Issue {
     find_issue(world, key).unwrap_or_else(|| panic!("no issue {key:?}"))
 }
 
@@ -200,7 +200,7 @@ fn retire_while_reading(world: &IssuesWorld, key: &str, rest: &str) {
         .answer_next_read_at(Timestamp::parse_rfc3339(&texts[1]).unwrap());
 }
 
-fn published(world: &IssuesWorld, name: &str) -> Vec<IssueEvent> {
+pub(crate) fn published(world: &IssuesWorld, name: &str) -> Vec<IssueEvent> {
     world
         .events
         .published()
@@ -1017,10 +1017,11 @@ fn unchanged(world: &IssuesWorld, key: &str, revision: u64) -> EditIssueCommand 
             .collect(),
         start_date: issue.start_date().map(|date| date.to_string()),
         due_date: issue.due_date().map(|date| date.to_string()),
+        sprint: issue.sprint_id(),
     }
 }
 
-async fn edit_issue(
+pub(crate) async fn edit_issue(
     world: &mut IssuesWorld,
     username: &str,
     key: &str,
@@ -1037,6 +1038,7 @@ async fn edit_issue(
     EditIssue::new(
         &world.issues,
         &world.access,
+        &world.sprints,
         &world.events,
         &world.clock,
         &world.ids,
@@ -1046,7 +1048,7 @@ async fn edit_issue(
     .map_err(Rejection::from)
 }
 
-async fn edit_and_keep(
+pub(crate) async fn edit_and_keep(
     world: &mut IssuesWorld,
     username: &str,
     key: &str,
@@ -1261,6 +1263,7 @@ async fn edits_in_project(
     let result = EditIssue::new(
         &world.issues,
         &world.access,
+        &world.sprints,
         &world.events,
         &world.clock,
         &world.ids,

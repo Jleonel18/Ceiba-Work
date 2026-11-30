@@ -2732,6 +2732,7 @@ async fn issues_without_a_gap(
             Labels::default(),
             None,
             None,
+            None,
             AccountId::new(Id::new_v7(now)),
             now,
             now,
@@ -2803,6 +2804,10 @@ async fn edit_body(world: &mut HttpWorld, body: &str) -> String {
     for username in ["ana", "luis", "sara"] {
         let id = account_id_text(world, username).await;
         body = body.replace(&format!("<{username}>"), &id);
+    }
+    // The sprints of the scenario: `<sprint Sprint 1>` (E6-2, D55).
+    for (name, id) in world.sprint_ids.clone() {
+        body = body.replace(&format!("<sprint {name}>"), &id);
     }
     let other = Id::new_v7(world.ports.clock.now()).to_string();
     body.replace("<33 letras>", &"a".repeat(33))
@@ -3635,4 +3640,99 @@ async fn answer_has_sprint_name_and_revision(world: &mut HttpWorld, name: String
 #[then(expr = "el sprint de la respuesta tiene el estado {string}")]
 async fn answer_has_sprint_state(world: &mut HttpWorld, state: String) {
     assert_eq!(last_json(world)["state"], json!(state));
+}
+
+// The sprint of an issue (E6-2, D55)
+
+#[given(
+    expr = "que {string} creó en el proyecto {string} una subtarea con el título {string} bajo la tarea {string}"
+)]
+async fn created_subtask(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    title: String,
+    parent: String,
+) {
+    let body = json!({
+        "type": "subtask",
+        "title": title,
+        "parent_id": issue_id_of(world, &parent),
+    });
+    let answer = create_issue(world, &username, &key, body).await;
+    assert_eq!(answer.status, 201, "{}", answer.text);
+}
+
+#[given(
+    expr = "que {string} planificó la tarea {string} del proyecto {string} en el sprint {string}"
+)]
+async fn planned_issue(
+    world: &mut HttpWorld,
+    username: String,
+    issue_key: String,
+    key: String,
+    sprint: String,
+) {
+    let list = Call::new(Method::GET, issues_path(world, &key));
+    let answer = send_from(world, &username, list).await;
+    let issue = answer.json.as_ref().expect("a list of issues")["issues"]
+        .as_array()
+        .expect("a list of issues")
+        .iter()
+        .find(|issue| issue["key"] == json!(issue_key))
+        .expect("the issue is listed")
+        .clone();
+    let body = json!({
+        "revision": issue["revision"],
+        "title": issue["title"],
+        "parent_id": issue["parent_id"],
+        "sprint_id": sprint_id_of(world, &sprint),
+    });
+    let path = format!(
+        "{}/{}",
+        issues_path(world, &key),
+        issue_id_of(world, &issue_key)
+    );
+    send_edit(world, &username, path, body.to_string()).await;
+    let answer = last(world);
+    assert_eq!(answer.status, 200, "{}", answer.text);
+}
+
+fn sprint_id_of(world: &HttpWorld, name: &str) -> String {
+    world
+        .sprint_ids
+        .get(name)
+        .unwrap_or_else(|| panic!("no sprint named {name:?}"))
+        .clone()
+}
+
+#[then(expr = "la tarea de la respuesta está en el sprint {string}")]
+async fn answer_in_sprint(world: &mut HttpWorld, sprint: String) {
+    let sprint = sprint_id_of(world, &sprint);
+    assert_eq!(last_json(world)["sprint_id"], json!(sprint));
+}
+
+#[then("la tarea de la respuesta no tiene sprint")]
+async fn answer_without_sprint(world: &mut HttpWorld) {
+    assert_eq!(last_json(world)["sprint_id"], Value::Null);
+}
+
+fn listed_issue<'a>(world: &'a HttpWorld, key: &str) -> &'a Value {
+    last_json(world)["issues"]
+        .as_array()
+        .expect("a list of issues")
+        .iter()
+        .find(|issue| issue["key"] == json!(key))
+        .unwrap_or_else(|| panic!("{key} is not listed"))
+}
+
+#[then(expr = "la tarea {string} de la lista está en el sprint {string}")]
+async fn listed_in_sprint(world: &mut HttpWorld, key: String, sprint: String) {
+    let sprint = sprint_id_of(world, &sprint);
+    assert_eq!(listed_issue(world, &key)["sprint_id"], json!(sprint));
+}
+
+#[then(expr = "la tarea {string} de la lista no tiene sprint")]
+async fn listed_without_sprint(world: &mut HttpWorld, key: String) {
+    assert_eq!(listed_issue(world, &key)["sprint_id"], Value::Null);
 }

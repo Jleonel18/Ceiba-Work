@@ -29,7 +29,9 @@ pub use issue::{
     IssueViolation, NewIssue,
 };
 pub use rank::{Rank, RankViolation};
-pub use references::{AccountId, OrganizationId, ProjectId, ProjectKey, Status, StatusId};
+pub use references::{
+    AccountId, OrganizationId, ProjectId, ProjectKey, SprintId, Status, StatusId,
+};
 pub use retirement::{RetireAnswer, RetirementDecision, RetirementMark, StatusRetirement};
 pub use title::{IssueTitle, TitleViolation};
 pub use transition::{IssueTransition, Placement, rank_for};

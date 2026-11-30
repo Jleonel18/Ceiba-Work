@@ -8,7 +8,9 @@ use super::fields::{
     Priority,
 };
 use super::rank::Rank;
-use super::references::{AccountId, OrganizationId, ProjectId, ProjectKey, Status, StatusId};
+use super::references::{
+    AccountId, OrganizationId, ProjectId, ProjectKey, SprintId, Status, StatusId,
+};
 use super::title::{IssueTitle, TitleViolation};
 
 /// Identifier of an [`Issue`].
@@ -124,6 +126,14 @@ pub enum IssueViolation {
     EpicWithPoints,
     /// The start date is after the due date (E4-2).
     StartAfterDue,
+    /// An epic is not planned in a sprint (E6-2, D55).
+    EpicWithSprint,
+    /// A subtask has no sprint of its own: it is where its parent is (E6-2,
+    /// D55).
+    SubtaskWithSprint,
+    /// No sprint of the project has that identifier (E6-2, D55). One of
+    /// another project is not found either.
+    SprintNotFound,
     Label(LabelViolation),
     Date(DateViolation),
 }
@@ -187,6 +197,9 @@ pub struct IssueEdit<'a> {
     pub labels: &'a [String],
     pub start_date: Option<&'a str>,
     pub due_date: Option<&'a str>,
+    /// The sprint of a story, a task or a bug (E6-2, D55). The use case
+    /// checks first that it is a sprint of the project that is not closed.
+    pub sprint: Option<SprintId>,
 }
 
 /// An issue after an edit, with the fields that changed (E4-2). An edit
@@ -269,6 +282,7 @@ impl IssueDraft {
             labels: Labels::default(),
             start_date: None,
             due_date: None,
+            sprint_id: None,
             reporter_id: self.creation.actor,
             created_at: self.creation.now,
             updated_at: self.creation.now,
@@ -303,6 +317,9 @@ pub struct Issue {
     labels: Labels,
     start_date: Option<IssueDate>,
     due_date: Option<IssueDate>,
+    /// Only a story, a task or a bug has one; a subtask is where its parent
+    /// is (E6-2, D55).
+    sprint_id: Option<SprintId>,
     reporter_id: AccountId,
     created_at: Timestamp,
     updated_at: Timestamp,
@@ -351,6 +368,13 @@ impl Issue {
         let points = edit.points.map(IssuePoints::new);
         if self.issue_type == IssueType::Epic && points.is_some() {
             return Err(IssueViolation::EpicWithPoints);
+        }
+        if edit.sprint.is_some() {
+            match self.issue_type {
+                IssueType::Epic => return Err(IssueViolation::EpicWithSprint),
+                IssueType::Subtask => return Err(IssueViolation::SubtaskWithSprint),
+                IssueType::Story | IssueType::Task | IssueType::Bug => {}
+            }
         }
 
         let mut changes = Vec::new();
@@ -404,6 +428,11 @@ impl Issue {
             self.due_date.map(|date| date.to_string()),
             due_date.map(|date| date.to_string()),
         );
+        change(
+            IssueField::Sprint,
+            self.sprint_id.map(|sprint| sprint.as_id().to_string()),
+            edit.sprint.map(|sprint| sprint.as_id().to_string()),
+        );
         // Compared as collections, not as one text: two different sets
         // could read the same once joined (E4-2).
         if self.labels != labels {
@@ -430,6 +459,7 @@ impl Issue {
             labels,
             start_date,
             due_date,
+            sprint_id: edit.sprint,
             updated_at: now,
             revision: self.revision + 1,
             ..self.clone()
@@ -504,6 +534,7 @@ impl Issue {
         labels: Labels,
         start_date: Option<IssueDate>,
         due_date: Option<IssueDate>,
+        sprint_id: Option<SprintId>,
         reporter_id: AccountId,
         created_at: Timestamp,
         updated_at: Timestamp,
@@ -526,6 +557,7 @@ impl Issue {
             labels,
             start_date,
             due_date,
+            sprint_id,
             reporter_id,
             created_at,
             updated_at,
@@ -599,6 +631,12 @@ impl Issue {
 
     pub fn due_date(&self) -> Option<IssueDate> {
         self.due_date
+    }
+
+    /// Its sprint (E6-2, D55). A subtask has none of its own: it is where
+    /// its parent is.
+    pub fn sprint_id(&self) -> Option<SprintId> {
+        self.sprint_id
     }
 
     /// Who created it.
@@ -762,6 +800,7 @@ mod tests {
             labels,
             start_date: None,
             due_date: None,
+            sprint: issue.sprint_id(),
         }
     }
 
@@ -772,6 +811,7 @@ mod tests {
         let epic = project.issue(IssueType::Epic, None);
         let labels = vec!["backend".to_owned(), "Urgente".to_owned()];
         let assignee = AccountId::new(id());
+        let sprint = SprintId::new(id());
         let outcome = issue
             .edit(
                 IssueEdit {
@@ -784,6 +824,7 @@ mod tests {
                     labels: &labels,
                     start_date: Some("2026-12-01"),
                     due_date: Some("2026-12-31"),
+                    sprint: Some(sprint),
                 },
                 later(),
             )
@@ -798,7 +839,8 @@ mod tests {
         assert_eq!(edited.labels().len(), 2);
         assert_eq!(edited.start_date().unwrap().to_string(), "2026-12-01");
         assert_eq!(edited.due_date().unwrap().to_string(), "2026-12-31");
-        assert_eq!(outcome.changes.len(), 9, "{:?}", outcome.changes);
+        assert_eq!(edited.sprint_id(), Some(sprint));
+        assert_eq!(outcome.changes.len(), 10, "{:?}", outcome.changes);
         let fields: Vec<IssueField> = outcome.changes.iter().map(|change| change.field).collect();
         assert_eq!(
             fields,
@@ -811,6 +853,7 @@ mod tests {
                 IssueField::Parent,
                 IssueField::StartDate,
                 IssueField::DueDate,
+                IssueField::Sprint,
                 IssueField::Labels,
             ]
         );
@@ -840,6 +883,43 @@ mod tests {
             later(),
         );
         assert_eq!(outcome, Err(IssueViolation::EpicWithPoints));
+    }
+
+    #[test]
+    fn only_a_story_a_task_or_a_bug_has_a_sprint() {
+        let project = Project::new();
+        let epic = project.issue(IssueType::Epic, None);
+        let story = project.issue(IssueType::Story, None);
+        let subtask = project.issue(IssueType::Subtask, Some(&story));
+        let labels: Vec<String> = Vec::new();
+        let sprint = Some(SprintId::new(id()));
+        let planned = |issue: &Issue| {
+            issue
+                .edit(
+                    IssueEdit {
+                        sprint,
+                        parent: None,
+                        ..edit_of(issue, &labels)
+                    },
+                    later(),
+                )
+                .map(|outcome| outcome.issue.sprint_id())
+        };
+        assert_eq!(planned(&epic), Err(IssueViolation::EpicWithSprint));
+        assert_eq!(
+            subtask.edit(
+                IssueEdit {
+                    sprint,
+                    parent: Some(&story),
+                    ..edit_of(&subtask, &labels)
+                },
+                later(),
+            ),
+            Err(IssueViolation::SubtaskWithSprint)
+        );
+        for issue_type in [IssueType::Story, IssueType::Task, IssueType::Bug] {
+            assert_eq!(planned(&project.issue(issue_type, None)), Ok(sprint));
+        }
     }
 
     #[test]

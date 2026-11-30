@@ -2,12 +2,13 @@ use ceiba_kernel::{Clock, IdGenerator};
 
 use super::create::KeyedIssue;
 use super::ports::{
-    EventPublisher, IssueAction, IssueRepository, ProjectAccess, ProjectPermission, SavedEdit,
-    StorageError,
+    EventPublisher, IssueAction, IssueRepository, PlanningSprint, ProjectAccess, ProjectPermission,
+    SavedEdit, SprintInPlanning, StorageError,
 };
 use super::writers::may_write_now;
 use crate::domain::{
     AccountId, IssueEdit, IssueEvent, IssueId, IssueViolation, OrganizationId, Priority, ProjectId,
+    SprintId,
 };
 
 /// What a member of the project asks to change in an issue (E4-2). The
@@ -33,6 +34,8 @@ pub struct EditIssueCommand {
     pub start_date: Option<String>,
     /// `YYYY-MM-DD`.
     pub due_date: Option<String>,
+    /// The sprint of a story, a task or a bug, or none (E6-2, D55).
+    pub sprint: Option<SprintId>,
 }
 
 /// Why the edit was not stored.
@@ -51,6 +54,8 @@ pub enum EditIssueError {
     Violation(IssueViolation),
     /// Someone else changed the issue meanwhile: read it again (E4-2).
     ChangedMeanwhile,
+    /// The sprint the issue would go to is closed (E6-2, D55).
+    SprintClosed,
     Storage(StorageError),
 }
 
@@ -69,26 +74,36 @@ impl From<IssueViolation> for EditIssueError {
 /// Use case: a member of the project who may write in it edits an issue
 /// (E4-2). The edit is applied only if the issue is still at the revision
 /// the interface read, and every changed field emits `IssueFieldChanged`.
-pub struct EditIssue<'a, R, A, E, C, G> {
+pub struct EditIssue<'a, R, A, S, E, C, G> {
     issues: &'a R,
     access: &'a A,
+    sprints: &'a S,
     events: &'a E,
     clock: &'a C,
     ids: &'a G,
 }
 
-impl<'a, R, A, E, C, G> EditIssue<'a, R, A, E, C, G>
+impl<'a, R, A, S, E, C, G> EditIssue<'a, R, A, S, E, C, G>
 where
     R: IssueRepository,
     A: ProjectAccess + Sync,
+    S: PlanningSprint,
     E: EventPublisher,
     C: Clock,
     G: IdGenerator,
 {
-    pub fn new(issues: &'a R, access: &'a A, events: &'a E, clock: &'a C, ids: &'a G) -> Self {
+    pub fn new(
+        issues: &'a R,
+        access: &'a A,
+        sprints: &'a S,
+        events: &'a E,
+        clock: &'a C,
+        ids: &'a G,
+    ) -> Self {
         Self {
             issues,
             access,
+            sprints,
             events,
             clock,
             ids,
@@ -135,6 +150,17 @@ where
             ),
             None => None,
         };
+        // A sprint the issue goes to now must be an open sprint of the
+        // project; one it already has is kept as it is (E6-2, D55).
+        if let Some(sprint) = command.sprint
+            && issue.sprint_id() != Some(sprint)
+        {
+            match self.sprints.find(project, sprint).await? {
+                SprintInPlanning::Open => {}
+                SprintInPlanning::Closed => return Err(EditIssueError::SprintClosed),
+                SprintInPlanning::Missing => return Err(IssueViolation::SprintNotFound.into()),
+            }
+        }
         if let Some(assignee) = command.assignee {
             // The same question the projects module answers for the actor
             // (D26): the assignee must be able to write in the project.
@@ -159,6 +185,7 @@ where
                 labels: &command.labels,
                 start_date: command.start_date.as_deref(),
                 due_date: command.due_date.as_deref(),
+                sprint: command.sprint,
             },
             now,
         )?;

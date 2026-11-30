@@ -15,8 +15,8 @@ use ceiba_kernel::Id;
 
 use crate::domain::{
     AccountId, Comment, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueTransition,
-    OrganizationId, ProjectId, ProjectKey, RetireAnswer, RetirementMark, Status, StatusId,
-    StatusRetirement, Watcher,
+    OrganizationId, ProjectId, ProjectKey, RetireAnswer, RetirementMark, SprintId, Status,
+    StatusId, StatusRetirement, Watcher,
 };
 /// Failure of the storage behind a port (database down, disk full...).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -434,6 +434,31 @@ pub trait WorkflowStatus {
         project: ProjectId,
         status: StatusId,
     ) -> impl Future<Output = Result<StatusInWorkflow, StorageError>> + Send;
+}
+
+/// What a sprint is in the planning of a project, as the planning module
+/// answers it (E6-2, D55).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SprintInPlanning {
+    /// A planned or active sprint of the project: issues may go to it.
+    Open,
+    /// A closed sprint of the project: no issue goes to it any more.
+    Closed,
+    /// No sprint of the project has that identifier: it is of another
+    /// project, or it does not exist.
+    Missing,
+}
+
+/// What a sprint is in the planning of a project. Sprints belong to the
+/// planning module, so this module asks it through this port; the
+/// composition root implements it with a query of that module, as
+/// [`WorkflowStatus`].
+pub trait PlanningSprint {
+    fn find(
+        &self,
+        project: ProjectId,
+        sprint: SprintId,
+    ) -> impl Future<Output = Result<SprintInPlanning, StorageError>> + Send;
 }
 
 /// Tells the rest of the system about a stored event: other modules,

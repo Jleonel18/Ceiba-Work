@@ -21,7 +21,7 @@ use ceiba_identity::testing::{
     InMemoryPasswordResetRepository, InMemorySessionRepository,
 };
 use ceiba_integration::{
-    IdentityOrganizationAccess, IssuesStatusRetirement, ProjectsIssueAccess,
+    IdentityOrganizationAccess, IssuesStatusRetirement, PlanningSprints, ProjectsIssueAccess,
     ProjectsPlanningAccess, ProjectsWorkflowAccess, WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
@@ -204,6 +204,7 @@ impl IssueEventPublisher for RecordingIssueEvents {
 pub type TestIssueAccess = ProjectsIssueAccess<InMemoryProjectRepository, TestAccess>;
 pub type TestInitialStatus = WorkflowInitialStatus<InMemoryWorkflowRepository>;
 pub type TestWorkflowStatus = WorkflowStatuses<InMemoryWorkflowRepository>;
+pub type TestIssueSprints = PlanningSprints<InMemorySprintRepository>;
 
 /// What workflow asks of issues while removing a status: the bridge of
 /// `ceiba-integration` over in-memory issues (D42).
@@ -399,6 +400,7 @@ pub struct TestPorts {
     pub issue_access: TestIssueAccess,
     pub initial_status: TestInitialStatus,
     pub workflow_status: TestWorkflowStatus,
+    pub issue_sprints: TestIssueSprints,
     pub issue_events: RecordingIssueEvents,
     pub sprints: InMemorySprintRepository,
     pub planning_access: TestPlanningAccess,
@@ -421,6 +423,8 @@ impl Default for TestPorts {
         let planning_access = ProjectsPlanningAccess::new(projects.clone(), access.clone());
         let initial_status = WorkflowInitialStatus::new(workflows.clone());
         let workflow_status = WorkflowStatuses::new(workflows.clone());
+        let sprints = InMemorySprintRepository::new();
+        let issue_sprints = PlanningSprints::new(sprints.clone());
         Self {
             accounts,
             organizations,
@@ -446,8 +450,9 @@ impl Default for TestPorts {
             issue_access,
             initial_status,
             workflow_status,
+            issue_sprints,
             issue_events: RecordingIssueEvents::default(),
-            sprints: InMemorySprintRepository::new(),
+            sprints,
             planning_access,
             write_budget: InMemoryWriteBudget::new(),
         }
@@ -555,6 +560,7 @@ impl IssuePorts for TestPorts {
     type IssueAccess = TestIssueAccess;
     type InitialStatus = TestInitialStatus;
     type WorkflowStatus = TestWorkflowStatus;
+    type IssueSprints = TestIssueSprints;
     type IssueEvents = RecordingIssueEvents;
 
     fn issues(&self) -> &Self::Issues {
@@ -568,6 +574,9 @@ impl IssuePorts for TestPorts {
     }
     fn workflow_status(&self) -> &Self::WorkflowStatus {
         &self.workflow_status
+    }
+    fn issue_sprints(&self) -> &Self::IssueSprints {
+        &self.issue_sprints
     }
     fn issue_events(&self) -> &Self::IssueEvents {
         &self.issue_events
