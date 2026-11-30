@@ -422,3 +422,20 @@ fn watch_changes_of_a_pair_never_share_an_instant() {
         &InMemoryIssueRepository::new(),
     ));
 }
+
+#[test]
+fn closing_a_sprint_moves_its_unfinished_issues() {
+    let repository = InMemoryIssueRepository::new();
+    let events = repository.clone();
+    block_on(contract::closing_a_sprint_moves_its_unfinished_issues(
+        &repository,
+        async || events.stored_event_ids(),
+    ));
+}
+
+#[test]
+fn no_issue_goes_to_a_released_sprint() {
+    block_on(contract::no_issue_goes_to_a_released_sprint(
+        &InMemoryIssueRepository::new(),
+    ));
+}

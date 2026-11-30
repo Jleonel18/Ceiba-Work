@@ -15,9 +15,10 @@ use ceiba_kernel::Id;
 
 use crate::domain::{
     AccountId, Comment, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueTransition,
-    OrganizationId, ProjectId, ProjectKey, RetireAnswer, RetirementMark, SprintId, Status,
-    StatusId, StatusRetirement, Watcher,
+    OrganizationId, ProjectId, ProjectKey, RetireAnswer, RetirementMark, SprintId, SprintRelease,
+    Status, StatusId, StatusRetirement, Watcher,
 };
+use ceiba_kernel::IdGenerator;
 /// Failure of the storage behind a port (database down, disk full...).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageError {
@@ -54,6 +55,19 @@ pub enum SavedEdit {
     /// The parent the issue keeps is no longer seen: it was deleted since it
     /// was read (D48). Nothing was stored.
     ParentGone,
+    /// The sprint the issue goes to was closed meanwhile (E6-3, D56): its
+    /// closing is recorded in this store. Nothing was stored.
+    SprintClosed,
+}
+
+/// What releasing a closed sprint did (E6-3, D56).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReleasedSprint {
+    /// The closing is recorded, and these are the events of the issues
+    /// that moved, stored with them; none when nothing was unfinished.
+    Released(Vec<IssueEvent>),
+    /// The closing of that sprint was recorded before: nothing changed.
+    AlreadyReleased,
 }
 
 /// What storing a move or rank change did (E4-3, E5-4, D47, D54).
@@ -325,6 +339,25 @@ pub trait IssueRepository {
         limit: usize,
     ) -> impl Future<Output = Result<Option<Vec<IssueEvent>>, StorageError>> + Send;
 
+    /// Releases a closed sprint (E6-3, D56), in one transaction, never at
+    /// the same time as a creation, a move or an edit that puts an issue in
+    /// a sprint in the same project: records that the sprint is closed, so
+    /// an edit stored after it answers [`SavedEdit::SprintClosed`] for an
+    /// issue that would go to it, and moves every issue that is seen and
+    /// [`SprintRelease::takes`] with [`SprintRelease::applied_to`], with an
+    /// identifier of `ids` for each event, storing the issues and their
+    /// events. A sprint whose closing is already recorded answers
+    /// [`ReleasedSprint::AlreadyReleased`] and changes nothing, so a
+    /// delivery repeated moves nothing twice (D29).
+    ///
+    /// [`IssueRepository::edit`] also looks at the closings recorded: an
+    /// issue whose sprint changes to one recorded as closed is not stored.
+    fn release_sprint<G: IdGenerator + Sync>(
+        &self,
+        release: SprintRelease,
+        ids: &G,
+    ) -> impl Future<Output = Result<ReleasedSprint, StorageError>> + Send;
+
     /// The decision about the status, if there is one.
     fn find_retirement(
         &self,
@@ -434,6 +467,18 @@ pub trait WorkflowStatus {
         project: ProjectId,
         status: StatusId,
     ) -> impl Future<Output = Result<StatusInWorkflow, StorageError>> + Send;
+}
+
+/// The statuses of the done group of the workflow of a project (E6-3,
+/// D56): what an issue is in when it is finished. Statuses belong to the
+/// workflow module, so this module asks it through this port; the
+/// composition root implements it with a query of that module.
+pub trait DoneStatuses {
+    /// Empty when the workflow of the project is not prepared.
+    fn of(
+        &self,
+        project: ProjectId,
+    ) -> impl Future<Output = Result<Vec<StatusId>, StorageError>> + Send;
 }
 
 /// What a sprint is in the planning of a project, as the planning module

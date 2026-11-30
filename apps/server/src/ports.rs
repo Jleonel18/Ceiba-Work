@@ -87,6 +87,16 @@ impl WorkflowEventPublisher for DeliveryWaker {
     }
 }
 
+impl ceiba_planning::application::ports::EventPublisher for DeliveryWaker {
+    async fn publish(
+        &self,
+        _event: ceiba_planning::domain::SprintEvent,
+    ) -> Result<(), ceiba_planning::application::ports::StorageError> {
+        self.notify.notify_one();
+        Ok(())
+    }
+}
+
 impl IssuesEventPublisher for DeliveryWaker {
     async fn publish(&self, _event: IssueEvent) -> Result<(), IssuesStorageError> {
         self.notify.notify_one();
@@ -333,11 +343,15 @@ impl IssuePorts for ServerPorts {
 impl PlanningPorts for ServerPorts {
     type Sprints = PostgresSprintRepository;
     type PlanningAccess = PostgresPlanningAccess;
+    type PlanningEvents = DeliveryWaker;
 
     fn sprints(&self) -> &Self::Sprints {
         &self.sprints
     }
     fn planning_access(&self) -> &Self::PlanningAccess {
         &self.planning_access
+    }
+    fn planning_events(&self) -> &Self::PlanningEvents {
+        &self.events
     }
 }

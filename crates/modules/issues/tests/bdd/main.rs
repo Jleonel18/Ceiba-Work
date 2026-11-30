@@ -42,6 +42,10 @@ pub struct IssuesWorld {
     pub sprints: FakeSprints,
     /// The sprints of the scenario, by name (D55).
     pub sprint_names: HashMap<String, ceiba_issues::domain::SprintId>,
+    /// The last sprint closed, as `SprintClosed` tells issues (E6-3).
+    pub closed: Option<ceiba_issues::application::ClosedSprint>,
+    /// How many changes of the sprint were stored before the last delivery.
+    pub changes_before_delivery: usize,
     pub events: RecordingEventPublisher,
     pub clock: FixedClock,
     pub ids: QueuedIdGenerator,
@@ -99,6 +103,8 @@ impl Default for IssuesWorld {
             workflows: FakeWorkflows::new(clock.clone()),
             sprints: FakeSprints::default(),
             sprint_names: HashMap::new(),
+            closed: None,
+            changes_before_delivery: 0,
             events: RecordingEventPublisher::default(),
             clock,
             organization: OrganizationId::new(ids.fresh()),

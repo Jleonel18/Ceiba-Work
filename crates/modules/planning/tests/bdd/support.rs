@@ -108,6 +108,7 @@ pub enum Rejection {
     Violation(ceiba_planning::domain::SprintViolation),
     ChangedMeanwhile,
     AnotherSprintActive,
+    DestinationNotPlanned,
     Storage,
 }
 
@@ -152,6 +153,40 @@ impl From<ceiba_planning::application::StartSprintError> for Rejection {
     }
 }
 
+impl From<ceiba_planning::application::CloseSprintError> for Rejection {
+    fn from(error: ceiba_planning::application::CloseSprintError) -> Self {
+        use ceiba_planning::application::CloseSprintError as E;
+        match error {
+            E::NotAllowed => Self::NotAllowed,
+            E::NotFound => Self::NotFound,
+            E::SprintNotFound => Self::SprintNotFound,
+            E::Violation(violation) => Self::Violation(violation),
+            E::ChangedMeanwhile => Self::ChangedMeanwhile,
+            E::DestinationNotPlanned => Self::DestinationNotPlanned,
+            E::Storage(_) => Self::Storage,
+        }
+    }
+}
+
+/// Remembers every event published after it was stored (E6-3, D56).
+#[derive(Debug, Default)]
+pub struct RecordingPublisher {
+    published: Mutex<Vec<SprintEvent>>,
+}
+
+impl RecordingPublisher {
+    pub fn published(&self) -> Vec<SprintEvent> {
+        self.published.lock().unwrap().clone()
+    }
+}
+
+impl ceiba_planning::application::ports::EventPublisher for RecordingPublisher {
+    async fn publish(&self, event: SprintEvent) -> Result<(), StorageError> {
+        self.published.lock().unwrap().push(event);
+        Ok(())
+    }
+}
+
 impl From<ceiba_planning::application::ListSprintsError> for Rejection {
     fn from(error: ceiba_planning::application::ListSprintsError) -> Self {
         use ceiba_planning::application::ListSprintsError as E;
@@ -175,6 +210,9 @@ pub struct PlanningWorld {
     pub last: Option<Result<Sprint, Rejection>>,
     pub last_sprint_id: Option<SprintId>,
     pub listed: Option<Result<Vec<Sprint>, Rejection>>,
+    /// The sprints of the scenario by name (E6-3).
+    pub named: HashMap<String, SprintId>,
+    pub published: RecordingPublisher,
 }
 
 impl Default for PlanningWorld {
@@ -192,6 +230,8 @@ impl Default for PlanningWorld {
             last: None,
             last_sprint_id: None,
             listed: None,
+            named: HashMap::new(),
+            published: RecordingPublisher::default(),
         }
     }
 }

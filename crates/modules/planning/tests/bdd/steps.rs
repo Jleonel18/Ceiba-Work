@@ -100,7 +100,7 @@ async fn edit_current(
     .await;
 }
 
-async fn start_sprint(
+pub(crate) async fn start_sprint(
     world: &mut PlanningWorld,
     username: &str,
     key: &str,
@@ -247,6 +247,7 @@ async fn project_has_active_sprint(world: &mut PlanningWorld, key: String, name:
     .await;
     world.last = Some(Ok(sprint.clone()));
     world.last_sprint_id = Some(sprint.id());
+    world.named.insert(name, sprint.id());
 }
 
 #[given(
@@ -761,6 +762,18 @@ async fn operation_is_rejected_for(world: &mut PlanningWorld, reason: String) {
             &Rejection::Violation(SprintViolation::DatesRequired)
         ),
         "el sprint no se encuentra" => assert_eq!(last_error(world), &Rejection::SprintNotFound),
+        // E6-3, D56.
+        "el sprint no está activo" => assert_eq!(
+            last_error(world),
+            &Rejection::Violation(SprintViolation::SprintNotActive)
+        ),
+        "el sprint ya está cerrado" => assert_eq!(
+            last_error(world),
+            &Rejection::Violation(SprintViolation::SprintClosed)
+        ),
+        "el sprint de destino no está planificado" => {
+            assert_eq!(last_error(world), &Rejection::DestinationNotPlanned)
+        }
         other => panic!("unknown rejection reason {other:?}"),
     }
 }

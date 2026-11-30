@@ -9,6 +9,7 @@ use ceiba_kernel::{
     DeliverPendingEvents, DeliveryError, EventHandler, EventInbox, HandlerError, Subscription,
     SystemClock, UuidV7Generator,
 };
+use ceiba_planning::domain::SprintEvent;
 use ceiba_projects::domain::ProjectEvent;
 use ceiba_storage_sql::postgres::PostgresStorage;
 use ceiba_workflow::domain::WorkflowEvent;
@@ -18,7 +19,8 @@ use crate::ports::DeliveryWaker;
 use crate::report_internal_error;
 use ceiba_integration::{
     IdentityOrganizationAccess, IssuesStatusRetirement, OrganizationStandingReaction,
-    ProjectTemplateReaction, ProjectWritersReaction, ProjectsIssueAccess, StatusRemovalReaction,
+    ProjectTemplateReaction, ProjectWritersReaction, ProjectsIssueAccess, SprintClosedReaction,
+    StatusRemovalReaction, WorkflowDoneStatuses,
 };
 
 /// The longest delivery waits for a wake-up before looking at the log
@@ -87,7 +89,7 @@ where
 /// subscribers of this server (projects' copy of the organizations, D25;
 /// the workflow of each new project, D37; the end of each removal of a
 /// status left halfway, D42; issues' copy of the writers of each project,
-/// D46), starting with a pass now (which also delivers
+/// D46; the unfinished issues of each closed sprint, D56), starting with a pass now (which also delivers
 /// what was stored before this server started), then whenever `waker` is woken or
 /// [`DELIVERY_INTERVAL`] has passed, whichever comes first. A pass that
 /// delivered a whole batch is followed by another at once.
@@ -128,6 +130,13 @@ pub fn spawn_event_delivery(storage: &PostgresStorage, waker: DeliveryWaker) -> 
             IdentityOrganizationAccess::new(asking.accounts(), asking.organizations()),
         ),
     ));
+    // The unfinished issues of a closed sprint (E6-3, D56).
+    let closed_sprints = ReportingHandler::new(SprintClosedReaction::new(
+        storage.issues(),
+        WorkflowDoneStatuses::new(storage.workflows()),
+        waker.clone(),
+        UuidV7Generator::new(SystemClock),
+    ));
     tokio::spawn(async move {
         loop {
             // All run every time: one subscriber's backlog never delays
@@ -136,7 +145,8 @@ pub fn spawn_event_delivery(storage: &PostgresStorage, waker: DeliveryWaker) -> 
             let more_workflow = pass::<ProjectEvent, _, _>(&inbox, &workflow).await;
             let more_removal = pass::<WorkflowEvent, _, _>(&inbox, &removal).await;
             let more_writers = pass::<ProjectEvent, _, _>(&inbox, &writers).await;
-            if more_standing || more_workflow || more_removal || more_writers {
+            let more_closed = pass::<SprintEvent, _, _>(&inbox, &closed_sprints).await;
+            if more_standing || more_workflow || more_removal || more_writers || more_closed {
                 continue;
             }
             tokio::select! {

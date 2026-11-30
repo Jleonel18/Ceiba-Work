@@ -22,7 +22,8 @@ use ceiba_identity::testing::{
 };
 use ceiba_integration::{
     IdentityOrganizationAccess, IssuesStatusRetirement, PlanningSprints, ProjectsIssueAccess,
-    ProjectsPlanningAccess, ProjectsWorkflowAccess, WorkflowInitialStatus, WorkflowStatuses,
+    ProjectsPlanningAccess, ProjectsWorkflowAccess, SprintClosedReaction, WorkflowDoneStatuses,
+    WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, StorageError as IssueStorageError,
@@ -205,6 +206,43 @@ pub type TestIssueAccess = ProjectsIssueAccess<InMemoryProjectRepository, TestAc
 pub type TestInitialStatus = WorkflowInitialStatus<InMemoryWorkflowRepository>;
 pub type TestWorkflowStatus = WorkflowStatuses<InMemoryWorkflowRepository>;
 pub type TestIssueSprints = PlanningSprints<InMemorySprintRepository>;
+
+/// Delivers a closed sprint to the reaction of issues at once, as the
+/// delivery of the server does an instant later (D29, D56), so a scenario
+/// sees the issues moved right after the answer.
+#[derive(Debug)]
+pub struct DeliverAtOnce {
+    reaction: SprintClosedReaction<
+        InMemoryIssueRepository,
+        WorkflowDoneStatuses<InMemoryWorkflowRepository>,
+        TellsNobody,
+        NewIds,
+    >,
+}
+
+/// An issue publisher that tells nobody: the events are already stored.
+#[derive(Debug)]
+pub struct TellsNobody;
+
+impl IssueEventPublisher for TellsNobody {
+    async fn publish(&self, _event: IssueEvent) -> Result<(), IssueStorageError> {
+        Ok(())
+    }
+}
+
+impl ceiba_planning::application::ports::EventPublisher for DeliverAtOnce {
+    async fn publish(
+        &self,
+        event: ceiba_planning::domain::SprintEvent,
+    ) -> Result<(), ceiba_planning::application::ports::StorageError> {
+        use ceiba_kernel::EventHandler as _;
+        self.reaction.handle(&event).await.map_err(|error| {
+            ceiba_planning::application::ports::StorageError {
+                message: error.message,
+            }
+        })
+    }
+}
 
 /// What workflow asks of issues while removing a status: the bridge of
 /// `ceiba-integration` over in-memory issues (D42).
@@ -401,6 +439,7 @@ pub struct TestPorts {
     pub initial_status: TestInitialStatus,
     pub workflow_status: TestWorkflowStatus,
     pub issue_sprints: TestIssueSprints,
+    pub planning_events: DeliverAtOnce,
     pub issue_events: RecordingIssueEvents,
     pub sprints: InMemorySprintRepository,
     pub planning_access: TestPlanningAccess,
@@ -425,6 +464,14 @@ impl Default for TestPorts {
         let workflow_status = WorkflowStatuses::new(workflows.clone());
         let sprints = InMemorySprintRepository::new();
         let issue_sprints = PlanningSprints::new(sprints.clone());
+        let planning_events = DeliverAtOnce {
+            reaction: SprintClosedReaction::new(
+                issues.clone(),
+                WorkflowDoneStatuses::new(workflows.clone()),
+                TellsNobody,
+                NewIds,
+            ),
+        };
         Self {
             accounts,
             organizations,
@@ -451,6 +498,7 @@ impl Default for TestPorts {
             initial_status,
             workflow_status,
             issue_sprints,
+            planning_events,
             issue_events: RecordingIssueEvents::default(),
             sprints,
             planning_access,
@@ -586,11 +634,15 @@ impl IssuePorts for TestPorts {
 impl PlanningPorts for TestPorts {
     type Sprints = InMemorySprintRepository;
     type PlanningAccess = TestPlanningAccess;
+    type PlanningEvents = DeliverAtOnce;
 
     fn sprints(&self) -> &Self::Sprints {
         &self.sprints
     }
     fn planning_access(&self) -> &Self::PlanningAccess {
         &self.planning_access
+    }
+    fn planning_events(&self) -> &Self::PlanningEvents {
+        &self.planning_events
     }
 }

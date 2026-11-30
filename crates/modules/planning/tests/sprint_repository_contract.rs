@@ -96,3 +96,28 @@ fn an_active_sprint_in_another_project_does_not_prevent_a_start() {
         ),
     );
 }
+
+#[test]
+fn a_close_saves_the_closed_sprint_with_its_event() {
+    let repository = InMemorySprintRepository::new();
+    block_on(contract::a_close_saves_the_closed_sprint_with_its_event(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn an_old_close_revision_saves_nothing() {
+    let repository = InMemorySprintRepository::new();
+    block_on(contract::an_old_close_revision_saves_nothing(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn a_closed_sprint_lets_another_one_start() {
+    block_on(contract::a_closed_sprint_lets_another_one_start(
+        &InMemorySprintRepository::new(),
+    ));
+}

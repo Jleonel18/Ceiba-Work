@@ -1,10 +1,30 @@
 //! Steps of the sprint of an issue (E6-2, D55).
 
+use ceiba_issues::application::{ClosedSprint, ReleaseClosedSprint};
 use ceiba_issues::domain::{IssueEvent, IssueField, SprintId};
+use ceiba_kernel::Timestamp;
 use cucumber::{given, then, when};
 
 use crate::steps::{account, edit_and_keep, edit_issue, issue, published};
 use crate::{IssuesWorld, project_id};
+
+/// The changes of the sprint stored so far.
+fn sprint_changes(world: &IssuesWorld) -> Vec<IssueEvent> {
+    world
+        .issues
+        .stored_events()
+        .into_iter()
+        .filter(|event| {
+            matches!(
+                event,
+                IssueEvent::IssueFieldChanged {
+                    field: IssueField::Sprint,
+                    ..
+                }
+            )
+        })
+        .collect()
+}
 
 /// The sprints of the scenario, by name.
 fn sprint(world: &IssuesWorld, name: &str) -> SprintId {
@@ -114,4 +134,74 @@ async fn sprint_changed(world: &mut IssuesWorld, old: String, new: String) {
         })
         .collect();
     assert_eq!(changes.last(), Some(&expected), "{changes:?}");
+}
+
+// Closing a sprint (E6-3, D56)
+
+async fn close(world: &mut IssuesWorld, username: &str, name: &str, key: &str, move_to: &str) {
+    let actor = account(world, username);
+    let closed_sprint = sprint(world, name);
+    let move_to = (!move_to.is_empty()).then(|| sprint(world, move_to));
+    // Planning knows first: issues learns it from `SprintClosed`.
+    world.sprints.close(closed_sprint);
+    world.closed = Some(ClosedSprint {
+        organization: world.organization,
+        project: project_id(world, key),
+        sprint: closed_sprint,
+        move_to,
+        actor,
+        occurred_at: Timestamp::parse_rfc3339("2026-11-30T10:00:00Z").unwrap(),
+    });
+    deliver(world).await;
+}
+
+async fn deliver(world: &mut IssuesWorld) {
+    let closed = world.closed.expect("a sprint was closed");
+    world.changes_before_delivery = sprint_changes(world).len();
+    ReleaseClosedSprint::new(&world.issues, &world.workflows, &world.events, &world.ids)
+        .execute(closed)
+        .await
+        .unwrap();
+}
+
+#[given(
+    regex = r#"^que "([^"]+)" cerró el sprint "([^"]+)" del proyecto "([^"]+)" llevando lo pendiente (?:al backlog|a "([^"]+)")$"#
+)]
+#[when(
+    regex = r#"^"([^"]+)" cierra el sprint "([^"]+)" del proyecto "([^"]+)" llevando lo pendiente (?:al backlog|a "([^"]+)")$"#
+)]
+async fn closes(
+    world: &mut IssuesWorld,
+    username: String,
+    name: String,
+    key: String,
+    move_to: String,
+) {
+    close(world, &username, &name, &key, &move_to).await;
+}
+
+#[given(expr = "que la tarea {string} está en la revisión {int}")]
+async fn at_revision(world: &mut IssuesWorld, key: String, revision: u64) {
+    assert_eq!(issue(world, &key).revision(), revision);
+}
+
+#[when(expr = "issues recibe otra vez el cierre del sprint {string}")]
+async fn delivered_again(world: &mut IssuesWorld, _name: String) {
+    deliver(world).await;
+}
+
+#[then("no se mueve ninguna tarea más")]
+async fn nothing_more(world: &mut IssuesWorld) {
+    assert_eq!(sprint_changes(world).len(), world.changes_before_delivery);
+}
+
+#[then(
+    regex = r#"^se mueven (\d+) tareas con su "IssueFieldChanged" del sprint hecho por "([^"]+)"$"#
+)]
+async fn moved(world: &mut IssuesWorld, count: usize, username: String) {
+    let actor = account(world, &username);
+    let changes = sprint_changes(world);
+    let by_close: Vec<&IssueEvent> = changes.iter().skip(world.changes_before_delivery).collect();
+    assert_eq!(by_close.len(), count, "{by_close:?}");
+    assert!(by_close.iter().all(|event| event.actor() == actor));
 }

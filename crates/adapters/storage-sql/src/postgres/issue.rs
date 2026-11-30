@@ -1,15 +1,15 @@
 use std::collections::HashMap;
 
 use ceiba_issues::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, SavedComment, SavedDeletion, SavedEdit,
-    SavedTransition, SavedUnwatch, SavedWatch, StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, ReleasedSprint, SavedComment, SavedDeletion,
+    SavedEdit, SavedTransition, SavedUnwatch, SavedWatch, StorageError,
 };
 use ceiba_issues::domain::{
     AccountId, Comment, CommentId, HISTORY_KINDS, Issue, IssueDeletion, IssueDraft, IssueEvent,
     IssueId, IssueTransition, Placement, ProjectId, RankViolation, RetireAnswer, RetirementMark,
-    StatusId, StatusRetirement, Watcher, rank_for,
+    SprintId, SprintRelease, StatusId, StatusRetirement, Watcher, rank_for,
 };
-use ceiba_kernel::{Id, Timestamp};
+use ceiba_kernel::{Id, IdGenerator, Timestamp};
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use time::OffsetDateTime;
@@ -343,6 +343,34 @@ async fn store_decision(
     Ok(())
 }
 
+/// Whether the closing of the sprint is recorded (E6-3, D56).
+async fn sprint_closed(
+    transaction: &mut Transaction<'_, Postgres>,
+    sprint: SprintId,
+) -> Result<bool, StorageError> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM issue_closed_sprint WHERE sprint_id = $1::uuid)",
+    )
+    .bind(sprint.as_id().to_string())
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(issue_storage_error)
+}
+
+/// The sprint the issue has now, before an edit changes it (D56).
+async fn stored_sprint(
+    transaction: &mut Transaction<'_, Postgres>,
+    issue: IssueId,
+) -> Result<Option<String>, StorageError> {
+    let sprint: Option<Option<String>> =
+        sqlx::query_scalar("SELECT sprint_id::text FROM issue WHERE id = $1::uuid")
+            .bind(issue.as_id().to_string())
+            .fetch_optional(&mut **transaction)
+            .await
+            .map_err(issue_storage_error)?;
+    Ok(sprint.flatten())
+}
+
 async fn insert_issue(
     transaction: &mut Transaction<'_, Postgres>,
     issue: &Issue,
@@ -388,6 +416,68 @@ async fn insert_issue(
 }
 
 impl IssueRepository for PostgresIssueRepository {
+    async fn release_sprint<G: IdGenerator + Sync>(
+        &self,
+        release: SprintRelease,
+        ids: &G,
+    ) -> Result<ReleasedSprint, StorageError> {
+        let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
+        // First statement: the lock of the project, as creating, moving and
+        // an edit that puts an issue in a sprint take it (D56).
+        lock_project(&mut transaction, release.project_id).await?;
+        let recorded = sqlx::query(
+            "INSERT INTO issue_closed_sprint (sprint_id, project_id, closed_at)
+             VALUES ($1::uuid, $2::uuid, $3)
+             ON CONFLICT (sprint_id) DO NOTHING",
+        )
+        .bind(release.sprint.as_id().to_string())
+        .bind(release.project_id.as_id().to_string())
+        .bind(timestamp_to_sql(release.occurred_at))
+        .execute(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        if recorded.rows_affected() == 0 {
+            // Rolled back: a delivery repeated moves nothing twice (D29).
+            return Ok(ReleasedSprint::AlreadyReleased);
+        }
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {ISSUE_COLUMNS} FROM issue
+             WHERE project_id = $1::uuid AND sprint_id = $2::uuid AND deleted_at IS NULL
+             ORDER BY number"
+        )))
+        .bind(release.project_id.as_id().to_string())
+        .bind(release.sprint.as_id().to_string())
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        let mut events = Vec::new();
+        for row in &rows {
+            let id = IssueId::new(crate::issue_row::id_from_text(&text(row, "id")?, "issue")?);
+            let labels = labels_of_issue(&mut transaction, id).await?;
+            let issue = issue_from_row(row, labels)?;
+            if !release.takes(&issue) {
+                continue;
+            }
+            let (moved, event) = release.applied_to(&issue, ids.generate());
+            sqlx::query(
+                "UPDATE issue SET sprint_id = $1::uuid, revision = $2, updated_at = $3
+                 WHERE id = $4::uuid",
+            )
+            .bind(moved.sprint_id().map(|sprint| sprint.as_id().to_string()))
+            .bind(i64::try_from(moved.revision()).map_err(issue_storage_error)?)
+            .bind(timestamp_to_sql(moved.updated_at()))
+            .bind(moved.id().as_id().to_string())
+            .execute(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?;
+            insert_event_row(&mut transaction, issue_event_row(&event))
+                .await
+                .map_err(issue_storage_error)?;
+            events.push(event);
+        }
+        transaction.commit().await.map_err(issue_storage_error)?;
+        Ok(ReleasedSprint::Released(events))
+    }
     async fn create(
         &self,
         draft: IssueDraft,
@@ -505,7 +595,14 @@ impl IssueRepository for PostgresIssueRepository {
             // The lock of the project, as deleting takes it: a parent is
             // never deleted while an issue goes under it (D48).
             lock_project(&mut transaction, issue.project_id()).await?;
+        } else if issue.sprint_id().is_some() {
+            // The lock of the project, as releasing a closed sprint takes it:
+            // no issue goes to a sprint while its closing is recorded (D56).
+            lock_project(&mut transaction, issue.project_id()).await?;
         }
+        // The sprint it has before the edit: one it keeps is never refused
+        // for being closed (D56).
+        let before = stored_sprint(&mut transaction, issue.id()).await?;
         let points = issue.points().map(|points| i64::from(points.get()));
         let updated = sqlx::query(
             "UPDATE issue
@@ -545,6 +642,13 @@ impl IssueRepository for PostgresIssueRepository {
         if !parent_seen(&mut transaction, issue.project_id(), issue.parent_id()).await? {
             // Rolled back: the parent was deleted since it was read (D48).
             return Ok(SavedEdit::ParentGone);
+        }
+        if let Some(sprint) = issue.sprint_id()
+            && before.as_deref() != Some(sprint.as_id().to_string().as_str())
+            && sprint_closed(&mut transaction, sprint).await?
+        {
+            // Rolled back: the sprint was closed meanwhile (D56).
+            return Ok(SavedEdit::SprintClosed);
         }
         replace_labels(&mut transaction, &issue).await?;
         for event in events {

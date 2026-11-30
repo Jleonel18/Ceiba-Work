@@ -3736,3 +3736,102 @@ async fn listed_in_sprint(world: &mut HttpWorld, key: String, sprint: String) {
 async fn listed_without_sprint(world: &mut HttpWorld, key: String) {
     assert_eq!(listed_issue(world, &key)["sprint_id"], Value::Null);
 }
+
+// Closing a sprint (E6-3, D56)
+
+async fn close_sprint(
+    world: &mut HttpWorld,
+    username: &str,
+    key: &str,
+    name: &str,
+    body: Value,
+) -> Answer {
+    let path = format!("{}/close", sprint_path(world, key, name));
+    let call = Call {
+        body: Some(body),
+        ..Call::new(Method::POST, path)
+    };
+    send_from(world, username, call).await
+}
+
+fn close_body(world: &HttpWorld, revision: u64, destination: &str, move_to: &str) -> Value {
+    let move_to = (destination != "al backlog").then(|| sprint_id_of(world, move_to));
+    json!({ "revision": revision, "move_to": move_to })
+}
+
+#[when(
+    regex = r#"^"([^"]+)" cierra en el proyecto "([^"]+)" el sprint "([^"]+)" con revisión (\d+) llevando lo pendiente (al backlog|a "([^"]+)")$"#
+)]
+async fn closes_sprint(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    name: String,
+    revision: u64,
+    destination: String,
+    move_to: String,
+) {
+    let body = close_body(world, revision, &destination, &move_to);
+    world.last = Some(close_sprint(world, &username, &key, &name, body).await);
+}
+
+#[given(
+    regex = r#"^que "([^"]+)" cerró en el proyecto "([^"]+)" el sprint "([^"]+)" llevando lo pendiente (al backlog|a "([^"]+)")$"#
+)]
+async fn closed_sprint(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    name: String,
+    destination: String,
+    move_to: String,
+) {
+    let body = close_body(world, 1, &destination, &move_to);
+    let answer = close_sprint(world, &username, &key, &name, body).await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+}
+
+#[when(
+    regex = r#"^"([^"]+)" cierra en el proyecto "([^"]+)" el sprint "([^"]+)" con el cuerpo (.+)$"#
+)]
+async fn closes_sprint_with_body(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    name: String,
+    body: String,
+) {
+    let body = edit_body(world, &body).await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    world.last = Some(close_sprint(world, &username, &key, &name, body).await);
+}
+
+/// The issue as the list of the project answers it now.
+async fn read_issue(world: &mut HttpWorld, key: &str, issue_key: &str) -> Value {
+    let call = Call::new(Method::GET, issues_path(world, key));
+    let answer = send_from(world, "luis", call).await;
+    answer.json.as_ref().expect("a list of issues")["issues"]
+        .as_array()
+        .expect("a list of issues")
+        .iter()
+        .find(|issue| issue["key"] == json!(issue_key))
+        .unwrap_or_else(|| panic!("{issue_key} is not listed"))
+        .clone()
+}
+
+#[then(expr = "la tarea {string} del proyecto {string} está en el sprint {string}")]
+async fn issue_in_sprint(world: &mut HttpWorld, issue_key: String, key: String, sprint: String) {
+    let sprint = sprint_id_of(world, &sprint);
+    assert_eq!(
+        read_issue(world, &key, &issue_key).await["sprint_id"],
+        json!(sprint)
+    );
+}
+
+#[then(expr = "la tarea {string} del proyecto {string} no tiene sprint")]
+async fn issue_without_sprint(world: &mut HttpWorld, issue_key: String, key: String) {
+    assert_eq!(
+        read_issue(world, &key, &issue_key).await["sprint_id"],
+        Value::Null
+    );
+}

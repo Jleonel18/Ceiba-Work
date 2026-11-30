@@ -507,6 +507,18 @@ impl Issue {
         }
     }
 
+    /// The issue in another sprint, or in the backlog, at its next revision
+    /// (E6-3, D56): what closing a sprint does to an unfinished issue. Its
+    /// last update never goes back in time.
+    pub(super) fn replanned(&self, sprint: Option<SprintId>, now: Timestamp) -> Self {
+        Self {
+            sprint_id: sprint,
+            updated_at: now.max(self.updated_at),
+            revision: self.revision + 1,
+            ..self.clone()
+        }
+    }
+
     /// Reorders the issue without changing its revision or last update.
     pub(crate) fn ranked(&self, rank: Rank) -> Self {
         Self {

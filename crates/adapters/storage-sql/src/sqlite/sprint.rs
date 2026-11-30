@@ -1,5 +1,5 @@
 use ceiba_planning::application::ports::{
-    SavedSprintEdit, SavedSprintStart, SprintRepository, StorageError,
+    SavedSprintClose, SavedSprintEdit, SavedSprintStart, SprintRepository, StorageError,
 };
 use ceiba_planning::domain::{ProjectId, Sprint, SprintEvent, SprintId};
 use sqlx::sqlite::SqliteRow;
@@ -194,5 +194,35 @@ impl SprintRepository for SqliteSprintRepository {
             .map_err(planning_storage_error)?;
         transaction.commit().await.map_err(planning_storage_error)?;
         Ok(SavedSprintStart::Saved(Box::new(sprint)))
+    }
+
+    async fn close(
+        &self,
+        sprint: Sprint,
+        expected_revision: u64,
+        event: SprintEvent,
+    ) -> Result<SavedSprintClose, StorageError> {
+        let mut transaction = self.begin_immediate().await?;
+        let updated = sqlx::query(
+            "UPDATE sprint
+             SET state = ?1, revision = ?2, updated_at = ?3
+             WHERE id = ?4 AND revision = ?5",
+        )
+        .bind(sprint.state().as_str())
+        .bind(i64::try_from(sprint.revision()).map_err(planning_storage_error)?)
+        .bind(timestamp_to_text(sprint.updated_at()))
+        .bind(sprint.id().as_id().to_string())
+        .bind(i64::try_from(expected_revision).map_err(planning_storage_error)?)
+        .execute(&mut *transaction)
+        .await
+        .map_err(planning_storage_error)?;
+        if updated.rows_affected() == 0 {
+            return Ok(SavedSprintClose::ChangedMeanwhile);
+        }
+        insert_event_row(&mut transaction, sprint_event_row(&event))
+            .await
+            .map_err(planning_storage_error)?;
+        transaction.commit().await.map_err(planning_storage_error)?;
+        Ok(SavedSprintClose::Saved(Box::new(sprint)))
     }
 }

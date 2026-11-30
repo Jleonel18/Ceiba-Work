@@ -575,6 +575,27 @@ pub(crate) fn sprint_event_row(event: &SprintEvent) -> EventRow {
             "end_date": end_date.to_string(),
             "account_id": account_id.as_id().to_string(),
         }),
+        // Where its unfinished issues go (E6-3, D56): the reaction of issues
+        // reads it back.
+        SprintEvent::SprintClosed {
+            organization_id,
+            project_id,
+            sprint_id,
+            revision,
+            name,
+            move_to,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "project_id": project_id.as_id().to_string(),
+            "sprint_id": sprint_id.as_id().to_string(),
+            "revision": revision,
+            "name": name.as_str(),
+            "move_to": move_to.map(|sprint| sprint.as_id().to_string()),
+            "account_id": account_id.as_id().to_string(),
+        }),
     };
     EventRow {
         id: event.id().to_string(),
@@ -583,7 +604,8 @@ pub(crate) fn sprint_event_row(event: &SprintEvent) -> EventRow {
         occurred_at: match event {
             SprintEvent::SprintCreated { occurred_at, .. }
             | SprintEvent::SprintEdited { occurred_at, .. }
-            | SprintEvent::SprintStarted { occurred_at, .. } => *occurred_at,
+            | SprintEvent::SprintStarted { occurred_at, .. }
+            | SprintEvent::SprintClosed { occurred_at, .. } => *occurred_at,
         },
     }
 }

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use ceiba_issues::application::ports::{
-    EventPublisher, InitialStatus, IssueAction, IssueRepository as _, PlanningSprint,
+    DoneStatuses, EventPublisher, InitialStatus, IssueAction, IssueRepository as _, PlanningSprint,
     ProjectAccess, ProjectPermission, ProjectWriters, SprintInPlanning, StatusInWorkflow,
     StorageError, WorkflowStatus,
 };
@@ -460,5 +460,25 @@ impl PlanningSprint for FakeSprints {
             Some((_, false)) => SprintInPlanning::Open,
             None => SprintInPlanning::Missing,
         })
+    }
+}
+
+/// The statuses of the done group, as the workflow module answers them
+/// (E6-3, D56).
+impl DoneStatuses for FakeWorkflows {
+    async fn of(&self, project: ProjectId) -> Result<Vec<StatusId>, StorageError> {
+        Ok(self
+            .workflows
+            .lock()
+            .unwrap()
+            .get(&project)
+            .map(|statuses| {
+                statuses
+                    .iter()
+                    .filter(|(_, group)| *group == Group::Done)
+                    .map(|(status, _)| status.id)
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 }

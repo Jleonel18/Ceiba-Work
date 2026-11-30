@@ -8,7 +8,9 @@ use ceiba_issues::application::ports::{
     ProjectAccess as IssueAccess, WorkflowStatus,
 };
 use ceiba_kernel::{Clock, IdGenerator, WriteBudget};
-use ceiba_planning::application::ports::{ProjectAccess as PlanningAccess, SprintRepository};
+use ceiba_planning::application::ports::{
+    EventPublisher as PlanningEventPublisher, ProjectAccess as PlanningAccess, SprintRepository,
+};
 use ceiba_projects::application::ports::{
     EventPublisher as ProjectEventPublisher, OrganizationAccess, ProjectCodeGenerator,
     ProjectRepository,
@@ -135,7 +137,11 @@ pub trait IssuePorts: WorkflowPorts {
 pub trait PlanningPorts: IssuePorts {
     type Sprints: SprintRepository + Send + Sync;
     type PlanningAccess: PlanningAccess + Send + Sync;
+    /// Wakes the subscribers of the log, such as the reaction of issues to
+    /// a closed sprint (E6-3, D56).
+    type PlanningEvents: PlanningEventPublisher + Send + Sync;
 
     fn sprints(&self) -> &Self::Sprints;
     fn planning_access(&self) -> &Self::PlanningAccess;
+    fn planning_events(&self) -> &Self::PlanningEvents;
 }

@@ -4,6 +4,10 @@
 
 use ceiba_identity::domain::{AccountId, IdentityEvent, OrganizationId, OrganizationName};
 use ceiba_kernel::{DeliveryError, Id, Language, PendingEvent, Timestamp};
+use ceiba_planning::domain::{
+    AccountId as PlanningAccountId, OrganizationId as PlanningOrganizationId,
+    ProjectId as PlanningProjectId, SprintEvent, SprintId, SprintName,
+};
 use ceiba_projects::domain::{
     AccountId as ProjectAccountId, OrganizationId as ProjectOrganizationId, ProjectEvent,
     ProjectId, ProjectKey, ProjectName, ProjectTemplate,
@@ -185,6 +189,65 @@ pub(crate) fn decode_project_event(
     })
 }
 
+/// Decodes a stored sprint event. Only the kinds a subscriber asks for have
+/// a decoder: `SprintClosed`, for the reaction of issues that moves the
+/// unfinished issues of the sprint (E6-3, D56). Any other kind is an error,
+/// never a panic.
+pub(crate) fn decode_sprint_event(
+    stored: &StoredEvent,
+) -> Result<PendingEvent<SprintEvent>, DeliveryError> {
+    let payload: Value = serde_json::from_str(&stored.payload)
+        .map_err(|error| malformed(stored, format!("payload is not JSON: {error}")))?;
+    let event_id = parse_id(&stored.id)
+        .ok_or_else(|| malformed(stored, "identifier is not a UUID".to_owned()))?;
+    let field = |name: &str| -> Result<Id, DeliveryError> {
+        payload
+            .get(name)
+            .and_then(Value::as_str)
+            .and_then(parse_id)
+            .ok_or_else(|| malformed(stored, format!("field {name:?} is not an identifier")))
+    };
+    let event = match stored.kind.as_str() {
+        "SprintClosed" => {
+            let name = payload
+                .get("name")
+                .and_then(Value::as_str)
+                .and_then(|name| SprintName::new(name).ok())
+                .ok_or_else(|| malformed(stored, "field \"name\" is not a name".to_owned()))?;
+            let revision = payload
+                .get("revision")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| malformed(stored, "field \"revision\" is not one".to_owned()))?;
+            let move_to = match payload.get("move_to") {
+                None | Some(Value::Null) => None,
+                Some(_) => Some(SprintId::new(field("move_to")?)),
+            };
+            SprintEvent::SprintClosed {
+                event_id,
+                organization_id: PlanningOrganizationId::new(field("organization_id")?),
+                project_id: PlanningProjectId::new(field("project_id")?),
+                sprint_id: SprintId::new(field("sprint_id")?),
+                revision,
+                name,
+                move_to,
+                account_id: PlanningAccountId::new(field("account_id")?),
+                occurred_at: stored.occurred_at,
+            }
+        }
+        other => {
+            return Err(malformed(
+                stored,
+                format!("no decoder for sprint event kind {other:?}"),
+            ));
+        }
+    };
+    Ok(PendingEvent {
+        id: event_id,
+        event,
+        attempts: 0,
+    })
+}
+
 /// Decodes a stored workflow event. Only the kinds a subscriber asks for
 /// have a decoder: `StatusRetiring`, for the reaction that ends a removal
 /// left halfway (D42). Any other kind is an error, never a panic.
@@ -267,6 +330,34 @@ mod tests {
             language,
             account_id: ProjectAccountId::new(new_id()),
             occurred_at: now(),
+        }
+    }
+
+    #[test]
+    fn a_closed_sprint_reads_back_with_where_its_issues_go() {
+        use crate::event_row::sprint_event_row;
+        for move_to in [None, Some(SprintId::new(new_id()))] {
+            let event = SprintEvent::SprintClosed {
+                event_id: new_id(),
+                organization_id: PlanningOrganizationId::new(new_id()),
+                project_id: PlanningProjectId::new(new_id()),
+                sprint_id: SprintId::new(new_id()),
+                revision: 3,
+                name: SprintName::new("Sprint 1").unwrap(),
+                move_to,
+                account_id: PlanningAccountId::new(new_id()),
+                occurred_at: now(),
+            };
+            let row = sprint_event_row(&event);
+            let stored = StoredEvent {
+                id: row.id,
+                kind: row.kind.to_owned(),
+                payload: row.payload,
+                occurred_at: row.occurred_at,
+            };
+            let decoded = decode_sprint_event(&stored).unwrap();
+            assert_eq!(decoded.id, event.id());
+            assert_eq!(decoded.event, event);
         }
     }
 
