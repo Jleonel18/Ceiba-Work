@@ -2417,6 +2417,210 @@ a.btn {
   }
 }
 
+/* ---------- the backlog view (E6-4, D57) ---------- */
+.backlog {
+  display: grid;
+  gap: 20px;
+  max-width: 1040px;
+}
+.backlog-section {
+  background: var(--white);
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 1px var(--rule),
+    0 8px 24px -16px rgba(0, 0, 0, 0.25);
+}
+.backlog-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--rule-soft);
+}
+.backlog-head h2 {
+  font-size: 18px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.backlog-count {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.backlog-rows {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  display: grid;
+  gap: 4px;
+}
+.backlog-empty {
+  border: 1px dashed var(--rule);
+  border-radius: 8px;
+  padding: 14px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.backlog-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 6px 4px 4px;
+  border-radius: 8px;
+  background: var(--white);
+  cursor: pointer;
+}
+.backlog-row:hover {
+  background: var(--panel);
+}
+.backlog-open {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+.backlog-open:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 0;
+}
+.backlog-open .key {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-2);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.backlog-open .itype {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ink-2);
+  padding: 1px 6px;
+  border-radius: 9px;
+  box-shadow: 0 0 0 1px var(--rule);
+  white-space: nowrap;
+}
+.backlog-title {
+  font-size: 14px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.backlog-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.backlog-order {
+  display: flex;
+  gap: 4px;
+}
+.backlog-order .btn[aria-disabled="true"] {
+  color: var(--ink-3);
+  cursor: not-allowed;
+  box-shadow: 0 0 0 1px var(--rule-soft);
+}
+/* dragging a row, as a card of the board (D54) */
+.backlog.dragging,
+.backlog.dragging * {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grabbing;
+}
+.backlog-row.draggable {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.backlog-row.lifted {
+  transform: translateY(-2px);
+  box-shadow:
+    0 0 0 1px var(--ink),
+    0 14px 28px -14px rgba(27, 27, 26, 0.45);
+  z-index: 2;
+  cursor: grabbing;
+  transition: transform 0.12s ease-out;
+}
+.backlog-row.gap-above::before,
+.backlog-rows.gap-end::after {
+  content: "";
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ink);
+  pointer-events: none;
+}
+.backlog-row.gap-above::before {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -4px;
+}
+.backlog-rows.gap-end::after {
+  display: block;
+}
+/* dropped, waiting for the server */
+.backlog-row.waiting {
+  opacity: 0.55;
+  cursor: progress;
+}
+@media (max-width: 900px) {
+  /* four tabs fit on a phone */
+  .board-page .ptabs a {
+    margin-right: 12px;
+  }
+  .backlog-head {
+    padding: 14px 16px;
+  }
+  .backlog-row {
+    gap: 6px;
+  }
+  /* key and type, then the title and the status below them */
+  .backlog-open {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 8px;
+  }
+  .backlog-open .itype {
+    justify-self: start;
+  }
+  .backlog-title {
+    grid-column: 1 / -1;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .backlog-status {
+    grid-column: 1 / -1;
+  }
+  /* fingers: the buttons are 44 × 44 px, with only their arrow */
+  .backlog-order .btn {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+  .backlog-order .label-text {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .backlog-row.lifted {
+    transform: none;
+    transition: none;
+  }
+}
+
 /* The panel of an issue (E4-2): a dialog on the right, as tall as the
    window. The body scrolls inside it; the page behind stays put. */
 dialog.issue-panel {

@@ -314,6 +314,8 @@ pub struct Texts {
     pub board: BoardTexts,
     // Sprints of a project (E6-1).
     pub sprints: SprintsTexts,
+    // The backlog view of a project (E6-4, D57).
+    pub backlog: BacklogTexts,
 }
 
 /// The words of the board of a project (E5-1, D39).
@@ -560,6 +562,40 @@ pub struct SprintsTexts {
     pub backlog: &'static str,
     pub not_active: Notice,
     pub destination_not_planned: Notice,
+}
+
+/// The words of the backlog view of a project (E6-4, D57). The notices
+/// after a row dropped are those of the cards of the board (E5-4).
+#[derive(Debug)]
+pub struct BacklogTexts {
+    pub tab: &'static str,
+    pub loading: &'static str,
+    pub sections_label: &'static str,
+    /// The heading of the section of the issues without a sprint.
+    pub backlog: &'static str,
+    pub active: &'static str,
+    pub planned: &'static str,
+    /// Around the number of issues of a section.
+    pub count: Around,
+    pub empty: &'static str,
+    pub move_up: &'static str,
+    pub move_down: &'static str,
+    /// Around the key of the issue.
+    pub move_up_of: Around,
+    pub move_down_of: Around,
+    /// Around the name of the status of a row.
+    pub status_of: Around,
+    pub row_role: &'static str,
+    pub row_help: &'static str,
+    pub sprints_failed: Notice,
+    /// What a row dropped, or moved with «Subir» or «Bajar», answered.
+    pub row_changed_meanwhile: Notice,
+    pub row_rank_exhausted: Notice,
+    pub row_unreachable: Notice,
+    pub row_outcome_unknown: Notice,
+    pub row_not_allowed: Notice,
+    pub row_issue_gone: Notice,
+    pub row_unexpected: Notice,
 }
 
 /// The words of `language`.
@@ -1402,6 +1438,55 @@ static SPANISH: Texts = Texts {
             detail: "Volvimos a cargar la lista; elige otro.",
         },
     },
+    backlog: BacklogTexts {
+        tab: "Backlog",
+        loading: "Cargando el backlog…",
+        sections_label: "Sprints y backlog del proyecto",
+        backlog: "Backlog",
+        active: "Sprint activo",
+        planned: "Planificado",
+        count: ("", " tareas"),
+        empty: "No hay tareas.",
+        move_up: "Subir",
+        move_down: "Bajar",
+        move_up_of: ("Subir ", " una posición en su sección"),
+        move_down_of: ("Bajar ", " una posición en su sección"),
+        status_of: ("Estado: ", ""),
+        row_role: "fila arrastrable",
+        row_help: "Para ordenar una fila con el teclado, usa sus botones «Subir» y «Bajar».",
+        sprints_failed: Notice {
+            title: "No pudimos cargar los sprints.",
+            detail: "Sin ellos no sabemos en qué sección va cada tarea.",
+        },
+        row_changed_meanwhile: Notice {
+            title: "Esa tarea o su vecina cambiaron mientras tanto.",
+            detail: "Puede que una de las dos haya cambiado de sprint; la fila volvió a su sitio y el backlog se ha vuelto a leer.",
+        },
+        row_rank_exhausted: Notice {
+            title: "No queda sitio entre esas dos filas.",
+            detail: "Suéltala en otro lugar.",
+        },
+        row_unreachable: Notice {
+            title: "No sabemos si la fila se movió: no hubo respuesta.",
+            detail: "El backlog se ha vuelto a leer; revisa dónde está antes de moverla otra vez.",
+        },
+        row_outcome_unknown: Notice {
+            title: "No sabemos si la fila se movió: no pudimos leer la respuesta.",
+            detail: "El backlog se ha vuelto a leer; revisa dónde está antes de moverla otra vez.",
+        },
+        row_not_allowed: Notice {
+            title: "Tu papel ya no te deja ordenar el backlog.",
+            detail: "La fila volvió a su sitio. Puede que te lo hayan cambiado; volvimos a cargar el proyecto.",
+        },
+        row_issue_gone: Notice {
+            title: "Esa tarea ya no existe.",
+            detail: "Alguien la eliminó mientras tanto; el backlog se ha vuelto a leer.",
+        },
+        row_unexpected: Notice {
+            title: "No pudimos ordenar la fila.",
+            detail: "Volvió a su sitio; inténtalo otra vez.",
+        },
+    },
 };
 
 /// Approved by the product owner with D35.
@@ -2099,6 +2184,55 @@ static ENGLISH: Texts = Texts {
         destination_not_planned: Notice {
             title: "The sprint chosen for unfinished issues is no longer planned.",
             detail: "We reloaded the list; choose another.",
+        },
+    },
+    backlog: BacklogTexts {
+        tab: "Backlog",
+        loading: "Loading the backlog…",
+        sections_label: "Sprints and backlog of the project",
+        backlog: "Backlog",
+        active: "Active sprint",
+        planned: "Planned",
+        count: ("", " issues"),
+        empty: "No issues.",
+        move_up: "Move up",
+        move_down: "Move down",
+        move_up_of: ("Move ", " up one place in its section"),
+        move_down_of: ("Move ", " down one place in its section"),
+        status_of: ("Status: ", ""),
+        row_role: "draggable row",
+        row_help: "To order a row with the keyboard, use its «Move up» and «Move down» buttons.",
+        sprints_failed: Notice {
+            title: "We could not load the sprints.",
+            detail: "Without them we cannot tell which section each issue goes in.",
+        },
+        row_changed_meanwhile: Notice {
+            title: "That issue or its neighbour changed meanwhile.",
+            detail: "One of them may have changed sprint; the row went back to its place and the backlog was read again.",
+        },
+        row_rank_exhausted: Notice {
+            title: "There is no room left between those two rows.",
+            detail: "Drop it somewhere else.",
+        },
+        row_unreachable: Notice {
+            title: "We do not know whether the row moved: there was no answer.",
+            detail: "The backlog was read again; check where it is before moving it again.",
+        },
+        row_outcome_unknown: Notice {
+            title: "We do not know whether the row moved: we could not read the answer.",
+            detail: "The backlog was read again; check where it is before moving it again.",
+        },
+        row_not_allowed: Notice {
+            title: "Your role no longer lets you order the backlog.",
+            detail: "The row went back to its place. It may have been changed; we reloaded the project.",
+        },
+        row_issue_gone: Notice {
+            title: "That issue no longer exists.",
+            detail: "Someone deleted it meanwhile; the backlog was read again.",
+        },
+        row_unexpected: Notice {
+            title: "We could not order the row.",
+            detail: "It went back to its place; try again.",
         },
     },
 };

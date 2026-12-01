@@ -201,6 +201,12 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                     .await,
             )
         }
+        Command::RankIssue(ticket, organization, project, issue, placement) => Msg::IssueMoved(
+            ticket,
+            gateway
+                .rank_issue(&organization, &project, &issue, &placement)
+                .await,
+        ),
         Command::DeleteIssue(ticket, organization, project, issue) => Msg::IssueDeleted(
             ticket,
             gateway.delete_issue(&organization, &project, &issue).await,

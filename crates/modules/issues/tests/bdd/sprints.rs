@@ -27,7 +27,7 @@ fn sprint_changes(world: &IssuesWorld) -> Vec<IssueEvent> {
 }
 
 /// The sprints of the scenario, by name.
-fn sprint(world: &IssuesWorld, name: &str) -> SprintId {
+pub(crate) fn sprint(world: &IssuesWorld, name: &str) -> SprintId {
     *world
         .sprint_names
         .get(name)

@@ -1,6 +1,7 @@
 //! Test doubles: a fake system behind the `Gateway` port, the browser
 //! storage and the clipboard in memory.
 
+use ceiba_ui::screens::board::Board;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -58,6 +59,7 @@ pub enum Call {
     CreateIssue,
     EditIssue,
     MoveIssue,
+    RankIssue,
     DeleteIssue,
     ListComments,
     AddComment,
@@ -188,6 +190,9 @@ pub struct FakeServer {
     pub edit_requests: RefCell<Vec<(IssueId, IssueEdit)>>,
     /// Every move of an issue asked for, refused or not (E4-3).
     pub move_requests: RefCell<Vec<(IssueId, StatusId, StatusId, Placement)>>,
+    /// Every order of an issue in the backlog asked for, refused or not
+    /// (E6-4).
+    pub rank_requests: RefCell<Vec<(IssueId, Placement)>>,
     /// Every deletion of an issue asked for, refused or not (E4-8).
     pub delete_requests: RefCell<Vec<IssueId>>,
     /// The comments written in the scenario, by issue and in order (E4-4).
@@ -1502,36 +1507,8 @@ impl Gateway for FakeServer {
             if stored.status != *from {
                 return Err(Self::code("changed_meanwhile"));
             }
-            let mut ranks: Vec<String> = Vec::new();
-            let mut neighbour_rank = None;
-            let neighbour = match placement {
-                Placement::Keep => None,
-                Placement::After(id) | Placement::Before(id) => Some(id),
-            };
-            for other in found.issues.iter().filter(|other| other.id != *issue) {
-                ranks.push(other.rank.clone());
-                if Some(&other.id) == neighbour && other.status == *to {
-                    neighbour_rank = Some(other.rank.clone());
-                }
-            }
-            ranks.sort();
-            let new_rank = match (placement, neighbour_rank) {
-                (Placement::Keep, _) => None,
-                (_, None) => return Err(Self::code("changed_meanwhile")),
-                (Placement::After(_), Some(rank)) => {
-                    let upper = ranks.iter().find(|other| **other > rank).cloned();
-                    Some(rank_between(&rank, upper.as_deref()))
-                }
-                (Placement::Before(_), Some(rank)) => {
-                    let lower = ranks
-                        .iter()
-                        .rev()
-                        .find(|other| **other < rank)
-                        .cloned()
-                        .unwrap_or_default();
-                    Some(rank_between(&lower, Some(&rank)))
-                }
-            };
+            let new_rank =
+                rank_next_to(&found.issues, issue, placement, |other| other.status == *to)?;
             let stored = found
                 .issues
                 .iter_mut()
@@ -1548,6 +1525,56 @@ impl Gateway for FakeServer {
         })?;
         self.answer(Call::MoveIssue)?;
         Ok(moved)
+    }
+
+    /// Orders the issue in the backlog as the server does (D57): next to
+    /// another issue of the project in the same sprint, or like it in
+    /// none, whatever its status; the status and the revision stay.
+    async fn rank_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        placement: &Placement,
+    ) -> Result<BoardIssue, GatewayError> {
+        self.rank_requests
+            .borrow_mut()
+            .push((issue.clone(), placement.clone()));
+        self.enter(Call::RankIssue)?;
+        if *placement == Placement::Keep {
+            return Err(Self::code("malformed_request"));
+        }
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let ranked = self.with_project_id(project, |found| {
+            let stored = found
+                .issues
+                .iter()
+                .find(|stored| stored.id == *issue)
+                .ok_or_else(|| Self::code("issue_not_found"))?;
+            // An epic or a subtask is not in the backlog view, neither as
+            // the issue nor as its neighbour (D57).
+            if !Board::listed_in_backlog(stored) {
+                return Err(Self::code("issue_not_in_backlog"));
+            }
+            let sprint = stored.sprint.clone();
+            let new_rank = rank_next_to(&found.issues, issue, placement, |other| {
+                Board::listed_in_backlog(other) && other.sprint == sprint
+            })?;
+            let stored = found
+                .issues
+                .iter_mut()
+                .find(|stored| stored.id == *issue)
+                .ok_or_else(|| Self::code("issue_not_found"))?;
+            if let Some(rank) = new_rank {
+                stored.rank = rank;
+            }
+            Ok(stored.clone())
+        })?;
+        self.answer(Call::RankIssue)?;
+        Ok(ranked)
     }
 
     /// Deletes the issue as the server does (D48): not while an issue has
@@ -1959,6 +1986,47 @@ pub fn rank_after_last(issues: &[BoardIssue]) -> String {
         Some(last) => rank_between(last, None),
         None => "0000000001i".to_owned(),
     }
+}
+
+/// The new rank of `issue` placed as `placement` says (D54, D57): next to
+/// its neighbour, which must be another issue of the project the rule
+/// `admits`, and the rank right above or below the neighbour's among the
+/// other issues of the project. `None` keeps the rank.
+fn rank_next_to(
+    issues: &[BoardIssue],
+    issue: &IssueId,
+    placement: &Placement,
+    admits: impl Fn(&BoardIssue) -> bool,
+) -> Result<Option<String>, GatewayError> {
+    let neighbour = match placement {
+        Placement::Keep => return Ok(None),
+        Placement::After(id) | Placement::Before(id) => id,
+    };
+    let mut ranks: Vec<String> = Vec::new();
+    let mut neighbour_rank = None;
+    for other in issues.iter().filter(|other| other.id != *issue) {
+        ranks.push(other.rank.clone());
+        if other.id == *neighbour && admits(other) {
+            neighbour_rank = Some(other.rank.clone());
+        }
+    }
+    let Some(rank) = neighbour_rank else {
+        return Err(FakeServer::code("changed_meanwhile"));
+    };
+    ranks.sort();
+    let new_rank = if let Placement::After(_) = placement {
+        let upper = ranks.iter().find(|other| **other > rank).cloned();
+        rank_between(&rank, upper.as_deref())
+    } else {
+        let lower = ranks
+            .iter()
+            .rev()
+            .find(|other| **other < rank)
+            .cloned()
+            .unwrap_or_default();
+        rank_between(&lower, Some(&rank))
+    };
+    Ok(Some(new_rank))
 }
 
 /// The rank of the issue the scenarios seed with that number: the default

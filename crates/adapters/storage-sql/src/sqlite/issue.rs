@@ -6,8 +6,8 @@ use ceiba_issues::application::ports::{
 };
 use ceiba_issues::domain::{
     AccountId, Comment, CommentId, HISTORY_KINDS, Issue, IssueDeletion, IssueDraft, IssueEvent,
-    IssueId, IssueTransition, Placement, ProjectId, RankViolation, RetireAnswer, RetirementMark,
-    SprintId, SprintRelease, StatusId, StatusRetirement, Watcher, rank_for,
+    IssueId, IssueTransition, NeighbourFacts, Placement, ProjectId, RankViolation, RetireAnswer,
+    RetirementMark, SprintId, SprintRelease, StatusId, StatusRetirement, Watcher, rank_for,
 };
 use ceiba_kernel::{Id, IdGenerator, Timestamp};
 use sqlx::sqlite::SqliteRow;
@@ -18,9 +18,9 @@ use super::{timestamp_from_text, timestamp_to_text};
 use crate::error::issue_storage_error;
 use crate::event_row::{decode_issue_event, issue_event_row};
 use crate::issue_row::{
-    IssueColumns, RetirementColumns, count_from_column, date_to_text, issue_from_columns,
-    number_from_column, priority_to_text, rank_after, rank_from_text, retirement_from_columns,
-    type_to_text,
+    IssueColumns, RetirementColumns, count_from_column, date_to_text, id_from_text,
+    issue_from_columns, number_from_column, priority_to_text, rank_after, rank_from_text,
+    retirement_from_columns, type_from_text, type_to_text,
 };
 
 const ISSUE_COLUMNS: &str = "id, project_id, organization_id, number, type, title, description, \
@@ -403,7 +403,7 @@ impl IssueRepository for SqliteIssueRepository {
         .map_err(issue_storage_error)?;
         let mut events = Vec::new();
         for row in &rows {
-            let id = IssueId::new(crate::issue_row::id_from_text(&text(row, "id")?, "issue")?);
+            let id = IssueId::new(id_from_text(&text(row, "id")?, "issue")?);
             let labels = labels_of_issue(&mut transaction, id).await?;
             let issue = issue_from_row(row, labels)?;
             if !release.takes(&issue) {
@@ -633,7 +633,7 @@ impl IssueRepository for SqliteIssueRepository {
             Placement::Keep => None,
             Placement::After(neighbour) | Placement::Before(neighbour) => {
                 let neighbour_row = sqlx::query(
-                    "SELECT id, status_id, rank FROM issue
+                    "SELECT id, type, status_id, sprint_id, rank FROM issue
                      WHERE id = ?1 AND project_id = ?2 AND deleted_at IS NULL",
                 )
                 .bind(neighbour.as_id().to_string())
@@ -645,12 +645,22 @@ impl IssueRepository for SqliteIssueRepository {
                     // The neighbour is gone or was deleted meanwhile (D54).
                     return Ok(SavedTransition::Stale);
                 };
-                // Next to itself, or next to an issue of another column, is
-                // no placement at all (D54).
-                if text(&neighbour_row, "id")? == transition.issue_id().as_id().to_string()
-                    || text(&neighbour_row, "status_id")?
-                        != transition.to_status_id().as_id().to_string()
-                {
+                // Next to itself, or next to an issue outside the column
+                // (board) or the sprint (backlog view), is no placement at
+                // all (D54, D57); the write lock taken first keeps every
+                // edit out meanwhile.
+                let neighbour_facts = NeighbourFacts {
+                    id: IssueId::new(id_from_text(&text(&neighbour_row, "id")?, "issue")?),
+                    issue_type: type_from_text(&text(&neighbour_row, "type")?)?,
+                    status: StatusId::new(id_from_text(
+                        &text(&neighbour_row, "status_id")?,
+                        "status",
+                    )?),
+                    sprint: optional_text(&neighbour_row, "sprint_id")?
+                        .map(|sprint| id_from_text(&sprint, "sprint").map(SprintId::new))
+                        .transpose()?,
+                };
+                if !transition.admits_neighbour(&stored, &neighbour_facts) {
                     return Ok(SavedTransition::Stale);
                 }
                 let neighbour_rank = rank_from_text(&text(&neighbour_row, "rank")?)?;

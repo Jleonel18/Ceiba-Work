@@ -5,13 +5,24 @@
 //! `docs/mockups/proyecto-miembros.html` (D36).
 
 use crate::app::Ticket;
-use crate::gateway::{AccountId, OpenedProject, ProjectId, ProjectRole, Sprint, SprintState};
+use crate::gateway::{
+    AccountId, BoardIssue, IssueId, OpenedProject, ProjectId, ProjectRole, Sprint, SprintState,
+};
 use crate::screens::account::Loadable;
 use crate::screens::board::Board;
 use crate::screens::organization::CopyTarget;
 use crate::screens::sprints::{
     SprintCloseConfirmation, SprintForm, SprintStartConfirmation, SprintStartNotice,
 };
+
+/// A section of the backlog view (E6-4, D57): a sprint, active or planned,
+/// or the backlog, with its rows in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BacklogSection<'a> {
+    /// `None` is the backlog: the issues without a sprint.
+    pub sprint: Option<&'a Sprint>,
+    pub issues: Vec<&'a BoardIssue>,
+}
 
 /// How a sprint an issue is in is named (E6-2, D55).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +107,8 @@ impl ProjectDialog {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectTab {
     Board,
+    /// The backlog view (E6-4, D57).
+    Backlog,
     Sprints,
     Members,
 }
@@ -283,17 +296,77 @@ impl ProjectPage {
 
     /// Like the status selector (E4-3): whoever may write, while nothing
     /// else of the issue is on its way, it is not being edited nor its
-    /// deletion confirmed, and no other move is on its way.
+    /// deletion confirmed, and no other move is on its way. Only on the
+    /// board: they order within a column, with the board's own filter,
+    /// which the backlog view neither shows nor uses; there each row has
+    /// its own «Subir» and «Bajar» (E6-4, D57).
     fn can_reorder_panel_issue(&self, below: bool) -> bool {
         let Some(panel) = self.board.panel() else {
             return false;
         };
-        self.writes()
+        self.tab != ProjectTab::Backlog
+            && self.writes()
             && self.board.may_move_cards()
             && !panel.is_busy()
             && !panel.is_editing()
             && !panel.is_confirming_delete()
             && self.board.neighbour(panel.issue(), below).is_some()
+    }
+
+    /// The sections of the backlog view (E6-4, D57), from top to bottom:
+    /// the active sprint, the planned ones in the order of their list
+    /// (D52) and the backlog. `None` until both the issues and the sprints
+    /// are read: without the sprints, which issues are in a closed one
+    /// cannot be told.
+    pub fn backlog_sections(&self) -> Option<Vec<BacklogSection<'_>>> {
+        let Loadable::Loaded(sprints) = &self.sprints else {
+            return None;
+        };
+        if !matches!(self.board.issues, Loadable::Loaded(_)) {
+            return None;
+        }
+        let active = sprints
+            .iter()
+            .filter(|sprint| sprint.state == SprintState::Active);
+        let planned = sprints
+            .iter()
+            .filter(|sprint| sprint.state == SprintState::Planned);
+        let mut sections: Vec<BacklogSection<'_>> = active
+            .chain(planned)
+            .map(|sprint| BacklogSection {
+                sprint: Some(sprint),
+                issues: self.board.backlog_issues(Some(&sprint.id)),
+            })
+            .collect();
+        sections.push(BacklogSection {
+            sprint: None,
+            issues: self.board.backlog_issues(None),
+        });
+        Some(sections)
+    }
+
+    /// Whether a row of the backlog view may be dragged (E6-4, D57): as a
+    /// card of the board, one move at a time in the project.
+    pub fn can_drag_backlog(&self) -> bool {
+        self.can_drag_cards()
+    }
+
+    /// «Subir» of a row of the backlog view: not on the first one of its
+    /// section.
+    pub fn can_move_up_in_backlog(&self, issue: &IssueId) -> bool {
+        self.can_drag_cards() && self.board.backlog_neighbour(issue, false).is_some()
+    }
+
+    /// «Bajar» of a row of the backlog view: not on the last one of its
+    /// section.
+    pub fn can_move_down_in_backlog(&self, issue: &IssueId) -> bool {
+        self.can_drag_cards() && self.board.backlog_neighbour(issue, true).is_some()
+    }
+
+    /// Whether the panel offers «Subir» and «Bajar» in its column: on the
+    /// board, not in the backlog view (E6-4, D57).
+    pub fn panel_orders_in_column(&self) -> bool {
+        self.tab != ProjectTab::Backlog
     }
 
     /// Members and admins manage planning; read-only members only view it.

@@ -21,7 +21,7 @@ pub(crate) fn type_to_text(issue_type: IssueType) -> &'static str {
     }
 }
 
-fn type_from_text(text: &str) -> Result<IssueType, StorageError> {
+pub(crate) fn type_from_text(text: &str) -> Result<IssueType, StorageError> {
     match text {
         "epic" => Ok(IssueType::Epic),
         "story" => Ok(IssueType::Story),

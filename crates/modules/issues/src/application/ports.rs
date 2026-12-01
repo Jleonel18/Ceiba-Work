@@ -214,8 +214,14 @@ pub trait IssueRepository {
         writers: &[AccountId],
     ) -> impl Future<Output = Result<SavedEdit, StorageError>> + Send;
 
-    /// Moves or orders an issue (E4-3, E5-4, D47, D54), in one transaction.
-    /// It resolves and validates a requested neighbour, finds the contiguous
+    /// Moves or orders an issue (E4-3, E5-4, E6-4, D47, D54, D57), in one
+    /// transaction. It resolves a requested neighbour among the issues of
+    /// the project that are seen and asks
+    /// [`IssueTransition::admits_neighbour`] whether it may be one, with
+    /// the issue as stored and what it read of the neighbour
+    /// ([`NeighbourFacts`](crate::domain::NeighbourFacts): its type,
+    /// status and sprint; in the backlog view the neighbour is a story, a
+    /// task or a bug in the same sprint). It finds the contiguous
     /// rank including deleted issues but excluding the issue being moved,
     /// and applies the calculated rank. It checks status retirement only
     /// when [`IssueTransition::changes_status`] is true. It stores the issue

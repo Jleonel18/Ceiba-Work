@@ -15,6 +15,7 @@ mod list;
 mod list_comments;
 mod list_watchers;
 pub mod ports;
+mod rank;
 mod release;
 mod retirement;
 mod transition;
@@ -32,6 +33,7 @@ pub use history::{
 pub use list::{ListIssues, ListIssuesError};
 pub use list_comments::{ListIssueComments, ListIssueCommentsError};
 pub use list_watchers::{ListIssueWatchers, ListIssueWatchersError};
+pub use rank::{RankIssue, RankIssueCommand, RankIssueError};
 pub use release::{ClosedSprint, ReleaseClosedSprint};
 pub use retirement::RetireStatus;
 pub use transition::{TransitionIssue, TransitionIssueCommand, TransitionIssueError};

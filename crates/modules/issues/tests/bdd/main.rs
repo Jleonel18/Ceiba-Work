@@ -5,6 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod backlog;
 mod comments;
 mod sprints;
 mod steps;
@@ -17,7 +18,7 @@ use ceiba_issues::application::ports::StorageError;
 use ceiba_issues::application::{
     AddCommentError, CreateIssueError, DeleteIssueError, EditIssueError, HistoryPage, KeyedIssue,
     ListIssueCommentsError, ListIssueHistoryError, ListIssueWatchersError, ListIssuesError,
-    TransitionIssueError, UnwatchIssueError, WatchIssueError,
+    RankIssueError, TransitionIssueError, UnwatchIssueError, WatchIssueError,
 };
 use ceiba_issues::domain::{
     AccountId, Comment, CommentViolation, DateViolation, IssueViolation, LabelViolation,
@@ -160,6 +161,8 @@ pub enum Rejection {
     AssigneeNotAllowed,
     ChangedMeanwhile,
     RankExhausted,
+    /// An epic or a subtask is not ordered in the backlog view (D57).
+    NotInPlan,
     StatusNotFound,
     StatusRetiring,
     HasChildren,
@@ -194,6 +197,7 @@ impl Rejection {
             "el asignado no puede escribir" => Self::AssigneeNotAllowed,
             "la tarea cambió mientras tanto" => Self::ChangedMeanwhile,
             "el rango está agotado" => Self::RankExhausted,
+            "la tarea no se ordena en el backlog" => Self::NotInPlan,
             "el estado no se encuentra" => Self::StatusNotFound,
             "el estado se está retirando" => Self::StatusRetiring,
             "la tarea tiene hijas" => Self::HasChildren,
@@ -268,6 +272,20 @@ impl From<DeleteIssueError> for Rejection {
             DeleteIssueError::IssueNotFound => Self::IssueNotFound,
             DeleteIssueError::HasChildren => Self::HasChildren,
             DeleteIssueError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<RankIssueError> for Rejection {
+    fn from(error: RankIssueError) -> Self {
+        match error {
+            RankIssueError::NotAllowed => Self::NotAllowed,
+            RankIssueError::NotFound => Self::NotFound,
+            RankIssueError::IssueNotFound => Self::IssueNotFound,
+            RankIssueError::NotInPlan => Self::NotInPlan,
+            RankIssueError::ChangedMeanwhile => Self::ChangedMeanwhile,
+            RankIssueError::RankExhausted => Self::RankExhausted,
+            RankIssueError::Storage(error) => panic!("storage failed: {error:?}"),
         }
     }
 }

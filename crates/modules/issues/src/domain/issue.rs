@@ -46,6 +46,13 @@ impl IssueType {
         Self::Bug,
         Self::Subtask,
     ];
+
+    /// Whether issues of this type are planned in a sprint or the backlog
+    /// and ordered in the backlog view (D55, D57): stories, tasks and bugs.
+    /// An epic has no sprint, and a subtask is where its parent is.
+    pub fn is_planned(self) -> bool {
+        matches!(self, Self::Story | Self::Task | Self::Bug)
+    }
 }
 
 /// The number of an issue within its project: it starts at 1 in every

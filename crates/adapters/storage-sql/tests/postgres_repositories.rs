@@ -3928,3 +3928,107 @@ async fn issue_a_release_to_a_closed_sprint_goes_to_the_backlog() {
         .await;
     database.drop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_backlog_reordering_ignores_the_status_of_the_neighbour() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_backlog_reordering_ignores_the_status_of_the_neighbour(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_backlog_reordering_next_to_a_planned_issue_is_stale() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_backlog_reordering_next_to_a_planned_issue_is_stale(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_sprint_reordering_stays_inside_its_sprint() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_sprint_reordering_stays_inside_its_sprint(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_sprint_reordering_ignores_the_status_of_the_neighbour() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_sprint_reordering_ignores_the_status_of_the_neighbour(
+        &database.storage.issues(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_backlog_reordering_refuses_neighbours_out_of_the_view() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_backlog_reordering_refuses_neighbours_out_of_the_view(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_backlog_reordering_looks_at_the_sprint_stored() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_backlog_reordering_looks_at_the_sprint_stored(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_backlog_reordering_inside_a_retired_status_is_not_refused() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_backlog_reordering_inside_a_retired_status_is_not_refused(
+        &database.storage.issues(),
+        database.store_issue_alone(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_backlog_reordering_with_an_exhausted_rank_is_refused() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_backlog_reordering_with_an_exhausted_rank_is_refused(
+        &database.storage.issues(),
+        database.store_issue_alone(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}

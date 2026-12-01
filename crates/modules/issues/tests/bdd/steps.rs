@@ -25,7 +25,7 @@ pub(crate) fn account(world: &mut IssuesWorld, username: &str) -> AccountId {
 }
 
 /// The organization the account works in.
-fn organization_of(world: &IssuesWorld, account: AccountId) -> OrganizationId {
+pub(crate) fn organization_of(world: &IssuesWorld, account: AccountId) -> OrganizationId {
     world
         .elsewhere
         .get(&account)
@@ -34,7 +34,7 @@ fn organization_of(world: &IssuesWorld, account: AccountId) -> OrganizationId {
 }
 
 /// Every quoted text of a list such as `"A", "B" y "C"`, in order.
-fn quoted(list: &str) -> Vec<String> {
+pub(crate) fn quoted(list: &str) -> Vec<String> {
     list.split('"')
         .enumerate()
         .filter(|(index, _)| index % 2 == 1)
@@ -68,7 +68,7 @@ fn group(words: &str) -> Group {
 }
 
 /// The stored issue with that key (`PC-1`), if there is one.
-fn find_issue(world: &IssuesWorld, key: &str) -> Option<Issue> {
+pub(crate) fn find_issue(world: &IssuesWorld, key: &str) -> Option<Issue> {
     let (project, number) = key
         .rsplit_once('-')
         .unwrap_or_else(|| panic!("not an issue key: {key:?}"));
@@ -86,7 +86,7 @@ pub(crate) fn issue(world: &IssuesWorld, key: &str) -> Issue {
 
 /// The identifier of the issue with that key, or a new one when there is
 /// none: an issue that does not exist.
-fn issue_id(world: &IssuesWorld, key: &str) -> IssueId {
+pub(crate) fn issue_id(world: &IssuesWorld, key: &str) -> IssueId {
     find_issue(world, key).map_or_else(|| IssueId::new(world.ids.fresh()), |issue| issue.id())
 }
 
@@ -1356,12 +1356,12 @@ async fn events_count(world: &mut IssuesWorld, count: usize, name: String) {
 // Moving an issue (E4-3, D47)
 
 /// The identifier of the status of the project with that name.
-fn status_named(world: &IssuesWorld, key: &str, name: &str) -> StatusId {
+pub(crate) fn status_named(world: &IssuesWorld, key: &str, name: &str) -> StatusId {
     status_of(world, name, key).1
 }
 
 /// The project of an issue key (`PC-1` → `PC`).
-fn project_of_key(key: &str) -> &str {
+pub(crate) fn project_of_key(key: &str) -> &str {
     key.rsplit_once('-')
         .unwrap_or_else(|| panic!("not an issue key: {key:?}"))
         .0

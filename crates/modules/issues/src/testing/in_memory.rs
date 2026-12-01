@@ -11,8 +11,8 @@ use crate::application::ports::{
 };
 use crate::domain::{
     AccountId, Comment, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueNumber,
-    IssueTransition, Placement, ProjectId, Rank, RankViolation, RetireAnswer, RetirementMark,
-    SprintId, SprintRelease, StatusId, StatusRetirement, Watcher, rank_for,
+    IssueTransition, NeighbourFacts, Placement, ProjectId, Rank, RankViolation, RetireAnswer,
+    RetirementMark, SprintId, SprintRelease, StatusId, StatusRetirement, Watcher, rank_for,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -365,12 +365,20 @@ impl IssueRepository for InMemoryIssueRepository {
         let rank = match *transition.placement() {
             Placement::Keep => None,
             placement @ (Placement::After(neighbour_id) | Placement::Before(neighbour_id)) => {
+                let stored = &state.issues[index];
                 let Some(neighbour) = state.issues.iter().find(|candidate| {
                     candidate.id() == neighbour_id
-                        && candidate.id() != transition.issue_id()
                         && candidate.project_id() == project
-                        && candidate.status_id() == transition.to_status_id()
                         && !state.deleted.contains(&candidate.id())
+                        && transition.admits_neighbour(
+                            stored,
+                            &NeighbourFacts {
+                                id: candidate.id(),
+                                issue_type: candidate.issue_type(),
+                                status: candidate.status_id(),
+                                sprint: candidate.sprint_id(),
+                            },
+                        )
                 }) else {
                     return Ok(SavedTransition::Stale);
                 };

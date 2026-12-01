@@ -9,7 +9,6 @@ use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 
 use crate::UiWorld;
-use crate::support::Call;
 
 fn page(world: &UiWorld) -> &ProjectPage {
     match world.app().screen() {
@@ -74,11 +73,11 @@ fn seeded_ranks(world: &mut UiWorld, key: String, step: &Step) {
     });
 }
 
-#[given("que el siguiente movimiento de una tarea no llega al servidor")]
-fn move_never_arrives(world: &mut UiWorld) {
+#[given(regex = r"^que el siguiente (movimiento|orden) de una tarea no llega al servidor$")]
+fn move_never_arrives(world: &mut UiWorld, words: String) {
     world
         .server
-        .fail_next(Call::MoveIssue, GatewayError::Unreachable);
+        .fail_next(crate::issues::move_call(&words), GatewayError::Unreachable);
 }
 
 // ---------- dropping a card ----------

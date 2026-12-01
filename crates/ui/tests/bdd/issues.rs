@@ -823,16 +823,28 @@ fn someone_moves(world: &mut UiWorld, key: String, name: String) {
     });
 }
 
-#[given(expr = "que el servidor rechaza el siguiente movimiento de una tarea con {string}")]
-fn refuses_next_move(world: &mut UiWorld, code: String) {
-    world
-        .server
-        .fail_next(Call::MoveIssue, GatewayError::Code(code));
+/// The call of «el siguiente movimiento de una tarea» (E4-3, E5-4) or
+/// «el siguiente orden de una tarea» (E6-4).
+pub fn move_call(words: &str) -> Call {
+    if words == "orden" {
+        Call::RankIssue
+    } else {
+        Call::MoveIssue
+    }
 }
 
-#[given("que el servidor no responde al siguiente movimiento de una tarea")]
-fn move_answer_lost(world: &mut UiWorld) {
-    world.server.lost.borrow_mut().push(Call::MoveIssue);
+#[given(
+    regex = r#"^que el servidor rechaza el siguiente (movimiento|orden) de una tarea con "([^"]*)"$"#
+)]
+fn refuses_next_move(world: &mut UiWorld, words: String, code: String) {
+    world
+        .server
+        .fail_next(move_call(&words), GatewayError::Code(code));
+}
+
+#[given(regex = r"^que el servidor no responde al siguiente (movimiento|orden) de una tarea$")]
+fn move_answer_lost(world: &mut UiWorld, words: String) {
+    world.server.lost.borrow_mut().push(move_call(&words));
 }
 
 fn move_notice(world: &UiWorld) -> Option<IssueMoveNotice> {
@@ -859,7 +871,7 @@ fn panel_closed(world: &mut UiWorld) {
     assert!(board(world).panel().is_none());
 }
 
-#[then(regex = r"^el proyecto se ha pedido (\d+) veces$")]
+#[then(regex = r#"^el proyecto (?:"[^"]*" )?se ha pedido (\d+) veces$"#)]
 fn project_asked(world: &mut UiWorld, times: usize) {
     assert_eq!(world.server.count(Call::OpenProject), times);
 }
