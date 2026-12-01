@@ -594,23 +594,18 @@ pub(super) fn card_move_notice() -> Option<impl IntoView> {
         })
 }
 
-#[component]
-pub fn BoardTab() -> impl IntoView {
+/// The notice of the board above it (D39, D42, D44): the workflow being
+/// prepared, a change refused or without an answer, with «Volver a
+/// intentar» when pressing it would read the board again. The backlog view
+/// shows it too, since it reads the same board (E6-4, D57).
+pub(super) fn board_notice() -> Option<impl IntoView> {
     let store = store();
     let t = move || store.texts();
-    let state = Memo::new(move |_| {
-        store.project(|page| match page.board().workflow() {
-            Loadable::Loading => 0,
-            Loadable::Failed => 1,
-            Loadable::Loaded(_) => 2,
-        })
-    });
-    let notice = move || {
-        let notice = store.project(|page| page.board().notice())?;
-        // Only while pressing it would read the board again, never while that
-        // read is on its way or once it arrived.
-        let can_retry = store.project(|page| page.board().can_retry());
-        Some(match notice {
+    let notice = store.project(|page| page.board().notice())?;
+    // Only while pressing it would read the board again, never while that
+    // read is on its way or once it arrived.
+    let can_retry = store.project(|page| page.board().can_retry());
+    Some(match notice {
             BoardNotice::Preparing { gave_up } => view! {
                 <div class="notice-row">
                     <NoticeBox notice=move || bt().preparing dot="dot ro"/>
@@ -702,7 +697,19 @@ pub fn BoardTab() -> impl IntoView {
             }
             .into_any(),
         })
-    };
+}
+
+#[component]
+pub fn BoardTab() -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let state = Memo::new(move |_| {
+        store.project(|page| match page.board().workflow() {
+            Loadable::Loading => 0,
+            Loadable::Failed => 1,
+            Loadable::Loaded(_) => 2,
+        })
+    });
     let writes = Memo::new(move |_| store.project(|page| page.writes()));
     let writes = move || writes.get();
     let creating = Memo::new(move |_| store.project(|page| page.board().creating().is_some()));
@@ -760,7 +767,7 @@ pub fn BoardTab() -> impl IntoView {
                 </button>
             </div>
         })}
-        <div class="status" role="status">{notice}{card_move_notice}{issues_notice}</div>
+        <div class="status" role="status">{board_notice}{card_move_notice}{issues_notice}</div>
         {body}
         <RemoveColumnDialog/>
         {move || creating().then(|| view! { <NewIssueDialog/> })}
@@ -1889,6 +1896,8 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
     let can_move_up = move || can_move_up.get();
     let can_move_down = Memo::new(move |_| store.project(|page| page.can_move_down()));
     let can_move_down = move || can_move_down.get();
+    let orders_in_column = Memo::new(move |_| store.project(|page| page.panel_orders_in_column()));
+    let orders_in_column = move || orders_in_column.get();
     // Deleting the issue (E4-8).
     let confirming = Memo::new(move |_| {
         store.project(|page| {
@@ -2166,8 +2175,11 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
                                 }).collect_view()}
                             </select>
                             // One place up or down in its column, for the
-                            // keyboard and screen readers (E5-4, D54).
-                            <div class="panel-order" role="group" aria-label=move || bt().order_label>
+                            // keyboard and screen readers (E5-4, D54); not
+                            // in the backlog view, whose rows have their
+                            // own (E6-4, D57).
+                            <div class="panel-order" role="group" aria-label=move || bt().order_label
+                                hidden=move || !orders_in_column()>
                                 <button class="btn second small" type="button" id="issue-move-up"
                                     aria-label=move || bt().move_up_label
                                     aria-disabled=move || (!can_move_up()).to_string()

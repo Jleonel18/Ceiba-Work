@@ -6,8 +6,8 @@ use ceiba_issues::application::ports::{
 };
 use ceiba_issues::domain::{
     AccountId, Comment, CommentId, HISTORY_KINDS, Issue, IssueDeletion, IssueDraft, IssueEvent,
-    IssueId, IssueTransition, Placement, ProjectId, RankViolation, RetireAnswer, RetirementMark,
-    SprintId, SprintRelease, StatusId, StatusRetirement, Watcher, rank_for,
+    IssueId, IssueTransition, NeighbourFacts, Placement, ProjectId, RankViolation, RetireAnswer,
+    RetirementMark, SprintId, SprintRelease, StatusId, StatusRetirement, Watcher, rank_for,
 };
 use ceiba_kernel::{Id, IdGenerator, Timestamp};
 use sqlx::postgres::PgRow;
@@ -21,7 +21,7 @@ use crate::event_row::{decode_issue_event, issue_event_row};
 use crate::issue_row::{
     IssueColumns, RetirementColumns, count_from_column, date_to_text, id_from_text,
     issue_from_columns, number_from_column, priority_to_text, rank_after, rank_from_text,
-    retirement_from_columns, type_to_text,
+    retirement_from_columns, type_from_text, type_to_text,
 };
 
 const ISSUE_COLUMNS: &str = "id::text AS id, project_id::text AS project_id, \
@@ -725,7 +725,7 @@ impl IssueRepository for PostgresIssueRepository {
             Placement::Keep => None,
             Placement::After(neighbour) | Placement::Before(neighbour) => {
                 let neighbour_row = sqlx::query(
-                    "SELECT id::text AS id, status_id::text AS status_id,
+                    "SELECT id::text AS id, type, status_id::text AS status_id,
                             sprint_id::text AS sprint_id, rank FROM issue
                      WHERE id = $1::uuid AND project_id = $2::uuid AND deleted_at IS NULL",
                 )
@@ -740,22 +740,26 @@ impl IssueRepository for PostgresIssueRepository {
                 };
                 // Next to itself, or next to an issue outside the column
                 // (board) or the sprint (backlog view), is no placement at
-                // all (D54, D57).
-                let neighbour_id =
-                    IssueId::new(id_from_text(&text(&neighbour_row, "id")?, "issue")?);
-                let neighbour_status =
-                    StatusId::new(id_from_text(&text(&neighbour_row, "status_id")?, "status")?);
-                let neighbour_sprint = neighbour_row
-                    .try_get::<Option<String>, _>("sprint_id")
-                    .map_err(issue_storage_error)?
-                    .map(|sprint| id_from_text(&sprint, "sprint").map(SprintId::new))
-                    .transpose()?;
-                if !transition.admits_neighbour(
-                    &stored,
-                    neighbour_id,
-                    neighbour_status,
-                    neighbour_sprint,
-                ) {
+                // all (D54, D57). The neighbour row is read without a lock:
+                // an edit that takes it to the backlog does not take the
+                // lock of the project (D56) and may commit meanwhile. That
+                // is harmless: the order stored is the one that committing
+                // this first and the edit after would leave (D57.4). The
+                // issue itself is locked above.
+                let neighbour_facts = NeighbourFacts {
+                    id: IssueId::new(id_from_text(&text(&neighbour_row, "id")?, "issue")?),
+                    issue_type: type_from_text(&text(&neighbour_row, "type")?)?,
+                    status: StatusId::new(id_from_text(
+                        &text(&neighbour_row, "status_id")?,
+                        "status",
+                    )?),
+                    sprint: neighbour_row
+                        .try_get::<Option<String>, _>("sprint_id")
+                        .map_err(issue_storage_error)?
+                        .map(|sprint| id_from_text(&sprint, "sprint").map(SprintId::new))
+                        .transpose()?,
+                };
+                if !transition.admits_neighbour(&stored, &neighbour_facts) {
                     return Ok(SavedTransition::Stale);
                 }
                 let neighbour_rank = rank_from_text(&text(&neighbour_row, "rank")?)?;

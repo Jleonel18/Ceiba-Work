@@ -296,12 +296,16 @@ impl ProjectPage {
 
     /// Like the status selector (E4-3): whoever may write, while nothing
     /// else of the issue is on its way, it is not being edited nor its
-    /// deletion confirmed, and no other move is on its way.
+    /// deletion confirmed, and no other move is on its way. Only on the
+    /// board: they order within a column, with the board's own filter,
+    /// which the backlog view neither shows nor uses; there each row has
+    /// its own «Subir» and «Bajar» (E6-4, D57).
     fn can_reorder_panel_issue(&self, below: bool) -> bool {
         let Some(panel) = self.board.panel() else {
             return false;
         };
-        self.writes()
+        self.tab != ProjectTab::Backlog
+            && self.writes()
             && self.board.may_move_cards()
             && !panel.is_busy()
             && !panel.is_editing()
@@ -357,6 +361,12 @@ impl ProjectPage {
     /// section.
     pub fn can_move_down_in_backlog(&self, issue: &IssueId) -> bool {
         self.can_drag_cards() && self.board.backlog_neighbour(issue, true).is_some()
+    }
+
+    /// Whether the panel offers «Subir» and «Bajar» in its column: on the
+    /// board, not in the backlog view (E6-4, D57).
+    pub fn panel_orders_in_column(&self) -> bool {
+        self.tab != ProjectTab::Backlog
     }
 
     /// Members and admins manage planning; read-only members only view it.

@@ -588,6 +588,14 @@ pub struct BacklogTexts {
     pub row_role: &'static str,
     pub row_help: &'static str,
     pub sprints_failed: Notice,
+    /// What a row dropped, or moved with «Subir» or «Bajar», answered.
+    pub row_changed_meanwhile: Notice,
+    pub row_rank_exhausted: Notice,
+    pub row_unreachable: Notice,
+    pub row_outcome_unknown: Notice,
+    pub row_not_allowed: Notice,
+    pub row_issue_gone: Notice,
+    pub row_unexpected: Notice,
 }
 
 /// The words of `language`.
@@ -1450,6 +1458,34 @@ static SPANISH: Texts = Texts {
             title: "No pudimos cargar los sprints.",
             detail: "Sin ellos no sabemos en qué sección va cada tarea.",
         },
+        row_changed_meanwhile: Notice {
+            title: "Esa tarea o su vecina cambiaron mientras tanto.",
+            detail: "Puede que una de las dos haya cambiado de sprint; la fila volvió a su sitio y el backlog se ha vuelto a leer.",
+        },
+        row_rank_exhausted: Notice {
+            title: "No queda sitio entre esas dos filas.",
+            detail: "Suéltala en otro lugar.",
+        },
+        row_unreachable: Notice {
+            title: "No sabemos si la fila se movió: no hubo respuesta.",
+            detail: "El backlog se ha vuelto a leer; revisa dónde está antes de moverla otra vez.",
+        },
+        row_outcome_unknown: Notice {
+            title: "No sabemos si la fila se movió: no pudimos leer la respuesta.",
+            detail: "El backlog se ha vuelto a leer; revisa dónde está antes de moverla otra vez.",
+        },
+        row_not_allowed: Notice {
+            title: "Tu papel ya no te deja ordenar el backlog.",
+            detail: "La fila volvió a su sitio. Puede que te lo hayan cambiado; volvimos a cargar el proyecto.",
+        },
+        row_issue_gone: Notice {
+            title: "Esa tarea ya no existe.",
+            detail: "Alguien la eliminó mientras tanto; el backlog se ha vuelto a leer.",
+        },
+        row_unexpected: Notice {
+            title: "No pudimos ordenar la fila.",
+            detail: "Volvió a su sitio; inténtalo otra vez.",
+        },
     },
 };
 
@@ -2169,6 +2205,34 @@ static ENGLISH: Texts = Texts {
         sprints_failed: Notice {
             title: "We could not load the sprints.",
             detail: "Without them we cannot tell which section each issue goes in.",
+        },
+        row_changed_meanwhile: Notice {
+            title: "That issue or its neighbour changed meanwhile.",
+            detail: "One of them may have changed sprint; the row went back to its place and the backlog was read again.",
+        },
+        row_rank_exhausted: Notice {
+            title: "There is no room left between those two rows.",
+            detail: "Drop it somewhere else.",
+        },
+        row_unreachable: Notice {
+            title: "We do not know whether the row moved: there was no answer.",
+            detail: "The backlog was read again; check where it is before moving it again.",
+        },
+        row_outcome_unknown: Notice {
+            title: "We do not know whether the row moved: we could not read the answer.",
+            detail: "The backlog was read again; check where it is before moving it again.",
+        },
+        row_not_allowed: Notice {
+            title: "Your role no longer lets you order the backlog.",
+            detail: "The row went back to its place. It may have been changed; we reloaded the project.",
+        },
+        row_issue_gone: Notice {
+            title: "That issue no longer exists.",
+            detail: "Someone deleted it meanwhile; the backlog was read again.",
+        },
+        row_unexpected: Notice {
+            title: "We could not order the row.",
+            detail: "It went back to its place; try again.",
         },
     },
 };

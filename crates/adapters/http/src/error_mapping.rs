@@ -835,6 +835,8 @@ impl From<RankIssueError> for ApiError {
             RankIssueError::NotAllowed => Self::not_allowed(),
             RankIssueError::NotFound => project_not_found(),
             RankIssueError::IssueNotFound => issue_not_found(),
+            // An epic or a subtask is not ordered in the backlog view (D57).
+            RankIssueError::NotInPlan => unprocessable("issue_not_in_backlog"),
             // The neighbour is not in the same sprint, or in the backlog
             // like the issue, or the issue changed meanwhile (D57).
             RankIssueError::ChangedMeanwhile => changed_meanwhile(),

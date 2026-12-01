@@ -486,3 +486,58 @@ fn a_sprint_reordering_stays_inside_its_sprint() {
         stored_event_ids(&repository),
     ));
 }
+
+#[test]
+fn a_sprint_reordering_ignores_the_status_of_the_neighbour() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(contract::a_sprint_reordering_ignores_the_status_of_the_neighbour(&repository));
+}
+
+#[test]
+fn a_backlog_reordering_refuses_neighbours_out_of_the_view() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(
+        contract::a_backlog_reordering_refuses_neighbours_out_of_the_view(
+            &repository,
+            stored_event_ids(&repository),
+        ),
+    );
+}
+
+#[test]
+fn a_backlog_reordering_looks_at_the_sprint_stored() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(contract::a_backlog_reordering_looks_at_the_sprint_stored(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn a_backlog_reordering_inside_a_retired_status_is_not_refused() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(
+        contract::a_backlog_reordering_inside_a_retired_status_is_not_refused(
+            &repository,
+            |issue| match repository.seed_issue(issue) {
+                Ok(()) => (),
+                Err(error) => panic!("failed to seed issue: {error:?}"),
+            },
+        ),
+    );
+}
+
+#[test]
+fn a_backlog_reordering_with_an_exhausted_rank_is_refused() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(
+        contract::a_backlog_reordering_with_an_exhausted_rank_is_refused(
+            &repository,
+            |issue| match repository.seed_issue(issue) {
+                Ok(()) => (),
+                Err(error) => panic!("failed to seed issue: {error:?}"),
+            },
+            stored_event_ids(&repository),
+        ),
+    );
+}

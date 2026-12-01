@@ -10,20 +10,50 @@
 use ceiba_ui::Msg;
 use ceiba_ui::gateway::{BoardIssue, IssueId, Sprint, SprintState, StatusGroup};
 use ceiba_ui::screens::account::Loadable;
+use ceiba_ui::screens::board::CardMoveNotice;
 use leptos::ev;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::board::{
-    EDGE, HOLD, IssuePanelDialog, SLOP, STEP, TOUCH_SLOP, around, bt, card_move_notice, elements,
+    EDGE, HOLD, IssuePanelDialog, SLOP, STEP, TOUCH_SLOP, around, board_notice, bt, elements,
     menu_icon, type_class, type_name,
 };
-use super::{NoticeBox, store};
+use super::{NoticeBox, focus, store};
 use crate::store::Store;
 use crate::texts::{self, BacklogTexts};
 
 fn blt() -> &'static BacklogTexts {
     &store().texts().backlog
+}
+
+/// What the last row dropped, or moved with «Subir» or «Bajar», answered
+/// (E6-4, D57), in the words of the backlog view. The issues are read again
+/// by themselves; if that read fails, its own notice offers «Volver a
+/// intentar».
+fn row_move_notice() -> Option<impl IntoView> {
+    store()
+        .project(|page| page.board().card_move_notice())
+        .map(|notice| {
+            let text = move || match notice {
+                // A rank keeps the status: a column going away is no reason,
+                // and the issue did change meanwhile.
+                CardMoveNotice::ChangedMeanwhile | CardMoveNotice::StatusGone => {
+                    blt().row_changed_meanwhile
+                }
+                CardMoveNotice::RankExhausted => blt().row_rank_exhausted,
+                CardMoveNotice::Unreachable => blt().row_unreachable,
+                CardMoveNotice::OutcomeUnknown => blt().row_outcome_unknown,
+                CardMoveNotice::NotAllowed => blt().row_not_allowed,
+                CardMoveNotice::IssueGone => blt().row_issue_gone,
+                CardMoveNotice::Unexpected => blt().row_unexpected,
+            };
+            view! {
+                <div class="card-notice">
+                    <NoticeBox notice=text dot="dot signal"/>
+                </div>
+            }
+        })
 }
 
 /// The heading of a section: the name of its sprint, or «Backlog».
@@ -88,6 +118,11 @@ struct RowDragging {
     hold: StoredValue<Option<TimeoutHandle>>,
     /// The click that follows a drag is not a click: it opens no panel.
     swallow_click: StoredValue<bool>,
+    /// The «Subir» (`false`) or «Bajar» (`true`) of a row that the keyboard
+    /// pressed: the row is drawn again when its new rank arrives, and the
+    /// button takes the focus back each time, until the focus goes
+    /// elsewhere (D57.7).
+    refocus: StoredValue<Option<(IssueId, bool)>>,
 }
 
 impl RowDragging {
@@ -98,6 +133,41 @@ impl RowDragging {
             press: StoredValue::new(None),
             hold: StoredValue::new(None),
             swallow_click: StoredValue::new(false),
+            refocus: StoredValue::new(None),
+        }
+    }
+
+    /// Gives the focus back to the «Subir» or «Bajar» of `issue` once it
+    /// is drawn, if it was the last one pressed.
+    fn restore_focus(self, issue: &IssueId) {
+        let Some((pressed, below)) = self.refocus.try_get_value().flatten() else {
+            return;
+        };
+        if pressed != *issue {
+            return;
+        }
+        let selector = order_button(&pressed, below);
+        request_animation_frame(move || focus(&selector));
+    }
+
+    /// «Subir» or «Bajar» of `issue` pressed: its order is sent, and the
+    /// button keeps the focus wherever the row goes.
+    fn order_pressed(self, issue: IssueId, below: bool) {
+        self.refocus.set_value(Some((issue.clone(), below)));
+        self.store.send(if below {
+            Msg::BacklogMoveDownPressed(issue.clone())
+        } else {
+            Msg::BacklogMoveUpPressed(issue.clone())
+        });
+        self.restore_focus(&issue);
+    }
+
+    /// The focus left a «Subir» or «Bajar» for another element: it is no
+    /// longer given back. Leaving it because the row was drawn again
+    /// gives no element it goes to.
+    fn focus_left(self, ev: &ev::FocusEvent) {
+        if ev.related_target().is_some() {
+            self.refocus.set_value(None);
         }
     }
 
@@ -129,6 +199,9 @@ impl RowDragging {
     /// or once it holds still (a finger). A press on its buttons is theirs.
     fn pressed(self, ev: &ev::PointerEvent, issue: IssueId) {
         self.forget_press();
+        if !on_button(ev.target()) {
+            self.refocus.set_value(None);
+        }
         self.swallow_click.set_value(false);
         if ev.button() != 0
             || on_button(ev.target())
@@ -269,6 +342,12 @@ impl RowDragging {
     }
 }
 
+/// The selector of the «Subir» (`below` false) or «Bajar» of a row.
+fn order_button(issue: &IssueId, below: bool) -> String {
+    let which = if below { "move-down" } else { "move-up" };
+    format!(".backlog-row[data-issue=\"{}\"] .{which}", issue.0)
+}
+
 /// Whether a press began on a button of the row («Subir», «Bajar»).
 fn on_button(target: Option<web_sys::EventTarget>) -> bool {
     target
@@ -379,7 +458,7 @@ pub fn BacklogTab() -> impl IntoView {
     }
     };
     view! {
-        <div class="status" role="status">{card_move_notice}{read_failures}</div>
+        <div class="status" role="status">{board_notice}{row_move_notice}{read_failures}</div>
         {body}
         {move || panel.get().then(|| view! { <IssuePanelDialog/> })}
     }
@@ -578,6 +657,9 @@ fn BacklogRow(row: Row, writes: bool, rows: RowDragging) -> impl IntoView {
         }
         .into_any();
     }
+    // Drawn again after «Subir» or «Bajar» (its rank is part of its key):
+    // the button pressed takes the focus back.
+    rows.restore_focus(&id);
     // A row that leaves the view while it is pressed or dragged puts the
     // drag away.
     {
@@ -657,22 +739,24 @@ fn BacklogRow(row: Row, writes: bool, rows: RowDragging) -> impl IntoView {
                 {content}
             </div>
             <div class="backlog-order">
-                <button class="btn second small" type="button"
+                <button class="btn second small move-up" type="button"
                     aria-label=move || around(blt().move_up_of, &up_key)
                     aria-disabled=move || (!can_up.get()).to_string()
+                    on:focusout=move |ev| rows.focus_left(&ev)
                     on:click=move |_| {
                         if store.peek_project(|page| page.can_move_up_in_backlog(&up)) {
-                            store.send(Msg::BacklogMoveUpPressed(up.clone()));
+                            rows.order_pressed(up.clone(), false);
                         }
                     }>
                     {menu_icon("M3 10l5-5 5 5")}<span class="label-text">{move || blt().move_up}</span>
                 </button>
-                <button class="btn second small" type="button"
+                <button class="btn second small move-down" type="button"
                     aria-label=move || around(blt().move_down_of, &down_key)
                     aria-disabled=move || (!can_down.get()).to_string()
+                    on:focusout=move |ev| rows.focus_left(&ev)
                     on:click=move |_| {
                         if store.peek_project(|page| page.can_move_down_in_backlog(&down)) {
-                            store.send(Msg::BacklogMoveDownPressed(down.clone()));
+                            rows.order_pressed(down.clone(), true);
                         }
                     }>
                     {menu_icon("M3 6l5 5 5-5")}<span class="label-text">{move || blt().move_down}</span>

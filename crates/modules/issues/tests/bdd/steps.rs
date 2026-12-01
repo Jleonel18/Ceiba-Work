@@ -1356,7 +1356,7 @@ async fn events_count(world: &mut IssuesWorld, count: usize, name: String) {
 // Moving an issue (E4-3, D47)
 
 /// The identifier of the status of the project with that name.
-fn status_named(world: &IssuesWorld, key: &str, name: &str) -> StatusId {
+pub(crate) fn status_named(world: &IssuesWorld, key: &str, name: &str) -> StatusId {
     status_of(world, name, key).1
 }
 

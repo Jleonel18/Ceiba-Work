@@ -1,11 +1,17 @@
 //! Steps of ordering the backlog (E6-4, D57).
 
 use ceiba_issues::application::{RankIssue, RankIssueCommand};
-use ceiba_issues::domain::{Issue, IssueType, Placement, SprintId};
-use cucumber::{then, when};
+use ceiba_issues::domain::{
+    AccountId, Issue, IssueId, IssueNumber, IssueTitle, IssueType, Labels, Placement, Rank,
+    SprintId,
+};
+use ceiba_kernel::Clock;
+use cucumber::{given, then, when};
 
 use crate::sprints::sprint;
-use crate::steps::{account, find_issue, issue_id, organization_of, project_of_key, quoted};
+use crate::steps::{
+    account, find_issue, issue_id, organization_of, project_of_key, quoted, status_named,
+};
 use crate::{IssuesWorld, LastOperation, Rejection, project_id};
 
 async fn rank_and_keep(world: &mut IssuesWorld, username: &str, key: &str, placement: Placement) {
@@ -79,4 +85,44 @@ async fn sprint_has(world: &mut IssuesWorld, name: String, list: String) {
     let expected = quoted(&list);
     let project = project_of_key(expected.first().expect("at least one issue")).to_owned();
     assert_eq!(planned_in(world, &project, Some(sprint)), expected);
+}
+
+/// Two issues of the backlog with no rank left between them (D54): no
+/// sequence of orders reaches that quickly, so they are stored directly.
+#[given(
+    regex = r#"^que en el backlog del proyecto "([^"]+)" las tareas "([^"]+)" y "([^"]+)" no dejan hueco entre ellas$"#
+)]
+async fn backlog_without_a_gap(world: &mut IssuesWorld, key: String, lower: String, upper: String) {
+    let project = project_id(world, &key);
+    let status = status_named(world, &key, "Por hacer");
+    let now = world.clock.now();
+    let lower_rank = Rank::parse(&"a".repeat(Rank::MAX_LEN)).unwrap();
+    let upper_rank = Rank::parse(&format!("{}b", "a".repeat(Rank::MAX_LEN - 1))).unwrap();
+    for (issue_key, rank) in [(lower, lower_rank), (upper, upper_rank)] {
+        let number: u32 = issue_key.rsplit_once('-').unwrap().1.parse().unwrap();
+        let issue = Issue::restore(
+            IssueId::new(world.ids.fresh()),
+            project,
+            world.organization,
+            IssueNumber::new(number).unwrap(),
+            IssueType::Task,
+            IssueTitle::new("Tarea sin hueco").unwrap(),
+            None,
+            status,
+            None,
+            None,
+            None,
+            None,
+            Labels::default(),
+            None,
+            None,
+            None,
+            AccountId::new(world.ids.fresh()),
+            now,
+            now,
+            1,
+            rank,
+        );
+        world.issues.seed_issue(issue).unwrap();
+    }
 }

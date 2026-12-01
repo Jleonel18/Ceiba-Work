@@ -148,6 +148,71 @@ Característica: Ordenar el backlog arrastrando
     Cuando llega la respuesta
     Entonces puede arrastrar filas del backlog
 
+  Escenario: Un movimiento del tablero en camino impide ordenar el backlog
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Y que el servidor tarda en responder
+    Cuando abre el backlog del proyecto "PC"
+    Y vuelve al tablero del proyecto "PC"
+    Y elige ver todas las tareas en el tablero
+    Y suelta la tarjeta "PC-6" arriba del todo de la columna "Por hacer"
+    Y pulsa la pestaña «Backlog»
+    Entonces no puede arrastrar filas del backlog
+    Y «Bajar» no está disponible en la fila "PC-4"
+    Cuando suelta la fila "PC-4" en el backlog después de "PC-5"
+    Entonces no se envía ninguna petición para ordenar una tarea
+    Cuando llega la respuesta
+    Entonces puede arrastrar filas del backlog
+
+  Escenario: Un orden del backlog en camino impide mover tarjetas y tareas en el panel
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Y que el servidor tarda en responder
+    Cuando abre el backlog del proyecto "PC"
+    Y suelta la fila "PC-4" en el backlog después de "PC-5"
+    Y pulsa la pestaña «Tablero»
+    Y elige ver todas las tareas en el tablero
+    Y abre la tarea "PC-6"
+    Entonces «Subir» no está disponible en el panel
+    Y la columna "Por hacer" tiene las tarjetas "PC-1", "PC-2", "PC-3", "PC-4" y "PC-6"
+    Cuando elige el estado "Hecho" en el panel
+    Y pulsa «Subir» en el panel
+    Entonces no se envía ninguna petición para mover una tarea
+
+  Escenario: La respuesta que llega con otra pestaña abierta se ve al volver al backlog
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Y que el servidor tarda en responder
+    Cuando abre el backlog del proyecto "PC"
+    Y suelta la fila "PC-4" en el backlog después de "PC-5"
+    Y pulsa la pestaña «Sprints»
+    Y llega la respuesta
+    Y pulsa la pestaña «Backlog»
+    Entonces la sección "Backlog" tiene las tareas "PC-5", "PC-4" y "PC-6"
+    Y ninguna fila espera la respuesta del servidor
+    Y puede arrastrar filas del backlog
+
+  Escenario: La respuesta que llega después de dejar el proyecto no lo bloquea
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Y que el servidor tarda en responder
+    Cuando abre el backlog del proyecto "PC"
+    Y suelta la fila "PC-4" en el backlog después de "PC-5"
+    Y vuelve a Mis proyectos
+    Y abre el backlog del proyecto "PC"
+    Entonces no puede arrastrar filas del backlog
+    Cuando llega la respuesta
+    Entonces puede arrastrar filas del backlog
+    Y la sección "Backlog" tiene las tareas "PC-5", "PC-4" y "PC-6"
+
+  Escenario: El panel abierto desde el backlog no ofrece «Subir» y «Bajar» de su columna
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el backlog del proyecto "PC"
+    Y abre la tarea "PC-5"
+    Entonces «Subir» no está disponible en el panel
+    Y «Bajar» no está disponible en el panel
+    Cuando pulsa «Bajar» en el panel
+    Entonces no se envía ninguna petición para mover una tarea
+    Cuando pulsa la pestaña «Tablero»
+    Y elige ver todas las tareas en el tablero
+    Entonces «Bajar» está disponible en el panel
+
   Escenario: Quien solo lee no arrastra filas ni tiene «Subir» y «Bajar»
     Dado que "sofia.g" ya inició sesión en el navegador
     Cuando abre el backlog del proyecto "PC"

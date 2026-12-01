@@ -12,6 +12,8 @@ Característica: Ordenar el backlog
   vecina tiene que estar en el mismo sitio que la tarea: en su sprint, o en
   el backlog si no tiene ninguno, en cualquier estado. Ordenar no cambia el
   estado, no sube la revisión ni cambia `updated_at`, y emite `IssueRanked`.
+  Las épicas y las subtareas no están en la vista del backlog: ni se ordenan
+  en ella ni son vecinas.
 
   Antecedentes:
     Dado que "marta" creó el proyecto "PC" con la plantilla Scrum en español
@@ -88,6 +90,31 @@ Característica: Ordenar el backlog
     Dado que "marta" creó el proyecto "WEB" con la plantilla Scrum en español
     Y que "marta" creó en el proyecto "WEB" una tarea de tipo tarea con el título "Montar el sitio"
     Cuando "luis" ordena en el backlog la tarea "PC-1" después de "WEB-1"
+    Entonces la operación se rechaza porque la tarea cambió mientras tanto
+    Y no se emite el evento "IssueRanked"
+
+  Escenario: Sin hueco entre la vecina y la siguiente, el rango está agotado
+    Dado que en el backlog del proyecto "PC" las tareas "PC-100" y "PC-101" no dejan hueco entre ellas
+    Cuando "luis" ordena en el backlog la tarea "PC-1" después de "PC-100"
+    Entonces la operación se rechaza porque el rango está agotado
+    Y la tarea "PC-1" está en la revisión 1
+    Y no se emite el evento "IssueRanked"
+
+  Escenario: Una épica o una subtarea no se ordenan en el backlog
+    Dado que "luis" creó en el proyecto "PC" una tarea de tipo épica con el título "Acceso"
+    Y que "luis" creó en el proyecto "PC" una tarea de tipo subtarea con el título "Firmar el paquete" y como padre la tarea "PC-1"
+    Cuando "luis" ordena en el backlog la tarea "PC-5" después de "PC-1"
+    Entonces la operación se rechaza porque la tarea no se ordena en el backlog
+    Cuando "luis" ordena en el backlog la tarea "PC-6" después de "PC-1"
+    Entonces la operación se rechaza porque la tarea no se ordena en el backlog
+    Y no se emite el evento "IssueRanked"
+
+  Escenario: Una épica o una subtarea no son vecinas en el backlog
+    Dado que "luis" creó en el proyecto "PC" una tarea de tipo épica con el título "Acceso"
+    Y que "luis" creó en el proyecto "PC" una tarea de tipo subtarea con el título "Firmar el paquete" y como padre la tarea "PC-1"
+    Cuando "luis" ordena en el backlog la tarea "PC-2" después de "PC-5"
+    Entonces la operación se rechaza porque la tarea cambió mientras tanto
+    Cuando "luis" ordena en el backlog la tarea "PC-2" antes de "PC-6"
     Entonces la operación se rechaza porque la tarea cambió mientras tanto
     Y no se emite el evento "IssueRanked"
 

@@ -218,8 +218,10 @@ pub trait IssueRepository {
     /// transaction. It resolves a requested neighbour among the issues of
     /// the project that are seen and asks
     /// [`IssueTransition::admits_neighbour`] whether it may be one, with
-    /// the issue as stored and the neighbour's status and sprint (in the
-    /// backlog view the neighbour is in the same sprint). It finds the contiguous
+    /// the issue as stored and what it read of the neighbour
+    /// ([`NeighbourFacts`](crate::domain::NeighbourFacts): its type,
+    /// status and sprint; in the backlog view the neighbour is a story, a
+    /// task or a bug in the same sprint). It finds the contiguous
     /// rank including deleted issues but excluding the issue being moved,
     /// and applies the calculated rank. It checks status retirement only
     /// when [`IssueTransition::changes_status`] is true. It stores the issue

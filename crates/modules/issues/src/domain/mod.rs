@@ -36,5 +36,7 @@ pub use references::{
 pub use release::SprintRelease;
 pub use retirement::{RetireAnswer, RetirementDecision, RetirementMark, StatusRetirement};
 pub use title::{IssueTitle, TitleViolation};
-pub use transition::{IssueTransition, NeighbourScope, Placement, rank_for};
+pub use transition::{
+    IssueTransition, NeighbourFacts, NeighbourScope, NotInPlan, Placement, rank_for,
+};
 pub use watcher::Watcher;

@@ -6,7 +6,9 @@ use super::ports::{
     SavedTransition, StatusInWorkflow, StorageError, WorkflowStatus,
 };
 use super::writers::may_write_now;
-use crate::domain::{AccountId, Creation, IssueId, OrganizationId, Placement, ProjectId};
+use crate::domain::{
+    AccountId, Creation, IssueId, NotInPlan, OrganizationId, Placement, ProjectId,
+};
 
 /// What a member of the project asks when they drag an issue in the backlog
 /// view (E6-4, D57): to place it next to another issue of its sprint, or of
@@ -28,6 +30,9 @@ pub enum RankIssueError {
     NotFound,
     /// No issue with that identifier in the project.
     IssueNotFound,
+    /// The issue is an epic or a subtask, which the backlog view does not
+    /// order (D57).
+    NotInPlan,
     /// The neighbour is not an issue of the same sprint (or of the backlog,
     /// like the issue) that is seen, or the issue changed status meanwhile:
     /// read them again (D54, D57).
@@ -114,16 +119,19 @@ where
             StatusInWorkflow::Offered(status) | StatusInWorkflow::Retiring(status) => status,
             StatusInWorkflow::Missing => return Err(RankIssueError::ChangedMeanwhile),
         };
-        let Some(reordering) = issue.reorder_in_plan(
-            &status,
-            command.placement,
-            Creation {
-                event_id: self.ids.generate(),
-                actor,
-                now: self.clock.now(),
-            },
-            self.ids.generate(),
-        ) else {
+        let Some(reordering) = issue
+            .reorder_in_plan(
+                &status,
+                command.placement,
+                Creation {
+                    event_id: self.ids.generate(),
+                    actor,
+                    now: self.clock.now(),
+                },
+                self.ids.generate(),
+            )
+            .map_err(|NotInPlan| RankIssueError::NotInPlan)?
+        else {
             let key = issue.key(&project_key);
             return Ok(KeyedIssue { issue, key });
         };

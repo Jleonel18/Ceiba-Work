@@ -1,6 +1,7 @@
 //! Test doubles: a fake system behind the `Gateway` port, the browser
 //! storage and the clipboard in memory.
 
+use ceiba_ui::screens::board::Board;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -1548,15 +1549,19 @@ impl Gateway for FakeServer {
             return Err(Self::code("not_allowed"));
         }
         let ranked = self.with_project_id(project, |found| {
-            let sprint = found
+            let stored = found
                 .issues
                 .iter()
                 .find(|stored| stored.id == *issue)
-                .ok_or_else(|| Self::code("issue_not_found"))?
-                .sprint
-                .clone();
+                .ok_or_else(|| Self::code("issue_not_found"))?;
+            // An epic or a subtask is not in the backlog view, neither as
+            // the issue nor as its neighbour (D57).
+            if !Board::listed_in_backlog(stored) {
+                return Err(Self::code("issue_not_in_backlog"));
+            }
+            let sprint = stored.sprint.clone();
             let new_rank = rank_next_to(&found.issues, issue, placement, |other| {
-                other.sprint == sprint
+                Board::listed_in_backlog(other) && other.sprint == sprint
             })?;
             let stored = found
                 .issues
