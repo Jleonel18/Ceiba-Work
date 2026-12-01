@@ -9,6 +9,7 @@
 
 mod backlog;
 mod comments;
+mod mvp;
 mod steps;
 mod support;
 mod watchers;

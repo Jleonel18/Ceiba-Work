@@ -2064,7 +2064,7 @@ async fn stored_workflow(world: &HttpWorld, key: &str) -> ceiba_workflow::domain
 }
 
 /// The identifier of the status with that exact name.
-async fn status_id_of(world: &HttpWorld, key: &str, name: &str) -> String {
+pub(crate) async fn status_id_of(world: &HttpWorld, key: &str, name: &str) -> String {
     stored_workflow(world, key)
         .await
         .statuses()
@@ -2801,9 +2801,13 @@ async fn edit_body(world: &mut HttpWorld, body: &str) -> String {
     for (placeholder, id) in ids {
         body = body.replace(&placeholder, &id);
     }
+    // Only the people the body names: a scenario may not have all three.
     for username in ["ana", "luis", "sara"] {
-        let id = account_id_text(world, username).await;
-        body = body.replace(&format!("<{username}>"), &id);
+        let placeholder = format!("<{username}>");
+        if body.contains(&placeholder) {
+            let id = account_id_text(world, username).await;
+            body = body.replace(&placeholder, &id);
+        }
     }
     // The sprints of the scenario: `<sprint Sprint 1>` (E6-2, D55).
     for (name, id) in world.sprint_ids.clone() {
@@ -3673,8 +3677,34 @@ async fn planned_issue(
     key: String,
     sprint: String,
 ) {
-    let list = Call::new(Method::GET, issues_path(world, &key));
-    let answer = send_from(world, &username, list).await;
+    plan_issue(world, &username, &issue_key, &key, &sprint).await;
+    let answer = last(world);
+    assert_eq!(answer.status, 200, "{}", answer.text);
+}
+
+/// The issues of the project as `username` reads them from the API.
+pub(crate) async fn list_issues(world: &mut HttpWorld, username: &str, key: &str) -> Vec<Value> {
+    let call = Call::new(Method::GET, issues_path(world, key));
+    let answer = send_from(world, username, call).await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+    answer.json.expect("a JSON body")["issues"]
+        .as_array()
+        .expect("a list of issues")
+        .clone()
+}
+
+/// Puts an issue in a sprint through the edit of its fields, as the form
+/// of the panel does (E6-2, D55), from the revision just read; the answer
+/// is the last one.
+pub(crate) async fn plan_issue(
+    world: &mut HttpWorld,
+    username: &str,
+    issue_key: &str,
+    key: &str,
+    sprint: &str,
+) {
+    let list = Call::new(Method::GET, issues_path(world, key));
+    let answer = send_from(world, username, list).await;
     let issue = answer.json.as_ref().expect("a list of issues")["issues"]
         .as_array()
         .expect("a list of issues")
@@ -3686,16 +3716,14 @@ async fn planned_issue(
         "revision": issue["revision"],
         "title": issue["title"],
         "parent_id": issue["parent_id"],
-        "sprint_id": sprint_id_of(world, &sprint),
+        "sprint_id": sprint_id_of(world, sprint),
     });
     let path = format!(
         "{}/{}",
-        issues_path(world, &key),
-        issue_id_of(world, &issue_key)
+        issues_path(world, key),
+        issue_id_of(world, issue_key)
     );
-    send_edit(world, &username, path, body.to_string()).await;
-    let answer = last(world);
-    assert_eq!(answer.status, 200, "{}", answer.text);
+    send_edit(world, username, path, body.to_string()).await;
 }
 
 fn sprint_id_of(world: &HttpWorld, name: &str) -> String {
