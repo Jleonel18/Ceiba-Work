@@ -1,6 +1,8 @@
+[English](architecture.md) · Español
+
 # Arquitectura de Ceiba Work
 
-Ceiba Work es un gestor de proyectos y tareas open source al estilo de Jira, escrito en Rust. Este documento fija la arquitectura antes de escribir código. El dominio está en [dominio.md](dominio.md) y el modelo de datos en [modelo-datos.md](modelo-datos.md).
+Ceiba Work es un gestor de proyectos y tareas open source al estilo de Jira, escrito en Rust. Este documento fija la arquitectura antes de escribir código. El dominio está en [domain.es.md](domain.es.md) y el modelo de datos en [data-model.es.md](data-model.es.md).
 
 ## Objetivos que mandan sobre el diseño
 
@@ -157,7 +159,7 @@ Los commits inteligentes (E12-5) no son reglas: el plugin de GitHub los interpre
 
 El mismo núcleo corre en todos; solo cambia el adaptador que implementa los puertos de repositorio. Por ahora solo hay dos motores: SQLite para el modo local y PostgreSQL para el servidor, sea autoalojado o en la nube. Otros motores se añadirían como adaptadores nuevos sin tocar el núcleo.
 
-Los dos motores comparten el mismo esquema lógico ([modelo-datos.md](modelo-datos.md)), con migraciones separadas por dialecto. El adaptador evita funciones propias de un solo motor; donde no se puede (tipos JSON, búsqueda de texto), la diferencia queda encerrada en el adaptador.
+Los dos motores comparten el mismo esquema lógico ([data-model.es.md](data-model.es.md)), con migraciones separadas por dialecto. El adaptador evita funciones propias de un solo motor; donde no se puede (tipos JSON, búsqueda de texto), la diferencia queda encerrada en el adaptador.
 
 ### Integridad y seguridad de los datos
 

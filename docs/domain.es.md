@@ -1,3 +1,5 @@
+[English](domain.md) · Español
+
 # Dominio de Ceiba Work
 
 Modelo de dominio derivado de las historias de usuario (Notion, página «Historias de Usuario»). Los nombres en código van en inglés; entre paréntesis, el término en español que usan las historias.
@@ -159,7 +161,7 @@ Esta tabla está en un único sitio, `Role::allows(ProjectAction)`, con una fila
 
 ### automation
 
-- **`AutomationRule`** — pertenece a un proyecto; disparador, condiciones y acciones. Se desactiva sola si depende de un plugin desinstalado. Ver [arquitectura.md](arquitectura.md).
+- **`AutomationRule`** — pertenece a un proyecto; disparador, condiciones y acciones. Se desactiva sola si depende de un plugin desinstalado. Ver [architecture.es.md](architecture.es.md).
 
 ## Diagrama de clases
 

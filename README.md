@@ -1,22 +1,24 @@
+English · [Español](README.es.md)
+
 # Ceiba Work
 
-Gestor de proyectos y tareas open source al estilo de Jira, escrito en Rust. Pensado para ser liviano y rápido, con tres formas de uso:
+An open source, Jira-style project and issue tracker written in Rust. Built to be light and fast, with three ways to use it:
 
-- **Escritorio en modo local**, sin servidor, con los datos en un archivo SQLite.
-- **Servidor para equipos**, autoalojado o en la nube, con PostgreSQL y cambios en tiempo real.
-- **Navegador**, como cliente del servidor.
+- **Desktop in local mode**, with no server, keeping the data in a SQLite file.
+- **Server for teams**, self-hosted or in the cloud, with PostgreSQL and real-time changes.
+- **Browser**, as a client of the server.
 
-Cada servidor aloja cuentas y organizaciones: una persona tiene una sola cuenta en el servidor y trabaja en las organizaciones a las que pertenece. Por ahora cada servidor tiene una sola organización; crear más llegará con la épica E18.
+Each server hosts accounts and organizations: a person has a single account on the server and works in the organizations they belong to. For now each server has a single organization; creating more will come with epic E18.
 
-GitHub, inteligencia artificial y correo se integran como plugins.
+GitHub, artificial intelligence and email are integrated as plugins.
 
-## Estado
+## Status
 
-Primeros sprints: workspace de Cargo y pruebas de aceptación (BDD), empezando por el backend. El diseño está en `docs/`.
+The MVP of the server is complete (sprints S1–S6): from the browser, a team signs in, creates a project, creates issues and moves them across a board within a sprint. Next comes local mode on the desktop (S7). Stories and sprints are in [docs/user-stories.md](docs/user-stories.md); the design is in `docs/`.
 
-## Arrancar el servidor
+## Running the server
 
-El servidor guarda en PostgreSQL y aplica las migraciones al arrancar. Para probarlo en tu equipo, con el PostgreSQL de desarrollo del repositorio:
+The server stores its data in PostgreSQL and applies the migrations on startup. To try it on your machine, with the repository's development PostgreSQL:
 
 ```bash
 docker compose up -d
@@ -26,21 +28,21 @@ docker compose up -d
 CEIBA_DATABASE_URL=postgres://ceiba:ceiba@localhost:54329/postgres CEIBA_INSECURE_COOKIES=1 cargo run -p ceiba-server
 ```
 
-La API queda en `http://127.0.0.1:8080/api/v1` (decisión D27). Variables de entorno:
+The API is served at `http://127.0.0.1:8080/api/v1` (decision D27). Environment variables:
 
-| Variable                    | Para qué                                                                                                                    | Por defecto       |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| `CEIBA_DATABASE_URL`        | Base PostgreSQL (`postgres://…`). Obligatoria; nunca se imprime.                                                            | —                 |
-| `CEIBA_LISTEN`              | Dirección y puerto en que escucha.                                                                                          | `127.0.0.1:8080`  |
-| `CEIBA_INSECURE_COOKIES`    | `1` quita `Secure` a la cookie de sesión. Solo para desarrollar sin HTTPS.                                                  | cookie `Secure`   |
-| `CEIBA_ALLOWED_ORIGINS`     | Orígenes, separados por comas, cuyas páginas pueden enviar cambios además del propio servidor.                              | ninguno           |
-| `CEIBA_CLIENT_IP_HEADER`    | Cabecera con la dirección del cliente que añade tu proxy (`X-Forwarded-For`). Solo si el servidor está detrás de ese proxy. | la de la conexión |
-| `CEIBA_MAX_PASSWORD_CHECKS` | Contraseñas que se comprueban a la vez (D28).                                                                               | una por núcleo    |
-| `CEIBA_WEB_DIR`             | Carpeta de la interfaz web ya compilada (`apps/web/dist`), que el servidor sirve en el mismo origen que la API (D31).       | solo la API       |
+| Variable                    | What for                                                                                                           | Default          |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------- |
+| `CEIBA_DATABASE_URL`        | PostgreSQL database (`postgres://…`). Required; never printed.                                                     | —                |
+| `CEIBA_LISTEN`              | Address and port to listen on.                                                                                     | `127.0.0.1:8080` |
+| `CEIBA_INSECURE_COOKIES`    | `1` removes `Secure` from the session cookie. Only for developing without HTTPS.                                   | `Secure` cookie  |
+| `CEIBA_ALLOWED_ORIGINS`     | Comma-separated origins whose pages may send changes, besides the server itself.                                   | none             |
+| `CEIBA_CLIENT_IP_HEADER`    | Header with the client's address added by your proxy (`X-Forwarded-For`). Only if the server is behind that proxy. | the connection's |
+| `CEIBA_MAX_PASSWORD_CHECKS` | Passwords checked at the same time (D28).                                                                          | one per core     |
+| `CEIBA_WEB_DIR`             | Folder of the built web interface (`apps/web/dist`), which the server serves on the same origin as the API (D31).  | the API only     |
 
-Un valor no válido detiene el servidor al arrancar con un mensaje que dice qué variable falla.
+An invalid value stops the server at startup with a message saying which variable is wrong.
 
-Para volver a la versión anterior tras una actualización sin restaurar una copia, se detienen todas las instancias y se deshacen, con la misma `CEIBA_DATABASE_URL`, todas las migraciones que la versión anterior no conoce, de la más reciente a la más antigua. Deshacer una migración borra lo escrito en lo que ella añadió (procedimiento en [docs/arquitectura.md](docs/arquitectura.md#actualizar-y-volver-atrás)). Por ejemplo, para volver a la versión anterior a E4-2:
+To go back to the previous release after an upgrade without restoring a backup, stop every instance and, with the same `CEIBA_DATABASE_URL`, undo every migration the previous release does not know, from the newest to the oldest. Undoing a migration deletes what was written in what it added (procedure in [docs/architecture.md](docs/architecture.md#upgrading-and-rolling-back)). For example, to go back to the release before E4-2:
 
 ```bash
 CEIBA_DATABASE_URL=postgres://… cargo run -p ceiba-server -- undo-migration 22
@@ -50,9 +52,9 @@ CEIBA_DATABASE_URL=postgres://… cargo run -p ceiba-server -- undo-migration 22
 CEIBA_DATABASE_URL=postgres://… cargo run -p ceiba-server -- undo-migration 21
 ```
 
-## Interfaz web
+## Web interface
 
-La interfaz está en Leptos, en modo CSR (D31), y se compila a WASM con [`trunk`](https://trunkrs.dev):
+The interface is written in Leptos, in CSR mode (D31), and compiled to WASM with [`trunk`](https://trunkrs.dev):
 
 ```bash
 rustup target add wasm32-unknown-unknown
@@ -66,16 +68,21 @@ cargo install trunk --locked
 (cd apps/web && trunk build --release)
 ```
 
-Después, arranca el servidor con `CEIBA_WEB_DIR=apps/web/dist` y abre `http://127.0.0.1:8080`. Para desarrollar con recarga automática, `trunk serve` en `apps/web` sirve la interfaz en `http://127.0.0.1:8081` y reenvía `/api/` al servidor.
+Then start the server with `CEIBA_WEB_DIR=apps/web/dist` and open `http://127.0.0.1:8080`. To develop with automatic reload, `trunk serve` in `apps/web` serves the interface at `http://127.0.0.1:8081` and forwards `/api/` to the server.
 
-## Documentación
+The interface is available in Spanish and English (E13-5).
 
-- [CONTRIBUTING.md](CONTRIBUTING.md) — cómo trabajar en el proyecto: ramas, commits y pull requests.
-- [docs/decisiones.md](docs/decisiones.md) — qué se decidió y por qué.
-- [docs/arquitectura.md](docs/arquitectura.md) — micro-kernel, módulos hexagonales y plugins.
-- [docs/dominio.md](docs/dominio.md) — vocabulario, roles y reglas del negocio.
-- [docs/modelo-datos.md](docs/modelo-datos.md) — diagramas entidad-relación.
+## Documentation
 
-## Licencia
+Every document is in English, with its Spanish version next to it (`*.es.md`). The Gherkin scenarios (`*.feature`) are written in Spanish.
 
-Ver [LICENSE](LICENSE).
+- [CONTRIBUTING.md](CONTRIBUTING.md) — how to work on the project: branches, commits and pull requests.
+- [docs/decisions.md](docs/decisions.md) — what was decided and why.
+- [docs/architecture.md](docs/architecture.md) — micro-kernel, hexagonal modules and plugins.
+- [docs/domain.md](docs/domain.md) — vocabulary, roles and business rules.
+- [docs/data-model.md](docs/data-model.md) — entity-relationship diagrams.
+- [docs/user-stories.md](docs/user-stories.md) — user stories, sprints and which ones are done.
+
+## License
+
+See [LICENSE](LICENSE).

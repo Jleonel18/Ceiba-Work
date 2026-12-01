@@ -1,49 +1,51 @@
-# Cómo contribuir a Ceiba Work
+English · [Español](CONTRIBUTING.es.md)
 
-Guía para quien se suma al equipo. Antes de escribir código, lee en este orden:
+# Contributing to Ceiba Work
 
-1. [docs/decisiones.md](docs/decisiones.md) — qué se decidió y por qué.
-2. [docs/arquitectura.md](docs/arquitectura.md) — cómo está organizado el sistema.
-3. [docs/dominio.md](docs/dominio.md) — el vocabulario y las reglas del negocio.
-4. [docs/modelo-datos.md](docs/modelo-datos.md) — las tablas.
+A guide for whoever joins the team. Before writing code, read in this order:
 
-Las historias de usuario están en Notion, página «Historias de Usuario». Cada una tiene un ID (`E4-1`) que se usa en ramas, commits y pull requests.
+1. [docs/decisions.md](docs/decisions.md) — what was decided and why.
+2. [docs/architecture.md](docs/architecture.md) — how the system is organized.
+3. [docs/domain.md](docs/domain.md) — the vocabulary and the business rules.
+4. [docs/data-model.md](docs/data-model.md) — the tables.
 
-## Ramas
+The user stories are in Notion, on the “Historias de Usuario” page (in Spanish). Each one has an ID (`E4-1`) that is used in branches, commits and pull requests.
 
-| Rama                         | Para qué                                                                 | Quién escribe en ella                                            |
-| ---------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------- |
-| `main`                       | Lo publicado y estable. Cada commit es una versión entregable.           | Nadie directamente; solo recibe `develop` al cerrar una entrega. |
-| `develop`                    | Integración del trabajo terminado del sprint.                            | Nadie directamente; solo recibe pull requests.                   |
-| `feature/<ID>-<descripcion>` | Una historia de usuario.                                                 | Quien toma la historia.                                          |
-| `fix/<descripcion>`          | Corrección de un error que está en `develop`.                            | Quien lo corrige.                                                |
-| `docs/<descripcion>`         | Solo documentación.                                                      | Quien la escribe.                                                |
-| `chore/<descripcion>`        | Tareas técnicas sin historia: configuración, dependencias, CI.           | Quien la hace.                                                   |
-| `hotfix/<descripcion>`       | Error urgente en `main`. Sale de `main` y vuelve a `main` y a `develop`. | Quien lo corrige.                                                |
+## Branches
 
-Las ramas de trabajo siempre salen de `develop` y vuelven a `develop`. Nombres en minúsculas y con guiones: `feature/E4-1-crear-tareas`.
+| Branch                       | What for                                                                         | Who writes to it                                                   |
+| ---------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `main`                       | What is released and stable. Every commit is a deliverable version.              | Nobody directly; it only receives `develop` when a release closes. |
+| `develop`                    | Integration of the sprint's finished work.                                       | Nobody directly; it only receives pull requests.                   |
+| `feature/<ID>-<descripcion>` | One user story.                                                                  | Whoever takes the story.                                           |
+| `fix/<descripcion>`          | Fix for a bug that is in `develop`.                                              | Whoever fixes it.                                                  |
+| `docs/<descripcion>`         | Documentation only.                                                              | Whoever writes it.                                                 |
+| `chore/<descripcion>`        | Technical tasks without a story: configuration, dependencies, CI.                | Whoever does it.                                                   |
+| `hotfix/<descripcion>`       | Urgent bug in `main`. Branches off `main` and goes back to `main` and `develop`. | Whoever fixes it.                                                  |
+
+Work branches always branch off `develop` and go back to `develop`. Names are lowercase with hyphens: `feature/E4-1-crear-tareas`.
 
 ```mermaid
 gitGraph
-  commit id: "inicial"
+  commit id: "initial"
   branch develop
   checkout develop
   branch feature/E4-1-crear-tareas
-  commit id: "agregado Issue"
-  commit id: "caso de uso"
+  commit id: "Issue aggregate"
+  commit id: "use case"
   checkout develop
   merge feature/E4-1-crear-tareas
   branch feature/E4-3-cambiar-estado
-  commit id: "transiciones"
+  commit id: "transitions"
   checkout develop
   merge feature/E4-3-cambiar-estado
   checkout main
   merge develop tag: "v0.1.0"
 ```
 
-## Paso a paso para una historia
+## Step by step for a story
 
-Actualiza `develop` y crea tu rama desde ahí:
+Update `develop` and create your branch from there:
 
 ```bash
 git switch develop
@@ -57,71 +59,71 @@ git pull
 git switch -c feature/E4-1-crear-tareas
 ```
 
-Trabaja y haz commits pequeños. Cuando termines, sube la rama:
+Work and make small commits. When you finish, push the branch:
 
 ```bash
 git push -u origin feature/E4-1-crear-tareas
 ```
 
-Abre un pull request **hacia `develop`** (no hacia `main`). Si `develop` avanzó mientras trabajabas, tráelo a tu rama antes de pedir revisión:
+Open a pull request **into `develop`** (not into `main`). If `develop` moved ahead while you were working, bring it into your branch before asking for review:
 
 ```bash
 git merge develop
 ```
 
-Después de que se fusione el pull request, borra la rama.
+After the pull request is merged, delete the branch.
 
-## Metodología: BDD
+## Methodology: BDD
 
-Cada historia sigue tres pasos, en iteraciones pequeñas que se revisan antes de continuar (decisión D16):
+Each story follows three steps, in small iterations that are reviewed before continuing (decision D16):
 
-1. **Escenarios.** Se escriben en Gherkin, en español, en `crates/modules/<módulo>/tests/features/<ID>-<descripcion>.feature`, con el ID de la historia como etiqueta (`@E1-1`).
-2. **Rojo.** Se escriben las definiciones de pasos contra los casos de uso y se comprueba que fallan.
-3. **Verde.** Se escribe el código mínimo que hace pasar los escenarios.
+1. **Scenarios.** They are written in Gherkin, in Spanish, in `crates/modules/<módulo>/tests/features/<ID>-<descripcion>.feature`, with the story ID as a tag (`@E1-1`).
+2. **Red.** The step definitions are written against the use cases, and you check that they fail.
+3. **Green.** The minimal code that makes the scenarios pass is written.
 
-Para ejecutar los escenarios de un módulo:
+To run a module's scenarios:
 
 ```bash
 cargo test -p ceiba-identity --test bdd
 ```
 
-Lo que una historia añade fuera de un módulo sigue la misma nomenclatura en la carpeta `tests/features/` de su crate. Los escenarios de la API viven en `crates/adapters/http/tests/features/` y se ejecutan contra la API real con adaptadores en memoria (decisión D27):
+What a story adds outside a module follows the same naming in its crate's `tests/features/` folder. The API scenarios live in `crates/adapters/http/tests/features/` and run against the real API with in-memory adapters (decision D27):
 
 ```bash
 cargo test -p ceiba-http --test bdd
 ```
 
-## Pruebas de humo y trazabilidad
+## Smoke tests and traceability
 
-Lo que los escenarios no ven (que la página no se desplace de lado en un teléfono, arrastrar con el ratón o con el dedo, el servidor real sobre PostgreSQL) lo comprueban las pruebas de humo de `apps/web/smoke/`, con Playwright, sobre la interfaz ya construida (decisiones D34 y D58). Cada una funda su propia organización, así que necesita una base nueva y vacía:
+What the scenarios don't see (that the page doesn't scroll sideways on a phone, dragging with the mouse or with a finger, the real server on PostgreSQL) is checked by the smoke tests in `apps/web/smoke/`, with Playwright, against the built interface (decisions D34 and D58). Each one founds its own organization, so it needs a new, empty database:
 
 ```bash
 (cd apps/web && trunk build)
 ```
 
 ```bash
-CEIBA_DATABASE_URL=postgres://ceiba:ceiba@localhost:54329/<base nueva> CEIBA_LISTEN=127.0.0.1:8080 \
+CEIBA_DATABASE_URL=postgres://ceiba:ceiba@localhost:54329/<new database> CEIBA_LISTEN=127.0.0.1:8080 \
   CEIBA_WEB_DIR=apps/web/dist CEIBA_INSECURE_COOKIES=1 cargo run -p ceiba-server
 ```
 
 ```bash
-node apps/web/smoke/mvp.js <carpeta para las capturas>
+node apps/web/smoke/mvp.js <folder for the screenshots>
 ```
 
-| Prueba       | Qué recorre                                                                                                                                     |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mvp.js`     | El MVP solo por la interfaz, en español e inglés, en ordenador y teléfono; fundar y la segunda persona, solo en español y en ordenador (E13-3). |
-| `cuentas.js` | Cuentas, organización, miembros y código del proyecto (E1, E3, E13-5).                                                                          |
-| `issues.js`  | Crear, mover, comentar, observar y eliminar tareas (E4).                                                                                        |
-| `board.js`   | El tablero: columnas, tarjetas arrastradas, sprints (E5-1, E5-4, E6-1).                                                                         |
-| `sprints.js` | Planificar, iniciar y cerrar un sprint, con la reacción que mueve lo pendiente (E6-2, E6-3).                                                    |
-| `backlog.js` | Ordenar el backlog (E6-4).                                                                                                                      |
+| Test         | What it walks through                                                                                                                                     |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mvp.js`     | The MVP through the interface only, in Spanish and English, on desktop and phone; founding and the second person, only in Spanish and on desktop (E13-3). |
+| `cuentas.js` | Accounts, organization, members and project code (E1, E3, E13-5).                                                                                         |
+| `issues.js`  | Creating, moving, commenting on, watching and deleting issues (E4).                                                                                       |
+| `board.js`   | The board: columns, dragged cards, sprints (E5-1, E5-4, E6-1).                                                                                            |
+| `sprints.js` | Planning, starting and closing a sprint, with the reaction that moves what is pending (E6-2, E6-3).                                                       |
+| `backlog.js` | Ordering the backlog (E6-4).                                                                                                                              |
 
-Todavía no corren en CI. Lo que sí corre con `cargo test --workspace` es la prueba de trazabilidad (`apps/web/tests/mvp_traceability.rs`): falla si una historia del MVP no tiene escenarios con su etiqueta en un módulo, en la API o en la interfaz, o una prueba de humo que diga que la recorre en la línea `// Covers:` de su comentario inicial. Al añadir una historia del MVP, añade sus escenarios en cada capa y su ID en la línea `// Covers:` de la prueba de humo que la recorre.
+They don't run in CI yet. What does run with `cargo test --workspace` is the traceability test (`apps/web/tests/mvp_traceability.rs`): it fails if an MVP story has no scenarios with its tag in a module, in the API or in the interface, or no smoke test that says it walks through it in the `// Covers:` line of its opening comment. When you add an MVP story, add its scenarios in each layer and its ID to the `// Covers:` line of the smoke test that walks through it.
 
 ## Commits
 
-Formato [Conventional Commits](https://www.conventionalcommits.org/), en inglés, con el ID de la historia al final:
+[Conventional Commits](https://www.conventionalcommits.org/) format, in English, with the story ID at the end:
 
 ```
 feat(issues): create issue aggregate (E4-1)
@@ -129,34 +131,35 @@ fix(workflow): reject deleting a status with issues (E5-1)
 docs: explain branching model
 ```
 
-Tipos: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`. El ámbito entre paréntesis es el módulo (`issues`, `projects`, `kernel`…).
+Types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`. The scope in parentheses is the module (`issues`, `projects`, `kernel`…).
 
 ## Pull requests
 
-- Uno por historia. Si la historia es grande, divídela en varios pull requests que tengan sentido por separado.
-- El título sigue el formato de los commits. La descripción dice qué historia resuelve y cómo probarlo.
-- Al menos una persona distinta del autor lo revisa antes de fusionar.
-- Si el cambio contradice un documento de `docs/`, el mismo pull request actualiza el documento.
+- One per story. If the story is large, split it into several pull requests that make sense on their own.
+- The title follows the commit format. The description says which story it resolves and how to test it.
+- At least one person other than the author reviews it before merging.
+- If the change contradicts a document in `docs/`, the same pull request updates the document.
+- A change to a document updates its English (`<name>.md`) and Spanish (`<name>.es.md`) versions in the same pull request, with the same content.
 
-## Reglas de arquitectura que revisa quien revisa
+## Architecture rules the reviewer checks
 
-- El dominio no importa nada de entrada/salida (base de datos, HTTP, sistema de archivos).
-- Un módulo no importa el dominio de otro; se comunican por eventos o por puertos de consulta.
-- Los permisos se comprueban en el caso de uso, no en la interfaz.
-- Toda función nueva funciona en SQLite y en PostgreSQL.
-- Todo cambio de estado emite un evento de dominio.
-- Se usan los términos de [docs/dominio.md](docs/dominio.md), sin sinónimos.
+- The domain imports nothing from input/output (database, HTTP, file system).
+- A module does not import another module's domain; they communicate through events or query ports.
+- Permissions are checked in the use case, not in the interface.
+- Every new feature works on SQLite and on PostgreSQL.
+- Every state change emits a domain event.
+- The terms from [docs/domain.md](docs/domain.md) are used, without synonyms.
 
-El detalle está en [docs/arquitectura.md](docs/arquitectura.md).
+The details are in [docs/architecture.md](docs/architecture.md).
 
-## Cambiar una decisión
+## Changing a decision
 
-Las decisiones de [docs/decisiones.md](docs/decisiones.md) no son intocables, pero no se cambian en silencio. Para cambiar una, abre un pull request que edite ese documento explicando el motivo, y espera el acuerdo del equipo antes de tocar el código.
+The decisions in [docs/decisions.md](docs/decisions.md) are not set in stone, but they are not changed silently. To change one, open a pull request that edits that document explaining the reason, and wait for the team's agreement before touching the code.
 
-## Integración continua
+## Continuous integration
 
-En cada pull request hacia `develop`, y otra vez cuando se fusiona, GitHub Actions ejecuta [`.github/workflows/ci.yml`](.github/workflows/ci.yml): `cargo fmt --check`, `cargo clippy` con `-D warnings` y `cargo test --workspace`, con un PostgreSQL de servicio para que también corran las pruebas de ese motor. Un pull request no debería fusionarse con el pipeline en rojo. También se puede lanzar a mano desde la pestaña «Actions». CodeRabbit sigue revisando los pull requests hacia `develop` como antes ([`.coderabbit.yaml`](.coderabbit.yaml)).
+On every pull request into `develop`, and again when it is merged, GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml): `cargo fmt --check`, `cargo clippy` with `-D warnings` and `cargo test --workspace`, with a PostgreSQL service so that the tests for that engine also run. A pull request should not be merged with the pipeline red. It can also be triggered by hand from the “Actions” tab. CodeRabbit keeps reviewing pull requests into `develop` as before ([`.coderabbit.yaml`](.coderabbit.yaml)).
 
-## Pendiente de acordar
+## Pending agreement
 
-- Protección de las ramas `main` y `develop`.
+- Protection of the `main` and `develop` branches.

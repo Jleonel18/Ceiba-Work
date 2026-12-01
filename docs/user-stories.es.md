@@ -1,3 +1,5 @@
+[English](user-stories.md) · Español
+
 # Historias de usuario
 
 Copia de trabajo de las historias de usuario. **La fuente de verdad es Notion**: página [Historias de Usuario](https://app.notion.com/p/4104345fddd98036971fda297db1437b), dentro de «Jira Open Source». Si las dos difieren, manda Notion: actualiza este archivo en el mismo cambio que lo note.
@@ -6,7 +8,7 @@ Copia de trabajo de las historias de usuario. **La fuente de verdad es Notion**:
 
 - Cita siempre el ID de la historia (`E4-3`) en ramas, commits, pull requests y escenarios.
 - La columna «Hecha» marca las historias fusionadas en `develop` con todos sus escenarios en verde.
-- Cómo se trabaja cada historia (BDD, ramas, commits): [CONTRIBUTING.md](../CONTRIBUTING.md) y decisión D16 de [decisiones.md](decisiones.md).
+- Cómo se trabaja cada historia (BDD, ramas, commits): [CONTRIBUTING.es.md](../CONTRIBUTING.es.md) y decisión D16 de [decisions.es.md](decisions.es.md).
 - La columna «Sprint» dice en qué sprint del MVP se hace cada historia (decisión D23). «parcial» significa que en ese sprint solo entra una parte, y el resto queda para después del MVP. «—» quiere decir que la historia no entra en el MVP.
 
 ## MVP y sprints

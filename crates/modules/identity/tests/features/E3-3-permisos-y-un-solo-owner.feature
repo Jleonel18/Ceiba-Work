@@ -6,7 +6,7 @@ Característica: La organización rechaza lo que el rol no permite y tiene un so
   y que haya exactamente un owner en cada organización.
 
   Lo que cada rol puede hacer en una organización está en un único sitio,
-  la tabla de `OrganizationRole::allows` (docs/dominio.md), y cada caso de
+  la tabla de `OrganizationRole::allows` (docs/domain.es.md), y cada caso de
   uso autoriza con ella. El owner nace al fundar la organización, no se le
   expulsa y solo deja de serlo transfiriendo la propiedad (E18-5), así que
   ninguna organización se queda sin owner ni tiene dos. Los permisos dentro

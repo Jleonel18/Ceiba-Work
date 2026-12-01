@@ -6,7 +6,7 @@ Característica: El sistema rechaza lo que el papel de alguien no permite
   y que siempre quede al menos un admin en cada proyecto.
 
   Lo que cada papel puede hacer en un proyecto está en un único sitio, la
-  tabla de `Role::allows` (docs/dominio.md). Los demás módulos (tareas,
+  tabla de `Role::allows` (docs/domain.es.md). Los demás módulos (tareas,
   flujo, sprints) no la copian: preguntan a este con `CheckProjectPermission`
   y reciben «puede», «no tiene permiso» o «no se encuentra». Como en E2-2,
   quien no es miembro del proyecto no averigua si existe. El papel solo
