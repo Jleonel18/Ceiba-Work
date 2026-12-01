@@ -23,6 +23,9 @@
 //   node apps/web/smoke/backlog.js <folder for the screenshots>
 //
 // It founds the organization itself, so it runs once per database.
+//
+// The stories it walks, read by `apps/web/tests/mvp_traceability.rs` (D58):
+// Covers: E6-4
 const { chromium } = require('playwright');
 
 const BASE = process.env.CEIBA_SMOKE_BASE || 'http://127.0.0.1:8080';

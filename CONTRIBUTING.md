@@ -91,6 +91,34 @@ Lo que una historia añade fuera de un módulo sigue la misma nomenclatura en la
 cargo test -p ceiba-http --test bdd
 ```
 
+## Pruebas de humo y trazabilidad
+
+Lo que los escenarios no ven (que la página no se desplace de lado en un teléfono, arrastrar con el ratón o con el dedo, el servidor real sobre PostgreSQL) lo comprueban las pruebas de humo de `apps/web/smoke/`, con Playwright, sobre la interfaz ya construida (decisiones D34 y D58). Cada una funda su propia organización, así que necesita una base nueva y vacía:
+
+```bash
+(cd apps/web && trunk build)
+```
+
+```bash
+CEIBA_DATABASE_URL=postgres://ceiba:ceiba@localhost:54329/<base nueva> CEIBA_LISTEN=127.0.0.1:8080 \
+  CEIBA_WEB_DIR=apps/web/dist CEIBA_INSECURE_COOKIES=1 cargo run -p ceiba-server
+```
+
+```bash
+node apps/web/smoke/mvp.js <carpeta para las capturas>
+```
+
+| Prueba       | Qué recorre                                                                                                                                     |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mvp.js`     | El MVP solo por la interfaz, en español e inglés, en ordenador y teléfono; fundar y la segunda persona, solo en español y en ordenador (E13-3). |
+| `cuentas.js` | Cuentas, organización, miembros y código del proyecto (E1, E3, E13-5).                                                                          |
+| `issues.js`  | Crear, mover, comentar, observar y eliminar tareas (E4).                                                                                        |
+| `board.js`   | El tablero: columnas, tarjetas arrastradas, sprints (E5-1, E5-4, E6-1).                                                                         |
+| `sprints.js` | Planificar, iniciar y cerrar un sprint, con la reacción que mueve lo pendiente (E6-2, E6-3).                                                    |
+| `backlog.js` | Ordenar el backlog (E6-4).                                                                                                                      |
+
+Todavía no corren en CI. Lo que sí corre con `cargo test --workspace` es la prueba de trazabilidad (`apps/web/tests/mvp_traceability.rs`): falla si una historia del MVP no tiene escenarios con su etiqueta en un módulo, en la API o en la interfaz, o una prueba de humo que diga que la recorre en la línea `// Covers:` de su comentario inicial. Al añadir una historia del MVP, añade sus escenarios en cada capa y su ID en la línea `// Covers:` de la prueba de humo que la recorre.
+
 ## Commits
 
 Formato [Conventional Commits](https://www.conventionalcommits.org/), en inglés, con el ID de la historia al final:

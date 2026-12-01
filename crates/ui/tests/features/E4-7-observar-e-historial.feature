@@ -1,5 +1,5 @@
 # language: es
-@E4-7
+@E4-7 @E13-3
 Característica: Observar una tarea y ver su historial desde el panel
   Como miembro del proyecto
   quiero observar una tarea y consultar sus cambios en el panel lateral.

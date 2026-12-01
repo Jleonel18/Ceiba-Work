@@ -143,6 +143,25 @@ fn shows_card(world: &mut UiWorld, key: String) {
     assert!(board(world).shows(issue));
 }
 
+#[then(regex = r#"^el tablero no muestra la tarjeta "([^"]*)"$"#)]
+fn hides_card(world: &mut UiWorld, key: String) {
+    let issue = issue(world, &key);
+    assert!(!board(world).shows(issue));
+}
+
+#[when(
+    regex = r#"^otra persona crea en el proyecto "([^"]*)" el sprint "([^"]*)" y planifica en él la tarea "([^"]*)"$"#
+)]
+fn sprint_created_elsewhere(world: &mut UiWorld, key: String, name: String, issue: String) {
+    crate::sprints::add_sprint(&world.server, &key, name.clone(), None, None, None);
+    issue_in_sprint(world, key, issue, name);
+}
+
+#[when("el tablero vuelve a leer las tareas")]
+async fn issues_read_again(world: &mut UiWorld) {
+    world.send(Msg::RetryIssuesPressed).await;
+}
+
 #[then(regex = r#"^la tarjeta "([^"]*)" no tiene sprint$"#)]
 fn card_without_sprint(world: &mut UiWorld, key: String) {
     let issue = issue(world, &key);
@@ -323,7 +342,9 @@ fn sprint_gone(world: &mut UiWorld, name: String) {
     assert!(sprints.iter().all(|sprint| sprint.name != name));
 }
 
-#[then(regex = r#"^en el tablero la tarea "([^"]*)" está en el sprint "([^"]*)"$"#)]
+/// The sprint of the issue as the board read it, whether or not the board
+/// shows its card (D58).
+#[then(regex = r#"^la tarea "([^"]*)" leída por el tablero está en el sprint "([^"]*)"$"#)]
 fn board_issue_in_sprint(world: &mut UiWorld, key: String, name: String) {
     let sprint = sprint_named(world, &name);
     assert_eq!(issue(world, &key).sprint.as_deref(), Some(sprint.as_str()));

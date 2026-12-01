@@ -52,6 +52,7 @@ Característica: Ver y regenerar el código del equipo desde la interfaz web
     Y ve el código del equipo "H4NP-7WQC-3MXE"
     Y no se envía ninguna petición para regenerar el código del equipo
 
+  @E3-3
   Escenario: Un miembro no ve el código del equipo
     Dado que "sofia.g" ya inició sesión en el navegador
     Cuando abre la pestaña Organización

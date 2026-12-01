@@ -10,12 +10,15 @@
 // deleting from the panel (E4-8, D48) asks first, refuses an issue with
 // children and makes a card go for good, and that watching an issue and its
 // history (E4-7, D50) work: the watcher count and the toggle, kept after a
-// reload, and the history tab with the creation, the move and the comment,
-// with times shown in local format.
+// reload, a comment with Markdown (E4-4, D49), and the history tab with the
+// creation, the move and the comment, with times shown in local format.
 //
 // Needs a server on a new, empty database, serving the built interface, as
 // `board.js` does (see there); it founds the organization itself, so it runs
 // once per database.
+//
+// The stories it walks, read by `apps/web/tests/mvp_traceability.rs` (D58):
+// Covers: E4-1, E4-3, E4-4, E4-7, E4-8
 const { chromium } = require('playwright');
 
 const BASE = 'http://127.0.0.1:8080';

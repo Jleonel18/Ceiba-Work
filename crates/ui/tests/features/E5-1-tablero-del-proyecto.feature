@@ -297,6 +297,7 @@ Característica: Configurar el flujo desde el tablero del proyecto
 
   # --- Cuando algo cambia por debajo ---
 
+  @E3-3
   Escenario: Si a alguien le quitan el papel de admin, el tablero se recarga sin controles
     Dado que "lucia.m" ya inició sesión en el navegador
     Y que el servidor rechaza el siguiente cambio del flujo con "not_allowed"

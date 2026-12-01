@@ -37,6 +37,7 @@ Característica: Ver y regenerar el código del proyecto desde la interfaz web
     Cuando confirma regenerar el código
     Entonces ve el código del proyecto "M3WX-7QPT-2KRD"
 
+  @E3-3
   Escenario: Un miembro no ve el código del proyecto
     Dado que "pedro.r" ya inició sesión en el navegador
     Cuando abre el proyecto "PC"

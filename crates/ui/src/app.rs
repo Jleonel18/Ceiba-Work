@@ -94,7 +94,7 @@ pub enum Screen {
 /// Names one attempt of a call. The calls run at the same time and their
 /// answers may arrive in any order, so an answer only counts while its
 /// attempt is still the one the screen waits for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Ticket(u64);
 
 /// Something the person did, or the answer to a command.

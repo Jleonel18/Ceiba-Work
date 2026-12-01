@@ -62,6 +62,7 @@ impl App {
             return Vec::new();
         };
         page.sprints_loading = None;
+        let read = answer.is_ok();
         // A list already shown stays when reading it again fails, as the
         // issues of the board do: the names of the sprints and the board's
         // filter keep working (E6-2, D55).
@@ -72,7 +73,8 @@ impl App {
         }
         // The board shows the issues of the active sprint (E6-2, D55). A
         // failed read keeps the one the board knew.
-        if let Loadable::Loaded(sprints) = &page.sprints {
+        let mut newly_closed = Vec::new();
+        if let (true, Loadable::Loaded(sprints)) = (read, &page.sprints) {
             page.board.active_sprint = sprints
                 .iter()
                 .find(|sprint| sprint.state == SprintState::Active)
@@ -80,6 +82,13 @@ impl App {
                     id: sprint.id.clone(),
                     name: sprint.name.clone(),
                 });
+            // The board leaves out the issues of the closed sprints (D58).
+            let open = sprints
+                .iter()
+                .filter(|sprint| sprint.state != SprintState::Closed)
+                .map(|sprint| sprint.id.clone())
+                .collect();
+            newly_closed = page.board.sprints_read(ticket, open);
         }
         if let (Some(form), Loadable::Loaded(sprints)) = (page.sprint_form.as_mut(), &page.sprints)
             && form.notice == Some(SprintFormNotice::ChangedMeanwhile)
@@ -89,6 +98,20 @@ impl App {
                 form.reconcile(now);
             } else {
                 form.notice = Some(SprintFormNotice::Unexpected);
+            }
+        }
+        // A sprint closed meanwhile, here or elsewhere, whose unfinished
+        // issues the board still has in it: they are left out until the
+        // server moves them, so the issues are read again until it has (D56,
+        // D58). A wait already on its way goes on.
+        if page.board.released.is_none()
+            && let Some(sprint) = newly_closed
+                .into_iter()
+                .find(|sprint| page.board.awaits_release(sprint))
+        {
+            page.board.released = Some((sprint, 0));
+            if page.board.issues_loading.is_none() && page.board.release_wait.is_none() {
+                return self.load_issues();
             }
         }
         Vec::new()
@@ -337,7 +360,7 @@ impl App {
         if may_be_closed
             && let (Some(sprint), Some(page)) = (closed_sprint, self.project_page_mut())
         {
-            page.board.released = Some((sprint, super::issues::RELEASE_READS));
+            page.board.released = Some((sprint, 0));
         }
         let notice = match &answer {
             Ok(_) => None,

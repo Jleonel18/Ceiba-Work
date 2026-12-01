@@ -1,5 +1,5 @@
 # language: es
-@E6-2
+@E6-2 @E13-3
 Característica: Iniciar un sprint mediante la API
   Como miembro del proyecto
   quiero iniciar un sprint planificado por HTTP.

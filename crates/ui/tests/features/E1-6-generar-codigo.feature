@@ -63,6 +63,7 @@ Característica: Generar un código de un solo uso para un miembro
     Y la fila de "andres.v" no tiene acciones
     Y la fila de "pedro.r" tiene acciones
 
+  @E3-3
   Escenario: Un miembro no ve acciones en ninguna fila
     Dado que "sofia.g" ya inició sesión en el navegador
     Cuando abre la pestaña Organización

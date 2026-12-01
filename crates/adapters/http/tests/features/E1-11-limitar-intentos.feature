@@ -1,5 +1,5 @@
 # language: es
-@E1-11
+@E1-11 @E13-3
 Característica: Limitar los intentos desde el navegador
   Como sistema
   quiero limitar los intentos de inicio de sesión y las peticiones sin sesión
