@@ -21,6 +21,7 @@ pub fn route(path: &str) -> Route {
         None if !rest.is_empty() => Route::Project(ProjectId(rest.to_owned())),
         Some((id, "members")) if !id.is_empty() => Route::ProjectMembers(ProjectId(id.to_owned())),
         Some((id, "sprints")) if !id.is_empty() => Route::ProjectSprints(ProjectId(id.to_owned())),
+        Some((id, "backlog")) if !id.is_empty() => Route::ProjectBacklog(ProjectId(id.to_owned())),
         _ => Route::Projects,
     }
 }
@@ -37,6 +38,7 @@ pub fn path(route: &Route) -> String {
         Route::Project(project) => format!("/projects/{}", project.0),
         Route::ProjectMembers(project) => format!("/projects/{}/members", project.0),
         Route::ProjectSprints(project) => format!("/projects/{}/sprints", project.0),
+        Route::ProjectBacklog(project) => format!("/projects/{}/backlog", project.0),
     }
 }
 
@@ -128,6 +130,7 @@ mod tests {
             Route::Organization,
             Route::ProjectMembers(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
             Route::ProjectSprints(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
+            Route::ProjectBacklog(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
         ] {
             assert_eq!(super::route(&path(&route)), route);
         }

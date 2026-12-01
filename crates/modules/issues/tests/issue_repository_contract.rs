@@ -455,3 +455,34 @@ fn a_release_to_a_closed_sprint_goes_to_the_backlog() {
         &InMemoryIssueRepository::new(),
     ));
 }
+
+#[test]
+fn a_backlog_reordering_ignores_the_status_of_the_neighbour() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(
+        contract::a_backlog_reordering_ignores_the_status_of_the_neighbour(
+            &repository,
+            stored_event_ids(&repository),
+        ),
+    );
+}
+
+#[test]
+fn a_backlog_reordering_next_to_a_planned_issue_is_stale() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(
+        contract::a_backlog_reordering_next_to_a_planned_issue_is_stale(
+            &repository,
+            stored_event_ids(&repository),
+        ),
+    );
+}
+
+#[test]
+fn a_sprint_reordering_stays_inside_its_sprint() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(contract::a_sprint_reordering_stays_inside_its_sprint(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}

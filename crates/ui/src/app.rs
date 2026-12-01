@@ -44,6 +44,8 @@ pub enum Route {
     ProjectMembers(ProjectId),
     /// A project, on its sprints (E6-1).
     ProjectSprints(ProjectId),
+    /// A project, on its backlog view (E6-4, D57).
+    ProjectBacklog(ProjectId),
     /// «Mi cuenta» (E1-3, E1-4).
     Account,
     /// The tab «Organización» (E1-5 to E1-8).
@@ -193,6 +195,16 @@ pub enum Msg {
     /// «Subir» and «Bajar» in the panel of an issue (E5-4, D54).
     MoveUpPressed,
     MoveDownPressed,
+    /// A row dropped in the backlog view (E6-4, D57): in the gap `gap`
+    /// among the rows of its own section, counted without the one dragged
+    /// (0 is above the first one).
+    BacklogRowDropped {
+        issue: IssueId,
+        gap: usize,
+    },
+    /// «Subir» and «Bajar» of a row of the backlog view (E6-4, D57).
+    BacklogMoveUpPressed(IssueId),
+    BacklogMoveDownPressed(IssueId),
     /// «Eliminar» in the panel, its confirmation and its cancel (E4-8).
     IssueDeletePressed,
     IssueDeleteConfirmed,
@@ -418,6 +430,9 @@ pub enum Command {
         StatusId,
         Placement,
     ),
+    /// Orders the issue in the backlog view, next to an issue of its own
+    /// section (E6-4, D57); answered with [`Msg::IssueMoved`].
+    RankIssue(Ticket, OrganizationId, ProjectId, IssueId, Placement),
     /// Deletes the issue (E4-8).
     DeleteIssue(Ticket, OrganizationId, ProjectId, IssueId),
     /// Reads the comments of an issue (E4-4, D49).
@@ -851,6 +866,9 @@ impl App {
             Msg::IssueStatusChosen(status) => self.move_issue(status),
             Msg::IssueMoved(ticket, answer) => self.issue_moved(ticket, answer),
             Msg::CardDropped { issue, to, gap } => self.drop_card(issue, to, gap),
+            Msg::BacklogRowDropped { issue, gap } => self.drop_backlog_row(issue, gap),
+            Msg::BacklogMoveUpPressed(issue) => self.move_backlog_row(issue, false),
+            Msg::BacklogMoveDownPressed(issue) => self.move_backlog_row(issue, true),
             Msg::MoveUpPressed => self.move_issue_within(false),
             Msg::MoveDownPressed => self.move_issue_within(true),
             Msg::IssueDeletePressed => self.ask_to_delete_issue(),
@@ -1064,7 +1082,8 @@ impl App {
             }
             Route::Project(project)
             | Route::ProjectMembers(project)
-            | Route::ProjectSprints(project) => {
+            | Route::ProjectSprints(project)
+            | Route::ProjectBacklog(project) => {
                 let ticket = self.ticket();
                 self.opening = Some(ticket);
                 self.screen = Screen::Project(ProjectView::Loading(project.clone()));

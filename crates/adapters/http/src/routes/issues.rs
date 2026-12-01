@@ -7,7 +7,7 @@ use axum::extract::State;
 use axum::http::{HeaderName, StatusCode};
 use ceiba_issues::application::{
     CreateIssue, CreateIssueCommand, DeleteIssue, EditIssue, EditIssueCommand, KeyedIssue,
-    ListIssues, SprintChoice, TransitionIssue, TransitionIssueCommand,
+    ListIssues, RankIssue, RankIssueCommand, SprintChoice, TransitionIssue, TransitionIssueCommand,
 };
 use ceiba_issues::domain::Placement;
 use serde::{Deserialize, Serialize};
@@ -303,6 +303,55 @@ pub(crate) async fn transition<P: IssuePorts>(
     )
     .await?;
     Ok(([session::no_store()], Json(IssueResponse::from(&moved))))
+}
+
+/// An order of an issue in the backlog view (E6-4, D57): exactly one
+/// neighbour, the issue above it in its section (`after`) or the one below
+/// it, when it falls at the top (`before`).
+#[derive(Deserialize)]
+pub(crate) struct RankIssueRequest {
+    /// Read as text so that one that is not a UUID is answered after the
+    /// permission: as a neighbour that is not there, `changed_meanwhile`.
+    after: Option<String>,
+    before: Option<String>,
+}
+
+/// `PUT /organizations/{org}/projects/{project}/issues/{issue}/rank`
+/// (E6-4, D57): orders the issue next to another of its sprint, or of the
+/// backlog, and answers it as it was stored. Its status and revision do not
+/// change.
+pub(crate) async fn rank<P: IssuePorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams((organization, project, issue)): PathParams<(String, String, String)>,
+    JsonBody(request): JsonBody<RankIssueRequest>,
+) -> Result<([(HeaderName, String); 1], Json<IssueResponse>), ApiError> {
+    let placement = match (request.after.as_deref(), request.before.as_deref()) {
+        (Some(after), None) => Placement::After(wire::issue_neighbour_id(after)),
+        (None, Some(before)) => Placement::Before(wire::issue_neighbour_id(before)),
+        // Exactly one neighbour (D57).
+        (Some(_), Some(_)) | (None, None) => return Err(ApiError::malformed_request()),
+    };
+    let (actor, organization, project) =
+        wire::issue_place(&organization, &project, session.account_id)?;
+    let issue = wire::issue_id(&issue)?;
+    let ports = &*state.ports;
+    let ranked = RankIssue::new(
+        ports.issues(),
+        ports.issue_access(),
+        ports.workflow_status(),
+        ports.issue_events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(
+        actor,
+        organization,
+        project,
+        RankIssueCommand { issue, placement },
+    )
+    .await?;
+    Ok(([session::no_store()], Json(IssueResponse::from(&ranked))))
 }
 
 /// `DELETE /organizations/{org}/projects/{project}/issues/{issue}` (E4-8,

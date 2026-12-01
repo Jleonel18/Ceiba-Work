@@ -25,8 +25,8 @@ use ceiba_identity::domain::{
 use ceiba_issues::application::ports::StorageError as IssueStorageError;
 use ceiba_issues::application::{
     AddCommentError, CreateIssueError, DeleteIssueError, EditIssueError, ListIssueCommentsError,
-    ListIssueHistoryError, ListIssueWatchersError, ListIssuesError, TransitionIssueError,
-    UnwatchIssueError, WatchIssueError,
+    ListIssueHistoryError, ListIssueWatchersError, ListIssuesError, RankIssueError,
+    TransitionIssueError, UnwatchIssueError, WatchIssueError,
 };
 use ceiba_issues::domain::{
     CommentViolation, DateViolation, IssueViolation, LabelViolation, TitleViolation,
@@ -825,6 +825,22 @@ impl From<TransitionIssueError> for ApiError {
             // There is no available position between the requested neighbours (D54).
             TransitionIssueError::RankExhausted => conflict("rank_exhausted"),
             TransitionIssueError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<RankIssueError> for ApiError {
+    fn from(error: RankIssueError) -> Self {
+        match error {
+            RankIssueError::NotAllowed => Self::not_allowed(),
+            RankIssueError::NotFound => project_not_found(),
+            RankIssueError::IssueNotFound => issue_not_found(),
+            // The neighbour is not in the same sprint, or in the backlog
+            // like the issue, or the issue changed meanwhile (D57).
+            RankIssueError::ChangedMeanwhile => changed_meanwhile(),
+            // There is no available position between the requested neighbours (D54).
+            RankIssueError::RankExhausted => conflict("rank_exhausted"),
+            RankIssueError::Storage(error) => error.into(),
         }
     }
 }

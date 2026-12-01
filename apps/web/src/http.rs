@@ -972,6 +972,28 @@ impl Gateway for HttpGateway {
         read::<IssueBody>(&send("PUT", &path, Some(body.to_string())).await?)?.issue()
     }
 
+    async fn rank_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        placement: &Placement,
+    ) -> Result<BoardIssue, GatewayError> {
+        let path = format!(
+            "{}/{}/rank",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        // The interface never sends `Keep` (D57): a drop in its own place
+        // does not ask the server.
+        let body = match placement {
+            Placement::Keep => serde_json::json!({}),
+            Placement::After(neighbour) => serde_json::json!({ "after": neighbour.0 }),
+            Placement::Before(neighbour) => serde_json::json!({ "before": neighbour.0 }),
+        };
+        read::<IssueBody>(&send("PUT", &path, Some(body.to_string())).await?)?.issue()
+    }
+
     async fn delete_issue(
         &self,
         organization: &OrganizationId,

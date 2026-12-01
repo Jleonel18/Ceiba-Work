@@ -456,7 +456,12 @@ impl Board {
     /// read arriving meanwhile does not undo it, and a move refused sends
     /// it back by itself.
     pub fn issues_in(&self, status: &StatusId) -> Vec<&BoardIssue> {
-        let dropped = self.card_move.as_ref();
+        // A row dropped in the backlog view keeps its status, and its place
+        // in its column comes with the answer (E6-4, D57).
+        let dropped = self
+            .card_move
+            .as_ref()
+            .filter(|dropped| !dropped.in_backlog);
         let mut cards: Vec<&BoardIssue> = self
             .issues()
             .iter()
@@ -559,6 +564,9 @@ impl Board {
     /// Whether the issues read show the card where it was dropped: next to
     /// its neighbour, or in its column when it kept its rank.
     pub(crate) fn shows_dropped(&self, dropped: &CardMove) -> bool {
+        if dropped.in_backlog {
+            return self.backlog_shows_dropped(dropped);
+        }
         if self
             .issue(&dropped.issue)
             .is_none_or(|issue| issue.status != dropped.to)
@@ -578,6 +586,107 @@ impl Board {
             Placement::Before(neighbour) => at
                 .checked_add(1)
                 .and_then(|below| cards.get(below))
+                .is_some_and(|below| below.id == *neighbour),
+        }
+    }
+
+    /// Whether the backlog view lists the issue (E6-4, D57): stories, tasks
+    /// and bugs. Epics wait for their own panel, and a subtask is where its
+    /// parent is.
+    pub fn listed_in_backlog(issue: &BoardIssue) -> bool {
+        !matches!(issue.issue_type, IssueType::Epic | IssueType::Subtask)
+    }
+
+    /// The rows of a section of the backlog view (E6-4, D57): the stories,
+    /// tasks and bugs in `sprint`, or in none for the backlog, by rank and
+    /// then by number, as the columns (D54). A row dropped whose order is
+    /// on its way is drawn where it was dropped.
+    pub fn backlog_issues(&self, sprint: Option<&str>) -> Vec<&BoardIssue> {
+        let dropped = self.card_move.as_ref().filter(|dropped| dropped.in_backlog);
+        let mut rows: Vec<&BoardIssue> = self
+            .issues()
+            .iter()
+            .filter(|issue| Self::listed_in_backlog(issue) && issue.sprint.as_deref() == sprint)
+            .filter(|issue| dropped.is_none_or(|dropped| dropped.issue != issue.id))
+            .collect();
+        rows.sort_by(|a, b| a.rank.cmp(&b.rank).then(a.number.cmp(&b.number)));
+        if let Some(dropped) = dropped
+            && let Some(issue) = self.issue(&dropped.issue)
+            && Self::listed_in_backlog(issue)
+            && issue.sprint.as_deref() == sprint
+        {
+            let at = Self::landing(&rows, issue, &dropped.placement);
+            rows.insert(at, issue);
+        }
+        rows
+    }
+
+    /// Where a row dropped in the gap `gap` of its own section lands (E6-4,
+    /// D57), counted among the rows of that section without the one
+    /// dragged: the first gap is above the first row, any other one right
+    /// below the row above it. `None` when it would stay where it is, or
+    /// has no other row to be placed next to.
+    pub(crate) fn backlog_placement(&self, issue: &IssueId, gap: usize) -> Option<Placement> {
+        let row = self.issue(issue)?;
+        if !Self::listed_in_backlog(row) {
+            return None;
+        }
+        let rows = self.backlog_issues(row.sprint.as_deref());
+        let others: Vec<&BoardIssue> = rows
+            .iter()
+            .copied()
+            .filter(|other| other.id != *issue)
+            .collect();
+        let gap = gap.min(others.len());
+        if others.is_empty() || rows.iter().position(|other| other.id == *issue) == Some(gap) {
+            return None;
+        }
+        match gap.checked_sub(1) {
+            None => others
+                .first()
+                .map(|below| Placement::Before(below.id.clone())),
+            Some(above) => others
+                .get(above)
+                .map(|above| Placement::After(above.id.clone())),
+        }
+    }
+
+    /// The row right above or below the issue in its section of the
+    /// backlog view, for its «Subir» and «Bajar» (E6-4, D57).
+    pub(crate) fn backlog_neighbour(&self, issue: &IssueId, below: bool) -> Option<&BoardIssue> {
+        let row = self.issue(issue)?;
+        if !Self::listed_in_backlog(row) {
+            return None;
+        }
+        let rows = self.backlog_issues(row.sprint.as_deref());
+        let at = rows.iter().position(|other| other.id == *issue)?;
+        let other = if below {
+            at.checked_add(1)?
+        } else {
+            at.checked_sub(1)?
+        };
+        rows.get(other).copied()
+    }
+
+    /// Whether the issues read show the row where it was dropped in the
+    /// backlog view: in its section, next to its neighbour.
+    fn backlog_shows_dropped(&self, dropped: &CardMove) -> bool {
+        let Some(issue) = self.issue(&dropped.issue) else {
+            return false;
+        };
+        let rows = self.backlog_issues(issue.sprint.as_deref());
+        let Some(at) = rows.iter().position(|row| row.id == dropped.issue) else {
+            return false;
+        };
+        match &dropped.placement {
+            Placement::Keep => true,
+            Placement::After(neighbour) => at
+                .checked_sub(1)
+                .and_then(|above| rows.get(above))
+                .is_some_and(|above| above.id == *neighbour),
+            Placement::Before(neighbour) => at
+                .checked_add(1)
+                .and_then(|below| rows.get(below))
                 .is_some_and(|below| below.id == *neighbour),
         }
     }
@@ -873,6 +982,9 @@ pub(crate) struct CardMove {
     pub(crate) issue: IssueId,
     pub(crate) to: StatusId,
     pub(crate) placement: Placement,
+    /// Dropped in the backlog view (E6-4, D57): it keeps its status and
+    /// lands next to an issue of its own section, not of its column.
+    pub(crate) in_backlog: bool,
 }
 
 /// A notice above the board about the last card dropped (E5-4, D54): the

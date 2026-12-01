@@ -282,11 +282,12 @@ fn change_unreachable(world: &mut UiWorld) {
 
 // ---------- tabs ----------
 
-#[when(regex = r"^pulsa la pestaña «(Tablero|Miembros|Sprints)»$")]
+#[when(regex = r"^pulsa la pestaña «(Tablero|Backlog|Miembros|Sprints)»$")]
 async fn press_tab(world: &mut UiWorld, tab: String) {
     let project = page(world).project().id.clone();
     let route = match tab.as_str() {
         "Tablero" => Route::Project(project),
+        "Backlog" => Route::ProjectBacklog(project),
         "Sprints" => Route::ProjectSprints(project),
         _ => Route::ProjectMembers(project),
     };
@@ -304,6 +305,7 @@ fn sees_tab(world: &mut UiWorld, tab: String) {
     let project = page(world).project().id.clone();
     let route = match expected {
         ProjectTab::Board => Route::Project(project),
+        ProjectTab::Backlog => Route::ProjectBacklog(project),
         ProjectTab::Sprints => Route::ProjectSprints(project),
         ProjectTab::Members => Route::ProjectMembers(project),
     };
@@ -624,7 +626,7 @@ fn board_asked_again(world: &mut UiWorld) {
     assert!(world.server.count(Call::Workflow) >= 2);
 }
 
-#[then(regex = r"^el tablero se ha pedido (\d+) veces$")]
+#[then(regex = r"^el tablero se ha pedido (\d+) (?:vez|veces)$")]
 fn board_asked_times(world: &mut UiWorld, times: usize) {
     assert_eq!(world.server.count(Call::Workflow), times);
 }

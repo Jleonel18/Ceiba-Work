@@ -42,18 +42,18 @@ const GROUPS: [StatusGroup; 3] = [
 
 /// How long a finger holds the handle before the column lifts (D39), so
 /// that a touch never starts a drag by accident.
-const HOLD: Duration = Duration::from_millis(220);
+pub(super) const HOLD: Duration = Duration::from_millis(220);
 
 /// How close to the edge of the board the pointer must be to scroll it
 /// while dragging, and how far each move scrolls it.
-const EDGE: f64 = 48.0;
-const STEP: f64 = 14.0;
+pub(super) const EDGE: f64 = 48.0;
+pub(super) const STEP: f64 = 14.0;
 
-fn bt() -> &'static BoardTexts {
+pub(super) fn bt() -> &'static BoardTexts {
     &store().texts().board
 }
 
-fn around(pair: (&str, &str), value: &str) -> String {
+pub(super) fn around(pair: (&str, &str), value: &str) -> String {
     format!("{}{value}{}", pair.0, pair.1)
 }
 
@@ -253,7 +253,10 @@ fn scroll_near_edges(board: &web_sys::Element, x: f64) {
 }
 
 /// The elements inside `parent` that match `selector`, in document order.
-fn elements(parent: &web_sys::Element, selector: &str) -> impl Iterator<Item = web_sys::Element> {
+pub(super) fn elements(
+    parent: &web_sys::Element,
+    selector: &str,
+) -> impl Iterator<Item = web_sys::Element> {
     let found = parent.query_selector_all(selector).ok();
     let length = found.as_ref().map_or(0, web_sys::NodeList::length);
     (0..length).filter_map(move |index| {
@@ -266,11 +269,11 @@ fn elements(parent: &web_sys::Element, selector: &str) -> impl Iterator<Item = w
 
 /// How far a mouse or a pen moves, pressed on a card, before the card lifts
 /// (D54): a click without that move still opens the panel.
-const SLOP: f64 = 5.0;
+pub(super) const SLOP: f64 = 5.0;
 
 /// How far a finger may wander while it holds a card, before [`HOLD`], and
 /// still lift it; further, the board scrolls instead.
-const TOUCH_SLOP: f64 = 10.0;
+pub(super) const TOUCH_SLOP: f64 = 10.0;
 
 /// Where a dragged card would land (D54): the column and the gap among its
 /// cards without the dragged one (0 is above the first), and the card right
@@ -565,6 +568,32 @@ fn bring_into_view(selector: &'static str) {
     });
 }
 
+/// What the last card dropped on the board, or row dropped in the backlog
+/// view, answered (E5-4, D54; E6-4, D57). The issues are read again by
+/// themselves; if that read fails, its own notice offers «Volver a
+/// intentar».
+pub(super) fn card_move_notice() -> Option<impl IntoView> {
+    store()
+        .project(|page| page.board().card_move_notice())
+        .map(|notice| {
+            let text = move || match notice {
+                CardMoveNotice::ChangedMeanwhile => bt().card_changed_meanwhile,
+                CardMoveNotice::StatusGone => bt().card_status_gone,
+                CardMoveNotice::RankExhausted => bt().card_rank_exhausted,
+                CardMoveNotice::Unreachable => bt().card_unreachable,
+                CardMoveNotice::OutcomeUnknown => bt().card_outcome_unknown,
+                CardMoveNotice::NotAllowed => bt().card_not_allowed,
+                CardMoveNotice::IssueGone => bt().card_issue_gone,
+                CardMoveNotice::Unexpected => bt().card_unexpected,
+            };
+            view! {
+                <div class="card-notice">
+                    <NoticeBox notice=text dot="dot signal"/>
+                </div>
+            }
+        })
+}
+
 #[component]
 pub fn BoardTab() -> impl IntoView {
     let store = store();
@@ -701,30 +730,6 @@ pub fn BoardTab() -> impl IntoView {
             })}
         }
     };
-    // What the last card dropped answered (E5-4, D54). The issues are read
-    // again by themselves; if that read fails, its own notice offers
-    // «Volver a intentar».
-    let card_notice = move || {
-        store
-            .project(|page| page.board().card_move_notice())
-            .map(|notice| {
-                let text = move || match notice {
-                    CardMoveNotice::ChangedMeanwhile => bt().card_changed_meanwhile,
-                    CardMoveNotice::StatusGone => bt().card_status_gone,
-                    CardMoveNotice::RankExhausted => bt().card_rank_exhausted,
-                    CardMoveNotice::Unreachable => bt().card_unreachable,
-                    CardMoveNotice::OutcomeUnknown => bt().card_outcome_unknown,
-                    CardMoveNotice::NotAllowed => bt().card_not_allowed,
-                    CardMoveNotice::IssueGone => bt().card_issue_gone,
-                    CardMoveNotice::Unexpected => bt().card_unexpected,
-                };
-                view! {
-                    <div class="card-notice">
-                        <NoticeBox notice=text dot="dot signal"/>
-                    </div>
-                }
-            })
-    };
     let body = move || {
         match state.get() {
         0 => view! { <p class="loading" aria-busy="true">{move || bt().loading}</p> }.into_any(),
@@ -755,7 +760,7 @@ pub fn BoardTab() -> impl IntoView {
                 </button>
             </div>
         })}
-        <div class="status" role="status">{notice}{card_notice}{issues_notice}</div>
+        <div class="status" role="status">{notice}{card_move_notice}{issues_notice}</div>
         {body}
         <RemoveColumnDialog/>
         {move || creating().then(|| view! { <NewIssueDialog/> })}
@@ -1153,7 +1158,7 @@ fn CheckIcon() -> impl IntoView {
     }
 }
 
-fn menu_icon(path: &'static str) -> impl IntoView {
+pub(super) fn menu_icon(path: &'static str) -> impl IntoView {
     view! {
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d=path/></svg>
     }
@@ -1486,7 +1491,7 @@ fn RemoveColumnDialog() -> impl IntoView {
     }
 }
 
-fn type_name(issue_type: IssueType) -> &'static str {
+pub(super) fn type_name(issue_type: IssueType) -> &'static str {
     let names = bt().issue_types;
     match issue_type {
         IssueType::Epic => names[0],
@@ -1497,7 +1502,7 @@ fn type_name(issue_type: IssueType) -> &'static str {
     }
 }
 
-fn type_class(issue_type: IssueType) -> &'static str {
+pub(super) fn type_class(issue_type: IssueType) -> &'static str {
     match issue_type {
         IssueType::Epic => "itype epic",
         IssueType::Story => "itype story",
@@ -1837,7 +1842,7 @@ fn priority_text(priority: Priority) -> &'static str {
 
 /// The panel of an issue (E4-2): the issue as it is, or its edit form.
 #[component]
-fn IssuePanelDialog() -> impl IntoView {
+pub(super) fn IssuePanelDialog() -> impl IntoView {
     use ceiba_ui::gateway::AccountId;
     let store = store();
     let t = move || store.texts();

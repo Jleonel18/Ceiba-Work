@@ -190,6 +190,10 @@ fn with_session<P: PlanningPorts>() -> Router<AppState<P>> {
             put(issues::transition::<P>),
         )
         .route(
+            "/organizations/{org}/projects/{project}/issues/{issue}/rank",
+            put(issues::rank::<P>),
+        )
+        .route(
             "/organizations/{org}/projects/{project}/issues/{issue}/comments",
             get(comments::list::<P>).post(comments::add::<P>),
         )

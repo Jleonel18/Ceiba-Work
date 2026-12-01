@@ -7,6 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod backlog;
 mod board;
 mod comments;
 mod drag;
@@ -170,6 +171,7 @@ impl UiWorld {
                     | Command::ChangeWorkflow(..)
                     | Command::CreateIssue(..)
                     | Command::MoveIssue(..)
+                    | Command::RankIssue(..)
                     | Command::DeleteIssue(..)
             );
             if let Command::Wait(..) = command {
@@ -183,7 +185,7 @@ impl UiWorld {
             }
             let issue_read = matches!(command, Command::LoadIssues(..));
             let workflow_read = matches!(command, Command::LoadWorkflow(..));
-            let issue_move = matches!(command, Command::MoveIssue(..));
+            let issue_move = matches!(command, Command::MoveIssue(..) | Command::RankIssue(..));
             let history_read = matches!(command, Command::LoadIssueHistory(..));
             if let Some(msg) = perform(&self.server, &self.storage, &self.clipboard, command).await
             {

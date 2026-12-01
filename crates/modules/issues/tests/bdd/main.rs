@@ -5,6 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod backlog;
 mod comments;
 mod sprints;
 mod steps;
@@ -17,7 +18,7 @@ use ceiba_issues::application::ports::StorageError;
 use ceiba_issues::application::{
     AddCommentError, CreateIssueError, DeleteIssueError, EditIssueError, HistoryPage, KeyedIssue,
     ListIssueCommentsError, ListIssueHistoryError, ListIssueWatchersError, ListIssuesError,
-    TransitionIssueError, UnwatchIssueError, WatchIssueError,
+    RankIssueError, TransitionIssueError, UnwatchIssueError, WatchIssueError,
 };
 use ceiba_issues::domain::{
     AccountId, Comment, CommentViolation, DateViolation, IssueViolation, LabelViolation,
@@ -268,6 +269,19 @@ impl From<DeleteIssueError> for Rejection {
             DeleteIssueError::IssueNotFound => Self::IssueNotFound,
             DeleteIssueError::HasChildren => Self::HasChildren,
             DeleteIssueError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<RankIssueError> for Rejection {
+    fn from(error: RankIssueError) -> Self {
+        match error {
+            RankIssueError::NotAllowed => Self::NotAllowed,
+            RankIssueError::NotFound => Self::NotFound,
+            RankIssueError::IssueNotFound => Self::IssueNotFound,
+            RankIssueError::ChangedMeanwhile => Self::ChangedMeanwhile,
+            RankIssueError::RankExhausted => Self::RankExhausted,
+            RankIssueError::Storage(error) => panic!("storage failed: {error:?}"),
         }
     }
 }

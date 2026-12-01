@@ -783,6 +783,18 @@ pub trait Gateway {
         placement: &Placement,
     ) -> Result<BoardIssue, GatewayError>;
 
+    /// `PUT /organizations/{org}/projects/{project}/issues/{issue}/rank`
+    /// (E6-4, D57): places the issue next to another one of its sprint, or
+    /// of the backlog, keeping its status; `placement` is `After` or
+    /// `Before`. Answers the issue as it was stored.
+    async fn rank_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        placement: &Placement,
+    ) -> Result<BoardIssue, GatewayError>;
+
     /// `DELETE /organizations/{org}/projects/{project}/issues/{issue}`
     /// (E4-8): answers 204 once the issue is deleted.
     async fn delete_issue(

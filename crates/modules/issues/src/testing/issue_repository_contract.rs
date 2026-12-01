@@ -2400,3 +2400,164 @@ pub async fn a_release_to_a_closed_sprint_goes_to_the_backlog<R: IssueRepository
         }]
     ));
 }
+
+// Ordering the backlog (E6-4, D57)
+
+/// The reordering of the issue, as it was read, in the backlog view: it
+/// keeps the status of the project and goes next to `placement`.
+fn reordering_in_plan(project: &Project, issue: &Issue, placement: Placement) -> IssueTransition {
+    issue
+        .reorder_in_plan(
+            &project.status,
+            placement,
+            Creation {
+                event_id: new_id(),
+                actor: AccountId::new(new_id()),
+                now: latest(),
+            },
+            new_id(),
+        )
+        .expect("the reordering places the issue")
+}
+
+/// In the backlog view the neighbour may be in any status, as long as it is,
+/// like the issue, in no sprint; the reordering keeps the status, the
+/// revision and the last update, and stores one `IssueRanked` (D57).
+pub async fn a_backlog_reordering_ignores_the_status_of_the_neighbour<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (moving, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Moving task", None),
+    )
+    .await;
+    let (neighbour, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Neighbour task", None),
+    )
+    .await;
+    let destination = doing();
+    assert!(matches!(
+        repository
+            .transition(transition(&project, &neighbour, &destination), &[])
+            .await
+            .unwrap(),
+        SavedTransition::Moved(..)
+    ));
+    let neighbour = repository.find(neighbour.id()).await.unwrap().unwrap();
+    let before = stored_event_ids().await.len();
+    let SavedTransition::Moved(saved) = repository
+        .transition(
+            reordering_in_plan(&project, &moving, Placement::After(neighbour.id())),
+            &[],
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("a neighbour of the backlog accepts the reordering");
+    };
+    let (ranked, events) = *saved;
+    assert!(ranked.rank() > neighbour.rank());
+    assert_eq!(ranked.status_id(), project.status.id);
+    assert_eq!(ranked.revision(), moving.revision());
+    assert_eq!(ranked.updated_at(), moving.updated_at());
+    assert_eq!(ranked.sprint_id(), None);
+    assert_eq!(events.len(), 1);
+    assert!(matches!(&events[0], IssueEvent::IssueRanked { .. }));
+    assert_eq!(repository.find(moving.id()).await.unwrap(), Some(ranked));
+    let after = stored_event_ids().await;
+    assert_eq!(after.len(), before + 1);
+    assert!(after.contains(&events[0].id()));
+}
+
+/// An issue of the backlog does not go next to one planned in a sprint: the
+/// reordering is stale and changes nothing (D57).
+pub async fn a_backlog_reordering_next_to_a_planned_issue_is_stale<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (moving, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Moving task", None),
+    )
+    .await;
+    let (neighbour, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Neighbour task", None),
+    )
+    .await;
+    let neighbour = planned_in(repository, &neighbour, Some(SprintId::new(new_id()))).await;
+    let before = stored_event_ids().await;
+    assert_eq!(
+        repository
+            .transition(
+                reordering_in_plan(&project, &moving, Placement::Before(neighbour.id())),
+                &[],
+            )
+            .await
+            .unwrap(),
+        SavedTransition::Stale
+    );
+    assert_eq!(repository.find(moving.id()).await.unwrap(), Some(moving));
+    assert_eq!(stored_event_ids().await, before);
+}
+
+/// Inside a sprint an issue goes next to another of the same sprint, but not
+/// next to one of another sprint (D57).
+pub async fn a_sprint_reordering_stays_inside_its_sprint<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (sprint, other_sprint) = (SprintId::new(new_id()), SprintId::new(new_id()));
+    let (neighbour, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Neighbour task", None),
+    )
+    .await;
+    let (moving, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Moving task", None),
+    )
+    .await;
+    let (elsewhere, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Task of another sprint", None),
+    )
+    .await;
+    let neighbour = planned_in(repository, &neighbour, Some(sprint)).await;
+    let moving = planned_in(repository, &moving, Some(sprint)).await;
+    let elsewhere = planned_in(repository, &elsewhere, Some(other_sprint)).await;
+    let SavedTransition::Moved(saved) = repository
+        .transition(
+            reordering_in_plan(&project, &moving, Placement::Before(neighbour.id())),
+            &[],
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("an issue of the same sprint accepts the reordering");
+    };
+    let (ranked, events) = *saved;
+    assert!(ranked.rank() < neighbour.rank());
+    assert_eq!(ranked.sprint_id(), Some(sprint));
+    assert_eq!(ranked.revision(), moving.revision());
+    assert_eq!(events.len(), 1);
+    assert!(matches!(&events[0], IssueEvent::IssueRanked { .. }));
+    let before = stored_event_ids().await;
+    assert_eq!(
+        repository
+            .transition(
+                reordering_in_plan(&project, &ranked, Placement::After(elsewhere.id())),
+                &[],
+            )
+            .await
+            .unwrap(),
+        SavedTransition::Stale
+    );
+    assert_eq!(repository.find(moving.id()).await.unwrap(), Some(ranked));
+    assert_eq!(stored_event_ids().await, before);
+}

@@ -10,7 +10,7 @@ use ceiba_kernel::{Id, Timestamp};
 use super::events::IssueEvent;
 use super::issue::{Creation, Issue, IssueId};
 use super::rank::{Rank, RankViolation};
-use super::references::{AccountId, OrganizationId, ProjectId, Status, StatusId};
+use super::references::{AccountId, OrganizationId, ProjectId, SprintId, Status, StatusId};
 
 /// How an issue is placed relative to a neighbour; `Keep` preserves its rank.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +18,16 @@ pub enum Placement {
     Keep,
     After(IssueId),
     Before(IssueId),
+}
+
+/// Where the neighbour of a placement has to be (D54, D57).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NeighbourScope {
+    /// On the board: in the status the issue goes to (D54).
+    Column,
+    /// In the backlog view: in the same sprint as the issue, or, like it,
+    /// in none (E6-4, D57). Its status does not matter.
+    Plan,
 }
 
 /// A move or reordering of an issue, planned from the issue as it was read:
@@ -32,6 +42,7 @@ pub struct IssueTransition {
     from: Status,
     to: Status,
     placement: Placement,
+    scope: NeighbourScope,
     event_id: Id,
     /// The two event rows have a primary key on `event_id`; an order change
     /// alongside a status change therefore needs its own identifier.
@@ -62,6 +73,33 @@ impl Issue {
             from: from.clone(),
             to: to.clone(),
             placement,
+            scope: NeighbourScope::Column,
+            event_id: creation.event_id,
+            rank_event_id,
+            actor: creation.actor,
+            now: creation.now,
+        })
+    }
+
+    /// Plans a reordering in the backlog view (E6-4, D57): the issue keeps
+    /// `status`, the one it is in, and goes next to an issue of its own
+    /// sprint, or of the backlog if it has none. `None` when `placement` is
+    /// [`Placement::Keep`], which places nothing.
+    pub fn reorder_in_plan(
+        &self,
+        status: &Status,
+        placement: Placement,
+        creation: Creation,
+        rank_event_id: Id,
+    ) -> Option<IssueTransition> {
+        (placement != Placement::Keep).then(|| IssueTransition {
+            issue_id: self.id(),
+            project_id: self.project_id(),
+            organization_id: self.organization_id(),
+            from: status.clone(),
+            to: status.clone(),
+            placement,
+            scope: NeighbourScope::Plan,
             event_id: creation.event_id,
             rank_event_id,
             actor: creation.actor,
@@ -85,6 +123,28 @@ impl IssueTransition {
 
     pub fn project_id(&self) -> ProjectId {
         self.project_id
+    }
+
+    pub fn scope(&self) -> NeighbourScope {
+        self.scope
+    }
+
+    /// Whether an issue of the project that is seen may be the neighbour of
+    /// this placement, given the issue as stored (D54, D57): never the issue
+    /// itself; on the board, one in the status it goes to; in the backlog
+    /// view, one in the same sprint as the stored issue, or in none like it.
+    pub fn admits_neighbour(
+        &self,
+        stored: &Issue,
+        neighbour: IssueId,
+        neighbour_status: StatusId,
+        neighbour_sprint: Option<SprintId>,
+    ) -> bool {
+        neighbour != self.issue_id
+            && match self.scope {
+                NeighbourScope::Column => neighbour_status == self.to.id,
+                NeighbourScope::Plan => neighbour_sprint == stored.sprint_id(),
+            }
     }
 
     /// The status the issue leaves: the move is stored only if the issue is
@@ -391,6 +451,88 @@ mod tests {
         let before = rank_for(&Placement::Before(IssueId::new(id())), &neighbour, None).unwrap();
         assert!(after > neighbour);
         assert!(before < neighbour);
+    }
+
+    #[test]
+    fn on_the_board_the_neighbour_is_in_the_status_the_issue_goes_to() {
+        let (to_do, doing) = (status("Por hacer"), status("En curso"));
+        let issue = issue_in(&to_do, 1);
+        let neighbour = IssueId::new(id());
+        let transition = issue
+            .transition(
+                &to_do,
+                &doing,
+                Placement::After(neighbour),
+                creation(Timestamp::UNIX_EPOCH),
+                id(),
+            )
+            .unwrap();
+        assert_eq!(transition.scope(), NeighbourScope::Column);
+        assert!(transition.admits_neighbour(&issue, neighbour, doing.id, None));
+        assert!(!transition.admits_neighbour(&issue, neighbour, to_do.id, None));
+        assert!(!transition.admits_neighbour(&issue, issue.id(), doing.id, None));
+    }
+
+    #[test]
+    fn in_the_backlog_view_the_neighbour_is_in_the_same_sprint_whatever_its_status() {
+        let (to_do, doing) = (status("Por hacer"), status("En curso"));
+        let issue = issue_in(&to_do, 1);
+        let neighbour = IssueId::new(id());
+        let sprint = SprintId::new(id());
+        let transition = issue
+            .reorder_in_plan(
+                &to_do,
+                Placement::Before(neighbour),
+                creation(Timestamp::UNIX_EPOCH),
+                id(),
+            )
+            .unwrap();
+        assert_eq!(transition.scope(), NeighbourScope::Plan);
+        assert!(!transition.changes_status());
+        // Both in the backlog, in any status.
+        assert!(transition.admits_neighbour(&issue, neighbour, doing.id, None));
+        // The neighbour is in a sprint, the issue in none.
+        assert!(!transition.admits_neighbour(&issue, neighbour, to_do.id, Some(sprint)));
+        assert!(!transition.admits_neighbour(&issue, issue.id(), to_do.id, None));
+    }
+
+    #[test]
+    fn a_reordering_in_the_backlog_view_needs_a_neighbour() {
+        let to_do = status("Por hacer");
+        let issue = issue_in(&to_do, 1);
+        assert!(
+            issue
+                .reorder_in_plan(
+                    &to_do,
+                    Placement::Keep,
+                    creation(Timestamp::UNIX_EPOCH),
+                    id()
+                )
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_reordering_in_the_backlog_view_keeps_the_revision() {
+        let to_do = status("Por hacer");
+        let issue = issue_in(&to_do, 3);
+        let neighbour = IssueId::new(id());
+        let transition = issue
+            .reorder_in_plan(
+                &to_do,
+                Placement::After(neighbour),
+                creation(Timestamp::UNIX_EPOCH),
+                id(),
+            )
+            .unwrap();
+        let rank = Rank::between(Some(issue.rank()), None).unwrap();
+        let (ranked, events) = transition.applied_to(&issue, Some(rank.clone())).unwrap();
+        assert_eq!(ranked.revision(), 3);
+        assert_eq!(ranked.rank(), &rank);
+        assert!(matches!(
+            events.as_slice(),
+            [IssueEvent::IssueRanked { .. }]
+        ));
     }
 }
 

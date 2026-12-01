@@ -365,12 +365,17 @@ impl IssueRepository for InMemoryIssueRepository {
         let rank = match *transition.placement() {
             Placement::Keep => None,
             placement @ (Placement::After(neighbour_id) | Placement::Before(neighbour_id)) => {
+                let stored = &state.issues[index];
                 let Some(neighbour) = state.issues.iter().find(|candidate| {
                     candidate.id() == neighbour_id
-                        && candidate.id() != transition.issue_id()
                         && candidate.project_id() == project
-                        && candidate.status_id() == transition.to_status_id()
                         && !state.deleted.contains(&candidate.id())
+                        && transition.admits_neighbour(
+                            stored,
+                            candidate.id(),
+                            candidate.status_id(),
+                            candidate.sprint_id(),
+                        )
                 }) else {
                     return Ok(SavedTransition::Stale);
                 };

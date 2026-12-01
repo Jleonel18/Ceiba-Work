@@ -314,6 +314,8 @@ pub struct Texts {
     pub board: BoardTexts,
     // Sprints of a project (E6-1).
     pub sprints: SprintsTexts,
+    // The backlog view of a project (E6-4, D57).
+    pub backlog: BacklogTexts,
 }
 
 /// The words of the board of a project (E5-1, D39).
@@ -560,6 +562,32 @@ pub struct SprintsTexts {
     pub backlog: &'static str,
     pub not_active: Notice,
     pub destination_not_planned: Notice,
+}
+
+/// The words of the backlog view of a project (E6-4, D57). The notices
+/// after a row dropped are those of the cards of the board (E5-4).
+#[derive(Debug)]
+pub struct BacklogTexts {
+    pub tab: &'static str,
+    pub loading: &'static str,
+    pub sections_label: &'static str,
+    /// The heading of the section of the issues without a sprint.
+    pub backlog: &'static str,
+    pub active: &'static str,
+    pub planned: &'static str,
+    /// Around the number of issues of a section.
+    pub count: Around,
+    pub empty: &'static str,
+    pub move_up: &'static str,
+    pub move_down: &'static str,
+    /// Around the key of the issue.
+    pub move_up_of: Around,
+    pub move_down_of: Around,
+    /// Around the name of the status of a row.
+    pub status_of: Around,
+    pub row_role: &'static str,
+    pub row_help: &'static str,
+    pub sprints_failed: Notice,
 }
 
 /// The words of `language`.
@@ -1402,6 +1430,27 @@ static SPANISH: Texts = Texts {
             detail: "Volvimos a cargar la lista; elige otro.",
         },
     },
+    backlog: BacklogTexts {
+        tab: "Backlog",
+        loading: "Cargando el backlog…",
+        sections_label: "Sprints y backlog del proyecto",
+        backlog: "Backlog",
+        active: "Sprint activo",
+        planned: "Planificado",
+        count: ("", " tareas"),
+        empty: "No hay tareas.",
+        move_up: "Subir",
+        move_down: "Bajar",
+        move_up_of: ("Subir ", " una posición en su sección"),
+        move_down_of: ("Bajar ", " una posición en su sección"),
+        status_of: ("Estado: ", ""),
+        row_role: "fila arrastrable",
+        row_help: "Para ordenar una fila con el teclado, usa sus botones «Subir» y «Bajar».",
+        sprints_failed: Notice {
+            title: "No pudimos cargar los sprints.",
+            detail: "Sin ellos no sabemos en qué sección va cada tarea.",
+        },
+    },
 };
 
 /// Approved by the product owner with D35.
@@ -2099,6 +2148,27 @@ static ENGLISH: Texts = Texts {
         destination_not_planned: Notice {
             title: "The sprint chosen for unfinished issues is no longer planned.",
             detail: "We reloaded the list; choose another.",
+        },
+    },
+    backlog: BacklogTexts {
+        tab: "Backlog",
+        loading: "Loading the backlog…",
+        sections_label: "Sprints and backlog of the project",
+        backlog: "Backlog",
+        active: "Active sprint",
+        planned: "Planned",
+        count: ("", " issues"),
+        empty: "No issues.",
+        move_up: "Move up",
+        move_down: "Move down",
+        move_up_of: ("Move ", " up one place in its section"),
+        move_down_of: ("Move ", " down one place in its section"),
+        status_of: ("Status: ", ""),
+        row_role: "draggable row",
+        row_help: "To order a row with the keyboard, use its «Move up» and «Move down» buttons.",
+        sprints_failed: Notice {
+            title: "We could not load the sprints.",
+            detail: "Without them we cannot tell which section each issue goes in.",
         },
     },
 };

@@ -788,10 +788,82 @@ impl App {
             issue,
             to: to.clone(),
             placement: placement.clone(),
+            in_backlog: false,
         });
         board.card_move_notice = None;
         board.unsure_move = None;
         self.send_move(ticket, organization, project, card, to, placement)
+    }
+
+    /// A row dropped in the backlog view (E6-4, D57): it lands in the act
+    /// where it was dropped, among the rows of its own section, and its new
+    /// order goes to the server. Dropped where it was, nothing is asked.
+    pub(super) fn drop_backlog_row(&mut self, issue: IssueId, gap: usize) -> Vec<Command> {
+        let placement = self
+            .project_page_mut()
+            .filter(|page| page.can_drag_backlog())
+            .and_then(|page| page.board.backlog_placement(&issue, gap));
+        match placement {
+            Some(placement) => self.rank_backlog_row(issue, placement),
+            None => Vec::new(),
+        }
+    }
+
+    /// «Subir» and «Bajar» of a row of the backlog view (E6-4, D57): one
+    /// place within its section, as in the panel of the board (D54).
+    pub(super) fn move_backlog_row(&mut self, issue: IssueId, below: bool) -> Vec<Command> {
+        let placement = self
+            .project_page_mut()
+            .filter(|page| page.can_drag_backlog())
+            .and_then(|page| page.board.backlog_neighbour(&issue, below))
+            .map(|neighbour| {
+                if below {
+                    Placement::After(neighbour.id.clone())
+                } else {
+                    Placement::Before(neighbour.id.clone())
+                }
+            });
+        match placement {
+            Some(placement) => self.rank_backlog_row(issue, placement),
+            None => Vec::new(),
+        }
+    }
+
+    /// Draws the row where it goes and sends its new order, as a card
+    /// dropped on the board: its answer is a move's (D54).
+    fn rank_backlog_row(&mut self, issue: IssueId, placement: Placement) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let project = page.project.id.clone();
+        let board = &mut page.board;
+        let Some(row) = board.issue(&issue).cloned() else {
+            return Vec::new();
+        };
+        board.card_move = Some(CardMove {
+            ticket,
+            issue: issue.clone(),
+            to: row.status,
+            placement: placement.clone(),
+            in_backlog: true,
+        });
+        board.card_move_notice = None;
+        board.unsure_move = None;
+        board.read_while_moving = false;
+        self.sent_moves
+            .retain(|(sent, _)| sent.0 > self.session_began);
+        self.sent_moves.push((ticket, project.clone()));
+        vec![Command::RankIssue(
+            ticket,
+            organization,
+            project,
+            issue,
+            placement,
+        )]
     }
 
     /// Sends the move of `issue` from the status it is in, remembering its
