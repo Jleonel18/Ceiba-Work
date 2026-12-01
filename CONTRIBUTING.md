@@ -108,16 +108,16 @@ CEIBA_DATABASE_URL=postgres://ceiba:ceiba@localhost:54329/<base nueva> CEIBA_LIS
 node apps/web/smoke/mvp.js <carpeta para las capturas>
 ```
 
-| Prueba        | Qué recorre                                                                                        |
-| ------------- | -------------------------------------------------------------------------------------------------- |
-| `mvp.js`      | El MVP entero solo por la interfaz, en español e inglés, en ordenador y teléfono (E13-3).          |
-| `cuentas.js`  | Cuentas, organización, miembros y código del proyecto (E1, E3, E13-5).                             |
-| `issues.js`   | Crear, mover, comentar, observar y eliminar tareas (E4).                                           |
-| `board.js`    | El tablero: columnas, tarjetas arrastradas, sprints (E5-1, E5-4, E6-1).                            |
-| `sprints.js`  | Planificar, iniciar y cerrar un sprint, con la reacción que mueve lo pendiente (E6-2, E6-3).       |
-| `backlog.js`  | Ordenar el backlog (E6-4).                                                                         |
+| Prueba       | Qué recorre                                                                                                                                     |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mvp.js`     | El MVP solo por la interfaz, en español e inglés, en ordenador y teléfono; fundar y la segunda persona, solo en español y en ordenador (E13-3). |
+| `cuentas.js` | Cuentas, organización, miembros y código del proyecto (E1, E3, E13-5).                                                                          |
+| `issues.js`  | Crear, mover, comentar, observar y eliminar tareas (E4).                                                                                        |
+| `board.js`   | El tablero: columnas, tarjetas arrastradas, sprints (E5-1, E5-4, E6-1).                                                                         |
+| `sprints.js` | Planificar, iniciar y cerrar un sprint, con la reacción que mueve lo pendiente (E6-2, E6-3).                                                    |
+| `backlog.js` | Ordenar el backlog (E6-4).                                                                                                                      |
 
-Todavía no corren en CI. Lo que sí corre con `cargo test --workspace` es la prueba de trazabilidad (`apps/web/tests/mvp_traceability.rs`): falla si una historia del MVP no tiene escenarios con su etiqueta en un módulo, en la API o en la interfaz, o una prueba de humo que la nombre en su comentario inicial. Al añadir una historia del MVP, añade sus escenarios en cada capa y nómbrala en la prueba de humo que la recorre.
+Todavía no corren en CI. Lo que sí corre con `cargo test --workspace` es la prueba de trazabilidad (`apps/web/tests/mvp_traceability.rs`): falla si una historia del MVP no tiene escenarios con su etiqueta en un módulo, en la API o en la interfaz, o una prueba de humo que diga que la recorre en la línea `// Covers:` de su comentario inicial. Al añadir una historia del MVP, añade sus escenarios en cada capa y su ID en la línea `// Covers:` de la prueba de humo que la recorre.
 
 ## Commits
 
