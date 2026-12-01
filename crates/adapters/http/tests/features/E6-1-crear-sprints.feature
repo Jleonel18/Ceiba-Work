@@ -1,5 +1,5 @@
 # language: es
-@E6-1
+@E6-1 @E13-3
 Característica: API para crear y editar sprints
   Como miembro del proyecto
   quiero consultar y gestionar los sprints de mi proyecto mediante la API.

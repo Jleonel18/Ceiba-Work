@@ -83,6 +83,7 @@ Característica: Iniciar sesión desde la interfaz web
 
   # Errores (D28, D32)
 
+  @E1-11
   Esquema del escenario: Un mismo aviso genérico sin decir la causa
     Dado que nadie ha iniciado sesión en el navegador
     Y que el servidor responde al inicio de sesión con el error "<código>"

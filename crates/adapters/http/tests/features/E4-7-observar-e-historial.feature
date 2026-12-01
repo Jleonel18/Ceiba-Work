@@ -1,5 +1,5 @@
 # language: es
-@E4-7
+@E4-7 @E13-3
 Característica: Observar una tarea y consultar su historial por HTTP
   Como miembro del proyecto
   quiero observar una tarea y ver quién la observa y qué cambios tuvo.

@@ -1,5 +1,5 @@
 # language: es
-@E6-1
+@E6-1 @E13-3
 Característica: Gestionar sprints desde la página del proyecto
   Como miembro del proyecto
   quiero consultar, crear y editar sprints desde una pestaña del proyecto.

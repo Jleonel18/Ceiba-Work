@@ -1,5 +1,5 @@
 # language: es
-@E6-2
+@E6-2 @E13-3
 Característica: Planificar una tarea en un sprint mediante la API
   Como miembro del proyecto
   quiero poner una tarea en un sprint o sacarla de él por HTTP.

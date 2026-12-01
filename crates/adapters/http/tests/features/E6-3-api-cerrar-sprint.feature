@@ -1,5 +1,5 @@
 # language: es
-@E6-3
+@E6-3 @E13-3
 Característica: Cerrar un sprint mediante la API
   Como miembro del proyecto
   quiero cerrar el sprint activo por HTTP y elegir a dónde va lo que quedó

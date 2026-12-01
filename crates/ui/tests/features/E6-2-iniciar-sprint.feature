@@ -1,5 +1,5 @@
 # language: es
-@E6-2
+@E6-2 @E13-3
 Característica: Iniciar un sprint desde la pestaña Sprints
   Como miembro del proyecto
   quiero confirmar el inicio de un sprint planificado.
