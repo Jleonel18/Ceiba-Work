@@ -1109,7 +1109,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 
 ## D57 · Ordenar el backlog (E6-4, parte del MVP)
 
-- **Decisión (propuesta, 2026-12-01; pendiente de revisión del product owner):**
+- **Decisión (aprobada por el product owner, 2026-12-01):**
   1. **Alcance.** Del MVP entra ordenar el backlog arrastrando (D23). Quedan fuera el panel de épicas con su avance (después del MVP), arrastrar una tarea de una sección a otra para planificarla (se sigue planificando con el selector «Sprint» del formulario, D55), la paginación y los filtros. E6-4 se queda «parcial».
      - **Descartado:** planificar arrastrando entre secciones en esta entrega: obligaría a guardar el sprint (con revisión, D55) y el rango en la misma petición.
   2. **Pestaña «Backlog».** El proyecto gana la pestaña «Backlog» (`/projects/{id}/backlog`), entre «Tablero» y «Sprints». Muestra, de arriba abajo, el sprint activo, los sprints planificados (en el orden de la lista, D52) y el backlog, que son las tareas sin sprint. Cada sección lista sus historias, tareas y errores que se ven, con clave, tipo, título y estado, por rango y después por número, y dice cuántas tiene. Las épicas (panel de épicas, después del MVP) y las subtareas (están donde está su padre, D55) no salen; las tareas de un sprint cerrado tampoco. Lee lo mismo que el tablero: el flujo, las tareas y los sprints.
@@ -1129,3 +1129,4 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - Biblioteca de registros para E19 (`tracing` es la propuesta; hay que medir su peso frente al presupuesto de la arquitectura).
 - Gramática del JQL y sus palabras clave en español.
 - Alcances de los tokens de API y contrato de la API pública.
+- Si el tablero conserva el filtro «Todas» ahora que existe el backlog (D57.8).
