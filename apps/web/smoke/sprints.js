@@ -3,9 +3,10 @@
 //
 // It checks what the scenarios of `ceiba-ui` cannot: that the board shows
 // only the active sprint until «Todas» is chosen, that the edit form plans
-// an issue in a sprint, that «Cerrar» closes the active sprint, and that the
+// an issue in a sprint (E4-2, D55), that «Cerrar» closes the active sprint, and that the
 // server's delivery hands `SprintClosed` to the reaction of issues, which
-// moves the unfinished issues while the finished ones stay. On a phone
+// moves the unfinished issues while the finished ones stay, out of the board
+// (D58). On a phone
 // (390 × 844) the page never scrolls sideways and the dialog fits.
 //
 // Needs a server on a new, empty database, serving the built interface:
@@ -153,7 +154,9 @@ async function quiet(page) {
   await quiet(page);
   check(await page.locator('.board-scope').count() === 0, 'without an active sprint there is nothing to choose');
   check((await page.locator('.card[aria-label^="PC-1 "] .card-sprint').innerText()) === 'PC Sprint 2', 'PC-1 says «PC Sprint 2»');
-  check((await page.locator('.card[aria-label^="PC-2 "] .card-sprint').innerText()) === 'Sprint cerrado', 'PC-2 says «Sprint cerrado»');
+  // The finished PC-2 stays in the closed sprint, which the board no longer
+  // shows (D58).
+  check(await page.locator('.card[aria-label^="PC-2 "]').count() === 0, 'the board leaves out PC-2, in the closed sprint');
   await page.screenshot({ path: `${OUT}/sprints-board-after.png`, fullPage: true });
 
   // On a phone: no sideways scroll of the page, and the dialog fits.

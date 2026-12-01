@@ -80,6 +80,15 @@ impl App {
                     id: sprint.id.clone(),
                     name: sprint.name.clone(),
                 });
+            // The board leaves out the issues of the sprints not in the
+            // list, the closed ones (D58).
+            page.board.open_sprints = Some(
+                sprints
+                    .iter()
+                    .filter(|sprint| sprint.state != SprintState::Closed)
+                    .map(|sprint| sprint.id.clone())
+                    .collect(),
+            );
         }
         if let (Some(form), Loadable::Loaded(sprints)) = (page.sprint_form.as_mut(), &page.sprints)
             && form.notice == Some(SprintFormNotice::ChangedMeanwhile)

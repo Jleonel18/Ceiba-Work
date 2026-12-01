@@ -332,6 +332,10 @@ pub struct Board {
     /// The active sprint, once the sprints are read; none when there is
     /// none, and the board shows every issue.
     pub(crate) active_sprint: Option<ActiveSprint>,
+    /// The planned and active sprints of the last list read (D52), so the
+    /// board can leave out the issues of a closed one (D58); `None` until a
+    /// list is read, and then no issue is left out.
+    pub(crate) open_sprints: Option<Vec<String>>,
     /// A sprint closed from this page whose unfinished issues the server
     /// moves an instant after answering (E6-3, D56), and how many more reads
     /// may wait for it: while a read still shows one of them in it, the
@@ -371,6 +375,7 @@ impl Board {
             read_while_moving: false,
             scope: BoardScope::ActiveSprint,
             active_sprint: None,
+            open_sprints: None,
             released: None,
             release_wait: None,
         }
@@ -428,13 +433,27 @@ impl Board {
     }
 
     /// Whether the board shows the issue in its column (E6-2, D55): with an
-    /// active sprint and its scope, only the issues of that sprint.
+    /// active sprint and its scope, only the issues of that sprint. In any
+    /// scope, never the issues of a closed sprint, nor their subtasks, as in
+    /// the backlog (D57.2, D58).
     pub fn shows(&self, issue: &BoardIssue) -> bool {
+        if self.in_closed_sprint(issue) {
+            return false;
+        }
         match (self.scope, &self.active_sprint) {
             (BoardScope::ActiveSprint, Some(active)) => {
                 self.sprint_of(issue) == Some(active.id.as_str())
             }
             _ => true,
+        }
+    }
+
+    /// Whether the issue is in a sprint the last list read does not have,
+    /// that is, a closed one (D52). While no list was read, none is.
+    fn in_closed_sprint(&self, issue: &BoardIssue) -> bool {
+        match (self.sprint_of(issue), &self.open_sprints) {
+            (Some(sprint), Some(open)) => !open.iter().any(|id| id == sprint),
+            _ => false,
         }
     }
 
