@@ -1,51 +1,54 @@
+English · [Español](CLAUDE.es.md)
+
 # Ceiba Work
 
-Gestor de proyectos y tareas open source al estilo de Jira, escrito en Rust. Liviano, con modo local de escritorio, servidor para equipos y cliente web.
+An open source, Jira-style project and issue tracker written in Rust. Lightweight, with a local desktop mode, a server for teams and a web client.
 
-## Estado
+## Status
 
-Primeros sprints: se construye el workspace de Cargo y las pruebas de aceptación, empezando por el backend. Solo existen los crates listados en el `Cargo.toml` de la raíz; no asumas que existe otro crate o comando hasta verlo en el repo.
+The MVP of the server is complete (S1–S6); next comes local mode (S7, E13-1). Only the crates listed in the root `Cargo.toml` exist; do not assume another crate or command exists until you see it in the repo.
 
-## Documentos que mandan
+## Governing documents
 
-- [docs/decisiones.md](docs/decisiones.md) — qué se decidió, por qué y qué sigue abierto.
-- [docs/arquitectura.md](docs/arquitectura.md) — micro-kernel, módulos hexagonales, plugins, automatización, persistencia, decisiones tomadas.
-- [docs/dominio.md](docs/dominio.md) — lenguaje ubicuo, roles, agregados, invariantes, diagrama de clases.
-- [docs/modelo-datos.md](docs/modelo-datos.md) — diagramas ER y disposición de archivos del modo local.
-- [docs/historias-de-usuario.md](docs/historias-de-usuario.md) — historias de usuario con su ID y cuáles están hechas. La fuente de verdad es Notion (enlace en ese archivo); si difieren, manda Notion. Cita siempre el ID de la historia (por ejemplo `E4-3`).
+- [docs/decisions.md](docs/decisions.md) — what was decided, why, and what is still open.
+- [docs/architecture.md](docs/architecture.md) — micro-kernel, hexagonal modules, plugins, automation, persistence, decisions taken.
+- [docs/domain.md](docs/domain.md) — ubiquitous language, roles, aggregates, invariants, class diagram.
+- [docs/data-model.md](docs/data-model.md) — ER diagrams and the file layout of local mode.
+- [docs/user-stories.md](docs/user-stories.md) — user stories with their ID and which ones are done. The source of truth is Notion (link in that file); if they differ, Notion wins. Always cite the story ID (for example `E4-3`).
 
-Si un cambio contradice estos documentos, actualiza el documento en el mismo cambio o pregunta antes; no dejes que el código y el diseño diverjan.
+If a change contradicts these documents, update the document in the same change or ask first; do not let the code and the design drift apart.
 
-## Reglas de arquitectura
+## Architecture rules
 
-- **Dependencias hacia adentro:** `domain` ← `application` ← adaptadores ← `apps`. El dominio no importa `sqlx`, `axum`, `tokio` ni nada de entrada/salida.
-- **Un módulo no importa el dominio de otro.** Se comunican por eventos de dominio o por puertos de consulta de la capa de aplicación.
-- **El kernel no conoce conceptos de negocio** (tarea, sprint). Solo bus de eventos, registro de plugins, puntos de extensión y tipos compartidos.
-- **Los plugins usan casos de uso, nunca repositorios**, y pasan por los mismos permisos que un usuario.
-- **La autorización va en la capa de aplicación:** cada caso de uso que actúa sobre una organización existente recibe el actor y la organización, y comprueba el rol del actor en ella con `OrganizationRole::allows`; nunca compares roles sueltos (las demás reglas sobre roles son métodos de `OrganizationRole` en el dominio). Fundar una organización (E1-1) y registrarse con el código (E1-2) no tienen todavía actor ni organización, así que no pasan por esta comprobación.
-- **Toda persistencia pasa por un puerto** con dos motores: SQLite (modo local) y PostgreSQL (servidor, autoalojado o en la nube). Una función nueva debe funcionar en ambos; no uses SQL propio de un solo motor fuera del adaptador.
-- **Los invariantes viven en el dominio**, en constructores y métodos de los agregados, no en los adaptadores ni en la interfaz.
-- **Todo cambio de estado emite un evento de dominio**; historial, avisos, informes, tiempo real y automatización dependen de ello.
-- **Peso:** antes de añadir una dependencia, valora su impacto en el tamaño del binario y el tiempo de compilación. Presupuesto en `docs/arquitectura.md`.
+- **Dependencies point inward:** `domain` ← `application` ← adapters ← `apps`. The domain does not import `sqlx`, `axum`, `tokio` or anything that does I/O.
+- **A module does not import another module's domain.** They communicate through domain events or through query ports of the application layer.
+- **The kernel knows no business concepts** (issue, sprint). Only the event bus, the plugin registry, extension points and shared types.
+- **Plugins use use cases, never repositories**, and go through the same permissions as a user.
+- **Authorization lives in the application layer:** every use case that acts on an existing organization receives the actor and the organization, and checks the actor's role in it with `OrganizationRole::allows`; never compare bare roles (the other rules about roles are methods of `OrganizationRole` in the domain). Founding an organization (E1-1) and signing up with the code (E1-2) have no actor or organization yet, so they skip this check.
+- **All persistence goes through a port** with two engines: SQLite (local mode) and PostgreSQL (server, self-hosted or in the cloud). A new feature must work on both; do not use SQL specific to one engine outside the adapter.
+- **Invariants live in the domain**, in the constructors and methods of the aggregates, not in the adapters or the interface.
+- **Every state change emits a domain event**; history, notifications, reports, real time and automation depend on it.
+- **Weight:** before adding a dependency, weigh its impact on binary size and compile time. Budget in `docs/architecture.md`.
 
-## Convenciones
+## Conventions
 
-- Código, identificadores, comentarios de código y mensajes de commit en inglés. Documentación de diseño y textos de la interfaz por defecto en español, con traducción al inglés (E13-5).
-- Usa los términos del lenguaje ubicuo de `docs/dominio.md` (`Issue`, `Status`, `Membership`…); no inventes sinónimos.
-- Identificadores UUID v7 generados en la aplicación. Fechas en UTC.
-- Errores de dominio como tipos propios por módulo; sin `unwrap` ni `expect` fuera de pruebas.
-- El dominio y los casos de uso deben poder probarse sin base de datos, con adaptadores en memoria.
+- Code, identifiers, code comments and commit messages in English. Interface texts in Spanish by default, with English (E13-5).
+- **Documentation in two languages:** every document is in English (`<name>.md`) with its Spanish version next to it (`<name>.es.md`), and each one starts with a link to the other. A change to a document updates both versions in the same change, with the same content; links inside a Spanish version point to the Spanish versions. The Gherkin scenarios (`*.feature`) stay in Spanish only.
+- Use the ubiquitous-language terms of `docs/domain.md` (`Issue`, `Status`, `Membership`…); do not invent synonyms.
+- UUID v7 identifiers generated in the application. Dates in UTC.
+- Domain errors as each module's own types; no `unwrap` or `expect` outside tests.
+- The domain and the use cases must be testable without a database, with in-memory adapters.
 
-## Flujo de trabajo (Scrum)
+## Workflow (Scrum)
 
-- El trabajo se organiza en sprints a partir de las historias de usuario ([docs/historias-de-usuario.md](docs/historias-de-usuario.md)). Al terminar una historia, márcala como hecha en ese archivo.
-- **Metodología: BDD** (decisión D16). Por cada historia: primero los escenarios Gherkin en español (`crates/modules/<módulo>/tests/features/<ID>-<descripcion>.feature`, etiquetados con el ID), después las definiciones de pasos que fallan y por último el código que los hace pasar. Iteraciones pequeñas, revisadas antes de seguir. Una historia no está terminada mientras falle alguno de sus escenarios.
-- **Sprints:** el MVP y el reparto de historias por sprint están en la decisión D23 y en la columna «Sprint» de `docs/historias-de-usuario.md`. Cada sprint dura una semana; si se termina antes, se empieza el siguiente.
-- Ramas: `main` es lo publicado, `develop` integra el sprint. Una rama por historia o tarea técnica, siempre desde `develop` y de vuelta a `develop` por pull request: `feature/E4-1-crear-tareas`, `fix/...`, `docs/...`, `chore/...`. Detalle en [CONTRIBUTING.md](CONTRIBUTING.md).
-- Commits pequeños con el ID de la historia: `feat(issues): create issue aggregate (E4-1)`.
-- No hacer commit ni push sin que se pida.
+- Work is organized in sprints from the user stories ([docs/user-stories.md](docs/user-stories.md)). When a story is finished, mark it as done in that file and in its Spanish version.
+- **Methodology: BDD** (decision D16). For each story: first the Gherkin scenarios in Spanish (`crates/modules/<module>/tests/features/<ID>-<description>.feature`, tagged with the ID), then the failing step definitions and finally the code that makes them pass. Small iterations, reviewed before moving on. A story is not finished while any of its scenarios fails.
+- **Sprints:** the MVP and the split of stories per sprint are in decision D23 and in the "Sprint" column of `docs/user-stories.md`. Each sprint lasts a week; if it finishes early, the next one starts.
+- Branches: `main` is what is released, `develop` integrates the sprint. One branch per story or technical task, always from `develop` and back to `develop` through a pull request: `feature/E4-1-crear-tareas`, `fix/...`, `docs/...`, `chore/...`. Details in [CONTRIBUTING.md](CONTRIBUTING.md).
+- Small commits with the story ID: `feat(issues): create issue aggregate (E4-1)`.
+- Do not commit or push unless asked.
 
-## Comandos
+## Commands
 
 ```bash
 cargo fmt --all
@@ -53,13 +56,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-Solo los escenarios BDD de un módulo:
+Only the BDD scenarios of one module:
 
 ```bash
 cargo test -p ceiba-identity --test bdd
 ```
 
-Las pruebas del adaptador de PostgreSQL necesitan un servidor; sin la variable se omiten con un aviso:
+The PostgreSQL adapter tests need a server; without the variable they are skipped with a warning:
 
 ```bash
 docker compose up -d

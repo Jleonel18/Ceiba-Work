@@ -224,7 +224,7 @@ pub enum Command {
     Serve,
     /// `undo-migration <number>`: undo that migration, the latest one
     /// applied, so that the release before it opens the database again
-    /// (see «Actualizar y volver atrás» in `docs/arquitectura.md`).
+    /// (see “Upgrading and rolling back” in `docs/architecture.md`).
     UndoMigration(i64),
 }
 

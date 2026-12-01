@@ -15,7 +15,7 @@ pub enum Role {
 }
 
 /// What a role may do in a project, as the use cases ask it (D7, D26): one
-/// kind of action per row of the project table of `docs/dominio.md`. Use
+/// kind of action per row of the project table of `docs/domain.md`. Use
 /// cases ask [`Role::allows`] instead of comparing roles; the other modules
 /// (issues, workflow, planning) ask through `CheckProjectPermission`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

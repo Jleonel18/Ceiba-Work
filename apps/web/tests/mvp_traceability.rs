@@ -1,7 +1,7 @@
 //! Every story of the MVP of the server is tested on every layer it has
 //! (E13-3, D58).
 //!
-//! The stories are those of `docs/historias-de-usuario.md` whose column
+//! The stories are those of `docs/user-stories.md` whose column
 //! «Sprint» is S1 to S6. Each one needs, unless it is excused below with its
 //! reason:
 //!
@@ -67,7 +67,7 @@ fn is_story_id(word: &str) -> bool {
 /// The stories of the MVP of the server: a row of a table of stories whose
 /// sprint starts with S1 to S6 (`S2 · parcial`, `S3–S6`).
 fn mvp_stories() -> Vec<String> {
-    let text = read(&root().join("docs/historias-de-usuario.md"));
+    let text = read(&root().join("docs/user-stories.md"));
     text.lines()
         .filter_map(|line| {
             let mut cells = line.split('|').map(str::trim).skip(1);
@@ -190,7 +190,7 @@ fn the_stories_of_the_mvp_are_read_from_the_table() {
     for id in ["E1-1", "E1-11", "E3-5", "E6-4", "E13-3", "E13-5"] {
         assert!(
             stories.iter().any(|story| story == id),
-            "{id} is missing: is the table of docs/historias-de-usuario.md still `| ID | Sprint | …`? {stories:?}"
+            "{id} is missing: is the table of docs/user-stories.md still `| ID | Sprint | …`? {stories:?}"
         );
     }
     let unique: BTreeSet<&String> = stories.iter().collect();

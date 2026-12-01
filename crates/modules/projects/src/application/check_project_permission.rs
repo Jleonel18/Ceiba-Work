@@ -36,7 +36,7 @@ pub enum ProjectPermission {
 /// saves a change does not check it again in its own transaction, so an
 /// expulsion or a role change in between is not seen by that save. That
 /// is the open item «Autorización en la misma transacción» of
-/// `docs/decisiones.md`, to be decided before the API is exposed.
+/// `docs/decisions.md`, to be decided before the API is exposed.
 pub struct CheckProjectPermission<'a, P, O> {
     projects: &'a P,
     organizations: &'a O,

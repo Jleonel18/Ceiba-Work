@@ -1,6 +1,8 @@
+[English](data-model.md) · Español
+
 # Modelo de datos de Ceiba Work
 
-Esquema lógico único para los dos motores: SQLite en modo local y PostgreSQL en el servidor (autoalojado o en la nube). El dominio que lo origina está en [dominio.md](dominio.md).
+Esquema lógico único para los dos motores: SQLite en modo local y PostgreSQL en el servidor (autoalojado o en la nube). El dominio que lo origina está en [domain.es.md](domain.es.md).
 
 Los tipos del diagrama son lógicos. En PostgreSQL `uuid`, `json` y `timestamp` son tipos nativos (`uuid`, `jsonb`, `timestamptz`); en SQLite se guardan como texto con el mismo formato.
 
@@ -401,4 +403,4 @@ Para no tener dos modelos distintos, el modo local no elimina las tablas de iden
 
 Al subir un proyecto al servidor (E2-5) se exportan sus filas y adjuntos y se importan en PostgreSQL, dentro de la organización que elige quien lo sube. Los UUID se conservan; las referencias al usuario local se sustituyen por la cuenta que lo sube, que queda como admin del proyecto. Si la clave del proyecto ya existe, se pide otra.
 
-Las garantías de integridad y seguridad están en [arquitectura.md](arquitectura.md).
+Las garantías de integridad y seguridad están en [architecture.es.md](architecture.es.md).

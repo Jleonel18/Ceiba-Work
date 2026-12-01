@@ -134,7 +134,7 @@ pub enum IdentityEvent {
 }
 
 impl IdentityEvent {
-    /// Stable name of the event, as listed in `docs/dominio.md`.
+    /// Stable name of the event, as listed in `docs/domain.md`.
     pub fn name(&self) -> &'static str {
         match self {
             Self::AccountRegistered { .. } => "AccountRegistered",

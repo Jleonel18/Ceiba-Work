@@ -1,6 +1,6 @@
 ---
 name: Ceiba Work
-description: Gestor de proyectos autoalojado con la sobriedad de un manual de producto de Ulm.
+description: Self-hosted project manager with the restraint of an Ulm product manual.
 colors:
   orange: "#c24c1c"
   orange-ink: "#9a3a13"
@@ -170,220 +170,222 @@ components:
     size: "26px"
 ---
 
+English · [Español](DESIGN.es.md)
+
 # Design System: Ceiba Work
 
 ## Overview
 
-**Creative North Star: "El Manual de Ulm"**
+**Creative North Star: "The Manual de Ulm"**
 
-Ceiba Work se presenta como el manual de un aparato Braun convertido en herramienta de trabajo: menos, pero mejor. La interfaz se explica sola con etiquetas de función pequeñas en mayúsculas espaciadas y con un punto de color por estado, igual que los indicadores de un equipo de audio. Cada control se gana su sitio; no hay adorno que no diga algo.
+Ceiba Work presents itself as the manual of a Braun appliance turned into a work tool: less, but better. The interface explains itself with small function labels in letter-spaced capitals and with one colored dot per state, just like the indicators on a piece of audio equipment. Every control earns its place; there is no ornament that does not say something.
 
-El material es un gris claro mate como carcasa (cuerpo y panel), superficies de trabajo blancas, tinta casi negra y reglas finas de un píxel. La profundidad es la de un objeto industrial: esquinas suavemente redondeadas (6–12px) y sombras cortas y blandas, nunca dramáticas. Un único naranja quemado hace de botón de encendido: marca la acción principal y el punto de la marca, y nada más compite con él. La densidad es de herramienta, no de folleto: filas de tabla de 64px, rejilla con raíl lateral fijo, cifras tabulares.
+The material is a matte light grey as the casing (body and panel), white work surfaces, near-black ink and fine one-pixel rules. The depth is that of an industrial object: softly rounded corners (6–12px) and short, soft shadows, never dramatic. A single burnt orange acts as the power button: it marks the primary action and the brand's dot, and nothing else competes with it. The density is that of a tool, not a brochure: 64px table rows, a grid with a fixed side rail, tabular figures.
 
-La pantalla de entrada admite un campo oscuro casi negro como mitad visual: una ceiba dibujada como rejilla de altavoz (un campo de puntos generado en código, no una imagen rasterizada) con el sol como único punto naranja. Esa ilustración puede sustituirse por una fotografía; la decisión está abierta, así que el campo oscuro es un recurso de la entrada, no del resto del producto. El mundo rechaza de forma explícita el gestor de proyectos por defecto (barra lateral oscura, acento morado, Inter en todo) y el estilo crema y terracota de las herramientas de IA.
+The sign-in screen allows a dark, near-black field as its visual half: a ceiba tree drawn as a speaker grille (a dot field generated in code, not a raster image) with the sun as the only orange dot. That illustration may be replaced by a photograph; the decision is open, so the dark field is a resource of the sign-in screen, not of the rest of the product. This world explicitly rejects the default project manager (dark sidebar, purple accent, Inter everywhere) and the cream-and-terracotta style of AI tools.
 
 **Key Characteristics:**
 
-- Gris mate de carcasa, superficies blancas, tinta casi negra.
-- Un naranja con una sola tarea: la acción principal y el punto de encendido de la marca.
-- Etiquetas de función en mayúsculas pequeñas y espaciadas, como serigrafía de un aparato.
-- Puntos de color como indicadores de estado y de papel, siempre acompañados de texto.
-- Una sola familia tipográfica (Schibsted Grotesk) para todo.
-- Reglas finas y sombras blandas y cortas; nada flota.
+- Matte casing grey, white surfaces, near-black ink.
+- One orange with a single job: the primary action and the brand's power dot.
+- Function labels in small, letter-spaced capitals, like the screen printing on an appliance.
+- Colored dots as status and role indicators, always accompanied by text.
+- A single type family (Schibsted Grotesk) for everything.
+- Fine rules and short, soft shadows; nothing floats.
 
 ## Colors
 
-Una paleta de aparato: neutros cálidos casi sin croma, un naranja de encendido y un verde de «en marcha».
+An appliance palette: warm neutrals with almost no chroma, a power-on orange and a “running” green.
 
 ### Primary
 
-- **Naranja de encendido** (orange): el botón de acción principal de cada pantalla («Entrar», «Crear proyecto»), el punto interior de la marca, el sol de la ilustración de entrada y el punto de papel «admin del proyecto». El texto blanco sobre él alcanza 4.83:1.
-- **Naranja tostado** (orange-ink): el canto inferior de un píxel bajo el botón principal, que le da grosor de tecla física.
+- **Power-on orange** (orange): the primary action button on each screen (“Sign in”, “Create project”), the inner dot of the brand mark, the sun in the sign-in illustration and the “project admin” role dot. White text on it reaches 4.83:1.
+- **Toasted orange** (orange-ink): the one-pixel bottom edge under the primary button, which gives it the thickness of a physical key.
 
 ### Secondary
 
-- **Verde en marcha** (green): estado vivo o correcto (servidor conectado, sesión que dura 30 días) y el punto de papel «miembro». Nunca como acción.
-- **Rojo de señal** (signal): errores, y nada más: el punto de un aviso de error, el texto del error bajo un campo y el borde del campo que no vale. Alcanza 7,3:1 sobre blanco y 6,8:1 sobre el panel. Es más oscuro y más frío que el naranja para no confundirse con la acción principal.
+- **Running green** (green): live or correct state (server connected, session that lasts 30 days) and the “member” role dot. Never used for an action.
+- **Signal red** (signal): errors, and nothing else: the dot of an error notice, the error text under a field and the border of an invalid field. It reaches 7.3:1 on white and 6.8:1 on the panel. It is darker and cooler than the orange so it is not confused with the primary action.
 
 ### Neutral
 
-- **Tinta** (ink): texto principal, títulos, borde de campo con foco, contorno de foco de teclado, fondo de la marca.
-- **Tinta media** (ink-2): texto secundario, subtítulos, pestañas y filtros en reposo, celdas de dato secundario.
-- **Tinta de etiqueta** (ink-3): etiquetas de función, placeholders, contadores, pie de servidor. Cumple 4.88:1 sobre el cuerpo y 5.54:1 sobre el panel.
-- **Gris de punto** (grey-dot): el anillo hueco del papel «solo lectura». Como gráfico no textual alcanza 3,5:1 sobre blanco (#8a8a84), por encima del 3:1 que pide un gráfico que no es texto.
-- **Regla** (rule): bordes de campos, reglas separadoras, contorno de la tabla y de pestañas y filtros activos, borde discontinuo de avisos.
-- **Regla suave** (rule-soft): separadores entre filas de tabla.
-- **Cuerpo** (body): fondo de las pantallas de trabajo; la carcasa.
-- **Panel** (panel): barra superior, cabecera de tabla, mitad del formulario de entrada.
-- **Blanco** (white): superficies de trabajo (tabla, campos, pestaña y filtro activos).
-- **Campo oscuro** (dark, dark-2, dark-ink, dark-dim): solo en la mitad visual de la entrada: fondo casi negro, puntos apagados de la rejilla, texto claro y texto atenuado.
+- **Ink** (ink): main text, titles, focused field border, keyboard focus outline, brand mark background.
+- **Mid ink** (ink-2): secondary text, subtitles, tabs and filters at rest, secondary data cells.
+- **Label ink** (ink-3): function labels, placeholders, counters, server footer. It meets 4.88:1 on the body and 5.54:1 on the panel.
+- **Dot grey** (grey-dot): the hollow ring of the “read only” role. As a non-text graphic it reaches 3.5:1 on white (#8a8a84), above the 3:1 required for a graphic that is not text.
+- **Rule** (rule): field borders, separator rules, the outline of the table and of active tabs and filters, the dashed border of notices.
+- **Soft rule** (rule-soft): separators between table rows.
+- **Body** (body): background of the work screens; the casing.
+- **Panel** (panel): top bar, table header, the form half of the sign-in screen.
+- **White** (white): work surfaces (table, fields, active tab and filter).
+- **Dark field** (dark, dark-2, dark-ink, dark-dim): only in the visual half of the sign-in screen: near-black background, dimmed grille dots, light text and muted text.
 
 ### Named Rules
 
-**La Regla del Botón de Encendido.** El naranja tiene un solo trabajo: la acción principal de la pantalla y el punto de encendido de la marca (incluido el sol de la ilustración). Como punto de papel marca al admin del proyecto, que es la persona que puede actuar sobre él. Una pantalla tiene como mucho una acción principal naranja. Ni enlaces, ni fondos, ni titulares, ni decoración en naranja.
+**The Power Button Rule.** The orange has a single job: the screen's primary action and the brand's power dot (including the sun in the illustration). As a role dot it marks the project admin, who is the person who can act on the project. A screen has at most one orange primary action. No links, backgrounds, headlines or decoration in orange.
 
-**La Regla del Indicador.** El estado y el papel se dicen con un punto de 10px (8px en notas en línea) más una palabra: naranja relleno = admin del proyecto, verde relleno = miembro, anillo gris hueco = solo lectura; verde también = en marcha. El punto nunca va solo: el texto lleva el significado y el color lo acelera. Donde aparecen los puntos de papel, una leyenda los explica.
+**The Indicator Rule.** Status and role are stated with a 10px dot (8px in inline notes) plus a word: filled orange = project admin, filled green = member, hollow grey ring = read-only; green also = running. The dot never stands alone: the text carries the meaning and the color speeds it up. Wherever role dots appear, a legend explains them.
 
 ## Typography
 
-**Display Font:** Schibsted Grotesk (con system-ui, sans-serif)
-**Body Font:** Schibsted Grotesk (con system-ui, sans-serif)
+**Display Font:** Schibsted Grotesk (with system-ui, sans-serif)
+**Body Font:** Schibsted Grotesk (with system-ui, sans-serif)
 
-**Character:** Una sola grotesca, firme y algo técnica, en cuatro pesos (400, 500, 600, 700). La jerarquía sale del tamaño, el peso y el espaciado, no de cambiar de familia; las etiquetas en mayúsculas pequeñas hacen de serigrafía.
+**Character:** A single grotesque, firm and somewhat technical, in four weights (400, 500, 600, 700). Hierarchy comes from size, weight and spacing, not from switching families; the small capital labels act as screen printing.
 
 ### Hierarchy
 
-- **Display** (600, 40px, 1.05, -0.03em): el título de cada pantalla («Iniciar sesión», «Proyectos») y el titular de la ilustración de entrada. Uno por pantalla.
-- **Body large** (400, 16px, 1.5): subtítulo bajo el display, texto que se escribe en los campos de la entrada, texto del botón principal grande.
-- **Body** (400–600, 15px, 1.5): texto de trabajo, celdas de tabla (nombre en 600), pestañas y filtros (500), botones (600).
-- **Section** (600, 22px, -0.02em): el título de una sección dentro de una pantalla de trabajo («Sesiones», «Miembros»).
-- **Body small** (400, 13–14px): ayudas, leyendas, pie de servidor, notas.
-- **Key** (700, 15px, 0.04em): claves de proyecto en tablas (por ejemplo `CEI`).
-- **Label** (600, 11px, 0.09em, MAYÚSCULAS): etiquetas de función: rótulos de campo, cabeceras de columna, encabezado del raíl de filtros, nombre de la organización sobre el usuario.
-- **Marca** (700, 16–18px, -0.01em): el nombre «Ceiba Work» junto a su punto.
+- **Display** (600, 40px, 1.05, -0.03em): the title of each screen (“Sign in”, “Projects”) and the headline of the sign-in illustration. One per screen.
+- **Body large** (400, 16px, 1.5): subtitle under the display, text typed into the sign-in fields, text of the large primary button.
+- **Body** (400–600, 15px, 1.5): working text, table cells (name in 600), tabs and filters (500), buttons (600).
+- **Section** (600, 22px, -0.02em): the title of a section within a work screen (“Sessions”, “Members”).
+- **Body small** (400, 13–14px): help text, legends, server footer, notes.
+- **Key** (700, 15px, 0.04em): project keys in tables (for example `CEI`).
+- **Label** (600, 11px, 0.09em, UPPERCASE): function labels: field labels, column headers, the filter rail heading, the organization name above the user.
+- **Brand** (700, 16–18px, -0.01em): the name “Ceiba Work” next to its dot.
 
 ### Named Rules
 
-**La Regla de la Serigrafía.** Las mayúsculas espaciadas de 11px nombran una función (un campo, una columna, un grupo de controles); no anuncian un titular ni se ponen encima de él como antetítulo.
+**The Screen Printing Rule.** The 11px letter-spaced capitals name a function (a field, a column, a group of controls); they do not announce a headline or sit above one as an eyebrow.
 
-**La Regla de una Familia.** Schibsted Grotesk para todo. El peso de cada fuente cuenta frente al presupuesto de la interfaz; una segunda familia tiene que justificar su peso.
+**The One Family Rule.** Schibsted Grotesk for everything. The weight of each font file counts against the interface's budget; a second family has to justify its weight.
 
 ## Layout
 
-Las pantallas de trabajo tienen una barra superior de 64px (panel, regla inferior) dividida en marca (240px), pestañas y usuario, con 32px de margen lateral. Debajo, una rejilla de raíl fijo de 240px más contenido flexible, con 48px entre columnas y 40px de aire superior. El raíl lleva filtros y su leyenda; el contenido abre con el título display y las acciones alineadas abajo a la derecha, y debajo la tabla.
+The work screens have a 64px top bar (panel, bottom rule) divided into brand (240px), tabs and user, with 32px side margins. Below it, a grid with a fixed 240px rail plus flexible content, with 48px between columns and 40px of breathing room on top. The rail holds the filters and their legend; the content opens with the display title and the actions aligned bottom right, and the table below.
 
-La entrada es una partición 50/50: a la izquierda el campo oscuro con la ilustración, la marca arriba a 40/48px y el titular abajo; a la derecha el formulario centrado con un ancho máximo de 420px, el enlace de registro arriba a la derecha y el pie de servidor e idioma abajo.
+The sign-in screen is a 50/50 split: on the left, the dark field with the illustration, the brand at the top at 40/48px and the headline at the bottom; on the right, the centered form with a maximum width of 420px, the sign-up link at the top right and the server and language footer at the bottom.
 
-El ritmo de espaciado se mueve en pasos de 4px con preferencia por 8, 12, 20, 24, 32, 40 y 48. Las tablas usan columnas de ancho fijo para los datos cortos y una columna flexible para el nombre. Los mockups están dibujados a 1440×900 y se adaptan a pantallas estrechas (D36).
+The spacing rhythm moves in 4px steps with a preference for 8, 12, 20, 24, 32, 40 and 48. Tables use fixed-width columns for short data and a flexible column for the name. The mockups are drawn at 1440×900 and adapt to narrow screens (D36).
 
-**Móvil** (por debajo de 900px): la entrada pierde la mitad oscura y lleva la marca arriba del formulario; la barra superior deja solo el punto de la marca, las pestañas y el avatar, y el selector de idioma pasa al menú de la persona; las tablas esconden las columnas secundarias (correo, fechas) y el papel en la organización pasa bajo el nombre; la tabla de miembros del proyecto apila cada fila (nombre y acción arriba, el selector de papel debajo); el raíl va después del contenido; el botón principal de una sección ocupa todo el ancho. Nada se desplaza de lado.
+**Mobile** (below 900px): the sign-in screen drops the dark half and carries the brand above the form; the top bar keeps only the brand dot, the tabs and the avatar, and the language selector moves into the person's menu; tables hide the secondary columns (email, dates) and the organization role moves under the name; the project members table stacks each row (name and action on top, the role selector below); the rail goes after the content; a section's primary button takes the full width. Nothing scrolls sideways.
 
 ## Elevation & Depth
 
-Sistema híbrido de tonos y sombras cortas. La profundidad principal es tonal: cuerpo gris, panel más claro, superficie blanca. Las sombras son blandas, de poco recorrido y casi siempre combinadas con un contorno de regla de un píxel; ningún elemento flota en reposo más allá de la tabla.
+A hybrid system of tones and short shadows. The main depth is tonal: grey body, lighter panel, white surface. Shadows are soft, short in travel and almost always combined with a one-pixel rule outline; no element floats at rest apart from the table.
 
 ### Shadow Vocabulary
 
-- **Contorno de pieza** (`box-shadow: 0 0 0 1px #d4d4ce`): filtro activo y parte del resto de piezas blancas; un borde dibujado como sombra.
-- **Pieza seleccionada** (`box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 0 0 1px #d4d4ce`): pestaña activa de la barra superior.
-- **Bandeja** (`box-shadow: 0 0 0 1px #d4d4ce, 0 8px 24px -16px rgba(0,0,0,.25)`): la tabla, la superficie de trabajo principal.
-- **Tecla de encendido** (`box-shadow: 0 1px 0 #9a3a13, 0 4px 10px -4px rgba(194,76,28,.6)`): el botón principal; canto tostado de un píxel y un halo naranja corto debajo.
-- **Halo de foco** (`box-shadow: 0 0 0 3px rgba(194,76,28,.18)`): campo de texto con foco, junto al borde en tinta.
-- **Modal** (`box-shadow: 0 0 0 1px #d4d4ce, 0 28px 56px -28px rgba(27,27,26,.45), 0 2px 6px rgba(27,27,26,.06)`): la única pieza que flota de verdad, sobre un velo de tinta al 42 %.
+- **Piece outline** (`box-shadow: 0 0 0 1px #d4d4ce`): active filter and some of the other white pieces; a border drawn as a shadow.
+- **Selected piece** (`box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 0 0 1px #d4d4ce`): active tab in the top bar.
+- **Tray** (`box-shadow: 0 0 0 1px #d4d4ce, 0 8px 24px -16px rgba(0,0,0,.25)`): the table, the main work surface.
+- **Power key** (`box-shadow: 0 1px 0 #9a3a13, 0 4px 10px -4px rgba(194,76,28,.6)`): the primary button; a one-pixel toasted edge and a short orange halo beneath it.
+- **Focus halo** (`box-shadow: 0 0 0 3px rgba(194,76,28,.18)`): focused text field, together with the ink border.
+- **Modal** (`box-shadow: 0 0 0 1px #d4d4ce, 0 28px 56px -28px rgba(27,27,26,.45), 0 2px 6px rgba(27,27,26,.06)`): the only piece that truly floats, over a 42% ink scrim.
 
 ### Named Rules
 
-**La Regla de la Bandeja.** La superficie de trabajo (la tabla) es la única pieza en reposo con sombra de distancia; el resto se distingue por tono y contorno. Un modal abierto queda por encima de todo con su propia sombra.
+**The Tray Rule.** The work surface (the table) is the only piece at rest with a distance shadow; everything else is distinguished by tone and outline. An open modal sits above everything with its own shadow.
 
 ## Shapes
 
-Esquinas suavemente redondeadas en cuatro pasos según el tamaño de la pieza: 6px para piezas pequeñas (pestañas, filtros, botón del ojo), 8px para campos y botones, 10px para el botón grande de entrada y los avisos, 12px para la tabla. Los indicadores, la marca y el avatar son círculos perfectos. Los bordes son reglas de un píxel; el borde discontinuo se reserva para avisos y estados vacíos. Los iconos son trazos SVG en línea de 1.6–2px de grosor, 14–18px, en el color del texto.
+Softly rounded corners in four steps according to the size of the piece: 6px for small pieces (tabs, filters, the eye button), 8px for fields and buttons, 10px for the large sign-in button and notices, 12px for the table. Indicators, the brand mark and the avatar are perfect circles. Borders are one-pixel rules; the dashed border is reserved for notices and empty states. Icons are inline SVG strokes 1.6–2px thick, 14–18px, in the text color.
 
 ## Components
 
 ### Buttons
 
-Una tecla física: sólida, de canto marcado, sin brillo.
+A physical key: solid, with a marked edge, no gloss.
 
-- **Shape:** esquinas suaves (8px; 10px en el botón de ancho completo de la entrada).
-- **Primary:** fondo naranja, texto blanco 600, 12px 20px de relleno, icono de trazo blanco opcional a la izquierda (acción) o a la derecha (avance). En la entrada ocupa todo el ancho con 52px de alto.
-- **Secondary:** fondo blanco, texto en tinta 600, contorno de regla con un canto inferior de un píxel; hover en panel. Para «Cancelar» y acciones de apoyo («Unirme con un código»).
-- **Hover / Focus:** el principal se oscurece a `#b14417`; foco de teclado con contorno de 2px en tinta separado 3px.
-- **Enviando:** el botón principal se aclara (`#cf7651`), queda `aria-disabled`, cambia su texto a la acción en curso («Uniendo…», «Creando…») con un giro de trazo de 14px, y los campos pasan a solo lectura. El giro se detiene con `prefers-reduced-motion`.
-- **Enlace de acción:** texto en tinta 600 sin subrayado («Abrir», «Volver a él»), alineado a la derecha de la fila.
+- **Shape:** soft corners (8px; 10px on the full-width sign-in button).
+- **Primary:** orange background, white 600 text, 12px 20px padding, optional white stroke icon on the left (action) or on the right (forward). On the sign-in screen it takes the full width at 52px tall.
+- **Secondary:** white background, ink 600 text, rule outline with a one-pixel bottom edge; panel on hover. For “Cancel” and supporting actions (“Join with a code”).
+- **Hover / Focus:** the primary darkens to `#b14417`; keyboard focus with a 2px ink outline offset by 3px.
+- **Submitting:** the primary button lightens (`#cf7651`), becomes `aria-disabled`, changes its text to the action in progress (“Joining…”, “Creating…”) with a 14px stroke spinner, and the fields become read-only. The spinner stops under `prefers-reduced-motion`.
+- **Action link:** ink 600 text without underline (“Open”, “Go back to it”), aligned to the right of the row.
 
 ### Chips / Filters
 
-- **Style:** filas de filtro a lo ancho del raíl, texto ink-2 500 con contador ink-3 a la derecha, 8px 10px de relleno, esquinas de 6px.
-- **State:** el activo pasa a superficie blanca, texto en tinta y contorno de regla.
+- **Style:** filter rows spanning the rail's width, ink-2 500 text with an ink-3 counter on the right, 8px 10px padding, 6px corners.
+- **State:** the active one turns into a white surface, ink text and rule outline.
 
 ### Cards / Containers
 
-- **Corner Style:** 12px para la tabla.
-- **Background:** blanco sobre el cuerpo gris.
-- **Shadow Strategy:** sombra de bandeja (ver Elevation & Depth).
-- **Border:** contorno de regla dibujado como sombra; filas separadas por regla suave.
-- **Internal Padding:** 24px laterales; filas de 64px, cabecera de 44px en panel con etiquetas de función.
-- **Fila seleccionada:** fondo tintado muy claro.
-- **Aviso:** caja de borde discontinuo en regla, esquinas de 10px, 16px 24px de relleno, texto ink-2 con el dato en tinta.
+- **Corner Style:** 12px for the table.
+- **Background:** white on the grey body.
+- **Shadow Strategy:** tray shadow (see Elevation & Depth).
+- **Border:** rule outline drawn as a shadow; rows separated by soft rule.
+- **Internal Padding:** 24px on the sides; 64px rows, 44px header on panel with function labels.
+- **Selected row:** very light tinted background.
+- **Notice:** box with a dashed rule border, 10px corners, 16px 24px padding, ink-2 text with the data in ink.
 
 ### Inputs / Fields
 
-- **Style:** superficie blanca, borde de regla de 1px, esquinas de 8px, 50px de alto (44px en búsqueda), icono de trazo a la izquierda en ink-3, texto en 16px (15px en búsqueda). Rótulo con etiqueta de función 8px por encima.
-- **Focus:** el borde pasa a tinta con halo de foco de 3px.
-- **Contraseña:** botón de ojo de 32px, esquinas de 6px, foco con contorno en tinta.
-- **Error:** borde en rojo de señal y, debajo, el mensaje en rojo de señal 500 de 13px con un punto de 8px. El mensaje nombra el problema y cómo arreglarlo. Se muestra al enviar, no mientras se escribe.
-- **Ayuda:** texto ink-2 de 13px bajo el campo, donde va el error cuando lo hay.
-- **Solo lectura:** fondo de panel y texto ink-2.
-- **Código:** 18px 600, en mayúsculas y con 0.14em de espaciado, para códigos de equipo y de proyecto. La clave del proyecto usa un campo de 200px en 700 y mayúsculas.
-- **Contador:** cifras tabulares ink-3 a la derecha del rótulo («12 / 80»); pasa a rojo de señal al superar el límite.
+- **Style:** white surface, 1px rule border, 8px corners, 50px tall (44px for search), stroke icon on the left in ink-3, 16px text (15px for search). Label with a function label 8px above.
+- **Focus:** the border turns ink with a 3px focus halo.
+- **Password:** 32px eye button, 6px corners, focus with an ink outline.
+- **Error:** signal red border and, below, the message in 13px signal red 500 with an 8px dot. The message names the problem and how to fix it. It is shown on submit, not while typing.
+- **Help:** 13px ink-2 text under the field, where the error goes when there is one.
+- **Read-only:** panel background and ink-2 text.
+- **Code:** 18px 600, uppercase with 0.14em spacing, for team codes and project codes. The project key uses a 200px field in 700 and uppercase.
+- **Counter:** ink-3 tabular figures to the right of the label (“12 / 80”); turns signal red when the limit is exceeded.
 
 ### Dialogs
 
-Un modal solo para una tarea corta que interrumpe a propósito: unirse a un proyecto, crear un proyecto.
+A modal only for a short task that interrupts on purpose: joining a project, creating a project.
 
-- **Shape:** superficie blanca con esquinas de 12px y sombra de modal, sobre un velo de tinta al 42 %. Ancho fijo según la tarea (480px para un campo, 560px para un formulario).
-- **Cabecera:** título de 24px 600 (-0.02em) con una frase de ayuda ink-2 debajo, y a la derecha un botón ✕ de 32px (trazo de 1.8px).
-- **Cuerpo:** 24px 32px de relleno, 22px entre campos.
-- **Pie:** franja de panel con regla superior; «Cancelar» (secundario) y la acción principal naranja, alineados a la derecha.
-- **Aviso:** caja de panel con contorno de regla y esquinas de 10px: punto de 10px y frase en tinta 600 seguida de la explicación en ink-2. Rojo de señal si es un error, verde si no lo es («Ya eres miembro»).
-- **Movimiento:** entra subiendo 8px en 220ms con curva de salida exponencial; sin movimiento con `prefers-reduced-motion`.
-- **Teclado:** se abre con `showModal()`, el foco va al primer campo, Escape cierra y el foco vuelve al botón que lo abrió.
-- **Opción única:** un grupo de radio se muestra como pieza blanca con contorno en tinta y punto de radio dibujado (plantilla Scrum).
+- **Shape:** white surface with 12px corners and modal shadow, over a 42% ink scrim. Fixed width depending on the task (480px for one field, 560px for a form).
+- **Header:** 24px 600 title (-0.02em) with an ink-2 help sentence below, and on the right a 32px ✕ button (1.8px stroke).
+- **Body:** 24px 32px padding, 22px between fields.
+- **Footer:** panel strip with a top rule; “Cancel” (secondary) and the orange primary action, aligned right.
+- **Notice:** panel box with a rule outline and 10px corners: a 10px dot and a sentence in ink 600 followed by the explanation in ink-2. Signal red if it is an error, green if it is not (“You're already a member of this project.”).
+- **Motion:** enters rising 8px over 220ms with an exponential ease-out curve; no motion under `prefers-reduced-motion`.
+- **Keyboard:** opens with `showModal()`, focus goes to the first field, Escape closes it and focus returns to the button that opened it.
+- **Single choice:** a radio group is shown as a white piece with an ink outline and a drawn radio dot (Scrum template).
 
 ### Navigation
 
-- **Barra superior:** panel de 64px con regla inferior; marca a la izquierda, pestañas en el centro, organización (etiqueta) y usuario (600) con avatar circular de 34px a la derecha.
-- **Pestañas:** texto ink-2 500, 8px 14px, esquinas de 6px; la activa es una pieza blanca con sombra de pieza seleccionada y texto en tinta.
+- **Top bar:** 64px panel with a bottom rule; brand on the left, tabs in the center, organization (label) and user (600) with a 34px circular avatar on the right.
+- **Tabs:** ink-2 500 text, 8px 14px, 6px corners; the active one is a white piece with the selected-piece shadow and ink text.
 
-### Menús
+### Menus
 
-- **Menú de la persona:** el avatar de la barra es un botón (con su organización, su nombre y una flecha) que abre un menú: cabecera con nombre y correo, «Mi cuenta», el idioma (solo en móvil) y «Cerrar sesión». Superficie blanca, esquinas de 10px, contorno de regla y sombra corta; filas de 40px con icono de trazo en ink-2; hover en panel.
-- **Menú de fila:** el mismo menú, abierto desde el botón «más» de una fila (32px, tres puntos dibujados), con las acciones de esa persona. Se cierra con Escape o al pulsar fuera.
-- **Acción de texto de fila:** texto en tinta 600, sin subrayado, con subrayado naranja al pasar («Cerrar», «Quitar», «Salir», «Readmitir»).
+- **Person menu:** the avatar in the bar is a button (with the person's organization, name and an arrow) that opens a menu: a header with name and email, “My account”, the language (mobile only) and “Sign out”. White surface, 10px corners, rule outline and short shadow; 40px rows with an ink-2 stroke icon; panel on hover.
+- **Row menu:** the same menu, opened from a row's “more” button (32px, three drawn dots), with the actions for that person. It closes with Escape or on a click outside.
+- **Row text action:** ink 600 text, without underline, with an orange underline on hover (“Close”, “Remove”, “Leave”, “Readmit”).
 
-### Códigos para compartir
+### Shareable codes
 
-- **Caja de código** (código del equipo, código del proyecto): pieza blanca con contorno de regla en el raíl; el código en 18px 700 sin cortar, una frase de ayuda en 13px y los botones secundarios pequeños «Copiar» y «Regenerar»; «Copiado» con punto verde tras copiar.
-- **Código que se ve una vez** (código de un solo uso): dentro de su modal, caja de panel con el código en 18px 600 en grupos de 8 y su vencimiento debajo.
+- **Code box** (team code, project code): white piece with a rule outline in the rail; the code in 18px 700 without breaking, a 13px help sentence and the small secondary buttons “Copy” and “Regenerate”; “Copied” with a green dot after copying.
+- **Code shown once** (one-time code): inside its modal, a panel box with the code in 18px 600 in groups of 8 and its expiry below.
 
-### Secciones y formularios de trabajo
+### Work sections and forms
 
-- **Sección:** título Section con una frase ink-2 debajo y su acción a la derecha; 40px entre secciones.
-- **Formulario de sección** (cambiar la contraseña): pieza blanca con contorno de regla, 28px 32px de relleno y como mucho 560px de ancho; los campos son los de los modales.
-- **Selector de papel:** `select` nativo de 40px con el punto del papel elegido a la izquierda; se guarda al elegirlo y vuelve al anterior si se rechaza.
-- **Opciones con punto:** en un modal, cada papel es una pieza blanca con radio dibujado, punto y palabra, y su descripción debajo; la elegida lleva contorno en tinta.
-- **Tabla apilada:** en móvil, cada fila de la tabla de miembros del proyecto se apila en dos líneas.
+- **Section:** Section title with an ink-2 sentence below and its action on the right; 40px between sections.
+- **Section form** (change the password): white piece with a rule outline, 28px 32px padding and at most 560px wide; the fields are those of the modals.
+- **Role selector:** native 40px `select` with the chosen role's dot on the left; it saves on selection and reverts to the previous value if rejected.
+- **Options with a dot:** in a modal, each role is a white piece with a drawn radio, dot and word, and its description below; the chosen one has an ink outline.
+- **Stacked table:** on mobile, each row of the project members table stacks into two lines.
 
-### Indicadores de papel y estado (signature)
+### Role and status indicators (signature)
 
-Punto de 10px junto a la palabra del papel, separado 8px: naranja relleno (admin del proyecto), verde relleno (miembro), anillo gris hueco de 2px (solo lectura). Las notas de estado usan un punto verde de 8px. El raíl de filtros cierra con una leyenda que explica cada punto con lo que la persona puede hacer.
+A 10px dot next to the role's word, 8px apart: filled orange (project admin), filled green (member), 2px hollow grey ring (read-only). Status notes use an 8px green dot. The filter rail ends with a legend that explains each dot by what the person can do.
 
-### Marca
+### Brand
 
-Un círculo de tinta (26px; 30px en claro sobre el campo oscuro) con un punto naranja centrado, como el piloto de encendido de un aparato, seguido de «Ceiba Work» en 700.
+An ink circle (26px; 30px in light on the dark field) with a centered orange dot, like an appliance's power-on pilot light, followed by “Ceiba Work” in 700.
 
-### Ilustración de entrada
+### Sign-in illustration
 
-Campo de puntos tipo rejilla de altavoz en una cuadrícula regular (paso de 13px, radio de 1.3px), generado en código como SVG: puntos apagados para el fondo, puntos claros y medios para dibujar la ceiba (copa en paraguas, raíces tabulares) y un único punto naranja como sol. Es provisional: puede sustituirse por fotografía.
+A speaker-grille dot field on a regular grid (13px pitch, 1.3px radius), generated in code as SVG: dimmed dots for the background, light and mid dots to draw the ceiba tree (umbrella crown, buttress roots) and a single orange dot as the sun. It is provisional: it may be replaced by a photograph.
 
 ## Do's and Don'ts
 
 ### Do:
 
-- **Do** reserva el naranja (#c24c1c) para la única acción principal de la pantalla, el punto de la marca y el punto de admin del proyecto.
-- **Do** acompaña cada punto de color con su palabra, y pon una leyenda donde aparezcan los puntos de papel.
-- **Do** nombra campos, columnas y grupos con etiquetas de función de 11px, 600, 0.09em, en mayúsculas.
-- **Do** separa capas por tono (cuerpo #e9e9e5, panel #f7f7f4, blanco) y reglas de 1px antes que por sombras.
-- **Do** usa cifras tabulares solo donde hay cifras alineadas: contadores, fechas de tabla, recuentos de filtros. En el texto corrido ensanchan los puntos y las comas («lucia . m»).
-- **Do** dibuja los iconos como trazos SVG en línea en el color del texto.
+- **Do** reserve the orange (#c24c1c) for the screen's single primary action, the brand dot and the project admin dot.
+- **Do** pair every colored dot with its word, and put a legend wherever role dots appear.
+- **Do** name fields, columns and groups with 11px, 600, 0.09em uppercase function labels.
+- **Do** separate layers by tone (body #e9e9e5, panel #f7f7f4, white) and 1px rules rather than by shadows.
+- **Do** use tabular figures only where there are aligned figures: counters, table dates, filter counts. In running text they widen periods and commas (“lucia . m”).
+- **Do** draw icons as inline SVG strokes in the text color.
 
 ### Don't:
 
-- **Don't** uses una barra lateral oscura, un acento morado ni Inter como fuente única: es el gestor de proyectos por defecto que este mundo rechaza.
-- **Don't** caigas en la casa crema y terracota de las herramientas de IA.
-- **Don't** uses el naranja para enlaces, fondos de sección, titulares o estados de error; los errores van en rojo de señal.
-- **Don't** uses el rojo de señal para nada que no sea un error.
-- **Don't** pongas un antetítulo en mayúsculas encima de un titular; las etiquetas nombran funciones.
-- **Don't** saques el campo oscuro de la pantalla de entrada.
-- **Don't** muestres un punto de estado sin su texto.
+- **Don't** use a dark sidebar, a purple accent or Inter as the only font: that is the default project manager this world rejects.
+- **Don't** fall into the cream-and-terracotta house style of AI tools.
+- **Don't** use the orange for links, section backgrounds, headlines or error states; errors go in signal red.
+- **Don't** use signal red for anything that is not an error.
+- **Don't** put an uppercase eyebrow above a headline; labels name functions.
+- **Don't** take the dark field out of the sign-in screen.
+- **Don't** show a status dot without its text.

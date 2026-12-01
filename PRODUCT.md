@@ -2,48 +2,50 @@
 
 <!-- impeccable:product-schema 1 -->
 
+English · [Español](PRODUCT.es.md)
+
 ## Platform
 
 web
 
 ## Users
 
-Equipos de software pequeños y medianos que trabajan con Scrum y quieren una alternativa ligera y autoalojada a Jira. Usan Ceiba a diario, en el navegador contra el servidor del equipo, para entrar, abrir su proyecto, crear tareas y moverlas por un tablero dentro de un sprint. Dentro de una organización hay owner, admin y miembros; dentro de cada proyecto, admin del proyecto, miembro y solo lectura.
+Small and medium software teams that work with Scrum and want a lightweight, self-hosted alternative to Jira. They use Ceiba every day, in the browser against the team's server, to sign in, open their project, create issues and move them across a board within a sprint. Within an organization there are owner, admin and members; within each project, project admin, member and read-only.
 
 ## Product Purpose
 
-Gestor de proyectos y tareas open source al estilo de Jira, escrito en Rust. El MVP es el recorrido completo de un equipo en el servidor desde el navegador: entrar → crear un proyecto → crear tareas → moverlas por un tablero dentro de un sprint. Después llega el modo local de escritorio (Tauri) con los datos en un archivo SQLite. Éxito: un equipo que viene de Jira hace su trabajo diario sin echarlo de menos.
+Open source project and issue manager in the style of Jira, written in Rust. The MVP is a team's full journey on the server from the browser: sign in → create a project → create issues → move them across a board within a sprint. Local desktop mode (Tauri) comes next, with the data in a SQLite file. Success: a team coming from Jira does its daily work without missing it.
 
 ## Positioning
 
-Frente a Jira, quien lo usa debe notar tres cosas: es rápido y liviano (abre al instante, binario y WASM pequeños, presupuesto de peso en `docs/arquitectura.md`); es suyo (open source, autoalojado en su servidor o en su equipo, sin nube obligatoria); y es simple, sin ruido (solo lo que el equipo usa, sin configuraciones infinitas).
+Compared with Jira, whoever uses it should notice three things: it is fast and light (opens instantly, small binary and WASM, weight budget in `docs/architecture.md`); it is theirs (open source, self-hosted on their server or on their computer, no mandatory cloud); and it is simple, without noise (only what the team uses, without endless configuration).
 
 ## Operating Context
 
-- Cada servidor aloja cuentas y organizaciones; por ahora una sola organización por servidor (E18 traerá más).
-- Entrar: inicio de sesión con nombre de usuario y contraseña (E1-3), sesión de 30 días. Registro con el código del equipo (E1-2). Fundar la primera organización en un servidor nuevo (E1-1). Sin recuperación por correo: un owner o admin genera un código de un solo uso (E1-6).
-- Límites de inicio de sesión (E1-11, D28): esperas que crecen tras 5 fallos (429 `too_many_attempts`, con `Retry-After`), límite por dirección (`too_many_requests`) y servidor ocupado (503 `server_busy`). La interfaz debe explicar cada uno.
-- Página principal tras entrar: **Mis proyectos** (E2-2), cambiar de uno a otro y crear uno desde una plantilla (E2-1; en el MVP solo Scrum). Cada proyecto tiene clave (por ejemplo `CEI`), nombre y el rol de la persona en él.
-- La API devuelve códigos de error estables sin texto; la interfaz pone las palabras (E13-5).
+- Each server hosts accounts and organizations; for now a single organization per server (E18 will bring more).
+- Signing in: sign-in with username and password (E1-3), 30-day session. Sign-up with the team code (E1-2). Founding the first organization on a new server (E1-1). No email recovery: an owner or admin generates a one-time code (E1-6).
+- Sign-in limits (E1-11, D28): waits that grow after 5 failures (429 `too_many_attempts`, with `Retry-After`), a per-address limit (`too_many_requests`) and server busy (503 `server_busy`). The interface must explain each one.
+- Home page after signing in: **My projects** (E2-2), switching from one to another and creating one from a template (E2-1; Scrum only in the MVP). Each project has a key (for example `CEI`), a name and the person's role in it.
+- The API returns stable error codes without text; the interface supplies the words (E13-5).
 
 ## Capabilities and Constraints
 
-- Interfaz en Leptos 0.8 modo CSR (WASM), compartida por la web y el escritorio Tauri (D31). Los mockups de E1 y E2 los aprueba el product owner antes de los escenarios Gherkin de la interfaz.
-- Textos de la interfaz en español por defecto, con inglés (E13-5). Lenguaje ubicuo de `docs/dominio.md` (Issue, Status, Membership…; en la interfaz: tarea, estado, proyecto, organización).
-- El peso cuenta: cada dependencia de la interfaz (fuentes, bibliotecas) se valora frente al presupuesto de D4.
-- Aún no existen: tareas, estados, sprints, tablero (S4–S6). No mostrarlos como funciones terminadas fuera de la demostración.
+- Interface in Leptos 0.8 CSR mode (WASM), shared by the web and the Tauri desktop app (D31). The product owner approves the E1 and E2 mockups before the interface's Gherkin scenarios.
+- Interface texts in Spanish by default, with English (E13-5). Ubiquitous language from `docs/domain.md` (Issue, Status, Membership…; in the interface: issue, status, project, organization).
+- Weight counts: every interface dependency (fonts, libraries) is weighed against the D4 budget.
+- Not yet in existence: issues, statuses, sprints, board (S4–S6). Do not show them as finished features outside the demo.
 
 ## Brand Commitments
 
-El nombre, «Ceiba Work» (Ceiba), y la dirección visual «Manual de Ulm» aprobada por el product owner (D32): paleta, tipografía (Schibsted Grotesk) y componentes en `DESIGN.md`, pantallas en `docs/mockups/`. Aún no hay logo definitivo; el punto de encendido naranja hace de marca provisional.
+The name, “Ceiba Work” (Ceiba), and the “Manual de Ulm” visual direction approved by the product owner (D32): palette, typography (Schibsted Grotesk) and components in `DESIGN.md`, screens in `docs/mockups/`. There is no final logo yet; the orange power-on dot serves as a provisional mark.
 
 ## Evidence on Hand
 
-No hay clientes, testimonios, métricas ni capturas reales. No inventar usuarios, empresas ni cifras; los datos de los mockups son de demostración.
+There are no customers, testimonials, metrics or real screenshots. Do not invent users, companies or figures; the data in the mockups is demo data.
 
 ## Product Principles
 
-1. Rápido antes que vistoso: nada en la interfaz debe esperar ni pesar sin motivo.
-2. Solo lo que el equipo usa: cada control se gana su sitio.
-3. Tus datos, tu servidor: nada sugiere una nube obligatoria.
-4. Los permisos se explican, no se esconden: si algo no se puede hacer, se dice por qué.
+1. Fast before flashy: nothing in the interface should wait or weigh without reason.
+2. Only what the team uses: every control earns its place.
+3. Your data, your server: nothing suggests a mandatory cloud.
+4. Permissions are explained, not hidden: if something can't be done, say why.

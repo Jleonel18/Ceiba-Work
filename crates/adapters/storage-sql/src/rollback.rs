@@ -1,6 +1,6 @@
 //! Undoing the latest migration, so that the release before it opens the
-//! database again without restoring a copy (see «Actualizar y volver atrás»
-//! in `docs/arquitectura.md`).
+//! database again without restoring a copy (see “Upgrading and rolling back”
+//! in `docs/architecture.md`).
 //!
 //! Only a migration with a script under `rollbacks/<dialect>/` can be
 //! undone, and only while it is the latest one applied. The script and the
