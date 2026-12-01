@@ -5,7 +5,8 @@
 // scrolls sideways while the board does, that the controls are big enough
 // for a finger on a phone, that the menu and the form stay inside the
 // screen, and that dragging, moving from the menu, adding and renaming a
-// column, and creating and editing a sprint work against the real server.
+// column, and creating and editing a sprint (E6-1, D52) work against the
+// real server.
 //
 // The cards (E5-4, D54): on the computer, the mouse drags a card to another
 // column and within its column (both survive a reload), dropping in the same
