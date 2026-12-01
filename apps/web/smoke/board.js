@@ -25,6 +25,9 @@
 //   node apps/web/smoke/board.js <folder for the screenshots>
 //
 // It founds the organization itself, so it runs once per database.
+//
+// The stories it walks, read by `apps/web/tests/mvp_traceability.rs` (D58):
+// Covers: E5-1, E5-4, E6-1
 const { chromium } = require('playwright');
 
 const BASE = 'http://127.0.0.1:8080';
@@ -360,12 +363,14 @@ async function inViewport(page, selector, tag) {
       // From the second column, a finger that lands on the card's key, inside
       // the left edge where a drag scrolls the board, still drags the card to
       // the next column: the edge does not scroll until the finger moves
-      // toward it (D58, H4).
+      // toward it (D58).
       const order = await names(page);
       const next = order[order.indexOf('Haciendo') + 1];
       state = await touchDrag(page, all[0], next, { hold: 350, onKey: true });
       check(state.inEdge, `${tag}: the finger lands inside the left edge of the board`);
+      check(state.aimed, `${tag}: the finger ends inside «${next}», short of the edge`);
       check(state.lifted === 1 && state.dragging, `${tag}: holding the card by its key lifts it`);
+      check(!state.scrolled, `${tag}: the left edge does not scroll the board by itself`);
       await cardsSettled(page);
       check(same(await keysOf(page, next), [all[0]]) && same(await keysOf(page, 'Haciendo'), []), `${tag}: a card held by its key goes from the second column to the next one (${next}: ${await keysOf(page, next)})`);
     }

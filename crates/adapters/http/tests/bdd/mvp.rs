@@ -42,13 +42,22 @@ async fn plans_issue(
     plan_issue(world, &username, &issue_key, &key, &sprint).await;
 }
 
-/// The cards of a column of the board, as the interface orders them.
+/// Every issue of the project in a status, as `username` reads it, in the
+/// order the columns of the board use (D54). The board may leave some out
+/// (the active sprint, D55; a closed sprint, D58): this is the order, not
+/// what a column shows.
 #[then(
-    regex = r#"^en el proyecto "([^"]+)" el estado "([^"]+)" tiene las tareas (.+), en ese orden$"#
+    regex = r#"^"([^"]+)" lee en el proyecto "([^"]+)" que las tareas del estado "([^"]+)" son (.+), por rango y después por número$"#
 )]
-async fn status_in_order(world: &mut HttpWorld, key: String, status: String, list: String) {
+async fn status_in_order(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    status: String,
+    list: String,
+) {
     let status = status_id_of(world, &key, &status).await;
-    let issues = list_issues(world, "luis", &key)
+    let issues = list_issues(world, &username, &key)
         .await
         .into_iter()
         .filter(|issue| issue["status_id"] == Value::String(status.clone()))
@@ -56,11 +65,14 @@ async fn status_in_order(world: &mut HttpWorld, key: String, status: String, lis
     assert_eq!(in_order(issues), keys(&list));
 }
 
-/// The rows of the section «Backlog» of the backlog view (D57): the
-/// stories, tasks and bugs without a sprint.
-#[then(regex = r#"^el backlog del proyecto "([^"]+)" tiene las tareas (.+), en ese orden$"#)]
-async fn backlog_in_order(world: &mut HttpWorld, key: String, list: String) {
-    let issues = list_issues(world, "luis", &key)
+/// The rows of the section «Backlog» of the backlog view (D57), as
+/// `username` reads them: the stories, tasks and bugs without a sprint, by
+/// rank and then by number.
+#[then(
+    regex = r#"^"([^"]+)" lee en el proyecto "([^"]+)" que el backlog tiene (.+), por rango y después por número$"#
+)]
+async fn backlog_in_order(world: &mut HttpWorld, username: String, key: String, list: String) {
+    let issues = list_issues(world, &username, &key)
         .await
         .into_iter()
         .filter(|issue| issue["sprint_id"].is_null())

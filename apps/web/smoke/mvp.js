@@ -9,15 +9,19 @@
 // moves a card. Then: issues created from the board (E4-1), two sprints
 // (E6-1), two issues planned from the edit form (E4-2, E6-2), the sprint
 // started, cards dragged from column to column (E5-4; within a column is in
-// `board.js`), the backlog ordered by dragging (E6-4), and the sprint closed with what is
-// unfinished going to the next one (E6-3), which the server's delivery
+// `board.js`), the backlog ordered by dragging (E6-4), and the sprint closed
+// with what is unfinished going to the next one (E6-3), which the server's delivery
 // moves while the finished issue stays and leaves the board (D58).
 //
 // Four passes, each with its own project: Spanish and English (E13-5), at
 // the width of a computer (1280 × 800, mouse) and of a phone (390 × 844, a
-// real finger through CDP touch input). Every pass checks that the page
-// never scrolls sideways, that no page error happens, that no write is
-// refused, and that the moves and the order survive a reload.
+// real finger through CDP touch input). Founding, signing out and the
+// second person (E1-1, E1-2, E3-5) happen once, in the first pass (Spanish,
+// computer): the server is founded once, and the sign-ups without a session
+// stay under the limit of D28. The other passes sign in, and the rest of the
+// walk is in every pass. Every pass checks that the page never scrolls
+// sideways, that no page error happens, that no write is refused, and that
+// the moves and the order survive a reload.
 //
 // Needs a server on a new, empty database, serving the built interface:
 //
@@ -27,6 +31,9 @@
 //   node apps/web/smoke/mvp.js <folder for the screenshots>
 //
 // It founds the organization itself, so it runs once per database.
+//
+// The stories it walks, read by `apps/web/tests/mvp_traceability.rs` (D58):
+// Covers: E1-1, E1-2, E1-3, E2-1, E2-2, E3-5, E4-1, E4-2, E5-4, E6-1, E6-2, E6-3, E6-4, E13-3, E13-5
 const { chromium } = require('playwright');
 
 const BASE = 'http://127.0.0.1:8080';
@@ -72,10 +79,31 @@ const keysOf = (page, name) => column(page, name).locator('.card .key').allInner
 const card = (page, key) => page.locator(`.card[aria-label^="${key} "]`);
 const row = (page, key) => page.locator(`.backlog-row:has(.key:text-is("${key}"))`);
 
+// The requests to the API on their way, per page. `networkidle` alone does
+// not wait for them: in this single-page app a click does not navigate, and
+// the load state reached at the last navigation answers at once.
+const pending = new WeakMap();
+function track(page) {
+  pending.set(page, 0);
+  const api = (r) => r.url().includes('/api/');
+  page.on('request', (r) => { if (api(r)) pending.set(page, pending.get(page) + 1); });
+  const done = (r) => { if (api(r)) pending.set(page, pending.get(page) - 1); };
+  page.on('requestfinished', done);
+  page.on('requestfailed', done);
+}
+
+// Waits until no request to the API has been on its way for 300 ms, at
+// most 15 s.
 async function quiet(page) {
   await page.waitForLoadState('networkidle');
-  await page.waitForTimeout(300);
+  for (let calm = 0, waited = 0; calm < 3 && waited < 15000; waited += 100) {
+    await page.waitForTimeout(100);
+    calm = (pending.get(page) || 0) === 0 ? calm + 1 : 0;
+  }
 }
+
+// Whether the page reaches `url` (a glob or a regular expression).
+const reaches = (page, url, timeout = 15000) => page.waitForURL(url, { timeout }).then(() => true, () => false);
 
 // A dialog fades in for 220 ms: screenshots wait for it.
 async function dialogShot(page, path) {
@@ -124,7 +152,10 @@ async function boardSettled(page) {
 
 // Drags the card `key` to the column `to`, the next one to the right. On a
 // phone the card's column goes to the left edge first, so the next one
-// peeks in at the right, short of the edge where a drag scrolls the board.
+// peeks in at the right. The finger ends in that column short of the edge
+// where a drag scrolls the board (EDGE, 48 px): a scroll there would snap
+// the board to another column. If that part of the column is too narrow to
+// aim at, the check says so instead of a drop in the wrong column.
 async function dragCard(page, device, key, to) {
   const scrolled = () => page.$eval('.kanban', (board) => board.scrollLeft);
   const still = async () => {
@@ -141,7 +172,9 @@ async function dragCard(page, device, key, to) {
   await still();
   const t = await column(page, to).boundingBox();
   const kb = await page.locator('.kanban').boundingBox();
-  const target = { x: (t.x + Math.min(kb.x + kb.width - 48, t.x + t.width)) / 2, y: t.y + 90 };
+  const edge = kb.x + kb.width - 48;
+  const target = { x: (t.x + Math.min(edge, t.x + t.width)) / 2, y: t.y + 90 };
+  check(target.x > t.x + 2 && target.x < edge - 2, `${device}: the finger ends inside «${to}», short of the edge (${Math.round(t.x)} < ${Math.round(target.x)} < ${Math.round(edge)})`);
   if (device === 'phone') await touchDrag(page, card(page, key), target);
   else await mouseDrag(page, card(page, key), target);
   await boardSettled(page);
@@ -164,6 +197,7 @@ async function signIn(page, T, username, password) {
 
 // What one page records: errors, and the writes the server refused.
 function watch(page, errors, refused) {
+  track(page);
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('response', (r) => {
     const q = r.request();
@@ -195,14 +229,15 @@ async function walk(browser, pass) {
     await page.getByLabel(T.password, { exact: true }).fill('Clave-segura-1');
     await shot(page, '01-setup');
     await page.getByRole('button', { name: T.found }).click();
-    await page.waitForURL('**/projects', { timeout: 15000 });
+    const founded = await reaches(page, '**/projects');
     await quiet(page);
-    check(true, `${tag}: founding signs in and opens My projects`);
+    check(founded && await page.locator('header button:has(.av)').count() === 1, `${tag}: founding signs in and opens My projects`);
     // Signing out and in again (E1-3).
     await page.locator('header button:has(.av)').click();
     await page.getByRole('menuitem', { name: T.signOut }).click();
-    await page.waitForURL('**/login');
-    check(true, `${tag}: signing out leads to the sign-in screen`);
+    const out = await reaches(page, '**/login');
+    await quiet(page);
+    check(out && await page.locator('#username').count() === 1, `${tag}: signing out leads to the sign-in screen`);
   }
   await signIn(page, T, 'lucia.m', 'Clave-segura-1');
   check(await page.evaluate(() => document.documentElement.lang) === lang, `${tag}: the interface speaks ${lang}`);
@@ -226,9 +261,9 @@ async function walk(browser, pass) {
   await page.goto(`${BASE}/projects`);
   await quiet(page);
   await page.getByRole('link', { name: `${T.open} ${pass.project}` }).click();
-  await page.waitForURL(projectUrl);
+  const opened = await reaches(page, projectUrl);
   await page.waitForSelector('.kcol[data-status]');
-  check(true, `${tag}: My projects opens ${key}`);
+  check(opened && await page.locator('.kcol[data-status]').count() === 3, `${tag}: My projects opens ${key}`);
 
   // Issues from the board (E4-1).
   const keys = [1, 2, 3, 4].map((n) => `${key}-${n}`);
@@ -309,9 +344,9 @@ async function walk(browser, pass) {
     await other.getByLabel(T.email).fill('mateo@example.com');
     await other.getByLabel(T.password, { exact: true }).fill('Clave-segura-2');
     await other.getByRole('button', { name: T.createAccount }).click();
-    await other.waitForURL('**/projects', { timeout: 15000 });
+    const signedUp = await reaches(other, '**/projects');
     await quiet(other);
-    check(true, `${tag}: the second person signs up with the team code and is signed in`);
+    check(signedUp && await other.locator('header button:has(.av)').count() === 1, `${tag}: the second person signs up with the team code and is signed in`);
     await other.getByRole('button', { name: T.join }).first().click();
     await other.locator('dialog[open] #code').fill(projectCode);
     await other.locator('dialog[open]').getByRole('button', { name: T.joinButton, exact: true }).click();

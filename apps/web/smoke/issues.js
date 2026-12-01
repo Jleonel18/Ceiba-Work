@@ -16,6 +16,9 @@
 // Needs a server on a new, empty database, serving the built interface, as
 // `board.js` does (see there); it founds the organization itself, so it runs
 // once per database.
+//
+// The stories it walks, read by `apps/web/tests/mvp_traceability.rs` (D58):
+// Covers: E4-1, E4-3, E4-4, E4-7, E4-8
 const { chromium } = require('playwright');
 
 const BASE = 'http://127.0.0.1:8080';

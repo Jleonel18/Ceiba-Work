@@ -17,6 +17,9 @@
 //   node apps/web/smoke/sprints.js <folder for the screenshots>
 //
 // It founds the organization itself, so it runs once per database.
+//
+// The stories it walks, read by `apps/web/tests/mvp_traceability.rs` (D58):
+// Covers: E4-2, E6-2, E6-3
 const { chromium } = require('playwright');
 
 const BASE = 'http://127.0.0.1:8080';

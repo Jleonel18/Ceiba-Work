@@ -9,8 +9,9 @@
 //!   (`crates/modules/*/tests/features`, D16);
 //! - one against the API (`crates/adapters/http/tests/features`, D27);
 //! - one against the state of the interface (`crates/ui/tests/features`, D34);
-//! - a browser smoke test in `apps/web/smoke/` that names it in its opening
-//!   comment (D34, D58).
+//! - a browser smoke test in `apps/web/smoke/` that walks it and says so in a
+//!   `// Covers:` line of its opening comment (D34, D58). A story only
+//!   mentioned elsewhere in the comment does not count.
 //!
 //! A tag counts on the feature or on one of its scenarios. This says that
 //! every story has tests on each layer, not that those tests are complete.
@@ -21,11 +22,6 @@ use std::path::{Path, PathBuf};
 
 /// Stories excused from a layer, with the reason.
 const EXCUSED: &[(&str, Layer, &str)] = &[
-    (
-        "E13-3",
-        Layer::Module,
-        "the browser connected to the server is the platform: no module of its own",
-    ),
     (
         "E13-5",
         Layer::Module,
@@ -129,7 +125,8 @@ fn tagged(dirs: &[PathBuf]) -> BTreeSet<String> {
         .collect()
 }
 
-/// The story IDs the smoke tests name in their opening comment.
+/// The story IDs the smoke tests say they walk, in the `// Covers:` lines
+/// of their opening comment.
 fn named_by_smoke_tests() -> BTreeSet<String> {
     let dir = root().join("apps/web/smoke");
     let entries = fs::read_dir(&dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
@@ -141,6 +138,7 @@ fn named_by_smoke_tests() -> BTreeSet<String> {
             read(&path)
                 .lines()
                 .take_while(|line| line.starts_with("//"))
+                .filter_map(|line| line.strip_prefix("// Covers:"))
                 .flat_map(|line| {
                     line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
                         .filter(|word| is_story_id(word))
@@ -161,29 +159,9 @@ fn module_dirs() -> Vec<PathBuf> {
         .collect()
 }
 
-fn excused(story: &str, layer: Layer) -> bool {
-    EXCUSED
-        .iter()
-        .any(|(id, excused_layer, _)| *id == story && *excused_layer == layer)
-}
-
-#[test]
-fn the_stories_of_the_mvp_are_read_from_the_table() {
-    let stories = mvp_stories();
-    // The MVP of the server of D23: 29 stories, from E1-1 to E13-5.
-    assert_eq!(stories.len(), 29, "{stories:?}");
-    for id in ["E1-1", "E1-11", "E3-5", "E6-4", "E13-3", "E13-5"] {
-        assert!(stories.iter().any(|story| story == id), "{id} is missing");
-    }
-    assert!(
-        !stories.iter().any(|story| story == "E13-1"),
-        "E13-1 is the local mode, S7"
-    );
-}
-
-#[test]
-fn every_story_of_the_mvp_is_tested_on_every_layer() {
-    let layers = [
+/// The stories each layer tests.
+fn layers() -> [(Layer, BTreeSet<String>); 4] {
+    [
         (Layer::Module, tagged(&module_dirs())),
         (
             Layer::Api,
@@ -194,7 +172,42 @@ fn every_story_of_the_mvp_is_tested_on_every_layer() {
             tagged(&[root().join("crates/ui/tests/features")]),
         ),
         (Layer::Smoke, named_by_smoke_tests()),
-    ];
+    ]
+}
+
+fn excused(story: &str, layer: Layer) -> bool {
+    EXCUSED
+        .iter()
+        .any(|(id, excused_layer, _)| *id == story && *excused_layer == layer)
+}
+
+#[test]
+fn the_stories_of_the_mvp_are_read_from_the_table() {
+    let stories = mvp_stories();
+    // The MVP of the server of D23 (29 stories when D58 closed it). The
+    // exact number is not checked, so that a story Notion moves into or out
+    // of S1 to S6 does not break the build; these show the table is read.
+    for id in ["E1-1", "E1-11", "E3-5", "E6-4", "E13-3", "E13-5"] {
+        assert!(
+            stories.iter().any(|story| story == id),
+            "{id} is missing: is the table of docs/historias-de-usuario.md still `| ID | Sprint | …`? {stories:?}"
+        );
+    }
+    let unique: BTreeSet<&String> = stories.iter().collect();
+    assert_eq!(
+        unique.len(),
+        stories.len(),
+        "a story is listed twice: {stories:?}"
+    );
+    assert!(
+        !stories.iter().any(|story| story == "E13-1"),
+        "E13-1 is the local mode, S7"
+    );
+}
+
+#[test]
+fn every_story_of_the_mvp_is_tested_on_every_layer() {
+    let layers = layers();
     let missing: Vec<String> = mvp_stories()
         .iter()
         .flat_map(|story| {
@@ -210,10 +223,18 @@ fn every_story_of_the_mvp_is_tested_on_every_layer() {
 #[test]
 fn every_excuse_is_still_needed() {
     let stories = mvp_stories();
-    for (story, _, reason) in EXCUSED {
+    let layers = layers();
+    for (story, layer, reason) in EXCUSED {
         assert!(
             stories.iter().any(|id| id == story),
             "{story} is excused ({reason}) but is not in the MVP"
+        );
+        let tested = layers
+            .iter()
+            .any(|(found_layer, found)| found_layer == layer && found.contains(*story));
+        assert!(
+            !tested,
+            "{story} is excused from {layer:?} ({reason}) but has tests there: remove the excuse"
         );
     }
 }

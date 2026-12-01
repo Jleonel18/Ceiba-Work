@@ -69,13 +69,13 @@ Característica: El recorrido del MVP de punta a punta, por la API
     Entonces el servidor responde 200
     Cuando "ana" mueve en el proyecto "APP" la tarea "APP-4" con el cuerpo {"from": "<Por hacer>", "to": "<Por hacer>", "before": "<APP-3>"}
     Entonces el servidor responde 200
-    Y en el proyecto "APP" el estado "Por hacer" tiene las tareas "APP-4" y "APP-3", en ese orden
+    Y "luis" lee en el proyecto "APP" que las tareas del estado "Por hacer" son "APP-4" y "APP-3", por rango y después por número
 
     # Ordenar el backlog: el mismo orden del proyecto (D57).
     Cuando "luis" ordena en el proyecto "APP" la tarea "APP-3" con el cuerpo {"before": "<APP-4>"}
     Entonces el servidor responde 200
-    Y el backlog del proyecto "APP" tiene las tareas "APP-3" y "APP-4", en ese orden
-    Y en el proyecto "APP" el estado "Por hacer" tiene las tareas "APP-3" y "APP-4", en ese orden
+    Y "luis" lee en el proyecto "APP" que el backlog tiene "APP-3" y "APP-4", por rango y después por número
+    Y "ana" lee en el proyecto "APP" que las tareas del estado "Por hacer" son "APP-3" y "APP-4", por rango y después por número
 
     # Cerrar el sprint: lo terminado se queda y lo pendiente pasa al siguiente.
     Cuando "ana" cierra en el proyecto "APP" el sprint "Sprint 1" con revisión 2 llevando lo pendiente a "Sprint 2"
@@ -85,7 +85,7 @@ Característica: El recorrido del MVP de punta a punta, por la API
     Y la tarea "APP-1" del proyecto "APP" está en el estado "Hecho"
     Y la tarea "APP-2" del proyecto "APP" está en el sprint "Sprint 2"
     Y la tarea "APP-2" del proyecto "APP" está en el estado "En curso"
-    Y el backlog del proyecto "APP" tiene las tareas "APP-3" y "APP-4", en ese orden
+    Y "ana" lee en el proyecto "APP" que el backlog tiene "APP-3" y "APP-4", por rango y después por número
 
     # Y el siguiente sprint ya se puede iniciar.
     Cuando "ana" inicia el sprint "Sprint 2" en el proyecto "APP" con revisión 1

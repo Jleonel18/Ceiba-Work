@@ -29,6 +29,9 @@
 // 16 requests without a session (founding, signing up, signing in, using a
 // code) from one address, under the 20 a minute the server allows (D28):
 // more would be refused before the limit of the account is reached.
+//
+// The stories it walks, read by `apps/web/tests/mvp_traceability.rs` (D58):
+// Covers: E1-2, E1-3, E1-4, E1-5, E1-6, E1-7, E1-8, E1-11, E3-1, E3-2, E3-3, E3-5, E13-5
 const { chromium } = require('playwright');
 
 const BASE = 'http://127.0.0.1:8080';
@@ -38,10 +41,31 @@ const check = (ok, what) => { if (!ok) failures.push(what); console.log(`${ok ? 
 const COMPUTER = { viewport: { width: 1280, height: 800 }, locale: 'es-ES' };
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'en-US' };
 
+// The requests to the API on their way, per page. `networkidle` alone does
+// not wait for them: in this single-page app a click does not navigate, and
+// the load state reached at the last navigation answers at once.
+const pending = new WeakMap();
+function track(page) {
+  pending.set(page, 0);
+  const api = (r) => r.url().includes('/api/');
+  page.on('request', (r) => { if (api(r)) pending.set(page, pending.get(page) + 1); });
+  const done = (r) => { if (api(r)) pending.set(page, pending.get(page) - 1); };
+  page.on('requestfinished', done);
+  page.on('requestfailed', done);
+}
+
+// Waits until no request to the API has been on its way for 300 ms, at
+// most 15 s.
 async function quiet(page) {
   await page.waitForLoadState('networkidle');
-  await page.waitForTimeout(300);
+  for (let calm = 0, waited = 0; calm < 3 && waited < 15000; waited += 100) {
+    await page.waitForTimeout(100);
+    calm = (pending.get(page) || 0) === 0 ? calm + 1 : 0;
+  }
 }
+
+// Whether the page reaches `url` (a glob).
+const reaches = (page, url, timeout = 15000) => page.waitForURL(url, { timeout }).then(() => true, () => false);
 
 async function noSideways(page, what) {
   const wide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
@@ -61,14 +85,18 @@ async function signIn(page, username, password) {
   await page.getByLabel('Nombre de usuario', { exact: true }).fill(username);
   await page.getByLabel('Contraseña', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Entrar', exact: true }).click();
-  await page.waitForURL('**/projects', { timeout: 15000 });
+  const arrived = await reaches(page, '**/projects');
   await quiet(page);
+  return arrived && await page.locator('#username').count() === 0;
 }
 
 (async () => {
   const browser = await chromium.launch();
   const errors = [];
-  const watch = (page) => page.on('pageerror', (e) => errors.push(e.message));
+  const watch = (page) => {
+    track(page);
+    page.on('pageerror', (e) => errors.push(e.message));
+  };
   const api = await browser.newContext();
   let r = await api.request.post(`${BASE}/api/v1/organizations`, { data: {
     organization_name: 'Taller Norte', username: 'lucia.m', email: 'lucia@example.com', password: 'Clave-segura-1',
@@ -80,7 +108,7 @@ async function signIn(page, username, password) {
   const owner = await browser.newContext(COMPUTER);
   const lucia = await owner.newPage();
   watch(lucia);
-  await signIn(lucia, 'lucia.m', 'Clave-segura-1');
+  check(await signIn(lucia, 'lucia.m', 'Clave-segura-1'), 'lucia.m signs in (lucia)');
 
   // The team code, regenerated (E1-8).
   await lucia.goto(`${BASE}/organization`);
@@ -104,9 +132,9 @@ async function signIn(page, username, password) {
   await mateo.getByLabel('Correo').fill('mateo@example.com');
   await mateo.getByLabel('Contraseña', { exact: true }).fill('Clave-segura-2');
   await mateo.getByRole('button', { name: 'Crear mi cuenta' }).click();
-  await mateo.waitForURL('**/projects', { timeout: 15000 });
+  const signedUp = await reaches(mateo, '**/projects');
   await quiet(mateo);
-  check(true, 'mateo.r signs up with the team code and is signed in');
+  check(signedUp && await mateo.locator('header button:has(.av)').count() === 1, 'mateo.r signs up with the team code and is signed in');
   r = await api.request.post(`${BASE}/api/v1/accounts`, { data: { team_code: teamCode, username: 'sofia.g', email: 'sofia@example.com', password: 'Clave-segura-5' } });
   check(r.status() === 201, `sofia.g signs up too (${r.status()})`);
 
@@ -124,7 +152,7 @@ async function signIn(page, username, password) {
   const second = await browser.newContext(COMPUTER);
   const elsewhere = await second.newPage();
   watch(elsewhere);
-  await signIn(elsewhere, 'mateo.r', 'Clave-segura-2');
+  check(await signIn(elsewhere, 'mateo.r', 'Clave-segura-2'), 'mateo.r signs in (elsewhere)');
   await mateo.goto(`${BASE}/account`);
   await mateo.waitForSelector('tbody tr');
   await quiet(mateo);
@@ -177,14 +205,13 @@ async function signIn(page, username, password) {
   check((await reset.locator('main').innerText()).includes('Contraseña cambiada'), 'the one-time code changes the password');
   await reset.getByRole('button', { name: 'Iniciar sesión' }).or(reset.getByRole('link', { name: 'Iniciar sesión' })).first().click();
   await reset.waitForURL('**/login');
-  await signIn(reset, 'mateo.r', 'Clave-segura-4');
-  check(true, 'mateo.r signs in with the password chosen with the code');
+  check(await signIn(reset, 'mateo.r', 'Clave-segura-4'), 'mateo.r signs in with the password chosen with the code');
   await fresh.close();
   // Using the code closed every session mateo.r had (D36).
   await mateo.goto(`${BASE}/projects`);
   await quiet(mateo);
   check(await mateo.locator('#username').count() === 1, 'the code closed the sessions mateo.r had open');
-  await signIn(mateo, 'mateo.r', 'Clave-segura-4');
+  check(await signIn(mateo, 'mateo.r', 'Clave-segura-4'), 'mateo.r signs in (mateo)');
 
   // Expelling and readmitting a member (E1-7).
   await lucia.getByRole('button', { name: 'Acciones de sofia.g' }).click();
