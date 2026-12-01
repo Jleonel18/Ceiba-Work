@@ -2,7 +2,7 @@
 
 Copia de trabajo de las historias de usuario. **La fuente de verdad es Notion**: página [Historias de Usuario](https://app.notion.com/p/4104345fddd98036971fda297db1437b), dentro de «Jira Open Source». Si las dos difieren, manda Notion: actualiza este archivo en el mismo cambio que lo note.
 
-Última sincronización con Notion: 24 de noviembre de 2026.
+Última sincronización con Notion: 1 de diciembre de 2026.
 
 - Cita siempre el ID de la historia (`E4-3`) en ramas, commits, pull requests y escenarios.
 - La columna «Hecha» marca las historias fusionadas en `develop` con todos sus escenarios en verde.
@@ -96,7 +96,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E6-1 | S5           | Como **miembro**, quiero crear y editar sprints.                                                | ✅                                                 |
 | E6-2 | S5           | Como **miembro**, quiero iniciar un sprint.                                                     | ✅                                                 |
 | E6-3 | S5           | Como **miembro**, quiero cerrar un sprint y mover lo pendiente a otro.                          | ✅                                                 |
-| E6-4 | S6 · parcial | Como **miembro**, quiero ordenar el backlog arrastrando y ver el panel de épicas con su avance. | Hecho a falta de aprobar D57 (product owner)       |
+| E6-4 | S6 · parcial | Como **miembro**, quiero ordenar el backlog arrastrando y ver el panel de épicas con su avance. | ✅                                                 |
 
 ### E7 · Versiones y hoja de ruta
 
