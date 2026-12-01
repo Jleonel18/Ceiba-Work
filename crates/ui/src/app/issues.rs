@@ -10,7 +10,7 @@ use crate::gateway::{
 use crate::gateway::{IssueComment, IssueHistoryPage, IssueWatcher, Placement};
 use crate::screens::account::Loadable;
 use crate::screens::board::{
-    CardMove, CardMoveNotice, IssueCommentError, IssueCommentNotice, IssueDeleteNotice,
+    BoardScope, CardMove, CardMoveNotice, IssueCommentError, IssueCommentNotice, IssueDeleteNotice,
     IssueEditError, IssueEditForm, IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanel,
     IssuePanelTab, IssueTitleError, IssueWatchNotice, NewIssueForm, ParentError,
 };
@@ -265,6 +265,12 @@ impl App {
             Ok(issue) => {
                 board.creating = None;
                 board.created = Some(issue.key.clone());
+                // A new issue is born in the backlog (D40): with the board on
+                // the active sprint it would not be seen, so the board shows
+                // every issue (E6-2, D55).
+                if !board.shows(&issue) {
+                    board.scope = BoardScope::All;
+                }
                 // A read started before this answer would not bring it.
                 let stale = board.issues_loading.take().is_some();
                 let shown = match &mut board.issues {

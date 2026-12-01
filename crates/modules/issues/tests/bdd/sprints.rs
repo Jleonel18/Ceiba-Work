@@ -1,6 +1,6 @@
 //! Steps of the sprint of an issue (E6-2, D55).
 
-use ceiba_issues::application::{ClosedSprint, ReleaseClosedSprint};
+use ceiba_issues::application::{ClosedSprint, ReleaseClosedSprint, SprintChoice};
 use ceiba_issues::domain::{IssueEvent, IssueField, SprintId};
 use ceiba_kernel::Timestamp;
 use cucumber::{given, then, when};
@@ -61,7 +61,7 @@ async fn sprint_closed(world: &mut IssuesWorld, name: String, _project: String) 
 async fn plan(world: &mut IssuesWorld, username: &str, key: &str, sprint: Option<SprintId>) {
     let revision = issue(world, key).revision();
     edit_and_keep(world, username, key, revision, |command| {
-        command.sprint = sprint
+        command.sprint = SprintChoice::of(sprint)
     })
     .await;
 }
@@ -72,7 +72,7 @@ async fn planned(world: &mut IssuesWorld, username: String, key: String, name: S
     let revision = issue(world, &key).revision();
     account(world, &username);
     edit_issue(world, &username, &key, revision, |command| {
-        command.sprint = Some(sprint)
+        command.sprint = SprintChoice::In(sprint)
     })
     .await
     .unwrap();
@@ -139,11 +139,24 @@ async fn sprint_changed(world: &mut IssuesWorld, old: String, new: String) {
 // Closing a sprint (E6-3, D56)
 
 async fn close(world: &mut IssuesWorld, username: &str, name: &str, key: &str, move_to: &str) {
+    // Planning knows first: issues learns it from `SprintClosed`.
+    let closed_sprint = sprint(world, name);
+    world.sprints.close(closed_sprint);
+    record_close(world, username, name, key, move_to).await;
+}
+
+/// Delivers the close to issues only: planning is left answering that the
+/// sprint is open, as it would to an edit that asked before the close.
+async fn record_close(
+    world: &mut IssuesWorld,
+    username: &str,
+    name: &str,
+    key: &str,
+    move_to: &str,
+) {
     let actor = account(world, username);
     let closed_sprint = sprint(world, name);
     let move_to = (!move_to.is_empty()).then(|| sprint(world, move_to));
-    // Planning knows first: issues learns it from `SprintClosed`.
-    world.sprints.close(closed_sprint);
     world.closed = Some(ClosedSprint {
         organization: world.organization,
         project: project_id(world, key),
@@ -178,6 +191,19 @@ async fn closes(
     move_to: String,
 ) {
     close(world, &username, &name, &key, &move_to).await;
+}
+
+#[given(
+    regex = r#"^que issues registró el cierre del sprint "([^"]+)" que hizo "([^"]+)" en el proyecto "([^"]+)" llevando lo pendiente a "([^"]+)" mientras planning aún lo da por abierto$"#
+)]
+async fn recorded_only_by_issues(
+    world: &mut IssuesWorld,
+    name: String,
+    username: String,
+    key: String,
+    move_to: String,
+) {
+    record_close(world, &username, &name, &key, &move_to).await;
 }
 
 #[given(expr = "que la tarea {string} está en la revisión {int}")]

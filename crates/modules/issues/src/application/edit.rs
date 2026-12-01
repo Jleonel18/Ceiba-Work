@@ -34,8 +34,37 @@ pub struct EditIssueCommand {
     pub start_date: Option<String>,
     /// `YYYY-MM-DD`.
     pub due_date: Option<String>,
-    /// The sprint of a story, a task or a bug, or none (E6-2, D55).
-    pub sprint: Option<SprintId>,
+    /// The sprint of a story, a task or a bug (E6-2, D55).
+    pub sprint: SprintChoice,
+}
+
+/// The sprint an edit asks for (E6-2, D55).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SprintChoice {
+    /// The sprint the issue has, whatever it is: a client that does not
+    /// send the sprint never moves the issue by omission.
+    Keep,
+    /// No sprint: the backlog.
+    Backlog,
+    /// That sprint, which must be an open sprint of the project unless the
+    /// issue is already in it.
+    In(SprintId),
+}
+
+impl SprintChoice {
+    /// `Backlog` for none, `In` for a sprint.
+    pub fn of(sprint: Option<SprintId>) -> Self {
+        sprint.map_or(Self::Backlog, Self::In)
+    }
+
+    /// The sprint chosen for an issue that has `current` now.
+    pub fn resolve(self, current: Option<SprintId>) -> Option<SprintId> {
+        match self {
+            Self::Keep => current,
+            Self::Backlog => None,
+            Self::In(sprint) => Some(sprint),
+        }
+    }
 }
 
 /// Why the edit was not stored.
@@ -151,10 +180,14 @@ where
             None => None,
         };
         // A sprint the issue goes to now must be an open sprint of the
-        // project; one it already has is kept as it is (E6-2, D55).
-        if let Some(sprint) = command.sprint
+        // project; one it already has is kept as it is (E6-2, D55). The rule
+        // of the type answers first: an epic or a subtask has no sprint of
+        // its own, whatever planning would say of it.
+        let sprint = command.sprint.resolve(issue.sprint_id());
+        if let Some(sprint) = sprint
             && issue.sprint_id() != Some(sprint)
         {
+            issue.check_sprint()?;
             match self.sprints.find(project, sprint).await? {
                 SprintInPlanning::Open => {}
                 SprintInPlanning::Closed => return Err(EditIssueError::SprintClosed),
@@ -185,7 +218,7 @@ where
                 labels: &command.labels,
                 start_date: command.start_date.as_deref(),
                 due_date: command.due_date.as_deref(),
-                sprint: command.sprint,
+                sprint,
             },
             now,
         )?;

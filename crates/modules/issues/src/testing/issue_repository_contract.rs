@@ -2288,3 +2288,115 @@ pub async fn no_issue_goes_to_a_released_sprint<R: IssueRepository>(repository: 
         SavedEdit::Saved(Box::new(renamed))
     );
 }
+
+/// An issue edited into a sprint, another taken out of it to the backlog,
+/// and the release of that sprint, all at the same time (D56): the first
+/// is never left in the closed sprint, and the second either keeps the
+/// backlog its edit chose, or the edit is refused and it went where the
+/// release said; never both, and never two states at the same revision.
+pub async fn edits_racing_a_release_leave_nothing_in_the_closed_sprint<R: IssueRepository>(
+    repository: &R,
+) {
+    let project = Project::new();
+    let done = doing();
+    for round in 0..8 {
+        let (sprint, next) = (SprintId::new(new_id()), SprintId::new(new_id()));
+        let (going, _) = created(
+            repository,
+            project.draft(IssueType::Task, &format!("Entra {round}"), None),
+        )
+        .await;
+        let (leaving, _) = created(
+            repository,
+            project.draft(IssueType::Task, &format!("Sale {round}"), None),
+        )
+        .await;
+        let leaving = planned_in(repository, &leaving, Some(sprint)).await;
+        let labels: Vec<String> = Vec::new();
+        let edit_of = |issue: &Issue, to: Option<SprintId>| {
+            issue
+                .edit(
+                    IssueEdit {
+                        title: issue.title().as_str(),
+                        description: issue.description(),
+                        assignee: None,
+                        priority: None,
+                        points: None,
+                        parent: None,
+                        labels: &labels,
+                        start_date: None,
+                        due_date: None,
+                        sprint: to,
+                    },
+                    later(),
+                )
+                .unwrap()
+                .issue
+        };
+        let into = edit_of(&going, Some(sprint));
+        let out = edit_of(&leaving, None);
+        let (went, left, released) = futures::join!(
+            repository.edit(into, going.revision(), &[], &[]),
+            repository.edit(out, leaving.revision(), &[], &[]),
+            repository.release_sprint(release(&project, sprint, Some(next), &done), &NewIds),
+        );
+        let (went, left) = (went.unwrap(), left.unwrap());
+        assert!(matches!(released.unwrap(), ReleasedSprint::Released(_)));
+
+        let going_now = repository.find(going.id()).await.unwrap().unwrap();
+        assert_ne!(going_now.sprint_id(), Some(sprint), "round {round}");
+        match went {
+            SavedEdit::Saved(_) => assert_eq!(going_now.sprint_id(), Some(next)),
+            SavedEdit::SprintClosed => assert_eq!(going_now, going),
+            other => panic!("round {round}: {other:?}"),
+        }
+
+        let leaving_now = repository.find(leaving.id()).await.unwrap().unwrap();
+        assert_eq!(
+            leaving_now.revision(),
+            leaving.revision() + 1,
+            "round {round}"
+        );
+        match left {
+            SavedEdit::Saved(_) => assert_eq!(leaving_now.sprint_id(), None, "round {round}"),
+            SavedEdit::Stale => assert_eq!(leaving_now.sprint_id(), Some(next), "round {round}"),
+            other => panic!("round {round}: {other:?}"),
+        }
+    }
+}
+
+/// A release whose chosen sprint was released before sends what is left to
+/// the backlog: no issue goes to a closed sprint, whatever the order the
+/// deliveries arrived in (D29, D56).
+pub async fn a_release_to_a_closed_sprint_goes_to_the_backlog<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let done = doing();
+    let (sprint, next) = (SprintId::new(new_id()), SprintId::new(new_id()));
+    let (issue, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Pendiente", None),
+    )
+    .await;
+    let issue = planned_in(repository, &issue, Some(sprint)).await;
+    repository
+        .release_sprint(release(&project, next, None, &done), &NewIds)
+        .await
+        .unwrap();
+
+    let ReleasedSprint::Released(events) = repository
+        .release_sprint(release(&project, sprint, Some(next), &done), &NewIds)
+        .await
+        .unwrap()
+    else {
+        panic!("the sprint was not released before");
+    };
+    let moved = repository.find(issue.id()).await.unwrap().unwrap();
+    assert_eq!(moved.sprint_id(), None);
+    assert!(matches!(
+        &events[..],
+        [IssueEvent::IssueFieldChanged {
+            new_value: None,
+            ..
+        }]
+    ));
+}

@@ -25,7 +25,7 @@ mod writers;
 pub use add_comment::{AddComment, AddCommentCommand, AddCommentError};
 pub use create::{CreateIssue, CreateIssueCommand, CreateIssueError, KeyedIssue};
 pub use delete::{DeleteIssue, DeleteIssueError};
-pub use edit::{EditIssue, EditIssueCommand, EditIssueError};
+pub use edit::{EditIssue, EditIssueCommand, EditIssueError, SprintChoice};
 pub use history::{
     HISTORY_PAGE_DEFAULT, HISTORY_PAGE_MAX, HistoryPage, ListIssueHistory, ListIssueHistoryError,
 };

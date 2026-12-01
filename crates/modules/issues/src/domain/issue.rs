@@ -370,11 +370,7 @@ impl Issue {
             return Err(IssueViolation::EpicWithPoints);
         }
         if edit.sprint.is_some() {
-            match self.issue_type {
-                IssueType::Epic => return Err(IssueViolation::EpicWithSprint),
-                IssueType::Subtask => return Err(IssueViolation::SubtaskWithSprint),
-                IssueType::Story | IssueType::Task | IssueType::Bug => {}
-            }
+            self.check_sprint()?;
         }
 
         let mut changes = Vec::new();
@@ -504,6 +500,18 @@ impl Issue {
             updated_at: now.max(self.updated_at),
             revision: self.revision + 1,
             ..self.clone()
+        }
+    }
+
+    /// Whether the issue takes a sprint of its own (E6-2, D55): a story, a
+    /// task or a bug does; an epic is in none and a subtask is where its
+    /// parent is. The use case asks it before asking planning about the
+    /// sprint, so that the rule of the type answers first.
+    pub fn check_sprint(&self) -> Result<(), IssueViolation> {
+        match self.issue_type {
+            IssueType::Epic => Err(IssueViolation::EpicWithSprint),
+            IssueType::Subtask => Err(IssueViolation::SubtaskWithSprint),
+            IssueType::Story | IssueType::Task | IssueType::Bug => Ok(()),
         }
     }
 

@@ -212,8 +212,10 @@ pub(crate) fn decode_sprint_event(
             let name = payload
                 .get("name")
                 .and_then(Value::as_str)
-                .and_then(|name| SprintName::new(name).ok())
-                .ok_or_else(|| malformed(stored, "field \"name\" is not a name".to_owned()))?;
+                // Not checked again: the reaction does not use the name, and
+                // a rule of names changed since must not stop the delivery.
+                .map(SprintName::stored)
+                .ok_or_else(|| malformed(stored, "field \"name\" is not text".to_owned()))?;
             let revision = payload
                 .get("revision")
                 .and_then(Value::as_u64)
@@ -359,6 +361,30 @@ mod tests {
             assert_eq!(decoded.id, event.id());
             assert_eq!(decoded.event, event);
         }
+    }
+
+    #[test]
+    fn a_closed_sprint_reads_back_whatever_the_rules_of_names_are_now() {
+        use crate::event_row::sprint_event_row;
+        let event = SprintEvent::SprintClosed {
+            event_id: new_id(),
+            organization_id: PlanningOrganizationId::new(new_id()),
+            project_id: PlanningProjectId::new(new_id()),
+            sprint_id: SprintId::new(new_id()),
+            revision: 3,
+            name: SprintName::stored(&"x".repeat(SprintName::MAX_CHARS + 1)),
+            move_to: None,
+            account_id: PlanningAccountId::new(new_id()),
+            occurred_at: now(),
+        };
+        let row = sprint_event_row(&event);
+        let stored = StoredEvent {
+            id: row.id,
+            kind: row.kind.to_owned(),
+            payload: row.payload,
+            occurred_at: row.occurred_at,
+        };
+        assert_eq!(decode_sprint_event(&stored).unwrap().event, event);
     }
 
     fn stored_project_event(event: &ProjectEvent) -> StoredEvent {

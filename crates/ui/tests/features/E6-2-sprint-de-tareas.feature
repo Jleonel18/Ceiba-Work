@@ -117,3 +117,27 @@ Característica: Planificar tareas en sprints desde el tablero
     Entonces ve bajo el sprint el aviso de que ya no vale
     Y el formulario vuelve al sprint que la tarea tenía
     Y se vuelve a pedir la lista de sprints
+
+  Escenario: Una tarea recién creada no se esconde detrás del sprint activo
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y pulsa «Nueva tarea»
+    Y escribe el título "Preparar la demo"
+    Y pulsa «Crear» en el modal de la tarea
+    Entonces el tablero muestra todas las tareas
+    Y el tablero muestra la tarjeta "PC-5"
+
+  Escenario: Sin la lista de sprints ninguna tarjeta se da por cerrada
+    Dado que el servidor responde "internal" al pedir la lista de sprints
+    Y que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Entonces de la tarjeta "PC-2" no se dice en qué sprint está
+
+  Escenario: Si falla volver a leer los sprints, se conserva la lista leída
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y el servidor responde "internal" al pedir la lista de sprints
+    Y pulsa la pestaña «Sprints»
+    Entonces la tarjeta "PC-2" está en el sprint "Sprint 1"
+    Y el tablero muestra el sprint activo "Sprint 1"
+

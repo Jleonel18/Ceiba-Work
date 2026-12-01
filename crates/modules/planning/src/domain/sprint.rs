@@ -38,6 +38,13 @@ impl SprintName {
         Ok(Self(text.to_owned()))
     }
 
+    /// A name as an event stored it, without checking the rules again: they
+    /// may have changed since the event was stored, and an old event must
+    /// still be read (D29, D56).
+    pub fn stored(text: &str) -> Self {
+        Self(text.to_owned())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

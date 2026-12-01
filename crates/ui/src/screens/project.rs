@@ -13,6 +13,17 @@ use crate::screens::sprints::{
     SprintCloseConfirmation, SprintForm, SprintStartConfirmation, SprintStartNotice,
 };
 
+/// How a sprint an issue is in is named (E6-2, D55).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SprintLabel<'a> {
+    /// A planned or active sprint of the list, by its name.
+    Listed(&'a str),
+    /// Not in the list that was read: it was closed.
+    Closed,
+    /// The list has not been read yet: nothing is said about it.
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectView {
     Loading(ProjectId),
@@ -169,15 +180,20 @@ impl ProjectPage {
         }
     }
 
-    /// The name of a sprint of the list, if it is in it: a closed sprint is
-    /// not listed (D52), so the interface calls it «Sprint cerrado».
-    pub fn sprint_name(&self, id: &str) -> Option<&str> {
+    /// How the interface names a sprint an issue is in (E6-2, D55): by its
+    /// name if the list has it, as closed if the list was read and does not
+    /// have it (D52 lists only planned and active sprints), and not at all
+    /// while the list is unknown, so an open sprint is never called closed
+    /// just because the list has not arrived.
+    pub fn sprint_label(&self, id: &str) -> SprintLabel<'_> {
         match &self.sprints {
             Loadable::Loaded(sprints) => sprints
                 .iter()
                 .find(|sprint| sprint.id == id)
-                .map(|sprint| sprint.name.as_str()),
-            _ => None,
+                .map_or(SprintLabel::Closed, |sprint| {
+                    SprintLabel::Listed(sprint.name.as_str())
+                }),
+            _ => SprintLabel::Unknown,
         }
     }
 

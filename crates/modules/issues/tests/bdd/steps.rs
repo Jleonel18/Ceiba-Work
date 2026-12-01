@@ -3,7 +3,7 @@
 use ceiba_issues::application::ports::IssueRepository;
 use ceiba_issues::application::{
     CreateIssue, CreateIssueCommand, DeleteIssue, EditIssue, EditIssueCommand, KeyedIssue,
-    ListIssues, RecordWriter, RetireStatus, TransitionIssue, TransitionIssueCommand,
+    ListIssues, RecordWriter, RetireStatus, SprintChoice, TransitionIssue, TransitionIssueCommand,
 };
 use ceiba_issues::domain::{
     AccountId, Issue, IssueEvent, IssueField, IssueId, IssueType, OrganizationId, Placement,
@@ -1017,7 +1017,7 @@ fn unchanged(world: &IssuesWorld, key: &str, revision: u64) -> EditIssueCommand 
             .collect(),
         start_date: issue.start_date().map(|date| date.to_string()),
         due_date: issue.due_date().map(|date| date.to_string()),
-        sprint: issue.sprint_id(),
+        sprint: SprintChoice::Keep,
     }
 }
 

@@ -194,6 +194,12 @@ impl IssueRepository for InMemoryIssueRepository {
         if !state.closed_sprints.insert(release.sprint) {
             return Ok(ReleasedSprint::AlreadyReleased);
         }
+        // The sprint chosen was closed before this release arrived: what is
+        // left goes to the backlog, never to a closed sprint (D56).
+        let release = match release.move_to {
+            Some(to) if state.closed_sprints.contains(&to) => release.to_backlog(),
+            _ => release,
+        };
         let mut events = Vec::new();
         let deleted = state.deleted.clone();
         for stored in state.issues.iter_mut() {

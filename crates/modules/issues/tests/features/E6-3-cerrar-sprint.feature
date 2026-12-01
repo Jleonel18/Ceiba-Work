@@ -54,8 +54,10 @@ Característica: Las tareas sin terminar de un sprint que se cierra
 
   Escenario: Repetir la reacción no mueve nada otra vez
     Dado que "marta" cerró el sprint "Sprint 1" del proyecto "PC" llevando lo pendiente a "Sprint 2"
+    Y "luis" mueve la tarea "PC-2" de "Hecho" a "Por hacer"
     Cuando issues recibe otra vez el cierre del sprint "Sprint 1"
     Entonces no se mueve ninguna tarea más
+    Y la tarea "PC-2" está en el sprint "Sprint 1"
 
   Escenario: Una tarea eliminada no se mueve
     Dado "luis" elimina la tarea "PC-3"
@@ -63,7 +65,7 @@ Característica: Las tareas sin terminar de un sprint que se cierra
     Entonces se mueven 1 tareas con su "IssueFieldChanged" del sprint hecho por "marta"
 
   Escenario: A un sprint cerrado no entra ninguna tarea aunque planning tarde en saberlo
-    Dado que "marta" cerró el sprint "Sprint 1" del proyecto "PC" llevando lo pendiente a "Sprint 2"
+    Dado que issues registró el cierre del sprint "Sprint 1" que hizo "marta" en el proyecto "PC" llevando lo pendiente a "Sprint 2" mientras planning aún lo da por abierto
     Cuando "luis" planifica la tarea "PC-5" en el sprint "Sprint 1"
     Entonces la operación se rechaza porque el sprint está cerrado
     Y la tarea "PC-5" no tiene sprint
@@ -72,4 +74,11 @@ Característica: Las tareas sin terminar de un sprint que se cierra
     Dado que "marta" cerró el sprint "Sprint 1" del proyecto "PC" llevando lo pendiente a "Sprint 2"
     Cuando "luis" edita la tarea "PC-2" y le pone 3 puntos
     Entonces la tarea "PC-2" tiene 3 puntos
+    Y la tarea "PC-2" está en el sprint "Sprint 1"
+
+  Escenario: Si el sprint elegido ya se cerró, lo pendiente va al backlog
+    Dado que "marta" cerró el sprint "Sprint 2" del proyecto "PC" llevando lo pendiente al backlog
+    Cuando "marta" cierra el sprint "Sprint 1" del proyecto "PC" llevando lo pendiente a "Sprint 2"
+    Entonces la tarea "PC-1" no tiene sprint
+    Y la tarea "PC-3" no tiene sprint
     Y la tarea "PC-2" está en el sprint "Sprint 1"

@@ -384,6 +384,13 @@ impl IssueRepository for SqliteIssueRepository {
             // Rolled back: a delivery repeated moves nothing twice (D29).
             return Ok(ReleasedSprint::AlreadyReleased);
         }
+        // The sprint chosen was closed before this release arrived (a
+        // delivery retried after a later one): what is left goes to the
+        // backlog, never to a closed sprint (D56).
+        let release = match release.move_to {
+            Some(to) if sprint_closed(&mut transaction, to).await? => release.to_backlog(),
+            _ => release,
+        };
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ISSUE_COLUMNS} FROM issue
              WHERE project_id = ?1 AND sprint_id = ?2 AND deleted_at IS NULL
@@ -403,17 +410,22 @@ impl IssueRepository for SqliteIssueRepository {
                 continue;
             }
             let (moved, event) = release.applied_to(&issue, ids.generate());
-            sqlx::query(
+            let updated = sqlx::query(
                 "UPDATE issue SET sprint_id = ?1, revision = ?2, updated_at = ?3
-                 WHERE id = ?4",
+                 WHERE id = ?4 AND revision = ?5",
             )
             .bind(moved.sprint_id().map(|sprint| sprint.as_id().to_string()))
             .bind(i64::try_from(moved.revision()).map_err(issue_storage_error)?)
             .bind(timestamp_to_text(moved.updated_at()))
             .bind(moved.id().as_id().to_string())
+            .bind(i64::try_from(issue.revision()).map_err(issue_storage_error)?)
             .execute(&mut *transaction)
             .await
             .map_err(issue_storage_error)?;
+            if updated.rows_affected() == 0 {
+                // Changed since it was read: never written over (D56).
+                continue;
+            }
             insert_event_row(&mut transaction, issue_event_row(&event))
                 .await
                 .map_err(issue_storage_error)?;

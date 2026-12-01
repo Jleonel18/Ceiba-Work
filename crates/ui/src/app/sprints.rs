@@ -62,10 +62,14 @@ impl App {
             return Vec::new();
         };
         page.sprints_loading = None;
-        page.sprints = match answer {
-            Ok(sprints) => Loadable::Loaded(sprints),
-            Err(_) => Loadable::Failed,
-        };
+        // A list already shown stays when reading it again fails, as the
+        // issues of the board do: the names of the sprints and the board's
+        // filter keep working (E6-2, D55).
+        match answer {
+            Ok(sprints) => page.sprints = Loadable::Loaded(sprints),
+            Err(_) if matches!(page.sprints, Loadable::Loaded(_)) => {}
+            Err(_) => page.sprints = Loadable::Failed,
+        }
         // The board shows the issues of the active sprint (E6-2, D55). A
         // failed read keeps the one the board knew.
         if let Loadable::Loaded(sprints) = &page.sprints {
@@ -104,7 +108,7 @@ impl App {
         let Loadable::Loaded(sprints) = &page.sprints else {
             return Vec::new();
         };
-        let name = format!("{} Sprint {}", page.project.key, sprints.len() + 1);
+        let name = suggested_name(&page.project.key, sprints);
         page.sprint_notice = None;
         page.sprint_form = Some(SprintForm::create(name));
         Vec::new()
@@ -324,7 +328,13 @@ impl App {
             .project_page_mut()
             .and_then(|page| page.sprint_close.take())
             .map(|confirmation| confirmation.sprint.id.clone());
-        if answer.is_ok()
+        // Closed, or maybe closed: the server did not answer. The wait ends
+        // by itself if no issue is left in it (D56).
+        let may_be_closed = answer
+            .as_ref()
+            .err()
+            .is_none_or(GatewayError::outcome_unknown);
+        if may_be_closed
             && let (Some(sprint), Some(page)) = (closed_sprint, self.project_page_mut())
         {
             page.board.released = Some((sprint, super::issues::RELEASE_READS));
@@ -673,5 +683,62 @@ impl App {
             Some(page) if page.project.id == *project => self.load_sprints(),
             _ => Vec::new(),
         }
+    }
+}
+
+/// The name «{KEY} Sprint {n}» a new sprint starts with (E6-1, D52): `n`
+/// follows the highest number already in a name of the list, and is never
+/// below the number of sprints listed plus one. Counting only the sprints
+/// listed would give again the number of one that is still there once an
+/// earlier one is closed and leaves the list (E6-3, D56).
+pub(crate) fn suggested_name(key: &str, sprints: &[Sprint]) -> String {
+    let prefix = format!("{key} Sprint ");
+    let highest = sprints
+        .iter()
+        .filter_map(|sprint| {
+            sprint
+                .name
+                .strip_prefix(&prefix)?
+                .trim()
+                .parse::<usize>()
+                .ok()
+        })
+        .max()
+        .unwrap_or(0);
+    format!("{prefix}{}", highest.max(sprints.len()) + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::suggested_name;
+    use crate::gateway::{Sprint, SprintState};
+
+    fn listed(name: &str) -> Sprint {
+        Sprint {
+            id: name.to_owned(),
+            name: name.to_owned(),
+            goal: None,
+            start_date: None,
+            end_date: None,
+            state: SprintState::Planned,
+            revision: 1,
+            created_at: "2026-01-01T00:00:00Z".to_owned(),
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_suggested_name_follows_the_highest_number_listed() {
+        assert_eq!(suggested_name("PC", &[]), "PC Sprint 1");
+        // Sprint 1 was closed and left the list (E6-3, D56).
+        assert_eq!(
+            suggested_name("PC", &[listed("PC Sprint 2")]),
+            "PC Sprint 3"
+        );
+        // Names of their own count as sprints of the list.
+        assert_eq!(
+            suggested_name("PC", &[listed("Lanzamiento"), listed("Pruebas")]),
+            "PC Sprint 3"
+        );
     }
 }

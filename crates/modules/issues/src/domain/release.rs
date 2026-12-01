@@ -39,9 +39,23 @@ impl SprintRelease {
             && !self.done.contains(&issue.status_id())
     }
 
+    /// The same release with its unfinished issues going to the backlog:
+    /// what the repository does when the sprint chosen for them was itself
+    /// closed before this release arrived (a delivery retried after a later
+    /// one, D29, D56), so that no issue goes to a closed sprint.
+    #[must_use]
+    pub fn to_backlog(self) -> Self {
+        Self {
+            move_to: None,
+            ..self
+        }
+    }
+
     /// The issue in its new sprint, at its next revision, and the
     /// `IssueFieldChanged` of its sprint, made by who closed it. It is
-    /// updated at the moment of the close, unless it was updated later.
+    /// updated at the moment of the close, unless it was updated later; the
+    /// event says the same moment, so the history keeps the order of the
+    /// revisions.
     pub fn applied_to(&self, issue: &Issue, event_id: Id) -> (Issue, IssueEvent) {
         let moved = issue.replanned(self.move_to, self.occurred_at);
         let event = IssueEvent::IssueFieldChanged {
@@ -54,7 +68,7 @@ impl SprintRelease {
             old_value: issue.sprint_id().map(|sprint| sprint.as_id().to_string()),
             new_value: self.move_to.map(|sprint| sprint.as_id().to_string()),
             account_id: self.actor,
-            occurred_at: self.occurred_at,
+            occurred_at: moved.updated_at(),
         };
         (moved, event)
     }
@@ -126,6 +140,7 @@ mod tests {
         assert_eq!(moved.sprint_id(), Some(next));
         assert_eq!(moved.revision(), 5);
         assert_eq!(moved.updated_at(), at("2026-11-30T10:00:00Z"));
+        assert_eq!(event.occurred_at(), at("2026-11-30T10:00:00Z"));
         assert!(matches!(
             event,
             IssueEvent::IssueFieldChanged {
@@ -137,5 +152,26 @@ mod tests {
             } if *old_value == Some(sprint.as_id().to_string())
                 && *new_value == Some(next.as_id().to_string())
         ));
+    }
+
+    #[test]
+    fn a_move_after_a_later_update_is_dated_by_that_update() {
+        let project = ProjectId::new(id());
+        let (to_do, sprint) = (StatusId::new(id()), SprintId::new(id()));
+        let release = SprintRelease {
+            organization_id: OrganizationId::new(id()),
+            project_id: project,
+            sprint,
+            move_to: Some(SprintId::new(id())),
+            done: Vec::new(),
+            actor: AccountId::new(id()),
+            // Closed before the issue was last updated.
+            occurred_at: at("2026-11-19T10:00:00Z"),
+        }
+        .to_backlog();
+        let (moved, event) = release.applied_to(&issue(project, to_do, Some(sprint)), id());
+        assert_eq!(moved.sprint_id(), None);
+        assert_eq!(moved.updated_at(), at("2026-11-20T10:00:00Z"));
+        assert_eq!(event.occurred_at(), at("2026-11-20T10:00:00Z"));
     }
 }

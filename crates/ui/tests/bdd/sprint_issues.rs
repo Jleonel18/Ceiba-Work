@@ -6,7 +6,7 @@ use ceiba_ui::gateway::GatewayError;
 use ceiba_ui::gateway::{BoardIssue, SprintState};
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::board::{Board, BoardScope, IssueEditError, IssueEditForm};
-use ceiba_ui::screens::project::{ProjectPage, ProjectView};
+use ceiba_ui::screens::project::{ProjectPage, ProjectView, SprintLabel};
 use ceiba_ui::screens::sprints::SprintStartNotice;
 use cucumber::{given, then, when};
 
@@ -119,7 +119,28 @@ fn no_active_sprint(world: &mut UiWorld) {
 fn card_in_sprint(world: &mut UiWorld, key: String, name: String) {
     let issue = issue(world, &key);
     let sprint = board(world).sprint_of(issue).expect("a sprint");
-    assert_eq!(page(world).sprint_name(sprint), Some(name.as_str()));
+    assert_eq!(
+        page(world).sprint_label(sprint),
+        SprintLabel::Listed(name.as_str())
+    );
+}
+
+#[then(regex = r#"^de la tarjeta "([^"]*)" no se dice en qué sprint está$"#)]
+fn card_sprint_unknown(world: &mut UiWorld, key: String) {
+    let issue = issue(world, &key);
+    let sprint = board(world).sprint_of(issue).expect("a sprint");
+    assert_eq!(page(world).sprint_label(sprint), SprintLabel::Unknown);
+}
+
+#[then("el tablero muestra todas las tareas")]
+fn shows_every_issue(world: &mut UiWorld) {
+    assert_eq!(board(world).scope(), BoardScope::All);
+}
+
+#[then(regex = r#"^el tablero muestra la tarjeta "([^"]*)"$"#)]
+fn shows_card(world: &mut UiWorld, key: String) {
+    let issue = issue(world, &key);
+    assert!(board(world).shows(issue));
 }
 
 #[then(regex = r#"^la tarjeta "([^"]*)" no tiene sprint$"#)]

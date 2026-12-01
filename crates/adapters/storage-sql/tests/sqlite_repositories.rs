@@ -2730,3 +2730,19 @@ async fn issue_no_issue_goes_to_a_released_sprint() {
     let database = TestDatabase::create().await;
     issue_contract::no_issue_goes_to_a_released_sprint(&database.storage.issues()).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_edits_racing_a_release_leave_nothing_in_the_closed_sprint() {
+    let database = TestDatabase::create().await;
+    issue_contract::edits_racing_a_release_leave_nothing_in_the_closed_sprint(
+        &database.storage.issues(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_release_to_a_closed_sprint_goes_to_the_backlog() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_release_to_a_closed_sprint_goes_to_the_backlog(&database.storage.issues())
+        .await;
+}

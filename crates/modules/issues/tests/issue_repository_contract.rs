@@ -439,3 +439,19 @@ fn no_issue_goes_to_a_released_sprint() {
         &InMemoryIssueRepository::new(),
     ));
 }
+
+#[test]
+fn edits_racing_a_release_leave_nothing_in_the_closed_sprint() {
+    block_on(
+        contract::edits_racing_a_release_leave_nothing_in_the_closed_sprint(
+            &InMemoryIssueRepository::new(),
+        ),
+    );
+}
+
+#[test]
+fn a_release_to_a_closed_sprint_goes_to_the_backlog() {
+    block_on(contract::a_release_to_a_closed_sprint_goes_to_the_backlog(
+        &InMemoryIssueRepository::new(),
+    ));
+}

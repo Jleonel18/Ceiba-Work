@@ -22,6 +22,7 @@ use ceiba_ui::screens::board::{
     IssueMoveNotice, IssuePanelTab, IssueTitleError, IssueWatchNotice, ParentError,
     StatusNameError,
 };
+use ceiba_ui::screens::project::SprintLabel;
 use leptos::ev;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -61,6 +62,7 @@ fn history_sentence(
     text: &BoardTexts,
     name_of: &impl Fn(&AccountId) -> String,
     issue_label: &impl Fn(&str) -> Option<String>,
+    sprint_label: &impl Fn(&str) -> Option<String>,
 ) -> String {
     let actor = name_of(&entry.actor);
     match entry.kind {
@@ -94,6 +96,7 @@ fn history_sentence(
                 text,
                 name_of,
                 issue_label,
+                sprint_label,
             );
             let new = history_value(
                 entry.new_value.as_deref(),
@@ -101,6 +104,7 @@ fn history_sentence(
                 text,
                 name_of,
                 issue_label,
+                sprint_label,
             );
             format!("{actor} {} {label}: {old} → {new}", text.history_changed)
         }
@@ -121,6 +125,7 @@ fn history_value(
     text: &BoardTexts,
     name_of: &impl Fn(&AccountId) -> String,
     issue_label: &impl Fn(&str) -> Option<String>,
+    sprint_label: &impl Fn(&str) -> Option<String>,
 ) -> String {
     let Some(value) = value else {
         return text.history_empty.to_owned();
@@ -141,9 +146,21 @@ fn history_value(
             .map(|index| text.priorities[index].to_owned())
             .unwrap_or_else(|| value.to_owned()),
         "parent" => issue_label(value).unwrap_or_else(|| text.history_unknown_parent.to_owned()),
-        // A sprint that is not listed any more was closed (D52, D55).
-        "sprint" => issue_label(value).unwrap_or_else(|| text.closed_sprint.to_owned()),
+        // By its name, «Sprint cerrado» if the list read does not have it
+        // (D52, D55), or an ellipsis while the list is unknown.
+        "sprint" => sprint_label(value).unwrap_or_else(|| "…".to_owned()),
         _ => value.to_owned(),
+    }
+}
+
+/// The text for a sprint an issue is in (E6-2, D55): its name, «Sprint
+/// cerrado» when the list read does not have it, or nothing while the list
+/// is unknown, so an open sprint is never called closed.
+fn sprint_text(label: SprintLabel<'_>, text: &BoardTexts) -> Option<String> {
+    match label {
+        SprintLabel::Listed(name) => Some(name.to_owned()),
+        SprintLabel::Closed => Some(text.closed_sprint.to_owned()),
+        SprintLabel::Unknown => None,
     }
 }
 
@@ -992,10 +1009,9 @@ fn Column(column: BoardStatus, dragging: Dragging, cards: CardDragging) -> impl 
                     .issues_in(&id)
                     .into_iter()
                     .map(|issue| {
-                        let sprint = board.sprint_of(issue).map(|sprint| {
-                            page.sprint_name(sprint)
-                                .map_or_else(|| bt().closed_sprint.to_owned(), str::to_owned)
-                        });
+                        let sprint = board
+                            .sprint_of(issue)
+                            .and_then(|sprint| sprint_text(page.sprint_label(sprint), bt()));
                         (
                             issue.clone(),
                             board.parent_key(issue).map(str::to_owned),
@@ -2026,13 +2042,9 @@ fn IssuePanelDialog() -> impl IntoView {
         if issue.issue_type == IssueType::Epic {
             return None;
         }
-        store.project(|page| {
-            Some(match page.board().sprint_of(&issue) {
-                Some(sprint) => page
-                    .sprint_name(sprint)
-                    .map_or_else(|| bt().closed_sprint.to_owned(), str::to_owned),
-                None => bt().backlog.to_owned(),
-            })
+        store.project(|page| match page.board().sprint_of(&issue) {
+            Some(sprint) => sprint_text(page.sprint_label(sprint), bt()),
+            None => Some(bt().backlog.to_owned()),
         })
     };
     // The sprints an issue may go to (E6-2, D55), and the one it has even if
@@ -2048,9 +2060,8 @@ fn IssuePanelDialog() -> impl IntoView {
             if let Some(kept) = kept
                 && !options.iter().any(|(id, _)| *id == kept)
             {
-                let name = page
-                    .sprint_name(&kept)
-                    .map_or_else(|| bt().closed_sprint.to_owned(), str::to_owned);
+                let name =
+                    sprint_text(page.sprint_label(&kept), bt()).unwrap_or_else(|| "…".to_owned());
                 options.push((kept, name));
             }
             options
@@ -2072,8 +2083,6 @@ fn IssuePanelDialog() -> impl IntoView {
             .map(|member| member.username.clone())
             .unwrap_or_else(|| bt().unknown_account.to_owned())
     };
-    // An issue of the board by its key and title, or a sprint of the list by
-    // its name (E6-2, D55): both are UUIDs, so one never passes for the other.
     let issue_label = move |id: &str| {
         store.project(|page| {
             page.board()
@@ -2081,11 +2090,13 @@ fn IssuePanelDialog() -> impl IntoView {
                 .iter()
                 .find(|issue| issue.id.0 == id)
                 .map(|issue| format!("{} · {}", issue.key, issue.title))
-                .or_else(|| page.sprint_name(id).map(str::to_owned))
         })
     };
+    // A sprint of the list by its name (E6-2, D55).
+    let sprint_label =
+        move |id: &str| store.project(|page| sprint_text(page.sprint_label(id), bt()));
     let history_line = move |entry: &IssueHistoryEntry| {
-        history_sentence(entry, bt(), &comment_author, &issue_label)
+        history_sentence(entry, bt(), &comment_author, &issue_label, &sprint_label)
     };
     let assignees = move || {
         members()
@@ -2650,7 +2661,7 @@ mod tests {
     use ceiba_ui::Language;
     use ceiba_ui::gateway::{AccountId, IssueHistoryEntry, IssueHistoryKind};
 
-    use super::history_sentence;
+    use super::{SprintLabel, history_sentence, sprint_text};
     use crate::texts;
 
     const PARENT_ID: &str = "0193a9a0-0000-7000-8000-000000000002";
@@ -2691,7 +2702,14 @@ mod tests {
         };
         let issue_label =
             |id: &str| (id == PARENT_ID).then(|| "PC-2 · Acceso a la aplicación".to_owned());
-        history_sentence(entry, &texts::of(language).board, &name_of, &issue_label)
+        let sprint_label = |_: &str| None;
+        history_sentence(
+            entry,
+            &texts::of(language).board,
+            &name_of,
+            &issue_label,
+            &sprint_label,
+        )
     }
 
     #[test]
@@ -2749,25 +2767,42 @@ mod tests {
 
     #[test]
     fn a_change_of_sprint_names_the_sprints() {
-        // A sprint of the list by its name; one no longer listed was closed
-        // (E6-2, D55).
+        // A sprint of the list by its name; one the list read does not have
+        // was closed; while the list is unknown nothing is said (E6-2, D55).
         let sprint = "0193a9a0-0000-7000-8000-000000000003";
+        let closed = "0193a9a0-0000-7000-8000-000000000009";
         let name_of = |_: &AccountId| "lucia.m".to_owned();
-        let label = |id: &str| (id == sprint).then(|| "PC Sprint 2".to_owned());
+        let board = &texts::of(Language::Spanish).board;
+        let no_issue = |_: &str| None;
+        let listed = |id: &str| {
+            let label = if id == sprint {
+                SprintLabel::Listed("PC Sprint 2")
+            } else {
+                SprintLabel::Closed
+            };
+            sprint_text(label, board)
+        };
+        let unknown = |_: &str| sprint_text(SprintLabel::Unknown, board);
         let spanish = |entry: &IssueHistoryEntry| {
-            history_sentence(entry, &texts::of(Language::Spanish).board, &name_of, &label)
+            history_sentence(entry, board, &name_of, &no_issue, &listed)
         };
         assert_eq!(
             spanish(&changed("sprint", None, Some(sprint))),
             "lucia.m cambió sprint: (vacío) → PC Sprint 2"
         );
         assert_eq!(
-            spanish(&changed(
-                "sprint",
-                Some("0193a9a0-0000-7000-8000-000000000009"),
-                None
-            )),
+            spanish(&changed("sprint", Some(closed), None)),
             "lucia.m cambió sprint: Sprint cerrado → (vacío)"
+        );
+        assert_eq!(
+            history_sentence(
+                &changed("sprint", Some(sprint), None),
+                board,
+                &name_of,
+                &no_issue,
+                &unknown
+            ),
+            "lucia.m cambió sprint: … → (vacío)"
         );
     }
 

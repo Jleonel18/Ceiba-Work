@@ -7,7 +7,7 @@ use axum::extract::State;
 use axum::http::{HeaderName, StatusCode};
 use ceiba_issues::application::{
     CreateIssue, CreateIssueCommand, DeleteIssue, EditIssue, EditIssueCommand, KeyedIssue,
-    ListIssues, TransitionIssue, TransitionIssueCommand,
+    ListIssues, SprintChoice, TransitionIssue, TransitionIssueCommand,
 };
 use ceiba_issues::domain::Placement;
 use serde::{Deserialize, Serialize};
@@ -179,9 +179,22 @@ pub(crate) struct EditIssueRequest {
     /// `YYYY-MM-DD`; anything else is `invalid_date`.
     start_date: Option<String>,
     due_date: Option<String>,
-    /// The sprint (E6-2, D55); none is the backlog. Read as text so that one
-    /// that is not a UUID is `sprint_not_found`.
-    sprint_id: Option<String>,
+    /// The sprint (E6-2, D55): `null` is the backlog, and a body without
+    /// the field keeps the sprint the issue has, so a client that does not
+    /// know it (an older interface still open) never moves the issue by
+    /// omission. Read as text so that one that is not a UUID is
+    /// `sprint_not_found`.
+    #[serde(default, deserialize_with = "present")]
+    sprint_id: Option<Option<String>>,
+}
+
+/// A field that is in the body, even as `null`: `Some(None)`. One that is
+/// not there stays `None` through `#[serde(default)]`.
+fn present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 /// `PUT /organizations/{org}/projects/{project}/issues/{issue}` (E4-2):
@@ -226,7 +239,10 @@ pub(crate) async fn edit<P: IssuePorts>(
             labels: request.labels,
             start_date: request.start_date,
             due_date: request.due_date,
-            sprint: request.sprint_id.as_deref().map(wire::issue_sprint_id),
+            sprint: match request.sprint_id {
+                None => SprintChoice::Keep,
+                Some(sprint) => SprintChoice::of(sprint.as_deref().map(wire::issue_sprint_id)),
+            },
         },
     )
     .await?;

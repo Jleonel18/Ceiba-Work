@@ -5,8 +5,9 @@ Característica: Planificar una tarea en un sprint mediante la API
   quiero poner una tarea en un sprint o sacarla de él por HTTP.
 
   El sprint es un campo más del `PUT` de una tarea (D55): `sprint_id` con el
-  identificador del sprint, o `null` para dejarla en el backlog. La tarea de
-  la API lleva su `sprint_id`.
+  identificador del sprint, o `null` para dejarla en el backlog; un cuerpo
+  sin `sprint_id` deja la tarea en el sprint que tenga. La tarea de la API
+  lleva su `sprint_id`.
 
   Antecedentes:
     Dado un servidor recién instalado
@@ -61,3 +62,15 @@ Característica: Planificar una tarea en un sprint mediante la API
     Dado que el proyecto "APP" tiene un sprint cerrado llamado "Sprint 0"
     Cuando "sara" edita en el proyecto "APP" la tarea "APP-2" con el cuerpo {"revision": 1, "title": "Publicar la aplicación", "sprint_id": "<sprint Sprint 0>"}
     Entonces el servidor responde 409 con el error "sprint_closed"
+
+  Escenario: Un cuerpo sin sprint deja la tarea donde estaba
+    Dado que "sara" planificó la tarea "APP-2" del proyecto "APP" en el sprint "Sprint 1"
+    Cuando "sara" edita en el proyecto "APP" la tarea "APP-2" con el cuerpo {"revision": 2, "title": "Publicar la app"}
+    Entonces el servidor responde 200
+    Y la tarea de la respuesta está en el sprint "Sprint 1"
+
+  Escenario: Una épica no se planifica ni en un sprint cerrado
+    Dado que el proyecto "APP" tiene un sprint cerrado llamado "Sprint 0"
+    Cuando "sara" edita en el proyecto "APP" la tarea "APP-1" con el cuerpo {"revision": 1, "title": "Acceso", "sprint_id": "<sprint Sprint 0>"}
+    Entonces el servidor responde 422 con el error "epic_with_sprint"
+

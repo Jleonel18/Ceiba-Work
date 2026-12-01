@@ -147,6 +147,7 @@ fn start_answer_lost(world: &mut UiWorld) {
 }
 
 #[given(expr = "que el servidor responde {string} al pedir la lista de sprints")]
+#[when(expr = "el servidor responde {string} al pedir la lista de sprints")]
 fn list_sprints_fails(world: &mut UiWorld, code: String) {
     world
         .server
