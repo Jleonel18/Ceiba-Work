@@ -77,8 +77,9 @@ async function mouseDrag(page, card, to, { release = true } = {}) {
 // the finger ends in the part of `targetName` that peeks in at the right,
 // short of the edge where a drag scrolls the board (EDGE, 48 px).
 // `hold` is how long it rests first; `swipe` moves it left instead, to
-// scroll the board; `end` is `touchEnd` or `touchCancel`.
-async function touchDrag(page, key, targetName, { hold, swipe = false, end = 'touchEnd' }) {
+// scroll the board; `end` is `touchEnd` or `touchCancel`; `onKey` lands the
+// finger on the card's key, inside the left edge of the board (D58).
+async function touchDrag(page, key, targetName, { hold, swipe = false, end = 'touchEnd', onKey = false }) {
   const cdp = await page.context().newCDPSession(page);
   const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
   const card = page.locator(`.card[aria-label^="${key} "]`);
@@ -99,7 +100,7 @@ async function touchDrag(page, key, targetName, { hold, swipe = false, end = 'to
   await still();
   const scrollBefore = await scrolled();
   const c = await card.boundingBox();
-  const x = c.x + c.width / 2;
+  const x = onKey ? c.x + 12 : c.x + c.width / 2;
   const y = c.y + Math.min(c.height / 2, 24);
   const t = await column(page, targetName).boundingBox();
   const kb = await page.locator('.kanban').boundingBox();
@@ -119,7 +120,8 @@ async function touchDrag(page, key, targetName, { hold, swipe = false, end = 'to
   await touch(end, []);
   await cdp.detach();
   await page.waitForTimeout(400);
-  return { ...state, aimed, scrolled: (await scrolled()) !== scrollBefore };
+  const kb0 = await page.locator('.kanban').boundingBox();
+  return { ...state, aimed, inEdge: x < kb0.x + 48, scrolled: (await scrolled()) !== scrollBefore };
 }
 
 async function noPageScroll(page, tag) {
@@ -354,6 +356,17 @@ async function inViewport(page, selector, tag) {
       state = await touchDrag(page, all[1], 'Haciendo', { hold: 350, end: 'touchCancel' });
       await cardsSettled(page);
       check(state.lifted === 1 && await page.locator('.card.lifted').count() === 0 && puts.length === before, `${tag}: a cancelled touch puts the card back`);
+      // From the second column, a finger that lands on the card's key, inside
+      // the left edge where a drag scrolls the board, still drags the card to
+      // the next column: the edge does not scroll until the finger moves
+      // toward it (D58, H4).
+      const order = await names(page);
+      const next = order[order.indexOf('Haciendo') + 1];
+      state = await touchDrag(page, all[0], next, { hold: 350, onKey: true });
+      check(state.inEdge, `${tag}: the finger lands inside the left edge of the board`);
+      check(state.lifted === 1 && state.dragging, `${tag}: holding the card by its key lifts it`);
+      await cardsSettled(page);
+      check(same(await keysOf(page, next), [all[0]]) && same(await keysOf(page, 'Haciendo'), []), `${tag}: a card held by its key goes from the second column to the next one (${next}: ${await keysOf(page, next)})`);
     }
 
     // «Subir» and «Bajar» in the panel, on the three cards of «Por hacer».

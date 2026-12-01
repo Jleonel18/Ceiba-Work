@@ -16,7 +16,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::board::{
-    EDGE, HOLD, IssuePanelDialog, SLOP, STEP, TOUCH_SLOP, around, board_notice, bt, elements,
+    HOLD, IssuePanelDialog, SLOP, TOUCH_SLOP, around, board_notice, bt, edge_scroll, elements,
     menu_icon, type_class, type_name,
 };
 use super::{NoticeBox, focus, store};
@@ -88,10 +88,12 @@ struct RowTarget {
 }
 
 /// A drag of a row on its way.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 struct RowDrag {
     issue: IssueId,
     pointer: i32,
+    /// Where the pointer was when the row lifted, for [`edge_scroll`].
+    start_y: f64,
     target: Option<RowTarget>,
 }
 
@@ -288,6 +290,7 @@ impl RowDragging {
         self.drag.set(Some(RowDrag {
             issue,
             pointer,
+            start_y: y,
             target: None,
         }));
         self.follow(y);
@@ -333,7 +336,7 @@ impl RowDragging {
         let Some(mut drag) = self.drag.get_untracked() else {
             return;
         };
-        scroll_near_edges(y);
+        scroll_near_edges(y, drag.start_y);
         let target = row_target(&drag.issue, y);
         if drag.target != target {
             drag.target = target;
@@ -357,18 +360,21 @@ fn on_button(target: Option<web_sys::EventTarget>) -> bool {
 }
 
 /// Scrolls the page while a drag nears the top or the bottom of the
-/// window: a long section does not fit on a phone.
-fn scroll_near_edges(y: f64) {
+/// window: a long section does not fit on a phone. Only once the drag
+/// moved toward that edge from where it started at `start` (D58).
+fn scroll_near_edges(y: f64, start: f64) {
     let window = window();
     let height = window
         .inner_height()
         .ok()
         .and_then(|height| height.as_f64())
         .unwrap_or_default();
-    if y < EDGE {
-        window.scroll_by_with_x_and_y(0.0, -STEP);
-    } else if height > 0.0 && y > height - EDGE {
-        window.scroll_by_with_x_and_y(0.0, STEP);
+    if height <= 0.0 {
+        return;
+    }
+    let step = edge_scroll(y, start, 0.0, height);
+    if step != 0.0 {
+        window.scroll_by_with_x_and_y(0.0, step);
     }
 }
 
