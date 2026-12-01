@@ -8,8 +8,9 @@
 // (no epics) and the name of each status; that the mouse drags a row within
 // its section and the new order survives a reload, that dropping in the same
 // place sends nothing, that Escape puts the row back and that a plain click
-// opens the panel; that «Subir» and «Bajar» move a row one place and the
-// ends are `aria-disabled`; and on the phone, that the page never scrolls
+// opens the panel; that «Subir» and «Bajar» move a row one place, that the
+// button pressed from the keyboard keeps the focus while its row is drawn
+// again, and that the ends are `aria-disabled`; and on the phone, that the page never scrolls
 // sideways, the four tabs fit, the buttons are at least 44 × 44 px, a real
 // finger (CDP touch input) that holds a row drags it, and a quick swipe
 // lifts nothing.
@@ -240,6 +241,26 @@ async function touchDrag(page, key, ty, { hold, swipe = false }) {
   check(same(await keysOf(page, 'PC Sprint 1'), ['PC-1', 'PC-2']), '«Subir» moves it back');
   check(ranks.length === 4 && ranks[3].before === issues['PC-2'].issue_id, `«Subir» sends before PC-2 (${JSON.stringify(ranks[3])})`);
   check(await page.locator('.backlog-section .notice').count() === 0 && await page.locator('.card-notice').count() === 0, 'no notice after the moves');
+
+  // From the keyboard, the button pressed keeps the focus while its row
+  // moves and is drawn again with its new rank, so it can be pressed again.
+  const focusedButton = () => page.evaluate(() => {
+    const el = document.activeElement;
+    return el && el.matches('.backlog-row button') ? el.getAttribute('aria-label') : null;
+  });
+  await down('PC-1').focus();
+  await page.keyboard.press('Enter');
+  await settled(page);
+  check(same(await keysOf(page, 'PC Sprint 1'), ['PC-2', 'PC-1']), 'Enter on «Bajar» moves PC-1 one place');
+  const afterDown = await focusedButton();
+  check(/^Bajar PC-1 /.test(afterDown || ''), `«Bajar» of PC-1 keeps the focus (${afterDown})`);
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Enter');
+  await settled(page);
+  check(same(await keysOf(page, 'PC Sprint 1'), ['PC-1', 'PC-2']), 'Enter on «Subir» moves it back');
+  const afterUp = await focusedButton();
+  check(/^Subir PC-1 /.test(afterUp || ''), `«Subir» of PC-1 keeps the focus (${afterUp})`);
+  check(ranks.length === 6, `one rank per key press (${ranks.length - 4})`);
 
   // On a phone.
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'es-ES' });
