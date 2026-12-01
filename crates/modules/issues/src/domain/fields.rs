@@ -256,6 +256,8 @@ pub enum IssueField {
     Labels,
     StartDate,
     DueDate,
+    /// The sprint of a story, a task or a bug (E6-2, D55).
+    Sprint,
 }
 
 impl IssueField {
@@ -270,6 +272,7 @@ impl IssueField {
             Self::Labels => "labels",
             Self::StartDate => "start_date",
             Self::DueDate => "due_date",
+            Self::Sprint => "sprint",
         }
     }
 

@@ -1,5 +1,6 @@
 //! What this module refers to but does not own. Projects belong to the
-//! projects module, statuses to the workflow module, and accounts and
+//! projects module, statuses to the workflow module, sprints to the
+//! planning module, and accounts and
 //! organizations to the identity module, whose domains this module never
 //! imports: here they are only their identifiers, and the few values it
 //! shows (D40).
@@ -45,6 +46,11 @@ reference!(
     /// Identifier of a status of the workflow module. An issue keeps only
     /// the identifier of its status (D40).
     StatusId
+);
+reference!(
+    /// Identifier of a sprint of the planning module. An issue keeps only
+    /// the identifier of its sprint (E6-2, D55).
+    SprintId
 );
 
 /// The key of a project as the projects module keeps it (`PC`), the prefix

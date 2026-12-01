@@ -3,16 +3,16 @@ use std::future::poll_fn;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Poll;
 
-use ceiba_kernel::{Id, Timestamp};
+use ceiba_kernel::{Id, IdGenerator, Timestamp};
 
 use crate::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, SavedComment, SavedDeletion, SavedEdit,
-    SavedTransition, SavedUnwatch, SavedWatch, StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, ReleasedSprint, SavedComment, SavedDeletion,
+    SavedEdit, SavedTransition, SavedUnwatch, SavedWatch, StorageError,
 };
 use crate::domain::{
     AccountId, Comment, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueNumber,
     IssueTransition, Placement, ProjectId, Rank, RankViolation, RetireAnswer, RetirementMark,
-    StatusId, StatusRetirement, Watcher, rank_for,
+    SprintId, SprintRelease, StatusId, StatusRetirement, Watcher, rank_for,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -48,6 +48,8 @@ struct State {
     comments: Vec<Comment>,
     /// The accounts watching each issue (E4-7, D50).
     watchers: Vec<Watcher>,
+    /// The sprints whose closing was recorded (E6-3, D56).
+    closed_sprints: HashSet<SprintId>,
 }
 
 impl State {
@@ -179,6 +181,39 @@ impl InMemoryIssueRepository {
 }
 
 impl IssueRepository for InMemoryIssueRepository {
+    async fn release_sprint<G: IdGenerator + Sync>(
+        &self,
+        release: SprintRelease,
+        ids: &G,
+    ) -> Result<ReleasedSprint, StorageError> {
+        let _copy = self.copy.lock().await;
+        yield_now().await;
+        // One lock for the record of the closing, the issues and their
+        // events: one transaction (D56).
+        let mut state = self.state();
+        if !state.closed_sprints.insert(release.sprint) {
+            return Ok(ReleasedSprint::AlreadyReleased);
+        }
+        // The sprint chosen was closed before this release arrived: what is
+        // left goes to the backlog, never to a closed sprint (D56).
+        let release = match release.move_to {
+            Some(to) if state.closed_sprints.contains(&to) => release.to_backlog(),
+            _ => release,
+        };
+        let mut events = Vec::new();
+        let deleted = state.deleted.clone();
+        for stored in state.issues.iter_mut() {
+            if deleted.contains(&stored.id()) || !release.takes(stored) {
+                continue;
+            }
+            let (moved, event) = release.applied_to(stored, ids.generate());
+            *stored = moved;
+            events.push(event);
+        }
+        state.events.extend(events.iter().cloned());
+        Ok(ReleasedSprint::Released(events))
+    }
+
     async fn create(
         &self,
         draft: IssueDraft,
@@ -270,11 +305,19 @@ impl IssueRepository for InMemoryIssueRepository {
         if stored.revision() != expected_revision {
             return Ok(SavedEdit::Stale);
         }
+        let before = stored.sprint_id();
         if let Some(account) = state.not_a_writer(issue.project_id(), writers) {
             return Ok(SavedEdit::NotAWriter(account));
         }
         if !state.parent_seen(issue.project_id(), issue.parent_id()) {
             return Ok(SavedEdit::ParentGone);
+        }
+        // A sprint the issue goes to now, whose closing is recorded (D56).
+        if let Some(sprint) = issue.sprint_id()
+            && before != Some(sprint)
+            && state.closed_sprints.contains(&sprint)
+        {
+            return Ok(SavedEdit::SprintClosed);
         }
         let Some(stored) = state
             .issues

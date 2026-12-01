@@ -1,10 +1,12 @@
-//! The sprints of a project (E6-1).
+//! The sprints of a project (E6-1): list, create, edit, start (E6-2) and
+//! close them (E6-3).
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderName, StatusCode};
 use ceiba_planning::application::{
-    CreateSprint, EditSprint, ListSprints, SprintDraft, SprintEdit, SprintStart, StartSprint,
+    CloseSprint, CreateSprint, EditSprint, ListSprints, SprintClose, SprintDraft, SprintEdit,
+    SprintStart, StartSprint,
 };
 use ceiba_planning::domain::{Sprint, SprintState};
 use serde::{Deserialize, Serialize};
@@ -193,4 +195,46 @@ pub(crate) async fn start<P: PlanningPorts>(
     )
     .await?;
     Ok(([session::no_store()], Json(SprintResponse::from(&started))))
+}
+
+/// Closing a sprint (E6-3, D56): the revision read, and where its
+/// unfinished issues go, a planned sprint or `null` for the backlog.
+#[derive(Deserialize)]
+pub(crate) struct CloseSprintRequest {
+    revision: u64,
+    /// Read as text so that one that is not a UUID is
+    /// `destination_not_planned`, after the permission.
+    move_to: Option<String>,
+}
+
+/// `POST /organizations/{org}/projects/{project}/sprints/{sprint}/close`.
+pub(crate) async fn close<P: PlanningPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams((organization, project, sprint)): PathParams<(String, String, String)>,
+    JsonBody(request): JsonBody<CloseSprintRequest>,
+) -> Result<([(HeaderName, String); 1], Json<SprintResponse>), ApiError> {
+    let (actor, organization, project) =
+        wire::planning_place(&organization, &project, session.account_id)?;
+    let sprint_id = wire::sprint_id(&sprint);
+    let ports = &*state.ports;
+    let closed = CloseSprint::new(
+        ports.sprints(),
+        ports.planning_access(),
+        ports.planning_events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(
+        actor,
+        organization,
+        project,
+        sprint_id,
+        SprintClose {
+            revision: request.revision,
+            move_to: request.move_to.as_deref().map(wire::sprint_id),
+        },
+    )
+    .await?;
+    Ok(([session::no_store()], Json(SprintResponse::from(&closed))))
 }

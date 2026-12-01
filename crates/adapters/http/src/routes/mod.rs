@@ -178,6 +178,10 @@ fn with_session<P: PlanningPorts>() -> Router<AppState<P>> {
             post(sprints::start::<P>),
         )
         .route(
+            "/organizations/{org}/projects/{project}/sprints/{sprint}/close",
+            post(sprints::close::<P>),
+        )
+        .route(
             "/organizations/{org}/projects/{project}/issues/{issue}",
             put(issues::edit::<P>).delete(issues::delete::<P>),
         )

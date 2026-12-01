@@ -5,11 +5,24 @@
 //! `docs/mockups/proyecto-miembros.html` (D36).
 
 use crate::app::Ticket;
-use crate::gateway::{AccountId, OpenedProject, ProjectId, ProjectRole, Sprint};
+use crate::gateway::{AccountId, OpenedProject, ProjectId, ProjectRole, Sprint, SprintState};
 use crate::screens::account::Loadable;
 use crate::screens::board::Board;
 use crate::screens::organization::CopyTarget;
-use crate::screens::sprints::{SprintForm, SprintStartConfirmation, SprintStartNotice};
+use crate::screens::sprints::{
+    SprintCloseConfirmation, SprintForm, SprintStartConfirmation, SprintStartNotice,
+};
+
+/// How a sprint an issue is in is named (E6-2, D55).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SprintLabel<'a> {
+    /// A planned or active sprint of the list, by its name.
+    Listed(&'a str),
+    /// Not in the list that was read: it was closed.
+    Closed,
+    /// The list has not been read yet: nothing is said about it.
+    Unknown,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectView {
@@ -96,6 +109,8 @@ pub struct ProjectPage {
     pub(crate) sprints_loading: Option<Ticket>,
     pub(crate) sprint_form: Option<SprintForm>,
     pub(crate) sprint_start: Option<SprintStartConfirmation>,
+    /// The confirmation of closing the active sprint (E6-3, D56).
+    pub(crate) sprint_close: Option<SprintCloseConfirmation>,
     pub(crate) sprint_notice: Option<SprintStartNotice>,
     pub(crate) members: Loadable<Vec<ProjectMember>>,
     pub(crate) loading: Option<Ticket>,
@@ -125,6 +140,7 @@ impl ProjectPage {
             sprints_loading: None,
             sprint_form: None,
             sprint_start: None,
+            sprint_close: None,
             sprint_notice: None,
             members: Loadable::Loading,
             loading: None,
@@ -152,6 +168,35 @@ impl ProjectPage {
         &self.board
     }
 
+    /// The sprints an issue may go to (E6-2, D55): the planned and the
+    /// active ones, as the list read them. None until they are read.
+    pub fn sprint_options(&self) -> Vec<&Sprint> {
+        match &self.sprints {
+            Loadable::Loaded(sprints) => sprints
+                .iter()
+                .filter(|sprint| sprint.state != SprintState::Closed)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// How the interface names a sprint an issue is in (E6-2, D55): by its
+    /// name if the list has it, as closed if the list was read and does not
+    /// have it (D52 lists only planned and active sprints), and not at all
+    /// while the list is unknown, so an open sprint is never called closed
+    /// just because the list has not arrived.
+    pub fn sprint_label(&self, id: &str) -> SprintLabel<'_> {
+        match &self.sprints {
+            Loadable::Loaded(sprints) => sprints
+                .iter()
+                .find(|sprint| sprint.id == id)
+                .map_or(SprintLabel::Closed, |sprint| {
+                    SprintLabel::Listed(sprint.name.as_str())
+                }),
+            _ => SprintLabel::Unknown,
+        }
+    }
+
     pub fn sprints(&self) -> &Loadable<Vec<Sprint>> {
         &self.sprints
     }
@@ -162,6 +207,35 @@ impl ProjectPage {
 
     pub fn sprint_start(&self) -> Option<&SprintStartConfirmation> {
         self.sprint_start.as_ref()
+    }
+
+    pub fn sprint_close(&self) -> Option<&SprintCloseConfirmation> {
+        self.sprint_close.as_ref()
+    }
+
+    /// Whether «Cerrar» is offered on that sprint (E6-3, D56): it is the
+    /// active one, and the person manages the planning.
+    pub fn can_close_sprint(&self, id: &str) -> bool {
+        self.manages_planning()
+            && self.sprints.loaded().is_some_and(|sprints| {
+                sprints.iter().any(|sprint| {
+                    sprint.id == id && sprint.state == crate::gateway::SprintState::Active
+                })
+            })
+    }
+
+    /// The sprints the unfinished issues of a closed sprint may go to: the
+    /// planned ones (E6-3, D56).
+    pub fn close_destinations(&self) -> Vec<&Sprint> {
+        self.sprints
+            .loaded()
+            .map(|sprints| {
+                sprints
+                    .iter()
+                    .filter(|sprint| sprint.state == crate::gateway::SprintState::Planned)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub fn sprint_notice(&self) -> Option<SprintStartNotice> {

@@ -5,11 +5,13 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use ceiba_issues::application::ports::{
-    EventPublisher, InitialStatus, IssueAction, IssueRepository as _, ProjectAccess,
-    ProjectPermission, ProjectWriters, StatusInWorkflow, StorageError, WorkflowStatus,
+    DoneStatuses, EventPublisher, InitialStatus, IssueAction, IssueRepository as _, PlanningSprint,
+    ProjectAccess, ProjectPermission, ProjectWriters, SprintInPlanning, StatusInWorkflow,
+    StorageError, WorkflowStatus,
 };
 use ceiba_issues::domain::{
-    AccountId, IssueEvent, OrganizationId, ProjectId, ProjectKey, RetirementMark, Status, StatusId,
+    AccountId, IssueEvent, OrganizationId, ProjectId, ProjectKey, RetirementMark, SprintId, Status,
+    StatusId,
 };
 use ceiba_issues::testing::InMemoryIssueRepository;
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
@@ -419,5 +421,64 @@ impl ProjectWriters for AnswersNo {
         _account: AccountId,
     ) -> Result<bool, StorageError> {
         Ok(false)
+    }
+}
+
+/// The sprints of the planning module (D55): each one belongs to a project
+/// and is open (planned or active) until it is closed. Planning's own
+/// scenarios check how a sprint gets there (E6-1, E6-2, E6-3).
+#[derive(Debug, Default)]
+pub struct FakeSprints {
+    /// The project of each sprint, and whether it is closed.
+    sprints: Mutex<HashMap<SprintId, (ProjectId, bool)>>,
+}
+
+impl FakeSprints {
+    pub fn add(&self, sprint: SprintId, project: ProjectId) {
+        self.sprints
+            .lock()
+            .unwrap()
+            .insert(sprint, (project, false));
+    }
+
+    pub fn close(&self, sprint: SprintId) {
+        if let Some((_, closed)) = self.sprints.lock().unwrap().get_mut(&sprint) {
+            *closed = true;
+        }
+    }
+}
+
+impl PlanningSprint for FakeSprints {
+    async fn find(
+        &self,
+        project: ProjectId,
+        sprint: SprintId,
+    ) -> Result<SprintInPlanning, StorageError> {
+        Ok(match self.sprints.lock().unwrap().get(&sprint) {
+            Some((owner, _)) if *owner != project => SprintInPlanning::Missing,
+            Some((_, true)) => SprintInPlanning::Closed,
+            Some((_, false)) => SprintInPlanning::Open,
+            None => SprintInPlanning::Missing,
+        })
+    }
+}
+
+/// The statuses of the done group, as the workflow module answers them
+/// (E6-3, D56).
+impl DoneStatuses for FakeWorkflows {
+    async fn of(&self, project: ProjectId) -> Result<Vec<StatusId>, StorageError> {
+        Ok(self
+            .workflows
+            .lock()
+            .unwrap()
+            .get(&project)
+            .map(|statuses| {
+                statuses
+                    .iter()
+                    .filter(|(_, group)| *group == Group::Done)
+                    .map(|(status, _)| status.id)
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 }

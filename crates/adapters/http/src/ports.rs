@@ -4,11 +4,13 @@ use ceiba_identity::application::ports::{
     SessionTokens, TeamCodeGenerator,
 };
 use ceiba_issues::application::ports::{
-    EventPublisher as IssueEventPublisher, InitialStatus, IssueRepository,
+    EventPublisher as IssueEventPublisher, InitialStatus, IssueRepository, PlanningSprint,
     ProjectAccess as IssueAccess, WorkflowStatus,
 };
 use ceiba_kernel::{Clock, IdGenerator, WriteBudget};
-use ceiba_planning::application::ports::{ProjectAccess as PlanningAccess, SprintRepository};
+use ceiba_planning::application::ports::{
+    EventPublisher as PlanningEventPublisher, ProjectAccess as PlanningAccess, SprintRepository,
+};
 use ceiba_projects::application::ports::{
     EventPublisher as ProjectEventPublisher, OrganizationAccess, ProjectCodeGenerator,
     ProjectRepository,
@@ -118,12 +120,15 @@ pub trait IssuePorts: WorkflowPorts {
     type InitialStatus: InitialStatus + Send + Sync;
     /// What a status is in the workflow, before an issue moves to it (D47).
     type WorkflowStatus: WorkflowStatus + Send + Sync;
+    /// What a sprint is in the planning, before an issue goes to it (D55).
+    type IssueSprints: PlanningSprint + Send + Sync;
     type IssueEvents: IssueEventPublisher + Send + Sync;
 
     fn issues(&self) -> &Self::Issues;
     fn issue_access(&self) -> &Self::IssueAccess;
     fn initial_status(&self) -> &Self::InitialStatus;
     fn workflow_status(&self) -> &Self::WorkflowStatus;
+    fn issue_sprints(&self) -> &Self::IssueSprints;
     fn issue_events(&self) -> &Self::IssueEvents;
 }
 
@@ -132,7 +137,11 @@ pub trait IssuePorts: WorkflowPorts {
 pub trait PlanningPorts: IssuePorts {
     type Sprints: SprintRepository + Send + Sync;
     type PlanningAccess: PlanningAccess + Send + Sync;
+    /// Wakes the subscribers of the log, such as the reaction of issues to
+    /// a closed sprint (E6-3, D56).
+    type PlanningEvents: PlanningEventPublisher + Send + Sync;
 
     fn sprints(&self) -> &Self::Sprints;
     fn planning_access(&self) -> &Self::PlanningAccess;
+    fn planning_events(&self) -> &Self::PlanningEvents;
 }

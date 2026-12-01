@@ -22,6 +22,13 @@
 //!   with issues' `RetireStatus`, and [`StatusRemovalReaction`] is the
 //!   subscriber [`STATUS_REMOVAL`]: it ends a removal of a status left
 //!   halfway (D42).
+//! - [`ProjectsPlanningAccess`] answers the questions of planning about a
+//!   project with projects' `CheckProjectPermission` (D52), and
+//!   [`PlanningSprints`] what a sprint is before an issue goes to it, with
+//!   planning's `FindSprint` (D55).
+//! - [`SprintClosedReaction`] is the subscriber [`SPRINT_CLOSED`]: it moves
+//!   the unfinished issues of a closed sprint, telling them by the done
+//!   statuses that [`WorkflowDoneStatuses`] asks workflow (D56).
 
 mod issues;
 mod planning;
@@ -31,7 +38,10 @@ pub use issues::{
     IssuesStatusRetirement, PROJECT_WRITERS, ProjectWritersReaction, ProjectsIssueAccess,
     WorkflowInitialStatus, WorkflowStatuses,
 };
-pub use planning::ProjectsPlanningAccess;
+pub use planning::{
+    PlanningSprints, ProjectsPlanningAccess, SPRINT_CLOSED, SprintClosedReaction,
+    WorkflowDoneStatuses,
+};
 pub use workflow::{
     ProjectTemplateReaction, ProjectsWorkflowAccess, STATUS_REMOVAL, StatusRemovalReaction,
     WORKFLOW_FROM_TEMPLATE,

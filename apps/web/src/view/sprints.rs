@@ -96,12 +96,16 @@ pub fn SprintsTab() -> impl IntoView {
                     SprintStartNotice::Unreachable => t().sprints.unreachable,
                     SprintStartNotice::Closed => t().sprints.start_closed,
                     SprintStartNotice::Unexpected => t().unexpected,
+                    SprintStartNotice::NotActive => t().sprints.not_active,
+                    SprintStartNotice::DestinationNotPlanned => t().sprints.destination_not_planned,
+                    SprintStartNotice::AlreadyClosed => t().sprints.start_closed,
                 } dot="dot signal"/>
             })}
             <div class="status" role="status">{list}</div>
         </section>
         <SprintDialog/>
         <SprintStartDialog/>
+        <SprintCloseDialog/>
     }
 }
 
@@ -134,11 +138,17 @@ fn SprintRow(
             {move || {
                 let id = row_id.clone();
                 let edit_id = id.clone();
+                let close_id = id.clone();
                 manages().then(|| view! {
                     <div class="sprint-actions">
                         { (sprint.state == SprintState::Planned).then(|| view! {
                             <button class="btn second" type="button" on:click=move |_| store.send(Msg::StartSprintPressed(id.clone()))>
                                 {move || store.texts().sprints.start_action}
+                            </button>
+                        })}
+                        { (sprint.state == SprintState::Active).then(|| view! {
+                            <button class="btn second" type="button" on:click=move |_| store.send(Msg::CloseSprintPressed(close_id.clone()))>
+                                {move || store.texts().sprints.close_action}
                             </button>
                         })}
                         <button class="btn second" type="button" on:click=move |_| store.send(Msg::EditSprintPressed(edit_id.clone()))>
@@ -325,6 +335,73 @@ fn SprintStartDialog() -> impl IntoView {
                                     view! { <Spinner/>{move || t().board.saving} }.into_any()
                                 } else {
                                     view! { {move || t().sprints.start_sprint} }.into_any()
+                                }}
+                            </button>
+                        </div>
+                    </div>
+                </Modal>
+            }
+        })
+    }
+}
+
+/// The confirmation of closing the active sprint (E6-3, D56): its name, and
+/// where its unfinished issues go, the backlog or a planned sprint.
+#[component]
+fn SprintCloseDialog() -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let confirmation = move || store.project(|page| page.sprint_close().cloned());
+    let sending = move || confirmation().is_some_and(|confirmation| confirmation.is_sending());
+    let destinations = move || {
+        store.project(|page| {
+            page.close_destinations()
+                .into_iter()
+                .map(|sprint| (sprint.id.clone(), sprint.name.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    move || {
+        confirmation().map(|confirmation| {
+            let name = confirmation.sprint().name.clone();
+            let chosen = confirmation.move_to().map(str::to_owned);
+            view! {
+                <Modal title_id="sprint-close-title" help_id="sprint-close-help" close=Msg::SprintCloseCancelled>
+                    <div class="create">
+                        <div class="dlg-head">
+                            <div>
+                                <h2 id="sprint-close-title">{move || t().sprints.close_title}</h2>
+                                <p>{move || t().sprints.tab}</p>
+                            </div>
+                            <CloseButton close=Msg::SprintCloseCancelled/>
+                        </div>
+                        <div class="dlg-body">
+                            <p class="sprint-start-name">{name}</p>
+                            <p class="help" id="sprint-close-help">{move || t().sprints.close_help}</p>
+                            <div class="field">
+                                <label class="label" for="sprint-close-to">{move || t().sprints.move_to}</label>
+                                <select id="sprint-close-to" class="input" disabled=sending
+                                    prop:value=move || chosen.clone().unwrap_or_default()
+                                    on:change=move |ev| {
+                                        let value = event_target_value(&ev);
+                                        store.send(Msg::SprintCloseDestinationChosen((!value.is_empty()).then_some(value)));
+                                    }>
+                                    <option value="">{move || t().sprints.backlog}</option>
+                                    {move || destinations().into_iter().map(|(id, name)| view! {
+                                        <option value=id>{name}</option>
+                                    }).collect_view()}
+                                </select>
+                            </div>
+                        </div>
+                        <div class="dlg-foot">
+                            <button class="btn second" type="button" disabled=sending
+                                on:click=move |_| store.send(Msg::SprintCloseCancelled)>{move || t().cancel}</button>
+                            <button class="btn go" type="button" disabled=sending
+                                on:click=move |_| store.send(Msg::SprintCloseConfirmed)>
+                                {move || if sending() {
+                                    view! { <Spinner/>{move || t().board.saving} }.into_any()
+                                } else {
+                                    view! { {move || t().sprints.close_sprint} }.into_any()
                                 }}
                             </button>
                         </div>

@@ -10,6 +10,7 @@ mod fields;
 mod issue;
 mod rank;
 mod references;
+mod release;
 mod retirement;
 mod title;
 mod transition;
@@ -29,7 +30,10 @@ pub use issue::{
     IssueViolation, NewIssue,
 };
 pub use rank::{Rank, RankViolation};
-pub use references::{AccountId, OrganizationId, ProjectId, ProjectKey, Status, StatusId};
+pub use references::{
+    AccountId, OrganizationId, ProjectId, ProjectKey, SprintId, Status, StatusId,
+};
+pub use release::SprintRelease;
 pub use retirement::{RetireAnswer, RetirementDecision, RetirementMark, StatusRetirement};
 pub use title::{IssueTitle, TitleViolation};
 pub use transition::{IssueTransition, Placement, rank_for};

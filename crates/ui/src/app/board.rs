@@ -99,8 +99,15 @@ impl App {
 
     pub(super) fn load_board(&mut self) -> Vec<Command> {
         let mut commands = self.load_workflow();
-        // The issues come with the board (D44).
+        // The issues come with the board (D44), and the sprints, for the
+        // active sprint and the sprint of each card (E6-2, D55).
         commands.extend(self.load_issues());
+        if self
+            .project_page_mut()
+            .is_some_and(|page| page.sprints_loading.is_none())
+        {
+            commands.extend(self.load_sprints());
+        }
         commands
     }
 
@@ -244,6 +251,11 @@ impl App {
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };
+        // The wait for the issues of a sprint just closed (E6-3, D56).
+        if board.release_wait == Some(ticket) {
+            board.release_wait = None;
+            return self.load_issues();
+        }
         if board.waiting != Some(ticket) {
             return Vec::new();
         }

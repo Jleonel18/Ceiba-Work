@@ -267,6 +267,11 @@ erDiagram
     uuid account_id PK
     bool may_write "copia de lo que dice projects"
   }
+  ISSUE_CLOSED_SPRINT {
+    uuid sprint_id PK "copia de los sprints cerrados de planning"
+    uuid project_id
+    timestamp closed_at
+  }
   COMMENT {
     uuid id PK
     uuid issue_id FK
@@ -363,6 +368,8 @@ Notas:
 - `CHANGE_EVENT.issue_id` (migración `0025_issue_watchers_history`, D50) es una columna generada `text` en los dos motores desde `payload`, para consultar el historial sin buscar con `LIKE` ni modificar los eventos ya guardados. SQLite la genera virtualmente con `json_extract(payload, '$.issue_id')`; PostgreSQL la genera como columna almacenada con `payload ->> 'issue_id'`. La comparación se hace como texto: en PostgreSQL se enlaza `issue_id.to_string()`, no un `Uuid`, para evitar `operator does not exist: text = uuid`. El índice `CHANGE_EVENT(issue_id, occurred_at)` sirve el historial, que filtra los tipos permitidos y ordena por `occurred_at, id`; dos eventos del mismo instante no tienen un orden relativo garantizado. El rollback quita el índice y la columna; los eventos permanecen.
 - `WRITE_BUDGET` (tabla `write_budget`, migración `0026_write_budget`, D51) guarda el presupuesto de escrituras de cada cuenta en las rutas con sesión: `account_id` (clave primaria, sin clave foránea, como `ISSUE_WRITER`), `window_started_ms` (inicio de la ventana en milisegundos UTC desde 1970), `spent` y `counted_at_ms` (cuándo se contó la última escritura). Los instantes salen del reloj de la base, el mismo para todas las instancias del servidor. Se actualiza con un único `INSERT … ON CONFLICT DO UPDATE … RETURNING`. El rollback quita la tabla; solo se pierden los contadores de la ventana en curso.
 - `SPRINT` (tabla `sprint`, migración `0027_sprints`, E6-1, D52) guarda `id`, `organization_id`, `project_id`, nombre, objetivo opcional, fechas civiles opcionales, estado y revisión; `created_at` y `updated_at` siguen la convención UTC de todas las tablas. Los identificadores de organización y proyecto no tienen claves foráneas entre módulos. El índice `(project_id, created_at, id)` sirve el orden del listado. SQLite usa `TEXT` en tabla `STRICT`; PostgreSQL usa `uuid`, `text`, `date`, `bigint` y `timestamptz`. La mutación y su evento `SprintCreated`, `SprintEdited` o `SprintStarted` se guardan en la misma transacción; el objetivo no se copia al evento. La migración `0028_one_active_sprint` (E6-2 parte 1, D53) añade el índice único parcial `sprint_one_active_per_project` sobre `sprint(project_id)` cuando `state = 'active'`, para que haya como máximo un sprint activo por proyecto. Su rollback elimina ese índice; el rollback de `0027_sprints` elimina la tabla y su índice.
+- `ISSUE.sprint_id` (migración `0030_issue_sprint`, E6-2, D55) es el sprint de una historia, una tarea o un error, sin clave foránea a `SPRINT`, que es de `planning`; vacío es el backlog. Una subtarea no tiene sprint propio: está en el de su padre. El índice `issue_sprint (project_id, sprint_id)` sirve el tablero del sprint activo y cerrar un sprint. El rollback quita el índice y la columna.
+- `ISSUE_CLOSED_SPRINT` (tabla `issue_closed_sprint`, migración `0031_issue_closed_sprint`, E6-3, D56) es la copia que guarda `issues` de los sprints cerrados: `sprint_id` (clave primaria), `project_id` y `closed_at`, sin claves foráneas a `planning`. La inserta la reacción `issues.sprint-closed` en la misma transacción que mueve las tareas sin terminar del sprint, y una edición que pondría una tarea en un sprint de esta tabla no se guarda; si el destino de lo pendiente ya está en ella, lo pendiente va al backlog. Su rollback quita la tabla y conserva las entregas del suscriptor.
 - `ACCOUNT.email` es único y se guarda en minúsculas. Las cuentas creadas antes de que fuera obligatorio lo tienen vacío (`NULL`), que no choca con el índice único (D8).
 - En `SESSION`, `created_at` es el momento en que empezó la sesión.
 - `PASSWORD_RESET` guarda los códigos de un solo uso para restablecer una contraseña (E1-6): solo el hash del código, quién lo generó y la versión de credencial de la cuenta en ese momento. `created_at` es cuando se generó; una vez usado (`used_at`), la fila no vuelve a cambiar.
@@ -378,7 +385,7 @@ Notas:
 - `CHANGE_EVENT` solo admite inserciones. Sirve al historial de la tarea, a la actividad del proyecto y a los informes. Además de las columnas del diagrama lleva `payload` (JSON), con el contenido de los eventos que no son cambios de un campo, como `AccountRegistered`. Como una fila nunca se edita, su `updated_at` coincide siempre con `created_at`.
 - `EVENT_DELIVERY` dice qué suscriptor ya reaccionó a qué evento (D29). Lo pendiente para un suscriptor son los eventos de los tipos que pide sin fila suya aquí, en el orden en que ocurrieron; para buscarlos hay un índice `CHANGE_EVENT(kind, occurred_at)`. `EVENT_FAILURE` guarda, para cada evento cuya reacción falló, cuántas veces falló y cuándo toca el siguiente intento; hasta entonces no cuenta como pendiente. Se borra al entregarlo.
 - `EXTERNAL_LINK` y `EXTERNAL_IDENTITY` son genéricas para cualquier plugin; los secretos de un plugin (tokens de GitHub, API key de IA) se guardan cifrados aparte, no en `settings`.
-- Índices previstos: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id, rank)`, `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`, `NOTIFICATION(recipient_id, read_at)`.
+- Índices previstos: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id)` (creado por `0030_issue_sprint`), `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`, `NOTIFICATION(recipient_id, read_at)`.
 
 ## Modo local
 

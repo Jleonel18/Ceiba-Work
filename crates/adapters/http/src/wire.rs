@@ -250,6 +250,13 @@ pub(crate) fn parent_issue_id(text: &str) -> IssueId {
     IssueId::new(text.parse::<Id>().unwrap_or(Id::NIL))
 }
 
+/// The sprint in the body of an edit of an issue (E6-2, D55). Text that is
+/// not a UUID becomes the nil UUID, which no sprint has: the use case answers
+/// it after the permission, like a sprint of another project.
+pub(crate) fn issue_sprint_id(text: &str) -> ceiba_issues::domain::SprintId {
+    ceiba_issues::domain::SprintId::new(text.parse::<Id>().unwrap_or(Id::NIL))
+}
+
 /// A status in the body of a move of an issue (D47). Text that is not a UUID
 /// becomes the nil UUID, which no status has: the use case answers it after
 /// the permission, like a status the workflow does not have.

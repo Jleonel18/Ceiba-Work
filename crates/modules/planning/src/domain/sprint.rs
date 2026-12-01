@@ -16,6 +16,8 @@ pub enum SprintViolation {
     SprintClosed,
     SprintAlreadyActive,
     DatesRequired,
+    /// Only an active sprint is closed (E6-3, D56).
+    SprintNotActive,
 }
 
 /// A sprint name, trimmed and limited by characters rather than bytes.
@@ -34,6 +36,13 @@ impl SprintName {
             return Err(SprintViolation::NameTooLong);
         }
         Ok(Self(text.to_owned()))
+    }
+
+    /// A name as an event stored it, without checking the rules again: they
+    /// may have changed since the event was stored, and an old event must
+    /// still be read (D29, D56).
+    pub fn stored(text: &str) -> Self {
+        Self(text.to_owned())
     }
 
     pub fn as_str(&self) -> &str {
@@ -314,6 +323,45 @@ impl Sprint {
         Ok((sprint, event))
     }
 
+    /// Closes an active sprint (E6-3, D56): it goes to `Closed` at its next
+    /// revision, and its event says where its unfinished issues go:
+    /// `move_to`, a planned sprint the use case checked, or the backlog.
+    /// A closed sprint answers `SprintClosed` and a planned one
+    /// `SprintNotActive`.
+    pub fn close(
+        &self,
+        event_id: Id,
+        actor: AccountId,
+        now: Timestamp,
+        move_to: Option<SprintId>,
+    ) -> Result<(Self, SprintEvent), SprintViolation> {
+        match self.state {
+            SprintState::Closed => return Err(SprintViolation::SprintClosed),
+            SprintState::Planned => return Err(SprintViolation::SprintNotActive),
+            SprintState::Active => {}
+        }
+        let revision = self.revision + 1;
+        let updated_at = now.max(self.updated_at);
+        let sprint = Self {
+            state: SprintState::Closed,
+            revision,
+            updated_at,
+            ..self.clone()
+        };
+        let event = SprintEvent::SprintClosed {
+            event_id,
+            organization_id: self.organization_id,
+            project_id: self.project_id,
+            sprint_id: self.id,
+            revision,
+            name: self.name.clone(),
+            move_to,
+            account_id: actor,
+            occurred_at: updated_at,
+        };
+        Ok((sprint, event))
+    }
+
     fn validated(
         attributes: SprintAttributes<'_>,
     ) -> Result<ValidatedSprintAttributes, SprintViolation> {
@@ -568,6 +616,50 @@ mod tests {
             } if start_date.to_string() == "2026-12-01" && end_date.to_string() == "2026-12-14"
         ));
         assert!(!format!("{event:?}").contains("goal"));
+    }
+
+    #[test]
+    fn closing_an_active_sprint_says_where_its_unfinished_issues_go() {
+        let now = Timestamp::parse_rfc3339("2026-11-20T10:00:00Z").unwrap();
+        let later = Timestamp::parse_rfc3339("2026-11-21T10:00:00Z").unwrap();
+        let actor = AccountId::new(id());
+        let (planned, _) = Sprint::create(
+            SprintId::new(id()),
+            OrganizationId::new(id()),
+            ProjectId::new(id()),
+            SprintAttributes {
+                name: "Sprint 1",
+                goal: Some("Goal"),
+                start_date: Some("2026-12-01"),
+                end_date: Some("2026-12-14"),
+            },
+            SprintCreation {
+                event_id: id(),
+                actor,
+                now,
+            },
+        )
+        .unwrap();
+        // Only an active sprint is closed (E6-3, D56).
+        assert_eq!(
+            planned.close(id(), actor, later, None).map(|_| ()),
+            Err(SprintViolation::SprintNotActive)
+        );
+        let (active, _) = planned.start(id(), actor, now).unwrap();
+        let next = SprintId::new(id());
+        let (closed, event) = active.close(id(), actor, later, Some(next)).unwrap();
+        assert_eq!(closed.state(), SprintState::Closed);
+        assert_eq!(closed.revision(), 3);
+        assert_eq!(closed.updated_at(), later);
+        assert!(matches!(
+            event,
+            SprintEvent::SprintClosed { revision: 3, move_to: Some(to), .. } if to == next
+        ));
+        assert!(!format!("{event:?}").contains("goal"));
+        assert_eq!(
+            closed.close(id(), actor, later, None).map(|_| ()),
+            Err(SprintViolation::SprintClosed)
+        );
     }
 
     #[test]

@@ -2179,6 +2179,32 @@ async fn sprint_an_active_sprint_in_another_project_does_not_prevent_a_start() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn sprint_a_close_saves_the_closed_sprint_with_its_event() {
+    let database = TestDatabase::create().await;
+    sprint_contract::a_close_saves_the_closed_sprint_with_its_event(
+        &database.storage.sprints(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_an_old_close_revision_saves_nothing() {
+    let database = TestDatabase::create().await;
+    sprint_contract::an_old_close_revision_saves_nothing(
+        &database.storage.sprints(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_a_closed_sprint_lets_another_one_start() {
+    let database = TestDatabase::create().await;
+    sprint_contract::a_closed_sprint_lets_another_one_start(&database.storage.sprints()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn sprint_the_active_sprint_index_reports_its_sqlite_conflict_message() {
     use ceiba_planning::application::ports::{SavedSprintStart, SprintRepository};
     use ceiba_planning::domain::{
@@ -2687,4 +2713,36 @@ async fn write_budget_writes_at_the_same_time_spend_exactly_the_budget() {
         &database.storage.write_budget(),
     )
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_closing_a_sprint_moves_its_unfinished_issues() {
+    let database = TestDatabase::create().await;
+    issue_contract::closing_a_sprint_moves_its_unfinished_issues(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_no_issue_goes_to_a_released_sprint() {
+    let database = TestDatabase::create().await;
+    issue_contract::no_issue_goes_to_a_released_sprint(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_edits_racing_a_release_leave_nothing_in_the_closed_sprint() {
+    let database = TestDatabase::create().await;
+    issue_contract::edits_racing_a_release_leave_nothing_in_the_closed_sprint(
+        &database.storage.issues(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_release_to_a_closed_sprint_goes_to_the_backlog() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_release_to_a_closed_sprint_goes_to_the_backlog(&database.storage.issues())
+        .await;
 }

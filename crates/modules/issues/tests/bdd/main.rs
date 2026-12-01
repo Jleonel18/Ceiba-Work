@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod comments;
+mod sprints;
 mod steps;
 mod support;
 mod watchers;
@@ -26,7 +27,8 @@ use ceiba_issues::testing::InMemoryIssueRepository;
 use cucumber::World;
 use cucumber::tag::Ext as _;
 use support::{
-    FakeProjectAccess, FakeWorkflows, FixedClock, QueuedIdGenerator, RecordingEventPublisher,
+    FakeProjectAccess, FakeSprints, FakeWorkflows, FixedClock, QueuedIdGenerator,
+    RecordingEventPublisher,
 };
 
 /// State shared by the steps of one scenario. Cucumber builds a fresh one
@@ -36,6 +38,14 @@ pub struct IssuesWorld {
     pub issues: InMemoryIssueRepository,
     pub access: FakeProjectAccess,
     pub workflows: FakeWorkflows,
+    /// The sprints of the planning module, as issues asks about them (D55).
+    pub sprints: FakeSprints,
+    /// The sprints of the scenario, by name (D55).
+    pub sprint_names: HashMap<String, ceiba_issues::domain::SprintId>,
+    /// The last sprint closed, as `SprintClosed` tells issues (E6-3).
+    pub closed: Option<ceiba_issues::application::ClosedSprint>,
+    /// How many changes of the sprint were stored before the last delivery.
+    pub changes_before_delivery: usize,
     pub events: RecordingEventPublisher,
     pub clock: FixedClock,
     pub ids: QueuedIdGenerator,
@@ -91,6 +101,10 @@ impl Default for IssuesWorld {
             issues: InMemoryIssueRepository::new(),
             access: FakeProjectAccess::default(),
             workflows: FakeWorkflows::new(clock.clone()),
+            sprints: FakeSprints::default(),
+            sprint_names: HashMap::new(),
+            closed: None,
+            changes_before_delivery: 0,
             events: RecordingEventPublisher::default(),
             clock,
             organization: OrganizationId::new(ids.fresh()),
@@ -149,6 +163,7 @@ pub enum Rejection {
     StatusNotFound,
     StatusRetiring,
     HasChildren,
+    SprintClosed,
     Violation(IssueViolation),
     Comment(CommentViolation),
 }
@@ -182,6 +197,10 @@ impl Rejection {
             "el estado no se encuentra" => Self::StatusNotFound,
             "el estado se está retirando" => Self::StatusRetiring,
             "la tarea tiene hijas" => Self::HasChildren,
+            "una épica no lleva sprint" => Self::Violation(V::EpicWithSprint),
+            "una subtarea está en el sprint de su padre" => Self::Violation(V::SubtaskWithSprint),
+            "el sprint no se encuentra" => Self::Violation(V::SprintNotFound),
+            "el sprint está cerrado" => Self::SprintClosed,
             "el comentario está vacío" => Self::Comment(CommentViolation::Empty),
             "el comentario tiene más de 10 000 caracteres" => {
                 Self::Comment(CommentViolation::TooLong)
@@ -235,6 +254,7 @@ impl From<EditIssueError> for Rejection {
             EditIssueError::AssigneeNotAllowed => Self::AssigneeNotAllowed,
             EditIssueError::Violation(violation) => Self::Violation(violation),
             EditIssueError::ChangedMeanwhile => Self::ChangedMeanwhile,
+            EditIssueError::SprintClosed => Self::SprintClosed,
             EditIssueError::Storage(error) => panic!("storage failed: {error:?}"),
         }
     }

@@ -26,6 +26,13 @@ pub enum SavedSprintStart {
     AnotherSprintActive,
 }
 
+/// What closing a sprint saved (E6-3, D56).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedSprintClose {
+    Saved(Box<Sprint>),
+    ChangedMeanwhile,
+}
+
 /// Where sprints and their events live.
 pub trait SprintRepository {
     /// Saves a new sprint and its creation event together.
@@ -64,6 +71,21 @@ pub trait SprintRepository {
         expected_revision: u64,
         event: SprintEvent,
     ) -> impl Future<Output = Result<SavedSprintStart, StorageError>> + Send;
+
+    /// Saves a close and its event atomically only if the stored revision is
+    /// `expected_revision` (E6-3, D56).
+    fn close(
+        &self,
+        sprint: Sprint,
+        expected_revision: u64,
+        event: SprintEvent,
+    ) -> impl Future<Output = Result<SavedSprintClose, StorageError>> + Send;
+}
+
+/// Tells the rest of the system about a stored event: here, that the
+/// subscribers of the log have something new to read (D29).
+pub trait EventPublisher {
+    fn publish(&self, event: SprintEvent) -> impl Future<Output = Result<(), StorageError>> + Send;
 }
 
 /// What a planning action asks projects to authorize.

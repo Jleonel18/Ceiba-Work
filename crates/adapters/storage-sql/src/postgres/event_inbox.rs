@@ -1,5 +1,6 @@
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_kernel::{DeliveryError, EventInbox, Id, PendingEvent, Subscription, Timestamp};
+use ceiba_planning::domain::SprintEvent;
 use ceiba_projects::domain::ProjectEvent;
 use ceiba_workflow::domain::WorkflowEvent;
 use sqlx::{PgPool, Row};
@@ -8,7 +9,8 @@ use time::OffsetDateTime;
 use super::{timestamp_from_sql, timestamp_to_sql};
 use crate::error::delivery_error;
 use crate::event_decode::{
-    StoredEvent, decode_identity_event, decode_project_event, decode_workflow_event,
+    StoredEvent, decode_identity_event, decode_project_event, decode_sprint_event,
+    decode_workflow_event,
 };
 
 /// The stored events of identity, projects and workflow, seen by one subscriber at a time (D29): reads
@@ -216,6 +218,38 @@ impl EventInbox<WorkflowEvent> for PostgresEventInbox {
         now: Timestamp,
     ) -> Result<Vec<PendingEvent<WorkflowEvent>>, DeliveryError> {
         self.pending_decoded(subscription, limit, now, decode_workflow_event)
+            .await
+    }
+
+    async fn acknowledge(
+        &self,
+        subscriber: &'static str,
+        event: Id,
+        at: Timestamp,
+    ) -> Result<(), DeliveryError> {
+        self.acknowledge_event(subscriber, event, at).await
+    }
+
+    async fn record_failure(
+        &self,
+        subscriber: &'static str,
+        event: Id,
+        attempts: u32,
+        retry_at: Timestamp,
+    ) -> Result<(), DeliveryError> {
+        self.record_event_failure(subscriber, event, attempts, retry_at)
+            .await
+    }
+}
+
+impl EventInbox<SprintEvent> for PostgresEventInbox {
+    async fn pending(
+        &self,
+        subscription: Subscription,
+        limit: usize,
+        now: Timestamp,
+    ) -> Result<Vec<PendingEvent<SprintEvent>>, DeliveryError> {
+        self.pending_decoded(subscription, limit, now, decode_sprint_event)
             .await
     }
 

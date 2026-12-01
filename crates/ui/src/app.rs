@@ -17,7 +17,7 @@ use crate::gateway::{
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
-use crate::screens::board::IssuePanelTab;
+use crate::screens::board::{BoardScope, IssuePanelTab};
 use crate::screens::create::{CreateDialog, CreateNotice, KeyError, NameError, suggest_key};
 use crate::screens::entry::{EntryField, EntryForm, EntryKind};
 use crate::screens::join::{JoinDialog, JoinNotice};
@@ -154,6 +154,8 @@ pub enum Msg {
     RemoveColumnPressed(StatusId),
     /// The issues on the board (E4-1, D44).
     RetryIssuesPressed,
+    /// «Sprint activo» or «Todas» above the board (E6-2, D55).
+    BoardScopeChosen(BoardScope),
     NewIssuePressed,
     NewIssueTypeChosen(IssueType),
     NewIssueTitleTyped(String),
@@ -175,6 +177,8 @@ pub enum Msg {
     IssueLabelsTyped(String),
     IssueStartDateTyped(String),
     IssueDueDateTyped(String),
+    /// The sprint chosen in the edit form (E6-2, D55); none is the backlog.
+    IssueSprintChosen(Option<String>),
     IssueEditSubmitted,
     /// A status chosen in the selector of the panel (E4-3).
     IssueStatusChosen(StatusId),
@@ -292,6 +296,13 @@ pub enum Msg {
     SprintCreated(Ticket, Result<Sprint, GatewayError>),
     SprintEdited(Ticket, Result<Sprint, GatewayError>),
     SprintStarted(Ticket, Result<Sprint, GatewayError>),
+    /// Closing the active sprint (E6-3, D56): «Cerrar» on it, where its
+    /// unfinished issues go, the confirmation and its cancel, and the answer.
+    CloseSprintPressed(String),
+    SprintCloseDestinationChosen(Option<String>),
+    SprintCloseConfirmed,
+    SprintCloseCancelled,
+    SprintClosed(Ticket, Result<Sprint, GatewayError>),
     // The sprints of a project (E6-1).
     RetrySprintsPressed,
     NewSprintPressed,
@@ -385,6 +396,15 @@ pub enum Command {
     CreateSprint(Ticket, OrganizationId, ProjectId, NewSprint),
     EditSprint(Ticket, OrganizationId, ProjectId, String, SprintEdit),
     StartSprint(Ticket, OrganizationId, ProjectId, String, u64),
+    /// The sprint, its revision, and where its unfinished issues go (E6-3).
+    CloseSprint(
+        Ticket,
+        OrganizationId,
+        ProjectId,
+        String,
+        u64,
+        Option<String>,
+    ),
     CreateIssue(Ticket, OrganizationId, ProjectId, NewIssue),
     EditIssue(Ticket, OrganizationId, ProjectId, IssueId, IssueEdit),
     /// Moves the issue from the first status to the second, placed as the
@@ -469,6 +489,8 @@ pub struct App {
     sent_sprints: Vec<(Ticket, ProjectId)>,
     /// The sprints sent to be started, with their project (E6-2).
     sent_sprint_starts: Vec<(Ticket, ProjectId)>,
+    /// The closes of a sprint on their way, and their project (E6-3).
+    sent_sprint_closes: Vec<(Ticket, ProjectId)>,
 }
 
 impl App {
@@ -504,6 +526,7 @@ impl App {
             sent_deletes: Vec::new(),
             sent_sprints: Vec::new(),
             sent_sprint_starts: Vec::new(),
+            sent_sprint_closes: Vec::new(),
         };
         (app, vec![Command::LoadServer])
     }
@@ -813,6 +836,16 @@ impl App {
                 form.due_date = date;
                 form.error = None;
             }),
+            Msg::IssueSprintChosen(sprint) => self.edit_issue_form(|form| {
+                form.sprint = sprint;
+                form.error = None;
+            }),
+            Msg::BoardScopeChosen(scope) => {
+                if let Some(board) = self.board_mut() {
+                    board.scope = scope;
+                }
+                Vec::new()
+            }
             Msg::IssueEditSubmitted => self.submit_issue_edit(),
             Msg::IssueEdited(ticket, answer) => self.issue_edited(ticket, answer),
             Msg::IssueStatusChosen(status) => self.move_issue(status),
@@ -843,6 +876,11 @@ impl App {
             Msg::StartSprintPressed(sprint) => self.open_start_sprint(&sprint),
             Msg::SprintStartConfirmed => self.start_sprint(),
             Msg::SprintStartCancelled => self.close_sprint_start(),
+            Msg::CloseSprintPressed(sprint) => self.open_close_sprint(&sprint),
+            Msg::SprintCloseDestinationChosen(move_to) => self.choose_close_destination(move_to),
+            Msg::SprintCloseConfirmed => self.close_sprint(),
+            Msg::SprintCloseCancelled => self.cancel_close_sprint(),
+            Msg::SprintClosed(ticket, answer) => self.sprint_closed(ticket, answer),
             Msg::SprintNameTyped(name) => self.edit_sprint_form(|form| {
                 form.name = name;
                 form.error = None;

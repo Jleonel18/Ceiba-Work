@@ -12,8 +12,8 @@ use ceiba_ui::gateway::{
     SessionStatus, Sprint, SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
-    BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, NewIssue, Placement, StatusGroup,
-    StatusId, Workflow, WorkflowChange,
+    BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement,
+    StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use ceiba_ui::{Clipboard, Language, Storage};
 
@@ -69,6 +69,7 @@ pub enum Call {
     CreateSprint,
     EditSprint,
     StartSprint,
+    CloseSprint,
 }
 
 /// The account of a username, as the fake API names it: `id-<username>`,
@@ -207,6 +208,16 @@ pub struct FakeServer {
     pub deleted_keys: RefCell<Vec<String>>,
     /// Every requested start of a sprint, with the displayed revision (E6-2).
     pub start_requests: RefCell<Vec<(String, u64)>>,
+    /// Every requested close of a sprint: the sprint, the revision and where
+    /// its unfinished issues go (E6-3).
+    pub close_requests: RefCell<Vec<(String, u64, Option<String>)>>,
+    /// When set, the unfinished issues of a closed sprint move only after
+    /// this many more reads of the issues, as the reaction of the real
+    /// server does an instant after the answer (D56).
+    pub release_after_reads: Cell<Option<u32>>,
+    /// The move of the issues of a closed sprint still to happen: the
+    /// project key, the sprint and where they go.
+    pub pending_release: RefCell<Option<(String, String, Option<String>)>>,
     /// Every change of a workflow asked for, refused or not (E5-1).
     pub workflow_changes: RefCell<Vec<WorkflowChange>>,
     /// The statuses that have issues: removing one brings it back to the
@@ -1113,6 +1124,81 @@ impl Gateway for FakeServer {
         Ok(started)
     }
 
+    /// Closes the active sprint as the server does (D56): its unfinished
+    /// issues, those not in a status of the done group, go where asked at
+    /// once, as the reaction of issues does an instant later.
+    async fn close_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &str,
+        revision: u64,
+        move_to: Option<&str>,
+    ) -> Result<Sprint, GatewayError> {
+        self.close_requests.borrow_mut().push((
+            sprint.to_owned(),
+            revision,
+            move_to.map(str::to_owned),
+        ));
+        self.enter(Call::CloseSprint)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let closed = self.with_project_id(project, |found| {
+            let Some(current) = found.sprints.iter().find(|saved| saved.id == sprint) else {
+                return Err(Self::code("sprint_not_found"));
+            };
+            if current.revision != revision {
+                return Err(Self::code("changed_meanwhile"));
+            }
+            match current.state {
+                SprintState::Closed => return Err(Self::code("sprint_closed")),
+                SprintState::Planned => return Err(Self::code("sprint_not_active")),
+                SprintState::Active => {}
+            }
+            if let Some(destination) = move_to
+                && !found.sprints.iter().any(|other| {
+                    other.id == destination
+                        && other.id != sprint
+                        && other.state == SprintState::Planned
+                })
+            {
+                return Err(Self::code("destination_not_planned"));
+            }
+            let done: Vec<StatusId> = found
+                .workflow
+                .as_ref()
+                .map(|workflow| {
+                    workflow
+                        .statuses
+                        .iter()
+                        .filter(|status| status.group == StatusGroup::Done)
+                        .map(|status| status.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if self.release_after_reads.get().is_some() {
+                *self.pending_release.borrow_mut() = Some((
+                    found.key.clone(),
+                    sprint.to_owned(),
+                    move_to.map(str::to_owned),
+                ));
+            } else {
+                release(found, sprint, move_to, &done);
+            }
+            let Some(current) = found.sprints.iter_mut().find(|saved| saved.id == sprint) else {
+                return Err(Self::code("sprint_not_found"));
+            };
+            current.state = SprintState::Closed;
+            current.revision += 1;
+            current.updated_at = "2026-01-01T00:02:00Z".to_owned();
+            Ok(current.clone())
+        })?;
+        self.answer(Call::CloseSprint)?;
+        Ok(closed)
+    }
+
     async fn list_project_members(
         &self,
         organization: &OrganizationId,
@@ -1247,6 +1333,7 @@ impl Gateway for FakeServer {
         project: &ProjectId,
     ) -> Result<Vec<BoardIssue>, GatewayError> {
         self.enter(Call::ListIssues)?;
+        self.maybe_release();
         self.project_role(organization, project)?;
         Ok(self.with_project_id(project, |found| found.issues.clone()))
     }
@@ -1294,6 +1381,7 @@ impl Gateway for FakeServer {
                 labels: Vec::new(),
                 start_date: None,
                 due_date: None,
+                sprint: None,
                 revision: 1,
                 rank: rank_after_last(&found.issues),
             };
@@ -1330,7 +1418,28 @@ impl Gateway for FakeServer {
             if stored.revision != edit.revision {
                 return Err(Self::code("changed_meanwhile"));
             }
+            // The sprint, as the server checks it (D55): only a story, a task
+            // or a bug takes one, and only an open sprint of the project.
+            if edit.sprint.is_some() && edit.sprint != stored.sprint {
+                match stored.issue_type {
+                    IssueType::Epic => return Err(Self::code("epic_with_sprint")),
+                    IssueType::Subtask => return Err(Self::code("subtask_with_sprint")),
+                    _ => {}
+                }
+                match found
+                    .sprints
+                    .iter()
+                    .find(|sprint| Some(&sprint.id) == edit.sprint.as_ref())
+                {
+                    None => return Err(Self::code("sprint_not_found")),
+                    Some(sprint) if sprint.state == SprintState::Closed => {
+                        return Err(Self::code("sprint_closed"));
+                    }
+                    Some(_) => {}
+                }
+            }
             let mut edited = stored.clone();
+            edited.sprint = edit.sprint.clone();
             edited.title = edit.title.trim().to_owned();
             edited.description = edit.description.clone();
             edited.parent = edit.parent.clone();
@@ -1900,5 +2009,50 @@ pub fn rank_between(lower: &str, upper: Option<&str>) -> String {
             return String::from_utf8_lossy(&rank).into_owned();
         }
         position += 1;
+    }
+}
+
+/// Moves the unfinished issues of a closed sprint where its close said
+/// (D56).
+fn release(found: &mut FakeProject, sprint: &str, move_to: Option<&str>, done: &[StatusId]) {
+    for issue in found.issues.iter_mut() {
+        if issue.sprint.as_deref() == Some(sprint) && !done.contains(&issue.status) {
+            issue.sprint = move_to.map(str::to_owned);
+            issue.revision += 1;
+        }
+    }
+}
+
+impl FakeServer {
+    /// The move of the issues of a closed sprint, once its reads are over.
+    fn maybe_release(&self) {
+        let Some(left) = self.release_after_reads.get() else {
+            return;
+        };
+        if self.pending_release.borrow().is_none() {
+            return;
+        }
+        if left > 0 {
+            self.release_after_reads.set(Some(left - 1));
+            return;
+        }
+        let Some((key, sprint, move_to)) = self.pending_release.borrow_mut().take() else {
+            return;
+        };
+        self.with_project(&key, |found| {
+            let done: Vec<StatusId> = found
+                .workflow
+                .as_ref()
+                .map(|workflow| {
+                    workflow
+                        .statuses
+                        .iter()
+                        .filter(|status| status.group == StatusGroup::Done)
+                        .map(|status| status.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            release(found, &sprint, move_to.as_deref(), &done);
+        });
     }
 }

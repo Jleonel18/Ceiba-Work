@@ -2,6 +2,7 @@
 
 use cucumber::World;
 
+mod closing;
 mod steps;
 mod support;
 

@@ -15,6 +15,7 @@ mod list;
 mod list_comments;
 mod list_watchers;
 pub mod ports;
+mod release;
 mod retirement;
 mod transition;
 mod unwatch;
@@ -24,13 +25,14 @@ mod writers;
 pub use add_comment::{AddComment, AddCommentCommand, AddCommentError};
 pub use create::{CreateIssue, CreateIssueCommand, CreateIssueError, KeyedIssue};
 pub use delete::{DeleteIssue, DeleteIssueError};
-pub use edit::{EditIssue, EditIssueCommand, EditIssueError};
+pub use edit::{EditIssue, EditIssueCommand, EditIssueError, SprintChoice};
 pub use history::{
     HISTORY_PAGE_DEFAULT, HISTORY_PAGE_MAX, HistoryPage, ListIssueHistory, ListIssueHistoryError,
 };
 pub use list::{ListIssues, ListIssuesError};
 pub use list_comments::{ListIssueComments, ListIssueCommentsError};
 pub use list_watchers::{ListIssueWatchers, ListIssueWatchersError};
+pub use release::{ClosedSprint, ReleaseClosedSprint};
 pub use retirement::RetireStatus;
 pub use transition::{TransitionIssue, TransitionIssueCommand, TransitionIssueError};
 pub use unwatch::{UnwatchIssue, UnwatchIssueError};

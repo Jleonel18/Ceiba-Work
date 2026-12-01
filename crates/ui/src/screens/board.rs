@@ -258,6 +258,23 @@ pub(crate) struct Shown {
     pub(crate) default_done: bool,
 }
 
+/// Which issues the board shows (E6-2, D55).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardScope {
+    /// The issues of the active sprint, and the subtasks of those, when
+    /// there is an active sprint; every issue otherwise.
+    ActiveSprint,
+    /// Every issue of the project, in a sprint or in the backlog.
+    All,
+}
+
+/// The active sprint of the project, as the board shows it (E6-2, D55).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveSprint {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Board {
     pub(crate) workflow: Loadable<Workflow>,
@@ -310,6 +327,18 @@ pub struct Board {
     /// that only changes the order cannot tell, by its revision, whether
     /// that read was older or newer (D54.7).
     pub(crate) read_while_moving: bool,
+    /// Which issues the board shows (E6-2, D55).
+    pub(crate) scope: BoardScope,
+    /// The active sprint, once the sprints are read; none when there is
+    /// none, and the board shows every issue.
+    pub(crate) active_sprint: Option<ActiveSprint>,
+    /// A sprint closed from this page whose unfinished issues the server
+    /// moves an instant after answering (E6-3, D56), and how many more reads
+    /// may wait for it: while a read still shows one of them in it, the
+    /// issues are read again after a short wait.
+    pub(crate) released: Option<(String, u8)>,
+    /// The wait before that read.
+    pub(crate) release_wait: Option<Ticket>,
 }
 
 impl Board {
@@ -340,6 +369,72 @@ impl Board {
             unsure_move: None,
             moves_on_their_way: Vec::new(),
             read_while_moving: false,
+            scope: BoardScope::ActiveSprint,
+            active_sprint: None,
+            released: None,
+            release_wait: None,
+        }
+    }
+
+    /// Whether an issue read is still unfinished in the sprint just closed
+    /// (E6-3, D56): its move has not been stored yet.
+    pub(crate) fn awaits_release(&self, sprint: &str) -> bool {
+        let Loadable::Loaded(workflow) = &self.workflow else {
+            return false;
+        };
+        let done: Vec<&StatusId> = workflow
+            .statuses
+            .iter()
+            .filter(|status| status.group == StatusGroup::Done)
+            .map(|status| &status.id)
+            .collect();
+        self.issues()
+            .iter()
+            .any(|issue| issue.sprint.as_deref() == Some(sprint) && !done.contains(&&issue.status))
+    }
+
+    /// Which issues the board shows (E6-2, D55).
+    pub fn scope(&self) -> BoardScope {
+        self.scope
+    }
+
+    /// The active sprint of the project, if the sprints were read and there
+    /// is one.
+    pub fn active_sprint(&self) -> Option<&ActiveSprint> {
+        self.active_sprint.as_ref()
+    }
+
+    /// The sprint an issue is in (E6-2, D55): its own, or for a subtask, the
+    /// one of its parent.
+    pub fn sprint_of<'a>(&'a self, issue: &'a BoardIssue) -> Option<&'a str> {
+        match (&issue.parent, issue.issue_type) {
+            (Some(parent), IssueType::Subtask) => self
+                .issues()
+                .iter()
+                .find(|candidate| candidate.id == *parent)
+                .and_then(|parent| parent.sprint.as_deref()),
+            _ => issue.sprint.as_deref(),
+        }
+    }
+
+    /// Whether the issue takes a sprint of its own (E6-2, D55): a story, a
+    /// task or a bug. An epic is in none, and a subtask is where its parent
+    /// is.
+    pub fn takes_sprint(issue: &BoardIssue) -> bool {
+        matches!(
+            issue.issue_type,
+            IssueType::Story | IssueType::Task | IssueType::Bug
+        )
+    }
+
+    /// Whether the board shows the issue in its column (E6-2, D55): with an
+    /// active sprint and its scope, only the issues of that sprint.
+    pub fn shows(&self, issue: &BoardIssue) -> bool {
+        match (self.scope, &self.active_sprint) {
+            (BoardScope::ActiveSprint, Some(active)) => {
+                self.sprint_of(issue) == Some(active.id.as_str())
+            }
+            _ => true,
         }
     }
 
@@ -366,6 +461,7 @@ impl Board {
             .issues()
             .iter()
             .filter(|issue| issue.status == *status)
+            .filter(|issue| self.shows(issue))
             .filter(|issue| dropped.is_none_or(|dropped| dropped.issue != issue.id))
             .collect();
         cards.sort_by(|a, b| a.rank.cmp(&b.rank).then(a.number.cmp(&b.number)));
@@ -816,6 +912,8 @@ pub enum EditField {
     Points,
     Labels,
     Dates,
+    /// The sprint (E6-2, D55).
+    Sprint,
 }
 
 /// What is wrong with the edit of an issue (E4-2), shown under its field.
@@ -843,6 +941,12 @@ pub enum IssueEditError {
     LabelInvalidCharacter,
     StartAfterDue,
     InvalidDate,
+    /// `sprint_not_found` or `sprint_closed` (E6-2, D55): the sprint is no
+    /// longer one an issue may go to; the sprints are read again.
+    SprintUnavailable,
+    /// `epic_with_sprint` or `subtask_with_sprint`: the issue does not take
+    /// a sprint of its own.
+    SprintNotAllowed,
 }
 
 impl IssueEditError {
@@ -858,6 +962,7 @@ impl IssueEditError {
             | Self::LabelRepeated
             | Self::LabelInvalidCharacter => EditField::Labels,
             Self::StartAfterDue | Self::InvalidDate => EditField::Dates,
+            Self::SprintUnavailable | Self::SprintNotAllowed => EditField::Sprint,
         }
     }
 
@@ -884,6 +989,8 @@ impl IssueEditError {
             Some("label_invalid_character") => Some(Self::LabelInvalidCharacter),
             Some("start_after_due") => Some(Self::StartAfterDue),
             Some("invalid_date") => Some(Self::InvalidDate),
+            Some("sprint_not_found" | "sprint_closed") => Some(Self::SprintUnavailable),
+            Some("epic_with_sprint" | "subtask_with_sprint") => Some(Self::SprintNotAllowed),
             _ => None,
         }
     }
@@ -923,6 +1030,8 @@ pub struct IssueEditForm {
     pub(crate) start_date: String,
     /// `YYYY-MM-DD`.
     pub(crate) due_date: String,
+    /// The sprint chosen (E6-2, D55); none is the backlog.
+    pub(crate) sprint: Option<String>,
     pub(crate) error: Option<IssueEditError>,
     pub(crate) notice: Option<IssueEditNotice>,
     pub(crate) pending: Option<Ticket>,
@@ -946,6 +1055,7 @@ impl IssueEditForm {
             labels: issue.labels.join(", "),
             start_date: issue.start_date.clone().unwrap_or_default(),
             due_date: issue.due_date.clone().unwrap_or_default(),
+            sprint: issue.sprint.clone(),
             error: None,
             notice: None,
             pending: None,
@@ -977,6 +1087,7 @@ impl IssueEditForm {
         keep_typed(&mut self.labels, &was.labels, &new.labels);
         keep_typed(&mut self.start_date, &was.start_date, &new.start_date);
         keep_typed(&mut self.due_date, &was.due_date, &new.due_date);
+        keep_typed(&mut self.sprint, &was.sprint, &new.sprint);
         self.revision = now.revision;
         *self.opened = now.clone();
     }
@@ -1015,6 +1126,11 @@ impl IssueEditForm {
 
     pub fn due_date(&self) -> &str {
         &self.due_date
+    }
+
+    /// The sprint chosen (E6-2, D55).
+    pub fn sprint(&self) -> Option<&str> {
+        self.sprint.as_deref()
     }
 
     pub fn error(&self) -> Option<IssueEditError> {

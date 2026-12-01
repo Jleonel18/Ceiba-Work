@@ -7,7 +7,7 @@ use std::sync::Arc;
 use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublisher, StorageError};
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
-    IdentityOrganizationAccess, IssuesStatusRetirement, ProjectsIssueAccess,
+    IdentityOrganizationAccess, IssuesStatusRetirement, PlanningSprints, ProjectsIssueAccess,
     ProjectsPlanningAccess, ProjectsWorkflowAccess, WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
@@ -87,6 +87,16 @@ impl WorkflowEventPublisher for DeliveryWaker {
     }
 }
 
+impl ceiba_planning::application::ports::EventPublisher for DeliveryWaker {
+    async fn publish(
+        &self,
+        _event: ceiba_planning::domain::SprintEvent,
+    ) -> Result<(), ceiba_planning::application::ports::StorageError> {
+        self.notify.notify_one();
+        Ok(())
+    }
+}
+
 impl IssuesEventPublisher for DeliveryWaker {
     async fn publish(&self, _event: IssueEvent) -> Result<(), IssuesStorageError> {
         self.notify.notify_one();
@@ -115,6 +125,8 @@ type PostgresPlanningAccess =
     ProjectsPlanningAccess<PostgresProjectRepository, PostgresOrganizationAccess>;
 type PostgresInitialStatus = WorkflowInitialStatus<PostgresWorkflowRepository>;
 type PostgresWorkflowStatus = WorkflowStatuses<PostgresWorkflowRepository>;
+/// What issues asks of planning about a sprint (D55).
+type PostgresIssueSprints = PlanningSprints<PostgresSprintRepository>;
 
 /// The server's ports: PostgreSQL, Argon2id kept off the async workers, the
 /// random source of the system and its clock.
@@ -137,6 +149,7 @@ pub struct ServerPorts {
     planning_access: PostgresPlanningAccess,
     initial_status: PostgresInitialStatus,
     workflow_status: PostgresWorkflowStatus,
+    issue_sprints: PostgresIssueSprints,
     hasher: YieldingPasswordHasher<Argon2idPasswordHasher>,
     tokens: RandomSessionTokens,
     team_codes: RandomTeamCodeGenerator,
@@ -183,6 +196,7 @@ impl ServerPorts {
             initial_status: WorkflowInitialStatus::new(storage.workflows()),
             workflow_status: WorkflowStatuses::new(storage.workflows()),
             sprints: storage.sprints(),
+            issue_sprints: PlanningSprints::new(storage.sprints()),
             planning_access: ProjectsPlanningAccess::new(
                 storage.projects(),
                 IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
@@ -303,6 +317,7 @@ impl IssuePorts for ServerPorts {
     type IssueAccess = PostgresIssueAccess;
     type InitialStatus = PostgresInitialStatus;
     type WorkflowStatus = PostgresWorkflowStatus;
+    type IssueSprints = PostgresIssueSprints;
     type IssueEvents = DeliveryWaker;
 
     fn issues(&self) -> &Self::Issues {
@@ -317,6 +332,9 @@ impl IssuePorts for ServerPorts {
     fn workflow_status(&self) -> &Self::WorkflowStatus {
         &self.workflow_status
     }
+    fn issue_sprints(&self) -> &Self::IssueSprints {
+        &self.issue_sprints
+    }
     fn issue_events(&self) -> &Self::IssueEvents {
         &self.events
     }
@@ -325,11 +343,15 @@ impl IssuePorts for ServerPorts {
 impl PlanningPorts for ServerPorts {
     type Sprints = PostgresSprintRepository;
     type PlanningAccess = PostgresPlanningAccess;
+    type PlanningEvents = DeliveryWaker;
 
     fn sprints(&self) -> &Self::Sprints {
         &self.sprints
     }
     fn planning_access(&self) -> &Self::PlanningAccess {
         &self.planning_access
+    }
+    fn planning_events(&self) -> &Self::PlanningEvents {
+        &self.events
     }
 }

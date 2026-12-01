@@ -7,22 +7,22 @@
 //! so the cases need nothing else stored. `stored_event_ids` reads which
 //! events the adapter stored.
 
-use ceiba_kernel::{Id, Timestamp};
+use ceiba_kernel::{Id, IdGenerator, Timestamp};
 
 use std::sync::Mutex;
 
 use futures::channel::oneshot;
 
 use crate::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, SavedComment, SavedDeletion, SavedEdit,
-    SavedTransition, SavedUnwatch, SavedWatch, StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, ReleasedSprint, SavedComment, SavedDeletion,
+    SavedEdit, SavedTransition, SavedUnwatch, SavedWatch, StorageError,
 };
 use crate::domain::{
     AccountId, Comment, CommentCreation, CommentId, Creation, Issue, IssueDeletion, IssueDraft,
     IssueEdit, IssueEvent, IssueField, IssueId, IssueNumber, IssueTitle, IssueTransition,
     IssueType, Labels, NewComment, NewIssue, OrganizationId, Placement, Priority, ProjectId,
-    ProjectKey, Rank, RankViolation, RetireAnswer, RetirementDecision, RetirementMark, Status,
-    StatusId, StatusRetirement, Watcher,
+    ProjectKey, Rank, RankViolation, RetireAnswer, RetirementDecision, RetirementMark, SprintId,
+    SprintRelease, Status, StatusId, StatusRetirement, Watcher,
 };
 
 fn now() -> Timestamp {
@@ -121,6 +121,8 @@ fn edited(issue: &Issue, labels: &[String]) -> Issue {
                 labels,
                 start_date: Some("2026-12-01"),
                 due_date: Some("2026-12-31"),
+                // Stored and read back with the rest of the fields (D55).
+                sprint: Some(SprintId::new(new_id())),
             },
             later(),
         )
@@ -736,6 +738,7 @@ fn restored_issue(project: &Project, status: &Status, issue_number: u32, rank: R
         Labels::default(),
         None,
         None,
+        None,
         AccountId::new(new_id()),
         now(),
         now(),
@@ -1335,6 +1338,7 @@ pub async fn an_edit_under_a_deleted_parent_is_refused<R: IssueRepository>(repos
                 labels: &labels,
                 start_date: None,
                 due_date: None,
+                sprint: None,
             },
             later(),
         )
@@ -1939,6 +1943,7 @@ pub async fn history_is_filtered_and_ordered<R: IssueRepository>(repository: &R)
                 labels: &labels,
                 start_date: start_date.as_deref(),
                 due_date: due_date.as_deref(),
+                sprint: issue.sprint_id(),
             },
             later(),
         )
@@ -2066,4 +2071,332 @@ pub async fn history_is_filtered_and_ordered<R: IssueRepository>(repository: &R)
             Some(Vec::new())
         );
     }
+}
+
+// Closing a sprint (E6-3, D56)
+
+/// New identifiers for the events of a release.
+struct NewIds;
+
+impl IdGenerator for NewIds {
+    fn generate(&self) -> Id {
+        new_id()
+    }
+}
+
+/// The issue planned in `sprint`, stored and read back.
+async fn planned_in<R: IssueRepository>(
+    repository: &R,
+    issue: &Issue,
+    sprint: Option<SprintId>,
+) -> Issue {
+    let labels: Vec<String> = Vec::new();
+    let planned = issue
+        .edit(
+            IssueEdit {
+                title: issue.title().as_str(),
+                description: issue.description(),
+                assignee: issue.assignee_id(),
+                priority: issue.priority(),
+                points: issue.points().map(|points| points.get()),
+                parent: None,
+                labels: &labels,
+                start_date: None,
+                due_date: None,
+                sprint,
+            },
+            later(),
+        )
+        .unwrap()
+        .issue;
+    assert_eq!(
+        repository
+            .edit(planned.clone(), issue.revision(), &[], &[])
+            .await
+            .unwrap(),
+        SavedEdit::Saved(Box::new(planned.clone()))
+    );
+    planned
+}
+
+fn release(
+    project: &Project,
+    sprint: SprintId,
+    move_to: Option<SprintId>,
+    done: &Status,
+) -> SprintRelease {
+    SprintRelease {
+        organization_id: project.organization,
+        project_id: project.id,
+        sprint,
+        move_to,
+        done: vec![done.id],
+        actor: AccountId::new(new_id()),
+        occurred_at: later_still(),
+    }
+}
+
+/// Releasing a closed sprint moves its unfinished issues that are seen, with
+/// their events, and leaves the finished ones, the deleted ones and those of
+/// other sprints as they are; releasing it again changes nothing (D56).
+pub async fn closing_a_sprint_moves_its_unfinished_issues<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let done = doing();
+    let (sprint, next, other) = (
+        SprintId::new(new_id()),
+        SprintId::new(new_id()),
+        SprintId::new(new_id()),
+    );
+    let mut issues = Vec::new();
+    for title in [
+        "Pendiente",
+        "Terminada",
+        "Eliminada",
+        "En el backlog",
+        "En otro",
+    ] {
+        let (issue, _) = created(repository, project.draft(IssueType::Task, title, None)).await;
+        issues.push(issue);
+    }
+    let pending = planned_in(repository, &issues[0], Some(sprint)).await;
+    let finished = planned_in(repository, &issues[1], Some(sprint)).await;
+    let deleted = planned_in(repository, &issues[2], Some(sprint)).await;
+    let in_other = planned_in(repository, &issues[4], Some(other)).await;
+    let to_done = transition(&project, &finished, &done);
+    let SavedTransition::Moved(moved) = repository.transition(to_done, &[]).await.unwrap() else {
+        panic!("the finished issue moves to its done status");
+    };
+    let finished = moved.0;
+    assert!(matches!(
+        repository.delete(deletion(&deleted), &[]).await.unwrap(),
+        SavedDeletion::Deleted(..)
+    ));
+
+    let ReleasedSprint::Released(events) = repository
+        .release_sprint(release(&project, sprint, Some(next), &done), &NewIds)
+        .await
+        .unwrap()
+    else {
+        panic!("the sprint was not released before");
+    };
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].issue_id(), pending.id());
+    let stored = stored_event_ids().await;
+    assert!(stored.contains(&events[0].id()));
+    let moved = repository.find(pending.id()).await.unwrap().unwrap();
+    assert_eq!(moved.sprint_id(), Some(next));
+    assert_eq!(moved.revision(), pending.revision() + 1);
+    assert_eq!(moved.updated_at(), later_still());
+    assert_eq!(
+        repository.find(finished.id()).await.unwrap(),
+        Some(finished.clone())
+    );
+    assert_eq!(
+        repository.find(issues[3].id()).await.unwrap(),
+        Some(issues[3].clone())
+    );
+    assert_eq!(
+        repository.find(in_other.id()).await.unwrap(),
+        Some(in_other)
+    );
+
+    // Delivered again: nothing changes and no event is stored.
+    assert_eq!(
+        repository
+            .release_sprint(release(&project, sprint, Some(next), &done), &NewIds)
+            .await
+            .unwrap(),
+        ReleasedSprint::AlreadyReleased
+    );
+    assert_eq!(stored_event_ids().await, stored);
+    assert_eq!(repository.find(pending.id()).await.unwrap(), Some(moved));
+}
+
+/// Once a sprint is released, no edit puts an issue in it, whatever planning
+/// answered before; an issue that was in it keeps it while its other fields
+/// change (D56).
+pub async fn no_issue_goes_to_a_released_sprint<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let done = doing();
+    let sprint = SprintId::new(new_id());
+    let (stays, _) = created(repository, project.draft(IssueType::Task, "Se queda", None)).await;
+    let (outside, _) = created(repository, project.draft(IssueType::Task, "Fuera", None)).await;
+    let stays = planned_in(repository, &stays, Some(sprint)).await;
+    let to_done = transition(&project, &stays, &done);
+    let SavedTransition::Moved(moved) = repository.transition(to_done, &[]).await.unwrap() else {
+        panic!("the issue moves to its done status");
+    };
+    let stays = moved.0;
+    repository
+        .release_sprint(release(&project, sprint, None, &done), &NewIds)
+        .await
+        .unwrap();
+
+    let labels: Vec<String> = Vec::new();
+    let into_closed = outside
+        .edit(
+            IssueEdit {
+                title: outside.title().as_str(),
+                description: outside.description(),
+                assignee: None,
+                priority: None,
+                points: None,
+                parent: None,
+                labels: &labels,
+                start_date: None,
+                due_date: None,
+                sprint: Some(sprint),
+            },
+            later(),
+        )
+        .unwrap()
+        .issue;
+    assert_eq!(
+        repository
+            .edit(into_closed, outside.revision(), &[], &[])
+            .await
+            .unwrap(),
+        SavedEdit::SprintClosed
+    );
+    assert_eq!(repository.find(outside.id()).await.unwrap(), Some(outside));
+    let renamed = stays
+        .edit(
+            IssueEdit {
+                title: "Se queda en el sprint cerrado",
+                description: stays.description(),
+                assignee: None,
+                priority: None,
+                points: None,
+                parent: None,
+                labels: &labels,
+                start_date: None,
+                due_date: None,
+                sprint: Some(sprint),
+            },
+            later(),
+        )
+        .unwrap()
+        .issue;
+    assert_eq!(
+        repository
+            .edit(renamed.clone(), stays.revision(), &[], &[])
+            .await
+            .unwrap(),
+        SavedEdit::Saved(Box::new(renamed))
+    );
+}
+
+/// An issue edited into a sprint, another taken out of it to the backlog,
+/// and the release of that sprint, all at the same time (D56): the first
+/// is never left in the closed sprint, and the second either keeps the
+/// backlog its edit chose, or the edit is refused and it went where the
+/// release said; never both, and never two states at the same revision.
+pub async fn edits_racing_a_release_leave_nothing_in_the_closed_sprint<R: IssueRepository>(
+    repository: &R,
+) {
+    let project = Project::new();
+    let done = doing();
+    for round in 0..8 {
+        let (sprint, next) = (SprintId::new(new_id()), SprintId::new(new_id()));
+        let (going, _) = created(
+            repository,
+            project.draft(IssueType::Task, &format!("Entra {round}"), None),
+        )
+        .await;
+        let (leaving, _) = created(
+            repository,
+            project.draft(IssueType::Task, &format!("Sale {round}"), None),
+        )
+        .await;
+        let leaving = planned_in(repository, &leaving, Some(sprint)).await;
+        let labels: Vec<String> = Vec::new();
+        let edit_of = |issue: &Issue, to: Option<SprintId>| {
+            issue
+                .edit(
+                    IssueEdit {
+                        title: issue.title().as_str(),
+                        description: issue.description(),
+                        assignee: None,
+                        priority: None,
+                        points: None,
+                        parent: None,
+                        labels: &labels,
+                        start_date: None,
+                        due_date: None,
+                        sprint: to,
+                    },
+                    later(),
+                )
+                .unwrap()
+                .issue
+        };
+        let into = edit_of(&going, Some(sprint));
+        let out = edit_of(&leaving, None);
+        let (went, left, released) = futures::join!(
+            repository.edit(into, going.revision(), &[], &[]),
+            repository.edit(out, leaving.revision(), &[], &[]),
+            repository.release_sprint(release(&project, sprint, Some(next), &done), &NewIds),
+        );
+        let (went, left) = (went.unwrap(), left.unwrap());
+        assert!(matches!(released.unwrap(), ReleasedSprint::Released(_)));
+
+        let going_now = repository.find(going.id()).await.unwrap().unwrap();
+        assert_ne!(going_now.sprint_id(), Some(sprint), "round {round}");
+        match went {
+            SavedEdit::Saved(_) => assert_eq!(going_now.sprint_id(), Some(next)),
+            SavedEdit::SprintClosed => assert_eq!(going_now, going),
+            other => panic!("round {round}: {other:?}"),
+        }
+
+        let leaving_now = repository.find(leaving.id()).await.unwrap().unwrap();
+        assert_eq!(
+            leaving_now.revision(),
+            leaving.revision() + 1,
+            "round {round}"
+        );
+        match left {
+            SavedEdit::Saved(_) => assert_eq!(leaving_now.sprint_id(), None, "round {round}"),
+            SavedEdit::Stale => assert_eq!(leaving_now.sprint_id(), Some(next), "round {round}"),
+            other => panic!("round {round}: {other:?}"),
+        }
+    }
+}
+
+/// A release whose chosen sprint was released before sends what is left to
+/// the backlog: no issue goes to a closed sprint, whatever the order the
+/// deliveries arrived in (D29, D56).
+pub async fn a_release_to_a_closed_sprint_goes_to_the_backlog<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let done = doing();
+    let (sprint, next) = (SprintId::new(new_id()), SprintId::new(new_id()));
+    let (issue, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Pendiente", None),
+    )
+    .await;
+    let issue = planned_in(repository, &issue, Some(sprint)).await;
+    repository
+        .release_sprint(release(&project, next, None, &done), &NewIds)
+        .await
+        .unwrap();
+
+    let ReleasedSprint::Released(events) = repository
+        .release_sprint(release(&project, sprint, Some(next), &done), &NewIds)
+        .await
+        .unwrap()
+    else {
+        panic!("the sprint was not released before");
+    };
+    let moved = repository.find(issue.id()).await.unwrap().unwrap();
+    assert_eq!(moved.sprint_id(), None);
+    assert!(matches!(
+        &events[..],
+        [IssueEvent::IssueFieldChanged {
+            new_value: None,
+            ..
+        }]
+    ));
 }

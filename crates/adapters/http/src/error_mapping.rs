@@ -34,7 +34,7 @@ use ceiba_issues::domain::{
 use ceiba_kernel::Timestamp;
 use ceiba_planning::application::ports::StorageError as PlanningStorageError;
 use ceiba_planning::application::{
-    CreateSprintError, EditSprintError, ListSprintsError, StartSprintError,
+    CloseSprintError, CreateSprintError, EditSprintError, ListSprintsError, StartSprintError,
 };
 use ceiba_planning::domain::SprintViolation;
 use ceiba_projects::application::ports::{
@@ -578,6 +578,8 @@ impl From<SprintViolation> for ApiError {
             SprintViolation::SprintClosed => conflict("sprint_closed"),
             SprintViolation::SprintAlreadyActive => conflict("sprint_already_active"),
             SprintViolation::DatesRequired => unprocessable("sprint_dates_required"),
+            // E6-3, D56.
+            SprintViolation::SprintNotActive => conflict("sprint_not_active"),
         }
     }
 }
@@ -620,6 +622,20 @@ impl From<StartSprintError> for ApiError {
             StartSprintError::ChangedMeanwhile => changed_meanwhile(),
             StartSprintError::AnotherSprintActive => conflict("another_sprint_active"),
             StartSprintError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<CloseSprintError> for ApiError {
+    fn from(error: CloseSprintError) -> Self {
+        match error {
+            CloseSprintError::NotAllowed => Self::not_allowed(),
+            CloseSprintError::NotFound => project_not_found(),
+            CloseSprintError::SprintNotFound => sprint_not_found(),
+            CloseSprintError::Violation(violation) => violation.into(),
+            CloseSprintError::ChangedMeanwhile => changed_meanwhile(),
+            CloseSprintError::DestinationNotPlanned => unprocessable("destination_not_planned"),
+            CloseSprintError::Storage(error) => error.into(),
         }
     }
 }
@@ -667,6 +683,10 @@ impl From<IssueViolation> for ApiError {
             // E4-2.
             IssueViolation::EpicWithPoints => unprocessable("epic_with_points"),
             IssueViolation::StartAfterDue => unprocessable("start_after_due"),
+            // E6-2, D55.
+            IssueViolation::EpicWithSprint => unprocessable("epic_with_sprint"),
+            IssueViolation::SubtaskWithSprint => unprocessable("subtask_with_sprint"),
+            IssueViolation::SprintNotFound => sprint_not_found(),
             IssueViolation::Label(LabelViolation::Empty) => unprocessable("label_empty"),
             IssueViolation::Label(LabelViolation::TooLong) => unprocessable("label_too_long"),
             IssueViolation::Label(LabelViolation::TooMany) => unprocessable("too_many_labels"),
@@ -772,6 +792,7 @@ impl From<EditIssueError> for ApiError {
             EditIssueError::AssigneeNotAllowed => unprocessable("assignee_not_allowed"),
             EditIssueError::Violation(violation) => violation.into(),
             EditIssueError::ChangedMeanwhile => changed_meanwhile(),
+            EditIssueError::SprintClosed => conflict("sprint_closed"),
             EditIssueError::Storage(error) => error.into(),
         }
     }

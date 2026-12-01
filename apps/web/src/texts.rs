@@ -507,6 +507,16 @@ pub struct BoardTexts {
     pub history_commented: &'static str,
     pub history_empty: &'static str,
     pub history_unknown_parent: &'static str,
+    /// The sprint of an issue (E6-2, D55).
+    pub sprint: &'static str,
+    pub backlog: &'static str,
+    /// A sprint that is not listed: it was closed (D52).
+    pub closed_sprint: &'static str,
+    pub scope_label: &'static str,
+    pub scope_active: &'static str,
+    pub scope_all: &'static str,
+    pub sprint_unavailable: &'static str,
+    pub sprint_not_allowed: &'static str,
 }
 
 /// The words of the sprints tab and its create/edit dialog (E6-1).
@@ -541,6 +551,15 @@ pub struct SprintsTexts {
     pub changed_meanwhile: Notice,
     pub unreachable: Notice,
     pub closed: Notice,
+    /// Closing the active sprint (E6-3, D56).
+    pub close_action: &'static str,
+    pub close_title: &'static str,
+    pub close_sprint: &'static str,
+    pub close_help: &'static str,
+    pub move_to: &'static str,
+    pub backlog: &'static str,
+    pub not_active: Notice,
+    pub destination_not_planned: Notice,
 }
 
 /// The words of `language`.
@@ -1310,6 +1329,14 @@ static SPANISH: Texts = Texts {
         history_commented: "comentó",
         history_empty: "(vacío)",
         history_unknown_parent: "una tarea que ya no se ve",
+        sprint: "Sprint",
+        backlog: "Backlog",
+        closed_sprint: "Sprint cerrado",
+        scope_label: "Qué tareas muestra el tablero",
+        scope_active: "Sprint activo",
+        scope_all: "Todas",
+        sprint_unavailable: "Ese sprint ya no admite tareas. Volvimos a cargar los sprints.",
+        sprint_not_allowed: "Una épica o una subtarea no tienen sprint propio.",
     },
     sprints: SprintsTexts {
         tab: "Sprints",
@@ -1359,6 +1386,20 @@ static SPANISH: Texts = Texts {
         closed: Notice {
             title: "Este sprint ya está cerrado.",
             detail: "Ya no se puede editar. Volvimos a cargar la lista.",
+        },
+        close_action: "Cerrar",
+        close_title: "Cerrar sprint",
+        close_sprint: "Cerrar sprint",
+        close_help: "Las tareas terminadas se quedan en este sprint.",
+        move_to: "Lo que no se terminó va a",
+        backlog: "Backlog",
+        not_active: Notice {
+            title: "Este sprint ya no está activo. Volvimos a cargar la lista.",
+            detail: "",
+        },
+        destination_not_planned: Notice {
+            title: "El sprint elegido para lo pendiente ya no está planificado.",
+            detail: "Volvimos a cargar la lista; elige otro.",
         },
     },
 };
@@ -1987,6 +2028,14 @@ static ENGLISH: Texts = Texts {
         history_commented: "commented",
         history_empty: "(empty)",
         history_unknown_parent: "an issue no longer shown",
+        sprint: "Sprint",
+        backlog: "Backlog",
+        closed_sprint: "Closed sprint",
+        scope_label: "Which issues the board shows",
+        scope_active: "Active sprint",
+        scope_all: "All",
+        sprint_unavailable: "That sprint no longer takes issues. We reloaded the sprints.",
+        sprint_not_allowed: "An epic or a subtask has no sprint of its own.",
     },
     sprints: SprintsTexts {
         tab: "Sprints",
@@ -2036,6 +2085,20 @@ static ENGLISH: Texts = Texts {
         closed: Notice {
             title: "This sprint is already closed.",
             detail: "It can't be edited anymore. We reloaded the list.",
+        },
+        close_action: "Close",
+        close_title: "Close sprint",
+        close_sprint: "Close sprint",
+        close_help: "Finished issues stay in this sprint.",
+        move_to: "Unfinished issues go to",
+        backlog: "Backlog",
+        not_active: Notice {
+            title: "This sprint is no longer active. We reloaded the list.",
+            detail: "",
+        },
+        destination_not_planned: Notice {
+            title: "The sprint chosen for unfinished issues is no longer planned.",
+            detail: "We reloaded the list; choose another.",
         },
     },
 };
