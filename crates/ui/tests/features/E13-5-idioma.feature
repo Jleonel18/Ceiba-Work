@@ -1,5 +1,5 @@
 # language: es
-@E13-5
+@E13-5 @E13-3
 Característica: La interfaz en español o en inglés
   Como usuario
   quiero la interfaz en español o en inglés

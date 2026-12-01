@@ -23,8 +23,26 @@ const UNKNOWN_READS: u8 = 2;
 /// unfinished issues of a sprint just closed have not moved (E6-3, D56).
 pub(super) const RELEASE_WAIT_MS: u32 = 400;
 
-/// How many reads wait for them at most.
+/// How many reads wait for them that short. After them the wait doubles,
+/// up to [`RELEASE_MAX_WAIT_MS`], while the sprint is known to be closed:
+/// its unfinished issues are left out of the board until they move (D58).
 pub(super) const RELEASE_READS: u8 = 5;
+
+/// The longest wait between two of those reads.
+pub(super) const RELEASE_MAX_WAIT_MS: u32 = 15_000;
+
+/// How long the board waits before the read that follows `reads` reads.
+fn release_wait_ms(reads: u8) -> u32 {
+    match reads.checked_sub(RELEASE_READS) {
+        None => RELEASE_WAIT_MS,
+        Some(after) => {
+            let doublings = u32::from(after).saturating_add(1).min(8);
+            RELEASE_WAIT_MS
+                .saturating_mul(1 << doublings)
+                .min(RELEASE_MAX_WAIT_MS)
+        }
+    }
+}
 
 impl App {
     /// Asks for the issues of the project open. A read already on its way
@@ -74,6 +92,10 @@ impl App {
                     form.reconcile(now);
                 }
                 board.issues = Loadable::Loaded(issues);
+                // An issue in a sprint the list does not have: it may be a
+                // new one, so the list is read again before leaving the
+                // issue out (D58).
+                let unlisted = board.issues_read_with(ticket);
                 if board.is_moving_an_issue() {
                     board.read_while_moving = true;
                 }
@@ -88,6 +110,9 @@ impl App {
                 }
                 let mut commands = self.wait_for_release();
                 commands.extend(self.read_unknown_statuses());
+                if unlisted {
+                    commands.extend(self.read_sprints_after(ticket));
+                }
                 return commands;
             }
             // Issues already shown stay; only a board without them says it.
@@ -100,6 +125,20 @@ impl App {
         Vec::new()
     }
 
+    /// Reads the sprints again, unless a read asked for after the issues
+    /// read with `issues` is already on its way (D58).
+    fn read_sprints_after(&mut self, issues: Ticket) -> Vec<Command> {
+        let on_its_way = self
+            .project_page_mut()
+            .and_then(|page| page.sprints_loading)
+            .is_some_and(|sprints| sprints > issues);
+        if on_its_way {
+            Vec::new()
+        } else {
+            self.load_sprints()
+        }
+    }
+
     /// After closing a sprint (E6-3, D56): while a read still shows an
     /// unfinished issue in it, the server has not moved it yet, and the
     /// issues are read again after a short wait, a few times at most.
@@ -108,15 +147,21 @@ impl App {
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };
-        let Some((sprint, reads_left)) = board.released.take() else {
+        let Some((sprint, reads)) = board.released.take() else {
             return Vec::new();
         };
-        if !board.awaits_release(&sprint) || reads_left == 0 {
+        if !board.awaits_release(&sprint) {
             return Vec::new();
         }
-        board.released = Some((sprint, reads_left - 1));
+        // A close without an answer that was not saved: after the short
+        // reads the sprint is still in the list, and the wait ends (D56).
+        if reads >= RELEASE_READS && !board.is_closed(&sprint) {
+            return Vec::new();
+        }
+        let millis = release_wait_ms(reads);
+        board.released = Some((sprint, reads.saturating_add(1)));
         board.release_wait = Some(ticket);
-        vec![Command::Wait(ticket, RELEASE_WAIT_MS)]
+        vec![Command::Wait(ticket, millis)]
     }
 
     pub(super) fn open_new_issue(&mut self) -> Vec<Command> {
@@ -267,8 +312,9 @@ impl App {
                 board.created = Some(issue.key.clone());
                 // A new issue is born in the backlog (D40): with the board on
                 // the active sprint it would not be seen, so the board shows
-                // every issue (E6-2, D55).
-                if !board.shows(&issue) {
+                // every issue (E6-2, D55). One in a closed sprint is seen in
+                // none (D58), so the board stays as it was.
+                if !board.shows(&issue) && !board.in_closed_sprint(&issue) {
                     board.scope = BoardScope::All;
                 }
                 // A read started before this answer would not bring it.

@@ -28,7 +28,7 @@ fn sprint<'a>(world: &'a UiWorld, name: &str) -> &'a Sprint {
     }
 }
 
-fn add_sprint(
+pub(crate) fn add_sprint(
     server: &FakeServer,
     key: &str,
     name: String,

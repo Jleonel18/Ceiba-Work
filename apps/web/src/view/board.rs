@@ -49,21 +49,50 @@ pub(super) const HOLD: Duration = Duration::from_millis(220);
 pub(super) const EDGE: f64 = 48.0;
 pub(super) const STEP: f64 = 14.0;
 
-/// How far the pointer must have moved toward an edge, from where the drag
-/// started, before that edge scrolls (D58): a drag that starts next to an
-/// edge does not scroll the board, or the page, by itself.
+/// How far the pointer must move toward an edge, from where the drag
+/// started, before that edge scrolls when the drag started next to it
+/// (D58): such a drag does not scroll the board, or the page, by itself.
 pub(super) const ARM: f64 = 16.0;
 
-/// How far a drag at `at` scrolls along an axis that ends at `low` and
-/// `high`, having started at `start`: back near the low end, forward near
-/// the high one (D39), and only once it moved toward that end (D58).
-pub(super) fn edge_scroll(at: f64, start: f64, low: f64, high: f64) -> f64 {
-    if at < low + EDGE && at <= start - ARM {
-        -STEP
-    } else if at > high - EDGE && at >= start + ARM {
-        STEP
-    } else {
-        0.0
+/// Which ends of an axis may scroll a drag (D58). The drag starts where the
+/// pointer is when the card, the row or the column lifts. An end arms once
+/// the pointer is outside its [`EDGE`] band, or has moved [`ARM`] toward it
+/// from the start, and stays armed for the rest of the drag: a drag that
+/// starts next to an edge does not scroll by itself, but moving away and
+/// coming back does, anywhere in the band.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct EdgeScroll {
+    start: f64,
+    low: bool,
+    high: bool,
+}
+
+impl EdgeScroll {
+    pub(super) fn new(start: f64) -> Self {
+        Self {
+            start,
+            low: false,
+            high: false,
+        }
+    }
+
+    /// How far a drag at `at` scrolls along an axis that ends at `low` and
+    /// `high`: back near the low end, forward near the high one (D39), each
+    /// once armed.
+    pub(super) fn scroll(&mut self, at: f64, low: f64, high: f64) -> f64 {
+        if at >= low + EDGE || at <= self.start - ARM {
+            self.low = true;
+        }
+        if at <= high - EDGE || at >= self.start + ARM {
+            self.high = true;
+        }
+        if at < low + EDGE && self.low {
+            -STEP
+        } else if at > high - EDGE && self.high {
+            STEP
+        } else {
+            0.0
+        }
     }
 }
 
@@ -187,8 +216,8 @@ fn sprint_text(label: SprintLabel<'_>, text: &BoardTexts) -> Option<String> {
 struct Drag {
     status: StatusId,
     pointer: i32,
-    /// Where the pointer was when the drag started, for [`edge_scroll`].
-    start_x: f64,
+    /// The edges that may scroll the board.
+    edges: EdgeScroll,
     /// Where it would land: before this column, or at the end (`None`).
     before: Option<StatusId>,
 }
@@ -199,6 +228,8 @@ struct Dragging {
     drag: RwSignal<Option<Drag>>,
     /// A finger holding a handle, waiting for [`HOLD`].
     hold: StoredValue<Option<TimeoutHandle>>,
+    /// Where that finger is now, where the drag starts once it holds.
+    held_at: StoredValue<f64>,
 }
 
 impl Dragging {
@@ -206,6 +237,7 @@ impl Dragging {
         Self {
             drag: RwSignal::new(None),
             hold: StoredValue::new(None),
+            held_at: StoredValue::new(0.0),
         }
     }
 
@@ -221,7 +253,7 @@ impl Dragging {
             before: Some(status.clone()),
             status,
             pointer,
-            start_x,
+            edges: EdgeScroll::new(start_x),
         }));
     }
 
@@ -248,7 +280,8 @@ impl Dragging {
         let Some(board) = document().query_selector(".kanban").ok().flatten() else {
             return;
         };
-        scroll_near_edges(&board, x, drag.start_x);
+        let edges = drag.edges;
+        scroll_near_edges(&board, x, &mut drag.edges);
         let before = elements(&board, ".kcol[data-status]")
             .find(|column| {
                 let rect = column.get_bounding_client_rect();
@@ -256,7 +289,7 @@ impl Dragging {
             })
             .and_then(|column| column.get_attribute("data-status"))
             .map(StatusId);
-        if drag.before != before {
+        if drag.before != before || drag.edges != edges {
             drag.before = before;
             self.drag.set(Some(drag));
         }
@@ -264,10 +297,10 @@ impl Dragging {
 }
 
 /// Scrolls the board sideways while a drag nears one of its edges (D39),
-/// once it moved toward it from where it started at `start` (D58).
-fn scroll_near_edges(board: &web_sys::Element, x: f64, start: f64) {
+/// once that edge is armed (D58).
+fn scroll_near_edges(board: &web_sys::Element, x: f64, edges: &mut EdgeScroll) {
     let bounds = board.get_bounding_client_rect();
-    let step = edge_scroll(x, start, bounds.left(), bounds.right());
+    let step = edges.scroll(x, bounds.left(), bounds.right());
     if step != 0.0 {
         board.scroll_by_with_x_and_y(step, 0.0);
     }
@@ -312,8 +345,8 @@ struct CardTarget {
 struct CardDrag {
     issue: IssueId,
     pointer: i32,
-    /// Where the pointer was when the card lifted, for [`edge_scroll`].
-    start_x: f64,
+    /// The edges that may scroll the board.
+    edges: EdgeScroll,
     target: Option<CardTarget>,
 }
 
@@ -325,6 +358,9 @@ struct Press {
     pointer: i32,
     x: f64,
     y: f64,
+    /// Where the pointer is now: a finger may wander a little while it
+    /// holds, and the drag starts where it is when it lifts (D58).
+    now: (f64, f64),
     touch: bool,
 }
 
@@ -405,6 +441,7 @@ impl CardDragging {
             pointer: ev.pointer_id(),
             x: f64::from(ev.client_x()),
             y: f64::from(ev.client_y()),
+            now: (f64::from(ev.client_x()), f64::from(ev.client_y())),
             touch: ev.pointer_type() == "touch",
         };
         let touch = press.touch;
@@ -423,7 +460,8 @@ impl CardDragging {
                         return;
                     };
                     if self.store.peek_project(|page| page.can_drag_cards()) {
-                        self.start(press.issue, press.pointer, &card, press.x, press.y);
+                        let (x, y) = press.now;
+                        self.start(press.issue, press.pointer, &card, x, y);
                     }
                 },
                 HOLD,
@@ -456,6 +494,12 @@ impl CardDragging {
             // The finger moved before the hold: the board scrolls.
             if distance > TOUCH_SLOP {
                 self.forget_press();
+            } else {
+                self.press.update_value(|held| {
+                    if let Some(held) = held {
+                        held.now = (x, y);
+                    }
+                });
             }
         } else if distance >= SLOP {
             self.forget_press();
@@ -482,7 +526,7 @@ impl CardDragging {
         self.drag.set(Some(CardDrag {
             issue,
             pointer,
-            start_x: x,
+            edges: EdgeScroll::new(x),
             target: None,
         }));
         self.follow(x, y);
@@ -533,9 +577,10 @@ impl CardDragging {
         let Some(board) = document().query_selector(".kanban").ok().flatten() else {
             return;
         };
-        scroll_near_edges(&board, x, drag.start_x);
+        let edges = drag.edges;
+        scroll_near_edges(&board, x, &mut drag.edges);
         let target = card_target(self.store, &board, &drag.issue, x, y);
-        if drag.target != target {
+        if drag.target != target || drag.edges != edges {
             drag.target = target;
             self.drag.set(Some(drag));
         }
@@ -1140,6 +1185,7 @@ fn Grip(status: StatusId, name: String, dragging: Dragging) -> impl IntoView {
                 };
                 let pointer = ev.pointer_id();
                 let start_x = f64::from(ev.client_x());
+                dragging.held_at.set_value(start_x);
                 if store.peek_project(|page| page.board().menu().is_some()) {
                     store.send(Msg::ColumnMenuClosed);
                 }
@@ -1148,6 +1194,8 @@ fn Grip(status: StatusId, name: String, dragging: Dragging) -> impl IntoView {
                     let timer = set_timeout_with_handle(
                         move || {
                             dragging.hold.set_value(None);
+                            // Where the finger is once it held (D58).
+                            let start_x = dragging.held_at.get_value();
                             dragging.start(status, pointer, start_x, &handle);
                         },
                         HOLD,
@@ -1163,6 +1211,8 @@ fn Grip(status: StatusId, name: String, dragging: Dragging) -> impl IntoView {
                 if dragging.drag.with_untracked(|drag| drag.as_ref().is_some_and(|drag| drag.pointer == ev.pointer_id())) {
                     ev.prevent_default();
                     dragging.follow(f64::from(ev.client_x()));
+                } else {
+                    dragging.held_at.set_value(f64::from(ev.client_x()));
                 }
             }
             on:pointerup=move |_| dragging.end(true)
@@ -2148,9 +2198,12 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
         let Some(issue_type) = issue().map(|issue| issue.issue_type) else {
             return Vec::new();
         };
+        // The parent it has stays offered even if it is now in a closed
+        // sprint (D58), so saving never drops it unasked.
+        let current = issue().and_then(|issue| issue.parent);
         store.project(|page| {
             page.board()
-                .parent_options(issue_type)
+                .parent_options_keeping(issue_type, current.as_ref())
                 .into_iter()
                 .map(|parent| {
                     (
@@ -2703,40 +2756,84 @@ mod tests {
     use ceiba_ui::Language;
     use ceiba_ui::gateway::{AccountId, IssueHistoryEntry, IssueHistoryKind};
 
-    use super::{ARM, EDGE, STEP, SprintLabel, edge_scroll, history_sentence, sprint_text};
+    use super::{ARM, EDGE, EdgeScroll, STEP, SprintLabel, history_sentence, sprint_text};
     use crate::texts;
 
     // A board from x = 16 to x = 374, as on a phone 390 px wide.
     const LEFT: f64 = 16.0;
     const RIGHT: f64 = 374.0;
 
+    /// The scroll of each pointer position of a drag that starts at the
+    /// first one.
+    fn drag(path: &[f64]) -> Vec<f64> {
+        let mut edges = EdgeScroll::new(path[0]);
+        path.iter()
+            .map(|at| edges.scroll(*at, LEFT, RIGHT))
+            .collect()
+    }
+
     #[test]
     fn a_drag_that_starts_next_to_an_edge_does_not_scroll_by_itself() {
-        // The finger lands on the key of a card, inside the left edge (H4).
+        // The finger lands on the key of a card, inside the left edge (D58).
         let start = LEFT + 20.0;
-        assert_eq!(edge_scroll(start, start, LEFT, RIGHT), 0.0);
-        assert_eq!(edge_scroll(start - ARM + 1.0, start, LEFT, RIGHT), 0.0);
-        assert_eq!(edge_scroll(start + 40.0, start, LEFT, RIGHT), 0.0);
+        assert_eq!(
+            drag(&[start, start - ARM + 1.0, start + 10.0]),
+            [0.0, 0.0, 0.0]
+        );
         let start = RIGHT - 20.0;
-        assert_eq!(edge_scroll(start, start, LEFT, RIGHT), 0.0);
-        assert_eq!(edge_scroll(start - 5.0, start, LEFT, RIGHT), 0.0);
+        assert_eq!(drag(&[start, start - 5.0, start + 5.0]), [0.0, 0.0, 0.0]);
     }
 
     #[test]
     fn moving_toward_an_edge_scrolls_that_way() {
         let start = LEFT + 20.0;
-        assert_eq!(edge_scroll(start - ARM, start, LEFT, RIGHT), -STEP);
+        assert_eq!(drag(&[start, start - ARM]), [0.0, -STEP]);
         let start = RIGHT - 20.0;
-        assert_eq!(edge_scroll(start + ARM, start, LEFT, RIGHT), STEP);
+        assert_eq!(drag(&[start, start + ARM]), [0.0, STEP]);
     }
 
     #[test]
     fn from_the_middle_the_edges_scroll_as_before() {
         let start = (LEFT + RIGHT) / 2.0;
-        assert_eq!(edge_scroll(LEFT + EDGE - 1.0, start, LEFT, RIGHT), -STEP);
-        assert_eq!(edge_scroll(RIGHT - EDGE + 1.0, start, LEFT, RIGHT), STEP);
-        assert_eq!(edge_scroll(LEFT + EDGE + 1.0, start, LEFT, RIGHT), 0.0);
-        assert_eq!(edge_scroll(RIGHT - EDGE - 1.0, start, LEFT, RIGHT), 0.0);
+        assert_eq!(
+            drag(&[
+                start,
+                LEFT + EDGE - 1.0,
+                RIGHT - EDGE + 1.0,
+                LEFT + EDGE + 1.0,
+                RIGHT - EDGE - 1.0,
+            ]),
+            [0.0, -STEP, STEP, 0.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn the_opposite_edge_scrolls_at_once() {
+        let start = LEFT + 20.0;
+        assert_eq!(drag(&[start, RIGHT - EDGE + 1.0]), [0.0, STEP]);
+    }
+
+    #[test]
+    fn coming_back_to_the_edge_it_started_at_scrolls_anywhere_in_it() {
+        // Started inside the left edge, moved away and came back to where
+        // it started: the edge is armed.
+        let start = LEFT + 20.0;
+        assert_eq!(
+            drag(&[start, LEFT + EDGE + 10.0, start, LEFT + EDGE - 1.0]),
+            [0.0, 0.0, -STEP, -STEP]
+        );
+    }
+
+    #[test]
+    fn a_drag_that_starts_at_the_very_edge_can_still_scroll_toward_it() {
+        // A row held in the last pixels of a phone's window (D58): it can
+        // never move 16 px further down, but once it moves up out of the
+        // edge and back down, the page scrolls.
+        let start = RIGHT - 5.0;
+        assert_eq!(
+            drag(&[start, RIGHT - 1.0, RIGHT - EDGE - 10.0, RIGHT - 5.0]),
+            [0.0, 0.0, 0.0, STEP]
+        );
     }
 
     const PARENT_ID: &str = "0193a9a0-0000-7000-8000-000000000002";

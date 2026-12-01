@@ -332,14 +332,22 @@ pub struct Board {
     /// The active sprint, once the sprints are read; none when there is
     /// none, and the board shows every issue.
     pub(crate) active_sprint: Option<ActiveSprint>,
-    /// The planned and active sprints of the last list read (D52), so the
-    /// board can leave out the issues of a closed one (D58); `None` until a
-    /// list is read, and then no issue is left out.
-    pub(crate) open_sprints: Option<Vec<String>>,
-    /// A sprint closed from this page whose unfinished issues the server
-    /// moves an instant after answering (E6-3, D56), and how many more reads
-    /// may wait for it: while a read still shows one of them in it, the
-    /// issues are read again after a short wait.
+    /// The planned and active sprints of the last list read (D52), with the
+    /// ticket of that read; `None` until a list is read.
+    pub(crate) open_sprints: Option<(Ticket, Vec<String>)>,
+    /// The sprints known to be closed (D58): one that a list read had and a
+    /// later one does not, or one that issues read before a list point to
+    /// and that list does not have. Only their issues are left out: a
+    /// sprint the list does not have yet, because it was created after the
+    /// list was read, is not one of them. A closed sprint never opens again
+    /// (D56), so none leaves this list.
+    pub(crate) closed_sprints: Vec<String>,
+    /// The ticket of the read of the issues on the board.
+    pub(crate) issues_read: Option<Ticket>,
+    /// A sprint closed whose unfinished issues the server moves an instant
+    /// after answering (E6-3, D56), and how many reads already waited for
+    /// it: while a read still shows one of them in it, the issues are read
+    /// again after a wait.
     pub(crate) released: Option<(String, u8)>,
     /// The wait before that read.
     pub(crate) release_wait: Option<Ticket>,
@@ -376,6 +384,8 @@ impl Board {
             scope: BoardScope::ActiveSprint,
             active_sprint: None,
             open_sprints: None,
+            closed_sprints: Vec::new(),
+            issues_read: None,
             released: None,
             release_wait: None,
         }
@@ -448,12 +458,90 @@ impl Board {
         }
     }
 
-    /// Whether the issue is in a sprint the last list read does not have,
-    /// that is, a closed one (D52). While no list was read, none is.
-    fn in_closed_sprint(&self, issue: &BoardIssue) -> bool {
-        match (self.sprint_of(issue), &self.open_sprints) {
-            (Some(sprint), Some(open)) => !open.iter().any(|id| id == sprint),
-            _ => false,
+    /// Whether the issue is in a sprint known to be closed (D58), itself or,
+    /// for a subtask, through its parent. While no list was read, none is.
+    pub(crate) fn in_closed_sprint(&self, issue: &BoardIssue) -> bool {
+        self.sprint_of(issue)
+            .is_some_and(|sprint| self.is_closed(sprint))
+    }
+
+    /// Whether the sprint is known to be closed (D58).
+    pub(crate) fn is_closed(&self, sprint: &str) -> bool {
+        self.closed_sprints.iter().any(|closed| closed == sprint)
+    }
+
+    /// The sprints the issues read are in, themselves or through their
+    /// parent, that the last list read does not have and are not known to
+    /// be closed.
+    fn unlisted_sprints(&self) -> Vec<String> {
+        let Some((_, open)) = &self.open_sprints else {
+            return Vec::new();
+        };
+        let mut unlisted: Vec<String> = Vec::new();
+        for issue in self.issues() {
+            if let Some(sprint) = self.sprint_of(issue)
+                && !open.iter().any(|id| id == sprint)
+                && !self.is_closed(sprint)
+                && !unlisted.iter().any(|id| id == sprint)
+            {
+                unlisted.push(sprint.to_owned());
+            }
+        }
+        unlisted
+    }
+
+    /// Records the sprints as closed; returns the ones that were not yet.
+    fn mark_closed(&mut self, sprints: Vec<String>) -> Vec<String> {
+        let mut new = Vec::new();
+        for sprint in sprints {
+            if !self.is_closed(&sprint) {
+                self.closed_sprints.push(sprint.clone());
+                new.push(sprint);
+            }
+        }
+        new
+    }
+
+    /// A list of sprints read with `ticket` (D52, D58). A sprint the
+    /// previous list had and this one does not was closed; so is one the
+    /// issues point to and this list, asked for after them, does not have.
+    /// Returns the sprints found closed now.
+    pub(crate) fn sprints_read(&mut self, ticket: Ticket, open: Vec<String>) -> Vec<String> {
+        let mut closed: Vec<String> = match &self.open_sprints {
+            Some((_, before)) => before
+                .iter()
+                .filter(|sprint| !open.contains(sprint))
+                .cloned()
+                .collect(),
+            None => Vec::new(),
+        };
+        let after_issues = self.issues_read.is_some_and(|issues| ticket > issues);
+        self.open_sprints = Some((ticket, open));
+        if after_issues {
+            closed.extend(self.unlisted_sprints());
+        }
+        self.mark_closed(closed)
+    }
+
+    /// The issues read with `ticket` are on the board (D58). Returns whether
+    /// they point to a sprint the list does not have and that is not known
+    /// to be closed: it may have been created after the list was read, so
+    /// the list must be read again before leaving its issues out.
+    pub(crate) fn issues_read_with(&mut self, ticket: Ticket) -> bool {
+        self.issues_read = Some(ticket);
+        let unlisted = self.unlisted_sprints();
+        if unlisted.is_empty() {
+            return false;
+        }
+        let list_is_newer = self
+            .open_sprints
+            .as_ref()
+            .is_some_and(|(read, _)| *read > ticket);
+        if list_is_newer {
+            self.mark_closed(unlisted);
+            false
+        } else {
+            true
         }
     }
 
@@ -724,11 +812,28 @@ impl Board {
         self.issues == Loadable::Failed && self.issues_loading.is_none()
     }
 
-    /// The issues a new one of `issue_type` may hang from (D40, D44).
+    /// The issues a new one of `issue_type` may hang from (D40, D44). A
+    /// subtask is where its parent is (D55), so one in a closed sprint is
+    /// not offered: the subtask would never be seen on the board (D58).
     pub fn parent_options(&self, issue_type: IssueType) -> Vec<&BoardIssue> {
+        self.parent_options_keeping(issue_type, None)
+    }
+
+    /// As [`Board::parent_options`], keeping `current`, the parent an issue
+    /// already has, so its form never drops it without being asked.
+    pub fn parent_options_keeping(
+        &self,
+        issue_type: IssueType,
+        current: Option<&IssueId>,
+    ) -> Vec<&BoardIssue> {
         self.issues()
             .iter()
             .filter(|issue| issue_type.may_hang_from(issue.issue_type))
+            .filter(|issue| {
+                issue_type != IssueType::Subtask
+                    || !self.in_closed_sprint(issue)
+                    || current == Some(&issue.id)
+            })
             .collect()
     }
 

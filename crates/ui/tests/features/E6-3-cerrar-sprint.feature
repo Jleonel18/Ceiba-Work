@@ -68,7 +68,7 @@ Característica: Cerrar el sprint activo desde la pestaña Sprints
     Entonces se pide cerrar el sprint "Sprint 1" en la revisión 2 llevando lo pendiente a "Sprint 2"
     Y se cierra la confirmación de cierre
     Y ya no ve el sprint "Sprint 1"
-    Y en el tablero la tarea "PC-1" está en el sprint "Sprint 2"
+    Y la tarea "PC-1" leída por el tablero está en el sprint "Sprint 2"
     Y se vuelve a pedir la lista de sprints
 
   Escenario: Cerrar llevando lo pendiente al backlog
@@ -130,8 +130,10 @@ Característica: Cerrar el sprint activo desde la pestaña Sprints
     Y confirma «Cerrar sprint»
     Y pasa un momento
     Y pasa un momento
-    Entonces en el tablero la tarea "PC-1" está en el sprint "Sprint 2"
-    Y en el tablero la tarea "PC-2" está en el sprint "Sprint 1"
+    Entonces la tarea "PC-1" leída por el tablero está en el sprint "Sprint 2"
+    Y el tablero muestra la tarjeta "PC-1"
+    Y la tarea "PC-2" leída por el tablero está en el sprint "Sprint 1"
+    Y el tablero no muestra la tarjeta "PC-2"
 
   Escenario: Sin respuesta, el tablero también espera a que se mueva lo pendiente
     Dado que "pedro.r" ya inició sesión en el navegador
@@ -144,5 +146,5 @@ Característica: Cerrar el sprint activo desde la pestaña Sprints
     Y confirma «Cerrar sprint»
     Y pasa un momento
     Y pasa un momento
-    Entonces en el tablero la tarea "PC-1" está en el sprint "Sprint 2"
+    Entonces la tarea "PC-1" leída por el tablero está en el sprint "Sprint 2"
 

@@ -8,11 +8,15 @@ Característica: El tablero no muestra las tareas de los sprints cerrados
   El tablero sigue la regla del backlog (D57.2): con «Sprint activo», con
   «Todas» o sin sprint activo, no muestra las tareas que están en un sprint
   cerrado, ni las subtareas de ellas, que están donde está su padre (D55).
-  Un sprint es cerrado cuando la lista leída, que solo trae los planificados
-  y el activo (D52), no lo tiene; mientras la lista no se ha leído no se
-  esconde ninguna tarea (D58). Lo terminado en un sprint se queda en él al
-  cerrarlo (D56) y deja de verse; lo pendiente se ve en su sitio nuevo en
-  cuanto el servidor lo mueve.
+  La lista de sprints solo trae los planificados y el activo (D52). Un sprint
+  se sabe cerrado cuando una lista que lo tenía deja de tenerlo, o cuando una
+  lista pedida después de leer las tareas no lo tiene; uno que la lista no
+  tiene porque se creó después de leerla no esconde sus tareas, y el tablero
+  vuelve a leer la lista. Mientras la lista no se ha leído no se esconde
+  ninguna tarea (D58). Lo terminado en un sprint se queda en él al cerrarlo
+  (D56) y deja de verse; lo pendiente se ve en su sitio nuevo en cuanto el
+  servidor lo mueve, aunque tarde, y una subtarea nueva no puede colgar de
+  una tarea de un sprint cerrado.
 
   Antecedentes:
     Dado la organización "Taller Norte"
@@ -98,3 +102,39 @@ Característica: El tablero no muestra las tareas de los sprints cerrados
     Y pasa un momento
     Entonces la columna "Por hacer" tiene las tarjetas "PC-1", "PC-2", "PC-3" y "PC-5"
     Y la columna "Hecho" no tiene tarjetas
+
+  Escenario: Si el servidor tarda más en mover lo pendiente, el tablero sigue esperando
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Y que el servidor mueve lo pendiente de un sprint cerrado después de 7 lecturas de las tareas
+    Cuando abre el proyecto "PC"
+    Y pulsa la pestaña «Sprints»
+    Y pulsa «Cerrar» en el sprint "Sprint 1"
+    Y elige llevar lo pendiente a "Sprint 2"
+    Y confirma «Cerrar sprint»
+    Y pasa un momento
+    Y pasa un momento
+    Y pasa un momento
+    Y pasa un momento
+    Y pasa un momento
+    Entonces la columna "Por hacer" tiene las tarjetas "PC-1" y "PC-5"
+    Cuando pasa un momento
+    Y pasa un momento
+    Entonces la columna "Por hacer" tiene las tarjetas "PC-1", "PC-2", "PC-3" y "PC-5"
+
+  Escenario: Una tarea de un sprint creado después de leer la lista no se esconde
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y elige ver todas las tareas en el tablero
+    Y otra persona crea en el proyecto "PC" el sprint "Sprint 3" y planifica en él la tarea "PC-5"
+    Y el tablero vuelve a leer las tareas
+    Entonces se vuelve a pedir la lista de sprints
+    Y la columna "Por hacer" tiene las tarjetas "PC-1", "PC-2", "PC-3" y "PC-5"
+    Y la tarjeta "PC-5" está en el sprint "Sprint 3"
+
+  Escenario: Una tarea de un sprint cerrado no se ofrece como padre de una subtarea
+    Dado que en el proyecto "PC" la tarea "PC-5" está en un sprint cerrado
+    Y que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y pulsa «Nueva tarea»
+    Y elige el tipo Subtarea
+    Entonces se ofrecen como padre "PC-2" y "PC-4"

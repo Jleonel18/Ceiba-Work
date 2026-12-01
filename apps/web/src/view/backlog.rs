@@ -16,7 +16,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::board::{
-    HOLD, IssuePanelDialog, SLOP, TOUCH_SLOP, around, board_notice, bt, edge_scroll, elements,
+    EdgeScroll, HOLD, IssuePanelDialog, SLOP, TOUCH_SLOP, around, board_notice, bt, elements,
     menu_icon, type_class, type_name,
 };
 use super::{NoticeBox, focus, store};
@@ -92,8 +92,8 @@ struct RowTarget {
 struct RowDrag {
     issue: IssueId,
     pointer: i32,
-    /// Where the pointer was when the row lifted, for [`edge_scroll`].
-    start_y: f64,
+    /// The edges of the window that may scroll the page.
+    edges: EdgeScroll,
     target: Option<RowTarget>,
 }
 
@@ -105,6 +105,9 @@ struct Press {
     pointer: i32,
     x: f64,
     y: f64,
+    /// Where the pointer is now: a finger may wander a little while it
+    /// holds, and the drag starts where it is when it lifts (D58).
+    now_y: f64,
     touch: bool,
 }
 
@@ -223,6 +226,7 @@ impl RowDragging {
             pointer: ev.pointer_id(),
             x: f64::from(ev.client_x()),
             y: f64::from(ev.client_y()),
+            now_y: f64::from(ev.client_y()),
             touch: ev.pointer_type() == "touch",
         };
         let touch = press.touch;
@@ -238,7 +242,7 @@ impl RowDragging {
                     return;
                 };
                 if self.store.peek_project(|page| page.can_drag_backlog()) {
-                    self.start(press.issue, press.pointer, &row, press.y);
+                    self.start(press.issue, press.pointer, &row, press.now_y);
                 }
             },
             HOLD,
@@ -270,6 +274,12 @@ impl RowDragging {
             // The finger moved before the hold: the page scrolls.
             if distance > TOUCH_SLOP {
                 self.forget_press();
+            } else {
+                self.press.update_value(|held| {
+                    if let Some(held) = held {
+                        held.now_y = y;
+                    }
+                });
             }
         } else if distance >= SLOP {
             self.forget_press();
@@ -290,7 +300,7 @@ impl RowDragging {
         self.drag.set(Some(RowDrag {
             issue,
             pointer,
-            start_y: y,
+            edges: EdgeScroll::new(y),
             target: None,
         }));
         self.follow(y);
@@ -336,9 +346,10 @@ impl RowDragging {
         let Some(mut drag) = self.drag.get_untracked() else {
             return;
         };
-        scroll_near_edges(y, drag.start_y);
+        let edges = drag.edges;
+        scroll_near_edges(y, &mut drag.edges);
         let target = row_target(&drag.issue, y);
-        if drag.target != target {
+        if drag.target != target || drag.edges != edges {
             drag.target = target;
             self.drag.set(Some(drag));
         }
@@ -360,9 +371,9 @@ fn on_button(target: Option<web_sys::EventTarget>) -> bool {
 }
 
 /// Scrolls the page while a drag nears the top or the bottom of the
-/// window: a long section does not fit on a phone. Only once the drag
-/// moved toward that edge from where it started at `start` (D58).
-fn scroll_near_edges(y: f64, start: f64) {
+/// window: a long section does not fit on a phone. Only once that edge is
+/// armed (D58).
+fn scroll_near_edges(y: f64, edges: &mut EdgeScroll) {
     let window = window();
     let height = window
         .inner_height()
@@ -372,7 +383,7 @@ fn scroll_near_edges(y: f64, start: f64) {
     if height <= 0.0 {
         return;
     }
-    let step = edge_scroll(y, start, 0.0, height);
+    let step = edges.scroll(y, 0.0, height);
     if step != 0.0 {
         window.scroll_by_with_x_and_y(0.0, step);
     }
