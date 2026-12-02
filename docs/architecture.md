@@ -181,7 +181,7 @@ Specific to local mode (SQLite):
 
 Specific to the server (PostgreSQL):
 
-- Connection with a least-privilege user and TLS when the database is on another machine.
+- Connection with a least-privilege user and TLS when the database is on another machine (D60).
 - Plugin secrets encrypted at rest with a key that lives outside the database.
 - Automatic daily backups and manual backup (E13-4) by dumping the database plus the attachment store.
 

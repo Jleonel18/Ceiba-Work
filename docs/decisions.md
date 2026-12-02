@@ -113,7 +113,7 @@ Date of this round: November 10, 2026.
 - **Consequence:** domain and use cases remain free of `sqlx`, `tokio` and `serde`. The PostgreSQL tests need a server (`docker compose up -d` and the `CEIBA_TEST_POSTGRES_URL` variable); without it they are skipped with a warning.
 - **Discarded:** a unit of work that opens transactions from the use case, because of its complexity and because it invites transactions that span modules.
 - **Delivery to subscribers:** resolved in D29, by reading from `change_event`; `EventPublisher` only signals that there is something new, with no guarantee.
-- **Pending:** TLS to PostgreSQL, together with the server binary.
+- **TLS to PostgreSQL:** resolved in D60.
 
 ## D19 · The team code is a readable invitation
 
@@ -1153,8 +1153,17 @@ Date of this round: November 10, 2026.
 - **Configuration:** `apps/server/.env.example` lists what the server reads from the environment when it starts; it does not read a `.env` file itself, so as not to link a dependency for what the platform already does. `apps/web/.env.example` lists what the interface reads when it is built; it ends up inside the WASM, so it never holds a secret. The `.env` files are ignored by git.
 - **Images:** the server's, built in two stages, runs on a distroless image with only the C runtime, as a user without privileges, and listens on `0.0.0.0:8080`. The interface's runs on nginx without privileges, on port 8080, with the same routes as when the server serves it (`apps/server/src/web.rs`): a path without an extension gets `index.html`, and a missing file is a 404. Since the files keep their names in every build (`filehash = false`), it answers with `Cache-Control: no-cache`. `docker compose --profile split` starts both, each on its own origin, next to PostgreSQL.
 - **How it is checked:** tests of `apps/web/src/http.rs` (the address and when the cookie travels); the `images` CI job, which builds both images, starts them with the `split` profile and checks the API, the interface and its CORS; and `apps/web/smoke/mvp.js` with `CEIBA_SMOKE_BASE` set to the interface's address, which walks the MVP against that split deployment.
-- **Pending:** TLS to PostgreSQL (D18): until it exists, the database must be reached through a private network (the same private network or VPC as the server), not over the internet. A `Content-Security-Policy` for the interface.
+- **Pending:** a `Content-Security-Policy` for the interface. TLS to PostgreSQL, pending when this was decided, came with D60.
 - **Discarded:** reading the API address when the interface runs, from a configuration file (one more request before the first screen; it can come if one image must serve several environments); a `SameSite=None` cookie to allow different sites (browsers block third-party cookies, and it would open the door to requests from other sites); loading a `.env` file in the server.
+
+## D60 · TLS to PostgreSQL (D18)
+
+- **Decision:** the server connects to PostgreSQL over TLS when the URL of `CEIBA_DATABASE_URL` asks for it, with libpq's parameters: `sslmode` (`disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`) and `sslrootcert` (the file of the CA that signed the server's certificate). In the cloud, `sslmode=verify-full`: the connection is encrypted and the server's certificate must be for the host of the URL and signed by a trusted CA; otherwise the server does not start, and says why. Without `sslmode` the mode is `prefer`, as in libpq: TLS if the database offers it, without checking its certificate, and without TLS if it does not. That is enough on the private network of `docker compose`, not over the internet.
+- **Library:** rustls, through sqlx's `tls-rustls-ring-webpki`, in the `postgres` feature of `ceiba-storage-sql`: only the server links it, the desktop (SQLite) does not. The trusted roots are Mozilla's, carried inside the binary, plus the one in `sslrootcert`; they do not depend on the machine's store, so the server's distroless image checks the same as any other machine. Providers that sign with a CA of their own (Amazon RDS and Google Cloud SQL, for example) need that CA in `sslrootcert`, as a file mounted in the container.
+- **Weight:** the server's binary (release, x86_64) goes from 11.0 MB to 13.9 MB, within the 25 MB of D4.
+- **How it is checked:** `crates/adapters/storage-sql/tests/postgres_tls.rs`, against a PostgreSQL with TLS whose certificate is for `localhost` and signed by a test CA (`tls` profile of `docker-compose.yml`, certificates from `tests/postgres-tls-certs.sh`): the storage connects and migrates with `verify-full` and the connection is encrypted (`pg_stat_ssl`); a certificate for another host, one from a CA that is not among the roots, and a server without TLS when `sslmode=require` are refused, each for its reason. The test job of CI starts that server.
+- **Not checked:** client certificates (`sslcert`, `sslkey`), which sqlx also reads from the URL.
+- **Discarded:** native-tls, which links OpenSSL from the system and behaves differently on each one; rustls with the machine's roots, which depends on the image having them; aws-lc-rs, which needs cmake and a C compiler to build and weighs more; refusing any connection without `verify-full`, which would break local development and the private-network case: whoever runs the server decides it in the URL.
 
 ## Undecided
 

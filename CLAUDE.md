@@ -69,3 +69,12 @@ docker compose up -d
 export CEIBA_TEST_POSTGRES_URL=postgres://ceiba:ceiba@localhost:54329/postgres
 cargo test -p ceiba-storage-sql
 ```
+
+The tests of the connection over TLS (D60) also need the PostgreSQL with TLS of the repository:
+
+```bash
+sh crates/adapters/storage-sql/tests/postgres-tls-certs.sh
+docker compose --profile tls up -d --wait
+export CEIBA_TEST_POSTGRES_TLS_URL=postgres://ceiba:ceiba@localhost:54330/postgres
+cargo test -p ceiba-storage-sql --test postgres_tls
+```
