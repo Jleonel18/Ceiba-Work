@@ -6,6 +6,10 @@
 //! that names a file of it gets that file; any other path without an
 //! extension is a route of the interface (`/projects/…`) and gets its
 //! `index.html`. Everything under the API prefix goes to the API untouched.
+//!
+//! Every file goes with the interface's Content-Security-Policy (D61): only
+//! this origin's scripts, styles, images, fonts and connections, plus the
+//! scripts Trunk writes inside `index.html`, allowed by their hash.
 
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -16,7 +20,10 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use ceiba_http::API_PREFIX;
+use sha2::{Digest as _, Sha256};
 
 const INDEX: &str = "index.html";
 
@@ -24,6 +31,9 @@ const INDEX: &str = "index.html";
 #[derive(Debug, Clone)]
 pub struct WebInterface {
     dir: Arc<PathBuf>,
+    /// The Content-Security-Policy of its files (D61), read from its
+    /// `index.html` once, at startup.
+    policy: HeaderValue,
 }
 
 impl WebInterface {
@@ -31,7 +41,9 @@ impl WebInterface {
     /// `CEIBA_WEB_DIR` stops the server instead of serving a blank page.
     ///
     /// The directory is kept resolved (`canonicalize`), so every file served
-    /// can be checked to really lie inside it.
+    /// can be checked to really lie inside it. The scripts of its
+    /// `index.html` are read now, for the Content-Security-Policy: a new
+    /// build of the interface is served after a restart.
     pub fn open(dir: &Path) -> io::Result<Self> {
         let index = dir.join(INDEX);
         if !index.is_file() {
@@ -40,8 +52,13 @@ impl WebInterface {
                 format!("{} has no {INDEX}", dir.display()),
             ));
         }
+        let page = std::fs::read_to_string(&index)?;
+        let hashes: Vec<String> = inline_scripts(&page).into_iter().map(script_hash).collect();
+        let policy = HeaderValue::from_str(&content_security_policy(&hashes, None))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         Ok(Self {
             dir: Arc::new(dir.canonicalize()?),
+            policy,
         })
     }
 
@@ -76,6 +93,63 @@ fn relative_file(path: &str) -> Option<PathBuf> {
         _ => false,
     });
     clean.then_some(candidate)
+}
+
+/// The Content-Security-Policy of the interface (D61). `script_hashes` are
+/// the scripts written inside the page, and `api_origin` the API's when it
+/// is not the page's own (D59). `apps/web/nginx.conf` sends the same one.
+pub(crate) fn content_security_policy(
+    script_hashes: &[String],
+    api_origin: Option<&str>,
+) -> String {
+    let mut scripts = vec!["'self'", "'wasm-unsafe-eval'"];
+    scripts.extend(script_hashes.iter().map(String::as_str));
+    let mut connect = vec!["'self'"];
+    connect.extend(api_origin);
+    [
+        "default-src 'none'".to_owned(),
+        format!("script-src {}", scripts.join(" ")),
+        "style-src 'self'".to_owned(),
+        // `data:`: the arrow of the selects is an SVG inside the CSS.
+        "img-src 'self' data:".to_owned(),
+        "font-src 'self'".to_owned(),
+        format!("connect-src {}", connect.join(" ")),
+        "base-uri 'none'".to_owned(),
+        "form-action 'self'".to_owned(),
+        "frame-ancestors 'none'".to_owned(),
+    ]
+    .join("; ")
+}
+
+/// The texts of the scripts written inside the page (without `src`), as the
+/// browser hashes them: everything between the tags.
+fn inline_scripts(page: &str) -> Vec<&str> {
+    let mut scripts = Vec::new();
+    let mut rest = page;
+    while let Some(start) = rest.find("<script") {
+        let after = &rest[start..];
+        let Some(open_end) = after.find('>') else {
+            break;
+        };
+        let open_tag = &after[..open_end];
+        let body = &after[open_end + 1..];
+        let Some(close) = body.find("</script>") else {
+            break;
+        };
+        if !open_tag.contains(" src=") {
+            scripts.push(&body[..close]);
+        }
+        rest = &body[close..];
+    }
+    scripts
+}
+
+/// The source of a script for `script-src`: `'sha256-…'`.
+fn script_hash(script: &str) -> String {
+    format!(
+        "'sha256-{}'",
+        BASE64.encode(Sha256::digest(script.as_bytes()))
+    )
 }
 
 fn content_type(file: &Path) -> &'static str {
@@ -145,6 +219,7 @@ pub async fn serve_interface(
         HeaderValue::from_static("nosniff"),
     );
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(header::CONTENT_SECURITY_POLICY, interface.policy.clone());
     headers.insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static("same-origin"),
@@ -250,6 +325,84 @@ mod tests {
         // A link that stays inside is still served.
         let (status, body, _) = get_text(router, "/b.woff2").await;
         assert_eq!((status, body.as_str()), (StatusCode::OK, "font"));
+    }
+
+    #[test]
+    fn the_scripts_inside_the_page_are_read_as_the_browser_hashes_them() {
+        let page = "<head><script type=\"module\">\nimport init from '/a.js';\n</script>\
+                    <script src=\"/b.js\"></script><script>one()</script></head>";
+        assert_eq!(
+            inline_scripts(page),
+            vec!["\nimport init from '/a.js';\n", "one()"]
+        );
+        // The example of the CSP specification.
+        assert_eq!(
+            script_hash("alert('Hello, world.');"),
+            "'sha256-qznLcsROx4GACP2dm0UCKCzCG+HiZ1guq6ZZDob/Tng='"
+        );
+    }
+
+    #[test]
+    fn the_policy_allows_only_this_origin_and_the_page_scripts() {
+        assert_eq!(
+            content_security_policy(&["'sha256-a'".to_owned()], None),
+            "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-a'; \
+             style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; \
+             base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        );
+        assert!(
+            content_security_policy(&[], Some("https://api.example.com"))
+                .contains("connect-src 'self' https://api.example.com;")
+        );
+    }
+
+    /// The interface served apart, by nginx (D59), sends the same policy:
+    /// `apps/web/Dockerfile` puts the hashes and the API's origin in place
+    /// of the two markers.
+    #[test]
+    fn nginx_sends_the_same_policy() {
+        let conf = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/nginx.conf"),
+        )
+        .unwrap();
+        let expected =
+            content_security_policy(&["__SCRIPT_HASHES__".to_owned()], Some("__API_ORIGIN__"));
+        assert!(
+            conf.contains(&format!(
+                "add_header Content-Security-Policy \"{expected}\" always;"
+            )),
+            "apps/web/nginx.conf does not send: {expected}"
+        );
+    }
+
+    #[tokio::test]
+    async fn every_file_goes_with_the_policy_of_the_page_scripts() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("index.html"),
+            "<html><script type=\"module\">alert('Hello, world.');</script></html>",
+        )
+        .unwrap();
+        let interface = WebInterface::open(dir.path()).unwrap();
+        let router = Router::new().layer(axum::middleware::from_fn_with_state(
+            interface,
+            serve_interface,
+        ));
+        let response = router
+            .oneshot(Request::get("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let policy = response.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            policy.contains(
+                "script-src 'self' 'wasm-unsafe-eval' \
+                 'sha256-qznLcsROx4GACP2dm0UCKCzCG+HiZ1guq6ZZDob/Tng=';"
+            ),
+            "{policy}"
+        );
     }
 
     #[test]

@@ -27,8 +27,21 @@ RUN test -n "$CEIBA_API_URL" \
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cd apps/web && trunk build --release
+# The Content-Security-Policy of nginx.conf (D61): the hash of each script
+# Trunk writes inside index.html (everything between its tags, as the
+# browser hashes it) and the API's origin, in place of the markers.
+RUN cd apps/web \
+    && perl -0777 -ne 'my $n = 0; while (/<script\b([^>]*)>(.*?)<\/script>/sg) { next if $1 =~ / src=/; open my $f, ">", "/tmp/inline-" . $n++ . ".js" or die; print $f $2; close $f }' dist/index.html \
+    && hashes="" \
+    && for script in /tmp/inline-*.js; do \
+         [ -e "$script" ] || continue; \
+         hashes="$hashes 'sha256-$(openssl dgst -sha256 -binary "$script" | base64 -w0)'"; \
+       done \
+    && sed -e "s|__SCRIPT_HASHES__|${hashes# }|" -e "s|__API_ORIGIN__|${CEIBA_API_URL%/}|" \
+         nginx.conf > /nginx.conf \
+    && grep -q "script-src 'self' 'wasm-unsafe-eval' 'sha256-" /nginx.conf
 
 FROM nginxinc/nginx-unprivileged:1.28-alpine
-COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /src/apps/web/dist /usr/share/nginx/html
 EXPOSE 8080

@@ -167,6 +167,8 @@ async function inViewport(page, selector, tag) {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
+    // Anything the Content-Security-Policy refused (D61).
+    page.on('console', (m) => { if (/Content Security Policy/.test(m.text())) errors.push(m.text()); });
     const warnings = new Set();
     page.on('console', (m) => { if (m.text().includes('outside a reactive tracking context')) warnings.add(m.text().split('\n')[0]); });
     await page.goto(`${BASE}/projects/${project}`);

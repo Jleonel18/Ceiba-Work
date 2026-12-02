@@ -314,7 +314,11 @@ fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
             let code_for = username.clone();
             let expel = username.clone();
             view! {
-                <div class="menu row" role="menu" style=format!("top: {top}px; right: {right}px")
+                // Placed through the element's style properties, not a
+                // `style` attribute, which the Content-Security-Policy
+                // refuses (D61).
+                <div class="menu row" role="menu"
+                    style:top=format!("{top}px") style:right=format!("{right}px")
                     on:click=move |ev: ev::MouseEvent| ev.stop_propagation()
                     on:keydown=move |ev: ev::KeyboardEvent| menu_keys(&ev, ".menu.row")>
                     <button role="menuitem" type="button" on:click=move |_| {

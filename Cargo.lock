@@ -426,6 +426,7 @@ name = "ceiba-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64",
  "ceiba-http",
  "ceiba-identity",
  "ceiba-integration",
@@ -439,6 +440,7 @@ dependencies = [
  "cucumber",
  "futures",
  "serde_json",
+ "sha2 0.11.1",
  "sqlx",
  "tempfile",
  "tokio",

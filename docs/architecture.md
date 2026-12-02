@@ -171,6 +171,7 @@ Common to both engines:
 - **Always parameterized queries**, never concatenated text.
 - **Append-only history:** change events are neither edited nor deleted.
 - **Sanitized paths:** attachments are stored by a generated key, not by the name the user gave.
+- **Content-Security-Policy** on the web interface: only its own origin's scripts and styles, and the API's for connections (D61).
 
 Specific to local mode (SQLite):
 

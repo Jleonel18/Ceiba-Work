@@ -96,6 +96,9 @@ async function signIn(page, username, password) {
   const watch = (page) => {
     track(page);
     page.on('pageerror', (e) => errors.push(e.message));
+    // Anything the Content-Security-Policy refused (D61), such as a `style`
+    // attribute.
+    page.on('console', (m) => { if (/Content Security Policy/.test(m.text())) errors.push(m.text()); });
   };
   const api = await browser.newContext();
   let r = await api.request.post(`${BASE}/api/v1/organizations`, { data: {

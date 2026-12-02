@@ -171,6 +171,7 @@ Comunes a ambos motores:
 - **Consultas siempre parametrizadas**, nunca texto concatenado.
 - **Historial solo de añadido:** los eventos de cambio no se editan ni se borran.
 - **Rutas saneadas:** los adjuntos se guardan por clave generada, no por el nombre que dio el usuario.
+- **Content-Security-Policy** en la interfaz web: solo scripts y estilos de su propio origen, y el de la API para las conexiones (D61).
 
 Propias del modo local (SQLite):
 

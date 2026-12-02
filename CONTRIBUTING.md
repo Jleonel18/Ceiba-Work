@@ -121,6 +121,8 @@ node apps/web/smoke/mvp.js <folder for the screenshots>
 
 `mvp.js` also walks the MVP with the interface and the API deployed apart, each on its own origin (D59): start them with `docker compose --profile split up -d --build` and run it with `CEIBA_SMOKE_BASE=http://localhost:8081`.
 
+Every smoke test counts as a page error anything the interface's Content-Security-Policy refuses (D61): a `style` attribute or an inline script fails it.
+
 They don't run in CI yet. What does run with `cargo test --workspace` is the traceability test (`apps/web/tests/mvp_traceability.rs`): it fails if an MVP story has no scenarios with its tag in a module, in the API or in the interface, or no smoke test that says it walks through it in the `// Covers:` line of its opening comment. When you add an MVP story, add its scenarios in each layer and its ID to the `// Covers:` line of the smoke test that walks through it.
 
 ## Commits
