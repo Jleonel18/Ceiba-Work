@@ -1,7 +1,9 @@
-//! The `Gateway` adapter of the web: the API on the same origin (D27, D30).
+//! The `Gateway` adapter of the web: the API of the server (D27, D30).
 //!
-//! The session travels in its `HttpOnly` cookie, which the browser sends on
-//! its own to the same origin; the page never sees it.
+//! The API is on the page's own origin (D31), or on the origin given at
+//! build time in `CEIBA_API_URL` when the interface is deployed apart from
+//! the server (D59). The session travels in its `HttpOnly` cookie, which the
+//! browser sends on its own; the page never sees it.
 
 use ceiba_ui::gateway::{
     AccountId, Gateway, GatewayError, IssuedResetCode, Me, MyOrganization, NewAccount,
@@ -21,6 +23,55 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::{Request, RequestCredentials, RequestInit, Response};
 
 const API: &str = "/api/v1";
+
+/// The origin of the API, read when the interface is built (D59): empty for
+/// the page's own origin (D31), or `https://api.example.com` when the
+/// interface is served apart from the server.
+const API_ORIGIN: &str = match option_env!("CEIBA_API_URL") {
+    Some(origin) => origin,
+    None => "",
+};
+
+// A value without a scheme would be read as a path of the page's own origin:
+// the build fails instead.
+const _: () = assert!(
+    is_api_origin(API_ORIGIN),
+    "CEIBA_API_URL must be empty or start with https:// or http://"
+);
+
+/// Whether `origin` is empty or starts with `https://` or `http://`.
+const fn is_api_origin(origin: &str) -> bool {
+    const fn starts_with(text: &[u8], prefix: &[u8]) -> bool {
+        if text.len() < prefix.len() {
+            return false;
+        }
+        let mut i = 0;
+        while i < prefix.len() {
+            if text[i] != prefix[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+    let origin = origin.as_bytes();
+    origin.is_empty() || starts_with(origin, b"https://") || starts_with(origin, b"http://")
+}
+
+/// The address of an API path, on `origin` (empty for the page's own).
+fn api_url(origin: &str, path: &str) -> String {
+    format!("{}{API}{path}", origin.trim_end_matches('/'))
+}
+
+/// The cookie goes to the page's own origin, or also to the API's when it is
+/// another one: the server gives that origin CORS (`CEIBA_ALLOWED_ORIGINS`).
+fn credentials(origin: &str) -> RequestCredentials {
+    if origin.is_empty() {
+        RequestCredentials::SameOrigin
+    } else {
+        RequestCredentials::Include
+    }
+}
 
 /// The calls of the interface, over HTTP.
 #[derive(Debug, Clone, Copy, Default)]
@@ -335,11 +386,11 @@ async fn send(method: &str, path: &str, body: Option<String>) -> Result<String, 
     let window = web_sys::window().ok_or(GatewayError::Unreachable)?;
     let init = RequestInit::new();
     init.set_method(method);
-    init.set_credentials(RequestCredentials::SameOrigin);
+    init.set_credentials(credentials(API_ORIGIN));
     if let Some(body) = &body {
         init.set_body(&body.into());
     }
-    let request = Request::new_with_str_and_init(&format!("{API}{path}"), &init)
+    let request = Request::new_with_str_and_init(&api_url(API_ORIGIN, path), &init)
         .map_err(|_| GatewayError::Unreachable)?;
     if body.is_some() {
         request
@@ -1415,5 +1466,36 @@ fn issue_type_text(issue_type: IssueType) -> &'static str {
         IssueType::Task => "task",
         IssueType::Bug => "bug",
         IssueType::Subtask => "subtask",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_api_is_on_the_page_origin_without_a_build_value() {
+        assert_eq!(api_url("", "/me"), "/api/v1/me");
+        assert_eq!(credentials(""), RequestCredentials::SameOrigin);
+    }
+
+    #[test]
+    fn the_api_is_on_another_origin_with_the_cookie() {
+        let origin = "https://api.example.com";
+        assert_eq!(api_url(origin, "/me"), "https://api.example.com/api/v1/me");
+        assert_eq!(
+            api_url("https://api.example.com/", "/me"),
+            "https://api.example.com/api/v1/me"
+        );
+        assert_eq!(credentials(origin), RequestCredentials::Include);
+    }
+
+    #[test]
+    fn an_origin_without_a_scheme_is_not_accepted() {
+        assert!(is_api_origin(""));
+        assert!(is_api_origin("https://api.example.com"));
+        assert!(is_api_origin("http://localhost:8080"));
+        assert!(!is_api_origin("api.example.com"));
+        assert!(!is_api_origin("/api"));
     }
 }

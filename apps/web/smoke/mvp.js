@@ -32,11 +32,18 @@
 //
 // It founds the organization itself, so it runs once per database.
 //
+// With the interface deployed apart from the server (D59), CEIBA_SMOKE_BASE
+// is the address of the interface, and the walk is the same: everything goes
+// through the page, so the API is wherever the interface was built to call.
+//
+//   docker compose --profile split up -d --build
+//   CEIBA_SMOKE_BASE=http://localhost:8081 node apps/web/smoke/mvp.js <folder>
+//
 // The stories it walks, read by `apps/web/tests/mvp_traceability.rs` (D58):
 // Covers: E1-1, E1-2, E1-3, E2-1, E2-2, E3-5, E4-1, E4-2, E5-4, E6-1, E6-2, E6-3, E6-4, E13-3, E13-5
 const { chromium } = require('playwright');
 
-const BASE = 'http://127.0.0.1:8080';
+const BASE = process.env.CEIBA_SMOKE_BASE || 'http://127.0.0.1:8080';
 const OUT = process.argv[2] || '.';
 const failures = [];
 const check = (ok, what) => { if (!ok) failures.push(what); console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); };

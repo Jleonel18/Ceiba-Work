@@ -42,6 +42,12 @@ The API is served at `http://127.0.0.1:8080/api/v1` (decision D27). Environment 
 
 An invalid value stops the server at startup with a message saying which variable is wrong.
 
+The server reads these variables from the environment; it does not load a `.env` file itself. [`apps/server/.env.example`](apps/server/.env.example) lists them with values for your machine: copy it to `apps/server/.env` (ignored by git) and load it before starting:
+
+```bash
+set -a && . apps/server/.env && set +a && cargo run -p ceiba-server
+```
+
 To go back to the previous release after an upgrade without restoring a backup, stop every instance and, with the same `CEIBA_DATABASE_URL`, undo every migration the previous release does not know, from the newest to the oldest. Undoing a migration deletes what was written in what it added (procedure in [docs/architecture.md](docs/architecture.md#upgrading-and-rolling-back)). For example, to go back to the release before E4-2:
 
 ```bash
@@ -71,6 +77,41 @@ cargo install trunk --locked
 Then start the server with `CEIBA_WEB_DIR=apps/web/dist` and open `http://127.0.0.1:8080`. To develop with automatic reload, `trunk serve` in `apps/web` serves the interface at `http://127.0.0.1:8081` and forwards `/api/` to the server.
 
 The interface is available in Spanish and English (E13-5).
+
+## Deploying to the cloud
+
+In the cloud, the API and the interface are two applications deployed apart, each with its own image and its own address (D59):
+
+| Application   | Image                                              | Configuration                                                        | Example address           |
+| ------------- | -------------------------------------------------- | -------------------------------------------------------------------- | ------------------------- |
+| API (server)  | [`apps/server/Dockerfile`](apps/server/Dockerfile) | [`apps/server/.env.example`](apps/server/.env.example), when it runs | `https://api.example.com` |
+| Web interface | [`apps/web/Dockerfile`](apps/web/Dockerfile)       | [`apps/web/.env.example`](apps/web/.env.example), when it is built   | `https://app.example.com` |
+
+Both images are built from the root of the repository:
+
+```bash
+docker build -f apps/server/Dockerfile -t ceiba-server .
+```
+
+```bash
+docker build -f apps/web/Dockerfile --build-arg CEIBA_API_URL=https://api.example.com -t ceiba-web .
+```
+
+What a deployment needs:
+
+- **The same site.** The interface and the API go on subdomains of the same domain (`app.example.com` and `api.example.com`), both with HTTPS. Otherwise the browser does not send the session cookie to the API.
+- **The API knows the interface.** `CEIBA_ALLOWED_ORIGINS=https://app.example.com` on the server, so that it gives the interface CORS.
+- **The interface knows the API.** `CEIBA_API_URL=https://api.example.com` when the interface is built: it ends up inside the WASM, so each environment has its own build. The interface's image needs nothing when it runs.
+- **The database, through a private network.** The server does not connect to PostgreSQL over TLS yet (D18): put the database in the server's private network, never open to the internet. `CEIBA_DATABASE_URL` is a secret of the platform.
+- **Behind the platform's load balancer**, `CEIBA_CLIENT_IP_HEADER=X-Forwarded-For` if the balancer sets that header, so that the sign-in limits (D28) see each client's address.
+
+To try it on your machine, each application in its own container and on its own origin, with the repository's PostgreSQL:
+
+```bash
+docker compose --profile split up -d --build
+```
+
+The interface is at `http://localhost:8081` and the API at `http://localhost:8080`. Serving the interface from the server itself, on one origin (`CEIBA_WEB_DIR`, D31), still works.
 
 ## Documentation
 
