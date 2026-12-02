@@ -120,6 +120,14 @@ docker compose --profile split up -d --build
 
 La interfaz queda en `http://localhost:8081` y la API en `http://localhost:8080`. Servir la interfaz desde el propio servidor, en un solo origen (`CEIBA_WEB_DIR`, D31), sigue funcionando.
 
+### Despliegue continuo
+
+Cada push a `main` ejecuta [`.github/workflows/cd.yml`](.github/workflows/cd.yml) (D62): las comprobaciones de CI, las dos imágenes etiquetadas con el SHA del commit y subidas a `ghcr.io`, y su despliegue en la plataforma que nombra `DEPLOY_TARGET`, mediante un script de [`.github/deploy/`](.github/deploy/). Con Render ([`render.sh`](.github/deploy/render.sh)):
+
+1. Dos web services del tipo «existing image», `ghcr.io/<propietario>/ceiba-server:<cualquier SHA>` y `ghcr.io/<propietario>/ceiba-web:<cualquier SHA>`, con dominios propios bajo un mismo dominio (`onrender.com` es un sufijo público, así que sus subdominios son sitios distintos). Si los paquetes de `ghcr.io` son privados, Render necesita una credencial de registro con un token de GitHub que pueda leer paquetes.
+2. En el servicio de la API, las variables de [`apps/server/.env.example`](apps/server/.env.example): `CEIBA_DATABASE_URL` (secreto; con Neon, su conexión directa con `sslmode=verify-full`), `CEIBA_ALLOWED_ORIGINS` con el origen de la interfaz y `PORT=8080` (las dos imágenes escuchan ahí).
+3. En GitHub: la variable de repositorio `CEIBA_API_URL`; y un entorno `production` con las variables `DEPLOY_TARGET=render`, `CEIBA_APP_URL`, `RENDER_API_SERVICE_ID` y `RENDER_WEB_SERVICE_ID`, y el secreto `RENDER_API_KEY`.
+
 ## Documentación
 
 Cada documento está en inglés, con su versión en español al lado (`*.es.md`). Los escenarios Gherkin (`*.feature`) están en español.

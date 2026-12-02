@@ -1,0 +1,188 @@
+# Deploys main (D62): every check of CI, then the two images of a cloud
+# deployment (D59) tagged with the commit's SHA and pushed to a registry,
+# then the deployment of those exact images on the hosting platform.
+#
+# Only the last job knows the platform: it runs .github/deploy/<target>.sh
+# with the two images, where <target> is the `DEPLOY_TARGET` variable
+# (`render` today). Without that variable, the images are built and pushed
+# and nothing is deployed.
+#
+# Configuration (Settings → Secrets and variables → Actions):
+#
+#   Variables of the repository
+#     CEIBA_API_URL      Origin of the API, built into the interface (D59),
+#                        such as https://api.example.com. Required.
+#     IMAGE_REGISTRY     Where the images go, without a trailing slash.
+#                        Optional: ghcr.io/<owner> by default.
+#     REGISTRY_USERNAME  User of that registry. Optional: the actor of the
+#                        run for ghcr.io.
+#
+#   Secrets of the repository
+#     REGISTRY_PASSWORD  Password or token of that registry. Optional: the
+#                        run's GITHUB_TOKEN for ghcr.io.
+#
+#   Environment `production` (its variables and secrets)
+#     DEPLOY_TARGET      Script of .github/deploy/ that deploys: `render`.
+#     CEIBA_APP_URL      Origin of the interface, such as
+#                        https://app.example.com, checked after deploying.
+#     The ones the script of the target asks for: for Render,
+#     RENDER_API_SERVICE_ID and RENDER_WEB_SERVICE_ID (variables) and
+#     RENDER_API_KEY (secret).
+name: CD
+
+on:
+  # A merged pull request reaches main as a push.
+  push:
+    branches:
+      - main
+  # To deploy main again by hand from the Actions tab.
+  workflow_dispatch:
+
+# One deployment at a time, and never cancelled halfway: a newer push waits
+# for the running one and then deploys its own images.
+concurrency:
+  group: cd-main
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Checks
+    uses: ./.github/workflows/ci.yml
+
+  images:
+    name: Images tagged with the SHA
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # To push to ghcr.io with the run's GITHUB_TOKEN.
+      packages: write
+    outputs:
+      server: ${{ steps.names.outputs.server }}
+      web: ${{ steps.names.outputs.web }}
+    steps:
+      - name: The address of the API is set
+        env:
+          CEIBA_API_URL: ${{ vars.CEIBA_API_URL }}
+        run: |
+          case "$CEIBA_API_URL" in
+            https://*) ;;
+            *)
+              echo "::error::Set the repository variable CEIBA_API_URL to the origin of the API (https://…): it is built into the interface (D59)."
+              exit 1
+              ;;
+          esac
+
+      - name: Names of the images
+        id: names
+        env:
+          IMAGE_REGISTRY: ${{ vars.IMAGE_REGISTRY || format('ghcr.io/{0}', github.repository_owner) }}
+        run: |
+          # Registries only take lowercase names (the owner may not be).
+          prefix=$(printf '%s' "${IMAGE_REGISTRY%/}" | tr '[:upper:]' '[:lower:]')
+          {
+            echo "registry=${prefix%%/*}"
+            echo "server=$prefix/ceiba-server:$GITHUB_SHA"
+            echo "web=$prefix/ceiba-web:$GITHUB_SHA"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ steps.names.outputs.registry }}
+          username: ${{ vars.REGISTRY_USERNAME || github.actor }}
+          password: ${{ secrets.REGISTRY_PASSWORD || secrets.GITHUB_TOKEN }}
+
+      # The same Dockerfiles CI built and started (its `images` job). The
+      # source label links each package of ghcr.io to this repository.
+      - name: API
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/server/Dockerfile
+          push: true
+          tags: ${{ steps.names.outputs.server }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=server
+          cache-to: type=gha,scope=server,mode=max
+
+      - name: Interface
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          push: true
+          build-args: |
+            CEIBA_API_URL=${{ vars.CEIBA_API_URL }}
+          tags: ${{ steps.names.outputs.web }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+
+  deploy:
+    name: Deploy
+    needs: images
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.CEIBA_APP_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Is there a target?
+        id: target
+        env:
+          DEPLOY_TARGET: ${{ vars.DEPLOY_TARGET }}
+        run: |
+          if [ -z "$DEPLOY_TARGET" ]; then
+            echo "::warning::No DEPLOY_TARGET in the environment production: the images are pushed and nothing is deployed."
+            echo "script=" >> "$GITHUB_OUTPUT"
+          elif [ -f ".github/deploy/$DEPLOY_TARGET.sh" ]; then
+            echo "script=.github/deploy/$DEPLOY_TARGET.sh" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::There is no .github/deploy/$DEPLOY_TARGET.sh for the DEPLOY_TARGET $DEPLOY_TARGET."
+            exit 1
+          fi
+
+      # The API first: it migrates the database when it starts, and the
+      # interface of this commit may need what it adds.
+      - name: Deploy on ${{ vars.DEPLOY_TARGET }}
+        if: steps.target.outputs.script != ''
+        env:
+          SERVER_IMAGE: ${{ needs.images.outputs.server }}
+          WEB_IMAGE: ${{ needs.images.outputs.web }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_API_SERVICE_ID: ${{ vars.RENDER_API_SERVICE_ID }}
+          RENDER_WEB_SERVICE_ID: ${{ vars.RENDER_WEB_SERVICE_ID }}
+        run: bash "${{ steps.target.outputs.script }}" "$SERVER_IMAGE" "$WEB_IMAGE"
+
+      # The same checks as the `images` job of CI, against the deployment.
+      - name: The interface and the API answer, and the API gives the interface CORS
+        if: steps.target.outputs.script != ''
+        env:
+          API: ${{ vars.CEIBA_API_URL }}
+          APP: ${{ vars.CEIBA_APP_URL }}
+        run: |
+          API=${API%/}
+          APP=${APP%/}
+          if [ -z "$APP" ]; then
+            echo "::error::Set CEIBA_APP_URL in the environment production to the origin of the interface."
+            exit 1
+          fi
+          # The API answers only if it reached the database.
+          curl -fsS --retry 10 --retry-all-errors --retry-delay 6 "$API/api/v1/server"
+          echo
+          curl -fsS -o /dev/null -D - "$APP/login" \
+            | grep -i "^content-security-policy: .*connect-src 'self' $API;"
+          curl -fsS -o /dev/null -D - -X OPTIONS \
+            -H "Origin: $APP" -H "Access-Control-Request-Method: POST" \
+            "$API/api/v1/sessions" \
+            | grep -i "^access-control-allow-origin: $APP"

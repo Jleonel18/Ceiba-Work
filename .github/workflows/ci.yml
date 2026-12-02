@@ -3,7 +3,8 @@
 # all the tests, the BDD scenarios and the PostgreSQL tests included, and
 # the web interface compiled for the browser (WASM), and the images of the
 # API and the interface deployed apart (D59). CodeRabbit keeps reviewing the pull requests on
-# its own (.coderabbit.yaml); this workflow does not replace it.
+# its own (.coderabbit.yaml); this workflow does not replace it. The
+# deployment of main (cd.yml) runs it first, as it is (D62).
 name: CI
 
 on:
@@ -17,6 +18,9 @@ on:
       - develop
   # To run it by hand from the Actions tab, on any branch.
   workflow_dispatch:
+  # From the deployment of main (cd.yml), which deploys nothing these checks
+  # have not passed.
+  workflow_call:
 
 # A newer push to the same branch or pull request makes the older run
 # pointless.
