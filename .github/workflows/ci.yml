@@ -73,10 +73,15 @@ jobs:
           --health-retries 20
     env:
       CEIBA_TEST_POSTGRES_URL: postgres://ceiba:ceiba@localhost:54329/postgres
+      CEIBA_TEST_POSTGRES_TLS_URL: postgres://ceiba:ceiba@localhost:54330/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # The same server with TLS, for the tests of the connection over TLS
+      # (D60): its certificates, then the `tls` profile of docker-compose.yml.
+      - run: sh crates/adapters/storage-sql/tests/postgres-tls-certs.sh
+      - run: docker compose --profile tls up -d --wait postgres-tls
       # Unit, contract, BDD (cucumber) and adapter tests of every crate.
       - run: cargo test --workspace --locked
 

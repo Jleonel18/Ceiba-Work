@@ -102,7 +102,14 @@ Lo que necesita un despliegue:
 - **El mismo sitio.** La interfaz y la API van en subdominios del mismo dominio (`app.example.com` y `api.example.com`), las dos con HTTPS. Si no, el navegador no envía la cookie de sesión a la API.
 - **La API conoce a la interfaz.** `CEIBA_ALLOWED_ORIGINS=https://app.example.com` en el servidor, para que dé CORS a la interfaz.
 - **La interfaz conoce a la API.** `CEIBA_API_URL=https://api.example.com` al construir la interfaz: acaba dentro del WASM, así que cada entorno tiene su propia construcción. La imagen de la interfaz no necesita nada al ejecutarse.
-- **La base, por una red privada.** El servidor todavía no se conecta a PostgreSQL con TLS (D18): pon la base en la red privada del servidor, nunca abierta a internet. `CEIBA_DATABASE_URL` es un secreto de la plataforma.
+- **La base, con TLS.** Añade `sslmode=verify-full` a `CEIBA_DATABASE_URL`, para que la conexión vaya cifrada y el servidor compruebe el certificado de la base (D60). Si tu proveedor firma con una CA propia (Amazon RDS, Google Cloud SQL), monta su archivo en el contenedor y nómbralo en `sslrootcert`:
+
+  ```text
+  postgres://usuario:contraseña@db.example.com:5432/ceiba?sslmode=verify-full&sslrootcert=/etc/ceiba/postgres-ca.pem
+  ```
+
+  `CEIBA_DATABASE_URL` es un secreto de la plataforma. Sin `sslmode`, el servidor usa TLS solo si la base lo ofrece y sin comprobar su certificado: basta en una red privada, no por internet.
+
 - **Detrás del balanceador de la plataforma**, `CEIBA_CLIENT_IP_HEADER=X-Forwarded-For` si el balanceador pone esa cabecera, para que los límites de inicio de sesión (D28) vean la dirección de cada cliente.
 
 Para probarlo en tu equipo, cada aplicación en su contenedor y en su origen, con el PostgreSQL del repositorio:

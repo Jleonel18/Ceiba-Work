@@ -102,7 +102,14 @@ What a deployment needs:
 - **The same site.** The interface and the API go on subdomains of the same domain (`app.example.com` and `api.example.com`), both with HTTPS. Otherwise the browser does not send the session cookie to the API.
 - **The API knows the interface.** `CEIBA_ALLOWED_ORIGINS=https://app.example.com` on the server, so that it gives the interface CORS.
 - **The interface knows the API.** `CEIBA_API_URL=https://api.example.com` when the interface is built: it ends up inside the WASM, so each environment has its own build. The interface's image needs nothing when it runs.
-- **The database, through a private network.** The server does not connect to PostgreSQL over TLS yet (D18): put the database in the server's private network, never open to the internet. `CEIBA_DATABASE_URL` is a secret of the platform.
+- **The database, over TLS.** Add `sslmode=verify-full` to `CEIBA_DATABASE_URL`, so that the connection is encrypted and the server checks the database's certificate (D60). If your provider signs with a CA of its own (Amazon RDS, Google Cloud SQL), mount its file in the container and name it in `sslrootcert`:
+
+  ```text
+  postgres://user:password@db.example.com:5432/ceiba?sslmode=verify-full&sslrootcert=/etc/ceiba/postgres-ca.pem
+  ```
+
+  `CEIBA_DATABASE_URL` is a secret of the platform. Without `sslmode`, the server uses TLS only if the database offers it and without checking its certificate: enough on a private network, not over the internet.
+
 - **Behind the platform's load balancer**, `CEIBA_CLIENT_IP_HEADER=X-Forwarded-For` if the balancer sets that header, so that the sign-in limits (D28) see each client's address.
 
 To try it on your machine, each application in its own container and on its own origin, with the repository's PostgreSQL:

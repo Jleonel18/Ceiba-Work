@@ -33,6 +33,42 @@ services:
       timeout: 2s
       retries: 20
 
+  # The same PostgreSQL, with TLS, for the tests of the connection to it
+  # (D60). Its certificate is for `localhost`, signed by a test CA that
+  # tests/postgres-tls-certs.sh of ceiba-storage-sql writes first:
+  #
+  #   sh crates/adapters/storage-sql/tests/postgres-tls-certs.sh
+  #   docker compose --profile tls up -d --wait
+  #   export CEIBA_TEST_POSTGRES_TLS_URL=postgres://ceiba:ceiba@localhost:54330/postgres
+  #   cargo test -p ceiba-storage-sql --test postgres_tls
+  postgres-tls:
+    profiles: [tls]
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ceiba
+      POSTGRES_PASSWORD: ceiba
+    ports:
+      - "127.0.0.1:54330:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    volumes:
+      - ./target/postgres-tls:/certs:ro
+    # PostgreSQL only takes a key that its own user owns and nobody else
+    # reads, so it gets a copy of the mounted one.
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        install -o postgres -m 600 /certs/server.key /tmp/server.key &&
+        install -o postgres -m 644 /certs/server.crt /tmp/server.crt &&
+        exec docker-entrypoint.sh postgres -c ssl=on
+        -c ssl_cert_file=/tmp/server.crt -c ssl_key_file=/tmp/server.key
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ceiba"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
   api:
     profiles: [split]
     build:

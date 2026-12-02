@@ -181,7 +181,7 @@ Propias del modo local (SQLite):
 
 Propias del servidor (PostgreSQL):
 
-- Conexión con usuario de mínimos privilegios y TLS cuando la base está en otra máquina.
+- Conexión con usuario de mínimos privilegios y TLS cuando la base está en otra máquina (D60).
 - Secretos de plugins cifrados en reposo con una clave que vive fuera de la base.
 - Copias diarias automáticas y copia manual (E13-4) mediante volcado de la base más el almacén de adjuntos.
 
