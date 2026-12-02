@@ -202,10 +202,12 @@ async function signIn(page, T, username, password) {
   await quiet(page);
 }
 
-// What one page records: errors, and the writes the server refused.
+// What one page records: errors, among them anything the
+// Content-Security-Policy refused (D61), and the writes the server refused.
 function watch(page, errors, refused) {
   track(page);
   page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (/Content Security Policy/.test(m.text())) errors.push(m.text()); });
   page.on('response', (r) => {
     const q = r.request();
     if (q.method() !== 'GET' && r.url().includes('/api/') && r.status() >= 300) {

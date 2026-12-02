@@ -26,6 +26,10 @@ ceiba-storage-sql = { workspace = true, features = ["postgres"] }
 # `signal`: graceful shutdown on Ctrl-C and SIGTERM; `sync`: the wake-up of
 # the delivery of events; `fs`: the files of the web interface (D31).
 tokio = { workspace = true, features = ["net", "time", "signal", "sync", "fs"] }
+# The hashes of the scripts of the web interface for its
+# Content-Security-Policy (D61). Both are already linked by sqlx.
+base64.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
 ceiba-identity = { workspace = true, features = ["testing"] }

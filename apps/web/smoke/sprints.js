@@ -90,6 +90,8 @@ async function quiet(page) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  // Anything the Content-Security-Policy refused (D61).
+  page.on('console', (m) => { if (/Content Security Policy/.test(m.text())) errors.push(m.text()); });
   await page.goto(`${BASE}/projects/${project}`);
   await page.waitForSelector('.kcol[data-status]', { timeout: 15000 });
   await quiet(page);
@@ -169,6 +171,8 @@ async function quiet(page) {
   check(a.status === 200, `start «PC Sprint 2» (${a.status})`);
   const small = await phone.newPage();
   small.on('pageerror', (e) => errors.push(e.message));
+  // Anything the Content-Security-Policy refused (D61).
+  small.on('console', (m) => { if (/Content Security Policy/.test(m.text())) errors.push(m.text()); });
   await small.goto(`${BASE}/projects/${project}`);
   await small.waitForSelector('.kcol[data-status]', { timeout: 15000 });
   await quiet(small);

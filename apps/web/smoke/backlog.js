@@ -150,6 +150,8 @@ async function touchDrag(page, key, ty, { hold, swipe = false }) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  // Anything the Content-Security-Policy refused (D61).
+  page.on('console', (m) => { if (/Content Security Policy/.test(m.text())) errors.push(m.text()); });
   page.on('console', (m) => { if (m.type() === 'warning' && /reactive/i.test(m.text())) errors.push(m.text()); });
   const ranks = [];
   page.on('request', (q) => { if (q.method() === 'PUT' && q.url().endsWith('/rank')) ranks.push(JSON.parse(q.postData() || '{}')); });
@@ -270,6 +272,8 @@ async function touchDrag(page, key, ty, { hold, swipe = false }) {
   await phone.request.post(`${BASE}/api/v1/sessions`, { data: { username: 'lucia.m', password: 'Clave-segura-1' } });
   const small = await phone.newPage();
   small.on('pageerror', (e) => errors.push(e.message));
+  // Anything the Content-Security-Policy refused (D61).
+  small.on('console', (m) => { if (/Content Security Policy/.test(m.text())) errors.push(m.text()); });
   const phoneRanks = [];
   small.on('request', (q) => { if (q.method() === 'PUT' && q.url().endsWith('/rank')) phoneRanks.push(JSON.parse(q.postData() || '{}')); });
   await small.goto(`${BASE}/projects/${project}/backlog`);
