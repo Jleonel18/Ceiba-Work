@@ -119,6 +119,8 @@ node apps/web/smoke/mvp.js <carpeta para las capturas>
 | `sprints.js` | Planificar, iniciar y cerrar un sprint, con la reacción que mueve lo pendiente (E6-2, E6-3).                                                    |
 | `backlog.js` | Ordenar el backlog (E6-4).                                                                                                                      |
 
+`mvp.js` también recorre el MVP con la interfaz y la API desplegadas por separado, cada una en su origen (D59): arráncalas con `docker compose --profile split up -d --build` y ejecútala con `CEIBA_SMOKE_BASE=http://localhost:8081`.
+
 Todavía no corren en CI. Lo que sí corre con `cargo test --workspace` es la prueba de trazabilidad (`apps/web/tests/mvp_traceability.rs`): falla si una historia del MVP no tiene escenarios con su etiqueta en un módulo, en la API o en la interfaz, o una prueba de humo que diga que la recorre en la línea `// Covers:` de su comentario inicial. Al añadir una historia del MVP, añade sus escenarios en cada capa y su ID en la línea `// Covers:` de la prueba de humo que la recorre.
 
 ## Commits

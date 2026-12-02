@@ -218,6 +218,8 @@ A single interface in Rust compiled to WASM, used in the browser and inside the 
 
 **Decided: Tauri 2 for the desktop and Leptos, in CSR mode, for the interface (D31).** Tauri does not bundle a browser: it uses the webview the operating system already ships, so the installer and memory use are a fraction of an Electron app's. The core runs natively, not in the webview.
 
+**On the web, two ways to serve it (D31, D59).** The server can serve the interface's static files itself, on the same origin as the API (`CEIBA_WEB_DIR`). In the cloud, the interface and the API are deployed apart, each with its own image (`apps/web/Dockerfile`, `apps/server/Dockerfile`) and its own address on the same site (`app.example.com`, `api.example.com`): the interface is built with the API's origin (`CEIBA_API_URL`), and the server gives that interface CORS (`CEIBA_ALLOWED_ORIGINS`).
+
 **Size targets** (measured as soon as the first window exists; they are goals, not a condition for using Tauri):
 
 - desktop installer ≤ 15 MB;
@@ -256,3 +258,4 @@ The built-in chat (E14-4) queries the project with the permissions of the user w
 | 9   | Sign-in by username; email is required.                                                                                        |
 | 10  | Global accounts on the server and organizations with Owner, Admin and Member; the server has no application-level roles (D22). |
 | 11  | MVP on the server from the browser, split across seven sprints; local mode comes later (D23).                                  |
+| 12  | In the cloud, the API and the web interface are deployed apart, on the same site (D59).                                        |

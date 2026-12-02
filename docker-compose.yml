@@ -4,6 +4,16 @@
 #   export CEIBA_TEST_POSTGRES_URL=postgres://ceiba:ceiba@localhost:54329/postgres
 #   cargo test -p ceiba-storage-sql
 #
+# With the `split` profile, also the server (API) and the web interface,
+# each in its own container and on its own origin, as they are deployed in
+# the cloud (D59):
+#
+#   docker compose --profile split up -d --build
+#
+# The interface is at http://localhost:8081 and the API at
+# http://localhost:8080; ports aside, both are on the same site (localhost),
+# like app.example.com and api.example.com in the cloud.
+#
 # Throwaway credentials and data: never use this file for a real server.
 services:
   postgres:
@@ -22,3 +32,31 @@ services:
       interval: 2s
       timeout: 2s
       retries: 20
+
+  api:
+    profiles: [split]
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    environment:
+      CEIBA_DATABASE_URL: postgres://ceiba:ceiba@postgres:5432/postgres
+      CEIBA_ALLOWED_ORIGINS: http://localhost:8081
+      # No HTTPS on localhost; never in the cloud.
+      CEIBA_INSECURE_COOKIES: "1"
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    profiles: [split]
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        CEIBA_API_URL: http://localhost:8080
+    ports:
+      - "127.0.0.1:8081:8080"
+    depends_on:
+      - api

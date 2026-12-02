@@ -1,7 +1,8 @@
 # Runs every check of the workspace (CLAUDE.md, «Comandos») on each pull
 # request into develop and again when it is merged: formatting, clippy and
 # all the tests, the BDD scenarios and the PostgreSQL tests included, and
-# the web interface compiled for the browser (WASM). CodeRabbit keeps reviewing the pull requests on
+# the web interface compiled for the browser (WASM), and the images of the
+# API and the interface deployed apart (D59). CodeRabbit keeps reviewing the pull requests on
 # its own (.coderabbit.yaml); this workflow does not replace it.
 name: CI
 
@@ -91,3 +92,23 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # The interface runs in the browser: check it where it runs, too.
       - run: cargo clippy -p ceiba-web --target wasm32-unknown-unknown --locked -- -D warnings
+
+  images:
+    name: Images (API and interface apart)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The two images of a cloud deployment (D59), built as they are
+      # deployed and started each on its own origin, as in production.
+      - run: docker compose --profile split build
+      - run: docker compose --profile split up -d --wait
+      - name: The interface and the API answer, and the API gives the interface CORS
+        run: |
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://localhost:8080/api/v1/server
+          curl -fsS -o /dev/null http://localhost:8081/login
+          curl -fsS -o /dev/null -D - -X OPTIONS \
+            -H "Origin: http://localhost:8081" -H "Access-Control-Request-Method: POST" \
+            http://localhost:8080/api/v1/sessions \
+            | grep -i "^access-control-allow-origin: http://localhost:8081"
+      - if: failure()
+        run: docker compose --profile split logs

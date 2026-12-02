@@ -3,3 +3,9 @@
 
 # macOS
 .DS_Store
+
+# Local configuration, which may hold secrets: only the examples are kept
+# (apps/server/.env.example, apps/web/.env.example).
+.env
+.env.*
+!.env.example
