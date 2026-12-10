@@ -5,6 +5,7 @@ use ceiba_ui::{Msg, Route};
 use leptos::ev;
 use leptos::prelude::*;
 
+use super::ceiba::Ceiba;
 use super::entry::go;
 use super::{LanguageSwitch, LeftSessionNotice, NoticeBox, Spinner, store};
 
@@ -32,7 +33,7 @@ pub fn LoginScreen() -> impl IntoView {
     view! {
         <main class="login">
             <section class="visual">
-                <img class="grille" src="/ceiba.svg" alt=move || t().ceiba_alt/>
+                <Ceiba/>
                 <div class="brand light"><span class="mark"><i></i></span>"Ceiba Work"</div>
                 <div class="caption">
                     <p class="headline">{move || t().headline}</p>
