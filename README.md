@@ -134,8 +134,8 @@ It is at `http://localhost:8082`, with the repository's PostgreSQL.
 
 With Render, on a free instance ([`render.sh`](.github/deploy/render.sh)):
 
-1. A web service of the kind “existing image”, `ghcr.io/<owner>/ceiba:<SHA>`, with the variables `CEIBA_DATABASE_URL` (secret; with Neon, its direct connection with `sslmode=verify-full`) and `PORT=8080`. If the package of `ghcr.io` is private, make it public or give Render a registry credential with a GitHub token that can read packages.
-2. In GitHub, an environment `production` with the variables `DEPLOY_TARGET=render`, `CEIBA_APP_URL` (the service's address) and `RENDER_SERVICE_ID`, and the secret `RENDER_API_KEY`.
+1. A web service of the kind “existing image”, `ghcr.io/<owner>/ceiba:<SHA>`, with the variables `CEIBA_DATABASE_URL` (secret; with Neon, its direct connection with `sslmode=verify-full`) and `PORT=8080`. If the package of `ghcr.io` is private, give Render a registry credential with a classic GitHub token that only has `read:packages`; when that token expires, Render cannot pull new versions until you replace it.
+2. In GitHub, in the repository (Settings → Secrets and variables → Actions), the variables `DEPLOY_TARGET=render`, `CEIBA_APP_URL` (the service's address) and `RENDER_SERVICE_ID`, and the secret `RENDER_API_KEY`. They can also go in the environment `production`, if your GitHub plan offers environments for the repository.
 
 For two services (D59), set the repository variable `CEIBA_API_URL` to the API's origin: `cd.yml` then builds `ceiba-server` and `ceiba-web`, and Render needs a second service, its id in `RENDER_WEB_SERVICE_ID`, and subdomains of one domain of your own.
 
