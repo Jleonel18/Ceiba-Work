@@ -2,8 +2,10 @@
 # request into develop and again when it is merged: formatting, clippy and
 # all the tests, the BDD scenarios and the PostgreSQL tests included, and
 # the web interface compiled for the browser (WASM), and the images of the
-# API and the interface deployed apart (D59). CodeRabbit keeps reviewing the pull requests on
-# its own (.coderabbit.yaml); this workflow does not replace it.
+# API and the interface deployed apart (D59) and the one of a single
+# service (D62). CodeRabbit keeps reviewing the pull requests on
+# its own (.coderabbit.yaml); this workflow does not replace it. The
+# deployment of main (cd.yml) runs it first, as it is (D62).
 name: CI
 
 on:
@@ -17,6 +19,9 @@ on:
       - develop
   # To run it by hand from the Actions tab, on any branch.
   workflow_dispatch:
+  # From the deployment of main (cd.yml), which deploys nothing these checks
+  # have not passed.
+  workflow_call:
 
 # A newer push to the same branch or pull request makes the older run
 # pointless.
@@ -121,3 +126,23 @@ jobs:
             | grep -i "^access-control-allow-origin: http://localhost:8081"
       - if: failure()
         run: docker compose --profile split logs
+
+  app-image:
+    name: Image of one service (server and interface)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The image the deployment of main uses by default (D62): the server
+      # serving the interface from its own origin (D31).
+      - run: docker compose --profile single build
+      - run: docker compose --profile single up -d --wait
+      - name: The API, the interface and its Content-Security-Policy answer on one origin
+        run: |
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://localhost:8082/api/v1/server
+          curl -fsS -o /dev/null -D - http://localhost:8082/login \
+            | grep -i "^content-security-policy: .*'sha256-.*connect-src 'self';"
+          # A route of the interface gets its page; a missing file is a 404.
+          curl -fsS -o /dev/null http://localhost:8082/projects/any
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8082/missing.js)" = 404
+      - if: failure()
+        run: docker compose --profile single logs

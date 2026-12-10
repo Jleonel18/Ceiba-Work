@@ -120,6 +120,25 @@ docker compose --profile split up -d --build
 
 La interfaz queda en `http://localhost:8081` y la API en `http://localhost:8080`. Servir la interfaz desde el propio servidor, en un solo origen (`CEIBA_WEB_DIR`, D31), sigue funcionando.
 
+### Despliegue continuo
+
+Cada push a `main` ejecuta [`.github/workflows/cd.yml`](.github/workflows/cd.yml) (D62): las comprobaciones de CI, la imagen etiquetada con el SHA del commit y subida a `ghcr.io`, y su despliegue en la plataforma que nombra `DEPLOY_TARGET`, mediante un script de [`.github/deploy/`](.github/deploy/).
+
+Por defecto es **un solo servicio**: el [`Dockerfile`](Dockerfile) de la raíz lleva el servidor y la interfaz, que el servidor sirve desde su propio origen, así que no necesita dominio propio. Para probarlo:
+
+```bash
+docker compose --profile single up -d --build
+```
+
+Queda en `http://localhost:8082`, con el PostgreSQL del repositorio.
+
+Con Render, en una instancia gratuita ([`render.sh`](.github/deploy/render.sh)):
+
+1. Un web service del tipo «existing image», `ghcr.io/<propietario>/ceiba:<SHA>`, con las variables `CEIBA_DATABASE_URL` (secreto; con Neon, su conexión directa con `sslmode=verify-full`) y `PORT=8080`. Si el paquete de `ghcr.io` es privado, hazlo público o da a Render una credencial de registro con un token de GitHub que pueda leer paquetes.
+2. En GitHub, un entorno `production` con las variables `DEPLOY_TARGET=render`, `CEIBA_APP_URL` (la dirección del servicio) y `RENDER_SERVICE_ID`, y el secreto `RENDER_API_KEY`.
+
+Para dos servicios (D59), pon la variable de repositorio `CEIBA_API_URL` con el origen de la API: `cd.yml` construye entonces `ceiba-server` y `ceiba-web`, y Render necesita un segundo servicio, su id en `RENDER_WEB_SERVICE_ID`, y subdominios de un mismo dominio propio.
+
 ## Documentación
 
 Cada documento está en inglés, con su versión en español al lado (`*.es.md`). Los escenarios Gherkin (`*.feature`) están en español.
