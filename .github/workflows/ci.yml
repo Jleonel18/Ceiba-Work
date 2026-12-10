@@ -114,7 +114,8 @@ jobs:
       - run: docker compose --profile split up -d --wait
       - name: The interface and the API answer, and the API gives the interface CORS
         run: |
-          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://localhost:8080/api/v1/server
+          # Docker resets the connections that arrive before the server listens.
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 2 http://localhost:8080/api/v1/server
           curl -fsS -o /dev/null http://localhost:8081/login
           # Its Content-Security-Policy, with the hash of the page's script
           # and the API's origin (D61).
@@ -138,7 +139,8 @@ jobs:
       - run: docker compose --profile single up -d --wait
       - name: The API, the interface and its Content-Security-Policy answer on one origin
         run: |
-          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://localhost:8082/api/v1/server
+          # Docker resets the connections that arrive before the server listens.
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 2 http://localhost:8082/api/v1/server
           curl -fsS -o /dev/null -D - http://localhost:8082/login \
             | grep -i "^content-security-policy: .*'sha256-.*connect-src 'self';"
           # A route of the interface gets its page; a missing file is a 404.
