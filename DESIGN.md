@@ -367,7 +367,9 @@ An ink circle (26px; 30px in light on the dark field) with a centered orange dot
 
 ### Sign-in illustration
 
-A speaker-grille dot field on a regular grid (13px pitch, 1.3px radius), generated in code as SVG: dimmed dots for the background, light and mid dots to draw the ceiba tree (umbrella crown, buttress roots) and a single orange dot as the sun. It is provisional: it may be replaced by a photograph.
+A speaker-grille dot field on a regular grid (13px pitch, 1.3px radius), generated in code as SVG: dimmed dots for the background, light and mid dots to draw the ceiba tree (a short, massive trunk with buttress roots, thick open branches and a rounded crown in layers that runs off both sides, like the old ceibas of town squares) and a single orange dot as the sun. It is provisional: it may be replaced by a photograph.
+
+- **Motion:** the dots of the tree grow under the pointer (up to a 6.4px radius, without touching each other) and the ones on its path turn white and stay for 450ms, leaving a short trail that shrinks back over 900ms. Only the tree reacts: not the ground, the background or the sun, and the trail is never orange (The Power Button Rule). No motion under `prefers-reduced-motion`.
 
 ## Do's and Don'ts
 

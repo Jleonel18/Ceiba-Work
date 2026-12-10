@@ -31,7 +31,8 @@
 #     REGISTRY_PASSWORD  Password or token of that registry. Optional: the
 #                        run's GITHUB_TOKEN for ghcr.io.
 #
-#   Environment `production` (its variables and secrets)
+#   To deploy, in the repository too (or in the environment `production`,
+#   whose values win, where the GitHub plan offers environments)
 #     DEPLOY_TARGET      Script of .github/deploy/ that deploys: `render`.
 #     CEIBA_APP_URL      Address of the application (of the interface, with
 #                        two services), checked after deploying.
@@ -212,7 +213,7 @@ jobs:
           DEPLOY_TARGET: ${{ vars.DEPLOY_TARGET }}
         run: |
           if [ -z "$DEPLOY_TARGET" ]; then
-            echo "::warning::No DEPLOY_TARGET in the environment production: the images are pushed and nothing is deployed."
+            echo "::warning::The variable DEPLOY_TARGET is not set: the images are pushed and nothing is deployed."
             echo "script=" >> "$GITHUB_OUTPUT"
           elif [ -f ".github/deploy/$DEPLOY_TARGET.sh" ]; then
             echo "script=.github/deploy/$DEPLOY_TARGET.sh" >> "$GITHUB_OUTPUT"
@@ -244,7 +245,7 @@ jobs:
           APP=${APP%/}
           API=${API%/}
           if [ -z "$APP" ]; then
-            echo "::error::Set CEIBA_APP_URL in the environment production to the address of the application."
+            echo "::error::Set the variable CEIBA_APP_URL to the address of the application."
             exit 1
           fi
           # The API answers only if it reached the database. A free instance

@@ -28,7 +28,7 @@ for name in $required; do
   [ -n "${!name:-}" ] || missing="$missing $name"
 done
 if [ -n "$missing" ]; then
-  echo "::error::Set in the environment production:$missing"
+  echo "::error::Set in the variables and secrets of GitHub Actions:$missing"
   exit 1
 fi
 

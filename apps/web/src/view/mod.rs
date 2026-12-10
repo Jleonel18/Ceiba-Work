@@ -4,6 +4,7 @@
 mod account;
 mod backlog;
 mod board;
+mod ceiba;
 mod dialogs;
 mod entry;
 mod login;
