@@ -14,6 +14,12 @@
 # http://localhost:8080; ports aside, both are on the same site (localhost),
 # like app.example.com and api.example.com in the cloud.
 #
+# With the `single` profile, the whole application in one container (the
+# root Dockerfile): the server serving the interface from its own origin, as
+# the deployment of main does by default (D62). At http://localhost:8082:
+#
+#   docker compose --profile single up -d --build
+#
 # Throwaway credentials and data: never use this file for a real server.
 services:
   postgres:
@@ -96,3 +102,18 @@ services:
       - "127.0.0.1:8081:8080"
     depends_on:
       - api
+
+  app:
+    profiles: [single]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      CEIBA_DATABASE_URL: postgres://ceiba:ceiba@postgres:5432/postgres
+      # No HTTPS on localhost; never in the cloud.
+      CEIBA_INSECURE_COOKIES: "1"
+    ports:
+      - "127.0.0.1:8082:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy

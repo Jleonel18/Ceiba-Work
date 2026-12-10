@@ -1,26 +1,30 @@
 #!/usr/bin/env bash
-# Deploys the two images of a commit on Render (D62), from cd.yml:
+# Deploys the images of a commit on Render (D62), from cd.yml:
 #
+#   bash .github/deploy/render.sh <application image>
 #   bash .github/deploy/render.sh <API image> <interface image>
 #
-# Each application is a Render web service of the kind "existing image",
-# whose image is the same repository as the one given here (only the tag
-# changes): Render refuses any other. The API goes first and must be live
-# before the interface is deployed; Render keeps the previous version
-# serving while a deploy is in progress, and if it fails.
+# Each image goes to a Render web service of the kind "existing image" whose
+# image is the same repository (only the tag changes): Render refuses any
+# other. With two services, the API goes first and must be live before the
+# interface is deployed. Render keeps the previous version serving while a
+# deploy is in progress, and if it fails.
 #
 # Reads from the environment:
 #   RENDER_API_KEY         Secret. Account Settings → API Keys.
-#   RENDER_API_SERVICE_ID  Id of the API's service (srv-…), in its URL.
-#   RENDER_WEB_SERVICE_ID  Id of the interface's service (srv-…).
+#   RENDER_SERVICE_ID      Id of the service of the application, or of the
+#                          API with two services (srv-…, in its URL).
+#   RENDER_WEB_SERVICE_ID  Only with two services: id of the interface's.
 #   RENDER_DEPLOY_TIMEOUT  Seconds to wait for each one. 900 by default.
 set -euo pipefail
 
-server_image=${1:?usage: render.sh <API image> <interface image>}
-web_image=${2:?usage: render.sh <API image> <interface image>}
+usage="usage: render.sh <application image> | <API image> <interface image>"
+[ "$#" -eq 1 ] || [ "$#" -eq 2 ] || { echo "$usage" >&2; exit 2; }
 
+required="RENDER_API_KEY RENDER_SERVICE_ID"
+[ "$#" -eq 2 ] && required="$required RENDER_WEB_SERVICE_ID"
 missing=""
-for name in RENDER_API_KEY RENDER_API_SERVICE_ID RENDER_WEB_SERVICE_ID; do
+for name in $required; do
   [ -n "${!name:-}" ] || missing="$missing $name"
 done
 if [ -n "$missing" ]; then
@@ -76,5 +80,7 @@ deploy() {
   done
 }
 
-deploy "$RENDER_API_SERVICE_ID" "$server_image"
-deploy "$RENDER_WEB_SERVICE_ID" "$web_image"
+deploy "$RENDER_SERVICE_ID" "$1"
+if [ "$#" -eq 2 ]; then
+  deploy "$RENDER_WEB_SERVICE_ID" "$2"
+fi
