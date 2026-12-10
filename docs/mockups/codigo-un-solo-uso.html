@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ceiba Work · Usar un código de un solo uso (E1-6)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="../../apps/web/assets/style.css" />
+    <link rel="stylesheet" href="nuevo.css" />
+    <link rel="stylesheet" href="mock.css" />
+  </head>
+  <body>
+    <main class="login">
+      <section class="visual">
+        <img class="grille" src="../../apps/web/assets/ceiba.svg" alt="Ilustración de una ceiba hecha de puntos" />
+        <div class="brand light"><span class="mark"><i></i></span>Ceiba Work</div>
+        <div class="caption">
+          <p class="headline">Menos menús. Más trabajo hecho.</p>
+          <p>El gestor de proyectos de tu equipo, en tu propio servidor.</p>
+        </div>
+      </section>
+      <section class="side">
+        <div class="top"><span class="brand narrow"><span class="mark"><i></i></span>Ceiba Work</span><a class="back" href="login.html">← Volver a iniciar sesión</a></div>
+        <form novalidate>
+          <div id="ask">
+          <h1>Elegir una contraseña nueva</h1>
+          <p class="sub">Usa el código de un solo uso que te dio un admin de tu organización. Nadie más conocerá tu contraseña.</p>
+          <div class="field">
+            <label class="label" for="code">Código de un solo uso</label>
+            <div class="input" id="code-box">
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="6.5" cy="10" r="3.5"/><path d="M10 10h8M15.5 10v3M18 10v2.5"/></svg>
+              <input id="code" autocomplete="one-time-code" spellcheck="false" placeholder="Pega aquí el código" aria-describedby="code-msg" />
+            </div>
+            <div id="code-msg"></div>
+          </div>
+          <div class="field">
+            <label class="label" for="pass">Contraseña nueva</label>
+            <div class="input" id="pass-box">
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="4" y="9" width="12" height="8" rx="1.5"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/></svg>
+              <input id="pass" type="password" autocomplete="new-password" placeholder="Elige una contraseña" aria-describedby="pass-msg" /><button type="button" class="eye" aria-label="Mostrar contraseña" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M1.5 10S4.5 4.5 10 4.5 18.5 10 18.5 10 15.5 15.5 10 15.5 1.5 10 1.5 10Z"/><circle cx="10" cy="10" r="2.5"/></svg></button>
+            </div>
+            <div id="pass-msg"></div>
+          </div>
+          <div id="notice"></div>
+          <button class="btn go wide" id="submit" type="submit">Guardar la contraseña</button>
+          </div>
+          <div id="done" hidden>
+            <h1>Contraseña cambiada</h1>
+            <p class="sub">Ya puedes entrar con tu contraseña nueva. Cerramos las sesiones que tenías abiertas en otros dispositivos.</p>
+            <a class="btn go wide" href="login.html">Iniciar sesión <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 8h11M9 4l4 4-4 4"/></svg></a>
+          </div>
+        </form>
+        <div class="server"><span><i></i>ceiba.tallernorte.local</span><div class="lang" role="group" aria-label="Idioma"><button type="button" aria-pressed="true">ES</button><button type="button" aria-pressed="false">EN</button></div></div>
+      </section>
+    </main>
+
+    <div class="mock" role="group" aria-label="Estado del mockup">
+      <span>Estado</span>
+      <button type="button" data-s="empty" aria-pressed="true">Vacío</button>
+      <button type="button" data-s="filled" aria-pressed="false">Lleno</button>
+      <button type="button" data-s="missing" aria-pressed="false">Faltan datos</button>
+      <button type="button" data-s="invalid" aria-pressed="false">Código no vale</button>
+      <button type="button" data-s="rules" aria-pressed="false">No cumple las reglas</button>
+      <button type="button" data-s="sending" aria-pressed="false">Enviando</button>
+      <button type="button" data-s="done" aria-pressed="false">Hecho</button>
+    </div>
+    <script src="mock.js"></script>
+    <script>
+      const F = {
+        code: ["9f3c1a7e 0b44d2c8 5e19aa03 c7d6f1b2 84e0a95d 3b7c2f61 d0a8e4c9 17f5b3e2", "Pega el código de un solo uso."],
+        pass: ["Rio-Bravo-9", "Escribe una contraseña."],
+      };
+      const HELP = {
+        code: "Son 64 letras y cifras. Pégalo tal como te lo dieron: los espacios dan igual.",
+        pass: "Al menos 8 caracteres, con una mayúscula, una minúscula y un símbolo.",
+      };
+      mock((s) => {
+        document.getElementById("ask").hidden = s === "done";
+        document.getElementById("done").hidden = s !== "done";
+        for (const [id, [value, missing]] of Object.entries(F)) {
+          const input = document.getElementById(id);
+          input.value = s === "empty" || s === "missing" ? "" : value;
+          input.readOnly = s === "sending";
+          const bad = s === "missing" || (s === "invalid" && id === "code") || (s === "rules" && id === "pass");
+          document.getElementById(id + "-box").classList.toggle("invalid", bad);
+          input.setAttribute("aria-invalid", String(bad));
+          const text = s === "rules" ? "La contraseña necesita al menos un símbolo." : missing;
+          document.getElementById(id + "-msg").innerHTML = bad && s !== "invalid"
+            ? `<p class="err"><i class="dot sm signal"></i>${text}</p>`
+            : `<p class="help">${HELP[id]}</p>`;
+        }
+        notice(s === "invalid" ? ["signal", "El código no vale.", "Puede que esté mal copiado, que ya se usara o que pasaran más de 24 horas. Pide uno nuevo a un admin."] : null);
+        if (s !== "done") sending(s === "sending", "Guardando…");
+      });
+    </script>
+  </body>
+</html>

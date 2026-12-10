@@ -1,0 +1,42 @@
+//! Application layer of the issues module: the use cases plus the output
+//! ports they need.
+//!
+//! Authorization happens here. Projects belong to the projects module, so
+//! whether an actor may write in a project is asked through the
+//! [`ports::ProjectAccess`] port, which the composition root implements
+//! with `CheckProjectPermission` (D26, D40).
+
+mod add_comment;
+mod create;
+mod delete;
+mod edit;
+mod history;
+mod list;
+mod list_comments;
+mod list_watchers;
+pub mod ports;
+mod rank;
+mod release;
+mod retirement;
+mod transition;
+mod unwatch;
+mod watch;
+mod writers;
+
+pub use add_comment::{AddComment, AddCommentCommand, AddCommentError};
+pub use create::{CreateIssue, CreateIssueCommand, CreateIssueError, KeyedIssue};
+pub use delete::{DeleteIssue, DeleteIssueError};
+pub use edit::{EditIssue, EditIssueCommand, EditIssueError, SprintChoice};
+pub use history::{
+    HISTORY_PAGE_DEFAULT, HISTORY_PAGE_MAX, HistoryPage, ListIssueHistory, ListIssueHistoryError,
+};
+pub use list::{ListIssues, ListIssuesError};
+pub use list_comments::{ListIssueComments, ListIssueCommentsError};
+pub use list_watchers::{ListIssueWatchers, ListIssueWatchersError};
+pub use rank::{RankIssue, RankIssueCommand, RankIssueError};
+pub use release::{ClosedSprint, ReleaseClosedSprint};
+pub use retirement::RetireStatus;
+pub use transition::{TransitionIssue, TransitionIssueCommand, TransitionIssueError};
+pub use unwatch::{UnwatchIssue, UnwatchIssueError};
+pub use watch::{WatchIssue, WatchIssueError};
+pub use writers::RecordWriter;

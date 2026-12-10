@@ -1,0 +1,68 @@
+//! Application layer of the identity module: one use case per user story
+//! action (input ports) plus the output ports they need.
+//!
+//! Authorization happens here: every use case that acts on an existing
+//! organization receives the actor and the organization, and checks with
+//! `OrganizationRole::allows` that the actor's role there allows it.
+//! Founding an organization and registering with its team code have
+//! neither yet: there is no organization, or no signed-in actor.
+//!
+//! Other modules never import this module's domain. When they need to know
+//! what an account may do in an organization, they ask
+//! [`CheckOrganizationPermission`] through a port of their own (D24); to
+//! know who its Owner is, [`FindOrganizationOwner`], and whether a member
+//! may work in it and since which revision, [`FindMemberStanding`] (D25).
+
+mod authenticate;
+mod authorization;
+mod change_password;
+mod check_organization_permission;
+mod expel_member;
+mod find_member_standing;
+mod find_organization_owner;
+mod forget_idle_login_attempts;
+mod forget_unused_known_devices;
+mod found_organization;
+mod list_members;
+mod list_my_organizations;
+mod list_sessions;
+mod log_in;
+mod log_out;
+pub mod ports;
+mod regenerate_team_code;
+mod register_with_team_code;
+mod reset_password;
+mod view_my_account;
+mod view_server_status;
+mod view_team_code;
+
+pub use authenticate::{Authenticate, AuthenticateError, Authenticated};
+pub use change_password::{
+    ChangePassword, ChangePasswordCommand, ChangePasswordError, PasswordChanged,
+};
+pub use check_organization_permission::CheckOrganizationPermission;
+pub use expel_member::{ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemberError};
+pub use find_member_standing::{FindMemberStanding, MemberStanding};
+pub use find_organization_owner::FindOrganizationOwner;
+pub use forget_idle_login_attempts::ForgetIdleLoginAttempts;
+pub use forget_unused_known_devices::ForgetUnusedKnownDevices;
+pub use found_organization::{
+    FoundOrganization, FoundOrganizationCommand, FoundOrganizationError, FoundedOrganization,
+};
+pub use list_members::{ListMembers, ListMembersError, MemberSummary};
+pub use list_my_organizations::{ListMyOrganizations, OrganizationSummary};
+pub use list_sessions::{ListSessions, SessionSummary};
+pub use log_in::{LogIn, LogInCommand, LogInError, LoggedIn};
+pub use log_out::{LogOut, LogOutError};
+
+pub use regenerate_team_code::{RegenerateTeamCode, RegenerateTeamCodeError};
+pub use register_with_team_code::{
+    RegisterWithTeamCode, RegisterWithTeamCodeCommand, RegisterWithTeamCodeError,
+};
+pub use reset_password::{
+    CompletePasswordReset, CompletePasswordResetCommand, CompletePasswordResetError,
+    IssuePasswordReset, IssuePasswordResetError, IssuedPasswordReset,
+};
+pub use view_my_account::{MyAccount, ViewMyAccount};
+pub use view_server_status::{ServerStatus, ViewServerStatus};
+pub use view_team_code::{ViewTeamCode, ViewTeamCodeError};

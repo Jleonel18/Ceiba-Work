@@ -1,0 +1,436 @@
+//! The configuration of the server, read from the environment at startup.
+//!
+//! Parsing is one pure function over a lookup ([`config_from`]), so it is
+//! tested without touching the environment of the process. A bad value
+//! stops the server at startup with a clear message: a value the HTTP
+//! adapter would ignore or misread is never accepted silently.
+
+use std::fmt;
+use std::net::SocketAddr;
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+
+use axum::http::HeaderName;
+
+pub const DATABASE_URL: &str = "CEIBA_DATABASE_URL";
+pub const LISTEN: &str = "CEIBA_LISTEN";
+pub const INSECURE_COOKIES: &str = "CEIBA_INSECURE_COOKIES";
+pub const ALLOWED_ORIGINS: &str = "CEIBA_ALLOWED_ORIGINS";
+pub const CLIENT_IP_HEADER: &str = "CEIBA_CLIENT_IP_HEADER";
+pub const MAX_PASSWORD_CHECKS: &str = "CEIBA_MAX_PASSWORD_CHECKS";
+pub const WEB_DIR: &str = "CEIBA_WEB_DIR";
+
+/// Where the server listens when `CEIBA_LISTEN` is not set: only this
+/// machine, so a fresh install is not exposed before its operator decides.
+pub const DEFAULT_LISTEN: &str = "127.0.0.1:8080";
+
+/// The URL of the database. It may hold a password, so it is never printed:
+/// its `Debug` hides it, and only [`Self::expose`] gives it out.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DatabaseUrl(String);
+
+impl DatabaseUrl {
+    /// The URL, for connecting only.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for DatabaseUrl {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("DatabaseUrl(<hidden>)")
+    }
+}
+
+/// What the operator decides about the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerConfig {
+    /// `CEIBA_DATABASE_URL`, required: a `postgres://` or `postgresql://` URL.
+    pub database_url: DatabaseUrl,
+    /// `CEIBA_LISTEN`: the socket address to listen on.
+    pub listen: SocketAddr,
+    /// Off only with `CEIBA_INSECURE_COOKIES=1`, to develop without HTTPS
+    /// (D27).
+    pub secure_cookies: bool,
+    /// `CEIBA_ALLOWED_ORIGINS`: comma-separated origins, besides the
+    /// server's own, whose pages may send writes.
+    pub allowed_origins: Vec<String>,
+    /// `CEIBA_CLIENT_IP_HEADER`: the header the operator's reverse proxy
+    /// sets with the client address (D28). Already checked to be a valid
+    /// header name.
+    pub client_ip_header: Option<String>,
+    /// `CEIBA_MAX_PASSWORD_CHECKS`: how many passwords may be checked at
+    /// the same time. `None` keeps the adapter's default, one per core.
+    pub max_password_checks: Option<NonZeroUsize>,
+    /// `CEIBA_WEB_DIR`: the built web interface (`apps/web/dist`), served
+    /// from the same origin as the API (D31). Unset, the server is only the
+    /// API.
+    pub web_dir: Option<PathBuf>,
+}
+
+/// A variable of the environment that stops the server at startup.
+///
+/// Its message names the variable and, except for the database URL, the
+/// value that was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConfigError {
+    MissingDatabaseUrl,
+    /// The database URL is not a PostgreSQL one. The value is not kept: it
+    /// may hold a password.
+    UnsupportedDatabaseUrl,
+    InvalidListen(String),
+    InvalidInsecureCookies(String),
+    InvalidAllowedOrigin(String),
+    InvalidClientIpHeader(String),
+    InvalidMaxPasswordChecks(String),
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingDatabaseUrl => write!(
+                formatter,
+                "{DATABASE_URL} is required: the URL of the PostgreSQL database \
+                 (postgres://user:password@host:port/database)"
+            ),
+            Self::UnsupportedDatabaseUrl => write!(
+                formatter,
+                "{DATABASE_URL} must be a postgres:// or postgresql:// URL"
+            ),
+            Self::InvalidListen(value) => write!(
+                formatter,
+                "{LISTEN} must be a socket address such as {DEFAULT_LISTEN}, not {value:?}"
+            ),
+            Self::InvalidInsecureCookies(value) => write!(
+                formatter,
+                "{INSECURE_COOKIES} must be 1 (cookies without Secure, to develop \
+                 without HTTPS) or 0, not {value:?}"
+            ),
+            Self::InvalidAllowedOrigin(value) => write!(
+                formatter,
+                "{ALLOWED_ORIGINS} must list origins such as https://ui.example:8443 \
+                 (scheme, host and optional port, with no path), not {value:?}"
+            ),
+            Self::InvalidClientIpHeader(value) => write!(
+                formatter,
+                "{CLIENT_IP_HEADER} must be a valid HTTP header name such as \
+                 X-Forwarded-For, not {value:?}"
+            ),
+            Self::InvalidMaxPasswordChecks(value) => write!(
+                formatter,
+                "{MAX_PASSWORD_CHECKS} must be a positive whole number, not {value:?}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+/// Whether `text` is a serialized origin (RFC 6454): `http` or `https`, a
+/// host and an optional port, and nothing else. A browser sends exactly
+/// that in `Origin`, so an entry with a path or a user would never match
+/// and would only hide a mistake in the configuration.
+fn is_origin(text: &str) -> bool {
+    let Some((scheme, authority)) = text.split_once("://") else {
+        return false;
+    };
+    if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) {
+        return false;
+    }
+    // A bracketed IPv6 host may hold colons; the port follows the bracket.
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(rest) => match rest.split_once(']') {
+            Some((address, after)) => match after {
+                "" => (address, None),
+                _ => match after.strip_prefix(':') {
+                    Some(port) => (address, Some(port)),
+                    None => return false,
+                },
+            },
+            None => return false,
+        },
+        None => match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
+    };
+    let host_ok = if authority.starts_with('[') {
+        host.parse::<std::net::Ipv6Addr>().is_ok()
+    } else {
+        !host.is_empty()
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+    };
+    let port_ok = port.is_none_or(|port| port.parse::<u16>().is_ok());
+    host_ok && port_ok
+}
+
+/// Reads the configuration through `vars`, which looks a variable up by
+/// name (the process environment in `main`, a map in the tests).
+///
+/// An optional variable set to the empty text counts as unset, as
+/// `VAR=` in an environment file usually means.
+pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig, ConfigError> {
+    let var = |name: &str| vars(name).filter(|value| !value.is_empty());
+
+    let database_url = var(DATABASE_URL).ok_or(ConfigError::MissingDatabaseUrl)?;
+    if !(database_url.starts_with("postgres://") || database_url.starts_with("postgresql://")) {
+        return Err(ConfigError::UnsupportedDatabaseUrl);
+    }
+
+    let listen = var(LISTEN).unwrap_or_else(|| DEFAULT_LISTEN.to_owned());
+    let listen = listen
+        .parse()
+        .map_err(|_| ConfigError::InvalidListen(listen))?;
+
+    let secure_cookies = match var(INSECURE_COOKIES).as_deref() {
+        None | Some("0") => true,
+        Some("1") => false,
+        Some(other) => return Err(ConfigError::InvalidInsecureCookies(other.to_owned())),
+    };
+
+    let allowed_origins = var(ALLOWED_ORIGINS)
+        .map(|value| {
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|origin| !origin.is_empty())
+                .map(|origin| {
+                    if is_origin(origin) {
+                        Ok(origin.to_owned())
+                    } else {
+                        Err(ConfigError::InvalidAllowedOrigin(origin.to_owned()))
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+
+    // The adapter drops a name it cannot parse and falls back to the
+    // connection's address without a word; here it stops the server.
+    let client_ip_header = match var(CLIENT_IP_HEADER) {
+        None => None,
+        Some(value) => match HeaderName::try_from(value.as_str()) {
+            Ok(_) => Some(value),
+            Err(_) => return Err(ConfigError::InvalidClientIpHeader(value)),
+        },
+    };
+
+    let max_password_checks = match var(MAX_PASSWORD_CHECKS) {
+        None => None,
+        Some(value) => match value.parse::<NonZeroUsize>() {
+            Ok(checks) => Some(checks),
+            Err(_) => return Err(ConfigError::InvalidMaxPasswordChecks(value)),
+        },
+    };
+
+    Ok(ServerConfig {
+        database_url: DatabaseUrl(database_url),
+        listen,
+        secure_cookies,
+        allowed_origins,
+        client_ip_header,
+        max_password_checks,
+        // Whether it holds an interface is checked when the server starts.
+        web_dir: var(WEB_DIR).map(PathBuf::from),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::collections::HashMap;
+
+    use super::*;
+
+    const URL: &str = "postgres://ceiba:secret@db:5432/ceiba";
+
+    fn parse(pairs: &[(&str, &str)]) -> Result<ServerConfig, ConfigError> {
+        let vars: HashMap<String, String> = pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        config_from(|name| vars.get(name).cloned())
+    }
+
+    fn with_url(pairs: &[(&str, &str)]) -> Result<ServerConfig, ConfigError> {
+        let mut all = vec![(DATABASE_URL, URL)];
+        all.extend_from_slice(pairs);
+        parse(&all)
+    }
+
+    #[test]
+    fn only_the_database_url_is_required_and_the_rest_has_defaults() {
+        let config = with_url(&[]).unwrap();
+        assert_eq!(config.database_url.expose(), URL);
+        assert_eq!(config.listen, "127.0.0.1:8080".parse().unwrap());
+        assert!(config.secure_cookies);
+        assert!(config.allowed_origins.is_empty());
+        assert_eq!(config.client_ip_header, None);
+        assert_eq!(config.max_password_checks, None);
+        assert_eq!(config.web_dir, None);
+    }
+
+    #[test]
+    fn the_web_interface_is_optional() {
+        let config = with_url(&[(WEB_DIR, "/srv/ceiba/web")]).unwrap();
+        assert_eq!(config.web_dir, Some(PathBuf::from("/srv/ceiba/web")));
+        assert_eq!(with_url(&[(WEB_DIR, "")]).unwrap().web_dir, None);
+    }
+
+    #[test]
+    fn the_database_url_is_required() {
+        assert_eq!(parse(&[]), Err(ConfigError::MissingDatabaseUrl));
+        assert_eq!(
+            parse(&[(DATABASE_URL, "")]),
+            Err(ConfigError::MissingDatabaseUrl)
+        );
+    }
+
+    #[test]
+    fn the_database_url_must_be_postgres_and_is_never_shown() {
+        assert!(parse(&[(DATABASE_URL, "postgresql://db/ceiba")]).is_ok());
+        let error = parse(&[(DATABASE_URL, "mysql://root:secret@db/ceiba")]).unwrap_err();
+        assert_eq!(error, ConfigError::UnsupportedDatabaseUrl);
+        assert!(!error.to_string().contains("secret"));
+    }
+
+    #[test]
+    fn the_debug_output_hides_the_database_url() {
+        let config = with_url(&[]).unwrap();
+        assert!(!format!("{config:?}").contains("secret"));
+    }
+
+    #[test]
+    fn listen_takes_any_socket_address() {
+        let config = with_url(&[(LISTEN, "0.0.0.0:80")]).unwrap();
+        assert_eq!(config.listen, "0.0.0.0:80".parse().unwrap());
+        let config = with_url(&[(LISTEN, "[::1]:9000")]).unwrap();
+        assert_eq!(config.listen, "[::1]:9000".parse().unwrap());
+    }
+
+    #[test]
+    fn listen_refuses_what_is_not_a_socket_address() {
+        for value in ["localhost:8080", "8080", "127.0.0.1", "127.0.0.1:99999"] {
+            assert_eq!(
+                with_url(&[(LISTEN, value)]),
+                Err(ConfigError::InvalidListen(value.to_owned()))
+            );
+        }
+    }
+
+    #[test]
+    fn insecure_cookies_only_with_1() {
+        assert!(!with_url(&[(INSECURE_COOKIES, "1")]).unwrap().secure_cookies);
+        assert!(with_url(&[(INSECURE_COOKIES, "0")]).unwrap().secure_cookies);
+        assert!(with_url(&[(INSECURE_COOKIES, "")]).unwrap().secure_cookies);
+    }
+
+    #[test]
+    fn insecure_cookies_refuses_anything_else() {
+        for value in ["true", "yes", "2", " 1"] {
+            assert_eq!(
+                with_url(&[(INSECURE_COOKIES, value)]),
+                Err(ConfigError::InvalidInsecureCookies(value.to_owned()))
+            );
+        }
+    }
+
+    #[test]
+    fn allowed_origins_are_split_trimmed_and_empty_entries_ignored() {
+        let config = with_url(&[(
+            ALLOWED_ORIGINS,
+            " http://localhost:3000 ,,https://ui.example:8443, ",
+        )])
+        .unwrap();
+        assert_eq!(
+            config.allowed_origins,
+            ["http://localhost:3000", "https://ui.example:8443"]
+        );
+        let config = with_url(&[(ALLOWED_ORIGINS, " , ")]).unwrap();
+        assert!(config.allowed_origins.is_empty());
+    }
+
+    #[test]
+    fn allowed_origins_refuse_what_is_not_an_origin() {
+        for value in [
+            "https://ui.example/app",
+            "https://ui.example/",
+            "https://ui.example?x=1",
+            "https://ui.example#top",
+            "https://user@ui.example",
+            "ftp://ui.example",
+            "ui.example",
+            "https://",
+            "https://ui.example:",
+            "https://ui.example:port",
+            "https://ui example",
+            "null",
+        ] {
+            assert_eq!(
+                with_url(&[(ALLOWED_ORIGINS, &format!("http://localhost:3000, {value}"))]),
+                Err(ConfigError::InvalidAllowedOrigin(value.to_owned())),
+                "{value:?} is not an origin"
+            );
+        }
+    }
+
+    #[test]
+    fn allowed_origins_take_ipv6_and_ports() {
+        let config =
+            with_url(&[(ALLOWED_ORIGINS, "http://[::1]:3000,HTTPS://UI.example")]).unwrap();
+        assert_eq!(
+            config.allowed_origins,
+            ["http://[::1]:3000", "HTTPS://UI.example"]
+        );
+    }
+
+    #[test]
+    fn client_ip_header_takes_a_valid_header_name() {
+        let config = with_url(&[(CLIENT_IP_HEADER, "X-Forwarded-For")]).unwrap();
+        assert_eq!(config.client_ip_header.as_deref(), Some("X-Forwarded-For"));
+    }
+
+    #[test]
+    fn client_ip_header_refuses_an_invalid_header_name() {
+        for value in ["X Forwarded For", "X-Forwarded-For:", "Ñ"] {
+            assert_eq!(
+                with_url(&[(CLIENT_IP_HEADER, value)]),
+                Err(ConfigError::InvalidClientIpHeader(value.to_owned()))
+            );
+        }
+    }
+
+    #[test]
+    fn max_password_checks_takes_a_positive_number() {
+        let config = with_url(&[(MAX_PASSWORD_CHECKS, "4")]).unwrap();
+        assert_eq!(config.max_password_checks, NonZeroUsize::new(4));
+    }
+
+    #[test]
+    fn max_password_checks_refuses_zero_and_garbage() {
+        for value in ["0", "-1", "four", "1.5"] {
+            assert_eq!(
+                with_url(&[(MAX_PASSWORD_CHECKS, value)]),
+                Err(ConfigError::InvalidMaxPasswordChecks(value.to_owned()))
+            );
+        }
+    }
+
+    #[test]
+    fn every_message_names_its_variable() {
+        let cases = [
+            (parse(&[]), DATABASE_URL),
+            (with_url(&[(LISTEN, "x")]), LISTEN),
+            (with_url(&[(INSECURE_COOKIES, "x")]), INSECURE_COOKIES),
+            (with_url(&[(CLIENT_IP_HEADER, "a b")]), CLIENT_IP_HEADER),
+            (with_url(&[(MAX_PASSWORD_CHECKS, "0")]), MAX_PASSWORD_CHECKS),
+        ];
+        for (result, variable) in cases {
+            assert!(result.unwrap_err().to_string().contains(variable));
+        }
+    }
+}

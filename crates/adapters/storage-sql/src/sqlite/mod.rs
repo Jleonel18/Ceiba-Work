@@ -1,0 +1,310 @@
+//! SQLite: the storage of the local mode, one database file per workspace.
+
+mod account;
+mod event_inbox;
+mod issue;
+mod known_device;
+mod login_attempt;
+mod organization;
+mod password_reset;
+mod project;
+mod session;
+mod sprint;
+mod workflow;
+mod write_budget;
+
+use std::path::Path;
+
+use ceiba_identity::application::ports::StorageError;
+use ceiba_kernel::Timestamp;
+use sqlx::migrate::Migrator;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+use sqlx::{Row as _, SqlitePool};
+
+pub use account::SqliteAccountRepository;
+pub use event_inbox::SqliteEventInbox;
+pub use issue::SqliteIssueRepository;
+pub use known_device::SqliteKnownDeviceRepository;
+pub use login_attempt::SqliteLoginAttemptRepository;
+pub use organization::SqliteOrganizationRepository;
+pub use password_reset::SqlitePasswordResetRepository;
+pub use project::SqliteProjectRepository;
+pub use session::SqliteSessionRepository;
+pub use sprint::SqliteSprintRepository;
+pub use workflow::SqliteWorkflowRepository;
+pub use write_budget::SqliteWriteBudget;
+
+use crate::error::storage_error;
+use crate::rollback::{self, UndoMigrationError};
+
+/// Versioned migrations of the SQLite dialect, embedded in the binary.
+static MIGRATOR: Migrator = sqlx::migrate!("migrations/sqlite");
+
+/// The scripts that undo a migration of this dialect, by its number
+/// (`rollbacks/sqlite/`).
+const ROLLBACKS: &[(i64, &str)] = &[
+    (
+        21,
+        include_str!("../../rollbacks/sqlite/0021_issue_fields.sql"),
+    ),
+    (
+        22,
+        include_str!("../../rollbacks/sqlite/0022_issue_writer.sql"),
+    ),
+    (
+        23,
+        include_str!("../../rollbacks/sqlite/0023_issue_deleted.sql"),
+    ),
+    (
+        24,
+        include_str!("../../rollbacks/sqlite/0024_issue_comments.sql"),
+    ),
+    (
+        25,
+        include_str!("../../rollbacks/sqlite/0025_issue_watchers_history.sql"),
+    ),
+    (
+        26,
+        include_str!("../../rollbacks/sqlite/0026_write_budget.sql"),
+    ),
+    (27, include_str!("../../rollbacks/sqlite/0027_sprints.sql")),
+    (
+        28,
+        include_str!("../../rollbacks/sqlite/0028_one_active_sprint.sql"),
+    ),
+    (
+        29,
+        include_str!("../../rollbacks/sqlite/0029_issue_rank.sql"),
+    ),
+    (
+        30,
+        include_str!("../../rollbacks/sqlite/0030_issue_sprint.sql"),
+    ),
+    (
+        31,
+        include_str!("../../rollbacks/sqlite/0031_issue_closed_sprint.sql"),
+    ),
+];
+
+/// Undoes migration `version` if it is the latest one applied and has a
+/// script that undoes it, in one transaction with the removal of its row
+/// from `_sqlx_migrations`, so that the release before it opens the
+/// database again. Every instance of the server must be stopped first.
+async fn undo(pool: &SqlitePool, version: i64) -> Result<(), UndoMigrationError> {
+    let script =
+        rollback::script(ROLLBACKS, version).ok_or(UndoMigrationError::NotUndoable { version })?;
+    let known = MIGRATOR
+        .iter()
+        .find(|migration| {
+            migration.version == version && migration.migration_type.is_up_migration()
+        })
+        .ok_or(UndoMigrationError::NotUndoable { version })?;
+    let storage = |error: sqlx::Error| UndoMigrationError::Storage(storage_error(error));
+    // Exclusive: nothing else reads or writes the file meanwhile.
+    let mut transaction = pool.begin_with("BEGIN EXCLUSIVE").await.map_err(storage)?;
+    let applied = sqlx::query("SELECT version, checksum FROM _sqlx_migrations WHERE success")
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(storage)?
+        .iter()
+        .map(|row| Ok((row.try_get("version")?, row.try_get("checksum")?)))
+        .collect::<Result<Vec<(i64, Vec<u8>)>, sqlx::Error>>()
+        .map_err(storage)?;
+    rollback::check_applied(version, &applied, &known.checksum)?;
+    sqlx::raw_sql(script)
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage)?;
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version = ?1")
+        .bind(version)
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage)?;
+    transaction.commit().await.map_err(storage)
+}
+
+/// An open SQLite database with its schema up to date.
+#[derive(Debug, Clone)]
+pub struct SqliteStorage {
+    pool: SqlitePool,
+}
+
+impl SqliteStorage {
+    /// Opens the database file, creating it if it does not exist, and applies
+    /// the pending migrations. It refuses a database whose schema is newer
+    /// than the one this version knows.
+    pub async fn open(path: &Path) -> Result<Self, StorageError> {
+        create_private_file(path).map_err(storage_error)?;
+
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            // Enforce the references between tables.
+            .foreign_keys(true)
+            // Write-ahead log: survives a power cut without a half-written
+            // database, and readers do not block the writer.
+            .journal_mode(SqliteJournalMode::Wal);
+        let pool = SqlitePoolOptions::new()
+            .connect_with(options)
+            .await
+            .map_err(storage_error)?;
+
+        MIGRATOR.run(&pool).await.map_err(storage_error)?;
+        Ok(Self { pool })
+    }
+
+    /// Opens an existing database file, without migrating it, and undoes
+    /// migration `version` (see [`undo`]): the way back to the release
+    /// before it without restoring a copy. Nothing else may have the file
+    /// open.
+    pub async fn undo_migration(path: &Path, version: i64) -> Result<(), UndoMigrationError> {
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(false)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .map_err(|error| UndoMigrationError::Storage(storage_error(error)))?;
+        let storage = |error: sqlx::Error| UndoMigrationError::Storage(storage_error(error));
+        // Leaving WAL is refused while another connection has the file
+        // open, and then the mode stays as it was: that tells that the app
+        // is still using the database. In WAL, an exclusive transaction
+        // would not keep its readers out.
+        let mode: Option<String> = match sqlx::query_scalar("PRAGMA journal_mode = DELETE")
+            .fetch_one(&pool)
+            .await
+        {
+            Ok(mode) => Some(mode),
+            // SQLITE_BUSY: another connection holds the file.
+            Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("5") => None,
+            Err(error) => {
+                pool.close().await;
+                return Err(storage(error));
+            }
+        };
+        let undone = if mode.is_some_and(|mode| mode.eq_ignore_ascii_case("delete")) {
+            let undone = undo(&pool, version).await;
+            // Back to WAL, best effort: whatever happened, the answer is the
+            // one of the undo, so a migration undone is never reported as
+            // nothing changed. If this fails, the app sets WAL again when it
+            // opens the database.
+            let _ = sqlx::query("PRAGMA journal_mode = WAL")
+                .execute(&pool)
+                .await;
+            undone
+        } else {
+            Err(UndoMigrationError::InUse { connections: 1 })
+        };
+        pool.close().await;
+        undone
+    }
+
+    pub fn accounts(&self) -> SqliteAccountRepository {
+        SqliteAccountRepository::new(self.pool.clone())
+    }
+
+    /// The budgets of writes of the accounts (D51), shared by everyone
+    /// using this database.
+    pub fn write_budget(&self) -> SqliteWriteBudget {
+        SqliteWriteBudget::new(self.pool.clone())
+    }
+
+    /// The stored identity events and what each subscriber has handled of
+    /// them (D29), in the same database as [`Self::accounts`].
+    pub fn event_inbox(&self) -> SqliteEventInbox {
+        SqliteEventInbox::new(self.pool.clone())
+    }
+
+    /// The known devices of each account (E1-11), with their events, in
+    /// the same database as [`Self::accounts`], whose accounts they refer
+    /// to.
+    pub fn known_devices(&self) -> SqliteKnownDeviceRepository {
+        SqliteKnownDeviceRepository::new(self.pool.clone())
+    }
+
+    /// The login attempts of each username (E1-11). They belong to
+    /// usernames, not accounts, so they refer to nothing else.
+    pub fn login_attempts(&self) -> SqliteLoginAttemptRepository {
+        SqliteLoginAttemptRepository::new(self.pool.clone())
+    }
+
+    /// The organizations and members of the same database as
+    /// [`Self::accounts`]: founding and registering store accounts too.
+    pub fn organizations(&self) -> SqliteOrganizationRepository {
+        SqliteOrganizationRepository::new(self.pool.clone())
+    }
+
+    pub fn password_resets(&self) -> SqlitePasswordResetRepository {
+        SqlitePasswordResetRepository::new(self.pool.clone())
+    }
+
+    /// The projects and memberships of the same database as
+    /// [`Self::organizations`], whose organizations and accounts they refer
+    /// to.
+    pub fn projects(&self) -> SqliteProjectRepository {
+        SqliteProjectRepository::new(self.pool.clone())
+    }
+
+    pub fn sessions(&self) -> SqliteSessionRepository {
+        SqliteSessionRepository::new(self.pool.clone())
+    }
+
+    /// The sprints of each project and their events (E6-1).
+    pub fn sprints(&self) -> SqliteSprintRepository {
+        SqliteSprintRepository::new(self.pool.clone())
+    }
+
+    /// The issues of each project, their numbers and the decisions about
+    /// the statuses being removed (E4-1, D40, D42). They refer to projects,
+    /// organizations, statuses and accounts only by their identifiers.
+    pub fn issues(&self) -> SqliteIssueRepository {
+        SqliteIssueRepository::new(self.pool.clone())
+    }
+
+    /// The workflows of each project and their statuses (E5-1). They refer
+    /// to projects and organizations only by their identifiers (D37).
+    pub fn workflows(&self) -> SqliteWorkflowRepository {
+        SqliteWorkflowRepository::new(self.pool.clone())
+    }
+
+    /// Closes every connection. Dropping the storage closes them too, but in
+    /// the background; this waits until it is done.
+    pub async fn close(self) {
+        self.pool.close().await;
+    }
+}
+
+/// Instants are stored as text in UTC, always with milliseconds, so they
+/// sort as text: `2026-11-10T15:00:00.000Z`.
+fn timestamp_to_text(timestamp: Timestamp) -> String {
+    let instant = timestamp.as_utc_date_time();
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        instant.year(),
+        instant.month() as u8,
+        instant.day(),
+        instant.hour(),
+        instant.minute(),
+        instant.second(),
+        instant.millisecond(),
+    )
+}
+
+fn timestamp_from_text(text: &str) -> Result<Timestamp, StorageError> {
+    Timestamp::parse_rfc3339(text)
+        .map_err(|_| storage_error(format!("stored instant {text:?} is not valid")))
+}
+
+/// Creates the database file readable and writable by its owner only, so no
+/// other user of the machine can read it. An existing file is left as it is.
+fn create_private_file(path: &Path) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map(|_file| ())
+}

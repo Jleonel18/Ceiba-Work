@@ -1,0 +1,416 @@
+English · [Español](domain.es.md)
+
+# Ceiba Work domain
+
+Domain model derived from the user stories (Notion, page “Historias de Usuario”). Names in code are in English; in parentheses, the Spanish term the stories use.
+
+## Ubiquitous language
+
+| Term (code)                               | In the stories                                                                                  | Meaning                                                                                                                            |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `Account`                                 | account, user (Spanish UI: «cuenta», «usuario»)                                                 | Global identity on a server: username, email, password and sessions. It has no role. It can belong to a person or to a service.    |
+| `Organization`                            | organization (Spanish UI: «organización»)                                                       | Where the work lives: name, team code and exactly one `Owner`.                                                                     |
+| `OrganizationMember` / `OrganizationRole` | organization member (Spanish UI: «miembro de la organización»)                                  | Account-organization link with role `Owner`, `Admin` or `Member`.                                                                  |
+| `KnownDevice`                             | known device (Spanish UI: «dispositivo conocido»)                                               | Browser or app from which an account has already signed in successfully. It has its own count of failed sign-ins (E1-11, D28).     |
+| `TeamCode`                                | team code (Spanish UI: «código del equipo»)                                                     | An organization's invitation to sign up and join it.                                                                               |
+| `Project`                                 | project (Spanish UI: «proyecto»)                                                                | Container of an organization's issues, with a key that is unique within it (`APP`).                                                |
+| `ProjectCode`                             | project code (Spanish UI: «código del proyecto»)                                                | A project's invitation: members of its organization join with it as `Member` (E3-5).                                               |
+| `Membership` / `Role`                     | member, role (Spanish UI: «miembro», «papel»)                                                   | Account-project link with role `Admin`, `Member` or `ReadOnly`.                                                                    |
+| `OrganizationStanding`                    | standing in the organization (Spanish UI: «situación en la organización»)                       | Copy in `projects` of whether an account can work in an organization, with the revision and the admission of its membership (D25). |
+| `Issue`                                   | issue (Spanish UI: «tarea», «incidencia»)                                                       | Unit of work. Its key is `APP-12`.                                                                                                 |
+| `IssueType`                               | epic, story, task, bug, subtask (Spanish UI: «épica», «historia», «tarea», «error», «subtarea») | Type of the issue.                                                                                                                 |
+| `Status` / `StatusCategory`               | status, category (Spanish UI: «estado», «grupo»)                                                | Workflow status; its category is to do, in progress or done.                                                                       |
+| `BoardColumn`                             | column (Spanish UI: «columna»)                                                                  | Board column; it groups one or more statuses.                                                                                      |
+| `Sprint`                                  | sprint (Spanish UI: «sprint»)                                                                   | Planned iteration of a project, with an optional goal and dates; it can become active and be closed.                               |
+| `Version`                                 | version (Spanish UI: «versión»)                                                                 | Release; publishing it generates notes.                                                                                            |
+| `Rank`                                    | order (Spanish UI: «orden»)                                                                     | Position of the issue in the backlog and on the board.                                                                             |
+| `Worklog`                                 | time worked (Spanish UI: «tiempo trabajado»)                                                    | Record of time spent on an issue.                                                                                                  |
+| `Watcher`                                 | watch (Spanish UI: «observar»)                                                                  | An account's preference to watch an issue; the permission needed is to see it.                                                     |
+| `ChangeEvent`                             | history, activity (Spanish UI: «historial», «actividad»)                                        | Something that happened to an issue or project; the history is a filtered view of these events.                                    |
+| `Notification`                            | notification (Spanish UI: «aviso»)                                                              | A `ChangeEvent` addressed to an account.                                                                                           |
+| `SavedFilter`                             | saved filter (Spanish UI: «filtro guardado»)                                                    | Named JQL query, private or shared.                                                                                                |
+| `AutomationRule`                          | rule (Spanish UI: «regla»)                                                                      | Trigger, conditions and actions.                                                                                                   |
+
+Three words with a precise meaning:
+
+- **Server:** where the system is hosted. It has no roles in the application; hosting matters keep the word (PostgreSQL on the server, the browser as the server's client, a username unique on the server).
+- **Deactivate:** done by the person to their own account; it applies across the whole server.
+- **Expel:** done by the owner or an admin to a member of their organization.
+
+## Roles and permissions
+
+Three independent levels:
+
+- **Server:** no roles in the application. HTTPS, backups, installing plug-ins and the email service are handled by whoever runs the server.
+- **Organization:** `Owner`, `Admin` and `Member`. The permissions live in a single place, `OrganizationRole::allows(action)`, and each use case authorizes with the actor's role in the organization it acts on:
+
+| Action                                         | Owner | Admin                 | Member         |
+| ---------------------------------------------- | ----- | --------------------- | -------------- |
+| See who belongs to the organization            | yes   | yes                   | yes            |
+| See members' email                             | yes   | yes                   | only their own |
+| Create projects                                | yes   | yes                   | yes            |
+| See and open the projects they are a member of | yes   | yes                   | yes            |
+| See and regenerate the team code               | yes   | yes                   | no             |
+| Generate a code to reset someone's password    | yes   | yes                   | no             |
+| Expel and readmit members                      | yes   | yes, except the Owner | no             |
+| Appoint and remove admins                      | yes   | yes                   | no             |
+| Administer any project in the organization     | yes   | yes                   | no             |
+| Configure the organization's AI                | yes   | yes                   | no             |
+| Transfer ownership and delete the organization | yes   | no                    | no             |
+
+Each organization has exactly one `Owner`, who cannot be expelled or lose the role except by transferring ownership (D22). Besides the domain, the save checks this in the same atomic operation: it rejects a second `Owner` and giving the existing one another role (D26).
+
+- **Project:**
+
+| Action                                                                         | `ProjectAction`      | Admin | Member | ReadOnly |
+| ------------------------------------------------------------------------------ | -------------------- | ----- | ------ | -------- |
+| View project, issues, reports, search                                          | `ViewProject`        | yes   | yes    | yes      |
+| Create, edit, move, comment, attach, log time                                  | `WriteIssues`        | yes   | yes    | no       |
+| Delete issues and bulk changes                                                 | `DeleteIssues`       | yes   | yes    | no       |
+| Manage sprints and versions                                                    | `ManagePlanning`     | yes   | yes    | no       |
+| Export CSV                                                                     | `ExportData`         | yes   | yes    | yes      |
+| Import CSV (creating missing statuses requires `ConfigureProject`)             | `ImportData`         | yes   | yes    | no       |
+| Configure workflow, board, project rules, automation                           | `ConfigureProject`   | yes   | no     | no       |
+| Manage members and their roles; see and regenerate the code (E3-1, E3-2, E3-5) | `ManageMembers`      | yes   | no     | no       |
+| Manage project plugins and repositories                                        | `ManageIntegrations` | yes   | no     | no       |
+| Rename or delete the project                                                   | `AdministerProject`  | yes   | no     | no       |
+
+This table lives in a single place, `Role::allows(ProjectAction)`, with one row per action and one column per role: adding an action or a role does not compile until its row or column is decided (D26). Every use case that acts on a project the actor is already a member of authorizes with it in the application layer, and the other modules (issues, workflow, sprints) ask the same question with the `CheckProjectPermission` query, which answers “allowed” (with the role), “not permitted” or “not found”. Anyone who is not a member of the project, or whose membership no longer counts, gets “not found”; the organization's owner has no permissions either in a project they are not a member of until E3-4. Whoever creates a project becomes its `Admin`. The exception is joining with the project code (`JoinProjectWithCode`, E3-5): it does not require being a member, but being able to work in the project's organization and having its code. Someone who joins this way for the first time becomes a `Member`; someone who is already a member gets “You're already a member of this project.” (`AlreadyMember`) and keeps their role; and someone removed from the project by an admin other than themselves cannot come back with the code until an admin adds them again; someone who removed themselves, even an admin, can come back with the code (D33). Creating projects is an organization permission, not a project one: any active member of the organization has it (D24). In local mode there is a single user, Owner of their only organization, with all permissions.
+
+## Aggregates and invariants
+
+### identity
+
+- **`Account`** — global identity on the server, with no role. `username` is unique and immutable as the sign-in identifier (the repository refuses to save a second account with the same one, even if both arrive at once); `email` is required and unique on the server (D8), stored trimmed and in lowercase; it cannot be used to sign in. Its `active` flag is decided by the person themselves: a deactivated account cannot sign in or receive new assignments in any organization, but keeps its history, and is reactivated with its username and password (E1-10). To change their password the person types the current one, and the new one must be different; the `PasswordChanged` event carries neither the password nor its hash. Each password change increments the account's credential version by one; a copy of the account read before a change cannot be saved over it. Someone who forgot their password resets it with a one-time code given by the owner or an admin of their organization (E1-6), who never learn the new password.
+- **`Organization`** — where the work lives. It has a name (1 to 80 characters, no leading or trailing spaces), its own `TeamCode`, unique on the server, and exactly one `Owner`. It is founded with `Organization::found`, which returns the organization, its `Owner` member and the events; it is never born without an Owner. The first person on a new server founds it when creating their account (E1-1). The owner or an admin regenerates its code with `regenerate_team_code` (E1-8): from then on only the new one admits anyone, and those who already belonged stay in. Each change increments its revision by one, and a save made with a stale copy is rejected. Only the Owner deletes it.
+- **`OrganizationMember`** — one per account and organization, with role `Owner`, `Admin` or `Member`. It is only born inside an organization: when founding it (`Owner`) or when joining with its code (`Organization::admit_with_code`, always `Member`); `restore` is only for reading it from the database. `Admin` and `Owner` are reached through a role change or a transfer. The Owner cannot be expelled or have the role taken away; they stop being Owner when another active member accepts ownership, and remain as Admin. An expulsion keeps the history, prevents joining again with the code and is reverted by readmitting (E1-7): `expel` and `readmit` are methods of the member, nobody expels themselves, `OrganizationRole::can_be_expelled` says the Owner never can be, and whoever comes back comes back as `Member`. An expelled member cannot do anything in the organization. Each change increments its revision by one, and a save made with a stale copy is rejected. Its admission revision (`admission_revision`) is the revision at which its current period in the organization began: 1 on joining, and the new revision on being readmitted; changing role does not change it. Other modules store it with what they grant the member, so that what was granted before a readmission stops being valid (D25).
+- **`Username`** — 3 to 32 characters; only unaccented lowercase letters (`a`–`z`), digits, period, underscore and hyphen. It starts with a letter and ends with a letter or digit, with no two special characters in a row. It is not normalized: a name with uppercase letters is rejected.
+- **`Password`** — at least 8 characters, one uppercase letter, one lowercase letter and one special symbol (any character that is not a letter, digit or space). Only its hash is stored, with Argon2id (D20). The policy applies when choosing the password, not when using it.
+- **`Session`** — an account's sign-in from a device, with an optional name (“laptop”) to recognize it. It lasts 30 days from when it starts; the session policy allows renewing it with use, at most once a day. Its state is active, revoked or expired. Only its owner sees it and signs it out. The token is handed out once on sign-in and only its hash is stored. Changing the password revokes the account's other sessions and leaves the session it was changed from active; resetting it (E1-6) also revokes them. Each session stores the credential version it started with and only works while the account stays at that version.
+- **`PasswordReset`** — one-time code so that a person who forgot their password can choose another (E1-6). It is generated by the owner or an admin of an organization for a member of it who does not belong to another organization and is not the owner of any, never for themselves, and they get it to the person; once email exists (E15-1), it will be sent to their address. It works once, for 24 hours, and only while the account does not change its password: it stores the credential version it was generated with. Only its hash is stored. Generating it changes nothing else; using it sets the password the person chooses and signs out all of the account's sessions.
+- **`LoginAttempts`** — consecutive failed sign-ins for a username, whether or not it has an account (E1-11). Each attempt is counted before checking the password; after 5 you have to wait 1 minute, doubling with each further failure, up to 15 minutes; a successful sign-in or an hour without attempts resets it to zero. It is never permanent and emits no events (D28).
+- **`KnownDevice`** — device from which an account signed in successfully (E1-11). It receives a secret mark of which only the hash is stored. Attempts that bring it, if it belongs to that same account and has not expired, are counted in the device's own counter with the same rules as `LoginAttempts`, so anonymous failures do not make it wait. The mark never lets anyone in without a password. It expires after a year without use; each account keeps at most 20, and the least recently used one is dropped. Changing the password forgets the account's devices except the one it was changed from, and choosing one with a one-time code forgets them all (D28).
+- **`TeamCode`** — an organization's sign-up code, which its team shares so that only those who have it can join. It is generated when founding the organization; whoever joins with it does so as `Member`. It is unique on the server and only valid on the server that generated it. It is 12 characters in three groups (`K7QM-2XRD-9TFA`), with no letters or digits that can be confused. The owner and admins can always see it to copy and share it; that is why it is stored readable, not as a hash. Regenerating it invalidates the previous one.
+- **`ApiToken`** — belongs to an account (usually a service account) and inherits at most its permissions.
+
+### projects
+
+- **`Project`** — belongs to an organization. Any active member of it creates it with `Project::create` (`OrganizationAction::CreateProjects`), and becomes its `Admin`: a project is never born without an admin (E2-1). It has a name (1 to 80 characters, no leading or trailing spaces) and a `key` (`ProjectKey`) unique **within its organization** (D24): 2 to 10 characters, unaccented letters `A`–`Z` and digits, starting with a letter, stored in uppercase. When it changes, the previous one remains as a permanent alias and no other project in the organization can reuse it. It stores the template it was created with. The counter that numbers its issues is not its own: `issues` keeps it (D40). Each change increments its revision by one. It has a `ProjectCode` from creation, unique on the server and in the team code's format; only its admins see and regenerate it (`regenerate_code`), and regenerating it increments its members revision, like any change to who can join (E3-5, D33).
+- **`Membership`** — one per account and project, with `Role` `Admin`, `Member` or `ReadOnly` and its account's admission in the organization at the time it was granted. It only counts while the account can work in the organization within that same admission (`is_valid_under`): neither after an expulsion nor after a readmission. It is born with the project for its creator, as `Admin`, or when a project admin adds someone who can work in the organization, with the role they choose (E3-1); `restore` is only for reading it from the database. A project admin can later change its role (E3-2) only while it counts; the membership keeps its admission, so access that is no longer valid has to be granted again. Removing someone deletes their membership; their history remains in the events (D25). If an admin other than the person themselves removes them (`MembershipChange::RemovedByAdmin`), the save remembers it and the project code does not let them back in until an admin adds them again. A member of the organization joins with the project code (`join_with_code`) as `Member`, with themselves as the author of `MemberAdded`; someone who is already a member gets “You're already a member of this project.” (`AlreadyMember`) and keeps their role (E3-5, D33). There is always at least one `Admin` whose membership counts; an admin membership that no longer counts is not one. The project is born with one: the save rejects creating a project whose creator membership is not `Admin` (D26). Adding, removing or changing someone's role goes through the `Project` and increments its members revision by one, which is checked on save. Whoever is expelled from the organization leaves all of its projects, and if they were the only `Admin` of one, the organization's Owner becomes `Admin`: their role is raised if their membership counts and, if they have none or it no longer counts, they get a new one (D25, D26). Each change increments its revision by one.
+- **`OrganizationStanding`** — copy that `projects` keeps of whether an account can work in an organization (active account, member, not expelled), with the revision of its membership in `identity` as the version and its admission revision. It is refreshed with every change to that membership and is only replaced by a higher version. Saving members checks it atomically: a membership that would not count is not added, and one that does count is not deleted by cleanup (D25).
+- **`ProjectTemplate`** — Scrum, Kanban or bug tracking; in the MVP only Scrum (D23). It only defines the initial configuration (types, statuses, columns, board mode); after that the project is edited freely. The project stores the template and `ProjectCreated` carries it, and each module prepares its part from it (D24). Scrum brings the statuses “To do” (to do), “In progress” (in progress) and “Done” (done, the default done status), named in the language in which the project's creator uses the interface (D37), a sprint board with one column per status, and the types epic, story, task, bug and subtask.
+- **`ProjectRules`** — settings decided by the project admin:
+
+| Rule                                 | Default                                                     | Alternative          |
+| ------------------------------------ | ----------------------------------------------------------- | -------------------- |
+| Parallel active sprints              | no (one at a time)                                          | allow several        |
+| Deleting an issue with subtasks      | also deletes the subtasks, with a warning                   | prevent the deletion |
+| Releasing a version with open issues | ask: move them to another version or leave them unversioned | prevent the release  |
+| Epic progress and roadmap            | by number of issues                                         | by points            |
+
+### workflow
+
+- **`Workflow`** — one per project, with free transitions between statuses. It must have at least one status in each category. One of the done-category statuses is the **default done status** (used by `#done` and the rules). It is born from the template on receiving `ProjectCreated` and emits `WorkflowCreated`, with the project's creator as the actor (D37).
+- **`Status`** — its name has 1 to 40 characters, no leading or trailing spaces, and is not repeated in the workflow, case-insensitively. The default done status cannot be removed or change category. It cannot be deleted while it has visible issues (deleted ones do not count); they have to be moved first. Removing it takes three steps (D42): first it is marked **retiring** (`StatusRetiring`), and from then on it is not the initial status of any new issue and cannot be renamed, change category or become the default done status; then `workflow` asks `issues`, through a port of its own and without importing its domain, to retire it for that mark, and `issues` counts the issues and decides in the same operation, once per mark; with “retired” it is removed (`StatusRemoved`) and with “has issues” it returns to the workflow (`StatusRetirementCancelled`). A status left retiring is only finished by the reaction to `StatusRetiring`, or by an admin removing it again. Each category keeps at least one status that is not retiring, and the default done status is not retired (D37, D40, D42). Its changes emit `StatusAdded`, `StatusRenamed`, `StatusCategoryChanged`, `StatusesReordered`, `StatusRetiring`, `StatusRetirementCancelled`, `StatusRemoved` and `DefaultDoneStatusChanged`.
+- **`Board`** — `Sprint` or `Kanban` mode. Each `BoardColumn` groups one or more statuses and can have an issue limit; exceeding it does not block, it is only flagged. By default there is one column per status. Switching from `Sprint` to `Kanban` requires closing the active sprint first.
+
+### issues
+
+- **`Issue`** — hierarchy: epic → story, task or bug → subtask. Any project member who can write in it (`WriteIssues`: admin and member, not read-only) creates it with `Issue::create`, and it is born without assignee, priority, points, sprint, labels or dates (E4-1, D40). Rules:
+  - its key is `<project key>-<number>` (`PC-1`): the number starts at 1 in each project, goes up one by one and is never reused, not even after a deletion; the counter belongs to `issues`, one row per project that is advanced in the same transaction as the save, and a rejected creation does not use up a number. The key is composed on read, with the project's current key;
+  - its title is required, stored without leading or trailing spaces and has 1 to 255 characters; its description is optional, in Markdown, and stored exactly as written;
+  - it is born in the first status of the workflow's “to do” category according to their order (D37), a subtask too, without inheriting its parent's; if the workflow is not ready yet, it is not created (“not ready yet”);
+  - it is born with its creator as reporter, creation and last-update dates in UTC (the same) and revision 1, and emits `IssueCreated`; `Issue::create` returns an unnumbered draft (`IssueDraft`) and the repository numbers it with `IssueDraft::numbered` in the same transaction that saves it (D40);
+  - a subtask always has a parent, and it cannot be an epic or another subtask; a story, a task or a bug can have an epic as parent, and only an epic; the parent exists and belongs to the same project (one from another project behaves like one that does not exist);
+  - an epic has no parent, sprint or points;
+  - a subtask inherits its parent's sprint: it has no sprint of its own and is wherever its parent is (D55);
+  - the assignee must be an active member of the project with a role that allows writing;
+  - the status belongs to the same project's workflow;
+  - every change of fields or status increments the revision and emits an event; changing only the order does not increment the revision or change `updated_at`.
+  - **Order (E5-4, D54):** `Rank` is the issue's position across the whole project, shared by the board and the backlog. It is a fractional string of 1 to 64 characters from the alphabet `0-9a-z` that does not end in `0`, compared byte by byte; each column shows its issues by rank. Reordering emits `IssueRanked`, which does not go into the history; if the status also changes, `IssueTransitioned` is emitted. A new issue goes to the end of the project. **Backlog (E6-4, D57):** the backlog view orders by the same `Rank`; it only orders stories, tasks and bugs (`IssueType::is_planned`; an epic or a subtask answers `NotInPlan`). `Issue::reorder_in_plan` plans the change with scope `NeighbourScope::Plan`, in which the neighbour must be a story, a task or a bug in the same sprint as the issue (or, like it, in none) in any status, whereas on the board (`NeighbourScope::Column`) it must be in the target status. Ordering in the backlog does not change the status or the revision and emits `IssueRanked`.
+  - **Sprint (E6-2, D55):** a story, a task or a bug can be in a planned or active sprint of its project, or in none (the backlog). `issues` stores only its `SprintId` and asks `planning` through the `PlanningSprint` port whether the sprint it is going to belongs to the project and is not closed. An epic does not take a sprint (`EpicWithSprint`) and a subtask does not have one of its own (`SubtaskWithSprint`); `Issue::check_sprint` checks this before asking `planning`. Changing it emits `IssueFieldChanged` with the field `sprint`.
+  - **Edit (E4-2):** `Issue::edit` changes the title, description, assignee, priority, points, epic, sprint (D55), labels and start and due dates, checking the hierarchy and title rules again. The assignee must be able to write in the project; an epic does not take points; labels are up to 10, 1 to 32 characters, with no commas and no case-insensitive duplicates, and are stored sorted; the start cannot be after the due date. An edit that changes nothing does not increment the revision or emit events; an edit that changes something increments the revision only once, whatever fields it changes, and each field that changes emits an `IssueFieldChanged` with its before and after values, except the description, whose event says it changed without carrying the text (D45). The save requires the revision the edit started from and rejects whoever arrives late (“changed in the meantime”). Creating and editing also look, within their transaction, at the copy `issues` keeps of who can write in each project, and reject the actor or the assignee if it already knows they cannot (D46).
+- **`Comment`** — written by a project member on an issue (E4-4, D49). Its body is Markdown and stored exactly as written, without trimming; one with only spaces or line breaks counts as empty and is not saved, and its maximum length is 10,000 characters (characters, not bytes). The author is whoever comments (`AccountId`) and is not chosen; the identifier is a UUID v7 generated by the application and the creation date is in UTC. Commenting does not change the issue: neither its revision nor its last update. In the MVP there are no mentions (D23): `@name` is stored and shown as text, without resolving or notifying anyone; comments cannot be edited or deleted either. Whoever can write in the project (`WriteIssues`) comments, and whoever can view it (`ViewProject`) sees them, read-only members included. They are read from oldest to newest.
+- **`Watcher`** — an account's preference to watch an issue (E4-7, D50), with a UTC `since`. There is at most one per issue-account pair; watching and unwatching require `ViewProject`, which read-only members also have. The operations are idempotent and do not change the `Issue`'s revision or last update; a real change emits `IssueWatched` or `IssueUnwatched`. Automatic watching on creating, being assigned or commenting belongs to the E9 notification rules, not to E4-7.
+- **`Worklog`** — positive duration, with start date and author.
+- **`Attachment`** — the content lives in the blob store; the issue stores the reference.
+- Deletion is logical: the issue stops being visible, but its key is not reused and the history is kept.
+
+### planning
+
+- **`Sprint` (E6-1, E6-2, E6-3)** — belongs to an organization and a project; it has a `SprintId` (UUID v7), name, optional goal, optional civil start and end dates, state, revision and UTC creation and update timestamps. It is created as `Planned`; the name is trimmed and requires 1 to 64 characters, the goal is trimmed (empty equals `None`) and allows up to 1000 characters, and if there are both dates the start cannot be after the end. The name is not unique in the project. Creating, editing and starting require `ManagePlanning`; listing requires `ViewProject`, which `ReadOnly` also has. Editing replaces name, goal and dates, requires the revision that was read, and does not change the revision or emit an event if no field changes; an `Active` sprint cannot be left without either of its two dates. A `Closed` sprint cannot be edited or started. `Sprint::start` only accepts `Planned`, requires start and end, increments the revision and moves it to `Active`, without comparing the dates with the current day. There can only be one active sprint per project (`ProjectRules`). `SprintCreated` and `SprintEdited` carry `event_id`, `organization_id`, `project_id`, `sprint_id`, `account_id` and `occurred_at`, plus the name and the dates; `SprintEdited` includes the resulting revision. `SprintStarted` also carries the revision, the name and both dates. None includes the goal. **Close (E6-3, D56):** `Sprint::close` only accepts `Active` (`SprintNotActive`, `SprintClosed`), increments the revision, moves it to `Closed` and emits `SprintClosed` with `move_to`: the planned sprint of the same project that unfinished issues go to, or none for the backlog. `planning` does not touch issues: `issues` reacts to `SprintClosed`, records the sprint as closed and, in the same transaction, moves the issues that are in it and not in a done-category status (finished ones stay); from then on no issue enters that sprint. If the target was already recorded as closed, the pending work goes to the backlog. The snapshot of committed and completed work for velocity is left to the reports (E10).
+- **`Version`** — `Unreleased → Released`. An issue has at most one release version. The notes are generated from the version's issues, grouped by type.
+- **Backlog** — ordered by `Rank`. The roadmap is a view of the epics with their dates and progress.
+
+### search
+
+- **`Query`** — canonical, language-independent tree. It is validated against the existing fields before running and is always filtered by the projects visible to whoever queries.
+- **`SavedFilter`** — private or shared with the project; it includes the columns chosen for the list view.
+- **Bulk changes** — apply the same use case as the individual change, issue by issue, and return what failed.
+- **CSV import** — values are mapped to existing statuses, types and accounts; creating new statuses during the import requires `Admin`.
+
+### notifications
+
+- Rule planned for E9: the assignee, those mentioned and the watchers will be notified; whoever performs the action is not notified of their own action. The creator, the assignee and whoever comments will automatically start watching the issue. Manual watching from E4-7 does not implement those rules yet.
+- The bell is the built-in channel. Email is a channel provided by a plugin and is only used if the account has an email address.
+
+### insights
+
+- The project activity and the issue history are views of the same `ChangeEvent` stream. The E4-7 history includes only `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned` and `CommentAdded`; it excludes `IssueRanked`, the `IssueWatched`/`IssueUnwatched` preferences and `IssueDeleted` (a deleted issue is not visible).
+- Burndown, velocity and distribution are computed from those events; that is why every change of status, points and sprint is recorded with its date.
+
+### automation
+
+- **`AutomationRule`** — belongs to a project; trigger, conditions and actions. It disables itself if it depends on an uninstalled plugin. See [architecture.md](architecture.md).
+
+## Class diagram
+
+```mermaid
+classDiagram
+  direction TB
+  class Account {
+    +AccountId id
+    +Username username
+    +Email email
+    +AccountKind kind
+    +bool active
+    +Timestamp createdAt
+    +Timestamp updatedAt
+    +changePassword()
+    +deactivate()
+    +reactivate()
+  }
+  class Organization {
+    +OrganizationId id
+    +OrganizationName name
+    +TeamCode teamCode
+    +found()$
+    +admitWithCode()
+  }
+  class OrganizationMember {
+    +OrganizationRole role
+    +int revision
+    +restore()$
+  }
+  class OrganizationRole {
+    <<enumeration>>
+    Owner
+    Admin
+    Member
+    +allows(action) bool
+  }
+  class Session {
+    +expiresAt
+    +revoke()
+  }
+  class KnownDevice {
+    +lastUsedAt
+    +registerAttempt()
+  }
+  class ApiToken {
+    +scopes
+    +revoke()
+  }
+  class Project {
+    +ProjectId id
+    +ProjectKey key
+    +ProjectCode code
+    +ProjectRules rules
+    +rename()
+    +changeKey()
+    +regenerateCode()
+    +joinWithCode()
+  }
+  class Membership {
+    +Role role
+    +can(action) bool
+  }
+  class Workflow {
+    +StatusId defaultDone
+    +addStatus()
+    +beginRemoval()
+    +completeRemoval()
+    +cancelRemoval()
+  }
+  class Status {
+    +name
+    +StatusCategory category
+    +Option~int~ retiringSince
+  }
+  class Board {
+    +BoardMode mode
+    +switchMode()
+  }
+  class BoardColumn {
+    +name
+    +Option~int~ wipLimit
+    +isOverLimit(count) bool
+  }
+  class Issue {
+    +IssueKey key
+    +IssueType type
+    +Priority priority
+    +Option~int~ storyPoints
+    +Rank rank
+    +int revision
+    +transitionTo(status)
+    +assign(account)
+    +moveToSprint(sprint)
+    +setParent(issue)
+    +delete()
+  }
+  class Comment {
+    +CommentId id
+    +AccountId author
+    +Markdown body
+    +Timestamp createdAt
+    +write()$
+  }
+  class Watcher {
+    +IssueId issueId
+    +AccountId accountId
+    +Timestamp since
+    +watch()$
+  }
+  class Worklog {
+    +Duration spent
+    +startedAt
+  }
+  class Attachment {
+    +filename
+    +BlobKey blob
+  }
+  class Sprint {
+    +SprintId id
+    +OrganizationId organizationId
+    +ProjectId projectId
+    +SprintName name
+    +Option~SprintGoal~ goal
+    +Option~SprintDate~ startDate
+    +Option~SprintDate~ endDate
+    +SprintState state
+    +int revision
+    +Timestamp createdAt
+    +Timestamp updatedAt
+    +create()$
+    +edit()
+    +start()
+    +close(moveTo)
+  }
+  class SprintState {
+    <<enumeration>>
+    Planned
+    Active
+    Closed
+  }
+  class SprintEvent {
+    <<enumeration>>
+    SprintCreated
+    SprintEdited
+    SprintStarted
+    SprintClosed
+  }
+  class Version {
+    +VersionState state
+    +release()
+    +notes()
+  }
+  class ChangeEvent {
+    +actor
+    +kind
+    +field
+    +oldValue
+    +newValue
+    +occurredAt
+  }
+  class Notification {
+    +reason
+    +readAt
+    +markRead()
+  }
+  class SavedFilter {
+    +Query query
+    +bool shared
+  }
+  class AutomationRule {
+    +Trigger trigger
+    +conditions
+    +actions
+    +bool enabled
+  }
+  class Plugin {
+    <<interface>>
+    +manifest()
+    +install()
+    +uninstall()
+    +register(registry)
+  }
+  class Role {
+    <<enumeration>>
+    Admin
+    Member
+    ReadOnly
+  }
+  class StatusCategory {
+    <<enumeration>>
+    ToDo
+    InProgress
+    Done
+  }
+  class IssueType {
+    <<enumeration>>
+    Epic
+    Story
+    Task
+    Bug
+    Subtask
+  }
+  Account "1" --> "*" Session
+  Account "1" --> "*" KnownDevice
+  Account "1" --> "*" ApiToken
+  Account "1" --> "*" Membership
+  Organization "1" *-- "1..*" OrganizationMember
+  Account "1" --> "*" OrganizationMember
+  Organization "1" --> "*" Project
+  OrganizationMember --> OrganizationRole
+  Project "1" *-- "1..*" Membership
+  Project "1" *-- "1" Workflow
+  Project "1" *-- "1" Board
+  Workflow "1" *-- "3..*" Status
+  Board "1" *-- "1..*" BoardColumn
+  BoardColumn "1" --> "1..*" Status
+  Project "1" --> "*" Issue
+  Project "1" --> "*" Sprint
+  Project "1" --> "*" Version
+  Project "1" --> "*" AutomationRule
+  Issue "*" --> "1" Status
+  Issue "*" --> "0..1" Issue : parent
+  Issue "*" --> "0..1" Sprint
+  Issue "*" --> "0..1" Version
+  Issue "1" *-- "*" Comment
+  Account "1" --> "*" Comment : writes
+  Issue "1" --> "*" Watcher
+  Account "1" --> "*" Watcher : watches
+  Issue "1" *-- "*" Worklog
+  Issue "1" *-- "*" Attachment
+  Issue "1" --> "*" ChangeEvent
+  ChangeEvent "1" --> "*" Notification
+  Account "1" --> "*" SavedFilter
+  Membership --> Role
+  Sprint --> SprintState
+  Sprint --> SprintEvent : emits
+  Status --> StatusCategory
+  Issue --> IssueType
+```
+
+## Main domain events
+
+`AccountRegistered`, `OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordChanged`, `PasswordResetIssued`, `PasswordResetCompleted`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `KnownDeviceAdded`, `KnownDeviceForgotten`, `ProjectCreated`, `ProjectKeyChanged`, `MemberAdded`, `MemberRoleChanged`, `MemberRemoved`, `ProjectCodeRegenerated`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `IssueWatched`, `IssueUnwatched`, `WorklogAdded`, `AttachmentAdded`, `SprintCreated`, `SprintEdited`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
+
+Project events carry actor, project, timestamp and, where applicable, the issue. `IssueCreated` also carries the organization, the issue's number and key, its type, its title, the initial status and the parent if it has one, but not the description (D40); its actor (`account_id`) is whoever created it and becomes the reporter. `ProjectCreated` also carries the organization, the key, the name, the template and the language it was created in (D37); its actor (`account_id`) is whoever created it and becomes admin. In `MemberAdded`, `MemberRoleChanged` and `MemberRemoved`, `account_id` is the affected account and the actor goes in `added_by`, `changed_by` or `removed_by`, as in `MemberExpelled`; the first two also carry the role. `MemberRoleChanged` is emitted by an admin who changes a member's role (E3-2), or by the owner succession. When they are caused by an expulsion from the organization, their actor is whoever expelled (D25). Identity events refer to an account: they carry `account_id` and timestamp, and carry no project; those that happen within an organization (`OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordResetIssued`) also carry `organization_id`. None carries the team code, neither the previous nor the new one. In `TeamCodeRegenerated`, `account_id` is whoever regenerated it. `CommentAdded` also carries the comment's identifier, but not its body (D49). `IssueWatched` and `IssueUnwatched` carry the organization, the project, the issue and the account changing its preference; this does not belong to the issue's change history (D50). `SprintCreated` and `SprintEdited` carry `event_id`, `organization_id`, `project_id`, `sprint_id`, `name`, `start_date`, `end_date`, `account_id` and `occurred_at`; `SprintEdited` also carries `revision`. `SprintStarted` carries those fields and the resulting revision. `SprintClosed` also carries the revision, the name and `move_to` (D56). None includes the goal (E6-1, E6-2, E6-3, D52, D53, D56). They are consumed by notifications, activity and reports, automation, real time and plugins.
+
+## To be defined
+
+- Details of the JQL grammar and its Spanish keywords.
+- Specific scopes of API tokens.
+- Contract of the public API and of outgoing webhooks for the Ceiba suite and third parties (E16-2, E16-3).

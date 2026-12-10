@@ -1,0 +1,648 @@
+//! The ports the scenarios plug into the router: the in-memory adapters of
+//! `ceiba_identity::testing` and the test doubles the scenarios control.
+
+use ceiba_kernel::testing::InMemoryWriteBudget;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use ceiba_http::{IdentityPorts, IssuePorts, PlanningPorts, ProjectPorts, WorkflowPorts};
+use ceiba_identity::application::ports::{
+    AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SecurityError, StorageError,
+    TeamCodeGenerator,
+};
+use ceiba_identity::domain::{
+    Account, AccountId, IdentityEvent, Password, PasswordHash, TeamCode, Username,
+};
+use ceiba_identity::testing::{
+    FakePasswordHasher, FakeSessionTokens, InMemoryAccountRepository,
+    InMemoryKnownDeviceRepository, InMemoryLoginAttemptRepository, InMemoryOrganizationRepository,
+    InMemoryPasswordResetRepository, InMemorySessionRepository,
+};
+use ceiba_integration::{
+    IdentityOrganizationAccess, IssuesStatusRetirement, PlanningSprints, ProjectsIssueAccess,
+    ProjectsPlanningAccess, ProjectsWorkflowAccess, SprintClosedReaction, WorkflowDoneStatuses,
+    WorkflowInitialStatus, WorkflowStatuses,
+};
+use ceiba_issues::application::ports::{
+    EventPublisher as IssueEventPublisher, StorageError as IssueStorageError,
+};
+use ceiba_issues::domain::IssueEvent;
+use ceiba_issues::testing::InMemoryIssueRepository;
+use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
+use ceiba_planning::testing::InMemorySprintRepository;
+use ceiba_projects::application::ports::{
+    CodeGenerationError, EventPublisher as ProjectEventPublisher, ProjectCodeGenerator,
+    StorageError as ProjectStorageError,
+};
+use ceiba_projects::domain::{ProjectCode, ProjectEvent};
+use ceiba_projects::testing::InMemoryProjectRepository;
+use ceiba_workflow::application::ports::{
+    EventPublisher as WorkflowEventPublisher, StorageError as WorkflowStorageError,
+};
+use ceiba_workflow::domain::WorkflowEvent;
+use ceiba_workflow::testing::InMemoryWorkflowRepository;
+
+/// The message of the storage failure the scenarios provoke: it must reach
+/// whoever runs the server, never the client.
+pub const STORAGE_FAILURE: &str = "connection to 10.0.0.5:5432 refused (secret-detail)";
+
+/// A clock stopped at the instant the scenario sets. Clones share the same
+/// time.
+#[derive(Debug, Clone)]
+pub struct FixedClock {
+    now: Arc<Mutex<Timestamp>>,
+}
+
+impl Default for FixedClock {
+    fn default() -> Self {
+        Self {
+            now: Arc::new(Mutex::new(Timestamp::UNIX_EPOCH)),
+        }
+    }
+}
+
+impl FixedClock {
+    pub fn set(&self, now: Timestamp) {
+        *self.now.lock().unwrap() = now;
+    }
+
+    pub fn advance(&self, duration: std::time::Duration) {
+        let mut now = self.now.lock().unwrap();
+        *now = now.saturating_add(duration);
+    }
+}
+
+impl Clock for FixedClock {
+    fn now(&self) -> Timestamp {
+        *self.now.lock().unwrap()
+    }
+}
+
+/// Real UUID v7 identifiers; no scenario of the adapter fixes them.
+#[derive(Debug, Default)]
+pub struct NewIds;
+
+impl IdGenerator for NewIds {
+    fn generate(&self) -> Id {
+        Id::new_v7(Timestamp::UNIX_EPOCH)
+    }
+}
+
+/// Hands out the team codes the scenario queued, in order. With none queued
+/// it gives a fixed one, for scenarios that do not care.
+#[derive(Debug, Default)]
+pub struct QueuedTeamCodeGenerator {
+    queued: Mutex<VecDeque<TeamCode>>,
+}
+
+impl QueuedTeamCodeGenerator {
+    pub fn queue(&self, team_code: TeamCode) {
+        self.queued.lock().unwrap().push_back(team_code);
+    }
+}
+
+impl TeamCodeGenerator for QueuedTeamCodeGenerator {
+    fn generate(&self) -> Result<TeamCode, SecurityError> {
+        let queued = self.queued.lock().unwrap().pop_front();
+        Ok(queued.unwrap_or_else(|| TeamCode::from_entropy([0; TeamCode::LENGTH])))
+    }
+}
+
+/// Hands out the project codes the scenario queued, in order (E3-5). With
+/// none queued it makes one from a counter, different every time, so that
+/// every project of a scenario gets its own.
+#[derive(Debug, Default)]
+pub struct QueuedProjectCodeGenerator {
+    queued: Mutex<VecDeque<ProjectCode>>,
+    made: Mutex<u64>,
+}
+
+impl QueuedProjectCodeGenerator {
+    pub fn queue(&self, code: ProjectCode) {
+        self.queued.lock().unwrap().push_back(code);
+    }
+}
+
+impl ProjectCodeGenerator for QueuedProjectCodeGenerator {
+    fn generate(&self) -> Result<ProjectCode, CodeGenerationError> {
+        if let Some(code) = self.queued.lock().unwrap().pop_front() {
+            return Ok(code);
+        }
+        let mut made = self.made.lock().unwrap();
+        *made += 1;
+        // One base-32 digit of the counter per symbol: never the same code
+        // twice.
+        let mut entropy = [0; ProjectCode::LENGTH];
+        for (position, symbol) in entropy.iter_mut().enumerate() {
+            *symbol = u8::try_from((*made >> (5 * position)) & 31).unwrap();
+        }
+        Ok(ProjectCode::from_entropy(entropy))
+    }
+}
+
+/// Remembers every published event.
+#[derive(Debug, Default)]
+pub struct RecordingEventPublisher {
+    published: Mutex<Vec<IdentityEvent>>,
+}
+
+impl EventPublisher for RecordingEventPublisher {
+    async fn publish(&self, event: IdentityEvent) -> Result<(), StorageError> {
+        self.published.lock().unwrap().push(event);
+        Ok(())
+    }
+}
+
+/// Remembers every published event of projects.
+#[derive(Debug, Default)]
+pub struct RecordingProjectEvents {
+    published: Mutex<Vec<ProjectEvent>>,
+}
+
+impl RecordingProjectEvents {
+    pub fn published(&self) -> Vec<ProjectEvent> {
+        self.published.lock().unwrap().clone()
+    }
+}
+
+impl ProjectEventPublisher for RecordingProjectEvents {
+    async fn publish(&self, event: ProjectEvent) -> Result<(), ProjectStorageError> {
+        self.published.lock().unwrap().push(event);
+        Ok(())
+    }
+}
+
+/// Remembers every published event of workflow.
+#[derive(Debug, Default)]
+pub struct RecordingWorkflowEvents {
+    published: Mutex<Vec<WorkflowEvent>>,
+}
+
+impl WorkflowEventPublisher for RecordingWorkflowEvents {
+    async fn publish(&self, event: WorkflowEvent) -> Result<(), WorkflowStorageError> {
+        self.published.lock().unwrap().push(event);
+        Ok(())
+    }
+}
+
+/// Remembers every published event of issues.
+#[derive(Debug, Default)]
+pub struct RecordingIssueEvents {
+    published: Mutex<Vec<IssueEvent>>,
+}
+
+impl IssueEventPublisher for RecordingIssueEvents {
+    async fn publish(&self, event: IssueEvent) -> Result<(), IssueStorageError> {
+        self.published.lock().unwrap().push(event);
+        Ok(())
+    }
+}
+
+/// What issues asks of projects and of workflow: the bridges of
+/// `ceiba-integration` over the same in-memory repositories (D40, D43).
+pub type TestIssueAccess = ProjectsIssueAccess<InMemoryProjectRepository, TestAccess>;
+pub type TestInitialStatus = WorkflowInitialStatus<InMemoryWorkflowRepository>;
+pub type TestWorkflowStatus = WorkflowStatuses<InMemoryWorkflowRepository>;
+pub type TestIssueSprints = PlanningSprints<InMemorySprintRepository>;
+
+/// Delivers a closed sprint to the reaction of issues at once, as the
+/// delivery of the server does an instant later (D29, D56), so a scenario
+/// sees the issues moved right after the answer.
+#[derive(Debug)]
+pub struct DeliverAtOnce {
+    reaction: SprintClosedReaction<
+        InMemoryIssueRepository,
+        WorkflowDoneStatuses<InMemoryWorkflowRepository>,
+        TellsNobody,
+        NewIds,
+    >,
+}
+
+/// An issue publisher that tells nobody: the events are already stored.
+#[derive(Debug)]
+pub struct TellsNobody;
+
+impl IssueEventPublisher for TellsNobody {
+    async fn publish(&self, _event: IssueEvent) -> Result<(), IssueStorageError> {
+        Ok(())
+    }
+}
+
+impl ceiba_planning::application::ports::EventPublisher for DeliverAtOnce {
+    async fn publish(
+        &self,
+        event: ceiba_planning::domain::SprintEvent,
+    ) -> Result<(), ceiba_planning::application::ports::StorageError> {
+        use ceiba_kernel::EventHandler as _;
+        self.reaction.handle(&event).await.map_err(|error| {
+            ceiba_planning::application::ports::StorageError {
+                message: error.message,
+            }
+        })
+    }
+}
+
+/// What workflow asks of issues while removing a status: the bridge of
+/// `ceiba-integration` over in-memory issues (D42).
+pub type TestStatusRetirement = IssuesStatusRetirement<InMemoryIssueRepository>;
+
+/// What workflow asks of projects: the bridge of `ceiba-integration` over
+/// the same in-memory projects the API uses.
+pub type TestWorkflowAccess = ProjectsWorkflowAccess<InMemoryProjectRepository, TestAccess>;
+/// What planning asks of projects: the bridge of `ceiba-integration` over
+/// the same in-memory repositories as the API.
+pub type TestPlanningAccess = ProjectsPlanningAccess<InMemoryProjectRepository, TestAccess>;
+
+/// What projects asks of identity: the bridge of `ceiba-integration` over
+/// the same in-memory accounts and organizations the API uses.
+pub type TestAccess =
+    IdentityOrganizationAccess<InMemoryAccountRepository, InMemoryOrganizationRepository>;
+
+/// The in-memory accounts, which the scenario can make fail as a database
+/// that is down would.
+#[derive(Debug, Default)]
+pub struct FailingAccounts {
+    pub inner: InMemoryAccountRepository,
+    failing: AtomicBool,
+}
+
+impl FailingAccounts {
+    pub fn start_failing(&self) {
+        self.failing.store(true, Ordering::SeqCst);
+    }
+
+    fn check(&self) -> Result<(), StorageError> {
+        if self.failing.load(Ordering::SeqCst) {
+            return Err(StorageError {
+                message: STORAGE_FAILURE.to_owned(),
+            });
+        }
+        Ok(())
+    }
+}
+
+impl AccountRepository for FailingAccounts {
+    async fn find_by_id(&self, id: AccountId) -> Result<Option<Account>, StorageError> {
+        self.check()?;
+        self.inner.find_by_id(id).await
+    }
+
+    async fn find_by_username(&self, username: &Username) -> Result<Option<Account>, StorageError> {
+        self.check()?;
+        self.inner.find_by_username(username).await
+    }
+
+    async fn save(
+        &self,
+        account: &Account,
+        events: &[IdentityEvent],
+    ) -> Result<SaveOutcome, StorageError> {
+        self.check()?;
+        self.inner.save(account, events).await
+    }
+
+    async fn find_by_ids(&self, ids: &[AccountId]) -> Result<Vec<Account>, StorageError> {
+        self.check()?;
+        self.inner.find_by_ids(ids).await
+    }
+}
+
+/// How long a held check waits at most. Only a safety net: a scenario
+/// always lets its checks go, and the world lets them all go when it is
+/// dropped, even after a failed step.
+const LONGEST_HOLD: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Default)]
+struct GateState {
+    /// How many of the next checks stop at the gate.
+    to_hold: usize,
+    /// Checks stopped at the gate right now.
+    inside: usize,
+    /// Checks the scenario let go that have not left yet.
+    released: usize,
+    /// Every check passes, held or not.
+    open: bool,
+}
+
+/// The fake hasher with a gate: the scenario can make the next checks stop
+/// inside `hash` or `verify`, as a slow Argon2id would, until it lets them
+/// go. The port is synchronous, so a held check blocks its thread.
+#[derive(Debug, Default)]
+pub struct GatedHasher {
+    inner: FakePasswordHasher,
+    gate: Mutex<GateState>,
+    changed: Condvar,
+}
+
+impl GatedHasher {
+    /// The next `count` checks stop at the gate.
+    pub fn hold(&self, count: usize) {
+        self.gate.lock().unwrap().to_hold += count;
+    }
+
+    /// How many checks are stopped at the gate.
+    pub fn inside(&self) -> usize {
+        self.gate.lock().unwrap().inside
+    }
+
+    /// Lets one held check go.
+    pub fn release_one(&self) {
+        self.gate.lock().unwrap().released += 1;
+        self.changed.notify_all();
+    }
+
+    /// Lets every check go, now and from now on.
+    pub fn open(&self) {
+        // Recovered if poisoned: this runs while a failed scenario unwinds.
+        let mut gate = self
+            .gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        gate.open = true;
+        drop(gate);
+        self.changed.notify_all();
+    }
+
+    fn pass(&self) {
+        let mut gate = self
+            .gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if gate.open || gate.to_hold == 0 {
+            return;
+        }
+        gate.to_hold -= 1;
+        gate.inside += 1;
+        let deadline = Instant::now() + LONGEST_HOLD;
+        loop {
+            if gate.open {
+                break;
+            }
+            if gate.released > 0 {
+                gate.released -= 1;
+                break;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            gate = self
+                .changed
+                .wait_timeout(gate, left)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+        gate.inside -= 1;
+    }
+}
+
+impl PasswordHasher for GatedHasher {
+    fn hash(&self, password: &Password) -> Result<PasswordHash, SecurityError> {
+        self.pass();
+        self.inner.hash(password)
+    }
+
+    fn verify(&self, plaintext: &str, hash: &PasswordHash) -> Result<bool, SecurityError> {
+        self.pass();
+        self.inner.verify(plaintext, hash)
+    }
+}
+
+/// The ports of the scenarios: one in-memory storage for accounts,
+/// organizations and reset codes, as one database would be.
+#[derive(Debug)]
+pub struct TestPorts {
+    pub accounts: FailingAccounts,
+    pub organizations: InMemoryOrganizationRepository,
+    pub sessions: InMemorySessionRepository,
+    pub password_resets: InMemoryPasswordResetRepository,
+    pub login_attempts: InMemoryLoginAttemptRepository,
+    pub known_devices: InMemoryKnownDeviceRepository,
+    pub hasher: GatedHasher,
+    pub tokens: FakeSessionTokens,
+    pub team_codes: QueuedTeamCodeGenerator,
+    pub events: RecordingEventPublisher,
+    pub clock: FixedClock,
+    pub ids: NewIds,
+    pub projects: InMemoryProjectRepository,
+    pub access: TestAccess,
+    pub project_events: RecordingProjectEvents,
+    pub project_codes: QueuedProjectCodeGenerator,
+    pub workflows: InMemoryWorkflowRepository,
+    pub workflow_access: TestWorkflowAccess,
+    pub issues: InMemoryIssueRepository,
+    pub status_retirement: TestStatusRetirement,
+    pub workflow_events: RecordingWorkflowEvents,
+    pub issue_access: TestIssueAccess,
+    pub initial_status: TestInitialStatus,
+    pub workflow_status: TestWorkflowStatus,
+    pub issue_sprints: TestIssueSprints,
+    pub planning_events: DeliverAtOnce,
+    pub issue_events: RecordingIssueEvents,
+    pub sprints: InMemorySprintRepository,
+    pub planning_access: TestPlanningAccess,
+    pub write_budget: InMemoryWriteBudget,
+}
+
+impl Default for TestPorts {
+    fn default() -> Self {
+        let accounts = FailingAccounts::default();
+        let organizations = accounts.inner.organizations();
+        let password_resets = accounts.inner.password_resets();
+        let access = IdentityOrganizationAccess::new(accounts.inner.clone(), organizations.clone());
+        let projects = InMemoryProjectRepository::default();
+        let workflow_access = ProjectsWorkflowAccess::new(projects.clone(), access.clone());
+        let clock = FixedClock::default();
+        let issues = InMemoryIssueRepository::new();
+        let status_retirement = IssuesStatusRetirement::new(issues.clone());
+        let workflows = InMemoryWorkflowRepository::new();
+        let issue_access = ProjectsIssueAccess::new(projects.clone(), access.clone());
+        let planning_access = ProjectsPlanningAccess::new(projects.clone(), access.clone());
+        let initial_status = WorkflowInitialStatus::new(workflows.clone());
+        let workflow_status = WorkflowStatuses::new(workflows.clone());
+        let sprints = InMemorySprintRepository::new();
+        let issue_sprints = PlanningSprints::new(sprints.clone());
+        let planning_events = DeliverAtOnce {
+            reaction: SprintClosedReaction::new(
+                issues.clone(),
+                WorkflowDoneStatuses::new(workflows.clone()),
+                TellsNobody,
+                NewIds,
+            ),
+        };
+        Self {
+            accounts,
+            organizations,
+            sessions: InMemorySessionRepository::default(),
+            password_resets,
+            login_attempts: InMemoryLoginAttemptRepository::default(),
+            known_devices: InMemoryKnownDeviceRepository::default(),
+            hasher: GatedHasher::default(),
+            tokens: FakeSessionTokens::default(),
+            team_codes: QueuedTeamCodeGenerator::default(),
+            events: RecordingEventPublisher::default(),
+            clock,
+            ids: NewIds,
+            projects,
+            access,
+            project_events: RecordingProjectEvents::default(),
+            project_codes: QueuedProjectCodeGenerator::default(),
+            workflows,
+            workflow_access,
+            issues,
+            status_retirement,
+            workflow_events: RecordingWorkflowEvents::default(),
+            issue_access,
+            initial_status,
+            workflow_status,
+            issue_sprints,
+            planning_events,
+            issue_events: RecordingIssueEvents::default(),
+            sprints,
+            planning_access,
+            write_budget: InMemoryWriteBudget::new(),
+        }
+    }
+}
+
+impl IdentityPorts for TestPorts {
+    type Accounts = FailingAccounts;
+    type Organizations = InMemoryOrganizationRepository;
+    type Sessions = InMemorySessionRepository;
+    type PasswordResets = InMemoryPasswordResetRepository;
+    type LoginAttempts = InMemoryLoginAttemptRepository;
+    type KnownDevices = InMemoryKnownDeviceRepository;
+    type Hasher = GatedHasher;
+    type Tokens = FakeSessionTokens;
+    type TeamCodes = QueuedTeamCodeGenerator;
+    type Events = RecordingEventPublisher;
+    type Clock = FixedClock;
+    type Ids = NewIds;
+    type WriteBudget = InMemoryWriteBudget;
+
+    fn accounts(&self) -> &Self::Accounts {
+        &self.accounts
+    }
+    fn organizations(&self) -> &Self::Organizations {
+        &self.organizations
+    }
+    fn sessions(&self) -> &Self::Sessions {
+        &self.sessions
+    }
+    fn password_resets(&self) -> &Self::PasswordResets {
+        &self.password_resets
+    }
+    fn login_attempts(&self) -> &Self::LoginAttempts {
+        &self.login_attempts
+    }
+    fn known_devices(&self) -> &Self::KnownDevices {
+        &self.known_devices
+    }
+    fn hasher(&self) -> &Self::Hasher {
+        &self.hasher
+    }
+    fn tokens(&self) -> &Self::Tokens {
+        &self.tokens
+    }
+    fn team_codes(&self) -> &Self::TeamCodes {
+        &self.team_codes
+    }
+    fn events(&self) -> &Self::Events {
+        &self.events
+    }
+    fn clock(&self) -> &Self::Clock {
+        &self.clock
+    }
+    fn ids(&self) -> &Self::Ids {
+        &self.ids
+    }
+    fn write_budget(&self) -> &Self::WriteBudget {
+        &self.write_budget
+    }
+}
+
+impl ProjectPorts for TestPorts {
+    type Projects = InMemoryProjectRepository;
+    type Access = TestAccess;
+    type ProjectEvents = RecordingProjectEvents;
+    type ProjectCodes = QueuedProjectCodeGenerator;
+
+    fn projects(&self) -> &Self::Projects {
+        &self.projects
+    }
+    fn organization_access(&self) -> &Self::Access {
+        &self.access
+    }
+    fn project_events(&self) -> &Self::ProjectEvents {
+        &self.project_events
+    }
+    fn project_codes(&self) -> &Self::ProjectCodes {
+        &self.project_codes
+    }
+}
+
+impl WorkflowPorts for TestPorts {
+    type Workflows = InMemoryWorkflowRepository;
+    type WorkflowAccess = TestWorkflowAccess;
+    type StatusRetirement = TestStatusRetirement;
+    type WorkflowEvents = RecordingWorkflowEvents;
+
+    fn workflows(&self) -> &Self::Workflows {
+        &self.workflows
+    }
+    fn workflow_access(&self) -> &Self::WorkflowAccess {
+        &self.workflow_access
+    }
+    fn status_retirement(&self) -> &Self::StatusRetirement {
+        &self.status_retirement
+    }
+    fn workflow_events(&self) -> &Self::WorkflowEvents {
+        &self.workflow_events
+    }
+}
+
+impl IssuePorts for TestPorts {
+    type Issues = InMemoryIssueRepository;
+    type IssueAccess = TestIssueAccess;
+    type InitialStatus = TestInitialStatus;
+    type WorkflowStatus = TestWorkflowStatus;
+    type IssueSprints = TestIssueSprints;
+    type IssueEvents = RecordingIssueEvents;
+
+    fn issues(&self) -> &Self::Issues {
+        &self.issues
+    }
+    fn issue_access(&self) -> &Self::IssueAccess {
+        &self.issue_access
+    }
+    fn initial_status(&self) -> &Self::InitialStatus {
+        &self.initial_status
+    }
+    fn workflow_status(&self) -> &Self::WorkflowStatus {
+        &self.workflow_status
+    }
+    fn issue_sprints(&self) -> &Self::IssueSprints {
+        &self.issue_sprints
+    }
+    fn issue_events(&self) -> &Self::IssueEvents {
+        &self.issue_events
+    }
+}
+
+impl PlanningPorts for TestPorts {
+    type Sprints = InMemorySprintRepository;
+    type PlanningAccess = TestPlanningAccess;
+    type PlanningEvents = DeliverAtOnce;
+
+    fn sprints(&self) -> &Self::Sprints {
+        &self.sprints
+    }
+    fn planning_access(&self) -> &Self::PlanningAccess {
+        &self.planning_access
+    }
+    fn planning_events(&self) -> &Self::PlanningEvents {
+        &self.planning_events
+    }
+}

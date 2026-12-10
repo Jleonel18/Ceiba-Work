@@ -1,0 +1,2126 @@
+//! Test doubles: a fake system behind the `Gateway` port, the browser
+//! storage and the clipboard in memory.
+
+use ceiba_ui::screens::board::Board;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use ceiba_ui::gateway::{
+    AccountId, Gateway, GatewayError, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
+    IssueWatcher, IssuedResetCode, Me, MyOrganization, NewAccount, NewOrganization, NewProject,
+    NewSprint, OpenedProject, OrganizationId, OrganizationMember, OrganizationRole, ProjectId,
+    ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate, SessionId, SessionInfo,
+    SessionStatus, Sprint, SprintEdit, SprintState,
+};
+use ceiba_ui::gateway::{
+    BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement,
+    StatusGroup, StatusId, Workflow, WorkflowChange,
+};
+use ceiba_ui::{Clipboard, Language, Storage};
+
+/// The password every account of the scenarios has unless one is given.
+pub const DEFAULT_PASSWORD: &str = "correcta-larga-1";
+
+/// The entries of a page of history when none is asked for (D50).
+pub const HISTORY_PAGE: usize = 50;
+
+/// A call of the gateway, to count and to fail on purpose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Call {
+    Server,
+    Found,
+    Register,
+    CompleteReset,
+    LogIn,
+    LogOut,
+    Me,
+    ListSessions,
+    CloseSession,
+    ChangePassword,
+    ListMembers,
+    TeamCode,
+    RegenerateTeamCode,
+    IssueResetCode,
+    Expel,
+    Readmit,
+    ListProjects,
+    OpenProject,
+    CreateProject,
+    JoinProject,
+    ListProjectMembers,
+    AddProjectMember,
+    ChangeProjectRole,
+    RemoveProjectMember,
+    ProjectCode,
+    RegenerateProjectCode,
+    Workflow,
+    ChangeWorkflow,
+    ListIssues,
+    CreateIssue,
+    EditIssue,
+    MoveIssue,
+    RankIssue,
+    DeleteIssue,
+    ListComments,
+    AddComment,
+    ListWatchers,
+    WatchIssue,
+    UnwatchIssue,
+    IssueHistory,
+    ListSprints,
+    CreateSprint,
+    EditSprint,
+    StartSprint,
+    CloseSprint,
+}
+
+/// The account of a username, as the fake API names it: `id-<username>`,
+/// so a step can go from one to the other.
+pub fn account_of(username: &str) -> AccountId {
+    AccountId(format!("id-{username}"))
+}
+
+pub fn username_of(account: &AccountId) -> String {
+    account
+        .0
+        .strip_prefix("id-")
+        .unwrap_or(&account.0)
+        .to_owned()
+}
+
+#[derive(Debug, Clone)]
+pub struct FakeAccount {
+    pub password: String,
+    pub email: String,
+    pub role: OrganizationRole,
+    /// Organization name → expelled.
+    pub organizations: BTreeMap<String, bool>,
+}
+
+#[derive(Debug, Clone)]
+pub struct FakeSession {
+    pub id: String,
+    pub username: String,
+    pub device: Option<String>,
+    pub status: SessionStatus,
+}
+
+#[derive(Debug, Clone)]
+pub struct FakeProject {
+    pub id: ProjectId,
+    pub organization: String,
+    pub key: String,
+    pub name: String,
+    pub code: Option<String>,
+    pub members: HashMap<String, ProjectRole>,
+    /// Removed by an admin: the code does not let them back in (D33).
+    pub removed: HashSet<String>,
+    /// Its workflow: the columns of its board (E5-1). `None` while the
+    /// server is still preparing it (D37).
+    pub workflow: Option<Workflow>,
+    /// Its issues, by number (E4-1, D43).
+    pub issues: Vec<BoardIssue>,
+    /// The next number of an issue.
+    pub next_issue: u32,
+    /// Sprints shown by the planning tab (E6-1).
+    pub sprints: Vec<Sprint>,
+    /// The next sprint number, used for deterministic fake timestamps.
+    pub next_sprint: u32,
+}
+
+/// The columns of the Scrum template, named in `language` (D37).
+pub fn template_workflow(server: &FakeServer, language: Language) -> Workflow {
+    let names = match language {
+        Language::Spanish => ["Por hacer", "En curso", "Hecho"],
+        Language::English => ["To do", "In progress", "Done"],
+    };
+    let groups = [
+        StatusGroup::ToDo,
+        StatusGroup::InProgress,
+        StatusGroup::Done,
+    ];
+    let statuses: Vec<BoardStatus> = names
+        .iter()
+        .zip(groups)
+        .map(|(name, group)| BoardStatus {
+            id: StatusId(server.new_id()),
+            name: (*name).to_owned(),
+            group,
+            retiring: false,
+        })
+        .collect();
+    let default_done = statuses[2].id.clone();
+    Workflow {
+        statuses,
+        default_done,
+    }
+}
+
+/// The system as the API shows it, kept in memory. It answers the stable
+/// error codes of the API (D27, D30); the rules of the domain it does not
+/// repeat are tried with [`FakeServer::fail_next`].
+#[derive(Debug, Default)]
+pub struct FakeServer {
+    pub organizations: RefCell<BTreeMap<String, OrganizationId>>,
+    pub team_codes: RefCell<BTreeMap<String, String>>,
+    pub accounts: RefCell<BTreeMap<String, FakeAccount>>,
+    pub projects: RefCell<Vec<FakeProject>>,
+    /// The account of this browser's session, if it has one.
+    pub session: RefCell<Option<String>>,
+    /// The session of this browser among `sessions`.
+    pub browser_session: RefCell<Option<String>>,
+    pub sessions: RefCell<Vec<FakeSession>>,
+    /// One-time codes not used yet → their account.
+    pub reset_codes: RefCell<HashMap<String, String>>,
+    /// The code the last use of a one-time code sent.
+    pub sent_reset_code: RefCell<Option<String>>,
+    pub next_reset_code: RefCell<Option<String>>,
+    pub next_team_code: RefCell<Option<String>>,
+    pub next_project_code: RefCell<Option<String>>,
+    pub calls: RefCell<Vec<Call>>,
+    pub failures: RefCell<HashMap<Call, GatewayError>>,
+    /// Calls the server carries out but whose answer never reaches the
+    /// browser: it sees them fail as unreachable.
+    pub lost: RefCell<Vec<Call>>,
+    /// The language the last request to create a project carried (D37).
+    pub created_in: RefCell<Option<Language>>,
+    /// Every issue asked to be created, refused or not (E4-1).
+    pub issue_requests: RefCell<Vec<NewIssue>>,
+    /// Every edit of an issue asked for, refused or not (E4-2).
+    pub edit_requests: RefCell<Vec<(IssueId, IssueEdit)>>,
+    /// Every move of an issue asked for, refused or not (E4-3).
+    pub move_requests: RefCell<Vec<(IssueId, StatusId, StatusId, Placement)>>,
+    /// Every order of an issue in the backlog asked for, refused or not
+    /// (E6-4).
+    pub rank_requests: RefCell<Vec<(IssueId, Placement)>>,
+    /// Every deletion of an issue asked for, refused or not (E4-8).
+    pub delete_requests: RefCell<Vec<IssueId>>,
+    /// The comments written in the scenario, by issue and in order (E4-4).
+    pub comments: RefCell<Vec<(IssueId, IssueComment)>>,
+    /// The watchers configured by a scenario or added in the panel (E4-7).
+    pub watchers: RefCell<Vec<(IssueId, IssueWatcher)>>,
+    /// The current account and issue in each watch request (E4-7).
+    pub watch_requests: RefCell<Vec<(IssueId, AccountId)>>,
+    /// The history configured by a scenario (E4-7).
+    pub issue_history: RefCell<Vec<(IssueId, IssueHistoryEntry)>>,
+    /// The cursor of every history request, in order (D50).
+    pub history_cursors: RefCell<Vec<Option<String>>>,
+    /// Issues whose history was explicitly configured to be empty (E4-7).
+    pub empty_histories: RefCell<HashSet<IssueId>>,
+    /// Every comment asked to be written, refused or not (E4-4).
+    pub comment_requests: RefCell<Vec<(IssueId, String)>>,
+    /// The keys of the issues deleted, in order (E4-8).
+    pub deleted_keys: RefCell<Vec<String>>,
+    /// Every requested start of a sprint, with the displayed revision (E6-2).
+    pub start_requests: RefCell<Vec<(String, u64)>>,
+    /// Every requested close of a sprint: the sprint, the revision and where
+    /// its unfinished issues go (E6-3).
+    pub close_requests: RefCell<Vec<(String, u64, Option<String>)>>,
+    /// When set, the unfinished issues of a closed sprint move only after
+    /// this many more reads of the issues, as the reaction of the real
+    /// server does an instant after the answer (D56).
+    pub release_after_reads: Cell<Option<u32>>,
+    /// The move of the issues of a closed sprint still to happen: the
+    /// project key, the sprint and where they go.
+    pub pending_release: RefCell<Option<(String, String, Option<String>)>>,
+    /// Every change of a workflow asked for, refused or not (E5-1).
+    pub workflow_changes: RefCell<Vec<WorkflowChange>>,
+    /// The statuses that have issues: removing one brings it back to the
+    /// workflow and answers `status_has_issues` (D42).
+    pub statuses_with_issues: RefCell<Vec<StatusId>>,
+    /// Someone else starts removing this status right before the next
+    /// change of the workflow arrives (D42).
+    pub retiring_before_next_change: RefCell<Option<StatusId>>,
+    next_id: Cell<u32>,
+}
+
+impl FakeServer {
+    pub fn new_id(&self) -> String {
+        let id = self.next_id.get() + 1;
+        self.next_id.set(id);
+        format!("0190f000-0000-7000-8000-{id:012}")
+    }
+
+    pub fn add_organization(&self, name: &str) {
+        let id = OrganizationId(self.new_id());
+        self.organizations.borrow_mut().insert(name.to_owned(), id);
+        self.team_codes
+            .borrow_mut()
+            .insert(name.to_owned(), "AAAA-BBBB-CCCC".to_owned());
+    }
+
+    pub fn add_account(&self, username: &str, organization: &str, password: &str) {
+        let mut accounts = self.accounts.borrow_mut();
+        let account = accounts
+            .entry(username.to_owned())
+            .or_insert_with(|| FakeAccount {
+                password: password.to_owned(),
+                email: format!("{username}@ejemplo.test"),
+                role: OrganizationRole::Member,
+                organizations: BTreeMap::new(),
+            });
+        account.password = password.to_owned();
+        account.organizations.insert(organization.to_owned(), false);
+    }
+
+    pub fn with_account<R>(&self, username: &str, change: impl FnOnce(&mut FakeAccount) -> R) -> R {
+        let mut accounts = self.accounts.borrow_mut();
+        let account = accounts
+            .get_mut(username)
+            .unwrap_or_else(|| panic!("no account {username:?}"));
+        change(account)
+    }
+
+    /// A project of the fixtures: its board in Spanish, the default (D37).
+    pub fn add_project(&self, organization: &str, key: &str, name: &str) -> ProjectId {
+        self.add_project_in(organization, key, name, Language::Spanish)
+    }
+
+    /// A project whose board comes from the template in `language` (D37).
+    pub fn add_project_in(
+        &self,
+        organization: &str,
+        key: &str,
+        name: &str,
+        language: Language,
+    ) -> ProjectId {
+        let id = ProjectId(self.new_id());
+        let workflow = template_workflow(self, language);
+        self.projects.borrow_mut().push(FakeProject {
+            id: id.clone(),
+            organization: organization.to_owned(),
+            key: key.to_owned(),
+            name: name.to_owned(),
+            code: None,
+            members: HashMap::new(),
+            removed: HashSet::new(),
+            workflow: Some(workflow),
+            issues: Vec::new(),
+            next_issue: 1,
+            sprints: Vec::new(),
+            next_sprint: 1,
+        });
+        id
+    }
+
+    /// The project with `key`, for the steps: their keys never repeat
+    /// across organizations, and two that did would be a mistake there.
+    pub fn with_project<R>(&self, key: &str, change: impl FnOnce(&mut FakeProject) -> R) -> R {
+        let mut projects = self.projects.borrow_mut();
+        let mut found = projects.iter_mut().filter(|project| project.key == key);
+        let project = found
+            .next()
+            .unwrap_or_else(|| panic!("no project with key {key:?}"));
+        assert!(found.next().is_none(), "two projects with key {key:?}");
+        change(project)
+    }
+
+    pub fn with_project_id<R>(
+        &self,
+        id: &ProjectId,
+        change: impl FnOnce(&mut FakeProject) -> R,
+    ) -> R {
+        let mut projects = self.projects.borrow_mut();
+        let project = projects
+            .iter_mut()
+            .find(|project| project.id == *id)
+            .unwrap_or_else(|| panic!("no project with id {id:?}"));
+        change(project)
+    }
+
+    /// Opens a session for `username` in this browser, from `device`.
+    pub fn open_session(&self, username: &str, device: Option<&str>) -> String {
+        let id = self.new_id();
+        self.sessions.borrow_mut().push(FakeSession {
+            id: id.clone(),
+            username: username.to_owned(),
+            device: device.map(str::to_owned),
+            status: SessionStatus::Active,
+        });
+        *self.session.borrow_mut() = Some(username.to_owned());
+        *self.browser_session.borrow_mut() = Some(id.clone());
+        id
+    }
+
+    /// The next call of this kind fails with `error`, once.
+    pub fn fail_next(&self, call: Call, error: GatewayError) {
+        self.failures.borrow_mut().insert(call, error);
+    }
+
+    pub fn count(&self, call: Call) -> usize {
+        self.calls
+            .borrow()
+            .iter()
+            .filter(|made| **made == call)
+            .count()
+    }
+
+    fn enter(&self, call: Call) -> Result<(), GatewayError> {
+        self.calls.borrow_mut().push(call);
+        match self.failures.borrow_mut().remove(&call) {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    /// The answer to a call already carried out, unless it is lost on its
+    /// way back.
+    fn answer(&self, call: Call) -> Result<(), GatewayError> {
+        let mut lost = self.lost.borrow_mut();
+        match lost.iter().position(|one| *one == call) {
+            Some(index) => {
+                lost.remove(index);
+                Err(GatewayError::Unreachable)
+            }
+            None => Ok(()),
+        }
+    }
+
+    fn code(code: &str) -> GatewayError {
+        GatewayError::Code(code.to_owned())
+    }
+
+    /// The account of the session, or `invalid_session`: the session of
+    /// this browser must still be active, as the server checks (E1-3).
+    fn signed_in(&self) -> Result<String, GatewayError> {
+        let username = self
+            .session
+            .borrow()
+            .clone()
+            .ok_or_else(|| Self::code("invalid_session"))?;
+        let current = self.browser_session.borrow().clone();
+        let active = self.sessions.borrow().iter().any(|session| {
+            Some(&session.id) == current.as_ref()
+                && session.username == username
+                && session.status == SessionStatus::Active
+        });
+        if !active {
+            return Err(Self::code("invalid_session"));
+        }
+        Ok(username)
+    }
+
+    /// The name of the organization `id`, if the account works in it; one
+    /// it does not belong to answers as a foreign one (D27).
+    fn organization_of(&self, username: &str, id: &OrganizationId) -> Result<String, GatewayError> {
+        let name = self
+            .organizations
+            .borrow()
+            .iter()
+            .find(|(_, known)| *known == id)
+            .map(|(name, _)| name.clone())
+            .ok_or_else(|| Self::code("not_allowed"))?;
+        let accounts = self.accounts.borrow();
+        let expelled = accounts
+            .get(username)
+            .and_then(|account| account.organizations.get(&name))
+            .copied();
+        match expelled {
+            Some(false) => Ok(name),
+            _ => Err(Self::code("not_allowed")),
+        }
+    }
+
+    /// The signed-in account, its organization's name and its role there.
+    fn acting(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<(String, String, OrganizationRole), GatewayError> {
+        let username = self.signed_in()?;
+        let name = self.organization_of(&username, organization)?;
+        let role = self.accounts.borrow()[&username].role;
+        Ok((username, name, role))
+    }
+
+    /// Like [`Self::acting`], for what only the owner and the admins do.
+    fn managing(&self, organization: &OrganizationId) -> Result<String, GatewayError> {
+        let (username, name, role) = self.acting(organization)?;
+        if !role.manages_members() {
+            return Err(Self::code("not_allowed"));
+        }
+        let _ = username;
+        Ok(name)
+    }
+
+    fn opened(project: &FakeProject, role: ProjectRole, template: bool) -> OpenedProject {
+        OpenedProject {
+            id: project.id.clone(),
+            key: project.key.clone(),
+            name: project.name.clone(),
+            template: template.then_some(ProjectTemplate::Scrum),
+            role,
+        }
+    }
+
+    fn taken(&self, username: &str, email: &str) -> Result<(), GatewayError> {
+        let accounts = self.accounts.borrow();
+        if accounts.contains_key(username) {
+            return Err(Self::code("username_taken"));
+        }
+        if accounts.values().any(|account| account.email == email) {
+            return Err(Self::code("email_taken"));
+        }
+        Ok(())
+    }
+
+    /// The project of the organization, with the signed-in account's role.
+    fn project_role(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<(String, ProjectRole), GatewayError> {
+        let (username, name, _) = self.acting(organization)?;
+        let projects = self.projects.borrow();
+        let found = projects
+            .iter()
+            .find(|candidate| candidate.id == *project && candidate.organization == name)
+            .ok_or_else(|| Self::code("project_not_found"))?;
+        let role = found
+            .members
+            .get(&username)
+            .copied()
+            .ok_or_else(|| Self::code("project_not_found"))?;
+        Ok((username, role))
+    }
+
+    fn administering(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<String, GatewayError> {
+        let (username, role) = self.project_role(organization, project)?;
+        if role != ProjectRole::Admin {
+            return Err(Self::code("not_allowed"));
+        }
+        Ok(username)
+    }
+
+    fn generated(next: &RefCell<Option<String>>, fallback: String) -> String {
+        next.borrow_mut().take().unwrap_or(fallback)
+    }
+}
+
+/// Codes are compared as the server does: upper case, without dashes.
+fn normalized_code(code: &str) -> String {
+    code.chars()
+        .filter(|character| *character != '-' && !character.is_whitespace())
+        .flat_map(char::to_uppercase)
+        .collect()
+}
+
+fn valid_sprint_date(date: &str) -> bool {
+    let bytes = date.as_bytes();
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| matches!(index, 4 | 7) || byte.is_ascii_digit())
+    {
+        return false;
+    }
+    let year = date[..4].parse::<u32>().ok();
+    let month = date[5..7].parse::<u32>().ok();
+    let day = date[8..10].parse::<u32>().ok();
+    let (Some(year), Some(month), Some(day)) = (year, month, day) else {
+        return false;
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&day)
+}
+
+impl Gateway for FakeServer {
+    async fn server_founded(&self) -> Result<bool, GatewayError> {
+        self.enter(Call::Server)?;
+        Ok(!self.organizations.borrow().is_empty())
+    }
+
+    async fn found_organization(&self, organization: &NewOrganization) -> Result<(), GatewayError> {
+        self.enter(Call::Found)?;
+        if !self.organizations.borrow().is_empty() {
+            return Err(Self::code("registration_closed"));
+        }
+        self.add_organization(&organization.organization_name);
+        self.add_account(
+            &organization.username,
+            &organization.organization_name,
+            &organization.password,
+        );
+        self.with_account(&organization.username, |account| {
+            account.email = organization.email.clone();
+            account.role = OrganizationRole::Owner;
+        });
+        Ok(())
+    }
+
+    async fn register(&self, account: &NewAccount) -> Result<(), GatewayError> {
+        self.enter(Call::Register)?;
+        let wanted = normalized_code(&account.team_code);
+        let organization = self
+            .team_codes
+            .borrow()
+            .iter()
+            .find(|(_, code)| normalized_code(code) == wanted)
+            .map(|(name, _)| name.clone())
+            .ok_or_else(|| Self::code("invalid_team_code"))?;
+        self.taken(&account.username, &account.email)?;
+        self.add_account(&account.username, &organization, &account.password);
+        self.with_account(&account.username, |created| {
+            created.email = account.email.clone();
+        });
+        Ok(())
+    }
+
+    async fn complete_password_reset(
+        &self,
+        code: &str,
+        password: &str,
+    ) -> Result<(), GatewayError> {
+        *self.sent_reset_code.borrow_mut() = Some(code.to_owned());
+        self.enter(Call::CompleteReset)?;
+        let username = self
+            .reset_codes
+            .borrow_mut()
+            .remove(code)
+            .ok_or_else(|| Self::code("invalid_reset_code"))?;
+        self.with_account(&username, |account| account.password = password.to_owned());
+        for session in self.sessions.borrow_mut().iter_mut() {
+            if session.username == username && session.status == SessionStatus::Active {
+                session.status = SessionStatus::Revoked;
+            }
+        }
+        Ok(())
+    }
+
+    async fn log_in(
+        &self,
+        username: &str,
+        password: &str,
+        device: Option<&str>,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::LogIn)?;
+        let matches = self
+            .accounts
+            .borrow()
+            .get(username)
+            .is_some_and(|account| account.password == password);
+        if !matches {
+            return Err(Self::code("invalid_credentials"));
+        }
+        self.open_session(username, device);
+        Ok(())
+    }
+
+    async fn log_out(&self) -> Result<(), GatewayError> {
+        self.enter(Call::LogOut)?;
+        if let Some(current) = self.browser_session.borrow_mut().take() {
+            for session in self.sessions.borrow_mut().iter_mut() {
+                if session.id == current {
+                    session.status = SessionStatus::Revoked;
+                }
+            }
+        }
+        *self.session.borrow_mut() = None;
+        Ok(())
+    }
+
+    async fn me(&self) -> Result<Me, GatewayError> {
+        self.enter(Call::Me)?;
+        let username = self.signed_in()?;
+        let accounts = self.accounts.borrow();
+        let organizations = self.organizations.borrow();
+        let account = accounts
+            .get(&username)
+            .ok_or_else(|| Self::code("invalid_session"))?;
+        Ok(Me {
+            account_id: account_of(&username),
+            username: username.clone(),
+            email: Some(account.email.clone()),
+            organizations: account
+                .organizations
+                .iter()
+                .map(|(name, expelled)| MyOrganization {
+                    id: organizations[name].clone(),
+                    name: name.clone(),
+                    role: account.role,
+                    expelled: *expelled,
+                })
+                .collect(),
+        })
+    }
+
+    async fn list_sessions(&self) -> Result<Vec<SessionInfo>, GatewayError> {
+        self.enter(Call::ListSessions)?;
+        let username = self.signed_in()?;
+        let current = self.browser_session.borrow().clone();
+        let mut sessions: Vec<SessionInfo> = self
+            .sessions
+            .borrow()
+            .iter()
+            .filter(|session| session.username == username)
+            .map(|session| SessionInfo {
+                id: SessionId(session.id.clone()),
+                device: session.device.clone(),
+                status: session.status,
+                started_at: "2026-11-18T09:12:00Z".to_owned(),
+                expires_at: "2026-12-18T09:12:00Z".to_owned(),
+                current: Some(&session.id) == current.as_ref(),
+            })
+            .collect();
+        // Active first, as the API gives them.
+        sessions.sort_by_key(|session| session.status != SessionStatus::Active);
+        Ok(sessions)
+    }
+
+    async fn close_session(&self, session: &SessionId) -> Result<(), GatewayError> {
+        self.enter(Call::CloseSession)?;
+        let username = self.signed_in()?;
+        let mut sessions = self.sessions.borrow_mut();
+        let found = sessions
+            .iter_mut()
+            .find(|one| one.id == session.0 && one.username == username)
+            .ok_or_else(|| Self::code("session_not_found"))?;
+        found.status = SessionStatus::Revoked;
+        Ok(())
+    }
+
+    async fn change_password(&self, current: &str, new: &str) -> Result<(), GatewayError> {
+        self.enter(Call::ChangePassword)?;
+        let username = self.signed_in()?;
+        let right = self.accounts.borrow()[&username].password == current;
+        if !right {
+            return Err(Self::code("wrong_current_password"));
+        }
+        self.with_account(&username, |account| account.password = new.to_owned());
+        let mine = self.browser_session.borrow().clone();
+        for session in self.sessions.borrow_mut().iter_mut() {
+            if session.username == username
+                && Some(&session.id) != mine.as_ref()
+                && session.status == SessionStatus::Active
+            {
+                session.status = SessionStatus::Revoked;
+            }
+        }
+        Ok(())
+    }
+
+    async fn list_members(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Vec<OrganizationMember>, GatewayError> {
+        self.enter(Call::ListMembers)?;
+        let (me, name, role) = self.acting(organization)?;
+        let manages = role.manages_members();
+        Ok(self
+            .accounts
+            .borrow()
+            .iter()
+            .filter_map(|(username, account)| {
+                let expelled = *account.organizations.get(&name)?;
+                (manages || !expelled).then(|| OrganizationMember {
+                    account_id: account_of(username),
+                    username: username.clone(),
+                    role: account.role,
+                    expelled,
+                    email: (manages || *username == me).then(|| account.email.clone()),
+                })
+            })
+            .collect())
+    }
+
+    async fn team_code(&self, organization: &OrganizationId) -> Result<String, GatewayError> {
+        self.enter(Call::TeamCode)?;
+        let name = self.managing(organization)?;
+        Ok(self.team_codes.borrow()[&name].clone())
+    }
+
+    async fn regenerate_team_code(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<String, GatewayError> {
+        self.enter(Call::RegenerateTeamCode)?;
+        let name = self.managing(organization)?;
+        let code = Self::generated(&self.next_team_code, "ZZZZ-YYYY-XXXX".to_owned());
+        self.team_codes.borrow_mut().insert(name, code.clone());
+        Ok(code)
+    }
+
+    async fn issue_reset_code(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<IssuedResetCode, GatewayError> {
+        self.enter(Call::IssueResetCode)?;
+        self.managing(organization)?;
+        let code = Self::generated(&self.next_reset_code, self.new_id());
+        self.reset_codes
+            .borrow_mut()
+            .insert(code.clone(), username.to_owned());
+        Ok(IssuedResetCode {
+            code,
+            expires_at: "2026-11-19T10:42:00Z".to_owned(),
+        })
+    }
+
+    async fn expel(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::Expel)?;
+        let name = self.managing(organization)?;
+        self.with_account(username, |account| {
+            account.organizations.insert(name.clone(), true)
+        });
+        // Out of every project of the organization too (D25). No admin
+        // removed them from a project, so they are not marked `removed`:
+        // readmitted, the project code lets them in again (D33).
+        for project in self.projects.borrow_mut().iter_mut() {
+            if project.organization == name {
+                project.members.remove(username);
+            }
+        }
+        Ok(())
+    }
+
+    async fn readmit(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::Readmit)?;
+        let name = self.managing(organization)?;
+        self.with_account(username, |account| {
+            account.organizations.insert(name, false)
+        });
+        Ok(())
+    }
+
+    async fn list_projects(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Vec<ProjectSummary>, GatewayError> {
+        self.enter(Call::ListProjects)?;
+        let username = self.signed_in()?;
+        let name = self.organization_of(&username, organization)?;
+        let mut projects: Vec<ProjectSummary> = self
+            .projects
+            .borrow()
+            .iter()
+            .filter(|project| project.organization == name)
+            .filter_map(|project| {
+                project.members.get(&username).map(|role| ProjectSummary {
+                    id: project.id.clone(),
+                    key: project.key.clone(),
+                    name: project.name.clone(),
+                    role: *role,
+                })
+            })
+            .collect();
+        projects.sort_by(|a, b| a.key.cmp(&b.key));
+        Ok(projects)
+    }
+
+    async fn open_project(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<OpenedProject, GatewayError> {
+        self.enter(Call::OpenProject)?;
+        let (_, role) = self.project_role(organization, project)?;
+        let projects = self.projects.borrow();
+        let found = projects
+            .iter()
+            .find(|candidate| candidate.id == *project)
+            .ok_or_else(|| Self::code("project_not_found"))?;
+        Ok(Self::opened(found, role, true))
+    }
+
+    async fn create_project(
+        &self,
+        organization: &OrganizationId,
+        project: &NewProject,
+    ) -> Result<ProjectId, GatewayError> {
+        self.enter(Call::CreateProject)?;
+        let username = self.signed_in()?;
+        let name = self.organization_of(&username, organization)?;
+        let key = project.key.trim().to_uppercase();
+        let taken = self
+            .projects
+            .borrow()
+            .iter()
+            .any(|existing| existing.organization == name && existing.key == key);
+        if taken {
+            return Err(Self::code("project_key_taken"));
+        }
+        *self.created_in.borrow_mut() = Some(project.language);
+        // Its board, in the language it was created in (D37).
+        let id = self.add_project_in(&name, &key, project.name.trim(), project.language);
+        self.with_project_id(&id, |created| {
+            created.members.insert(username, ProjectRole::Admin);
+        });
+        Ok(id)
+    }
+
+    async fn join_project(
+        &self,
+        organization: &OrganizationId,
+        code: &str,
+    ) -> Result<OpenedProject, GatewayError> {
+        self.enter(Call::JoinProject)?;
+        let username = self.signed_in()?;
+        let name = self.organization_of(&username, organization)?;
+        let wanted = normalized_code(code);
+        let mut projects = self.projects.borrow_mut();
+        let project = projects
+            .iter_mut()
+            .find(|project| {
+                project.organization == name
+                    && project.code.as_deref().map(normalized_code) == Some(wanted.clone())
+            })
+            .ok_or_else(|| Self::code("invalid_project_code"))?;
+        if project.members.contains_key(&username) {
+            return Err(Self::code("already_project_member"));
+        }
+        if project.removed.contains(&username) {
+            return Err(Self::code("removed_from_project"));
+        }
+        project.members.insert(username, ProjectRole::Member);
+        Ok(Self::opened(project, ProjectRole::Member, false))
+    }
+
+    async fn list_sprints(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<Sprint>, GatewayError> {
+        self.enter(Call::ListSprints)?;
+        self.project_role(organization, project)?;
+        let sprints = self.with_project_id(project, |found| {
+            let mut sprints: Vec<Sprint> = found
+                .sprints
+                .iter()
+                .filter(|sprint| sprint.state != SprintState::Closed)
+                .cloned()
+                .collect();
+            sprints.sort_by(|left, right| {
+                left.created_at
+                    .cmp(&right.created_at)
+                    .then_with(|| left.id.cmp(&right.id))
+            });
+            sprints
+        });
+        Ok(sprints)
+    }
+
+    async fn create_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &NewSprint,
+    ) -> Result<Sprint, GatewayError> {
+        self.enter(Call::CreateSprint)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let name = sprint.name.trim();
+        if name.is_empty() {
+            return Err(Self::code("sprint_name_missing"));
+        }
+        if name.chars().count() > 64 {
+            return Err(Self::code("sprint_name_too_long"));
+        }
+        let goal = sprint
+            .goal
+            .as_deref()
+            .map(str::trim)
+            .filter(|goal| !goal.is_empty());
+        if goal.is_some_and(|goal| goal.chars().count() > 1000) {
+            return Err(Self::code("sprint_goal_too_long"));
+        }
+        if sprint
+            .start_date
+            .as_deref()
+            .is_some_and(|date| !valid_sprint_date(date))
+            || sprint
+                .end_date
+                .as_deref()
+                .is_some_and(|date| !valid_sprint_date(date))
+        {
+            return Err(Self::code("sprint_date_malformed"));
+        }
+        if sprint
+            .start_date
+            .as_ref()
+            .zip(sprint.end_date.as_ref())
+            .is_some_and(|(start, end)| start > end)
+        {
+            return Err(Self::code("sprint_dates_reversed"));
+        }
+        let created = self.with_project_id(project, |found| {
+            let sequence = found.next_sprint;
+            found.next_sprint += 1;
+            let now = format!("2026-01-01T00:00:{sequence:02}Z");
+            let created = Sprint {
+                id: self.new_id(),
+                name: name.to_owned(),
+                goal: goal.map(str::to_owned),
+                start_date: sprint.start_date.clone(),
+                end_date: sprint.end_date.clone(),
+                state: SprintState::Planned,
+                revision: 1,
+                created_at: now.clone(),
+                updated_at: now,
+            };
+            found.sprints.push(created.clone());
+            created
+        });
+        self.answer(Call::CreateSprint)?;
+        Ok(created)
+    }
+
+    async fn edit_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &str,
+        edit: &SprintEdit,
+    ) -> Result<Sprint, GatewayError> {
+        if let Err(error) = self.enter(Call::EditSprint) {
+            if error.code() == Some("not_allowed")
+                && let Some(username) = self.session.borrow().clone()
+            {
+                self.with_project_id(project, |found| {
+                    found.members.insert(username, ProjectRole::ReadOnly);
+                });
+            }
+            return Err(error);
+        }
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let name = edit.name.trim();
+        if name.is_empty() {
+            return Err(Self::code("sprint_name_missing"));
+        }
+        if name.chars().count() > 64 {
+            return Err(Self::code("sprint_name_too_long"));
+        }
+        let goal = edit
+            .goal
+            .as_deref()
+            .map(str::trim)
+            .filter(|goal| !goal.is_empty());
+        if goal.is_some_and(|goal| goal.chars().count() > 1000) {
+            return Err(Self::code("sprint_goal_too_long"));
+        }
+        if edit
+            .start_date
+            .as_deref()
+            .is_some_and(|date| !valid_sprint_date(date))
+            || edit
+                .end_date
+                .as_deref()
+                .is_some_and(|date| !valid_sprint_date(date))
+        {
+            return Err(Self::code("sprint_date_malformed"));
+        }
+        if edit
+            .start_date
+            .as_ref()
+            .zip(edit.end_date.as_ref())
+            .is_some_and(|(start, end)| start > end)
+        {
+            return Err(Self::code("sprint_dates_reversed"));
+        }
+        let edited = self.with_project_id(project, |found| {
+            let Some(current) = found.sprints.iter_mut().find(|saved| saved.id == sprint) else {
+                return Err(Self::code("sprint_not_found"));
+            };
+            if current.state == SprintState::Closed {
+                return Err(Self::code("sprint_closed"));
+            }
+            if current.revision != edit.revision {
+                return Err(Self::code("changed_meanwhile"));
+            }
+            let changed = current.name != name
+                || current.goal.as_deref() != goal
+                || current.start_date != edit.start_date
+                || current.end_date != edit.end_date;
+            if changed {
+                current.name = name.to_owned();
+                current.goal = goal.map(str::to_owned);
+                current.start_date = edit.start_date.clone();
+                current.end_date = edit.end_date.clone();
+                current.revision += 1;
+                current.updated_at = "2026-01-01T00:01:00Z".to_owned();
+            }
+            Ok(current.clone())
+        })?;
+        self.answer(Call::EditSprint)?;
+        Ok(edited)
+    }
+
+    async fn start_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &str,
+        revision: u64,
+    ) -> Result<Sprint, GatewayError> {
+        self.start_requests
+            .borrow_mut()
+            .push((sprint.to_owned(), revision));
+        if let Err(error) = self.enter(Call::StartSprint) {
+            if error.code() == Some("not_allowed")
+                && let Some(username) = self.session.borrow().clone()
+            {
+                self.with_project_id(project, |found| {
+                    found.members.insert(username, ProjectRole::ReadOnly);
+                });
+            }
+            return Err(error);
+        }
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let started = self.with_project_id(project, |found| {
+            let Some(current) = found.sprints.iter().find(|saved| saved.id == sprint) else {
+                return Err(Self::code("sprint_not_found"));
+            };
+            if current.revision != revision {
+                return Err(Self::code("changed_meanwhile"));
+            }
+            match current.state {
+                SprintState::Closed => return Err(Self::code("sprint_closed")),
+                SprintState::Active => return Err(Self::code("sprint_already_active")),
+                SprintState::Planned => {}
+            }
+            if current.start_date.is_none() || current.end_date.is_none() {
+                return Err(Self::code("sprint_dates_required"));
+            }
+            if found
+                .sprints
+                .iter()
+                .any(|other| other.id != sprint && other.state == SprintState::Active)
+            {
+                return Err(Self::code("another_sprint_active"));
+            }
+            let Some(current) = found.sprints.iter_mut().find(|saved| saved.id == sprint) else {
+                return Err(Self::code("sprint_not_found"));
+            };
+            current.state = SprintState::Active;
+            current.revision += 1;
+            current.updated_at = "2026-01-01T00:01:00Z".to_owned();
+            Ok(current.clone())
+        })?;
+        self.answer(Call::StartSprint)?;
+        Ok(started)
+    }
+
+    /// Closes the active sprint as the server does (D56): its unfinished
+    /// issues, those not in a status of the done group, go where asked at
+    /// once, as the reaction of issues does an instant later.
+    async fn close_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &str,
+        revision: u64,
+        move_to: Option<&str>,
+    ) -> Result<Sprint, GatewayError> {
+        self.close_requests.borrow_mut().push((
+            sprint.to_owned(),
+            revision,
+            move_to.map(str::to_owned),
+        ));
+        self.enter(Call::CloseSprint)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let closed = self.with_project_id(project, |found| {
+            let Some(current) = found.sprints.iter().find(|saved| saved.id == sprint) else {
+                return Err(Self::code("sprint_not_found"));
+            };
+            if current.revision != revision {
+                return Err(Self::code("changed_meanwhile"));
+            }
+            match current.state {
+                SprintState::Closed => return Err(Self::code("sprint_closed")),
+                SprintState::Planned => return Err(Self::code("sprint_not_active")),
+                SprintState::Active => {}
+            }
+            if let Some(destination) = move_to
+                && !found.sprints.iter().any(|other| {
+                    other.id == destination
+                        && other.id != sprint
+                        && other.state == SprintState::Planned
+                })
+            {
+                return Err(Self::code("destination_not_planned"));
+            }
+            let done: Vec<StatusId> = found
+                .workflow
+                .as_ref()
+                .map(|workflow| {
+                    workflow
+                        .statuses
+                        .iter()
+                        .filter(|status| status.group == StatusGroup::Done)
+                        .map(|status| status.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if self.release_after_reads.get().is_some() {
+                *self.pending_release.borrow_mut() = Some((
+                    found.key.clone(),
+                    sprint.to_owned(),
+                    move_to.map(str::to_owned),
+                ));
+            } else {
+                release(found, sprint, move_to, &done);
+            }
+            let Some(current) = found.sprints.iter_mut().find(|saved| saved.id == sprint) else {
+                return Err(Self::code("sprint_not_found"));
+            };
+            current.state = SprintState::Closed;
+            current.revision += 1;
+            current.updated_at = "2026-01-01T00:02:00Z".to_owned();
+            Ok(current.clone())
+        })?;
+        self.answer(Call::CloseSprint)?;
+        Ok(closed)
+    }
+
+    async fn list_project_members(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<ProjectMembership>, GatewayError> {
+        self.enter(Call::ListProjectMembers)?;
+        self.project_role(organization, project)?;
+        Ok(self.with_project_id(project, |found| {
+            found
+                .members
+                .iter()
+                .map(|(username, role)| ProjectMembership {
+                    account_id: account_of(username),
+                    role: *role,
+                })
+                .collect()
+        }))
+    }
+
+    async fn add_project_member(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        member: &ProjectMembership,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::AddProjectMember)?;
+        self.administering(organization, project)?;
+        let username = username_of(&member.account_id);
+        self.with_project_id(project, |found| {
+            if found.members.contains_key(&username) {
+                return Err(Self::code("already_project_member"));
+            }
+            found.removed.remove(&username);
+            found.members.insert(username, member.role);
+            Ok(())
+        })
+    }
+
+    async fn change_project_role(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        member: &ProjectMembership,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::ChangeProjectRole)?;
+        self.administering(organization, project)?;
+        let username = username_of(&member.account_id);
+        self.with_project_id(project, |found| {
+            let current = *found
+                .members
+                .get(&username)
+                .ok_or_else(|| Self::code("project_member_not_found"))?;
+            let admins = found
+                .members
+                .values()
+                .filter(|role| **role == ProjectRole::Admin)
+                .count();
+            if current == ProjectRole::Admin && member.role != ProjectRole::Admin && admins == 1 {
+                return Err(Self::code("last_project_admin"));
+            }
+            found.members.insert(username, member.role);
+            Ok(())
+        })?;
+        self.answer(Call::ChangeProjectRole)
+    }
+
+    async fn remove_project_member(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        account: &AccountId,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::RemoveProjectMember)?;
+        let actor = self.administering(organization, project)?;
+        let username = username_of(account);
+        self.with_project_id(project, |found| {
+            let current = *found
+                .members
+                .get(&username)
+                .ok_or_else(|| Self::code("project_member_not_found"))?;
+            let admins = found
+                .members
+                .values()
+                .filter(|role| **role == ProjectRole::Admin)
+                .count();
+            if current == ProjectRole::Admin && admins == 1 {
+                return Err(Self::code("last_project_admin"));
+            }
+            found.members.remove(&username);
+            if username != actor {
+                found.removed.insert(username);
+            }
+            Ok(())
+        })
+    }
+
+    async fn project_code(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<String, GatewayError> {
+        self.enter(Call::ProjectCode)?;
+        self.administering(organization, project)?;
+        Ok(self.with_project_id(project, |found| {
+            found
+                .code
+                // One code per project, as on the server: a shared one
+                // would let a code open another project.
+                .get_or_insert_with(|| {
+                    let id = self.new_id();
+                    format!("QQQQ-WWWW-{}", &id[id.len() - 4..])
+                })
+                .clone()
+        }))
+    }
+
+    async fn regenerate_project_code(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<String, GatewayError> {
+        self.enter(Call::RegenerateProjectCode)?;
+        self.administering(organization, project)?;
+        let code = Self::generated(&self.next_project_code, "RRRR-TTTT-YYYY".to_owned());
+        self.with_project_id(project, |found| found.code = Some(code.clone()));
+        Ok(code)
+    }
+
+    async fn list_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<BoardIssue>, GatewayError> {
+        self.enter(Call::ListIssues)?;
+        self.maybe_release();
+        self.project_role(organization, project)?;
+        Ok(self.with_project_id(project, |found| found.issues.clone()))
+    }
+
+    /// Creates it in the first to-do status, with the rules of the domain
+    /// the form does not repeat left to [`FakeServer::fail_next`] (D34).
+    async fn create_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &NewIssue,
+    ) -> Result<BoardIssue, GatewayError> {
+        self.issue_requests.borrow_mut().push(issue.clone());
+        self.enter(Call::CreateIssue)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let id = IssueId(self.new_id());
+        let created = self.with_project_id(project, |found| {
+            let workflow = found
+                .workflow
+                .as_ref()
+                .ok_or_else(|| Self::code("workflow_not_prepared"))?;
+            let status = workflow
+                .statuses
+                .iter()
+                .find(|column| column.group == StatusGroup::ToDo && !column.retiring)
+                .map(|column| column.id.clone())
+                .ok_or_else(|| Self::code("workflow_not_prepared"))?;
+            let number = found.next_issue;
+            found.next_issue += 1;
+            let created = BoardIssue {
+                id,
+                key: format!("{}-{number}", found.key),
+                number,
+                issue_type: issue.issue_type,
+                title: issue.title.trim().to_owned(),
+                description: issue.description.clone(),
+                status,
+                parent: issue.parent.clone(),
+                assignee: None,
+                priority: None,
+                points: None,
+                labels: Vec::new(),
+                start_date: None,
+                due_date: None,
+                sprint: None,
+                revision: 1,
+                rank: rank_after_last(&found.issues),
+            };
+            found.issues.push(created.clone());
+            Ok(created)
+        })?;
+        self.answer(Call::CreateIssue)?;
+        Ok(created)
+    }
+
+    /// Applies the edit without the rules of the domain, which the
+    /// scenarios try with [`FakeServer::fail_next`] (D34, E4-2).
+    async fn edit_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        edit: &IssueEdit,
+    ) -> Result<BoardIssue, GatewayError> {
+        self.edit_requests
+            .borrow_mut()
+            .push((issue.clone(), edit.clone()));
+        self.enter(Call::EditIssue)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let updated = self.with_project_id(project, |found| {
+            let stored = found
+                .issues
+                .iter_mut()
+                .find(|stored| stored.id == *issue)
+                .ok_or_else(|| Self::code("issue_not_found"))?;
+            if stored.revision != edit.revision {
+                return Err(Self::code("changed_meanwhile"));
+            }
+            // The sprint, as the server checks it (D55): only a story, a task
+            // or a bug takes one, and only an open sprint of the project.
+            if edit.sprint.is_some() && edit.sprint != stored.sprint {
+                match stored.issue_type {
+                    IssueType::Epic => return Err(Self::code("epic_with_sprint")),
+                    IssueType::Subtask => return Err(Self::code("subtask_with_sprint")),
+                    _ => {}
+                }
+                match found
+                    .sprints
+                    .iter()
+                    .find(|sprint| Some(&sprint.id) == edit.sprint.as_ref())
+                {
+                    None => return Err(Self::code("sprint_not_found")),
+                    Some(sprint) if sprint.state == SprintState::Closed => {
+                        return Err(Self::code("sprint_closed"));
+                    }
+                    Some(_) => {}
+                }
+            }
+            let mut edited = stored.clone();
+            edited.sprint = edit.sprint.clone();
+            edited.title = edit.title.trim().to_owned();
+            edited.description = edit.description.clone();
+            edited.parent = edit.parent.clone();
+            edited.assignee = edit.assignee.clone();
+            edited.priority = edit.priority;
+            edited.points = edit.points;
+            edited.labels = edit.labels.clone();
+            edited.start_date = edit.start_date.clone();
+            edited.due_date = edit.due_date.clone();
+            // As the server does (D45): an edit that changes nothing keeps
+            // the revision; one that changes anything raises it once.
+            if edited != *stored {
+                edited.revision += 1;
+                *stored = edited;
+            }
+            Ok(stored.clone())
+        })?;
+        self.answer(Call::EditIssue)?;
+        Ok(updated)
+    }
+
+    /// Moves the issue as the server does (D47): only while it is still in
+    /// `from`, and only to a status of the workflow that is not retiring.
+    async fn move_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        from: &StatusId,
+        to: &StatusId,
+        placement: &Placement,
+    ) -> Result<BoardIssue, GatewayError> {
+        self.move_requests.borrow_mut().push((
+            issue.clone(),
+            from.clone(),
+            to.clone(),
+            placement.clone(),
+        ));
+        self.enter(Call::MoveIssue)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let moved = self.with_project_id(project, |found| {
+            let column = found
+                .workflow
+                .as_ref()
+                .and_then(|workflow| workflow.statuses.iter().find(|column| column.id == *to))
+                .ok_or_else(|| Self::code("status_not_found"))?;
+            // Reordering inside a column being removed is allowed: nothing
+            // new goes into it (D54.8).
+            if column.retiring && from != to {
+                return Err(Self::code("status_retiring"));
+            }
+            let stored = found
+                .issues
+                .iter_mut()
+                .find(|stored| stored.id == *issue)
+                .ok_or_else(|| Self::code("issue_not_found"))?;
+            if stored.status != *from {
+                return Err(Self::code("changed_meanwhile"));
+            }
+            let new_rank =
+                rank_next_to(&found.issues, issue, placement, |other| other.status == *to)?;
+            let stored = found
+                .issues
+                .iter_mut()
+                .find(|stored| stored.id == *issue)
+                .ok_or_else(|| Self::code("issue_not_found"))?;
+            if let Some(rank) = new_rank {
+                stored.rank = rank;
+            }
+            if stored.status != *to {
+                stored.status = to.clone();
+                stored.revision += 1;
+            }
+            Ok(stored.clone())
+        })?;
+        self.answer(Call::MoveIssue)?;
+        Ok(moved)
+    }
+
+    /// Orders the issue in the backlog as the server does (D57): next to
+    /// another issue of the project in the same sprint, or like it in
+    /// none, whatever its status; the status and the revision stay.
+    async fn rank_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        placement: &Placement,
+    ) -> Result<BoardIssue, GatewayError> {
+        self.rank_requests
+            .borrow_mut()
+            .push((issue.clone(), placement.clone()));
+        self.enter(Call::RankIssue)?;
+        if *placement == Placement::Keep {
+            return Err(Self::code("malformed_request"));
+        }
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let ranked = self.with_project_id(project, |found| {
+            let stored = found
+                .issues
+                .iter()
+                .find(|stored| stored.id == *issue)
+                .ok_or_else(|| Self::code("issue_not_found"))?;
+            // An epic or a subtask is not in the backlog view, neither as
+            // the issue nor as its neighbour (D57).
+            if !Board::listed_in_backlog(stored) {
+                return Err(Self::code("issue_not_in_backlog"));
+            }
+            let sprint = stored.sprint.clone();
+            let new_rank = rank_next_to(&found.issues, issue, placement, |other| {
+                Board::listed_in_backlog(other) && other.sprint == sprint
+            })?;
+            let stored = found
+                .issues
+                .iter_mut()
+                .find(|stored| stored.id == *issue)
+                .ok_or_else(|| Self::code("issue_not_found"))?;
+            if let Some(rank) = new_rank {
+                stored.rank = rank;
+            }
+            Ok(stored.clone())
+        })?;
+        self.answer(Call::RankIssue)?;
+        Ok(ranked)
+    }
+
+    /// Deletes the issue as the server does (D48): not while an issue has
+    /// it as parent.
+    async fn delete_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<(), GatewayError> {
+        self.delete_requests.borrow_mut().push(issue.clone());
+        self.enter(Call::DeleteIssue)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        self.with_project_id(project, |found| {
+            let index = found
+                .issues
+                .iter()
+                .position(|stored| stored.id == *issue)
+                .ok_or_else(|| Self::code("issue_not_found"))?;
+            if found
+                .issues
+                .iter()
+                .any(|child| child.parent.as_ref() == Some(issue))
+            {
+                return Err(Self::code("issue_has_children"));
+            }
+            let removed = found.issues.remove(index);
+            self.deleted_keys.borrow_mut().push(removed.key);
+            Ok(())
+        })?;
+        self.answer(Call::DeleteIssue)
+    }
+
+    async fn list_comments(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<Vec<IssueComment>, GatewayError> {
+        self.enter(Call::ListComments)?;
+        self.project_role(organization, project)?;
+        self.with_project_id(project, |found| {
+            if !found.issues.iter().any(|stored| stored.id == *issue) {
+                return Err(Self::code("issue_not_found"));
+            }
+            Ok(self
+                .comments
+                .borrow()
+                .iter()
+                .filter(|(written, _)| written == issue)
+                .map(|(_, comment)| comment.clone())
+                .collect())
+        })
+    }
+
+    async fn add_comment(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        body: &str,
+    ) -> Result<IssueComment, GatewayError> {
+        self.comment_requests
+            .borrow_mut()
+            .push((issue.clone(), body.to_owned()));
+        self.enter(Call::AddComment)?;
+        let (username, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        self.with_project_id(project, |found| {
+            if !found.issues.iter().any(|stored| stored.id == *issue) {
+                return Err(Self::code("issue_not_found"));
+            }
+            if body.trim().is_empty() {
+                return Err(Self::code("comment_body_missing"));
+            }
+            Ok(())
+        })?;
+        let comment = IssueComment {
+            id: format!("comment-{}", self.new_id()),
+            author: account_of(&username),
+            body: body.to_owned(),
+        };
+        self.comments
+            .borrow_mut()
+            .push((issue.clone(), comment.clone()));
+        Ok(comment)
+    }
+
+    async fn list_watchers(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<Vec<IssueWatcher>, GatewayError> {
+        self.enter(Call::ListWatchers)?;
+        self.project_role(organization, project)?;
+        self.with_project_id(project, |found| {
+            if !found.issues.iter().any(|stored| stored.id == *issue) {
+                return Err(Self::code("issue_not_found"));
+            }
+            Ok(self
+                .watchers
+                .borrow()
+                .iter()
+                .filter(|(watched, _)| watched == issue)
+                .map(|(_, watcher)| watcher.clone())
+                .collect())
+        })
+    }
+
+    async fn watch_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::WatchIssue)?;
+        let (username, _) = self.project_role(organization, project)?;
+        self.with_project_id(project, |found| {
+            if !found.issues.iter().any(|stored| stored.id == *issue) {
+                return Err(Self::code("issue_not_found"));
+            }
+            Ok(())
+        })?;
+        let account = account_of(&username);
+        self.watch_requests
+            .borrow_mut()
+            .push((issue.clone(), account.clone()));
+        let mut watchers = self.watchers.borrow_mut();
+        if !watchers
+            .iter()
+            .any(|(watched, watcher)| watched == issue && watcher.account == account)
+        {
+            watchers.push((
+                issue.clone(),
+                IssueWatcher {
+                    account,
+                    since: "2026-11-24T15:00:00Z".to_owned(),
+                },
+            ));
+        }
+        drop(watchers);
+        self.answer(Call::WatchIssue)
+    }
+
+    async fn unwatch_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::UnwatchIssue)?;
+        let (username, _) = self.project_role(organization, project)?;
+        self.with_project_id(project, |found| {
+            if !found.issues.iter().any(|stored| stored.id == *issue) {
+                return Err(Self::code("issue_not_found"));
+            }
+            Ok(())
+        })?;
+        let account = account_of(&username);
+        self.watchers
+            .borrow_mut()
+            .retain(|(watched, watcher)| watched != issue || watcher.account != account);
+        self.answer(Call::UnwatchIssue)
+    }
+
+    async fn issue_history(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        after: Option<&str>,
+    ) -> Result<IssueHistoryPage, GatewayError> {
+        self.enter(Call::IssueHistory)?;
+        self.history_cursors
+            .borrow_mut()
+            .push(after.map(str::to_owned));
+        self.project_role(organization, project)?;
+        let entries = self.with_project_id(project, |found| {
+            let Some(found_issue) = found.issues.iter().find(|stored| stored.id == *issue) else {
+                return Err(Self::code("issue_not_found"));
+            };
+            let entries: Vec<_> = self
+                .issue_history
+                .borrow()
+                .iter()
+                .filter(|(history_issue, _)| history_issue == issue)
+                .map(|(_, entry)| entry.clone())
+                .collect();
+            if !entries.is_empty() || self.empty_histories.borrow().contains(issue) {
+                return Ok(entries);
+            }
+            Ok(vec![IssueHistoryEntry {
+                id: self.new_id(),
+                kind: IssueHistoryKind::Created,
+                actor: account_of("lucia.m"),
+                occurred_at: "2026-11-24T15:00:00Z".to_owned(),
+                title: Some(found_issue.title.clone()),
+                issue_type: Some(found_issue.issue_type),
+                field: None,
+                old_value: None,
+                new_value: None,
+                from_status_name: None,
+                to_status_name: None,
+                comment_id: None,
+            }])
+        })?;
+        // Pages of 50 after the cursor entry, as the server does (D50).
+        let start = after.map_or(0, |after| {
+            entries
+                .iter()
+                .position(|entry| entry.id == after)
+                .map_or(entries.len(), |index| index + 1)
+        });
+        let page: Vec<_> = entries
+            .iter()
+            .skip(start)
+            .take(HISTORY_PAGE)
+            .cloned()
+            .collect();
+        let next = (start + page.len() < entries.len())
+            .then(|| page.last().map(|entry| entry.id.clone()))
+            .flatten();
+        Ok(IssueHistoryPage {
+            entries: page,
+            next,
+        })
+    }
+
+    async fn workflow(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Workflow, GatewayError> {
+        self.enter(Call::Workflow)?;
+        self.project_role(organization, project)?;
+        self.with_project_id(project, |found| {
+            found
+                .workflow
+                .clone()
+                .ok_or_else(|| Self::code("workflow_not_prepared"))
+        })
+    }
+
+    /// Applies the change without the rules of the domain, which the
+    /// scenarios try with [`FakeServer::fail_next`] (D34).
+    async fn change_workflow(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        change: &WorkflowChange,
+    ) -> Result<Workflow, GatewayError> {
+        self.workflow_changes.borrow_mut().push(change.clone());
+        self.enter(Call::ChangeWorkflow)?;
+        self.administering(organization, project)?;
+        let new_id = StatusId(self.new_id());
+        let retiring_first = self.retiring_before_next_change.borrow_mut().take();
+        let with_issues = self.statuses_with_issues.borrow().clone();
+        let saved = self.with_project_id(project, |found| {
+            let workflow = found
+                .workflow
+                .as_mut()
+                .ok_or_else(|| Self::code("workflow_not_prepared"))?;
+            if let Some(retiring) = retiring_first
+                && let Some(column) = workflow.statuses.iter_mut().find(|s| s.id == retiring)
+            {
+                column.retiring = true;
+            }
+            // A retiring status keeps its name, group and place (D42).
+            let retiring = |status: &StatusId, workflow: &Workflow| {
+                workflow
+                    .statuses
+                    .iter()
+                    .any(|column| column.id == *status && column.retiring)
+            };
+            match change {
+                WorkflowChange::Rename { status, .. }
+                | WorkflowChange::Regroup { status, .. }
+                | WorkflowChange::MakeDefaultDone(status)
+                    if retiring(status, workflow) =>
+                {
+                    return Err(Self::code("status_retiring"));
+                }
+                // Marked, then brought back: it has issues.
+                WorkflowChange::Remove(status) if with_issues.contains(status) => {
+                    if let Some(column) = workflow.statuses.iter_mut().find(|s| s.id == *status) {
+                        column.retiring = false;
+                    }
+                    return Err(Self::code("status_has_issues"));
+                }
+                _ => {}
+            }
+            let position = |status: &StatusId, workflow: &Workflow| {
+                workflow
+                    .statuses
+                    .iter()
+                    .position(|column| column.id == *status)
+                    .ok_or_else(|| Self::code("status_not_found"))
+            };
+            match change {
+                WorkflowChange::Add { name, group } => workflow.statuses.push(BoardStatus {
+                    id: new_id,
+                    name: name.trim().to_owned(),
+                    group: *group,
+                    retiring: false,
+                }),
+                WorkflowChange::Rename { status, name } => {
+                    let index = position(status, workflow)?;
+                    workflow.statuses[index].name = name.trim().to_owned();
+                }
+                WorkflowChange::Regroup { status, group } => {
+                    let index = position(status, workflow)?;
+                    workflow.statuses[index].group = *group;
+                }
+                WorkflowChange::Reorder(order) => {
+                    let mut reordered = Vec::new();
+                    for status in order {
+                        let index = position(status, workflow)?;
+                        reordered.push(workflow.statuses[index].clone());
+                    }
+                    workflow.statuses = reordered;
+                }
+                WorkflowChange::Remove(status) => {
+                    let index = position(status, workflow)?;
+                    workflow.statuses.remove(index);
+                }
+                WorkflowChange::MakeDefaultDone(status) => {
+                    position(status, workflow)?;
+                    workflow.default_done = status.clone();
+                }
+            }
+            Ok(workflow.clone())
+        })?;
+        self.answer(Call::ChangeWorkflow)?;
+        Ok(saved)
+    }
+}
+
+/// The browser storage, in memory.
+#[derive(Debug, Default)]
+pub struct MemoryStorage {
+    pub last_opened: RefCell<HashMap<(String, OrganizationId), ProjectId>>,
+    pub language: Cell<Option<Language>>,
+    /// A private window or blocked site data: reads find nothing and
+    /// writes are lost.
+    pub broken: Cell<bool>,
+}
+
+impl Storage for MemoryStorage {
+    fn last_opened(&self, username: &str, organization: &OrganizationId) -> Option<ProjectId> {
+        if self.broken.get() {
+            return None;
+        }
+        self.last_opened
+            .borrow()
+            .get(&(username.to_owned(), organization.clone()))
+            .cloned()
+    }
+
+    fn remember_last_opened(
+        &self,
+        username: &str,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) {
+        if self.broken.get() {
+            return;
+        }
+        self.last_opened
+            .borrow_mut()
+            .insert((username.to_owned(), organization.clone()), project.clone());
+    }
+
+    fn language(&self) -> Option<Language> {
+        if self.broken.get() {
+            return None;
+        }
+        self.language.get()
+    }
+
+    fn remember_language(&self, language: Language) {
+        if !self.broken.get() {
+            self.language.set(Some(language));
+        }
+    }
+}
+
+/// The clipboard, in memory.
+#[derive(Debug, Default)]
+pub struct MemoryClipboard {
+    pub text: RefCell<Option<String>>,
+}
+
+impl Clipboard for MemoryClipboard {
+    async fn copy(&self, text: &str) -> bool {
+        *self.text.borrow_mut() = Some(text.to_owned());
+        true
+    }
+}
+
+/// The rank of an issue created after every issue of the project (D54).
+pub fn rank_after_last(issues: &[BoardIssue]) -> String {
+    match issues.iter().map(|issue| issue.rank.as_str()).max() {
+        Some(last) => rank_between(last, None),
+        None => "0000000001i".to_owned(),
+    }
+}
+
+/// The new rank of `issue` placed as `placement` says (D54, D57): next to
+/// its neighbour, which must be another issue of the project the rule
+/// `admits`, and the rank right above or below the neighbour's among the
+/// other issues of the project. `None` keeps the rank.
+fn rank_next_to(
+    issues: &[BoardIssue],
+    issue: &IssueId,
+    placement: &Placement,
+    admits: impl Fn(&BoardIssue) -> bool,
+) -> Result<Option<String>, GatewayError> {
+    let neighbour = match placement {
+        Placement::Keep => return Ok(None),
+        Placement::After(id) | Placement::Before(id) => id,
+    };
+    let mut ranks: Vec<String> = Vec::new();
+    let mut neighbour_rank = None;
+    for other in issues.iter().filter(|other| other.id != *issue) {
+        ranks.push(other.rank.clone());
+        if other.id == *neighbour && admits(other) {
+            neighbour_rank = Some(other.rank.clone());
+        }
+    }
+    let Some(rank) = neighbour_rank else {
+        return Err(FakeServer::code("changed_meanwhile"));
+    };
+    ranks.sort();
+    let new_rank = if let Placement::After(_) = placement {
+        let upper = ranks.iter().find(|other| **other > rank).cloned();
+        rank_between(&rank, upper.as_deref())
+    } else {
+        let lower = ranks
+            .iter()
+            .rev()
+            .find(|other| **other < rank)
+            .cloned()
+            .unwrap_or_default();
+        rank_between(&lower, Some(&rank))
+    };
+    Ok(Some(new_rank))
+}
+
+/// The rank of the issue the scenarios seed with that number: the default
+/// order of the board is the order by number.
+pub fn rank_of_number(number: u32) -> String {
+    format!("{number:010}i")
+}
+
+/// A rank strictly between `lower` (empty for none) and `upper` (`None` for
+/// none), in byte order over the alphabet `0-9a-z` (D54). Test-only.
+pub fn rank_between(lower: &str, upper: Option<&str>) -> String {
+    fn digit(byte: u8) -> u32 {
+        if byte.is_ascii_digit() {
+            u32::from(byte - b'0')
+        } else {
+            u32::from(byte - b'a') + 10
+        }
+    }
+    const ALPHABET: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let Some(upper) = upper else {
+        return format!("{lower}i");
+    };
+    // Equal or inverted bounds have nothing between them: the loop below
+    // would never end, or underflow.
+    assert!(
+        lower < upper,
+        "no rank between {lower:?} and {upper:?}: seed different ranks"
+    );
+    let (low, high) = (lower.as_bytes(), upper.as_bytes());
+    let mut position = 0;
+    loop {
+        let a = low.get(position).map_or(0, |byte| digit(*byte));
+        let b = high.get(position).map_or(0, |byte| digit(*byte));
+        if a != b {
+            let mut rank: Vec<u8> = low.iter().copied().take(position + 1).collect();
+            while rank.len() < position + 1 {
+                rank.push(b'0');
+            }
+            if b - a > 1 {
+                rank[position] = ALPHABET[((a + b) / 2) as usize];
+                return String::from_utf8_lossy(&rank).into_owned();
+            }
+            let mut rank = low.to_vec();
+            while rank.len() < position + 1 {
+                rank.push(b'0');
+            }
+            rank.push(b'i');
+            return String::from_utf8_lossy(&rank).into_owned();
+        }
+        position += 1;
+    }
+}
+
+/// Moves the unfinished issues of a closed sprint where its close said
+/// (D56).
+fn release(found: &mut FakeProject, sprint: &str, move_to: Option<&str>, done: &[StatusId]) {
+    for issue in found.issues.iter_mut() {
+        if issue.sprint.as_deref() == Some(sprint) && !done.contains(&issue.status) {
+            issue.sprint = move_to.map(str::to_owned);
+            issue.revision += 1;
+        }
+    }
+}
+
+impl FakeServer {
+    /// The move of the issues of a closed sprint, once its reads are over.
+    fn maybe_release(&self) {
+        let Some(left) = self.release_after_reads.get() else {
+            return;
+        };
+        if self.pending_release.borrow().is_none() {
+            return;
+        }
+        if left > 0 {
+            self.release_after_reads.set(Some(left - 1));
+            return;
+        }
+        let Some((key, sprint, move_to)) = self.pending_release.borrow_mut().take() else {
+            return;
+        };
+        self.with_project(&key, |found| {
+            let done: Vec<StatusId> = found
+                .workflow
+                .as_ref()
+                .map(|workflow| {
+                    workflow
+                        .statuses
+                        .iter()
+                        .filter(|status| status.group == StatusGroup::Done)
+                        .map(|status| status.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            release(found, &sprint, move_to.as_deref(), &done);
+        });
+    }
+}

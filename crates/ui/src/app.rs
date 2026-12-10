@@ -1,0 +1,2178 @@
+//! The whole interface as one state machine.
+
+mod account;
+mod board;
+mod entry;
+mod issues;
+mod members;
+mod organization;
+mod sprints;
+
+use crate::gateway::{
+    AccountId, BoardIssue, GatewayError, IssueComment, IssueEdit, IssueHistoryPage, IssueId,
+    IssueType, IssueWatcher, IssuedResetCode, Me, MyOrganization, NewAccount, NewIssue,
+    NewOrganization, NewProject, NewSprint, OpenedProject, OrganizationId, OrganizationMember,
+    Placement, Priority, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, SessionId,
+    SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId, Workflow, WorkflowChange,
+};
+use crate::language::Language;
+use crate::screens::account::{AccountPage, PasswordField};
+use crate::screens::board::{BoardScope, IssuePanelTab};
+use crate::screens::create::{CreateDialog, CreateNotice, KeyError, NameError, suggest_key};
+use crate::screens::entry::{EntryField, EntryForm, EntryKind};
+use crate::screens::join::{JoinDialog, JoinNotice};
+use crate::screens::login::{LoginField, LoginForm, LoginNotice};
+use crate::screens::organization::{CopyTarget, MemberFilter, OrganizationPage};
+use crate::screens::project::{ProjectDialog, ProjectPage, ProjectView};
+use crate::screens::projects::{Dialog, ListStatus, ProjectList, RoleFilter};
+use crate::screens::sprints::SprintFormError;
+
+/// Where the person asked to go: what the address bar says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Route {
+    Login,
+    /// Found the organization of a new server (E1-1).
+    Setup,
+    /// Sign up with the team code (E1-2).
+    Register,
+    /// Choose a new password with a one-time code (E1-6).
+    PasswordReset,
+    Projects,
+    /// A project, on its board (D39).
+    Project(ProjectId),
+    /// A project, on its members (D39).
+    ProjectMembers(ProjectId),
+    /// A project, on its sprints (E6-1).
+    ProjectSprints(ProjectId),
+    /// A project, on its backlog view (E6-4, D57).
+    ProjectBacklog(ProjectId),
+    /// «Mi cuenta» (E1-3, E1-4).
+    Account,
+    /// The tab «Organización» (E1-5 to E1-8).
+    Organization,
+}
+
+impl Route {
+    /// The entry screens: they need no session, and a session leads away
+    /// from them to «Mis proyectos».
+    pub fn is_entry(&self) -> bool {
+        matches!(
+            self,
+            Self::Login | Self::Setup | Self::Register | Self::PasswordReset
+        )
+    }
+}
+
+/// The person the session belongs to, in the organization they work in.
+/// There is one organization per server for now (PRODUCT.md, E18).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    pub account_id: AccountId,
+    pub username: String,
+    pub email: Option<String>,
+    pub organization: MyOrganization,
+}
+
+/// What is on screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Screen {
+    /// Finding out whether this browser has a session.
+    Starting,
+    Login(LoginForm),
+    /// Found, sign up or a one-time code (D36).
+    Entry(EntryForm),
+    Projects(ProjectList),
+    Project(ProjectView),
+    Account(AccountPage),
+    Organization(Box<OrganizationPage>),
+    /// Signed in, but expelled from the only organization (E1-7, D32).
+    NotInOrganization {
+        organization: String,
+    },
+}
+
+/// Names one attempt of a call. The calls run at the same time and their
+/// answers may arrive in any order, so an answer only counts while its
+/// attempt is still the one the screen waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Ticket(u64);
+
+/// Something the person did, or the answer to a command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Msg {
+    /// Go somewhere: a link, the back button, an address typed by hand.
+    Navigate(Route),
+
+    // Found, sign up, one-time code (E1-1, E1-2, E1-6).
+    EntryChanged(EntryField, String),
+    EntrySubmitted,
+
+    // The person's menu (E1-3).
+    LogOutPressed,
+
+    // «Mi cuenta» (E1-3, E1-4).
+    CloseSessionPressed(SessionId),
+    PasswordTyped(PasswordField, String),
+    ChangePasswordPressed,
+
+    // «Organización» (E1-5 to E1-8).
+    MemberFilterChosen(MemberFilter),
+    ExpelPressed(String),
+    ReadmitPressed(String),
+    ResetCodePressed(String),
+    RegenerateTeamCodePressed,
+    CopyPressed(CopyTarget),
+
+    // The members of a project (E3-1, E3-2, E3-5).
+    AddMemberPressed,
+    CandidateChosen(AccountId),
+    NewMemberRoleChosen(ProjectRole),
+    RoleChosen(AccountId, ProjectRole),
+    RemoveMemberPressed(AccountId),
+    RegenerateProjectCodePressed,
+
+    // The board of a project, where its admin configures the workflow
+    // (E5-1, D39).
+    ColumnMenuOpened(StatusId),
+    ColumnMenuClosed,
+    AddStatusPressed,
+    NewStatusNameTyped(String),
+    NewStatusGroupChosen(StatusGroup),
+    NewStatusSubmitted,
+    NewStatusCancelled,
+    RenamePressed(StatusId),
+    RenameTyped(String),
+    RenameSaved,
+    RenameCancelled,
+    /// A column dropped before another one, or at the end (`None`).
+    ColumnDropped {
+        status: StatusId,
+        before: Option<StatusId>,
+    },
+    MoveLeftPressed(StatusId),
+    MoveRightPressed(StatusId),
+    GroupChosen(StatusId, StatusGroup),
+    MakeDefaultDonePressed(StatusId),
+    RemoveColumnPressed(StatusId),
+    /// The issues on the board (E4-1, D44).
+    RetryIssuesPressed,
+    /// «Sprint activo» or «Todas» above the board (E6-2, D55).
+    BoardScopeChosen(BoardScope),
+    NewIssuePressed,
+    NewIssueTypeChosen(IssueType),
+    NewIssueTitleTyped(String),
+    NewIssueDescriptionTyped(String),
+    NewIssueParentChosen(Option<IssueId>),
+    NewIssueSubmitted,
+    NewIssueCancelled,
+    /// The panel of an issue (E4-2): open it, close it, or edit it.
+    IssueOpened(IssueId),
+    IssuePanelClosed,
+    IssueEditPressed,
+    IssueEditCancelled,
+    IssueTitleTyped(String),
+    IssueDescriptionTyped(String),
+    IssueAssigneeChosen(Option<AccountId>),
+    IssuePriorityChosen(Option<Priority>),
+    IssuePointsTyped(String),
+    IssueParentChosen(Option<IssueId>),
+    IssueLabelsTyped(String),
+    IssueStartDateTyped(String),
+    IssueDueDateTyped(String),
+    /// The sprint chosen in the edit form (E6-2, D55); none is the backlog.
+    IssueSprintChosen(Option<String>),
+    IssueEditSubmitted,
+    /// A status chosen in the selector of the panel (E4-3).
+    IssueStatusChosen(StatusId),
+    /// A card dropped on the board (E5-4, D54): in the column `to`, in the
+    /// gap `gap` among its cards, counted without the one dragged (0 is
+    /// above the first one).
+    CardDropped {
+        issue: IssueId,
+        to: StatusId,
+        gap: usize,
+    },
+    /// «Subir» and «Bajar» in the panel of an issue (E5-4, D54).
+    MoveUpPressed,
+    MoveDownPressed,
+    /// A row dropped in the backlog view (E6-4, D57): in the gap `gap`
+    /// among the rows of its own section, counted without the one dragged
+    /// (0 is above the first one).
+    BacklogRowDropped {
+        issue: IssueId,
+        gap: usize,
+    },
+    /// «Subir» and «Bajar» of a row of the backlog view (E6-4, D57).
+    BacklogMoveUpPressed(IssueId),
+    BacklogMoveDownPressed(IssueId),
+    /// «Eliminar» in the panel, its confirmation and its cancel (E4-8).
+    IssueDeletePressed,
+    IssueDeleteConfirmed,
+    IssueDeleteCancelled,
+    /// The comments of the issue in its panel (E4-4, D49).
+    IssueCommentTyped(String),
+    IssueCommentSubmitted,
+    RetryCommentsPressed,
+    /// Watch preferences and the history of the open issue (E4-7, D50).
+    IssueWatchToggled,
+    RetryWatchersPressed,
+    IssuePanelTabSelected(IssuePanelTab),
+    RetryIssueHistoryPressed,
+    /// «Cargar más» under the history: its next page (D50).
+    LoadMoreHistoryPressed,
+    /// «Terminar de quitar» on a column being removed (D42).
+    FinishRemovalPressed(StatusId),
+    /// The wait of a `Command::Wait` is over.
+    Waited(Ticket),
+
+    /// «Reintentar» on a code to share that could not be loaded.
+    ReloadCodePressed,
+
+    /// The main button of the open dialog: confirm, generate, add.
+    DialogConfirmed,
+
+    /// The language selector (E13-5).
+    LanguageChosen(Language),
+
+    // Sign in (E1-3).
+    UsernameChanged(String),
+    PasswordChanged(String),
+    LogInPressed,
+
+    // My projects (E2-2).
+    FilterChosen(RoleFilter),
+    RetryPressed,
+    OpenPressed(ProjectId),
+    BackToLastOpenedPressed,
+
+    // Join with a code (E3-5).
+    JoinPressed,
+    JoinCodeChanged(String),
+    JoinSubmitted,
+
+    // Create a project (E2-1).
+    CreatePressed,
+    CreateNameChanged(String),
+    CreateKeyChanged(String),
+    CreateSubmitted,
+
+    /// Cancel, the close button or Escape on a dialog.
+    DialogClosed,
+
+    // Answers.
+    ServerLoaded(Result<bool, GatewayError>),
+    Founded(Ticket, Result<(), GatewayError>),
+    Registered(Ticket, Result<(), GatewayError>),
+    PasswordReset(Ticket, Result<(), GatewayError>),
+    LoggedOut(Ticket, Result<(), GatewayError>),
+    SessionsLoaded(Ticket, Result<Vec<SessionInfo>, GatewayError>),
+    SessionClosed(Ticket, Result<(), GatewayError>),
+    PasswordSaved(Ticket, Result<(), GatewayError>),
+    MembersLoaded(Ticket, Result<Vec<OrganizationMember>, GatewayError>),
+    TeamCodeLoaded(Ticket, Result<String, GatewayError>),
+    TeamCodeRegenerated(Ticket, Result<String, GatewayError>),
+    ResetCodeIssued(Ticket, Result<IssuedResetCode, GatewayError>),
+    Expelled(Ticket, Result<(), GatewayError>),
+    Readmitted(Ticket, Result<(), GatewayError>),
+    /// What was copied, and whether it reached the clipboard.
+    Copied(CopyTarget, String, bool),
+    ProjectMembersLoaded(
+        Ticket,
+        Result<(Vec<ProjectMembership>, Vec<OrganizationMember>), GatewayError>,
+    ),
+    ProjectCodeLoaded(Ticket, Result<String, GatewayError>),
+    ProjectCodeRegenerated(Ticket, Result<String, GatewayError>),
+    MemberAdded(Ticket, Result<(), GatewayError>),
+    RoleSaved(Ticket, Result<(), GatewayError>),
+    MemberRemoved(Ticket, Result<(), GatewayError>),
+    LoggedIn(Ticket, Result<(), GatewayError>),
+    MeLoaded(Ticket, Result<Me, GatewayError>),
+    LastOpenedLoaded(Option<ProjectId>),
+    ProjectsLoaded(Ticket, Result<Vec<ProjectSummary>, GatewayError>),
+    ProjectOpened(Ticket, Result<OpenedProject, GatewayError>),
+    Joined(Ticket, Result<OpenedProject, GatewayError>),
+    Created(Ticket, Result<ProjectId, GatewayError>),
+    WorkflowLoaded(Ticket, Result<Workflow, GatewayError>),
+    WorkflowChanged(Ticket, Result<Workflow, GatewayError>),
+    IssuesLoaded(Ticket, Result<Vec<BoardIssue>, GatewayError>),
+    IssueCreated(Ticket, Result<BoardIssue, GatewayError>),
+    IssueEdited(Ticket, Result<BoardIssue, GatewayError>),
+    IssueMoved(Ticket, Result<BoardIssue, GatewayError>),
+    IssueDeleted(Ticket, Result<(), GatewayError>),
+    IssueCommentsLoaded(Ticket, Result<Vec<IssueComment>, GatewayError>),
+    IssueCommentAdded(Ticket, Result<IssueComment, GatewayError>),
+    IssueWatchersLoaded(Ticket, Result<Vec<IssueWatcher>, GatewayError>),
+    IssueWatchSaved(Ticket, Result<(), GatewayError>),
+    IssueHistoryLoaded(Ticket, Result<IssueHistoryPage, GatewayError>),
+    SprintsLoaded(Ticket, Result<Vec<Sprint>, GatewayError>),
+    SprintCreated(Ticket, Result<Sprint, GatewayError>),
+    SprintEdited(Ticket, Result<Sprint, GatewayError>),
+    SprintStarted(Ticket, Result<Sprint, GatewayError>),
+    /// Closing the active sprint (E6-3, D56): «Cerrar» on it, where its
+    /// unfinished issues go, the confirmation and its cancel, and the answer.
+    CloseSprintPressed(String),
+    SprintCloseDestinationChosen(Option<String>),
+    SprintCloseConfirmed,
+    SprintCloseCancelled,
+    SprintClosed(Ticket, Result<Sprint, GatewayError>),
+    // The sprints of a project (E6-1).
+    RetrySprintsPressed,
+    NewSprintPressed,
+    EditSprintPressed(String),
+    StartSprintPressed(String),
+    SprintStartConfirmed,
+    SprintStartCancelled,
+    SprintNameTyped(String),
+    SprintGoalTyped(String),
+    SprintStartDateTyped(String),
+    SprintEndDateTyped(String),
+    SprintSubmitted,
+    /// The browser could not read a date typed in the dialog, so nothing is
+    /// sent: an empty value would clear the date (E6-1).
+    SprintDateUnreadable,
+    SprintDialogClosed,
+}
+
+impl Msg {
+    /// A step the person takes from one page to another, which the address
+    /// bar keeps as a new entry of the history. Everything else, such as a
+    /// redirection or the answer to a call, only corrects the address.
+    pub fn is_step(&self) -> bool {
+        matches!(
+            self,
+            Self::Navigate(_)
+                | Self::OpenPressed(_)
+                | Self::BackToLastOpenedPressed
+                | Self::Created(_, Ok(_))
+        )
+    }
+}
+
+/// Something to carry out outside the state: a call or the browser storage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    LoadServer,
+    Found(Ticket, NewOrganization),
+    Register(Ticket, NewAccount),
+    CompletePasswordReset {
+        ticket: Ticket,
+        code: String,
+        password: String,
+    },
+    LogIn {
+        ticket: Ticket,
+        username: String,
+        password: String,
+        device: Option<String>,
+    },
+    LogOut(Ticket),
+    LoadSessions(Ticket),
+    CloseSession(Ticket, SessionId),
+    ChangePassword {
+        ticket: Ticket,
+        current: String,
+        new: String,
+    },
+    LoadMembers(Ticket, OrganizationId),
+    LoadTeamCode(Ticket, OrganizationId),
+    RegenerateTeamCode(Ticket, OrganizationId),
+    IssueResetCode(Ticket, OrganizationId, String),
+    Expel(Ticket, OrganizationId, String),
+    Readmit(Ticket, OrganizationId, String),
+    Copy(CopyTarget, String),
+    LoadProjectMembers(Ticket, OrganizationId, ProjectId),
+    LoadProjectCode(Ticket, OrganizationId, ProjectId),
+    RegenerateProjectCode(Ticket, OrganizationId, ProjectId),
+    AddProjectMember(Ticket, OrganizationId, ProjectId, ProjectMembership),
+    ChangeProjectRole(Ticket, OrganizationId, ProjectId, ProjectMembership),
+    RemoveProjectMember(Ticket, OrganizationId, ProjectId, AccountId),
+    LoadMe(Ticket),
+    LoadLastOpened {
+        username: String,
+        organization: OrganizationId,
+    },
+    RememberLastOpened {
+        username: String,
+        organization: OrganizationId,
+        project: ProjectId,
+    },
+    RememberLanguage(Language),
+    ListProjects(Ticket, OrganizationId),
+    OpenProject(Ticket, OrganizationId, ProjectId),
+    CreateProject(Ticket, OrganizationId, NewProject),
+    JoinProject(Ticket, OrganizationId, String),
+    LoadWorkflow(Ticket, OrganizationId, ProjectId),
+    ChangeWorkflow(Ticket, OrganizationId, ProjectId, WorkflowChange),
+    LoadIssues(Ticket, OrganizationId, ProjectId),
+    LoadSprints(Ticket, OrganizationId, ProjectId),
+    CreateSprint(Ticket, OrganizationId, ProjectId, NewSprint),
+    EditSprint(Ticket, OrganizationId, ProjectId, String, SprintEdit),
+    StartSprint(Ticket, OrganizationId, ProjectId, String, u64),
+    /// The sprint, its revision, and where its unfinished issues go (E6-3).
+    CloseSprint(
+        Ticket,
+        OrganizationId,
+        ProjectId,
+        String,
+        u64,
+        Option<String>,
+    ),
+    CreateIssue(Ticket, OrganizationId, ProjectId, NewIssue),
+    EditIssue(Ticket, OrganizationId, ProjectId, IssueId, IssueEdit),
+    /// Moves the issue from the first status to the second, placed as the
+    /// last field says (E4-3, E5-4).
+    MoveIssue(
+        Ticket,
+        OrganizationId,
+        ProjectId,
+        IssueId,
+        StatusId,
+        StatusId,
+        Placement,
+    ),
+    /// Orders the issue in the backlog view, next to an issue of its own
+    /// section (E6-4, D57); answered with [`Msg::IssueMoved`].
+    RankIssue(Ticket, OrganizationId, ProjectId, IssueId, Placement),
+    /// Deletes the issue (E4-8).
+    DeleteIssue(Ticket, OrganizationId, ProjectId, IssueId),
+    /// Reads the comments of an issue (E4-4, D49).
+    LoadIssueComments(Ticket, OrganizationId, ProjectId, IssueId),
+    /// Writes a comment of an issue (E4-4, D49).
+    AddIssueComment(Ticket, OrganizationId, ProjectId, IssueId, String),
+    /// Reads the watchers of the issue (E4-7, D50).
+    LoadIssueWatchers(Ticket, OrganizationId, ProjectId, IssueId),
+    /// Changes the current account's watch preference (E4-7, D50).
+    WatchIssue(Ticket, OrganizationId, ProjectId, IssueId),
+    UnwatchIssue(Ticket, OrganizationId, ProjectId, IssueId),
+    /// Reads the history only when its tab is opened (E4-7, D50).
+    /// With the cursor of the page after the loaded ones (D50).
+    LoadIssueHistory(Ticket, OrganizationId, ProjectId, IssueId, Option<String>),
+    /// Wait `millis` milliseconds, then send `Msg::Waited`. The shell does
+    /// it: `perform` has no clock.
+    Wait(Ticket, u32),
+}
+
+/// The state of the interface.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct App {
+    host: String,
+    language: Language,
+    /// What the browser is called, to tell the sessions apart (D36).
+    device: Option<String>,
+    /// Whether the server has an organization; unknown until it answers.
+    founded: Option<bool>,
+    /// The server did not confirm the sign-out: the session is still open.
+    sign_out_failed: bool,
+    /// The sign-out waiting for the server: another press waits for it.
+    signing_out: Option<Ticket>,
+    /// The closing of a session a sign-in left open while the screen shows
+    /// nobody, waiting for the server.
+    closing: Option<Ticket>,
+    /// The ticket of the last sign-out the server confirmed: a sign-in sent
+    /// before it is one the person meant to leave behind.
+    signed_out_at: u64,
+    /// A sign-in waiting for the sign-out above to be answered.
+    held_sign_in: Option<Command>,
+    /// The latest question of who is signed in, and whether a sign-in
+    /// just set the session cookie: only its answer counts.
+    loading_me: Option<(Ticket, bool)>,
+    route: Route,
+    session: Option<Session>,
+    screen: Screen,
+    last_opened: Option<ProjectId>,
+    /// The attempt to open the project on screen, while it loads.
+    opening: Option<Ticket>,
+    next_ticket: u64,
+    /// The last ticket given before the current session began: an answer
+    /// to an older attempt belongs to a session that is gone.
+    session_began: u64,
+    /// The changes of a workflow sent and not answered yet, with their
+    /// project (E5-1): the answer of one sent from a page that was left
+    /// still says the board of that project may have changed.
+    sent_changes: Vec<(Ticket, ProjectId, WorkflowChange)>,
+    /// The issues sent to be created and not answered yet, with their
+    /// project (E4-1, D44), for the same reason.
+    sent_issues: Vec<(Ticket, ProjectId)>,
+    /// The edits of an issue sent and not answered yet, with their project
+    /// (E4-2), for the same reason.
+    sent_edits: Vec<(Ticket, ProjectId)>,
+    /// The moves of issues on their way, with their project (E4-3).
+    sent_moves: Vec<(Ticket, ProjectId)>,
+    /// The deletions of issues on their way, with their project (E4-8).
+    sent_deletes: Vec<(Ticket, ProjectId)>,
+    /// The sprints sent to be created or edited, with their project (E6-1).
+    sent_sprints: Vec<(Ticket, ProjectId)>,
+    /// The sprints sent to be started, with their project (E6-2).
+    sent_sprint_starts: Vec<(Ticket, ProjectId)>,
+    /// The closes of a sprint on their way, and their project (E6-3).
+    sent_sprint_closes: Vec<(Ticket, ProjectId)>,
+}
+
+impl App {
+    /// Starts the interface at `route`, served from `host` (the name of the
+    /// server the login screen shows, D32), in `language` (D35).
+    pub fn start(
+        host: impl Into<String>,
+        route: Route,
+        language: Language,
+    ) -> (Self, Vec<Command>) {
+        let app = Self {
+            host: host.into(),
+            language,
+            device: None,
+            founded: None,
+            sign_out_failed: false,
+            signing_out: None,
+            closing: None,
+            held_sign_in: None,
+            signed_out_at: 0,
+            loading_me: None,
+            route,
+            session: None,
+            screen: Screen::Starting,
+            last_opened: None,
+            opening: None,
+            next_ticket: 0,
+            session_began: 0,
+            sent_changes: Vec::new(),
+            sent_issues: Vec::new(),
+            sent_edits: Vec::new(),
+            sent_moves: Vec::new(),
+            sent_deletes: Vec::new(),
+            sent_sprints: Vec::new(),
+            sent_sprint_starts: Vec::new(),
+            sent_sprint_closes: Vec::new(),
+        };
+        (app, vec![Command::LoadServer])
+    }
+
+    /// Names the device this interface runs on (D36): the sessions of
+    /// «Mi cuenta» carry its name.
+    pub fn on_device(mut self, device: impl Into<String>) -> Self {
+        self.device = Some(device.into());
+        self
+    }
+
+    /// The name of the server, from the address the page is served from.
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// The last «Cerrar sesión» was not confirmed by the server, so the
+    /// session is still open here (D36).
+    pub fn sign_out_failed(&self) -> bool {
+        self.sign_out_failed
+    }
+
+    /// The language the interface is in.
+    pub fn language(&self) -> Language {
+        self.language
+    }
+
+    pub fn route(&self) -> &Route {
+        &self.route
+    }
+
+    pub fn session(&self) -> Option<&Session> {
+        self.session.as_ref()
+    }
+
+    pub fn screen(&self) -> &Screen {
+        &self.screen
+    }
+
+    /// The open dialog of «Mis proyectos», if any.
+    pub fn join_dialog(&self) -> Option<&JoinDialog> {
+        match &self.screen {
+            Screen::Projects(list) => list.join_dialog(),
+            _ => None,
+        }
+    }
+
+    pub fn create_dialog(&self) -> Option<&CreateDialog> {
+        match &self.screen {
+            Screen::Projects(list) => list.create_dialog(),
+            _ => None,
+        }
+    }
+
+    fn ticket(&mut self) -> Ticket {
+        self.next_ticket += 1;
+        Ticket(self.next_ticket)
+    }
+
+    /// Applies a message and answers the commands to carry out.
+    pub fn update(&mut self, msg: Msg) -> Vec<Command> {
+        let commands = self.apply(msg);
+        self.note_moves_on_their_way();
+        self.hold_sign_in(commands)
+    }
+
+    /// Tells the board open which moves of its project are on their way,
+    /// wherever they were sent from: a panel closed or a page left still
+    /// has its move unanswered, and only one goes at a time (E5-4, D54).
+    fn note_moves_on_their_way(&mut self) {
+        let began = self.session_began;
+        let moves: Vec<(Ticket, ProjectId)> = self
+            .sent_moves
+            .iter()
+            .filter(|(sent, _)| sent.0 > began)
+            .cloned()
+            .collect();
+        if let Some(page) = self.project_page_mut() {
+            let project = page.project.id.clone();
+            page.board.moves_on_their_way = moves
+                .into_iter()
+                .filter(|(_, sent)| *sent == project)
+                .map(|(ticket, _)| ticket)
+                .collect();
+        }
+    }
+
+    /// A sign-in sent while a sign-out waits for the server waits for it
+    /// too: the answer of the sign-out clears the session cookie, and
+    /// arriving last it would clear the one the sign-in just set.
+    fn hold_sign_in(&mut self, commands: Vec<Command>) -> Vec<Command> {
+        if self.closing.is_none() && self.signing_out.is_none() {
+            return commands;
+        }
+        let (held, sent): (Vec<_>, Vec<_>) = commands
+            .into_iter()
+            .partition(|command| matches!(command, Command::LogIn { .. }));
+        if let Some(command) = held.into_iter().last() {
+            self.held_sign_in = Some(command);
+        }
+        sent
+    }
+
+    fn apply(&mut self, msg: Msg) -> Vec<Command> {
+        match msg {
+            Msg::Navigate(route) => {
+                self.sign_out_failed = false;
+                if let Some(commands) = self.switch_tab(&route) {
+                    self.route = route;
+                    return commands;
+                }
+                self.route = route;
+                self.enter()
+            }
+            // Only the words change: the screen and what it holds stay,
+            // and nothing is asked of the server (D35).
+            Msg::LanguageChosen(language) if language == self.language => Vec::new(),
+            Msg::LanguageChosen(language) => {
+                self.language = language;
+                vec![Command::RememberLanguage(language)]
+            }
+            Msg::ServerLoaded(answer) => self.server_loaded(answer),
+            Msg::EntryChanged(field, value) => self.entry_changed(field, value),
+            Msg::EntrySubmitted => self.entry_submitted(),
+            Msg::Founded(ticket, answer) | Msg::Registered(ticket, answer) => {
+                self.account_created(ticket, answer)
+            }
+            Msg::PasswordReset(ticket, answer) => self.password_reset(ticket, answer),
+            Msg::LogOutPressed => self.log_out(),
+            Msg::LoggedOut(ticket, answer) => self.signed_out(ticket, answer),
+            Msg::ReloadCodePressed => self.reload_code(),
+            Msg::SessionsLoaded(ticket, answer) => self.sessions_loaded(ticket, answer),
+            Msg::CloseSessionPressed(session) => self.close_session(session),
+            Msg::SessionClosed(ticket, answer) => self.session_closed(ticket, answer),
+            Msg::PasswordTyped(field, value) => self.password_typed(field, value),
+            Msg::ChangePasswordPressed => self.change_password(),
+            Msg::PasswordSaved(ticket, answer) => self.password_saved(ticket, answer),
+            Msg::MembersLoaded(ticket, answer) => self.members_loaded(ticket, answer),
+            Msg::TeamCodeLoaded(ticket, answer) => self.team_code_loaded(ticket, answer),
+            Msg::MemberFilterChosen(filter) => {
+                if let Screen::Organization(page) = &mut self.screen {
+                    page.filter = filter;
+                }
+                Vec::new()
+            }
+            Msg::ExpelPressed(username) => self.open_expel(username),
+            Msg::ReadmitPressed(username) => self.readmit(username),
+            Msg::ResetCodePressed(username) => self.open_reset_code(username),
+            Msg::RegenerateTeamCodePressed => self.open_regenerate_team_code(),
+            Msg::Expelled(ticket, answer) => self.expelled(ticket, answer),
+            Msg::Readmitted(ticket, answer) => self.readmitted(ticket, answer),
+            Msg::ResetCodeIssued(ticket, answer) => self.reset_code_issued(ticket, answer),
+            Msg::TeamCodeRegenerated(ticket, answer) => self.team_code_regenerated(ticket, answer),
+            Msg::CopyPressed(target) => self.copy(target),
+            Msg::Copied(target, text, copied) => {
+                // Only if the code copied is still the one on screen: a code
+                // regenerated meanwhile was not copied.
+                if copied && self.copy_text(target).as_deref() == Some(text.as_str()) {
+                    match &mut self.screen {
+                        Screen::Organization(page) => page.copied = Some(target),
+                        Screen::Project(ProjectView::Loaded(page)) => page.copied = Some(target),
+                        _ => {}
+                    }
+                }
+                Vec::new()
+            }
+            Msg::ProjectMembersLoaded(ticket, answer) => {
+                self.project_members_loaded(ticket, answer)
+            }
+            Msg::ProjectCodeLoaded(ticket, answer) => self.project_code_loaded(ticket, answer),
+            Msg::ProjectCodeRegenerated(ticket, answer) => {
+                self.project_code_regenerated(ticket, answer)
+            }
+            Msg::AddMemberPressed => self.open_add_member(),
+            Msg::CandidateChosen(account) => {
+                if let Some(ProjectDialog::Add { chosen, .. }) = self.project_dialog_mut() {
+                    *chosen = Some(account);
+                }
+                Vec::new()
+            }
+            Msg::NewMemberRoleChosen(new_role) => {
+                if let Some(ProjectDialog::Add { role, .. }) = self.project_dialog_mut() {
+                    *role = new_role;
+                }
+                Vec::new()
+            }
+            Msg::RoleChosen(account, role) => self.choose_role(account, role),
+            Msg::RemoveMemberPressed(account) => self.open_remove_member(account),
+            Msg::RegenerateProjectCodePressed => self.open_regenerate_project_code(),
+            Msg::MemberAdded(ticket, answer) => self.member_added(ticket, answer),
+            Msg::RoleSaved(ticket, answer) => self.role_saved(ticket, answer),
+            Msg::MemberRemoved(ticket, answer) => self.member_removed(ticket, answer),
+            Msg::DialogConfirmed => self.confirm_dialog(),
+            Msg::ColumnMenuOpened(status) => self.open_column_menu(status),
+            Msg::ColumnMenuClosed => {
+                if let Some(board) = self.board_mut() {
+                    board.menu = None;
+                }
+                Vec::new()
+            }
+            Msg::AddStatusPressed => self.open_new_status(),
+            Msg::NewStatusNameTyped(name) => {
+                if let Some(form) = self.board_mut().and_then(|board| board.adding.as_mut()) {
+                    form.name = name;
+                    form.error = None;
+                }
+                Vec::new()
+            }
+            Msg::NewStatusGroupChosen(group) => {
+                if let Some(form) = self.board_mut().and_then(|board| board.adding.as_mut()) {
+                    form.group = group;
+                }
+                Vec::new()
+            }
+            Msg::NewStatusSubmitted => self.add_status(),
+            Msg::NewStatusCancelled => {
+                if let Some(board) = self.board_mut()
+                    && !board.adding.as_ref().is_some_and(|form| form.is_sending())
+                {
+                    board.adding = None;
+                }
+                Vec::new()
+            }
+            Msg::RenamePressed(status) => self.start_renaming(status),
+            Msg::RenameTyped(name) => {
+                if let Some(renaming) = self.board_mut().and_then(|board| board.renaming.as_mut()) {
+                    renaming.name = name;
+                    renaming.error = None;
+                }
+                Vec::new()
+            }
+            Msg::RenameSaved => self.save_name(),
+            Msg::RenameCancelled => {
+                if let Some(board) = self.board_mut()
+                    && !board
+                        .renaming
+                        .as_ref()
+                        .is_some_and(|renaming| renaming.is_sending())
+                {
+                    board.renaming = None;
+                }
+                Vec::new()
+            }
+            Msg::ColumnDropped { status, before } => self.drop_column(status, before),
+            Msg::MoveLeftPressed(status) => self.move_column(status, false),
+            Msg::MoveRightPressed(status) => self.move_column(status, true),
+            Msg::GroupChosen(status, group) => self.regroup(status, group),
+            Msg::MakeDefaultDonePressed(status) => self.make_default_done(status),
+            Msg::RemoveColumnPressed(status) => self.open_remove_column(status),
+            Msg::FinishRemovalPressed(status) => self.finish_removal(status),
+            Msg::Waited(ticket) => self.waited(ticket),
+            Msg::WorkflowLoaded(ticket, answer) => self.workflow_loaded(ticket, answer),
+            Msg::WorkflowChanged(ticket, answer) => self.workflow_changed(ticket, answer),
+            Msg::IssuesLoaded(ticket, answer) => self.issues_loaded(ticket, answer),
+            Msg::IssueCreated(ticket, answer) => self.issue_created(ticket, answer),
+            Msg::RetryIssuesPressed => self.load_issues(),
+            Msg::NewIssuePressed => self.open_new_issue(),
+            Msg::NewIssueTypeChosen(issue_type) => self.choose_issue_type(issue_type),
+            Msg::NewIssueTitleTyped(title) => self.edit_new_issue(|form| {
+                form.title = title;
+                form.title_error = None;
+            }),
+            Msg::NewIssueDescriptionTyped(description) => {
+                self.edit_new_issue(|form| form.description = description)
+            }
+            Msg::NewIssueParentChosen(parent) => self.edit_new_issue(|form| {
+                form.parent = parent;
+                form.parent_error = None;
+            }),
+            Msg::NewIssueSubmitted => self.submit_new_issue(),
+            Msg::NewIssueCancelled => self.close_new_issue(),
+            Msg::IssueOpened(issue) => self.open_issue_panel(issue),
+            Msg::IssuePanelClosed => self.close_issue_panel(),
+            Msg::IssueEditPressed => self.start_editing_issue(),
+            Msg::IssueEditCancelled => self.cancel_editing_issue(),
+            Msg::IssueTitleTyped(title) => self.edit_issue_form(|form| {
+                form.title = title;
+                form.error = None;
+            }),
+            Msg::IssueDescriptionTyped(description) => {
+                self.edit_issue_form(|form| form.description = description)
+            }
+            Msg::IssueAssigneeChosen(assignee) => self.edit_issue_form(|form| {
+                form.assignee = assignee;
+                form.error = None;
+            }),
+            Msg::IssuePriorityChosen(priority) => {
+                self.edit_issue_form(|form| form.priority = priority)
+            }
+            Msg::IssuePointsTyped(points) => self.edit_issue_form(|form| {
+                form.points = points;
+                form.error = None;
+            }),
+            Msg::IssueParentChosen(parent) => self.edit_issue_form(|form| {
+                form.parent = parent;
+                form.error = None;
+            }),
+            Msg::IssueLabelsTyped(labels) => self.edit_issue_form(|form| {
+                form.labels = labels;
+                form.error = None;
+            }),
+            Msg::IssueStartDateTyped(date) => self.edit_issue_form(|form| {
+                form.start_date = date;
+                form.error = None;
+            }),
+            Msg::IssueDueDateTyped(date) => self.edit_issue_form(|form| {
+                form.due_date = date;
+                form.error = None;
+            }),
+            Msg::IssueSprintChosen(sprint) => self.edit_issue_form(|form| {
+                form.sprint = sprint;
+                form.error = None;
+            }),
+            Msg::BoardScopeChosen(scope) => {
+                if let Some(board) = self.board_mut() {
+                    board.scope = scope;
+                }
+                Vec::new()
+            }
+            Msg::IssueEditSubmitted => self.submit_issue_edit(),
+            Msg::IssueEdited(ticket, answer) => self.issue_edited(ticket, answer),
+            Msg::IssueStatusChosen(status) => self.move_issue(status),
+            Msg::IssueMoved(ticket, answer) => self.issue_moved(ticket, answer),
+            Msg::CardDropped { issue, to, gap } => self.drop_card(issue, to, gap),
+            Msg::BacklogRowDropped { issue, gap } => self.drop_backlog_row(issue, gap),
+            Msg::BacklogMoveUpPressed(issue) => self.move_backlog_row(issue, false),
+            Msg::BacklogMoveDownPressed(issue) => self.move_backlog_row(issue, true),
+            Msg::MoveUpPressed => self.move_issue_within(false),
+            Msg::MoveDownPressed => self.move_issue_within(true),
+            Msg::IssueDeletePressed => self.ask_to_delete_issue(),
+            Msg::IssueDeleteCancelled => self.cancel_issue_deletion(),
+            Msg::IssueDeleteConfirmed => self.delete_issue(),
+            Msg::IssueDeleted(ticket, answer) => self.issue_deleted(ticket, answer),
+            Msg::IssueCommentTyped(text) => self.type_issue_comment(text),
+            Msg::IssueCommentSubmitted => self.submit_issue_comment(),
+            Msg::RetryCommentsPressed => self.load_issue_comments(),
+            Msg::IssueCommentsLoaded(ticket, answer) => self.issue_comments_loaded(ticket, answer),
+            Msg::IssueCommentAdded(ticket, answer) => self.issue_comment_added(ticket, answer),
+            Msg::IssueWatchToggled => self.toggle_issue_watch(),
+            Msg::RetryWatchersPressed => self.load_issue_watchers(),
+            Msg::IssueWatchersLoaded(ticket, answer) => self.issue_watchers_loaded(ticket, answer),
+            Msg::IssueWatchSaved(ticket, answer) => self.issue_watch_saved(ticket, answer),
+            Msg::IssuePanelTabSelected(tab) => self.select_issue_panel_tab(tab),
+            Msg::RetryIssueHistoryPressed => self.load_issue_history(),
+            Msg::LoadMoreHistoryPressed => self.load_more_issue_history(),
+            Msg::IssueHistoryLoaded(ticket, answer) => self.issue_history_loaded(ticket, answer),
+            Msg::RetrySprintsPressed => self.load_sprints(),
+            Msg::NewSprintPressed => self.open_new_sprint(),
+            Msg::EditSprintPressed(sprint) => self.open_edit_sprint(&sprint),
+            Msg::StartSprintPressed(sprint) => self.open_start_sprint(&sprint),
+            Msg::SprintStartConfirmed => self.start_sprint(),
+            Msg::SprintStartCancelled => self.close_sprint_start(),
+            Msg::CloseSprintPressed(sprint) => self.open_close_sprint(&sprint),
+            Msg::SprintCloseDestinationChosen(move_to) => self.choose_close_destination(move_to),
+            Msg::SprintCloseConfirmed => self.close_sprint(),
+            Msg::SprintCloseCancelled => self.cancel_close_sprint(),
+            Msg::SprintClosed(ticket, answer) => self.sprint_closed(ticket, answer),
+            Msg::SprintNameTyped(name) => self.edit_sprint_form(|form| {
+                form.name = name;
+                form.error = None;
+            }),
+            Msg::SprintGoalTyped(goal) => self.edit_sprint_form(|form| {
+                form.goal = goal;
+                form.error = None;
+            }),
+            Msg::SprintStartDateTyped(date) => self.edit_sprint_form(|form| {
+                form.start_date = date;
+                form.error = None;
+            }),
+            Msg::SprintEndDateTyped(date) => self.edit_sprint_form(|form| {
+                form.end_date = date;
+                form.error = None;
+            }),
+            Msg::SprintSubmitted => self.submit_sprint(),
+            Msg::SprintDateUnreadable => self.edit_sprint_form(|form| {
+                form.error = Some(SprintFormError::DateMalformed);
+            }),
+            Msg::SprintDialogClosed => self.close_sprint_dialog(),
+            Msg::SprintsLoaded(ticket, answer) => self.sprints_loaded(ticket, answer),
+            Msg::SprintCreated(ticket, answer) => self.sprint_created(ticket, answer),
+            Msg::SprintEdited(ticket, answer) => self.sprint_edited(ticket, answer),
+            Msg::SprintStarted(ticket, answer) => self.sprint_started(ticket, answer),
+            Msg::UsernameChanged(username) => {
+                if let Screen::Login(form) = &mut self.screen {
+                    form.username = username;
+                    if form.missing == Some(LoginField::Username) {
+                        form.missing = None;
+                    }
+                }
+                Vec::new()
+            }
+            Msg::PasswordChanged(password) => {
+                if let Screen::Login(form) = &mut self.screen {
+                    form.password = password;
+                    if form.missing == Some(LoginField::Password) {
+                        form.missing = None;
+                    }
+                }
+                Vec::new()
+            }
+            Msg::LogInPressed => self.log_in(),
+            Msg::LoggedIn(ticket, answer) => self.logged_in(ticket, answer),
+            Msg::MeLoaded(ticket, answer) => self.me_loaded(ticket, answer),
+            Msg::LastOpenedLoaded(project) => {
+                if let Screen::Projects(list) = &mut self.screen {
+                    list.last_opened.clone_from(&project);
+                }
+                self.last_opened = project;
+                Vec::new()
+            }
+            Msg::ProjectsLoaded(ticket, answer) => self.projects_loaded(ticket, answer),
+            Msg::FilterChosen(filter) => {
+                if let Screen::Projects(list) = &mut self.screen {
+                    list.filter = filter;
+                }
+                Vec::new()
+            }
+            Msg::RetryPressed => self.retry(),
+            Msg::OpenPressed(project) => self.update(Msg::Navigate(Route::Project(project))),
+            Msg::BackToLastOpenedPressed => {
+                let last = match &self.screen {
+                    Screen::Projects(list) => list.last_opened().map(|project| project.id.clone()),
+                    _ => None,
+                };
+                match last {
+                    Some(project) => self.update(Msg::Navigate(Route::Project(project))),
+                    None => Vec::new(),
+                }
+            }
+            Msg::ProjectOpened(ticket, answer) => self.project_opened(ticket, answer),
+            Msg::JoinPressed => {
+                self.open_dialog(Dialog::Join(JoinDialog::default()));
+                Vec::new()
+            }
+            Msg::JoinCodeChanged(code) => {
+                if let Some(dialog) = self.join_dialog_mut() {
+                    if !code.trim().is_empty() {
+                        dialog.missing = false;
+                    }
+                    dialog.code = code;
+                }
+                Vec::new()
+            }
+            Msg::JoinSubmitted => self.join(),
+            Msg::Joined(ticket, answer) => self.joined(ticket, answer),
+            Msg::CreatePressed => {
+                self.open_dialog(Dialog::Create(CreateDialog::default()));
+                Vec::new()
+            }
+            Msg::CreateNameChanged(name) => {
+                if let Some(dialog) = self.create_dialog_mut() {
+                    if !dialog.key_touched {
+                        let suggested = suggest_key(&name);
+                        // A new key answers an error about the old one.
+                        if suggested != dialog.key {
+                            dialog.key_error = None;
+                        }
+                        dialog.key = suggested;
+                    }
+                    dialog.name = name;
+                    dialog.name_error = None;
+                }
+                Vec::new()
+            }
+            Msg::CreateKeyChanged(key) => {
+                if let Some(dialog) = self.create_dialog_mut() {
+                    dialog.key = key.to_uppercase();
+                    dialog.key_touched = true;
+                    dialog.key_error = None;
+                }
+                Vec::new()
+            }
+            Msg::CreateSubmitted => self.create(),
+            Msg::Created(ticket, answer) => self.created(ticket, answer),
+            Msg::DialogClosed => {
+                self.close_page_dialog();
+                if let Screen::Projects(list) = &mut self.screen {
+                    // A request on its way keeps its dialog: its answer
+                    // belongs there.
+                    let sending = match &list.dialog {
+                        Some(Dialog::Join(dialog)) => dialog.is_sending(),
+                        Some(Dialog::Create(dialog)) => dialog.is_sending(),
+                        None => false,
+                    };
+                    if !sending {
+                        list.dialog = None;
+                    }
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    /// Shows the screen of the current route, as far as the session allows.
+    fn enter(&mut self) -> Vec<Command> {
+        self.opening = None;
+        // A new server only has the screen to found it (D36).
+        if self.founded == Some(false) {
+            self.route = Route::Setup;
+            if !matches!(&self.screen, Screen::Entry(form) if form.kind == EntryKind::Setup) {
+                self.screen = Screen::Entry(EntryForm::new(EntryKind::Setup));
+            }
+            return Vec::new();
+        }
+        let Some(session) = &self.session else {
+            match self.screen {
+                // Still finding out whether there is a session: the answer
+                // decides where to go.
+                Screen::Starting => {}
+                // Expelled: moving around changes nothing, and still opens
+                // no project.
+                Screen::NotInOrganization { .. } => {}
+                // Whether the server is new is still unknown (its answer
+                // failed): asked again, it may still lead to founding it.
+                _ if self.route == Route::Setup && self.founded.is_none() => {
+                    self.show_signed_out(None);
+                    return vec![Command::LoadServer];
+                }
+                _ => self.show_signed_out(None),
+            }
+            return Vec::new();
+        };
+        let organization = session.organization.id.clone();
+        match self.route.clone() {
+            // Signed in already: the entry screens lead to the projects.
+            Route::Login | Route::Setup | Route::Register | Route::PasswordReset => {
+                self.route = Route::Projects;
+                self.enter()
+            }
+            Route::Projects => {
+                let ticket = self.ticket();
+                self.screen = Screen::Projects(ProjectList {
+                    last_opened: self.last_opened.clone(),
+                    loading: Some(ticket),
+                    ..ProjectList::default()
+                });
+                vec![Command::ListProjects(ticket, organization)]
+            }
+            Route::Project(project)
+            | Route::ProjectMembers(project)
+            | Route::ProjectSprints(project)
+            | Route::ProjectBacklog(project) => {
+                let ticket = self.ticket();
+                self.opening = Some(ticket);
+                self.screen = Screen::Project(ProjectView::Loading(project.clone()));
+                vec![Command::OpenProject(ticket, organization, project)]
+            }
+            Route::Account => {
+                let ticket = self.ticket();
+                self.screen = Screen::Account(AccountPage {
+                    loading: Some(ticket),
+                    ..AccountPage::default()
+                });
+                vec![Command::LoadSessions(ticket)]
+            }
+            Route::Organization => {
+                let me = session.username.clone();
+                let role = session.organization.role;
+                self.screen = Screen::Organization(Box::new(OrganizationPage::new(me, role)));
+                self.load_organization()
+            }
+        }
+    }
+
+    /// Without a session: the entry screen of the route, or the login for
+    /// any other, keeping the route to go there once signed in.
+    fn show_signed_out(&mut self, notice: Option<LoginNotice>) {
+        let kind = match self.route {
+            Route::Register => Some(EntryKind::Register),
+            Route::PasswordReset => Some(EntryKind::PasswordReset),
+            _ => None,
+        };
+        if self.route == Route::Setup {
+            // The server already has its organization.
+            self.route = Route::Login;
+        }
+        match kind {
+            Some(kind) => {
+                if !matches!(&self.screen, Screen::Entry(form) if form.kind == kind) {
+                    self.screen = Screen::Entry(EntryForm::new(kind));
+                }
+            }
+            None => {
+                if notice.is_some() || !matches!(self.screen, Screen::Login(_)) {
+                    self.screen = Screen::Login(LoginForm {
+                        notice,
+                        ..LoginForm::default()
+                    });
+                }
+            }
+        }
+    }
+
+    fn log_in(&mut self) -> Vec<Command> {
+        let ticket = self.ticket();
+        let Screen::Login(form) = &mut self.screen else {
+            return Vec::new();
+        };
+        if form.is_sending() {
+            return Vec::new();
+        }
+        form.missing = if form.username.trim().is_empty() {
+            Some(LoginField::Username)
+        } else if form.password.is_empty() {
+            Some(LoginField::Password)
+        } else {
+            None
+        };
+        // Whether the server is new is still unknown (its answer failed):
+        // «Entrar» asks again, even with nothing typed, since on a new
+        // server nobody has an account yet.
+        let ask = self.founded.is_none();
+        if form.missing.is_some() {
+            return if ask {
+                vec![Command::LoadServer]
+            } else {
+                Vec::new()
+            };
+        }
+        form.pending = Some(ticket);
+        form.notice = None;
+        let mut commands = vec![Command::LogIn {
+            ticket,
+            username: form.username.trim().to_owned(),
+            password: form.password.clone(),
+            device: self.device.clone(),
+        }];
+        if ask {
+            commands.push(Command::LoadServer);
+        }
+        commands
+    }
+
+    fn logged_in(&mut self, ticket: Ticket, answer: Result<(), GatewayError>) -> Vec<Command> {
+        if answer.is_ok() && ticket.0 < self.signed_out_at {
+            // Sent before a sign-out the server confirmed, it set the
+            // cookie of a session the person left: it is closed rather
+            // than shown, so a shared browser does not open it again.
+            match &mut self.screen {
+                Screen::Login(form) if form.pending == Some(ticket) => form.pending = None,
+                Screen::Entry(form) if form.pending == Some(ticket) => form.pending = None,
+                _ => {}
+            }
+            return self.close_left_session();
+        }
+        let current = match &self.screen {
+            Screen::Entry(form) => form.pending == Some(ticket),
+            Screen::Login(form) => form.pending == Some(ticket),
+            _ => false,
+        };
+        if !current {
+            // A sign-in whose form is gone still set the session cookie:
+            // the interface finds out who the browser is signed in as, so
+            // it never shows a different person, or nobody, while the
+            // cookie opens a session.
+            return if answer.is_ok() {
+                vec![self.load_me(true)]
+            } else {
+                Vec::new()
+            };
+        }
+        // The sign-in of a new account (E1-1, E1-2) belongs to its form.
+        if matches!(self.screen, Screen::Entry(_)) {
+            return match answer {
+                Ok(()) => {
+                    self.route = Route::Projects;
+                    vec![self.load_me(true)]
+                }
+                Err(_) => {
+                    // The account exists: the login screen lets them in.
+                    self.route = Route::Login;
+                    self.screen = Screen::Login(LoginForm {
+                        notice: Some(LoginNotice::Unexpected),
+                        ..LoginForm::default()
+                    });
+                    Vec::new()
+                }
+            };
+        }
+        let Screen::Login(form) = &mut self.screen else {
+            return Vec::new();
+        };
+        match answer {
+            Ok(()) => {
+                if self.route.is_entry() {
+                    self.route = Route::Projects;
+                }
+                // The form keeps waiting until the session is known.
+                vec![self.load_me(true)]
+            }
+            Err(error) => {
+                form.pending = None;
+                form.notice = Some(match error.code() {
+                    // One notice for every refusal, so it never tells which
+                    // it was (D32).
+                    Some("invalid_credentials" | "too_many_attempts" | "too_many_requests") => {
+                        form.password.clear();
+                        LoginNotice::Generic
+                    }
+                    Some("server_busy") => LoginNotice::ServerBusy,
+                    _ => LoginNotice::Unexpected,
+                });
+                Vec::new()
+            }
+        }
+    }
+
+    /// Asks who is signed in; `after_sign_in` when a sign-in has just set
+    /// the session cookie.
+    pub(super) fn load_me(&mut self, after_sign_in: bool) -> Command {
+        let ticket = self.ticket();
+        self.loading_me = Some((ticket, after_sign_in));
+        Command::LoadMe(ticket)
+    }
+
+    fn me_loaded(&mut self, ticket: Ticket, answer: Result<Me, GatewayError>) -> Vec<Command> {
+        // An earlier question, overtaken by a newer one, would show who was
+        // signed in then, not who the cookie opens now.
+        let Some((asked, after_sign_in)) = self.loading_me else {
+            return Vec::new();
+        };
+        if asked != ticket {
+            return Vec::new();
+        }
+        self.loading_me = None;
+        let me = match answer {
+            Ok(me) => me,
+            Err(error) => {
+                let (notice, uncertain) = match error.code() {
+                    Some("invalid_session") => (None, false),
+                    _ => (Some(LoginNotice::Unexpected), true),
+                };
+                self.session = None;
+                // The cookie a sign-in just set may still open a session
+                // behind a screen that shows nobody: it is closed.
+                let close = if uncertain && after_sign_in {
+                    self.close_left_session()
+                } else {
+                    Vec::new()
+                };
+                if self.founded == Some(false) {
+                    let mut commands = self.enter();
+                    commands.extend(close);
+                    return commands;
+                }
+                self.show_signed_out(notice);
+                return close;
+            }
+        };
+        // One organization per server for now (E18): the first one the
+        // person can work in.
+        let Some(organization) = me
+            .organizations
+            .iter()
+            .find(|organization| !organization.expelled)
+            .cloned()
+        else {
+            self.session = None;
+            self.screen = match me.organizations.first() {
+                Some(organization) => Screen::NotInOrganization {
+                    organization: organization.name.clone(),
+                },
+                None => Screen::Login(LoginForm {
+                    notice: Some(LoginNotice::Unexpected),
+                    ..LoginForm::default()
+                }),
+            };
+            return Vec::new();
+        };
+        let load_last = Command::LoadLastOpened {
+            username: me.username.clone(),
+            organization: organization.id.clone(),
+        };
+        self.session_began = self.next_ticket;
+        // A failed sign-out was about the session this one replaces.
+        self.sign_out_failed = false;
+        self.session = Some(Session {
+            account_id: me.account_id,
+            username: me.username,
+            email: me.email,
+            organization,
+        });
+        let mut commands = vec![load_last];
+        commands.extend(self.enter());
+        commands
+    }
+
+    /// The session ended while in use (`invalid_session`): back to the
+    /// login screen, saying why.
+    /// Only an attempt of the current session can end it: a late answer
+    /// from one before a new sign-in leaves the new session alone.
+    fn ended(&mut self, ticket: Ticket, error: &GatewayError) -> bool {
+        if self.session.is_none()
+            || ticket.0 <= self.session_began
+            || error.code() != Some("invalid_session")
+        {
+            return false;
+        }
+        self.session = None;
+        self.last_opened = None;
+        self.opening = None;
+        self.signing_out = None;
+        // The screen it was sent from is replaced: nothing waits for it.
+        self.held_sign_in = None;
+        // A question asked before the attempt that found the session gone
+        // would bring it back.
+        self.forget_me_asked_before(ticket);
+        self.route = Route::Login;
+        self.screen = Screen::Login(LoginForm {
+            notice: Some(LoginNotice::SessionEnded),
+            ..LoginForm::default()
+        });
+        true
+    }
+
+    fn projects_loaded(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<Vec<ProjectSummary>, GatewayError>,
+    ) -> Vec<Command> {
+        // An older load, replaced by a newer one, changes nothing.
+        let current =
+            matches!(&self.screen, Screen::Projects(list) if list.loading == Some(ticket));
+        if !current {
+            return Vec::new();
+        }
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        if let Screen::Projects(list) = &mut self.screen {
+            list.loading = None;
+            list.status = match answer {
+                Ok(mut projects) => {
+                    projects.sort_by(|a, b| a.key.cmp(&b.key));
+                    ListStatus::Loaded(projects)
+                }
+                Err(_) => ListStatus::Failed,
+            };
+        }
+        Vec::new()
+    }
+
+    /// Loads the list again, replacing any load on its way.
+    fn reload_list(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        match &mut self.screen {
+            Screen::Projects(list) => {
+                list.loading = Some(ticket);
+                vec![Command::ListProjects(ticket, organization)]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn retry(&mut self) -> Vec<Command> {
+        if let Screen::Projects(list) = &mut self.screen
+            && list.status == ListStatus::Failed
+        {
+            list.status = ListStatus::Loading;
+            return self.reload_list();
+        }
+        if matches!(self.screen, Screen::Project(ProjectView::Failed(_))) {
+            return self.update(Msg::Navigate(self.route.clone()));
+        }
+        if let Some(commands) = self.retry_board() {
+            return commands;
+        }
+        self.retry_page()
+    }
+
+    fn project_opened(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<OpenedProject, GatewayError>,
+    ) -> Vec<Command> {
+        // An earlier attempt, even for the same project, changes nothing;
+        // the page may have asked for its project again.
+        if self.opening != Some(ticket) {
+            return self.project_refreshed(ticket, answer);
+        }
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let Screen::Project(ProjectView::Loading(project)) = &self.screen else {
+            return Vec::new();
+        };
+        let project = project.clone();
+        self.opening = None;
+        match answer {
+            Ok(opened) => {
+                let tab = self.route_tab();
+                self.screen =
+                    Screen::Project(ProjectView::Loaded(Box::new(ProjectPage::new(opened, tab))));
+                self.last_opened = Some(project.clone());
+                let mut commands = match &self.session {
+                    Some(session) => vec![Command::RememberLastOpened {
+                        username: session.username.clone(),
+                        organization: session.organization.id.clone(),
+                        project,
+                    }],
+                    None => Vec::new(),
+                };
+                commands.extend(self.load_tab());
+                commands
+            }
+            Err(error) => {
+                self.screen = Screen::Project(match error.code() {
+                    Some("project_not_found") => ProjectView::NotFound,
+                    _ => ProjectView::Failed(project),
+                });
+                Vec::new()
+            }
+        }
+    }
+
+    fn open_dialog(&mut self, dialog: Dialog) {
+        if let Screen::Projects(list) = &mut self.screen
+            && list.dialog.is_none()
+        {
+            list.dialog = Some(dialog);
+        }
+    }
+
+    fn join_dialog_mut(&mut self) -> Option<&mut JoinDialog> {
+        match &mut self.screen {
+            Screen::Projects(ProjectList {
+                dialog: Some(Dialog::Join(dialog)),
+                ..
+            }) => Some(dialog),
+            _ => None,
+        }
+    }
+
+    fn create_dialog_mut(&mut self) -> Option<&mut CreateDialog> {
+        match &mut self.screen {
+            Screen::Projects(ProjectList {
+                dialog: Some(Dialog::Create(dialog)),
+                ..
+            }) => Some(dialog),
+            _ => None,
+        }
+    }
+
+    fn organization(&self) -> Option<OrganizationId> {
+        self.session
+            .as_ref()
+            .map(|session| session.organization.id.clone())
+    }
+
+    fn join(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(dialog) = self.join_dialog_mut() else {
+            return Vec::new();
+        };
+        if dialog.is_sending() {
+            return Vec::new();
+        }
+        if dialog.code.trim().is_empty() {
+            dialog.missing = true;
+            return Vec::new();
+        }
+        dialog.pending = Some(ticket);
+        dialog.notice = None;
+        // As written: the server accepts lower case and no dashes (D33).
+        vec![Command::JoinProject(
+            ticket,
+            organization,
+            dialog.code.trim().to_owned(),
+        )]
+    }
+
+    fn joined(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<OpenedProject, GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        // Only the dialog that sent this attempt hears its answer; another
+        // one opened since keeps what the person wrote there.
+        let own = self
+            .join_dialog_mut()
+            .filter(|dialog| dialog.pending == Some(ticket));
+        match answer {
+            Ok(_) => {
+                if own.is_some()
+                    && let Screen::Projects(list) = &mut self.screen
+                {
+                    list.dialog = None;
+                }
+                // Joined either way: the list shows it.
+                self.reload_list()
+            }
+            Err(error) => {
+                let Some(dialog) = own else {
+                    return Vec::new();
+                };
+                dialog.pending = None;
+                let notice = match error.code() {
+                    Some("invalid_project_code") => JoinNotice::WrongCode,
+                    Some("already_project_member") => JoinNotice::AlreadyMember,
+                    Some("removed_from_project") => JoinNotice::Removed,
+                    _ => JoinNotice::Unexpected,
+                };
+                dialog.notice = Some(notice);
+                // A retry after an answer that got lost: the person is in,
+                // so the list must show it.
+                if notice == JoinNotice::AlreadyMember {
+                    return self.reload_list();
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    fn create(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let language = self.language;
+        let Some(dialog) = self.create_dialog_mut() else {
+            return Vec::new();
+        };
+        if dialog.is_sending() {
+            return Vec::new();
+        }
+        dialog.name_error = dialog.name.trim().is_empty().then_some(NameError::Missing);
+        dialog.key_error = dialog.key.trim().is_empty().then_some(KeyError::Missing);
+        if dialog.name_error.is_some() || dialog.key_error.is_some() {
+            return Vec::new();
+        }
+        dialog.pending = Some(ticket);
+        dialog.notice = None;
+        vec![Command::CreateProject(
+            ticket,
+            organization,
+            NewProject {
+                name: dialog.name.clone(),
+                key: dialog.key.clone(),
+                template: dialog.template,
+                language,
+            },
+        )]
+    }
+
+    fn created(&mut self, ticket: Ticket, answer: Result<ProjectId, GatewayError>) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let own = self
+            .create_dialog_mut()
+            .filter(|dialog| dialog.pending == Some(ticket));
+        let Some(dialog) = own else {
+            // The person moved on meanwhile: the new project only appears
+            // in the list, without taking them away from where they went.
+            return match answer {
+                Ok(_) if matches!(self.screen, Screen::Projects(_)) => self.reload_list(),
+                _ => Vec::new(),
+            };
+        };
+        match answer {
+            // Straight into the new project (D32).
+            Ok(project) => self.update(Msg::Navigate(Route::Project(project))),
+            Err(error) => {
+                dialog.pending = None;
+                match error.code() {
+                    Some("project_name_missing") => dialog.name_error = Some(NameError::Missing),
+                    Some("project_name_too_long") => {
+                        dialog.name_error = Some(NameError::TooLong);
+                    }
+                    Some("project_key_too_short") => dialog.key_error = Some(KeyError::TooShort),
+                    Some("project_key_too_long") => dialog.key_error = Some(KeyError::TooLong),
+                    Some("project_key_invalid_character") => {
+                        dialog.key_error = Some(KeyError::InvalidCharacter);
+                    }
+                    Some("project_key_starts_with_digit") => {
+                        dialog.key_error = Some(KeyError::StartsWithDigit);
+                    }
+                    Some("project_key_taken") => {
+                        dialog.key_error = Some(KeyError::Taken(dialog.key.trim().to_owned()));
+                    }
+                    _ => dialog.notice = Some(CreateNotice::Unexpected),
+                }
+                Vec::new()
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The answers that arrive late or out of order. The scenarios run every
+    //! command to its end before the next step; these cases need two calls
+    //! on their way at once.
+
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+    use crate::gateway::ProjectRole;
+
+    /// Answers the question of who is signed in that is on its way, or a
+    /// new one.
+    fn answer_me(app: &mut App, answer: Result<Me, GatewayError>) -> Vec<Command> {
+        let ticket = match app.loading_me {
+            Some((ticket, _)) => ticket,
+            None => match app.load_me(false) {
+                Command::LoadMe(ticket) => ticket,
+                _ => unreachable!(),
+            },
+        };
+        app.update(Msg::MeLoaded(ticket, answer))
+    }
+
+    fn organization() -> MyOrganization {
+        MyOrganization {
+            id: OrganizationId("org".to_owned()),
+            name: "Taller Norte".to_owned(),
+            role: crate::gateway::OrganizationRole::Member,
+            expelled: false,
+        }
+    }
+
+    fn project(id: &str, key: &str) -> ProjectSummary {
+        ProjectSummary {
+            id: ProjectId(id.to_owned()),
+            key: key.to_owned(),
+            name: key.to_owned(),
+            role: ProjectRole::Member,
+        }
+    }
+
+    fn opened(id: &str) -> OpenedProject {
+        OpenedProject {
+            id: ProjectId(id.to_owned()),
+            key: id.to_uppercase(),
+            name: id.to_owned(),
+            template: None,
+            role: ProjectRole::Member,
+        }
+    }
+
+    /// Signed in at `route`; answers the commands that leaves pending.
+    fn signed_in(route: Route) -> (App, Vec<Command>) {
+        let (mut app, _) = App::start("ceiba.test", route, Language::Spanish);
+        let commands = answer_me(
+            &mut app,
+            Ok(Me {
+                account_id: AccountId("lucia".to_owned()),
+                username: "lucia.m".to_owned(),
+                email: None,
+                organizations: vec![organization()],
+            }),
+        );
+        (app, commands)
+    }
+
+    fn list_ticket(commands: &[Command]) -> Ticket {
+        commands
+            .iter()
+            .find_map(|command| match command {
+                Command::ListProjects(ticket, _) => Some(*ticket),
+                _ => None,
+            })
+            .expect("no list was asked for")
+    }
+
+    fn list(app: &App) -> &ProjectList {
+        match app.screen() {
+            Screen::Projects(list) => list,
+            other => panic!("not on the list: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_older_load_of_the_list_does_not_replace_a_newer_one() {
+        let (mut app, commands) = signed_in(Route::Projects);
+        let first = list_ticket(&commands);
+        app.update(Msg::JoinPressed);
+        app.update(Msg::JoinCodeChanged("H4NP-7WQC-3MXE".to_owned()));
+        let join = app.update(Msg::JoinSubmitted);
+        let Command::JoinProject(ticket, ..) = join[0] else {
+            panic!("no join")
+        };
+        let reload = app.update(Msg::Joined(ticket, Ok(opened("cei"))));
+        let second = list_ticket(&reload);
+        app.update(Msg::ProjectsLoaded(second, Ok(vec![project("cei", "CEI")])));
+        // The first load answers last, without the joined project.
+        app.update(Msg::ProjectsLoaded(first, Ok(vec![])));
+        assert_eq!(list(&app).visible().len(), 1);
+    }
+
+    #[test]
+    fn an_earlier_attempt_to_open_the_same_project_does_not_count() {
+        let (mut app, _) = signed_in(Route::Projects);
+        let first = app.update(Msg::OpenPressed(ProjectId("a".to_owned())));
+        let Command::OpenProject(first, ..) = first[0] else {
+            panic!("no open")
+        };
+        app.update(Msg::Navigate(Route::Projects));
+        let second = app.update(Msg::OpenPressed(ProjectId("a".to_owned())));
+        let Command::OpenProject(second, ..) = second[0] else {
+            panic!("no open")
+        };
+        app.update(Msg::ProjectOpened(
+            first,
+            Err(GatewayError::Code("internal".to_owned())),
+        ));
+        app.update(Msg::ProjectOpened(second, Ok(opened("a"))));
+        match app.screen() {
+            Screen::Project(ProjectView::Loaded(page)) => assert_eq!(page.project(), &opened("a")),
+            other => panic!("expected the project, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_late_join_leaves_a_newer_create_dialog_alone() {
+        let (mut app, _) = signed_in(Route::Projects);
+        app.update(Msg::JoinPressed);
+        app.update(Msg::JoinCodeChanged("H4NP-7WQC-3MXE".to_owned()));
+        let join = app.update(Msg::JoinSubmitted);
+        let Command::JoinProject(ticket, ..) = join[0] else {
+            panic!("no join")
+        };
+        // The person leaves and comes back while the code is on its way.
+        app.update(Msg::Navigate(Route::Projects));
+        app.update(Msg::CreatePressed);
+        app.update(Msg::CreateNameChanged("Portal".to_owned()));
+        app.update(Msg::Joined(
+            ticket,
+            Err(GatewayError::Code("invalid_project_code".to_owned())),
+        ));
+        let dialog = app.create_dialog().expect("the create dialog closed");
+        assert_eq!(dialog.name(), "Portal");
+        app.update(Msg::Joined(ticket, Ok(opened("cei"))));
+        assert!(app.create_dialog().is_some());
+    }
+
+    #[test]
+    fn a_late_creation_does_not_take_the_person_away() {
+        let (mut app, _) = signed_in(Route::Projects);
+        app.update(Msg::CreatePressed);
+        app.update(Msg::CreateNameChanged("Portal".to_owned()));
+        let create = app.update(Msg::CreateSubmitted);
+        let Command::CreateProject(ticket, ..) = create[0] else {
+            panic!("no creation")
+        };
+        app.update(Msg::Navigate(Route::Project(ProjectId("b".to_owned()))));
+        app.update(Msg::Created(ticket, Ok(ProjectId("new".to_owned()))));
+        assert_eq!(app.route(), &Route::Project(ProjectId("b".to_owned())));
+    }
+
+    #[test]
+    fn already_a_member_reloads_the_list() {
+        let (mut app, _) = signed_in(Route::Projects);
+        app.update(Msg::JoinPressed);
+        app.update(Msg::JoinCodeChanged("H4NP-7WQC-3MXE".to_owned()));
+        let join = app.update(Msg::JoinSubmitted);
+        let Command::JoinProject(ticket, ..) = join[0] else {
+            panic!("no join")
+        };
+        let reload = app.update(Msg::Joined(
+            ticket,
+            Err(GatewayError::Code("already_project_member".to_owned())),
+        ));
+        list_ticket(&reload);
+        assert_eq!(
+            app.join_dialog().and_then(JoinDialog::notice),
+            Some(JoinNotice::AlreadyMember)
+        );
+    }
+
+    #[test]
+    fn moving_around_keeps_the_notice_of_an_expulsion() {
+        let (mut app, _) = App::start("ceiba.test", Route::Projects, Language::Spanish);
+        answer_me(
+            &mut app,
+            Ok(Me {
+                account_id: AccountId("lucia".to_owned()),
+                username: "lucia.m".to_owned(),
+                email: None,
+                organizations: vec![MyOrganization {
+                    expelled: true,
+                    ..organization()
+                }],
+            }),
+        );
+        let commands = app.update(Msg::Navigate(Route::Projects));
+        assert!(commands.is_empty());
+        assert!(matches!(app.screen(), Screen::NotInOrganization { .. }));
+    }
+
+    #[test]
+    fn a_late_answer_from_an_old_session_does_not_end_the_new_one() {
+        let (mut app, _) = signed_in(Route::Projects);
+        app.update(Msg::JoinPressed);
+        app.update(Msg::JoinCodeChanged("H4NP-7WQC-3MXE".to_owned()));
+        let join = app.update(Msg::JoinSubmitted);
+        let Command::JoinProject(old, ..) = join[0] else {
+            panic!("no join")
+        };
+        // Another call finds the session ended, and the person signs in
+        // again.
+        let list = app.update(Msg::Navigate(Route::Projects));
+        let ticket = list_ticket(&list);
+        app.update(Msg::ProjectsLoaded(
+            ticket,
+            Err(GatewayError::Code("invalid_session".to_owned())),
+        ));
+        assert!(app.session().is_none());
+        answer_me(
+            &mut app,
+            Ok(Me {
+                account_id: AccountId("lucia".to_owned()),
+                username: "lucia.m".to_owned(),
+                email: None,
+                organizations: vec![organization()],
+            }),
+        );
+        // The join of the old session answers now.
+        app.update(Msg::Joined(
+            old,
+            Err(GatewayError::Code("invalid_session".to_owned())),
+        ));
+        assert!(app.session().is_some(), "the new session was ended");
+    }
+
+    #[test]
+    fn a_late_no_from_the_server_does_not_undo_its_founding() {
+        // Asked twice while unknown: the first answer says founded, the
+        // second, older one says new.
+        let (mut app, _) = signed_in(Route::Projects);
+        app.update(Msg::ServerLoaded(Ok(true)));
+        app.update(Msg::ServerLoaded(Ok(false)));
+        assert_eq!(app.route(), &Route::Projects);
+        assert!(app.session().is_some());
+    }
+
+    #[test]
+    fn a_sign_in_left_behind_still_shows_who_is_signed_in() {
+        let (mut app, _) = App::start("ceiba.test", Route::Login, Language::Spanish);
+        app.update(Msg::ServerLoaded(Ok(true)));
+        answer_me(
+            &mut app,
+            Err(GatewayError::Code("invalid_session".to_owned())),
+        );
+        app.update(Msg::UsernameChanged("lucia.m".to_owned()));
+        app.update(Msg::PasswordChanged("Ceiba-2026!".to_owned()));
+        let sent = app.update(Msg::LogInPressed);
+        let Some(Command::LogIn { ticket: old, .. }) = sent.first() else {
+            panic!("no sign-in")
+        };
+        let old = *old;
+        // The person goes to sign up and back: a new, empty form.
+        app.update(Msg::Navigate(Route::Register));
+        app.update(Msg::Navigate(Route::Login));
+        // The first sign-in answers now: its cookie is in the browser.
+        let commands = app.update(Msg::LoggedIn(old, Ok(())));
+        assert!(matches!(commands.as_slice(), [Command::LoadMe(_)]));
+        // A refused one changes nothing.
+        let commands = app.update(Msg::LoggedIn(
+            old,
+            Err(GatewayError::Code("invalid_credentials".to_owned())),
+        ));
+        assert!(commands.is_empty());
+    }
+
+    fn me(username: &str) -> Me {
+        Me {
+            account_id: AccountId(username.to_owned()),
+            username: username.to_owned(),
+            email: None,
+            organizations: vec![organization()],
+        }
+    }
+
+    #[test]
+    fn an_older_answer_of_who_is_signed_in_does_not_replace_a_newer_one() {
+        let (mut app, _) = App::start("ceiba.test", Route::Login, Language::Spanish);
+        app.update(Msg::ServerLoaded(Ok(true)));
+        let Some((first, _)) = app.loading_me else {
+            panic!("nobody asked")
+        };
+        // A sign-in asks again before the first answer arrives.
+        let Command::LoadMe(second) = app.load_me(true) else {
+            panic!("no question")
+        };
+        app.update(Msg::MeLoaded(second, Ok(me("pedro.r"))));
+        app.update(Msg::MeLoaded(first, Ok(me("lucia.m"))));
+        assert_eq!(app.session().unwrap().username, "pedro.r");
+    }
+
+    #[test]
+    fn an_unknown_session_after_signing_in_is_closed() {
+        let (mut app, _) = App::start("ceiba.test", Route::Login, Language::Spanish);
+        app.update(Msg::ServerLoaded(Ok(true)));
+        answer_me(
+            &mut app,
+            Err(GatewayError::Code("invalid_session".to_owned())),
+        );
+        app.update(Msg::UsernameChanged("lucia.m".to_owned()));
+        app.update(Msg::PasswordChanged("Ceiba-2026!".to_owned()));
+        let sent = app.update(Msg::LogInPressed);
+        let Some(Command::LogIn { ticket, .. }) = sent.first() else {
+            panic!("no sign-in")
+        };
+        let asked = app.update(Msg::LoggedIn(*ticket, Ok(())));
+        let [Command::LoadMe(question)] = asked.as_slice() else {
+            panic!("did not ask who is signed in")
+        };
+        // The cookie is set, but who it opens cannot be told: the session
+        // is closed rather than left behind a screen that shows nobody.
+        let commands = app.update(Msg::MeLoaded(*question, Err(GatewayError::Unreachable)));
+        assert!(app.session().is_none());
+        assert!(matches!(commands.as_slice(), [Command::LogOut(_)]));
+    }
+
+    /// Signs in on the login screen and answers that who is signed in
+    /// cannot be told: the commands that answer carries.
+    fn sign_in_left_open(app: &mut App) -> Vec<Command> {
+        app.update(Msg::UsernameChanged("lucia.m".to_owned()));
+        app.update(Msg::PasswordChanged("Ceiba-2026!".to_owned()));
+        let sent = app.update(Msg::LogInPressed);
+        let Some(Command::LogIn { ticket, .. }) = sent.first() else {
+            panic!("no sign-in")
+        };
+        let asked = app.update(Msg::LoggedIn(*ticket, Ok(())));
+        let [Command::LoadMe(question)] = asked.as_slice() else {
+            panic!("did not ask who is signed in")
+        };
+        app.update(Msg::MeLoaded(*question, Err(GatewayError::Unreachable)))
+    }
+
+    fn signed_out_app() -> App {
+        let (mut app, _) = App::start("ceiba.test", Route::Login, Language::Spanish);
+        app.update(Msg::ServerLoaded(Ok(true)));
+        answer_me(
+            &mut app,
+            Err(GatewayError::Code("invalid_session".to_owned())),
+        );
+        app
+    }
+
+    #[test]
+    fn a_confirmed_close_of_the_session_left_open_keeps_the_login_screen() {
+        let mut app = signed_out_app();
+        let [Command::LogOut(close)] = sign_in_left_open(&mut app)[..] else {
+            panic!("the session was not closed")
+        };
+        let notice = app.screen().clone();
+        assert!(app.update(Msg::LoggedOut(close, Ok(()))).is_empty());
+        assert!(!app.sign_out_failed());
+        assert!(app.session().is_none());
+        // The notice of why nobody is signed in stays.
+        assert_eq!(app.screen(), &notice);
+    }
+
+    #[test]
+    fn a_failed_close_of_the_session_left_open_says_so_and_tries_again() {
+        let mut app = signed_out_app();
+        let [Command::LogOut(close)] = sign_in_left_open(&mut app)[..] else {
+            panic!("the session was not closed")
+        };
+        app.update(Msg::LoggedOut(close, Err(GatewayError::Unreachable)));
+        assert!(app.sign_out_failed());
+        assert!(app.session().is_none());
+        let again = app.update(Msg::LogOutPressed);
+        let [Command::LogOut(retry)] = again[..] else {
+            panic!("did not try again")
+        };
+        // A second press while the server answers only races it.
+        assert!(app.update(Msg::LogOutPressed).is_empty());
+        app.update(Msg::LoggedOut(retry, Ok(())));
+        assert!(!app.sign_out_failed());
+        assert!(matches!(app.screen(), Screen::Login(_)));
+    }
+
+    #[test]
+    fn a_new_sign_in_makes_a_failed_close_of_an_older_session_moot() {
+        let mut app = signed_out_app();
+        let [Command::LogOut(close)] = sign_in_left_open(&mut app)[..] else {
+            panic!("the session was not closed")
+        };
+        answer_me(&mut app, Ok(me("lucia.m")));
+        app.update(Msg::LoggedOut(close, Err(GatewayError::Unreachable)));
+        assert!(!app.sign_out_failed());
+        assert_eq!(app.session().unwrap().username, "lucia.m");
+    }
+
+    #[test]
+    fn who_was_signed_in_before_a_confirmed_sign_out_does_not_come_back() {
+        let (mut app, _) = signed_in(Route::Projects);
+        // A sign-in whose form is gone asks who the cookie opens.
+        let Command::LoadMe(question) = app.load_me(true) else {
+            panic!("no question")
+        };
+        let [Command::LogOut(out)] = app.update(Msg::LogOutPressed)[..] else {
+            panic!("no sign-out")
+        };
+        app.update(Msg::LoggedOut(out, Ok(())));
+        app.update(Msg::MeLoaded(question, Ok(me("pedro.r"))));
+        assert!(app.session().is_none());
+        assert!(matches!(app.screen(), Screen::Login(_)));
+    }
+
+    #[test]
+    fn a_sign_in_waits_for_the_close_of_the_session_left_open() {
+        let mut app = signed_out_app();
+        let [Command::LogOut(close)] = sign_in_left_open(&mut app)[..] else {
+            panic!("the session was not closed")
+        };
+        app.update(Msg::UsernameChanged("lucia.m".to_owned()));
+        app.update(Msg::PasswordChanged("Ceiba-2026!".to_owned()));
+        // Sent now, the answer of the close could clear its cookie.
+        assert!(app.update(Msg::LogInPressed).is_empty());
+        assert!(matches!(app.screen(), Screen::Login(form) if form.is_sending()));
+        let after = app.update(Msg::LoggedOut(close, Ok(())));
+        let [Command::LogIn { ticket, .. }] = after[..] else {
+            panic!("the sign-in did not go")
+        };
+        // Sent after the close, its session is the one to show.
+        let asked = app.update(Msg::LoggedIn(ticket, Ok(())));
+        assert!(matches!(asked.as_slice(), [Command::LoadMe(_)]));
+    }
+
+    #[test]
+    fn a_sign_in_answered_after_a_confirmed_sign_out_is_closed_not_shown() {
+        let (mut app, _) = App::start("ceiba.test", Route::Login, Language::Spanish);
+        app.update(Msg::ServerLoaded(Ok(true)));
+        answer_me(
+            &mut app,
+            Err(GatewayError::Code("invalid_session".to_owned())),
+        );
+        // A's sign-in is sent, and its form left for «Registrarse».
+        app.update(Msg::UsernameChanged("lucia.m".to_owned()));
+        app.update(Msg::PasswordChanged("Ceiba-2026!".to_owned()));
+        let sent = app.update(Msg::LogInPressed);
+        let Some(Command::LogIn { ticket: late, .. }) = sent.first() else {
+            panic!("no sign-in")
+        };
+        let late = *late;
+        // Meanwhile B is signed in, and signs out.
+        answer_me(&mut app, Ok(me("pedro.r")));
+        let [Command::LogOut(out)] = app.update(Msg::LogOutPressed)[..] else {
+            panic!("no sign-out")
+        };
+        app.update(Msg::LoggedOut(out, Ok(())));
+        // A's answer arrives last: the cookie it set is closed.
+        let commands = app.update(Msg::LoggedIn(late, Ok(())));
+        let [Command::LogOut(close)] = commands[..] else {
+            panic!("the late session was not closed")
+        };
+        assert!(app.session().is_none());
+        app.update(Msg::LoggedOut(close, Ok(())));
+        assert!(app.session().is_none());
+        assert!(!app.sign_out_failed());
+    }
+
+    #[test]
+    fn who_is_signed_in_is_asked_again_after_a_confirmed_sign_out() {
+        let (mut app, _) = signed_in(Route::Projects);
+        let [Command::LogOut(out)] = app.update(Msg::LogOutPressed)[..] else {
+            panic!("no sign-out")
+        };
+        // A sign-in whose form is gone asks while the sign-out waits.
+        let Command::LoadMe(during) = app.load_me(true) else {
+            panic!("no question")
+        };
+        let after = app.update(Msg::LoggedOut(out, Ok(())));
+        let [Command::LoadMe(again)] = after[..] else {
+            panic!("did not ask again")
+        };
+        // What was seen before the sign-out does not bring it back.
+        app.update(Msg::MeLoaded(during, Ok(me("lucia.m"))));
+        assert!(app.session().is_none());
+        app.update(Msg::MeLoaded(
+            again,
+            Err(GatewayError::Code("invalid_session".to_owned())),
+        ));
+        assert!(app.session().is_none());
+        assert!(matches!(app.screen(), Screen::Login(_)));
+    }
+
+    #[test]
+    fn who_was_signed_in_before_the_session_ended_does_not_come_back() {
+        let (mut app, _) = signed_in(Route::Projects);
+        let Command::LoadMe(question) = app.load_me(true) else {
+            panic!("no question")
+        };
+        let list = app.update(Msg::Navigate(Route::Projects));
+        app.update(Msg::ProjectsLoaded(
+            list_ticket(&list),
+            Err(GatewayError::Code("invalid_session".to_owned())),
+        ));
+        assert!(app.session().is_none());
+        app.update(Msg::MeLoaded(question, Ok(me("pedro.r"))));
+        assert!(app.session().is_none());
+    }
+
+    #[test]
+    fn a_new_suggestion_clears_the_error_of_the_old_key() {
+        let (mut app, _) = signed_in(Route::Projects);
+        app.update(Msg::CreatePressed);
+        app.update(Msg::CreateNameChanged("Portal".to_owned()));
+        let create = app.update(Msg::CreateSubmitted);
+        let Command::CreateProject(ticket, ..) = create[0] else {
+            panic!("no creation")
+        };
+        app.update(Msg::Created(
+            ticket,
+            Err(GatewayError::Code("project_key_taken".to_owned())),
+        ));
+        app.update(Msg::CreateNameChanged("Portal ".to_owned()));
+        assert!(app.create_dialog().unwrap().key_error().is_some());
+        app.update(Msg::CreateNameChanged("Clientes".to_owned()));
+        assert_eq!(app.create_dialog().unwrap().key(), "CLI");
+        assert_eq!(app.create_dialog().unwrap().key_error(), None);
+    }
+}

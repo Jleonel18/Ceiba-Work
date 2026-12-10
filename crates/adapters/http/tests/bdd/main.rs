@@ -1,0 +1,211 @@
+//! Acceptance tests (BDD) of the HTTP adapter.
+//!
+//! Runs every Gherkin scenario under `tests/features/` against the real
+//! router, with real HTTP requests and in-memory adapters instead of a
+//! database. Requests go through the router as a service, without opening
+//! a port.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod backlog;
+mod comments;
+mod mvp;
+mod steps;
+mod support;
+mod watchers;
+
+use std::collections::HashMap;
+use std::fmt;
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::http::HeaderMap;
+use ceiba_http::HttpConfig;
+use cucumber::World;
+use support::TestPorts;
+
+/// A browser of the scenario: a cookie jar with the session cookie it was
+/// given.
+#[derive(Debug, Default, Clone)]
+pub struct Browser {
+    /// The value of the last session cookie the server gave it. It stays
+    /// after the server tells the browser to delete the cookie, so a step
+    /// can replay it and prove it no longer works.
+    pub token: Option<String>,
+    /// Whether the server told it to delete the cookie: then it no longer
+    /// sends it.
+    pub cookie_deleted: bool,
+    /// The session it started, as the server named it.
+    pub session_id: Option<String>,
+    /// The address its requests come from, when the scenario names one.
+    pub address: Option<IpAddr>,
+    /// The mark of known device the server gave it (E1-11), with the path
+    /// of its cookie: it only goes with the requests below that path.
+    pub device: Option<DeviceCookie>,
+}
+
+/// The device cookie a browser keeps.
+#[derive(Debug, Clone)]
+pub struct DeviceCookie {
+    pub value: String,
+    pub path: String,
+}
+
+impl Browser {
+    /// The cookie it sends with its requests, if it has one.
+    pub fn cookie(&self) -> Option<&str> {
+        self.token.as_deref().filter(|_| !self.cookie_deleted)
+    }
+
+    /// The device cookie it sends to `path`, if it has one whose path
+    /// covers it (RFC 6265, 5.1.4).
+    pub fn device_cookie_for(&self, path: &str) -> Option<&str> {
+        let device = self.device.as_ref()?;
+        let covered = path == device.path
+            || path
+                .strip_prefix(device.path.as_str())
+                .is_some_and(|rest| device.path.ends_with('/') || rest.starts_with('/'));
+        covered.then_some(device.value.as_str())
+    }
+}
+
+/// What the server answered to one request.
+#[derive(Debug, Clone)]
+pub struct Answer {
+    pub status: u16,
+    pub headers: HeaderMap,
+    /// The body as it was sent.
+    pub text: String,
+    /// The body, when it is JSON.
+    pub json: Option<serde_json::Value>,
+}
+
+/// State shared by the steps of one scenario. Cucumber builds a fresh one
+/// per scenario, so scenarios never leak state into each other.
+#[derive(World)]
+#[world(init = Self::new)]
+pub struct HttpWorld {
+    pub ports: Arc<TestPorts>,
+    /// The configuration `app` was built with, so a step can rebuild it
+    /// with another limit on the same storage.
+    pub config: HttpConfig,
+    pub app: Router,
+    /// Details the router handed to whoever runs the server.
+    pub internal_errors: Arc<Mutex<Vec<String>>>,
+    pub browsers: HashMap<String, Browser>,
+    /// The answer to the last request of a step.
+    pub last: Option<Answer>,
+    /// The answers to the requests a step sent at the same time, or one
+    /// after another in a batch.
+    pub simultaneous: Vec<Answer>,
+    /// Requests still waiting for their answer, held inside a password
+    /// check.
+    pub in_flight: Vec<tokio::task::JoinHandle<Answer>>,
+    /// The organization the scenario is about, as the API names it.
+    pub organization: Option<String>,
+    /// The last one-time code to reset a password the API handed out.
+    pub reset_code: Option<String>,
+    /// The identifier the API gave each project the scenario created, by
+    /// key: the routes of projects carry identifiers, not keys (D30).
+    pub projects: HashMap<String, String>,
+    /// The identifier the API gave each issue the scenario created, by key
+    /// (D43).
+    pub issue_ids: HashMap<String, String>,
+    /// The rank each issue had when the scenario noted it, by key (E5-4).
+    pub ranks: HashMap<String, String>,
+    /// The identifier the API gave each sprint the scenario created, by
+    /// name (E6-1).
+    pub sprint_ids: HashMap<String, String>,
+    /// The identifiers of the history entries of the pages read so far
+    /// (E4-7, D50).
+    pub history_seen: Vec<String>,
+}
+
+/// More password checks at once than any scenario sends.
+const UNLIMITED_PASSWORD_CHECKS: usize = 1024;
+
+impl HttpWorld {
+    fn new() -> Self {
+        let ports = Arc::new(TestPorts::default());
+        let internal_errors = Arc::new(Mutex::new(Vec::new()));
+        let reported = Arc::clone(&internal_errors);
+        let config = HttpConfig {
+            on_internal_error: Arc::new(move |detail: &str| {
+                reported.lock().unwrap().push(detail.to_owned());
+            }),
+            // The default is the machine's parallelism, so a scenario that
+            // sends many logins at once would meet a different limit on
+            // each machine (on 4 cores, 21 at once get `server_busy`).
+            // Only the scenarios that say so ("comprueba como mucho N
+            // contraseñas a la vez") limit the checks.
+            max_password_checks: UNLIMITED_PASSWORD_CHECKS,
+            ..HttpConfig::default()
+        };
+        Self {
+            app: ceiba_http::router(Arc::clone(&ports), config.clone()),
+            config,
+            ports,
+            internal_errors,
+            browsers: HashMap::new(),
+            last: None,
+            simultaneous: Vec::new(),
+            in_flight: Vec::new(),
+            organization: None,
+            reset_code: None,
+            projects: HashMap::new(),
+            issue_ids: HashMap::new(),
+            ranks: HashMap::new(),
+            sprint_ids: HashMap::new(),
+            history_seen: Vec::new(),
+        }
+    }
+
+    /// Rebuilds the router with `config`, on the same storage. The limits
+    /// of the router start again.
+    pub fn reconfigure(&mut self, config: HttpConfig) {
+        self.app = ceiba_http::router(Arc::clone(&self.ports), config.clone());
+        self.config = config;
+    }
+}
+
+/// No scenario leaves a password check held behind it, even one that
+/// failed half way: a held check blocks a thread.
+impl Drop for HttpWorld {
+    fn drop(&mut self) {
+        self.ports.hasher.open();
+    }
+}
+
+impl fmt::Debug for HttpWorld {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HttpWorld")
+            .field("browsers", &self.browsers)
+            .field("last", &self.last)
+            .field("simultaneous", &self.simultaneous)
+            .field("organization", &self.organization)
+            .finish_non_exhaustive()
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    HttpWorld::cucumber()
+        // A step without a definition is a failure, not a silent skip.
+        .fail_on_skipped()
+        // `@pendiente`: scenarios written before the part of the story that
+        // makes them pass (BDD, CLAUDE.md); that part removes the tag.
+        .filter_run_and_exit(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features"),
+            |feature, rule, scenario| {
+                !feature
+                    .tags
+                    .iter()
+                    .chain(rule.iter().flat_map(|rule| &rule.tags))
+                    .chain(&scenario.tags)
+                    .any(|tag| tag == "pendiente")
+            },
+        )
+        .await;
+}

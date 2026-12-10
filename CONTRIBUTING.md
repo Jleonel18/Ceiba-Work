@@ -1,0 +1,171 @@
+English · [Español](CONTRIBUTING.es.md)
+
+# Contributing to Ceiba Work
+
+A guide for whoever joins the team. Before writing code, read in this order:
+
+1. [docs/decisions.md](docs/decisions.md) — what was decided and why.
+2. [docs/architecture.md](docs/architecture.md) — how the system is organized.
+3. [docs/domain.md](docs/domain.md) — the vocabulary and the business rules.
+4. [docs/data-model.md](docs/data-model.md) — the tables.
+
+The user stories are in Notion, on the “Historias de Usuario” page (in Spanish). Each one has an ID (`E4-1`) that is used in branches, commits and pull requests.
+
+## Branches
+
+| Branch                       | What for                                                                         | Who writes to it                                                   |
+| ---------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `main`                       | What is released and stable. Every commit is a deliverable version.              | Nobody directly; it only receives `develop` when a release closes. |
+| `develop`                    | Integration of the sprint's finished work.                                       | Nobody directly; it only receives pull requests.                   |
+| `feature/<ID>-<descripcion>` | One user story.                                                                  | Whoever takes the story.                                           |
+| `fix/<descripcion>`          | Fix for a bug that is in `develop`.                                              | Whoever fixes it.                                                  |
+| `docs/<descripcion>`         | Documentation only.                                                              | Whoever writes it.                                                 |
+| `chore/<descripcion>`        | Technical tasks without a story: configuration, dependencies, CI.                | Whoever does it.                                                   |
+| `hotfix/<descripcion>`       | Urgent bug in `main`. Branches off `main` and goes back to `main` and `develop`. | Whoever fixes it.                                                  |
+
+Work branches always branch off `develop` and go back to `develop`. Names are lowercase with hyphens: `feature/E4-1-crear-tareas`.
+
+```mermaid
+gitGraph
+  commit id: "initial"
+  branch develop
+  checkout develop
+  branch feature/E4-1-crear-tareas
+  commit id: "Issue aggregate"
+  commit id: "use case"
+  checkout develop
+  merge feature/E4-1-crear-tareas
+  branch feature/E4-3-cambiar-estado
+  commit id: "transitions"
+  checkout develop
+  merge feature/E4-3-cambiar-estado
+  checkout main
+  merge develop tag: "v0.1.0"
+```
+
+## Step by step for a story
+
+Update `develop` and create your branch from there:
+
+```bash
+git switch develop
+```
+
+```bash
+git pull
+```
+
+```bash
+git switch -c feature/E4-1-crear-tareas
+```
+
+Work and make small commits. When you finish, push the branch:
+
+```bash
+git push -u origin feature/E4-1-crear-tareas
+```
+
+Open a pull request **into `develop`** (not into `main`). If `develop` moved ahead while you were working, bring it into your branch before asking for review:
+
+```bash
+git merge develop
+```
+
+After the pull request is merged, delete the branch.
+
+## Methodology: BDD
+
+Each story follows three steps, in small iterations that are reviewed before continuing (decision D16):
+
+1. **Scenarios.** They are written in Gherkin, in Spanish, in `crates/modules/<módulo>/tests/features/<ID>-<descripcion>.feature`, with the story ID as a tag (`@E1-1`).
+2. **Red.** The step definitions are written against the use cases, and you check that they fail.
+3. **Green.** The minimal code that makes the scenarios pass is written.
+
+To run a module's scenarios:
+
+```bash
+cargo test -p ceiba-identity --test bdd
+```
+
+What a story adds outside a module follows the same naming in its crate's `tests/features/` folder. The API scenarios live in `crates/adapters/http/tests/features/` and run against the real API with in-memory adapters (decision D27):
+
+```bash
+cargo test -p ceiba-http --test bdd
+```
+
+## Smoke tests and traceability
+
+What the scenarios don't see (that the page doesn't scroll sideways on a phone, dragging with the mouse or with a finger, the real server on PostgreSQL) is checked by the smoke tests in `apps/web/smoke/`, with Playwright, against the built interface (decisions D34 and D58). Each one founds its own organization, so it needs a new, empty database:
+
+```bash
+(cd apps/web && trunk build)
+```
+
+```bash
+CEIBA_DATABASE_URL=postgres://ceiba:ceiba@localhost:54329/<new database> CEIBA_LISTEN=127.0.0.1:8080 \
+  CEIBA_WEB_DIR=apps/web/dist CEIBA_INSECURE_COOKIES=1 cargo run -p ceiba-server
+```
+
+```bash
+node apps/web/smoke/mvp.js <folder for the screenshots>
+```
+
+| Test         | What it walks through                                                                                                                                     |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mvp.js`     | The MVP through the interface only, in Spanish and English, on desktop and phone; founding and the second person, only in Spanish and on desktop (E13-3). |
+| `cuentas.js` | Accounts, organization, members and project code (E1, E3, E13-5).                                                                                         |
+| `issues.js`  | Creating, moving, commenting on, watching and deleting issues (E4).                                                                                       |
+| `board.js`   | The board: columns, dragged cards, sprints (E5-1, E5-4, E6-1).                                                                                            |
+| `sprints.js` | Planning, starting and closing a sprint, with the reaction that moves what is pending (E6-2, E6-3).                                                       |
+| `backlog.js` | Ordering the backlog (E6-4).                                                                                                                              |
+
+`mvp.js` also walks the MVP with the interface and the API deployed apart, each on its own origin (D59): start them with `docker compose --profile split up -d --build` and run it with `CEIBA_SMOKE_BASE=http://localhost:8081`.
+
+Every smoke test counts as a page error anything the interface's Content-Security-Policy refuses (D61): a `style` attribute or an inline script fails it.
+
+They don't run in CI yet. What does run with `cargo test --workspace` is the traceability test (`apps/web/tests/mvp_traceability.rs`): it fails if an MVP story has no scenarios with its tag in a module, in the API or in the interface, or no smoke test that says it walks through it in the `// Covers:` line of its opening comment. When you add an MVP story, add its scenarios in each layer and its ID to the `// Covers:` line of the smoke test that walks through it.
+
+## Commits
+
+[Conventional Commits](https://www.conventionalcommits.org/) format, in English, with the story ID at the end:
+
+```
+feat(issues): create issue aggregate (E4-1)
+fix(workflow): reject deleting a status with issues (E5-1)
+docs: explain branching model
+```
+
+Types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`. The scope in parentheses is the module (`issues`, `projects`, `kernel`…).
+
+## Pull requests
+
+- One per story. If the story is large, split it into several pull requests that make sense on their own.
+- The title follows the commit format. The description says which story it resolves and how to test it.
+- At least one person other than the author reviews it before merging.
+- If the change contradicts a document in `docs/`, the same pull request updates the document.
+- A change to a document updates its English (`<name>.md`) and Spanish (`<name>.es.md`) versions in the same pull request, with the same content.
+
+## Architecture rules the reviewer checks
+
+- The domain imports nothing from input/output (database, HTTP, file system).
+- A module does not import another module's domain; they communicate through events or query ports.
+- Permissions are checked in the use case, not in the interface.
+- Every new feature works on SQLite and on PostgreSQL.
+- Every state change emits a domain event.
+- The terms from [docs/domain.md](docs/domain.md) are used, without synonyms.
+
+The details are in [docs/architecture.md](docs/architecture.md).
+
+## Changing a decision
+
+The decisions in [docs/decisions.md](docs/decisions.md) are not set in stone, but they are not changed silently. To change one, open a pull request that edits that document explaining the reason, and wait for the team's agreement before touching the code.
+
+## Continuous integration
+
+On every pull request into `develop`, and again when it is merged, GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml): `cargo fmt --check`, `cargo clippy` with `-D warnings` and `cargo test --workspace`, with a PostgreSQL service so that the tests for that engine also run. A pull request should not be merged with the pipeline red. It can also be triggered by hand from the “Actions” tab. CodeRabbit keeps reviewing pull requests into `develop` as before ([`.coderabbit.yaml`](.coderabbit.yaml)).
+
+Every push to `main` runs [`.github/workflows/cd.yml`](.github/workflows/cd.yml): the same checks, then the images tagged with the commit's SHA and their deployment (D62, README «Continuous deployment»).
+
+## Pending agreement
+
+- Protection of the `main` and `develop` branches.

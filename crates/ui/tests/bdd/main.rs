@@ -1,0 +1,265 @@
+//! Acceptance tests (BDD) of the interface.
+//!
+//! Runs every Gherkin scenario under `tests/features/` against the state of
+//! the screens (D34): the steps send the messages a person's clicks and
+//! keystrokes send, and the commands run against a fake system behind the
+//! `Gateway` port, without a browser.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod backlog;
+mod board;
+mod comments;
+mod drag;
+mod issues;
+mod screens;
+mod sprint_issues;
+mod sprints;
+mod steps;
+mod support;
+mod watchers;
+
+use std::collections::VecDeque;
+
+use ceiba_ui::{App, Command, Language, Msg, Route, Storage, perform};
+use cucumber::World;
+use support::{FakeServer, MemoryClipboard, MemoryStorage};
+
+/// State shared by the steps of one scenario.
+#[derive(Debug, World)]
+pub struct UiWorld {
+    pub server: FakeServer,
+    pub storage: MemoryStorage,
+    pub clipboard: MemoryClipboard,
+    /// What the browser is called, if the scenario names it.
+    pub device: Option<String>,
+    /// The address the interface is served from.
+    pub host: String,
+    /// The languages the browser prefers, in order (`navigator.languages`).
+    pub browser_languages: Vec<String>,
+    /// How many calls the server had received before the language changed.
+    pub calls_before_language: Option<usize>,
+    /// The interface, once the person opened a page.
+    pub app: Option<App>,
+    /// Commands waiting to be carried out.
+    pub pending: VecDeque<Command>,
+    /// «El servidor tarda en responder»: the requests that change something
+    /// (sign in, create, join) wait in `held` until the answer arrives.
+    pub slow: bool,
+    /// «El servidor tarda en responder la lectura del tablero»: the reads of
+    /// the workflow wait in `held` too.
+    pub slow_reads: bool,
+    pub held: VecDeque<Command>,
+    /// «El servidor tarda en responder la lectura de las tareas»: the issues
+    /// are read when asked, and their answer waits in `held_answers`, so it
+    /// arrives with what the server had then.
+    pub slow_issue_reads: bool,
+    /// «La lectura del tablero llega tarde con lo que el servidor tenía»:
+    /// the same for the reads of the workflow.
+    pub slow_workflow_answers: bool,
+    /// «La respuesta del movimiento llega tarde»: a move of an issue is
+    /// carried out when asked, and its answer waits in `held_answers` (E4-3).
+    pub slow_move_answers: bool,
+    /// «El servidor tarda en responder al historial» (E4-7).
+    pub slow_issue_history: bool,
+    /// Holds the successful answer of the next watch or unwatch (E4-7).
+    pub slow_watch_answers: bool,
+    pub held_answers: VecDeque<Msg>,
+    /// The column whose removal the person finished (D42).
+    pub finishing: Option<ceiba_ui::gateway::StatusId>,
+    /// Waits the interface asked for (`Command::Wait`): they end when the
+    /// scenario says a moment passed.
+    pub waits: VecDeque<Command>,
+    /// What the person typed last, to check it is still there.
+    pub typed_username: String,
+    pub typed_password: String,
+    pub typed_code: String,
+    pub typed_name: String,
+    pub typed_key: String,
+    /// What the person typed in an entry form, field by field.
+    pub typed_entry: Vec<(ceiba_ui::screens::entry::EntryField, String)>,
+}
+
+impl Default for UiWorld {
+    fn default() -> Self {
+        Self {
+            server: FakeServer::default(),
+            storage: MemoryStorage::default(),
+            clipboard: MemoryClipboard::default(),
+            device: None,
+            host: "ceiba.tallernorte.local".to_owned(),
+            browser_languages: vec!["es-MX".to_owned(), "es".to_owned()],
+            calls_before_language: None,
+            app: None,
+            pending: VecDeque::new(),
+            slow: false,
+            slow_reads: false,
+            held: VecDeque::new(),
+            slow_issue_reads: false,
+            slow_workflow_answers: false,
+            slow_move_answers: false,
+            slow_issue_history: false,
+            slow_watch_answers: false,
+            held_answers: VecDeque::new(),
+            finishing: None,
+            waits: VecDeque::new(),
+            typed_username: String::new(),
+            typed_password: String::new(),
+            typed_code: String::new(),
+            typed_name: String::new(),
+            typed_key: String::new(),
+            typed_entry: Vec::new(),
+        }
+    }
+}
+
+impl UiWorld {
+    pub fn app(&self) -> &App {
+        self.app.as_ref().expect("no page was opened")
+    }
+
+    /// Goes to `route`: opens the interface there the first time, as typing
+    /// an address does, and navigates afterwards.
+    pub async fn go(&mut self, route: Route) {
+        if self.app.is_some() {
+            self.send(Msg::Navigate(route)).await;
+            return;
+        }
+        let language = Language::choose(self.storage.language(), &self.browser_languages);
+        let (mut app, commands) = App::start(self.host.clone(), route, language);
+        if let Some(device) = &self.device {
+            app = app.on_device(device.clone());
+        }
+        self.app = Some(app);
+        self.pending.extend(commands);
+        self.settle().await;
+    }
+
+    /// Opens the interface again in this browser, at the same address, as
+    /// reloading the page does: the server and the storage stay.
+    pub async fn reload(&mut self) {
+        let route = self.app().route().clone();
+        self.app = None;
+        self.pending.clear();
+        // Answers to the page that was closed never reach the new one.
+        self.held_answers.clear();
+        self.go(route).await;
+    }
+
+    /// Something the person did; then whatever the interface asked for runs.
+    pub async fn send(&mut self, msg: Msg) {
+        let app = self.app.as_mut().expect("no page was opened");
+        let commands = app.update(msg);
+        self.pending.extend(commands);
+        self.settle().await;
+    }
+
+    /// Runs the pending commands and the ones their answers bring; a slow
+    /// server holds back the requests that change something.
+    pub async fn settle(&mut self) {
+        while let Some(command) = self.pending.pop_front() {
+            let changes = matches!(
+                command,
+                Command::LogIn { .. }
+                    | Command::Found(..)
+                    | Command::Register(..)
+                    | Command::CreateProject(..)
+                    | Command::JoinProject(..)
+                    | Command::LogOut(..)
+                    | Command::CloseSession(..)
+                    | Command::ChangePassword { .. }
+                    | Command::ChangeWorkflow(..)
+                    | Command::CreateIssue(..)
+                    | Command::MoveIssue(..)
+                    | Command::RankIssue(..)
+                    | Command::DeleteIssue(..)
+            );
+            if let Command::Wait(..) = command {
+                self.waits.push_back(command);
+                continue;
+            }
+            let reads = matches!(command, Command::LoadWorkflow(..));
+            if (self.slow && changes) || (self.slow_reads && reads) {
+                self.held.push_back(command);
+                continue;
+            }
+            let issue_read = matches!(command, Command::LoadIssues(..));
+            let workflow_read = matches!(command, Command::LoadWorkflow(..));
+            let issue_move = matches!(command, Command::MoveIssue(..) | Command::RankIssue(..));
+            let history_read = matches!(command, Command::LoadIssueHistory(..));
+            if let Some(msg) = perform(&self.server, &self.storage, &self.clipboard, command).await
+            {
+                let watch_answer =
+                    self.slow_watch_answers && matches!(&msg, Msg::IssueWatchSaved(_, Ok(())));
+                let slow_history_answer = self.slow_issue_history
+                    && history_read
+                    && matches!(&msg, Msg::IssueHistoryLoaded(_, Ok(_)));
+                if (self.slow_issue_reads && issue_read)
+                    || (self.slow_workflow_answers && workflow_read)
+                    || (self.slow_move_answers && issue_move)
+                    || watch_answer
+                    || slow_history_answer
+                {
+                    self.held_answers.push_back(msg);
+                    continue;
+                }
+                let app = self.app.as_mut().expect("no page was opened");
+                let commands = app.update(msg);
+                self.pending.extend(commands);
+            }
+        }
+    }
+
+    /// A moment passes: every wait the interface asked for ends.
+    pub async fn pass_time(&mut self) {
+        let waits: Vec<Command> = self.waits.drain(..).collect();
+        for wait in waits {
+            if let Command::Wait(ticket, _) = wait {
+                let app = self.app.as_mut().expect("no page was opened");
+                let commands = app.update(Msg::Waited(ticket));
+                self.pending.extend(commands);
+            }
+        }
+        self.settle().await;
+    }
+
+    /// The answers arrive.
+    pub async fn release(&mut self) {
+        self.slow = false;
+        self.slow_reads = false;
+        self.slow_issue_reads = false;
+        self.slow_workflow_answers = false;
+        self.slow_move_answers = false;
+        self.slow_issue_history = false;
+        self.slow_watch_answers = false;
+        let answers: Vec<Msg> = self.held_answers.drain(..).collect();
+        for msg in answers {
+            let app = self.app.as_mut().expect("no page was opened");
+            let commands = app.update(msg);
+            self.pending.extend(commands);
+        }
+        self.pending.extend(self.held.drain(..));
+        self.settle().await;
+    }
+}
+
+fn main() {
+    futures::executor::block_on(
+        UiWorld::cucumber()
+            // A step without a definition is a failure, not a silent skip.
+            .fail_on_skipped()
+            // `@pendiente`: scenarios written before the part of the story
+            // that makes them pass (BDD, CLAUDE.md); that part removes it.
+            .filter_run_and_exit(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features"),
+                |feature, rule, scenario| {
+                    !feature
+                        .tags
+                        .iter()
+                        .chain(rule.iter().flat_map(|rule| &rule.tags))
+                        .chain(&scenario.tags)
+                        .any(|tag| tag == "pendiente")
+                },
+            ),
+    );
+}

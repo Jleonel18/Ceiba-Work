@@ -1,1 +1,155 @@
-# Ceiba-Work
+English · [Español](README.es.md)
+
+# Ceiba Work
+
+An open source, Jira-style project and issue tracker written in Rust. Built to be light and fast, with three ways to use it:
+
+- **Desktop in local mode**, with no server, keeping the data in a SQLite file.
+- **Server for teams**, self-hosted or in the cloud, with PostgreSQL and real-time changes.
+- **Browser**, as a client of the server.
+
+Each server hosts accounts and organizations: a person has a single account on the server and works in the organizations they belong to. For now each server has a single organization; creating more will come with epic E18.
+
+GitHub, artificial intelligence and email are integrated as plugins.
+
+## Status
+
+The MVP of the server is complete (sprints S1–S6): from the browser, a team signs in, creates a project, creates issues and moves them across a board within a sprint. Next comes local mode on the desktop (S7). Stories and sprints are in [docs/user-stories.md](docs/user-stories.md); the design is in `docs/`.
+
+## Running the server
+
+The server stores its data in PostgreSQL and applies the migrations on startup. To try it on your machine, with the repository's development PostgreSQL:
+
+```bash
+docker compose up -d
+```
+
+```bash
+CEIBA_DATABASE_URL=postgres://ceiba:ceiba@localhost:54329/postgres CEIBA_INSECURE_COOKIES=1 cargo run -p ceiba-server
+```
+
+The API is served at `http://127.0.0.1:8080/api/v1` (decision D27). Environment variables:
+
+| Variable                    | What for                                                                                                           | Default          |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------- |
+| `CEIBA_DATABASE_URL`        | PostgreSQL database (`postgres://…`). Required; never printed.                                                     | —                |
+| `CEIBA_LISTEN`              | Address and port to listen on.                                                                                     | `127.0.0.1:8080` |
+| `CEIBA_INSECURE_COOKIES`    | `1` removes `Secure` from the session cookie. Only for developing without HTTPS.                                   | `Secure` cookie  |
+| `CEIBA_ALLOWED_ORIGINS`     | Comma-separated origins whose pages may send changes, besides the server itself.                                   | none             |
+| `CEIBA_CLIENT_IP_HEADER`    | Header with the client's address added by your proxy (`X-Forwarded-For`). Only if the server is behind that proxy. | the connection's |
+| `CEIBA_MAX_PASSWORD_CHECKS` | Passwords checked at the same time (D28).                                                                          | one per core     |
+| `CEIBA_WEB_DIR`             | Folder of the built web interface (`apps/web/dist`), which the server serves on the same origin as the API (D31).  | the API only     |
+
+An invalid value stops the server at startup with a message saying which variable is wrong.
+
+The server reads these variables from the environment; it does not load a `.env` file itself. [`apps/server/.env.example`](apps/server/.env.example) lists them with values for your machine: copy it to `apps/server/.env` (ignored by git) and load it before starting:
+
+```bash
+set -a && . apps/server/.env && set +a && cargo run -p ceiba-server
+```
+
+To go back to the previous release after an upgrade without restoring a backup, stop every instance and, with the same `CEIBA_DATABASE_URL`, undo every migration the previous release does not know, from the newest to the oldest. Undoing a migration deletes what was written in what it added (procedure in [docs/architecture.md](docs/architecture.md#upgrading-and-rolling-back)). For example, to go back to the release before E4-2:
+
+```bash
+CEIBA_DATABASE_URL=postgres://… cargo run -p ceiba-server -- undo-migration 22
+```
+
+```bash
+CEIBA_DATABASE_URL=postgres://… cargo run -p ceiba-server -- undo-migration 21
+```
+
+## Web interface
+
+The interface is written in Leptos, in CSR mode (D31), and compiled to WASM with [`trunk`](https://trunkrs.dev):
+
+```bash
+rustup target add wasm32-unknown-unknown
+```
+
+```bash
+cargo install trunk --locked
+```
+
+```bash
+(cd apps/web && trunk build --release)
+```
+
+Then start the server with `CEIBA_WEB_DIR=apps/web/dist` and open `http://127.0.0.1:8080`. To develop with automatic reload, `trunk serve` in `apps/web` serves the interface at `http://127.0.0.1:8081` and forwards `/api/` to the server.
+
+The interface is available in Spanish and English (E13-5).
+
+## Deploying to the cloud
+
+In the cloud, the API and the interface are two applications deployed apart, each with its own image and its own address (D59):
+
+| Application   | Image                                              | Configuration                                                        | Example address           |
+| ------------- | -------------------------------------------------- | -------------------------------------------------------------------- | ------------------------- |
+| API (server)  | [`apps/server/Dockerfile`](apps/server/Dockerfile) | [`apps/server/.env.example`](apps/server/.env.example), when it runs | `https://api.example.com` |
+| Web interface | [`apps/web/Dockerfile`](apps/web/Dockerfile)       | [`apps/web/.env.example`](apps/web/.env.example), when it is built   | `https://app.example.com` |
+
+Both images are built from the root of the repository:
+
+```bash
+docker build -f apps/server/Dockerfile -t ceiba-server .
+```
+
+```bash
+docker build -f apps/web/Dockerfile --build-arg CEIBA_API_URL=https://api.example.com -t ceiba-web .
+```
+
+What a deployment needs:
+
+- **The same site.** The interface and the API go on subdomains of the same domain (`app.example.com` and `api.example.com`), both with HTTPS. Otherwise the browser does not send the session cookie to the API.
+- **The API knows the interface.** `CEIBA_ALLOWED_ORIGINS=https://app.example.com` on the server, so that it gives the interface CORS.
+- **The interface knows the API.** `CEIBA_API_URL=https://api.example.com` when the interface is built: it ends up inside the WASM, so each environment has its own build. The interface's image needs nothing when it runs.
+- **The database, over TLS.** Add `sslmode=verify-full` to `CEIBA_DATABASE_URL`, so that the connection is encrypted and the server checks the database's certificate (D60). If your provider signs with a CA of its own (Amazon RDS, Google Cloud SQL), mount its file in the container and name it in `sslrootcert`:
+
+  ```text
+  postgres://user:password@db.example.com:5432/ceiba?sslmode=verify-full&sslrootcert=/etc/ceiba/postgres-ca.pem
+  ```
+
+  `CEIBA_DATABASE_URL` is a secret of the platform. Without `sslmode`, the server uses TLS only if the database offers it and without checking its certificate: enough on a private network, not over the internet.
+
+- **Behind the platform's load balancer**, `CEIBA_CLIENT_IP_HEADER=X-Forwarded-For` if the balancer sets that header, so that the sign-in limits (D28) see each client's address.
+
+To try it on your machine, each application in its own container and on its own origin, with the repository's PostgreSQL:
+
+```bash
+docker compose --profile split up -d --build
+```
+
+The interface is at `http://localhost:8081` and the API at `http://localhost:8080`. Serving the interface from the server itself, on one origin (`CEIBA_WEB_DIR`, D31), still works.
+
+### Continuous deployment
+
+Every push to `main` runs [`.github/workflows/cd.yml`](.github/workflows/cd.yml) (D62): the checks of CI, the image tagged with the commit's SHA and pushed to `ghcr.io`, and its deployment on the platform named in `DEPLOY_TARGET`, through a script of [`.github/deploy/`](.github/deploy/).
+
+By default it is **one service**: the root [`Dockerfile`](Dockerfile) holds the server and the interface, which the server serves from its own origin, so it needs no domain of your own. To try it:
+
+```bash
+docker compose --profile single up -d --build
+```
+
+It is at `http://localhost:8082`, with the repository's PostgreSQL.
+
+With Render, on a free instance ([`render.sh`](.github/deploy/render.sh)):
+
+1. A web service of the kind “existing image”, `ghcr.io/<owner>/ceiba:<SHA>`, with the variables `CEIBA_DATABASE_URL` (secret; with Neon, its direct connection with `sslmode=verify-full`) and `PORT=8080`. If the package of `ghcr.io` is private, make it public or give Render a registry credential with a GitHub token that can read packages.
+2. In GitHub, an environment `production` with the variables `DEPLOY_TARGET=render`, `CEIBA_APP_URL` (the service's address) and `RENDER_SERVICE_ID`, and the secret `RENDER_API_KEY`.
+
+For two services (D59), set the repository variable `CEIBA_API_URL` to the API's origin: `cd.yml` then builds `ceiba-server` and `ceiba-web`, and Render needs a second service, its id in `RENDER_WEB_SERVICE_ID`, and subdomains of one domain of your own.
+
+## Documentation
+
+Every document is in English, with its Spanish version next to it (`*.es.md`). The Gherkin scenarios (`*.feature`) are written in Spanish.
+
+- [CONTRIBUTING.md](CONTRIBUTING.md) — how to work on the project: branches, commits and pull requests.
+- [docs/decisions.md](docs/decisions.md) — what was decided and why.
+- [docs/architecture.md](docs/architecture.md) — micro-kernel, hexagonal modules and plugins.
+- [docs/domain.md](docs/domain.md) — vocabulary, roles and business rules.
+- [docs/data-model.md](docs/data-model.md) — entity-relationship diagrams.
+- [docs/user-stories.md](docs/user-stories.md) — user stories, sprints and which ones are done.
+
+## License
+
+See [LICENSE](LICENSE).

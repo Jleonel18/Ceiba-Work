@@ -1,0 +1,147 @@
+use ceiba_identity::application::ports::{
+    AccountRepository, EventPublisher, KnownDeviceRepository, LoginAttemptRepository,
+    OrganizationRepository, PasswordHasher, PasswordResetRepository, SessionRepository,
+    SessionTokens, TeamCodeGenerator,
+};
+use ceiba_issues::application::ports::{
+    EventPublisher as IssueEventPublisher, InitialStatus, IssueRepository, PlanningSprint,
+    ProjectAccess as IssueAccess, WorkflowStatus,
+};
+use ceiba_kernel::{Clock, IdGenerator, WriteBudget};
+use ceiba_planning::application::ports::{
+    EventPublisher as PlanningEventPublisher, ProjectAccess as PlanningAccess, SprintRepository,
+};
+use ceiba_projects::application::ports::{
+    EventPublisher as ProjectEventPublisher, OrganizationAccess, ProjectCodeGenerator,
+    ProjectRepository,
+};
+use ceiba_workflow::application::ports::{
+    EventPublisher as WorkflowEventPublisher, ProjectAccess, StatusRetirement, WorkflowRepository,
+};
+
+/// The implementations of the identity ports the adapter calls the use
+/// cases with.
+///
+/// The ports return `impl Future + Send`, so they cannot be trait objects;
+/// the adapter is generic over this one bundle instead of over each port.
+/// The composition root implements it with PostgreSQL and the security
+/// adapters, and the scenarios with the in-memory adapters and test doubles.
+///
+/// Every implementation must be `Send + Sync`: a request runs on whichever
+/// thread of the runtime is free, and many requests share them.
+pub trait IdentityPorts: Send + Sync + 'static {
+    type Accounts: AccountRepository + Send + Sync;
+    type Organizations: OrganizationRepository + Send + Sync;
+    type Sessions: SessionRepository + Send + Sync;
+    type PasswordResets: PasswordResetRepository + Send + Sync;
+    type LoginAttempts: LoginAttemptRepository + Send + Sync;
+    type KnownDevices: KnownDeviceRepository + Send + Sync;
+    type Hasher: PasswordHasher + Send + Sync;
+    type Tokens: SessionTokens + Send + Sync;
+    type TeamCodes: TeamCodeGenerator + Send + Sync;
+    type Events: EventPublisher + Send + Sync;
+    type Clock: Clock + Send + Sync;
+    type Ids: IdGenerator + Send + Sync;
+    /// The budget of writes of each account (D51), shared by every instance.
+    type WriteBudget: WriteBudget + Send + Sync;
+
+    fn accounts(&self) -> &Self::Accounts;
+    fn organizations(&self) -> &Self::Organizations;
+    fn sessions(&self) -> &Self::Sessions;
+    fn password_resets(&self) -> &Self::PasswordResets;
+    fn login_attempts(&self) -> &Self::LoginAttempts;
+    fn known_devices(&self) -> &Self::KnownDevices;
+    fn hasher(&self) -> &Self::Hasher;
+    fn tokens(&self) -> &Self::Tokens;
+    fn team_codes(&self) -> &Self::TeamCodes;
+    fn events(&self) -> &Self::Events;
+    fn clock(&self) -> &Self::Clock;
+    fn ids(&self) -> &Self::Ids;
+    fn write_budget(&self) -> &Self::WriteBudget;
+}
+
+/// The implementations of the ports of the projects module (D30), on top
+/// of [`IdentityPorts`].
+///
+/// It extends the identity bundle instead of being a second one the router
+/// is generic over: the session cookie is checked with identity's ports on
+/// every request, and the clock and the identifier generator are the same
+/// kernel ports for every module, so one bundle carries them once and every
+/// handler keeps a single type parameter. The composition root implements
+/// both traits on one type; the scenarios do the same.
+///
+/// `OrganizationAccess` is where the two modules meet: projects never
+/// imports identity, so the composition root plugs in the bridge of
+/// `ceiba-integration` over identity's repositories.
+pub trait ProjectPorts: IdentityPorts {
+    type Projects: ProjectRepository + Send + Sync;
+    type Access: OrganizationAccess + Send + Sync;
+    type ProjectEvents: ProjectEventPublisher + Send + Sync;
+    type ProjectCodes: ProjectCodeGenerator + Send + Sync;
+
+    fn projects(&self) -> &Self::Projects;
+    fn organization_access(&self) -> &Self::Access;
+    fn project_events(&self) -> &Self::ProjectEvents;
+    fn project_codes(&self) -> &Self::ProjectCodes;
+}
+
+/// The implementations of the ports of the workflow module (D38), on top of
+/// [`ProjectPorts`], for the same reason that one extends
+/// [`IdentityPorts`]: one bundle, one type parameter per handler.
+///
+/// `ProjectAccess` is where workflow meets projects: the composition root
+/// plugs in the bridge of `ceiba-integration` over projects' repositories.
+///
+/// `StatusRetirement` is where workflow meets issues: once a status is
+/// marked as retiring, the bridge of `ceiba-integration` asks issues to
+/// retire it for that mark if it has no issues (D42).
+pub trait WorkflowPorts: ProjectPorts {
+    type Workflows: WorkflowRepository + Send + Sync;
+    type WorkflowAccess: ProjectAccess + Send + Sync;
+    type StatusRetirement: StatusRetirement + Send + Sync;
+    type WorkflowEvents: WorkflowEventPublisher + Send + Sync;
+
+    fn workflows(&self) -> &Self::Workflows;
+    fn workflow_access(&self) -> &Self::WorkflowAccess;
+    fn status_retirement(&self) -> &Self::StatusRetirement;
+    fn workflow_events(&self) -> &Self::WorkflowEvents;
+}
+
+/// The implementations of the ports of the issues module (D43), on top of
+/// [`WorkflowPorts`], for the same reason: one bundle, one type parameter
+/// per handler.
+///
+/// `IssueAccess`, `InitialStatus` and `WorkflowStatus` are where issues
+/// meets projects and workflow: the composition root plugs in the bridges of
+/// `ceiba-integration` over their repositories.
+pub trait IssuePorts: WorkflowPorts {
+    type Issues: IssueRepository + Send + Sync;
+    type IssueAccess: IssueAccess + Send + Sync;
+    type InitialStatus: InitialStatus + Send + Sync;
+    /// What a status is in the workflow, before an issue moves to it (D47).
+    type WorkflowStatus: WorkflowStatus + Send + Sync;
+    /// What a sprint is in the planning, before an issue goes to it (D55).
+    type IssueSprints: PlanningSprint + Send + Sync;
+    type IssueEvents: IssueEventPublisher + Send + Sync;
+
+    fn issues(&self) -> &Self::Issues;
+    fn issue_access(&self) -> &Self::IssueAccess;
+    fn initial_status(&self) -> &Self::InitialStatus;
+    fn workflow_status(&self) -> &Self::WorkflowStatus;
+    fn issue_sprints(&self) -> &Self::IssueSprints;
+    fn issue_events(&self) -> &Self::IssueEvents;
+}
+
+/// The implementations of planning's ports (E6-1), on top of [`IssuePorts`].
+/// Its access bridge is the only place planning meets project permissions.
+pub trait PlanningPorts: IssuePorts {
+    type Sprints: SprintRepository + Send + Sync;
+    type PlanningAccess: PlanningAccess + Send + Sync;
+    /// Wakes the subscribers of the log, such as the reaction of issues to
+    /// a closed sprint (E6-3, D56).
+    type PlanningEvents: PlanningEventPublisher + Send + Sync;
+
+    fn sprints(&self) -> &Self::Sprints;
+    fn planning_access(&self) -> &Self::PlanningAccess;
+    fn planning_events(&self) -> &Self::PlanningEvents;
+}

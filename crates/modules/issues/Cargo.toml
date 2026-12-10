@@ -1,0 +1,38 @@
+[package]
+name = "ceiba-issues"
+description = "Issues module: epics, stories, tasks, bugs and subtasks of each project, their keys and their hierarchy."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Test support for this crate and for the crates that implement its ports:
+# in-memory adapters and the contract tests of the ports. Never enabled in
+# the shipped binaries.
+testing = ["dep:futures"]
+
+[dependencies]
+ceiba-kernel.workspace = true
+time.workspace = true
+futures = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Enables the `testing` feature for this crate's own tests.
+ceiba-issues = { path = ".", features = ["testing"] }
+cucumber.workspace = true
+futures.workspace = true
+
+# Acceptance tests (BDD). Cucumber brings its own runner, so the default
+# libtest harness is disabled for this target.
+[[test]]
+name = "bdd"
+path = "tests/bdd/main.rs"
+harness = false
+
+[[test]]
+name = "issue_repository_contract"
+path = "tests/issue_repository_contract.rs"

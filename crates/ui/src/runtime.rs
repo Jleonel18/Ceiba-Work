@@ -1,0 +1,264 @@
+//! Carries out the commands of the screens.
+
+use crate::app::{Command, Msg};
+use crate::clipboard::Clipboard;
+use crate::gateway::Gateway;
+use crate::storage::Storage;
+
+/// Runs one command and answers the message that reports its outcome, if
+/// it has one (remembering something answers nothing).
+pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
+    gateway: &G,
+    storage: &S,
+    clipboard: &C,
+    command: Command,
+) -> Option<Msg> {
+    let msg = match command {
+        Command::LoadServer => Msg::ServerLoaded(gateway.server_founded().await),
+        Command::Found(ticket, organization) => {
+            Msg::Founded(ticket, gateway.found_organization(&organization).await)
+        }
+        Command::Register(ticket, account) => {
+            Msg::Registered(ticket, gateway.register(&account).await)
+        }
+        Command::CompletePasswordReset {
+            ticket,
+            code,
+            password,
+        } => Msg::PasswordReset(
+            ticket,
+            gateway.complete_password_reset(&code, &password).await,
+        ),
+        Command::LogIn {
+            ticket,
+            username,
+            password,
+            device,
+        } => Msg::LoggedIn(
+            ticket,
+            gateway
+                .log_in(&username, &password, device.as_deref())
+                .await,
+        ),
+        Command::LogOut(ticket) => Msg::LoggedOut(ticket, gateway.log_out().await),
+        Command::LoadMe(ticket) => Msg::MeLoaded(ticket, gateway.me().await),
+        Command::LoadSessions(ticket) => Msg::SessionsLoaded(ticket, gateway.list_sessions().await),
+        Command::CloseSession(ticket, session) => {
+            Msg::SessionClosed(ticket, gateway.close_session(&session).await)
+        }
+        Command::ChangePassword {
+            ticket,
+            current,
+            new,
+        } => Msg::PasswordSaved(ticket, gateway.change_password(&current, &new).await),
+        Command::LoadMembers(ticket, organization) => {
+            Msg::MembersLoaded(ticket, gateway.list_members(&organization).await)
+        }
+        Command::LoadTeamCode(ticket, organization) => {
+            Msg::TeamCodeLoaded(ticket, gateway.team_code(&organization).await)
+        }
+        Command::RegenerateTeamCode(ticket, organization) => {
+            Msg::TeamCodeRegenerated(ticket, gateway.regenerate_team_code(&organization).await)
+        }
+        Command::IssueResetCode(ticket, organization, username) => Msg::ResetCodeIssued(
+            ticket,
+            gateway.issue_reset_code(&organization, &username).await,
+        ),
+        Command::Expel(ticket, organization, username) => {
+            Msg::Expelled(ticket, gateway.expel(&organization, &username).await)
+        }
+        Command::Readmit(ticket, organization, username) => {
+            Msg::Readmitted(ticket, gateway.readmit(&organization, &username).await)
+        }
+        Command::Copy(target, text) => {
+            let copied = clipboard.copy(&text).await;
+            Msg::Copied(target, text, copied)
+        }
+        Command::LoadProjectMembers(ticket, organization, project) => {
+            // The API gives accounts; the organization gives their names.
+            let answer = match gateway.list_project_members(&organization, &project).await {
+                Ok(memberships) => gateway
+                    .list_members(&organization)
+                    .await
+                    .map(|people| (memberships, people)),
+                Err(error) => Err(error),
+            };
+            Msg::ProjectMembersLoaded(ticket, answer)
+        }
+        Command::LoadProjectCode(ticket, organization, project) => {
+            Msg::ProjectCodeLoaded(ticket, gateway.project_code(&organization, &project).await)
+        }
+        Command::RegenerateProjectCode(ticket, organization, project) => {
+            Msg::ProjectCodeRegenerated(
+                ticket,
+                gateway
+                    .regenerate_project_code(&organization, &project)
+                    .await,
+            )
+        }
+        Command::AddProjectMember(ticket, organization, project, member) => Msg::MemberAdded(
+            ticket,
+            gateway
+                .add_project_member(&organization, &project, &member)
+                .await,
+        ),
+        Command::ChangeProjectRole(ticket, organization, project, member) => Msg::RoleSaved(
+            ticket,
+            gateway
+                .change_project_role(&organization, &project, &member)
+                .await,
+        ),
+        Command::RemoveProjectMember(ticket, organization, project, account) => Msg::MemberRemoved(
+            ticket,
+            gateway
+                .remove_project_member(&organization, &project, &account)
+                .await,
+        ),
+        Command::LoadLastOpened {
+            username,
+            organization,
+        } => Msg::LastOpenedLoaded(storage.last_opened(&username, &organization)),
+        Command::RememberLastOpened {
+            username,
+            organization,
+            project,
+        } => {
+            storage.remember_last_opened(&username, &organization, &project);
+            return None;
+        }
+        Command::RememberLanguage(language) => {
+            storage.remember_language(language);
+            return None;
+        }
+        Command::ListProjects(ticket, organization) => {
+            Msg::ProjectsLoaded(ticket, gateway.list_projects(&organization).await)
+        }
+        Command::OpenProject(ticket, organization, project) => {
+            Msg::ProjectOpened(ticket, gateway.open_project(&organization, &project).await)
+        }
+        Command::CreateProject(ticket, organization, project) => Msg::Created(
+            ticket,
+            gateway.create_project(&organization, &project).await,
+        ),
+        Command::JoinProject(ticket, organization, code) => {
+            Msg::Joined(ticket, gateway.join_project(&organization, &code).await)
+        }
+        Command::LoadSprints(ticket, organization, project) => {
+            Msg::SprintsLoaded(ticket, gateway.list_sprints(&organization, &project).await)
+        }
+        Command::CreateSprint(ticket, organization, project, sprint) => Msg::SprintCreated(
+            ticket,
+            gateway
+                .create_sprint(&organization, &project, &sprint)
+                .await,
+        ),
+        Command::EditSprint(ticket, organization, project, sprint, edit) => Msg::SprintEdited(
+            ticket,
+            gateway
+                .edit_sprint(&organization, &project, &sprint, &edit)
+                .await,
+        ),
+        Command::StartSprint(ticket, organization, project, sprint, revision) => {
+            Msg::SprintStarted(
+                ticket,
+                gateway
+                    .start_sprint(&organization, &project, &sprint, revision)
+                    .await,
+            )
+        }
+        Command::CloseSprint(ticket, organization, project, sprint, revision, move_to) => {
+            Msg::SprintClosed(
+                ticket,
+                gateway
+                    .close_sprint(
+                        &organization,
+                        &project,
+                        &sprint,
+                        revision,
+                        move_to.as_deref(),
+                    )
+                    .await,
+            )
+        }
+        Command::LoadIssues(ticket, organization, project) => {
+            Msg::IssuesLoaded(ticket, gateway.list_issues(&organization, &project).await)
+        }
+        Command::CreateIssue(ticket, organization, project, issue) => Msg::IssueCreated(
+            ticket,
+            gateway.create_issue(&organization, &project, &issue).await,
+        ),
+        Command::EditIssue(ticket, organization, project, issue, edit) => Msg::IssueEdited(
+            ticket,
+            gateway
+                .edit_issue(&organization, &project, &issue, &edit)
+                .await,
+        ),
+        Command::MoveIssue(ticket, organization, project, issue, from, to, placement) => {
+            Msg::IssueMoved(
+                ticket,
+                gateway
+                    .move_issue(&organization, &project, &issue, &from, &to, &placement)
+                    .await,
+            )
+        }
+        Command::RankIssue(ticket, organization, project, issue, placement) => Msg::IssueMoved(
+            ticket,
+            gateway
+                .rank_issue(&organization, &project, &issue, &placement)
+                .await,
+        ),
+        Command::DeleteIssue(ticket, organization, project, issue) => Msg::IssueDeleted(
+            ticket,
+            gateway.delete_issue(&organization, &project, &issue).await,
+        ),
+        Command::LoadIssueComments(ticket, organization, project, issue) => {
+            Msg::IssueCommentsLoaded(
+                ticket,
+                gateway.list_comments(&organization, &project, &issue).await,
+            )
+        }
+        Command::AddIssueComment(ticket, organization, project, issue, body) => {
+            Msg::IssueCommentAdded(
+                ticket,
+                gateway
+                    .add_comment(&organization, &project, &issue, &body)
+                    .await,
+            )
+        }
+        Command::LoadIssueWatchers(ticket, organization, project, issue) => {
+            Msg::IssueWatchersLoaded(
+                ticket,
+                gateway.list_watchers(&organization, &project, &issue).await,
+            )
+        }
+        Command::WatchIssue(ticket, organization, project, issue) => Msg::IssueWatchSaved(
+            ticket,
+            gateway.watch_issue(&organization, &project, &issue).await,
+        ),
+        Command::UnwatchIssue(ticket, organization, project, issue) => Msg::IssueWatchSaved(
+            ticket,
+            gateway.unwatch_issue(&organization, &project, &issue).await,
+        ),
+        Command::LoadIssueHistory(ticket, organization, project, issue, after) => {
+            Msg::IssueHistoryLoaded(
+                ticket,
+                gateway
+                    .issue_history(&organization, &project, &issue, after.as_deref())
+                    .await,
+            )
+        }
+        Command::LoadWorkflow(ticket, organization, project) => {
+            Msg::WorkflowLoaded(ticket, gateway.workflow(&organization, &project).await)
+        }
+        Command::ChangeWorkflow(ticket, organization, project, change) => Msg::WorkflowChanged(
+            ticket,
+            gateway
+                .change_workflow(&organization, &project, &change)
+                .await,
+        ),
+        // A wait is the shell's: it sends `Msg::Waited` once the time has
+        // passed (`Command::Wait`).
+        Command::Wait(..) => return None,
+    };
+    Some(msg)
+}

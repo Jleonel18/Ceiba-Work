@@ -1,0 +1,918 @@
+use ceiba_kernel::{Id, Timestamp};
+
+use super::account::AccountId;
+use super::events::IdentityEvent;
+use super::team_code::TeamCode;
+
+/// Identifier of an [`Organization`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct OrganizationId(Id);
+
+impl OrganizationId {
+    pub fn new(id: Id) -> Self {
+        Self(id)
+    }
+
+    pub fn as_id(&self) -> Id {
+        self.0
+    }
+}
+
+/// Reason why a text is not a valid [`OrganizationName`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrganizationNameViolation {
+    /// Nothing but spaces.
+    Missing,
+    TooLong,
+}
+
+/// Name of an organization, as people read it. Stored without the spaces
+/// around it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrganizationName(String);
+
+impl OrganizationName {
+    /// Maximum number of characters, counted after trimming.
+    pub const MAX_LENGTH: usize = 80;
+
+    pub fn new(text: &str) -> Result<Self, OrganizationNameViolation> {
+        let value = text.trim();
+        if value.is_empty() {
+            return Err(OrganizationNameViolation::Missing);
+        }
+        if value.chars().count() > Self::MAX_LENGTH {
+            return Err(OrganizationNameViolation::TooLong);
+        }
+        Ok(Self(value.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Role of an account in an organization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrganizationRole {
+    /// Full permissions; exactly one per organization.
+    Owner,
+    Admin,
+    /// The base role: everyone who joins with the team code.
+    Member,
+}
+
+/// Something a member may or may not do in their organization. Use cases
+/// ask [`OrganizationRole::allows`] instead of comparing roles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrganizationAction {
+    /// See who belongs to the organization (E1-5).
+    ViewMembers,
+    /// See the email of every member, not only one's own (E1-5).
+    ViewMemberEmails,
+    /// See the team code, to share it (E1-2).
+    ViewTeamCode,
+    /// Issue a one-time code for a member to reset their password (E1-6).
+    IssuePasswordReset,
+    /// Expel a member and readmit them, and see who is expelled (E1-7).
+    ExpelMembers,
+    /// Replace the team code with a new one, so the previous one no longer
+    /// admits anybody (E1-8).
+    RegenerateTeamCode,
+    /// Create a project in the organization and become its admin (E2-1).
+    /// The projects module asks through `CheckOrganizationPermission` (D24).
+    CreateProjects,
+    /// See and open the projects of the organization the account is a
+    /// member of, and work in them as its project role allows (E2-2). The
+    /// projects module asks through `CheckOrganizationPermission` (D24).
+    UseProjects,
+}
+
+impl OrganizationRole {
+    /// The only place that says what each role may do: one row per role.
+    /// A new role is a new variant and its row; a new action is denied to
+    /// every role but the Owner until its row says otherwise.
+    pub fn allows(self, action: OrganizationAction) -> bool {
+        use OrganizationAction::{
+            CreateProjects, ExpelMembers, IssuePasswordReset, RegenerateTeamCode, UseProjects,
+            ViewMemberEmails, ViewMembers, ViewTeamCode,
+        };
+        match self {
+            Self::Owner => true,
+            Self::Admin => matches!(
+                action,
+                ViewMembers
+                    | ViewMemberEmails
+                    | ViewTeamCode
+                    | RegenerateTeamCode
+                    | IssuePasswordReset
+                    | ExpelMembers
+                    | CreateProjects
+                    | UseProjects
+            ),
+            Self::Member => matches!(action, ViewMembers | CreateProjects | UseProjects),
+        }
+    }
+
+    /// Whether someone else may issue a password reset for a person who
+    /// has this role in any organization (D21). An Owner's password is
+    /// theirs alone: no admin of any organization may take it from them.
+    /// This is about the person receiving the code; whether the actor may
+    /// issue it at all is [`Self::allows`].
+    pub fn accepts_password_reset_by_others(self) -> bool {
+        match self {
+            Self::Owner => false,
+            Self::Admin | Self::Member => true,
+        }
+    }
+
+    /// Whether a member with this role may be expelled (E1-7). The Owner
+    /// never is: an organization always keeps its Owner, who only stops
+    /// being one by transferring the ownership (E18-5).
+    pub fn can_be_expelled(self) -> bool {
+        match self {
+            Self::Owner => false,
+            Self::Admin | Self::Member => true,
+        }
+    }
+}
+
+/// Why a member was not expelled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExpelViolation {
+    /// The Owner is never expelled.
+    IsOwner,
+    /// Nobody expels themselves.
+    OwnAccount,
+    AlreadyExpelled,
+}
+
+/// Why a member was not readmitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadmitViolation {
+    /// Nobody readmits themselves: an expulsion is undone only by someone
+    /// who still holds the authority to do it.
+    OwnAccount,
+    NotExpelled,
+}
+
+/// The code given to join is not the team code of the organization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WrongTeamCode;
+
+/// Where the work lives: a name, its own team code and exactly one Owner.
+///
+/// The Owner is not a field: it is the member with that role. An
+/// organization is only born through [`Self::found`], together with it.
+#[derive(Debug, Clone)]
+pub struct Organization {
+    id: OrganizationId,
+    name: OrganizationName,
+    team_code: TeamCode,
+    revision: u32,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+impl Organization {
+    /// The revision of an organization that never changed.
+    pub const FIRST_REVISION: u32 = 1;
+
+    /// Founds an organization: the organization, its founder as its Owner
+    /// and the event that announces it. There is no other way to create an
+    /// organization, so none is ever without an Owner.
+    pub fn found(
+        id: OrganizationId,
+        event_id: Id,
+        name: OrganizationName,
+        team_code: TeamCode,
+        founder: AccountId,
+        now: Timestamp,
+    ) -> (Self, OrganizationMember, IdentityEvent) {
+        let event = IdentityEvent::OrganizationFounded {
+            event_id,
+            organization_id: id,
+            name: name.clone(),
+            account_id: founder,
+            occurred_at: now,
+        };
+        let organization = Self {
+            id,
+            name,
+            team_code,
+            revision: Self::FIRST_REVISION,
+            created_at: now,
+            updated_at: now,
+        };
+        let owner = OrganizationMember::new(id, founder, OrganizationRole::Owner, now);
+        (organization, owner, event)
+    }
+
+    /// An account joins with the team code it was given, always as a
+    /// Member; the event announces it. A code that is not this
+    /// organization's admits nobody.
+    pub fn admit_with_code(
+        &self,
+        given: &TeamCode,
+        account_id: AccountId,
+        event_id: Id,
+        now: Timestamp,
+    ) -> Result<(OrganizationMember, IdentityEvent), WrongTeamCode> {
+        if !self.team_code.matches(given) {
+            return Err(WrongTeamCode);
+        }
+        let event = IdentityEvent::MemberJoinedOrganization {
+            event_id,
+            organization_id: self.id,
+            account_id,
+            occurred_at: now,
+        };
+        let member = OrganizationMember::new(self.id, account_id, OrganizationRole::Member, now);
+        Ok((member, event))
+    }
+
+    /// Replaces the team code with a new one (E1-8): from then on only the
+    /// new code admits people, and those who already joined stay.
+    /// `regenerated_by` is the Owner or the Admin who does it; whether they
+    /// may is the use case's to check. The event does not carry the code.
+    pub fn regenerate_team_code(
+        &mut self,
+        team_code: TeamCode,
+        event_id: Id,
+        regenerated_by: AccountId,
+        now: Timestamp,
+    ) -> IdentityEvent {
+        self.team_code = team_code;
+        self.revision = self.revision.saturating_add(1);
+        self.updated_at = now;
+        IdentityEvent::TeamCodeRegenerated {
+            event_id,
+            organization_id: self.id,
+            account_id: regenerated_by,
+            occurred_at: now,
+        }
+    }
+
+    /// Rebuilds an organization from stored data. It emits no event.
+    pub fn restore(
+        id: OrganizationId,
+        name: OrganizationName,
+        team_code: TeamCode,
+        revision: u32,
+        created_at: Timestamp,
+        updated_at: Timestamp,
+    ) -> Self {
+        Self {
+            id,
+            name,
+            team_code,
+            revision,
+            created_at,
+            updated_at,
+        }
+    }
+
+    pub fn id(&self) -> OrganizationId {
+        self.id
+    }
+
+    pub fn name(&self) -> &OrganizationName {
+        &self.name
+    }
+
+    /// Readable on purpose: the Owner and the Admins share it (D19).
+    pub fn team_code(&self) -> &TeamCode {
+        &self.team_code
+    }
+
+    /// Grows by one with every change of the organization. A copy read
+    /// before a change cannot be saved over it.
+    pub fn revision(&self) -> u32 {
+        self.revision
+    }
+
+    pub fn created_at(&self) -> Timestamp {
+        self.created_at
+    }
+
+    pub fn updated_at(&self) -> Timestamp {
+        self.updated_at
+    }
+}
+
+/// An account in an organization, with its role there. One per account and
+/// organization.
+///
+/// It is only born inside an organization: as its Owner when it is founded,
+/// or as a Member when someone joins with the team code. Admin and Owner are
+/// reached later, by a change of role or a transfer.
+///
+/// An expelled member is kept, with its history, but may do nothing in the
+/// organization until it is readmitted (E1-7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrganizationMember {
+    organization_id: OrganizationId,
+    account_id: AccountId,
+    role: OrganizationRole,
+    expelled_at: Option<Timestamp>,
+    revision: u32,
+    admission_revision: u32,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+impl OrganizationMember {
+    /// The revision of a member that never changed.
+    pub const FIRST_REVISION: u32 = 1;
+
+    /// Only the factory methods of [`Organization`] call it.
+    fn new(
+        organization_id: OrganizationId,
+        account_id: AccountId,
+        role: OrganizationRole,
+        now: Timestamp,
+    ) -> Self {
+        Self {
+            organization_id,
+            account_id,
+            role,
+            expelled_at: None,
+            revision: Self::FIRST_REVISION,
+            admission_revision: Self::FIRST_REVISION,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    /// Rebuilds a member from stored data. It emits no event.
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore(
+        organization_id: OrganizationId,
+        account_id: AccountId,
+        role: OrganizationRole,
+        expelled_at: Option<Timestamp>,
+        revision: u32,
+        admission_revision: u32,
+        created_at: Timestamp,
+        updated_at: Timestamp,
+    ) -> Self {
+        Self {
+            organization_id,
+            account_id,
+            role,
+            expelled_at,
+            revision,
+            admission_revision,
+            created_at,
+            updated_at,
+        }
+    }
+
+    pub fn organization_id(&self) -> OrganizationId {
+        self.organization_id
+    }
+
+    pub fn account_id(&self) -> AccountId {
+        self.account_id
+    }
+
+    pub fn role(&self) -> OrganizationRole {
+        self.role
+    }
+
+    /// When the member was expelled, if they are expelled now.
+    pub fn expelled_at(&self) -> Option<Timestamp> {
+        self.expelled_at
+    }
+
+    pub fn is_expelled(&self) -> bool {
+        self.expelled_at.is_some()
+    }
+
+    /// Expels the member (E1-7): it is kept, with its history, but may do
+    /// nothing in the organization until it is readmitted. `expelled_by` is
+    /// the Owner or the Admin who expels; whether they may is the use case's
+    /// to check.
+    pub fn expel(
+        &mut self,
+        event_id: Id,
+        expelled_by: AccountId,
+        now: Timestamp,
+    ) -> Result<IdentityEvent, ExpelViolation> {
+        if !self.role.can_be_expelled() {
+            return Err(ExpelViolation::IsOwner);
+        }
+        if expelled_by == self.account_id {
+            return Err(ExpelViolation::OwnAccount);
+        }
+        if self.is_expelled() {
+            return Err(ExpelViolation::AlreadyExpelled);
+        }
+        self.expelled_at = Some(now);
+        self.changed(now);
+        Ok(IdentityEvent::MemberExpelled {
+            event_id,
+            organization_id: self.organization_id,
+            account_id: self.account_id,
+            expelled_by,
+            occurred_at: now,
+        })
+    }
+
+    /// Readmits an expelled member (E1-7), always as a Member: whoever was
+    /// an Admin is named one again only if someone decides so (E18-4).
+    ///
+    /// Nobody readmits themselves. Authorization is checked before the
+    /// member is read, so an Admin expelled in between could otherwise undo
+    /// their own expulsion with the authority they had a moment before.
+    pub fn readmit(
+        &mut self,
+        event_id: Id,
+        readmitted_by: AccountId,
+        now: Timestamp,
+    ) -> Result<IdentityEvent, ReadmitViolation> {
+        if readmitted_by == self.account_id {
+            return Err(ReadmitViolation::OwnAccount);
+        }
+        if !self.is_expelled() {
+            return Err(ReadmitViolation::NotExpelled);
+        }
+        self.expelled_at = None;
+        self.role = OrganizationRole::Member;
+        self.changed(now);
+        // A new period in the organization: whatever was granted before it,
+        // in this module or another, no longer counts (D25).
+        self.admission_revision = self.revision;
+        Ok(IdentityEvent::MemberReadmitted {
+            event_id,
+            organization_id: self.organization_id,
+            account_id: self.account_id,
+            readmitted_by,
+            occurred_at: now,
+        })
+    }
+
+    /// The account of this member was deactivated or reactivated (E1-10).
+    /// Whether it may work in the organization changed, so its membership
+    /// takes a new revision: other modules keep copies of that answer
+    /// ordered by revision (D25), and without it they would ignore the
+    /// change. Deactivating or reactivating an account must call it for
+    /// every membership of the account. Its admission does not change.
+    pub fn account_activation_changed(&mut self, now: Timestamp) {
+        self.changed(now);
+    }
+
+    /// Every change moves the revision, so a copy read before it cannot be
+    /// saved over it.
+    fn changed(&mut self, now: Timestamp) {
+        self.revision = self.revision.saturating_add(1);
+        self.updated_at = now;
+    }
+
+    /// Grows by one with every change of the member. A copy read before a
+    /// change cannot be saved over it.
+    pub fn revision(&self) -> u32 {
+        self.revision
+    }
+
+    /// The revision at which the current period of the member in the
+    /// organization began: when it joined, or when it was last readmitted.
+    /// Other modules keep it with what they grant the member (access to a
+    /// project, D25), so that anything granted before a readmission no
+    /// longer counts; changing its role does not change it.
+    pub fn admission_revision(&self) -> u32 {
+        self.admission_revision
+    }
+
+    /// When the account joined the organization.
+    pub fn created_at(&self) -> Timestamp {
+        self.created_at
+    }
+
+    pub fn updated_at(&self) -> Timestamp {
+        self.updated_at
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    fn at(text: &str) -> Timestamp {
+        Timestamp::parse_rfc3339(text).unwrap()
+    }
+
+    fn new_id() -> Id {
+        Id::new_v7(at("2026-11-12T10:00:00Z"))
+    }
+
+    fn code() -> TeamCode {
+        TeamCode::parse("K7QM-2XRD-9TFA").unwrap()
+    }
+
+    fn founded() -> (Organization, OrganizationMember, IdentityEvent) {
+        Organization::found(
+            OrganizationId::new(new_id()),
+            new_id(),
+            OrganizationName::new("Ceiba").unwrap(),
+            code(),
+            AccountId::new(new_id()),
+            at("2026-11-12T10:00:00Z"),
+        )
+    }
+
+    #[test]
+    fn nobody_else_may_reset_the_password_of_an_owner() {
+        assert!(!OrganizationRole::Owner.accepts_password_reset_by_others());
+        assert!(OrganizationRole::Admin.accepts_password_reset_by_others());
+        assert!(OrganizationRole::Member.accepts_password_reset_by_others());
+    }
+
+    #[test]
+    fn names_are_trimmed() {
+        let name = OrganizationName::new("  Ceiba Work  ").unwrap();
+        assert_eq!(name.as_str(), "Ceiba Work");
+    }
+
+    #[test]
+    fn a_name_needs_something_other_than_spaces() {
+        for text in ["", "   ", "\t\n"] {
+            assert_eq!(
+                OrganizationName::new(text),
+                Err(OrganizationNameViolation::Missing),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_has_at_most_80_characters_not_bytes() {
+        assert!(OrganizationName::new(&"a".repeat(80)).is_ok());
+        // 80 accented letters are 160 bytes, still 80 characters.
+        assert!(OrganizationName::new(&"ñ".repeat(80)).is_ok());
+        assert_eq!(
+            OrganizationName::new(&"a".repeat(81)),
+            Err(OrganizationNameViolation::TooLong)
+        );
+        // The spaces around do not count.
+        assert!(OrganizationName::new(&format!("  {}  ", "a".repeat(80))).is_ok());
+    }
+
+    #[test]
+    fn founding_makes_the_founder_its_owner() {
+        let organization_id = OrganizationId::new(new_id());
+        let event_id = new_id();
+        let founder = AccountId::new(new_id());
+        let now = at("2026-11-12T10:00:00Z");
+
+        let (organization, owner, event) = Organization::found(
+            organization_id,
+            event_id,
+            OrganizationName::new("Ceiba").unwrap(),
+            code(),
+            founder,
+            now,
+        );
+
+        assert_eq!(organization.id(), organization_id);
+        assert_eq!(organization.name().as_str(), "Ceiba");
+        assert!(organization.team_code().matches(&code()));
+        assert_eq!(organization.revision(), Organization::FIRST_REVISION);
+        assert_eq!(organization.created_at(), now);
+        assert_eq!(organization.updated_at(), now);
+
+        assert_eq!(owner.organization_id(), organization_id);
+        assert_eq!(owner.account_id(), founder);
+        assert_eq!(owner.role(), OrganizationRole::Owner);
+        assert_eq!(owner.revision(), OrganizationMember::FIRST_REVISION);
+        assert_eq!(owner.created_at(), now);
+        assert_eq!(owner.updated_at(), now);
+
+        assert_eq!(
+            event,
+            IdentityEvent::OrganizationFounded {
+                event_id,
+                organization_id,
+                name: OrganizationName::new("Ceiba").unwrap(),
+                account_id: founder,
+                occurred_at: now,
+            }
+        );
+        assert_eq!(event.name(), "OrganizationFounded");
+        assert_eq!(event.account_id(), founder);
+        assert_eq!(event.organization_id(), Some(organization_id));
+    }
+
+    #[test]
+    fn the_team_code_admits_a_member() {
+        let (organization, _, _) = founded();
+        let account_id = AccountId::new(new_id());
+        let event_id = new_id();
+        let now = at("2026-11-13T08:00:00Z");
+        // Typed as a person would, in lower case.
+        let typed = TeamCode::parse("k7qm 2xrd 9tfa").unwrap();
+
+        let (member, event) = organization
+            .admit_with_code(&typed, account_id, event_id, now)
+            .unwrap();
+
+        assert_eq!(member.organization_id(), organization.id());
+        assert_eq!(member.account_id(), account_id);
+        assert_eq!(member.role(), OrganizationRole::Member);
+        assert_eq!(member.revision(), OrganizationMember::FIRST_REVISION);
+        assert_eq!(member.created_at(), now);
+        assert_eq!(
+            event,
+            IdentityEvent::MemberJoinedOrganization {
+                event_id,
+                organization_id: organization.id(),
+                account_id,
+                occurred_at: now,
+            }
+        );
+        assert_eq!(event.organization_id(), Some(organization.id()));
+    }
+
+    #[test]
+    fn another_code_admits_nobody() {
+        let (organization, _, _) = founded();
+        let other = TeamCode::parse("AAAA-BBBB-CCCC").unwrap();
+
+        let admitted = organization.admit_with_code(
+            &other,
+            AccountId::new(new_id()),
+            new_id(),
+            at("2026-11-13T08:00:00Z"),
+        );
+
+        assert_eq!(admitted, Err(WrongTeamCode));
+    }
+
+    #[test]
+    fn each_role_allows_its_row_of_actions() {
+        use OrganizationAction::*;
+        use OrganizationRole::*;
+        let rows = [
+            (Owner, [true, true, true, true, true, true, true, true]),
+            (Admin, [true, true, true, true, true, true, true, true]),
+            (
+                Member,
+                [true, false, false, false, false, false, true, true],
+            ),
+        ];
+        let actions = [
+            ViewMembers,
+            ViewMemberEmails,
+            ViewTeamCode,
+            RegenerateTeamCode,
+            IssuePasswordReset,
+            ExpelMembers,
+            CreateProjects,
+            UseProjects,
+        ];
+        for (role, allowed) in rows {
+            for (action, expected) in actions.into_iter().zip(allowed) {
+                assert_eq!(role.allows(action), expected, "{role:?} {action:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn restoring_keeps_every_field() {
+        let organization_id = OrganizationId::new(new_id());
+        let account_id = AccountId::new(new_id());
+        let joined = at("2026-11-12T10:00:00Z");
+        let changed = at("2026-11-14T10:00:00Z");
+
+        let member = OrganizationMember::restore(
+            organization_id,
+            account_id,
+            OrganizationRole::Admin,
+            Some(changed),
+            3,
+            2,
+            joined,
+            changed,
+        );
+        assert_eq!(member.organization_id(), organization_id);
+        assert_eq!(member.account_id(), account_id);
+        assert_eq!(member.role(), OrganizationRole::Admin);
+        assert_eq!(member.expelled_at(), Some(changed));
+        assert_eq!(member.revision(), 3);
+        assert_eq!(member.admission_revision(), 2);
+        assert_eq!(member.created_at(), joined);
+        assert_eq!(member.updated_at(), changed);
+
+        let organization = Organization::restore(
+            organization_id,
+            OrganizationName::new("Ceiba").unwrap(),
+            code(),
+            2,
+            joined,
+            changed,
+        );
+        assert_eq!(organization.id(), organization_id);
+        assert_eq!(organization.name().as_str(), "Ceiba");
+        assert!(organization.team_code().matches(&code()));
+        assert_eq!(organization.revision(), 2);
+        assert_eq!(organization.created_at(), joined);
+        assert_eq!(organization.updated_at(), changed);
+    }
+
+    #[test]
+    fn regenerating_the_team_code_replaces_it_and_announces_it() {
+        let (mut organization, owner, _) = founded();
+        let created_at = organization.created_at();
+        let new_code = TeamCode::parse("P3HW-8NCE-4JUB").unwrap();
+        let event_id = new_id();
+        let now = at("2026-11-14T10:00:00Z");
+
+        let event =
+            organization.regenerate_team_code(new_code.clone(), event_id, owner.account_id(), now);
+
+        assert!(organization.team_code().matches(&new_code));
+        assert!(!organization.team_code().matches(&code()));
+        assert_eq!(organization.revision(), Organization::FIRST_REVISION + 1);
+        assert_eq!(organization.created_at(), created_at);
+        assert_eq!(organization.updated_at(), now);
+        assert_eq!(
+            event,
+            IdentityEvent::TeamCodeRegenerated {
+                event_id,
+                organization_id: organization.id(),
+                account_id: owner.account_id(),
+                occurred_at: now,
+            }
+        );
+        assert_eq!(event.name(), "TeamCodeRegenerated");
+        assert_eq!(event.account_id(), owner.account_id());
+        assert_eq!(event.organization_id(), Some(organization.id()));
+    }
+
+    #[test]
+    fn the_previous_team_code_admits_nobody_after_regenerating() {
+        let (mut organization, owner, _) = founded();
+        let new_code = TeamCode::parse("P3HW-8NCE-4JUB").unwrap();
+        organization.regenerate_team_code(
+            new_code.clone(),
+            new_id(),
+            owner.account_id(),
+            at("2026-11-14T10:00:00Z"),
+        );
+        let now = at("2026-11-14T11:00:00Z");
+
+        let with_previous =
+            organization.admit_with_code(&code(), AccountId::new(new_id()), new_id(), now);
+        let with_new =
+            organization.admit_with_code(&new_code, AccountId::new(new_id()), new_id(), now);
+
+        assert_eq!(with_previous, Err(WrongTeamCode));
+        assert!(with_new.is_ok());
+    }
+
+    fn joined(organization: &Organization, now: Timestamp) -> OrganizationMember {
+        let (member, _) = organization
+            .admit_with_code(&code(), AccountId::new(new_id()), new_id(), now)
+            .unwrap();
+        member
+    }
+
+    #[test]
+    fn expelling_keeps_the_member_and_announces_it() {
+        let (organization, owner, _) = founded();
+        let now = at("2026-11-13T10:00:00Z");
+        let mut member = joined(&organization, at("2026-11-12T10:00:00Z"));
+        let event_id = new_id();
+
+        let event = member.expel(event_id, owner.account_id(), now).unwrap();
+
+        assert!(member.is_expelled());
+        assert_eq!(member.expelled_at(), Some(now));
+        assert_eq!(member.role(), OrganizationRole::Member);
+        assert_eq!(member.revision(), OrganizationMember::FIRST_REVISION + 1);
+        assert_eq!(member.updated_at(), now);
+        assert_eq!(
+            event,
+            IdentityEvent::MemberExpelled {
+                event_id,
+                organization_id: organization.id(),
+                account_id: member.account_id(),
+                expelled_by: owner.account_id(),
+                occurred_at: now,
+            }
+        );
+    }
+
+    #[test]
+    fn the_owner_is_never_expelled() {
+        let (organization, mut owner, _) = founded();
+        let admin = joined(&organization, at("2026-11-12T10:00:00Z"));
+        let before = owner.clone();
+        let refused = owner.expel(new_id(), admin.account_id(), at("2026-11-13T10:00:00Z"));
+        assert_eq!(refused, Err(ExpelViolation::IsOwner));
+        assert_eq!(owner, before);
+        assert!(!OrganizationRole::Owner.can_be_expelled());
+        assert!(OrganizationRole::Admin.can_be_expelled());
+        assert!(OrganizationRole::Member.can_be_expelled());
+    }
+
+    #[test]
+    fn nobody_expels_themselves() {
+        let (organization, _, _) = founded();
+        let mut member = joined(&organization, at("2026-11-12T10:00:00Z"));
+        let refused = member.expel(new_id(), member.account_id(), at("2026-11-13T10:00:00Z"));
+        assert_eq!(refused, Err(ExpelViolation::OwnAccount));
+        assert!(!member.is_expelled());
+    }
+
+    #[test]
+    fn an_expelled_member_is_not_expelled_again() {
+        let (organization, owner, _) = founded();
+        let mut member = joined(&organization, at("2026-11-12T10:00:00Z"));
+        member
+            .expel(new_id(), owner.account_id(), at("2026-11-13T10:00:00Z"))
+            .unwrap();
+        let before = member.clone();
+        let refused = member.expel(new_id(), owner.account_id(), at("2026-11-14T10:00:00Z"));
+        assert_eq!(refused, Err(ExpelViolation::AlreadyExpelled));
+        assert_eq!(member, before);
+    }
+
+    #[test]
+    fn readmitting_brings_the_member_back_as_a_member() {
+        let (organization, owner, _) = founded();
+        let joined_at = at("2026-11-12T10:00:00Z");
+        let admin = OrganizationMember::restore(
+            organization.id(),
+            AccountId::new(new_id()),
+            OrganizationRole::Admin,
+            Some(at("2026-11-13T10:00:00Z")),
+            4,
+            1,
+            joined_at,
+            at("2026-11-13T10:00:00Z"),
+        );
+        let mut member = admin;
+        let now = at("2026-11-14T10:00:00Z");
+        let event_id = new_id();
+
+        let event = member.readmit(event_id, owner.account_id(), now).unwrap();
+
+        assert!(!member.is_expelled());
+        assert_eq!(member.role(), OrganizationRole::Member);
+        assert_eq!(member.revision(), 5);
+        // A new period in the organization begins with the readmission.
+        assert_eq!(member.admission_revision(), 5);
+        assert_eq!(member.created_at(), joined_at);
+        assert_eq!(member.updated_at(), now);
+        assert_eq!(
+            event,
+            IdentityEvent::MemberReadmitted {
+                event_id,
+                organization_id: organization.id(),
+                account_id: member.account_id(),
+                readmitted_by: owner.account_id(),
+                occurred_at: now,
+            }
+        );
+    }
+
+    #[test]
+    fn a_change_of_the_account_activation_moves_the_revision_on() {
+        let (organization, _, _) = founded();
+        let mut member = joined(&organization, at("2026-11-12T10:00:00Z"));
+        let before = member.clone();
+        let now = at("2026-11-14T10:00:00Z");
+
+        member.account_activation_changed(now);
+
+        assert_eq!(member.revision(), before.revision() + 1);
+        assert_eq!(member.admission_revision(), before.admission_revision());
+        assert_eq!(member.role(), before.role());
+        assert_eq!(member.updated_at(), now);
+    }
+
+    #[test]
+    fn nobody_readmits_themselves_even_when_expelled() {
+        let (organization, owner, _) = founded();
+        let mut member = joined(&organization, at("2026-11-12T10:00:00Z"));
+        member
+            .expel(new_id(), owner.account_id(), at("2026-11-13T10:00:00Z"))
+            .unwrap();
+        let before = member.clone();
+        let refused = member.readmit(new_id(), member.account_id(), at("2026-11-14T10:00:00Z"));
+        assert_eq!(refused, Err(ReadmitViolation::OwnAccount));
+        assert_eq!(member, before);
+    }
+
+    #[test]
+    fn only_an_expelled_member_is_readmitted() {
+        let (organization, owner, _) = founded();
+        let mut member = joined(&organization, at("2026-11-12T10:00:00Z"));
+        let before = member.clone();
+        let refused = member.readmit(new_id(), owner.account_id(), at("2026-11-13T10:00:00Z"));
+        assert_eq!(refused, Err(ReadmitViolation::NotExpelled));
+        assert_eq!(member, before);
+    }
+}

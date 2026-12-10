@@ -1,0 +1,248 @@
+use ceiba_kernel::{Id, Timestamp};
+
+use super::account::{AccountId, Username};
+use super::known_device::KnownDeviceId;
+use super::organization::{OrganizationId, OrganizationName};
+use super::password_reset::PasswordResetId;
+use super::session::SessionId;
+
+/// Domain events of the identity module. Every state change emits one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IdentityEvent {
+    AccountRegistered {
+        event_id: Id,
+        account_id: AccountId,
+        username: Username,
+        occurred_at: Timestamp,
+    },
+    /// An organization was founded and its founder became its Owner. Carries
+    /// no team code: an event is kept forever and read by many.
+    OrganizationFounded {
+        event_id: Id,
+        organization_id: OrganizationId,
+        name: OrganizationName,
+        /// The founder, now the Owner.
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// The Owner or an Admin replaced the team code of the organization
+    /// (E1-8). Carries no team code, neither the old nor the new one: an
+    /// event is kept forever and read by many.
+    TeamCodeRegenerated {
+        event_id: Id,
+        organization_id: OrganizationId,
+        /// The Owner or the Admin who regenerated it.
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// An account joined an organization with its team code, as a Member.
+    MemberJoinedOrganization {
+        event_id: Id,
+        organization_id: OrganizationId,
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// The Owner or an Admin expelled a member (E1-7). The membership and
+    /// its history are kept.
+    MemberExpelled {
+        event_id: Id,
+        organization_id: OrganizationId,
+        account_id: AccountId,
+        expelled_by: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// The Owner or an Admin readmitted an expelled member, as a Member
+    /// (E1-7).
+    MemberReadmitted {
+        event_id: Id,
+        organization_id: OrganizationId,
+        account_id: AccountId,
+        readmitted_by: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// Carries neither the password nor its hash: an event is kept forever
+    /// and read by many.
+    PasswordChanged {
+        event_id: Id,
+        account_id: AccountId,
+        /// The session the password was changed from, the only one of the
+        /// account that keeps working.
+        session_id: SessionId,
+        occurred_at: Timestamp,
+    },
+    /// An owner or an admin of an organization issued a one-time code for a
+    /// member to choose a new password (E1-6). Carries neither the code nor
+    /// its hash.
+    PasswordResetIssued {
+        event_id: Id,
+        reset_id: PasswordResetId,
+        /// The organization whose authority the code was issued with.
+        organization_id: OrganizationId,
+        account_id: AccountId,
+        issued_by: AccountId,
+        expires_at: Timestamp,
+        occurred_at: Timestamp,
+    },
+    /// The person used the code and chose a new password. Carries neither
+    /// the password nor its hash.
+    PasswordResetCompleted {
+        event_id: Id,
+        reset_id: PasswordResetId,
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
+    SessionStarted {
+        event_id: Id,
+        session_id: SessionId,
+        account_id: AccountId,
+        expires_at: Timestamp,
+        occurred_at: Timestamp,
+    },
+    SessionRenewed {
+        event_id: Id,
+        session_id: SessionId,
+        account_id: AccountId,
+        expires_at: Timestamp,
+        occurred_at: Timestamp,
+    },
+    SessionRevoked {
+        event_id: Id,
+        session_id: SessionId,
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// The account logged in with the right password from a device it had
+    /// not used, which got a mark of known device (E1-11). Carries neither
+    /// the mark nor its hash.
+    KnownDeviceAdded {
+        event_id: Id,
+        device_id: KnownDeviceId,
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// A device stopped being known by an action: the password changed
+    /// (E1-4, E1-6), or the account logged in from one device more than it
+    /// keeps and this was the least recently used. A device left unused
+    /// for a year needs no event: it stopped counting by the passing of
+    /// time, as a session expires, and deleting it only frees storage.
+    KnownDeviceForgotten {
+        event_id: Id,
+        device_id: KnownDeviceId,
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
+}
+
+impl IdentityEvent {
+    /// Stable name of the event, as listed in `docs/domain.md`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::AccountRegistered { .. } => "AccountRegistered",
+            Self::OrganizationFounded { .. } => "OrganizationFounded",
+            Self::TeamCodeRegenerated { .. } => "TeamCodeRegenerated",
+            Self::MemberJoinedOrganization { .. } => "MemberJoinedOrganization",
+            Self::MemberExpelled { .. } => "MemberExpelled",
+            Self::MemberReadmitted { .. } => "MemberReadmitted",
+            Self::PasswordChanged { .. } => "PasswordChanged",
+            Self::PasswordResetIssued { .. } => "PasswordResetIssued",
+            Self::PasswordResetCompleted { .. } => "PasswordResetCompleted",
+            Self::SessionStarted { .. } => "SessionStarted",
+            Self::SessionRenewed { .. } => "SessionRenewed",
+            Self::SessionRevoked { .. } => "SessionRevoked",
+            Self::KnownDeviceAdded { .. } => "KnownDeviceAdded",
+            Self::KnownDeviceForgotten { .. } => "KnownDeviceForgotten",
+        }
+    }
+
+    /// Identifier of this event, unique among all the events ever stored.
+    pub fn id(&self) -> Id {
+        match self {
+            Self::AccountRegistered { event_id, .. }
+            | Self::OrganizationFounded { event_id, .. }
+            | Self::TeamCodeRegenerated { event_id, .. }
+            | Self::MemberJoinedOrganization { event_id, .. }
+            | Self::MemberExpelled { event_id, .. }
+            | Self::MemberReadmitted { event_id, .. }
+            | Self::PasswordChanged { event_id, .. }
+            | Self::PasswordResetIssued { event_id, .. }
+            | Self::PasswordResetCompleted { event_id, .. }
+            | Self::SessionStarted { event_id, .. }
+            | Self::SessionRenewed { event_id, .. }
+            | Self::SessionRevoked { event_id, .. }
+            | Self::KnownDeviceAdded { event_id, .. }
+            | Self::KnownDeviceForgotten { event_id, .. } => *event_id,
+        }
+    }
+
+    /// The account the event is about.
+    pub fn account_id(&self) -> AccountId {
+        match self {
+            Self::AccountRegistered { account_id, .. }
+            | Self::OrganizationFounded { account_id, .. }
+            | Self::TeamCodeRegenerated { account_id, .. }
+            | Self::MemberJoinedOrganization { account_id, .. }
+            | Self::MemberExpelled { account_id, .. }
+            | Self::MemberReadmitted { account_id, .. }
+            | Self::PasswordChanged { account_id, .. }
+            | Self::PasswordResetIssued { account_id, .. }
+            | Self::PasswordResetCompleted { account_id, .. }
+            | Self::SessionStarted { account_id, .. }
+            | Self::SessionRenewed { account_id, .. }
+            | Self::SessionRevoked { account_id, .. }
+            | Self::KnownDeviceAdded { account_id, .. }
+            | Self::KnownDeviceForgotten { account_id, .. } => *account_id,
+        }
+    }
+
+    pub fn occurred_at(&self) -> Timestamp {
+        match self {
+            Self::AccountRegistered { occurred_at, .. }
+            | Self::OrganizationFounded { occurred_at, .. }
+            | Self::TeamCodeRegenerated { occurred_at, .. }
+            | Self::MemberJoinedOrganization { occurred_at, .. }
+            | Self::MemberExpelled { occurred_at, .. }
+            | Self::MemberReadmitted { occurred_at, .. }
+            | Self::PasswordChanged { occurred_at, .. }
+            | Self::PasswordResetIssued { occurred_at, .. }
+            | Self::PasswordResetCompleted { occurred_at, .. }
+            | Self::SessionStarted { occurred_at, .. }
+            | Self::SessionRenewed { occurred_at, .. }
+            | Self::SessionRevoked { occurred_at, .. }
+            | Self::KnownDeviceAdded { occurred_at, .. }
+            | Self::KnownDeviceForgotten { occurred_at, .. } => *occurred_at,
+        }
+    }
+
+    /// The organization the event happened in, if it happened in one.
+    pub fn organization_id(&self) -> Option<OrganizationId> {
+        match self {
+            Self::OrganizationFounded {
+                organization_id, ..
+            }
+            | Self::TeamCodeRegenerated {
+                organization_id, ..
+            }
+            | Self::MemberJoinedOrganization {
+                organization_id, ..
+            }
+            | Self::MemberExpelled {
+                organization_id, ..
+            }
+            | Self::MemberReadmitted {
+                organization_id, ..
+            }
+            | Self::PasswordResetIssued {
+                organization_id, ..
+            } => Some(*organization_id),
+            // Listed one by one, so a new event has to say whether it has one.
+            Self::AccountRegistered { .. }
+            | Self::PasswordChanged { .. }
+            | Self::PasswordResetCompleted { .. }
+            | Self::SessionStarted { .. }
+            | Self::SessionRenewed { .. }
+            | Self::SessionRevoked { .. }
+            | Self::KnownDeviceAdded { .. }
+            | Self::KnownDeviceForgotten { .. } => None,
+        }
+    }
+}

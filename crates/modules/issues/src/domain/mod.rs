@@ -1,0 +1,42 @@
+//! Pure domain of the issues module: the issues of each project, their
+//! types, keys, titles and hierarchy.
+//!
+//! No I/O in this layer: no database, HTTP, filesystem or async runtime.
+
+mod comment;
+mod deletion;
+mod events;
+mod fields;
+mod issue;
+mod rank;
+mod references;
+mod release;
+mod retirement;
+mod title;
+mod transition;
+mod watcher;
+
+pub use comment::{
+    Comment, CommentCreation, CommentId, CommentViolation, MAX_COMMENT_CHARS, NewComment,
+};
+pub use deletion::IssueDeletion;
+pub use events::{HISTORY_KINDS, IssueEvent};
+pub use fields::{
+    DateViolation, FieldChange, IssueDate, IssueField, IssuePoints, Label, LabelViolation, Labels,
+    MAX_LABEL_CHARS, MAX_LABELS, Priority,
+};
+pub use issue::{
+    Creation, EditOutcome, Issue, IssueDraft, IssueEdit, IssueId, IssueKey, IssueNumber, IssueType,
+    IssueViolation, NewIssue,
+};
+pub use rank::{Rank, RankViolation};
+pub use references::{
+    AccountId, OrganizationId, ProjectId, ProjectKey, SprintId, Status, StatusId,
+};
+pub use release::SprintRelease;
+pub use retirement::{RetireAnswer, RetirementDecision, RetirementMark, StatusRetirement};
+pub use title::{IssueTitle, TitleViolation};
+pub use transition::{
+    IssueTransition, NeighbourFacts, NeighbourScope, NotInPlan, Placement, rank_for,
+};
+pub use watcher::Watcher;

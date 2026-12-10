@@ -1,0 +1,281 @@
+//! Bridges between modules: implements one module's query ports with
+//! another's use cases, and reactions to events. No I/O of its own (D30).
+//!
+//! The modules never import each other (D25, D29); this crate and the
+//! composition root are the only places that import both.
+//!
+//! - [`IdentityOrganizationAccess`] answers the questions of projects about
+//!   an organization with identity's query use cases.
+//! - [`OrganizationStandingReaction`] is the subscriber
+//!   [`ORGANIZATION_STANDING`]: it translates the events of identity into
+//!   use cases of projects.
+//! - [`ProjectsWorkflowAccess`] answers the questions of workflow about a
+//!   project with projects' `CheckProjectPermission` (D26, D37).
+//! - [`ProjectTemplateReaction`] is the subscriber [`WORKFLOW_FROM_TEMPLATE`]:
+//!   it prepares the workflow of every new project (D24, D37).
+//! - [`ProjectsIssueAccess`] answers the questions of issues about a project
+//!   with projects' `CheckProjectPermission`, and [`WorkflowInitialStatus`]
+//!   the status a new issue starts in with workflow's `FindInitialStatus`
+//!   (D26, D40); [`WorkflowStatuses`] what a status is before an issue
+//!   moves to it, with workflow's `FindStatus` (D47).
+//! - [`IssuesStatusRetirement`] answers whether workflow may remove a status
+//!   with issues' `RetireStatus`, and [`StatusRemovalReaction`] is the
+//!   subscriber [`STATUS_REMOVAL`]: it ends a removal of a status left
+//!   halfway (D42).
+//! - [`ProjectsPlanningAccess`] answers the questions of planning about a
+//!   project with projects' `CheckProjectPermission` (D52), and
+//!   [`PlanningSprints`] what a sprint is before an issue goes to it, with
+//!   planning's `FindSprint` (D55).
+//! - [`SprintClosedReaction`] is the subscriber [`SPRINT_CLOSED`]: it moves
+//!   the unfinished issues of a closed sprint, telling them by the done
+//!   statuses that [`WorkflowDoneStatuses`] asks workflow (D56).
+
+mod issues;
+mod planning;
+mod workflow;
+
+pub use issues::{
+    IssuesStatusRetirement, PROJECT_WRITERS, ProjectWritersReaction, ProjectsIssueAccess,
+    WorkflowInitialStatus, WorkflowStatuses,
+};
+pub use planning::{
+    PlanningSprints, ProjectsPlanningAccess, SPRINT_CLOSED, SprintClosedReaction,
+    WorkflowDoneStatuses,
+};
+pub use workflow::{
+    ProjectTemplateReaction, ProjectsWorkflowAccess, STATUS_REMOVAL, StatusRemovalReaction,
+    WORKFLOW_FROM_TEMPLATE,
+};
+
+use ceiba_identity::application::ports::{
+    AccountRepository, OrganizationRepository, StorageError as IdentityStorageError,
+};
+use ceiba_identity::application::{
+    CheckOrganizationPermission, FindMemberStanding, FindOrganizationOwner,
+};
+use ceiba_identity::domain::{
+    AccountId as IdentityAccountId, IdentityEvent, OrganizationAction,
+    OrganizationId as IdentityOrganizationId,
+};
+use ceiba_kernel::{Clock, EventHandler, HandlerError, IdGenerator, Subscription};
+use ceiba_projects::application::ports::{
+    EventPublisher, OrganizationAccess, ProjectRepository, StorageError,
+};
+use ceiba_projects::application::{
+    RefreshOrganizationStanding, RemoveFromOrganizationProjects,
+    RemoveFromOrganizationProjectsError,
+};
+use ceiba_projects::domain::{AccountId, OrganizationId, OrganizationStanding};
+
+/// The reaction of projects to the events of identity that change who may
+/// work in an organization (D25, D29).
+pub const ORGANIZATION_STANDING: Subscription = Subscription {
+    name: "projects.organization-standing",
+    kinds: &[
+        "OrganizationFounded",
+        "MemberJoinedOrganization",
+        "MemberExpelled",
+        "MemberReadmitted",
+    ],
+};
+
+/// Projects' [`OrganizationAccess`] over identity's use cases: the only
+/// place where the two modules' identifiers are converted.
+#[derive(Debug, Clone)]
+pub struct IdentityOrganizationAccess<A, O> {
+    accounts: A,
+    organizations: O,
+}
+
+impl<A, O> IdentityOrganizationAccess<A, O> {
+    pub fn new(accounts: A, organizations: O) -> Self {
+        Self {
+            accounts,
+            organizations,
+        }
+    }
+}
+
+fn storage_error(error: IdentityStorageError) -> StorageError {
+    StorageError {
+        message: error.message,
+    }
+}
+
+fn identity_account(account: AccountId) -> IdentityAccountId {
+    IdentityAccountId::new(account.as_id())
+}
+
+fn identity_organization(organization: OrganizationId) -> IdentityOrganizationId {
+    IdentityOrganizationId::new(organization.as_id())
+}
+
+impl<A, O> OrganizationAccess for IdentityOrganizationAccess<A, O>
+where
+    A: AccountRepository + Sync,
+    O: OrganizationRepository + Sync,
+{
+    async fn may_create_projects(
+        &self,
+        actor: AccountId,
+        organization: OrganizationId,
+    ) -> Result<bool, StorageError> {
+        CheckOrganizationPermission::new(&self.accounts, &self.organizations)
+            .execute(
+                identity_account(actor),
+                identity_organization(organization),
+                OrganizationAction::CreateProjects,
+            )
+            .await
+            .map_err(storage_error)
+    }
+
+    async fn standing(
+        &self,
+        account: AccountId,
+        organization: OrganizationId,
+    ) -> Result<OrganizationStanding, StorageError> {
+        let standing = FindMemberStanding::new(&self.accounts, &self.organizations)
+            .execute(
+                identity_account(account),
+                identity_organization(organization),
+            )
+            .await
+            .map_err(storage_error)?;
+        Ok(match standing {
+            Some(standing) => OrganizationStanding::new(
+                organization,
+                account,
+                standing.may_use_projects,
+                standing.revision,
+                standing.admission_revision,
+            ),
+            None => OrganizationStanding::outsider(organization, account),
+        })
+    }
+
+    async fn owner_of(
+        &self,
+        organization: OrganizationId,
+    ) -> Result<Option<AccountId>, StorageError> {
+        let owner = FindOrganizationOwner::new(&self.organizations)
+            .execute(identity_organization(organization))
+            .await
+            .map_err(storage_error)?;
+        Ok(owner.map(|owner| AccountId::new(owner.as_id())))
+    }
+}
+
+/// The subscriber [`ORGANIZATION_STANDING`]: translates the events of
+/// identity into use cases of projects. `OrganizationFounded` and
+/// `MemberJoinedOrganization` refresh the copy of who may work in the
+/// organization; `MemberExpelled` and `MemberReadmitted` remove the account
+/// from the projects where its membership no longer counts (D25).
+#[derive(Debug)]
+pub struct OrganizationStandingReaction<P, O, E, C, G> {
+    projects: P,
+    organizations: O,
+    events: E,
+    clock: C,
+    ids: G,
+}
+
+impl<P, O, E, C, G> OrganizationStandingReaction<P, O, E, C, G> {
+    pub fn new(projects: P, organizations: O, events: E, clock: C, ids: G) -> Self {
+        Self {
+            projects,
+            organizations,
+            events,
+            clock,
+            ids,
+        }
+    }
+}
+
+impl<P, O, E, C, G> EventHandler<IdentityEvent> for OrganizationStandingReaction<P, O, E, C, G>
+where
+    P: ProjectRepository + Sync,
+    O: OrganizationAccess + Sync,
+    E: EventPublisher + Sync,
+    C: Clock + Sync,
+    G: IdGenerator + Sync,
+{
+    fn subscription(&self) -> Subscription {
+        ORGANIZATION_STANDING
+    }
+
+    async fn handle(&self, event: &IdentityEvent) -> Result<(), HandlerError> {
+        match event {
+            IdentityEvent::OrganizationFounded {
+                organization_id,
+                account_id,
+                ..
+            }
+            | IdentityEvent::MemberJoinedOrganization {
+                organization_id,
+                account_id,
+                ..
+            } => RefreshOrganizationStanding::new(&self.projects, &self.organizations)
+                .execute(
+                    projects_account(*account_id),
+                    projects_organization(*organization_id),
+                )
+                .await
+                .map_err(|error| failure(event, &format!("storage failed: {}", error.message))),
+            IdentityEvent::MemberExpelled {
+                organization_id,
+                account_id,
+                expelled_by: actor,
+                ..
+            }
+            | IdentityEvent::MemberReadmitted {
+                organization_id,
+                account_id,
+                readmitted_by: actor,
+                ..
+            } => RemoveFromOrganizationProjects::new(
+                &self.projects,
+                &self.organizations,
+                &self.events,
+                &self.clock,
+                &self.ids,
+            )
+            .execute(
+                projects_account(*account_id),
+                projects_organization(*organization_id),
+                projects_account(*actor),
+            )
+            .await
+            .map_err(|error| {
+                let reason = match error {
+                    RemoveFromOrganizationProjectsError::Changed => {
+                        "the members of a project kept changing".to_owned()
+                    }
+                    RemoveFromOrganizationProjectsError::NoOwner => {
+                        "the organization has no owner".to_owned()
+                    }
+                    RemoveFromOrganizationProjectsError::Storage(error) => {
+                        format!("storage failed: {}", error.message)
+                    }
+                };
+                failure(event, &reason)
+            }),
+            // Not an event this subscriber asked for.
+            _ => Ok(()),
+        }
+    }
+}
+
+fn projects_account(account: IdentityAccountId) -> AccountId {
+    AccountId::new(account.as_id())
+}
+
+fn projects_organization(organization: IdentityOrganizationId) -> OrganizationId {
+    OrganizationId::new(organization.as_id())
+}
+
+fn failure(event: &IdentityEvent, reason: &str) -> HandlerError {
+    HandlerError {
+        message: format!("{} {}: {reason}", event.name(), event.id()),
+    }
+}

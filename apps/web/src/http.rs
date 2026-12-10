@@ -1,0 +1,1501 @@
+//! The `Gateway` adapter of the web: the API of the server (D27, D30).
+//!
+//! The API is on the page's own origin (D31), or on the origin given at
+//! build time in `CEIBA_API_URL` when the interface is deployed apart from
+//! the server (D59). The session travels in its `HttpOnly` cookie, which the
+//! browser sends on its own; the page never sees it.
+
+use ceiba_ui::gateway::{
+    AccountId, Gateway, GatewayError, IssuedResetCode, Me, MyOrganization, NewAccount,
+    NewOrganization, NewProject, NewSprint, OpenedProject, OrganizationId, OrganizationMember,
+    OrganizationRole, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
+    SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
+};
+use ceiba_ui::gateway::{
+    BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueHistoryEntry, IssueHistoryKind,
+    IssueHistoryPage, IssueId, IssueType, IssueWatcher, NewIssue, Placement, Priority, StatusGroup,
+    StatusId, Workflow, WorkflowChange,
+};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{Request, RequestCredentials, RequestInit, Response};
+
+const API: &str = "/api/v1";
+
+/// The origin of the API, read when the interface is built (D59): empty for
+/// the page's own origin (D31), or `https://api.example.com` when the
+/// interface is served apart from the server.
+const API_ORIGIN: &str = match option_env!("CEIBA_API_URL") {
+    Some(origin) => origin,
+    None => "",
+};
+
+// A value without a scheme would be read as a path of the page's own origin:
+// the build fails instead.
+const _: () = assert!(
+    is_api_origin(API_ORIGIN),
+    "CEIBA_API_URL must be empty or start with https:// or http://"
+);
+
+/// Whether `origin` is empty or starts with `https://` or `http://`.
+const fn is_api_origin(origin: &str) -> bool {
+    const fn starts_with(text: &[u8], prefix: &[u8]) -> bool {
+        if text.len() < prefix.len() {
+            return false;
+        }
+        let mut i = 0;
+        while i < prefix.len() {
+            if text[i] != prefix[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+    let origin = origin.as_bytes();
+    origin.is_empty() || starts_with(origin, b"https://") || starts_with(origin, b"http://")
+}
+
+/// The address of an API path, on `origin` (empty for the page's own).
+fn api_url(origin: &str, path: &str) -> String {
+    format!("{}{API}{path}", origin.trim_end_matches('/'))
+}
+
+/// The cookie goes to the page's own origin, or also to the API's when it is
+/// another one: the server gives that origin CORS (`CEIBA_ALLOWED_ORIGINS`).
+fn credentials(origin: &str) -> RequestCredentials {
+    if origin.is_empty() {
+        RequestCredentials::SameOrigin
+    } else {
+        RequestCredentials::Include
+    }
+}
+
+/// The calls of the interface, over HTTP.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HttpGateway;
+
+#[derive(Deserialize)]
+struct ErrorBody {
+    error: ErrorCode,
+}
+
+#[derive(Deserialize)]
+struct ErrorCode {
+    code: String,
+}
+
+#[derive(Serialize)]
+struct LogInBody<'a> {
+    username: &'a str,
+    password: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device: Option<&'a str>,
+}
+
+#[derive(Deserialize)]
+struct ServerBody {
+    founded: bool,
+}
+
+#[derive(Serialize)]
+struct FoundBody<'a> {
+    username: &'a str,
+    email: &'a str,
+    password: &'a str,
+    organization_name: &'a str,
+}
+
+#[derive(Serialize)]
+struct RegisterBody<'a> {
+    team_code: &'a str,
+    username: &'a str,
+    email: &'a str,
+    password: &'a str,
+}
+
+#[derive(Serialize)]
+struct ResetBody<'a> {
+    code: &'a str,
+    new_password: &'a str,
+}
+
+#[derive(Serialize)]
+struct ChangePasswordBody<'a> {
+    current_password: &'a str,
+    new_password: &'a str,
+}
+
+#[derive(Deserialize)]
+struct MeBody {
+    account_id: String,
+    username: String,
+    email: Option<String>,
+    organizations: Vec<OrganizationBody>,
+}
+
+#[derive(Deserialize)]
+struct OrganizationBody {
+    id: String,
+    name: String,
+    role: String,
+    expelled: bool,
+}
+
+#[derive(Deserialize)]
+struct SessionsBody {
+    sessions: Vec<SessionBody>,
+}
+
+#[derive(Deserialize)]
+struct SessionBody {
+    id: String,
+    device: Option<String>,
+    status: String,
+    started_at: String,
+    expires_at: String,
+    current: bool,
+}
+
+#[derive(Deserialize)]
+struct MembersBody {
+    members: Vec<MemberBody>,
+}
+
+#[derive(Deserialize)]
+struct MemberBody {
+    account_id: String,
+    username: String,
+    role: String,
+    expelled: bool,
+    email: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TeamCodeBody {
+    team_code: String,
+}
+
+#[derive(Deserialize)]
+struct IssuedBody {
+    code: String,
+    expires_at: String,
+}
+
+#[derive(Deserialize)]
+struct ProjectMembersBody {
+    members: Vec<ProjectMemberBody>,
+}
+
+#[derive(Deserialize)]
+struct ProjectMemberBody {
+    account_id: String,
+    role: String,
+}
+
+#[derive(Deserialize)]
+struct SprintsBody {
+    sprints: Vec<SprintBody>,
+}
+
+#[derive(Deserialize)]
+struct SprintBody {
+    sprint_id: String,
+    name: String,
+    goal: Option<String>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+    state: String,
+    revision: u64,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Serialize)]
+struct NewSprintBody<'a> {
+    name: &'a str,
+    goal: Option<&'a str>,
+    start_date: Option<&'a str>,
+    end_date: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct EditSprintBody<'a> {
+    revision: u64,
+    name: &'a str,
+    goal: Option<&'a str>,
+    start_date: Option<&'a str>,
+    end_date: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct StartSprintBody {
+    revision: u64,
+}
+
+/// What closing a sprint sends (E6-3, D56).
+#[derive(Serialize)]
+struct CloseSprintBody<'a> {
+    revision: u64,
+    move_to: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct AddMemberBody<'a> {
+    account_id: &'a str,
+    role: &'static str,
+}
+
+#[derive(Serialize)]
+struct RoleBody {
+    role: &'static str,
+}
+
+#[derive(Deserialize)]
+struct CodeBody {
+    code: String,
+}
+
+#[derive(Deserialize)]
+struct ProjectsBody {
+    projects: Vec<ProjectBody>,
+}
+
+#[derive(Deserialize)]
+struct ProjectBody {
+    project_id: String,
+    key: String,
+    name: String,
+    role: String,
+    #[serde(default)]
+    template: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CreateBody<'a> {
+    name: &'a str,
+    key: &'a str,
+    template: &'static str,
+    language: &'static str,
+}
+
+#[derive(Deserialize)]
+struct CreatedBody {
+    project_id: String,
+}
+
+#[derive(Serialize)]
+struct JoinBody<'a> {
+    code: &'a str,
+}
+
+/// An answer the interface cannot read: as if the server had failed.
+fn unreadable() -> GatewayError {
+    GatewayError::Code("unreadable_response".to_owned())
+}
+
+fn role(role: &str) -> Result<ProjectRole, GatewayError> {
+    match role {
+        "admin" => Ok(ProjectRole::Admin),
+        "member" => Ok(ProjectRole::Member),
+        "read_only" => Ok(ProjectRole::ReadOnly),
+        _ => Err(unreadable()),
+    }
+}
+
+fn role_name(role: ProjectRole) -> &'static str {
+    match role {
+        ProjectRole::Admin => "admin",
+        ProjectRole::Member => "member",
+        ProjectRole::ReadOnly => "read_only",
+    }
+}
+
+fn organization_role(role: &str) -> Result<OrganizationRole, GatewayError> {
+    match role {
+        "owner" => Ok(OrganizationRole::Owner),
+        "admin" => Ok(OrganizationRole::Admin),
+        "member" => Ok(OrganizationRole::Member),
+        _ => Err(unreadable()),
+    }
+}
+
+fn session_status(status: &str) -> Result<SessionStatus, GatewayError> {
+    match status {
+        "active" => Ok(SessionStatus::Active),
+        "revoked" => Ok(SessionStatus::Revoked),
+        "expired" => Ok(SessionStatus::Expired),
+        _ => Err(unreadable()),
+    }
+}
+
+fn sprint_state(state: &str) -> Result<SprintState, GatewayError> {
+    match state {
+        "planned" => Ok(SprintState::Planned),
+        "active" => Ok(SprintState::Active),
+        "closed" => Ok(SprintState::Closed),
+        _ => Err(unreadable()),
+    }
+}
+
+impl SprintBody {
+    fn sprint(self) -> Result<Sprint, GatewayError> {
+        Ok(Sprint {
+            id: self.sprint_id,
+            name: self.name,
+            goal: self.goal,
+            start_date: self.start_date,
+            end_date: self.end_date,
+            state: sprint_state(&self.state)?,
+            revision: self.revision,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        })
+    }
+}
+
+impl ProjectBody {
+    fn summary(self) -> Result<ProjectSummary, GatewayError> {
+        Ok(ProjectSummary {
+            role: role(&self.role)?,
+            id: ProjectId(self.project_id),
+            key: self.key,
+            name: self.name,
+        })
+    }
+
+    fn opened(self) -> Result<OpenedProject, GatewayError> {
+        Ok(OpenedProject {
+            role: role(&self.role)?,
+            template: match self.template.as_deref() {
+                Some("scrum") => Some(ProjectTemplate::Scrum),
+                _ => None,
+            },
+            id: ProjectId(self.project_id),
+            key: self.key,
+            name: self.name,
+        })
+    }
+}
+
+/// Sends one request and answers the body of a successful response, or the
+/// error code of a failed one.
+async fn send(method: &str, path: &str, body: Option<String>) -> Result<String, GatewayError> {
+    let window = web_sys::window().ok_or(GatewayError::Unreachable)?;
+    let init = RequestInit::new();
+    init.set_method(method);
+    init.set_credentials(credentials(API_ORIGIN));
+    if let Some(body) = &body {
+        init.set_body(&body.into());
+    }
+    let request = Request::new_with_str_and_init(&api_url(API_ORIGIN, path), &init)
+        .map_err(|_| GatewayError::Unreachable)?;
+    if body.is_some() {
+        request
+            .headers()
+            .set("content-type", "application/json")
+            .map_err(|_| GatewayError::Unreachable)?;
+    }
+    let response = JsFuture::from(window.fetch_with_request(&request))
+        .await
+        .map_err(|_| GatewayError::Unreachable)?;
+    let response: Response = response.dyn_into().map_err(|_| GatewayError::Unreachable)?;
+    let text = match response.text() {
+        Ok(promise) => JsFuture::from(promise)
+            .await
+            .ok()
+            .and_then(|text| text.as_string())
+            .unwrap_or_default(),
+        Err(_) => String::new(),
+    };
+    if response.ok() {
+        return Ok(text);
+    }
+    match serde_json::from_str::<ErrorBody>(&text) {
+        Ok(body) => Err(GatewayError::Code(body.error.code)),
+        Err(_) => Err(unreadable()),
+    }
+}
+
+fn read<T: DeserializeOwned>(text: &str) -> Result<T, GatewayError> {
+    serde_json::from_str(text).map_err(|_| unreadable())
+}
+
+fn write<T: Serialize>(body: &T) -> Result<String, GatewayError> {
+    serde_json::to_string(body).map_err(|_| unreadable())
+}
+
+fn template(template: ProjectTemplate) -> &'static str {
+    match template {
+        ProjectTemplate::Scrum => "scrum",
+    }
+}
+
+/// The workflow as the API writes it (D38).
+#[derive(Deserialize)]
+struct WorkflowBody {
+    statuses: Vec<StatusBody>,
+    default_done: String,
+}
+
+#[derive(Deserialize)]
+struct StatusBody {
+    status_id: String,
+    name: String,
+    category: String,
+    /// Being removed (D42); absent from a server from before it.
+    #[serde(default)]
+    retiring: bool,
+}
+
+impl WorkflowBody {
+    fn workflow(self) -> Result<Workflow, GatewayError> {
+        let statuses = self
+            .statuses
+            .into_iter()
+            .map(|status| {
+                Ok(BoardStatus {
+                    id: StatusId(status.status_id),
+                    name: status.name,
+                    group: match status.category.as_str() {
+                        "to_do" => StatusGroup::ToDo,
+                        "in_progress" => StatusGroup::InProgress,
+                        "done" => StatusGroup::Done,
+                        _ => return Err(unreadable()),
+                    },
+                    retiring: status.retiring,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Workflow {
+            statuses,
+            default_done: StatusId(self.default_done),
+        })
+    }
+}
+
+fn group(group: StatusGroup) -> &'static str {
+    match group {
+        StatusGroup::ToDo => "to_do",
+        StatusGroup::InProgress => "in_progress",
+        StatusGroup::Done => "done",
+    }
+}
+
+fn organization_path(organization: &OrganizationId, rest: &str) -> String {
+    format!("/organizations/{}{rest}", organization.0)
+}
+
+fn project_path(organization: &OrganizationId, project: &ProjectId, rest: &str) -> String {
+    format!(
+        "/organizations/{}/projects/{}{rest}",
+        organization.0, project.0
+    )
+}
+
+impl Gateway for HttpGateway {
+    async fn server_founded(&self) -> Result<bool, GatewayError> {
+        let body: ServerBody = read(&send("GET", "/server", None).await?)?;
+        Ok(body.founded)
+    }
+
+    async fn found_organization(&self, organization: &NewOrganization) -> Result<(), GatewayError> {
+        let body = write(&FoundBody {
+            username: &organization.username,
+            email: &organization.email,
+            password: &organization.password,
+            organization_name: &organization.organization_name,
+        })?;
+        send("POST", "/organizations", Some(body)).await.map(|_| ())
+    }
+
+    async fn register(&self, account: &NewAccount) -> Result<(), GatewayError> {
+        let body = write(&RegisterBody {
+            team_code: &account.team_code,
+            username: &account.username,
+            email: &account.email,
+            password: &account.password,
+        })?;
+        send("POST", "/accounts", Some(body)).await.map(|_| ())
+    }
+
+    async fn complete_password_reset(
+        &self,
+        code: &str,
+        password: &str,
+    ) -> Result<(), GatewayError> {
+        let body = write(&ResetBody {
+            code,
+            new_password: password,
+        })?;
+        send("POST", "/password-resets", Some(body))
+            .await
+            .map(|_| ())
+    }
+
+    async fn log_in(
+        &self,
+        username: &str,
+        password: &str,
+        device: Option<&str>,
+    ) -> Result<(), GatewayError> {
+        let body = write(&LogInBody {
+            username,
+            password,
+            device,
+        })?;
+        send("POST", "/sessions", Some(body)).await.map(|_| ())
+    }
+
+    async fn log_out(&self) -> Result<(), GatewayError> {
+        send("DELETE", "/sessions/current", None).await.map(|_| ())
+    }
+
+    async fn me(&self) -> Result<Me, GatewayError> {
+        let body: MeBody = read(&send("GET", "/me", None).await?)?;
+        Ok(Me {
+            account_id: AccountId(body.account_id),
+            username: body.username,
+            email: body.email,
+            organizations: body
+                .organizations
+                .into_iter()
+                .map(|organization| {
+                    Ok(MyOrganization {
+                        role: organization_role(&organization.role)?,
+                        id: OrganizationId(organization.id),
+                        name: organization.name,
+                        expelled: organization.expelled,
+                    })
+                })
+                .collect::<Result<_, GatewayError>>()?,
+        })
+    }
+
+    async fn list_sessions(&self) -> Result<Vec<SessionInfo>, GatewayError> {
+        let body: SessionsBody = read(&send("GET", "/sessions", None).await?)?;
+        body.sessions
+            .into_iter()
+            .map(|session| {
+                Ok(SessionInfo {
+                    status: session_status(&session.status)?,
+                    id: SessionId(session.id),
+                    device: session.device,
+                    started_at: session.started_at,
+                    expires_at: session.expires_at,
+                    current: session.current,
+                })
+            })
+            .collect()
+    }
+
+    async fn close_session(&self, session: &SessionId) -> Result<(), GatewayError> {
+        let path = format!("/sessions/{}", session.0);
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn change_password(&self, current: &str, new: &str) -> Result<(), GatewayError> {
+        let body = write(&ChangePasswordBody {
+            current_password: current,
+            new_password: new,
+        })?;
+        send("PUT", "/account/password", Some(body))
+            .await
+            .map(|_| ())
+    }
+
+    async fn list_members(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Vec<OrganizationMember>, GatewayError> {
+        let path = organization_path(organization, "/members");
+        let body: MembersBody = read(&send("GET", &path, None).await?)?;
+        body.members
+            .into_iter()
+            .map(|member| {
+                Ok(OrganizationMember {
+                    role: organization_role(&member.role)?,
+                    account_id: AccountId(member.account_id),
+                    username: member.username,
+                    expelled: member.expelled,
+                    email: member.email,
+                })
+            })
+            .collect()
+    }
+
+    async fn team_code(&self, organization: &OrganizationId) -> Result<String, GatewayError> {
+        let path = organization_path(organization, "/team-code");
+        let body: TeamCodeBody = read(&send("GET", &path, None).await?)?;
+        Ok(body.team_code)
+    }
+
+    async fn regenerate_team_code(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<String, GatewayError> {
+        let path = organization_path(organization, "/team-code");
+        let body: TeamCodeBody = read(&send("POST", &path, None).await?)?;
+        Ok(body.team_code)
+    }
+
+    async fn issue_reset_code(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<IssuedResetCode, GatewayError> {
+        let path = organization_path(organization, &format!("/members/{username}/password-reset"));
+        let body: IssuedBody = read(&send("POST", &path, None).await?)?;
+        Ok(IssuedResetCode {
+            code: body.code,
+            expires_at: body.expires_at,
+        })
+    }
+
+    async fn expel(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<(), GatewayError> {
+        let path = organization_path(organization, &format!("/members/{username}/expulsion"));
+        send("POST", &path, None).await.map(|_| ())
+    }
+
+    async fn readmit(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<(), GatewayError> {
+        let path = organization_path(organization, &format!("/members/{username}/expulsion"));
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn list_projects(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Vec<ProjectSummary>, GatewayError> {
+        let path = format!("/organizations/{}/projects", organization.0);
+        let body: ProjectsBody = read(&send("GET", &path, None).await?)?;
+        body.projects
+            .into_iter()
+            .map(ProjectBody::summary)
+            .collect()
+    }
+
+    async fn open_project(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<OpenedProject, GatewayError> {
+        let path = format!("/organizations/{}/projects/{}", organization.0, project.0);
+        let body: ProjectBody = read(&send("GET", &path, None).await?)?;
+        body.opened()
+    }
+
+    async fn create_project(
+        &self,
+        organization: &OrganizationId,
+        project: &NewProject,
+    ) -> Result<ProjectId, GatewayError> {
+        let path = format!("/organizations/{}/projects", organization.0);
+        let body = write(&CreateBody {
+            name: &project.name,
+            key: &project.key,
+            template: template(project.template),
+            language: project.language.tag(),
+        })?;
+        let created: CreatedBody = read(&send("POST", &path, Some(body)).await?)?;
+        Ok(ProjectId(created.project_id))
+    }
+
+    async fn join_project(
+        &self,
+        organization: &OrganizationId,
+        code: &str,
+    ) -> Result<OpenedProject, GatewayError> {
+        let path = format!("/organizations/{}/projects/join", organization.0);
+        let body = write(&JoinBody { code })?;
+        let joined: ProjectBody = read(&send("POST", &path, Some(body)).await?)?;
+        joined.opened()
+    }
+
+    async fn list_project_members(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<ProjectMembership>, GatewayError> {
+        let path = project_path(organization, project, "/members");
+        let body: ProjectMembersBody = read(&send("GET", &path, None).await?)?;
+        body.members
+            .into_iter()
+            .map(|member| {
+                Ok(ProjectMembership {
+                    role: role(&member.role)?,
+                    account_id: AccountId(member.account_id),
+                })
+            })
+            .collect()
+    }
+
+    async fn list_sprints(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<Sprint>, GatewayError> {
+        let path = project_path(organization, project, "/sprints");
+        let body: SprintsBody = read(&send("GET", &path, None).await?)?;
+        body.sprints.into_iter().map(SprintBody::sprint).collect()
+    }
+
+    async fn create_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &NewSprint,
+    ) -> Result<Sprint, GatewayError> {
+        let path = project_path(organization, project, "/sprints");
+        let body = write(&NewSprintBody {
+            name: &sprint.name,
+            goal: sprint.goal.as_deref(),
+            start_date: sprint.start_date.as_deref(),
+            end_date: sprint.end_date.as_deref(),
+        })?;
+        let response = send("POST", &path, Some(body)).await?;
+        read::<SprintBody>(&response)?.sprint()
+    }
+
+    async fn edit_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &str,
+        edit: &SprintEdit,
+    ) -> Result<Sprint, GatewayError> {
+        let path = format!(
+            "{}/{}",
+            project_path(organization, project, "/sprints"),
+            sprint
+        );
+        let body = write(&EditSprintBody {
+            revision: edit.revision,
+            name: &edit.name,
+            goal: edit.goal.as_deref(),
+            start_date: edit.start_date.as_deref(),
+            end_date: edit.end_date.as_deref(),
+        })?;
+        let response = send("PUT", &path, Some(body)).await?;
+        read::<SprintBody>(&response)?.sprint()
+    }
+
+    async fn start_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &str,
+        revision: u64,
+    ) -> Result<Sprint, GatewayError> {
+        let path = format!(
+            "{}/{}/start",
+            project_path(organization, project, "/sprints"),
+            sprint
+        );
+        let body = write(&StartSprintBody { revision })?;
+        let response = send("POST", &path, Some(body)).await?;
+        read::<SprintBody>(&response)?.sprint()
+    }
+
+    async fn close_sprint(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: &str,
+        revision: u64,
+        move_to: Option<&str>,
+    ) -> Result<Sprint, GatewayError> {
+        let path = format!(
+            "{}/{}/close",
+            project_path(organization, project, "/sprints"),
+            sprint
+        );
+        let body = write(&CloseSprintBody { revision, move_to })?;
+        let response = send("POST", &path, Some(body)).await?;
+        read::<SprintBody>(&response)?.sprint()
+    }
+
+    async fn add_project_member(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        member: &ProjectMembership,
+    ) -> Result<(), GatewayError> {
+        let path = project_path(organization, project, "/members");
+        let body = write(&AddMemberBody {
+            account_id: &member.account_id.0,
+            role: role_name(member.role),
+        })?;
+        send("POST", &path, Some(body)).await.map(|_| ())
+    }
+
+    async fn change_project_role(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        member: &ProjectMembership,
+    ) -> Result<(), GatewayError> {
+        let path = project_path(
+            organization,
+            project,
+            &format!("/members/{}", member.account_id.0),
+        );
+        let body = write(&RoleBody {
+            role: role_name(member.role),
+        })?;
+        send("PUT", &path, Some(body)).await.map(|_| ())
+    }
+
+    async fn remove_project_member(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        account: &AccountId,
+    ) -> Result<(), GatewayError> {
+        let path = project_path(organization, project, &format!("/members/{}", account.0));
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn project_code(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<String, GatewayError> {
+        let path = project_path(organization, project, "/code");
+        let body: CodeBody = read(&send("GET", &path, None).await?)?;
+        Ok(body.code)
+    }
+
+    async fn regenerate_project_code(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<String, GatewayError> {
+        let path = project_path(organization, project, "/code");
+        let body: CodeBody = read(&send("POST", &path, None).await?)?;
+        Ok(body.code)
+    }
+
+    async fn workflow(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Workflow, GatewayError> {
+        let path = project_path(organization, project, "/workflow");
+        read::<WorkflowBody>(&send("GET", &path, None).await?)?.workflow()
+    }
+
+    async fn change_workflow(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        change: &WorkflowChange,
+    ) -> Result<Workflow, GatewayError> {
+        let base = project_path(organization, project, "/workflow");
+        let (method, path, body) = match change {
+            WorkflowChange::Add {
+                name,
+                group: chosen,
+            } => (
+                "POST",
+                format!("{base}/statuses"),
+                Some(serde_json::json!({ "name": name, "category": group(*chosen) })),
+            ),
+            WorkflowChange::Rename { status, name } => (
+                "PUT",
+                format!("{base}/statuses/{}/name", status.0),
+                Some(serde_json::json!({ "name": name })),
+            ),
+            WorkflowChange::Regroup {
+                status,
+                group: chosen,
+            } => (
+                "PUT",
+                format!("{base}/statuses/{}/category", status.0),
+                Some(serde_json::json!({ "category": group(*chosen) })),
+            ),
+            WorkflowChange::Reorder(order) => (
+                "PUT",
+                format!("{base}/order"),
+                Some(serde_json::json!({
+                    "statuses": order.iter().map(|status| status.0.as_str()).collect::<Vec<_>>(),
+                })),
+            ),
+            WorkflowChange::Remove(status) => {
+                ("DELETE", format!("{base}/statuses/{}", status.0), None)
+            }
+            WorkflowChange::MakeDefaultDone(status) => (
+                "PUT",
+                format!("{base}/default-done"),
+                Some(serde_json::json!({ "status_id": status.0 })),
+            ),
+        };
+        let body = body.map(|body| body.to_string());
+        read::<WorkflowBody>(&send(method, &path, body).await?)?.workflow()
+    }
+
+    async fn list_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<BoardIssue>, GatewayError> {
+        let path = project_path(organization, project, "/issues");
+        read::<IssuesBody>(&send("GET", &path, None).await?)?
+            .issues
+            .into_iter()
+            .map(IssueBody::issue)
+            .collect()
+    }
+
+    async fn create_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &NewIssue,
+    ) -> Result<BoardIssue, GatewayError> {
+        let path = project_path(organization, project, "/issues");
+        let body = serde_json::json!({
+            "type": issue_type_text(issue.issue_type),
+            "title": issue.title,
+            "description": issue.description,
+            "parent_id": issue.parent.as_ref().map(|parent| parent.0.as_str()),
+        });
+        read::<IssueBody>(&send("POST", &path, Some(body.to_string())).await?)?.issue()
+    }
+
+    async fn edit_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        edit: &IssueEdit,
+    ) -> Result<BoardIssue, GatewayError> {
+        let path = format!(
+            "{}/{}",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        let body = serde_json::json!({
+            "revision": edit.revision,
+            "title": edit.title,
+            "description": edit.description,
+            "parent_id": edit.parent.as_ref().map(|parent| parent.0.as_str()),
+            "assignee_id": edit.assignee.as_ref().map(|account| account.0.as_str()),
+            "priority": edit.priority.map(priority_text),
+            "points": edit.points,
+            "labels": edit.labels,
+            "start_date": edit.start_date,
+            "due_date": edit.due_date,
+            "sprint_id": edit.sprint,
+        });
+        read::<IssueBody>(&send("PUT", &path, Some(body.to_string())).await?)?.issue()
+    }
+
+    async fn move_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        from: &StatusId,
+        to: &StatusId,
+        placement: &Placement,
+    ) -> Result<BoardIssue, GatewayError> {
+        let path = format!(
+            "{}/{}/status",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        let mut body = serde_json::json!({ "from": from.0, "to": to.0 });
+        match placement {
+            Placement::Keep => {}
+            Placement::After(neighbour) => body["after"] = neighbour.0.clone().into(),
+            Placement::Before(neighbour) => body["before"] = neighbour.0.clone().into(),
+        }
+        read::<IssueBody>(&send("PUT", &path, Some(body.to_string())).await?)?.issue()
+    }
+
+    async fn rank_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        placement: &Placement,
+    ) -> Result<BoardIssue, GatewayError> {
+        let path = format!(
+            "{}/{}/rank",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        // The interface never sends `Keep` (D57): a drop in its own place
+        // does not ask the server.
+        let body = match placement {
+            Placement::Keep => serde_json::json!({}),
+            Placement::After(neighbour) => serde_json::json!({ "after": neighbour.0 }),
+            Placement::Before(neighbour) => serde_json::json!({ "before": neighbour.0 }),
+        };
+        read::<IssueBody>(&send("PUT", &path, Some(body.to_string())).await?)?.issue()
+    }
+
+    async fn delete_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<(), GatewayError> {
+        let path = format!(
+            "{}/{}",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn list_comments(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<Vec<IssueComment>, GatewayError> {
+        let path = format!(
+            "{}/{}/comments",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        read::<CommentsBody>(&send("GET", &path, None).await?)?
+            .comments
+            .into_iter()
+            .map(CommentBody::comment)
+            .collect()
+    }
+
+    async fn add_comment(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        body: &str,
+    ) -> Result<IssueComment, GatewayError> {
+        let path = format!(
+            "{}/{}/comments",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        let body = serde_json::json!({ "body": body });
+        read::<CommentBody>(&send("POST", &path, Some(body.to_string())).await?)?.comment()
+    }
+
+    async fn list_watchers(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<Vec<IssueWatcher>, GatewayError> {
+        let path = format!(
+            "{}/{}/watchers",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        read::<WatchersBody>(&send("GET", &path, None).await?)?
+            .watchers
+            .into_iter()
+            .map(WatcherBody::watcher)
+            .collect()
+    }
+
+    async fn watch_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<(), GatewayError> {
+        let path = format!(
+            "{}/{}/watchers/me",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        send("PUT", &path, None).await.map(|_| ())
+    }
+
+    async fn unwatch_issue(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<(), GatewayError> {
+        let path = format!(
+            "{}/{}/watchers/me",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn issue_history(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        after: Option<&str>,
+    ) -> Result<IssueHistoryPage, GatewayError> {
+        // The cursor is an event identifier the server gave: a UUID, which
+        // needs no escaping in a query.
+        let cursor = after
+            .map(|after| format!("?after={after}"))
+            .unwrap_or_default();
+        let path = format!(
+            "{}/{}/history{cursor}",
+            project_path(organization, project, "/issues"),
+            issue.0
+        );
+        let body = read::<HistoryBody>(&send("GET", &path, None).await?)?;
+        Ok(IssueHistoryPage {
+            entries: body
+                .entries
+                .into_iter()
+                .map(HistoryEntryBody::entry)
+                .collect::<Result<_, _>>()?,
+            next: body.next,
+        })
+    }
+}
+
+/// The comments as the API writes them (E4-4, D49).
+#[derive(Deserialize)]
+struct CommentsBody {
+    comments: Vec<CommentBody>,
+}
+
+#[derive(Deserialize)]
+struct CommentBody {
+    comment_id: String,
+    author_id: String,
+    body: String,
+}
+
+impl CommentBody {
+    fn comment(self) -> Result<IssueComment, GatewayError> {
+        Ok(IssueComment {
+            id: self.comment_id,
+            author: AccountId(self.author_id),
+            body: self.body,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct WatchersBody {
+    watchers: Vec<WatcherBody>,
+}
+
+#[derive(Deserialize)]
+struct WatcherBody {
+    account_id: String,
+    since: String,
+}
+
+impl WatcherBody {
+    fn watcher(self) -> Result<IssueWatcher, GatewayError> {
+        Ok(IssueWatcher {
+            account: AccountId(self.account_id),
+            since: self.since,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct HistoryBody {
+    entries: Vec<HistoryEntryBody>,
+    next: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum HistoryEntryBody {
+    Created {
+        event_id: String,
+        actor_id: String,
+        occurred_at: String,
+        title: String,
+        issue_type: String,
+        #[serde(rename = "status_id")]
+        _status_id: String,
+        #[serde(rename = "status_name")]
+        _status_name: String,
+    },
+    FieldChanged {
+        event_id: String,
+        actor_id: String,
+        occurred_at: String,
+        field: String,
+        old_value: Option<String>,
+        new_value: Option<String>,
+    },
+    Transitioned {
+        event_id: String,
+        actor_id: String,
+        occurred_at: String,
+        #[serde(rename = "from_status_id")]
+        _from_status_id: String,
+        from_status_name: String,
+        #[serde(rename = "to_status_id")]
+        _to_status_id: String,
+        to_status_name: String,
+    },
+    Commented {
+        event_id: String,
+        actor_id: String,
+        occurred_at: String,
+        comment_id: String,
+    },
+}
+
+impl HistoryEntryBody {
+    fn entry(self) -> Result<IssueHistoryEntry, GatewayError> {
+        let (
+            id,
+            actor,
+            occurred_at,
+            kind,
+            title,
+            issue_type,
+            field,
+            old_value,
+            new_value,
+            from_status_name,
+            to_status_name,
+            comment_id,
+        ) = match self {
+            Self::Created {
+                event_id,
+                actor_id,
+                occurred_at,
+                title,
+                issue_type,
+                _status_id: _,
+                _status_name: _,
+            } => (
+                event_id,
+                actor_id,
+                occurred_at,
+                IssueHistoryKind::Created,
+                Some(title),
+                Some(issue_type),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
+            Self::FieldChanged {
+                event_id,
+                actor_id,
+                occurred_at,
+                field,
+                old_value,
+                new_value,
+            } => (
+                event_id,
+                actor_id,
+                occurred_at,
+                IssueHistoryKind::FieldChanged,
+                None,
+                None,
+                Some(field),
+                old_value,
+                new_value,
+                None,
+                None,
+                None,
+            ),
+            Self::Transitioned {
+                event_id,
+                actor_id,
+                occurred_at,
+                _from_status_id: _,
+                from_status_name,
+                _to_status_id: _,
+                to_status_name,
+            } => (
+                event_id,
+                actor_id,
+                occurred_at,
+                IssueHistoryKind::Transitioned,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(from_status_name),
+                Some(to_status_name),
+                None,
+            ),
+            Self::Commented {
+                event_id,
+                actor_id,
+                occurred_at,
+                comment_id,
+            } => (
+                event_id,
+                actor_id,
+                occurred_at,
+                IssueHistoryKind::Commented,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(comment_id),
+            ),
+        };
+        let issue_type = issue_type
+            .map(|issue_type| match issue_type.as_str() {
+                "epic" => Ok(IssueType::Epic),
+                "story" => Ok(IssueType::Story),
+                "task" => Ok(IssueType::Task),
+                "bug" => Ok(IssueType::Bug),
+                "subtask" => Ok(IssueType::Subtask),
+                _ => Err(unreadable()),
+            })
+            .transpose()?;
+        Ok(IssueHistoryEntry {
+            id,
+            kind,
+            actor: AccountId(actor),
+            occurred_at,
+            title,
+            issue_type,
+            field,
+            old_value,
+            new_value,
+            from_status_name,
+            to_status_name,
+            comment_id,
+        })
+    }
+}
+
+/// The issues as the API writes them (D43).
+#[derive(Deserialize)]
+struct IssuesBody {
+    issues: Vec<IssueBody>,
+}
+
+#[derive(Deserialize)]
+struct IssueBody {
+    issue_id: String,
+    key: String,
+    number: u32,
+    #[serde(rename = "type")]
+    issue_type: String,
+    title: String,
+    #[serde(default)]
+    description: Option<String>,
+    status_id: String,
+    parent_id: Option<String>,
+    assignee_id: Option<String>,
+    priority: Option<String>,
+    points: Option<u32>,
+    #[serde(default)]
+    labels: Vec<String>,
+    start_date: Option<String>,
+    due_date: Option<String>,
+    /// E6-2, D55: absent from an older server is no sprint.
+    #[serde(default)]
+    sprint_id: Option<String>,
+    revision: u64,
+    rank: String,
+}
+
+impl IssueBody {
+    fn issue(self) -> Result<BoardIssue, GatewayError> {
+        let issue_type = match self.issue_type.as_str() {
+            "epic" => IssueType::Epic,
+            "story" => IssueType::Story,
+            "task" => IssueType::Task,
+            "bug" => IssueType::Bug,
+            "subtask" => IssueType::Subtask,
+            _ => return Err(unreadable()),
+        };
+        let priority = self
+            .priority
+            .as_deref()
+            .map(|word| Priority::parse(word).ok_or_else(unreadable))
+            .transpose()?;
+        Ok(BoardIssue {
+            id: IssueId(self.issue_id),
+            key: self.key,
+            number: self.number,
+            issue_type,
+            title: self.title,
+            description: self.description,
+            status: StatusId(self.status_id),
+            parent: self.parent_id.map(IssueId),
+            assignee: self.assignee_id.map(AccountId),
+            priority,
+            points: self.points,
+            labels: self.labels,
+            start_date: self.start_date,
+            due_date: self.due_date,
+            sprint: self.sprint_id,
+            revision: self.revision,
+            rank: self.rank,
+        })
+    }
+}
+
+fn priority_text(priority: Priority) -> &'static str {
+    priority.as_str()
+}
+
+fn issue_type_text(issue_type: IssueType) -> &'static str {
+    match issue_type {
+        IssueType::Epic => "epic",
+        IssueType::Story => "story",
+        IssueType::Task => "task",
+        IssueType::Bug => "bug",
+        IssueType::Subtask => "subtask",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_api_is_on_the_page_origin_without_a_build_value() {
+        assert_eq!(api_url("", "/me"), "/api/v1/me");
+        assert_eq!(credentials(""), RequestCredentials::SameOrigin);
+    }
+
+    #[test]
+    fn the_api_is_on_another_origin_with_the_cookie() {
+        let origin = "https://api.example.com";
+        assert_eq!(api_url(origin, "/me"), "https://api.example.com/api/v1/me");
+        assert_eq!(
+            api_url("https://api.example.com/", "/me"),
+            "https://api.example.com/api/v1/me"
+        );
+        assert_eq!(credentials(origin), RequestCredentials::Include);
+    }
+
+    #[test]
+    fn an_origin_without_a_scheme_is_not_accepted() {
+        assert!(is_api_origin(""));
+        assert!(is_api_origin("https://api.example.com"));
+        assert!(is_api_origin("http://localhost:8080"));
+        assert!(!is_api_origin("api.example.com"));
+        assert!(!is_api_origin("/api"));
+    }
+}

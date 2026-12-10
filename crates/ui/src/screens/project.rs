@@ -1,0 +1,417 @@
+//! The page of one project: its header and two tabs (D39). «Tablero» is
+//! its board, where the admin configures the workflow (E5-1,
+//! `docs/mockups/proyecto-flujo.html`); «Miembros», its members (E3-1,
+//! E3-2) with the project code for its admin (E3-5), as approved in
+//! `docs/mockups/proyecto-miembros.html` (D36).
+
+use crate::app::Ticket;
+use crate::gateway::{
+    AccountId, BoardIssue, IssueId, OpenedProject, ProjectId, ProjectRole, Sprint, SprintState,
+};
+use crate::screens::account::Loadable;
+use crate::screens::board::Board;
+use crate::screens::organization::CopyTarget;
+use crate::screens::sprints::{
+    SprintCloseConfirmation, SprintForm, SprintStartConfirmation, SprintStartNotice,
+};
+
+/// A section of the backlog view (E6-4, D57): a sprint, active or planned,
+/// or the backlog, with its rows in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BacklogSection<'a> {
+    /// `None` is the backlog: the issues without a sprint.
+    pub sprint: Option<&'a Sprint>,
+    pub issues: Vec<&'a BoardIssue>,
+}
+
+/// How a sprint an issue is in is named (E6-2, D55).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SprintLabel<'a> {
+    /// A planned or active sprint of the list, by its name.
+    Listed(&'a str),
+    /// Not in the list that was read: it was closed.
+    Closed,
+    /// The list has not been read yet: nothing is said about it.
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectView {
+    Loading(ProjectId),
+    Loaded(Box<ProjectPage>),
+    /// It does not exist, or the person is not a member (D24).
+    NotFound,
+    /// No answer; it can be retried.
+    Failed(ProjectId),
+}
+
+/// A person of the project, with the name the organization gives them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectMember {
+    pub account_id: AccountId,
+    pub username: String,
+    pub role: ProjectRole,
+}
+
+/// A person of the organization who can be added (E3-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub account_id: AccountId,
+    pub username: String,
+}
+
+/// A notice above the members.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectNotice {
+    /// Removed by the admin looking: the person's name.
+    Removed(String),
+    /// `last_project_admin`.
+    LastAdmin,
+    /// `changed_meanwhile`: the members were loaded again.
+    ChangedMeanwhile,
+    Unexpected,
+}
+
+/// The dialog open on the page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectDialog {
+    /// Choose someone of the organization and their role.
+    Add {
+        candidates: Vec<Candidate>,
+        chosen: Option<AccountId>,
+        role: ProjectRole,
+        pending: Option<Ticket>,
+    },
+    /// Confirm removing someone, maybe oneself.
+    Remove {
+        account_id: AccountId,
+        username: String,
+        pending: Option<Ticket>,
+    },
+    RegenerateCode {
+        pending: Option<Ticket>,
+    },
+}
+
+impl ProjectDialog {
+    pub fn is_sending(&self) -> bool {
+        match self {
+            Self::Add { pending, .. }
+            | Self::Remove { pending, .. }
+            | Self::RegenerateCode { pending } => pending.is_some(),
+        }
+    }
+}
+
+/// The tab of the project on screen (D39).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectTab {
+    Board,
+    /// The backlog view (E6-4, D57).
+    Backlog,
+    Sprints,
+    Members,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectPage {
+    pub(crate) project: OpenedProject,
+    pub(crate) tab: ProjectTab,
+    pub(crate) board: Board,
+    pub(crate) sprints: Loadable<Vec<Sprint>>,
+    pub(crate) sprints_loading: Option<Ticket>,
+    pub(crate) sprint_form: Option<SprintForm>,
+    pub(crate) sprint_start: Option<SprintStartConfirmation>,
+    /// The confirmation of closing the active sprint (E6-3, D56).
+    pub(crate) sprint_close: Option<SprintCloseConfirmation>,
+    pub(crate) sprint_notice: Option<SprintStartNotice>,
+    pub(crate) members: Loadable<Vec<ProjectMember>>,
+    pub(crate) loading: Option<Ticket>,
+    /// The active people of the organization not in the project.
+    pub(crate) candidates: Vec<Candidate>,
+    pub(crate) code: Option<String>,
+    pub(crate) code_loading: Option<Ticket>,
+    /// The project code could not be loaded; it can be retried.
+    pub(crate) code_failed: bool,
+    pub(crate) copied: Option<CopyTarget>,
+    pub(crate) dialog: Option<ProjectDialog>,
+    pub(crate) notice: Option<ProjectNotice>,
+    /// A change of role on its way: whose, and the role they had.
+    pub(crate) saving: Option<(Ticket, AccountId, ProjectRole)>,
+    /// The project asked for again, to learn one's own role after a change
+    /// of it whose answer did not come.
+    pub(crate) refreshing: Option<Ticket>,
+}
+
+impl ProjectPage {
+    pub(crate) fn new(project: OpenedProject, tab: ProjectTab) -> Self {
+        Self {
+            project,
+            tab,
+            board: Board::new(),
+            sprints: Loadable::Loading,
+            sprints_loading: None,
+            sprint_form: None,
+            sprint_start: None,
+            sprint_close: None,
+            sprint_notice: None,
+            members: Loadable::Loading,
+            loading: None,
+            candidates: Vec::new(),
+            code: None,
+            code_loading: None,
+            code_failed: false,
+            copied: None,
+            dialog: None,
+            notice: None,
+            saving: None,
+            refreshing: None,
+        }
+    }
+
+    pub fn project(&self) -> &OpenedProject {
+        &self.project
+    }
+
+    pub fn tab(&self) -> ProjectTab {
+        self.tab
+    }
+
+    pub fn board(&self) -> &Board {
+        &self.board
+    }
+
+    /// The sprints an issue may go to (E6-2, D55): the planned and the
+    /// active ones, as the list read them. None until they are read.
+    pub fn sprint_options(&self) -> Vec<&Sprint> {
+        match &self.sprints {
+            Loadable::Loaded(sprints) => sprints
+                .iter()
+                .filter(|sprint| sprint.state != SprintState::Closed)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// How the interface names a sprint an issue is in (E6-2, D55): by its
+    /// name if the list has it, as closed if the list was read and does not
+    /// have it (D52 lists only planned and active sprints), and not at all
+    /// while the list is unknown, so an open sprint is never called closed
+    /// just because the list has not arrived.
+    pub fn sprint_label(&self, id: &str) -> SprintLabel<'_> {
+        match &self.sprints {
+            Loadable::Loaded(sprints) => sprints
+                .iter()
+                .find(|sprint| sprint.id == id)
+                .map_or(SprintLabel::Closed, |sprint| {
+                    SprintLabel::Listed(sprint.name.as_str())
+                }),
+            _ => SprintLabel::Unknown,
+        }
+    }
+
+    pub fn sprints(&self) -> &Loadable<Vec<Sprint>> {
+        &self.sprints
+    }
+
+    pub fn sprint_form(&self) -> Option<&SprintForm> {
+        self.sprint_form.as_ref()
+    }
+
+    pub fn sprint_start(&self) -> Option<&SprintStartConfirmation> {
+        self.sprint_start.as_ref()
+    }
+
+    pub fn sprint_close(&self) -> Option<&SprintCloseConfirmation> {
+        self.sprint_close.as_ref()
+    }
+
+    /// Whether «Cerrar» is offered on that sprint (E6-3, D56): it is the
+    /// active one, and the person manages the planning.
+    pub fn can_close_sprint(&self, id: &str) -> bool {
+        self.manages_planning()
+            && self.sprints.loaded().is_some_and(|sprints| {
+                sprints.iter().any(|sprint| {
+                    sprint.id == id && sprint.state == crate::gateway::SprintState::Active
+                })
+            })
+    }
+
+    /// The sprints the unfinished issues of a closed sprint may go to: the
+    /// planned ones (E6-3, D56).
+    pub fn close_destinations(&self) -> Vec<&Sprint> {
+        self.sprints
+            .loaded()
+            .map(|sprints| {
+                sprints
+                    .iter()
+                    .filter(|sprint| sprint.state == crate::gateway::SprintState::Planned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn sprint_notice(&self) -> Option<SprintStartNotice> {
+        self.sprint_notice
+    }
+
+    pub fn can_start_sprint(&self, id: &str) -> bool {
+        self.manages_planning()
+            && self.sprints.loaded().is_some_and(|sprints| {
+                sprints.iter().any(|sprint| {
+                    sprint.id == id && sprint.state == crate::gateway::SprintState::Planned
+                })
+            })
+    }
+
+    /// The admin of the project configures its workflow; the rule lives in
+    /// the domain (`ProjectAction::ConfigureProject`, D26).
+    pub fn configures(&self) -> bool {
+        self.project.role == ProjectRole::Admin
+    }
+
+    /// The admins and the members of the project create issues; whoever
+    /// only reads does not (`ProjectAction::WriteIssues`, D44).
+    pub fn writes(&self) -> bool {
+        self.project.role != ProjectRole::ReadOnly
+    }
+
+    /// Whether a card of the board may be dragged (E5-4, D54): whoever may
+    /// write in the project, one move at a time.
+    pub fn can_drag_cards(&self) -> bool {
+        self.writes() && self.board.may_move_cards()
+    }
+
+    /// «Subir» in the panel of the issue (E5-4, D54): not on the first card
+    /// of its column.
+    pub fn can_move_up(&self) -> bool {
+        self.can_reorder_panel_issue(false)
+    }
+
+    /// «Bajar» in the panel of the issue (E5-4, D54): not on the last card
+    /// of its column.
+    pub fn can_move_down(&self) -> bool {
+        self.can_reorder_panel_issue(true)
+    }
+
+    /// Like the status selector (E4-3): whoever may write, while nothing
+    /// else of the issue is on its way, it is not being edited nor its
+    /// deletion confirmed, and no other move is on its way. Only on the
+    /// board: they order within a column, with the board's own filter,
+    /// which the backlog view neither shows nor uses; there each row has
+    /// its own «Subir» and «Bajar» (E6-4, D57).
+    fn can_reorder_panel_issue(&self, below: bool) -> bool {
+        let Some(panel) = self.board.panel() else {
+            return false;
+        };
+        self.tab != ProjectTab::Backlog
+            && self.writes()
+            && self.board.may_move_cards()
+            && !panel.is_busy()
+            && !panel.is_editing()
+            && !panel.is_confirming_delete()
+            && self.board.neighbour(panel.issue(), below).is_some()
+    }
+
+    /// The sections of the backlog view (E6-4, D57), from top to bottom:
+    /// the active sprint, the planned ones in the order of their list
+    /// (D52) and the backlog. `None` until both the issues and the sprints
+    /// are read: without the sprints, which issues are in a closed one
+    /// cannot be told.
+    pub fn backlog_sections(&self) -> Option<Vec<BacklogSection<'_>>> {
+        let Loadable::Loaded(sprints) = &self.sprints else {
+            return None;
+        };
+        if !matches!(self.board.issues, Loadable::Loaded(_)) {
+            return None;
+        }
+        let active = sprints
+            .iter()
+            .filter(|sprint| sprint.state == SprintState::Active);
+        let planned = sprints
+            .iter()
+            .filter(|sprint| sprint.state == SprintState::Planned);
+        let mut sections: Vec<BacklogSection<'_>> = active
+            .chain(planned)
+            .map(|sprint| BacklogSection {
+                sprint: Some(sprint),
+                issues: self.board.backlog_issues(Some(&sprint.id)),
+            })
+            .collect();
+        sections.push(BacklogSection {
+            sprint: None,
+            issues: self.board.backlog_issues(None),
+        });
+        Some(sections)
+    }
+
+    /// Whether a row of the backlog view may be dragged (E6-4, D57): as a
+    /// card of the board, one move at a time in the project.
+    pub fn can_drag_backlog(&self) -> bool {
+        self.can_drag_cards()
+    }
+
+    /// «Subir» of a row of the backlog view: not on the first one of its
+    /// section.
+    pub fn can_move_up_in_backlog(&self, issue: &IssueId) -> bool {
+        self.can_drag_cards() && self.board.backlog_neighbour(issue, false).is_some()
+    }
+
+    /// «Bajar» of a row of the backlog view: not on the last one of its
+    /// section.
+    pub fn can_move_down_in_backlog(&self, issue: &IssueId) -> bool {
+        self.can_drag_cards() && self.board.backlog_neighbour(issue, true).is_some()
+    }
+
+    /// Whether the panel offers «Subir» and «Bajar» in its column: on the
+    /// board, not in the backlog view (E6-4, D57).
+    pub fn panel_orders_in_column(&self) -> bool {
+        self.tab != ProjectTab::Backlog
+    }
+
+    /// Members and admins manage planning; read-only members only view it.
+    pub fn manages_planning(&self) -> bool {
+        self.writes()
+    }
+
+    /// The admin of the project manages its members and its code; the rule
+    /// lives in the domain (`ProjectAction::ManageMembers`).
+    pub fn manages(&self) -> bool {
+        self.project.role == ProjectRole::Admin
+    }
+
+    pub fn members(&self) -> &Loadable<Vec<ProjectMember>> {
+        &self.members
+    }
+
+    pub fn code(&self) -> Option<&str> {
+        self.code.as_deref()
+    }
+
+    /// The project code could not be loaded: «Reintentar» asks for it again.
+    pub fn code_failed(&self) -> bool {
+        self.code_failed
+    }
+
+    /// A change of role is on its way: the others wait for its answer.
+    pub fn is_saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
+    pub fn copied(&self) -> Option<CopyTarget> {
+        self.copied
+    }
+
+    pub fn dialog(&self) -> Option<&ProjectDialog> {
+        self.dialog.as_ref()
+    }
+
+    pub fn notice(&self) -> Option<&ProjectNotice> {
+        self.notice.as_ref()
+    }
+
+    /// Whose role is being saved.
+    pub fn saving(&self) -> Option<&AccountId> {
+        self.saving.as_ref().map(|(_, account, _)| account)
+    }
+}

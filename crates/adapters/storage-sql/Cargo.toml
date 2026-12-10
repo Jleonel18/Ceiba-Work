@@ -1,0 +1,45 @@
+[package]
+name = "ceiba-storage-sql"
+description = "SQL storage adapters: SQLite (local mode) and PostgreSQL (server)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# One feature per engine, so the desktop app does not link the PostgreSQL
+# driver and the server does not link SQLite.
+sqlite = ["sqlx/sqlite-bundled"]
+# TLS to PostgreSQL with rustls, its certificate checks against the roots it
+# carries (Mozilla's) and the one in `sslrootcert`, so they do not depend on
+# the machine's store (D60). Only the server links it.
+postgres = ["sqlx/postgres", "sqlx/tls-rustls-ring-webpki", "sqlx/time", "dep:time"]
+
+[dependencies]
+ceiba-identity.workspace = true
+ceiba-issues.workspace = true
+ceiba-kernel.workspace = true
+ceiba-planning.workspace = true
+ceiba-projects.workspace = true
+ceiba-workflow.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+# `time`: the limit of the save of a workflow (D41). sqlx already runs on
+# tokio, so it adds nothing to the binary.
+tokio = { workspace = true, features = ["time"] }
+time = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Enables both engines for this crate's own tests.
+ceiba-storage-sql = { path = ".", features = ["sqlite", "postgres"] }
+ceiba-identity = { workspace = true, features = ["testing"] }
+ceiba-kernel = { workspace = true, features = ["testing"] }
+ceiba-issues = { workspace = true, features = ["testing"] }
+ceiba-planning = { workspace = true, features = ["testing"] }
+ceiba-projects = { workspace = true, features = ["testing"] }
+ceiba-workflow = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+tokio.workspace = true

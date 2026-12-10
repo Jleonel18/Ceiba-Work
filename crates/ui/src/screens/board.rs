@@ -1,0 +1,1668 @@
+//! The board of a project, where its admin configures the workflow (E5-1):
+//! each status is a column, as approved in `docs/mockups/proyecto-flujo.html`
+//! (D39). The issues on the board come with E4 and E5-4.
+
+use crate::app::Ticket;
+use crate::gateway::{
+    AccountId, BoardIssue, BoardStatus, IssueComment, IssueHistoryEntry, IssueId, IssueType,
+    IssueWatcher, Placement, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
+};
+use crate::screens::account::Loadable;
+
+/// How many times the board is asked for again, a moment apart, while the
+/// server is still preparing it (`workflow_not_prepared`, D39).
+pub const PREPARING_ATTEMPTS: u8 = 5;
+
+/// How long to wait before asking again, in milliseconds (D39).
+pub const PREPARING_WAIT_MS: u32 = 2_000;
+
+/// How many times the board is asked for again, [`PREPARING_WAIT_MS`]
+/// apart, while one of its columns is being removed: the server ends a
+/// removal left halfway on its own in a moment (D42).
+pub const RETIRING_READS: u8 = 5;
+
+/// What is wrong with the name of a status, shown under its field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusNameError {
+    Missing,
+    /// `status_name_taken`.
+    Taken,
+    /// `status_name_too_long`.
+    TooLong,
+}
+
+impl StatusNameError {
+    /// The error of the name for an error code of the API, if it is one.
+    pub(crate) fn of(code: Option<&str>) -> Option<Self> {
+        match code {
+            Some("status_name_missing") => Some(Self::Missing),
+            Some("status_name_taken") => Some(Self::Taken),
+            Some("status_name_too_long") => Some(Self::TooLong),
+            _ => None,
+        }
+    }
+}
+
+/// A notice above the board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardNotice {
+    /// `workflow_not_prepared`: asked again by itself; once it gives up,
+    /// «Volver a intentar».
+    Preparing {
+        gave_up: bool,
+    },
+    /// `status_group_left_empty`: the group that would be left empty.
+    GroupLeftEmpty(StatusGroup),
+    /// The status is now the default done one.
+    NewDefaultDone,
+    /// `changed_meanwhile` (or a status that is gone): the board was
+    /// loaded again.
+    ChangedMeanwhile,
+    /// `not_allowed`: the role changed; the project is asked for again.
+    NotAllowed,
+    /// `status_has_issues`: the column came back to the board (D42).
+    HasIssues,
+    /// `status_retiring`: someone is removing that column (D42).
+    Retiring,
+    /// An issue is in a status the board could not read yet (D44):
+    /// «Reintentar» reads the board again.
+    UnknownColumn,
+    /// No answer.
+    Unreachable,
+    Unexpected,
+}
+
+/// What is wrong with the title of a new issue, shown under its field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueTitleError {
+    Missing,
+    /// `issue_title_too_long`.
+    TooLong,
+}
+
+/// What is wrong with the parent of a new issue, shown under its field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParentError {
+    /// A subtask without a parent (also `subtask_without_parent`).
+    Missing,
+    /// `parent_not_found`, `parent_not_epic`, `subtask_parent_not_allowed`
+    /// or `epic_with_parent`: the issues are read again.
+    NoLongerFits,
+}
+
+/// A notice inside the modal of a new issue (D44).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueFormNotice {
+    /// `changed_meanwhile`: the board and the issues were read again.
+    ChangedMeanwhile,
+    /// `workflow_not_prepared`.
+    Preparing,
+    /// No answer: it may have been created; it is never sent again by
+    /// itself, and the issues are read again.
+    Unreachable,
+    Unexpected,
+}
+
+/// The modal of a new issue (E4-1, D44).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewIssueForm {
+    pub(crate) issue_type: IssueType,
+    pub(crate) title: String,
+    pub(crate) description: String,
+    pub(crate) parent: Option<IssueId>,
+    pub(crate) title_error: Option<IssueTitleError>,
+    pub(crate) parent_error: Option<ParentError>,
+    pub(crate) notice: Option<IssueFormNotice>,
+    pub(crate) pending: Option<Ticket>,
+}
+
+impl NewIssueForm {
+    pub(crate) fn new() -> Self {
+        Self {
+            issue_type: IssueType::Task,
+            title: String::new(),
+            description: String::new(),
+            parent: None,
+            title_error: None,
+            parent_error: None,
+            notice: None,
+            pending: None,
+        }
+    }
+
+    pub fn issue_type(&self) -> IssueType {
+        self.issue_type
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+
+    pub fn parent(&self) -> Option<&IssueId> {
+        self.parent.as_ref()
+    }
+
+    pub fn title_error(&self) -> Option<IssueTitleError> {
+        self.title_error
+    }
+
+    pub fn parent_error(&self) -> Option<ParentError> {
+        self.parent_error
+    }
+
+    pub fn notice(&self) -> Option<IssueFormNotice> {
+        self.notice
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.pending.is_some()
+    }
+}
+
+/// The form of the last column, to add a status.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewStatus {
+    pub(crate) name: String,
+    pub(crate) group: StatusGroup,
+    pub(crate) error: Option<StatusNameError>,
+    pub(crate) pending: Option<Ticket>,
+}
+
+impl NewStatus {
+    pub(crate) fn new() -> Self {
+        Self {
+            name: String::new(),
+            group: StatusGroup::InProgress,
+            error: None,
+            pending: None,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn group(&self) -> StatusGroup {
+        self.group
+    }
+
+    pub fn error(&self) -> Option<StatusNameError> {
+        self.error
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.pending.is_some()
+    }
+}
+
+/// A column whose name is being edited in its header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Renaming {
+    pub(crate) status: StatusId,
+    pub(crate) name: String,
+    pub(crate) error: Option<StatusNameError>,
+    pub(crate) pending: Option<Ticket>,
+}
+
+impl Renaming {
+    pub fn status(&self) -> &StatusId {
+        &self.status
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn error(&self) -> Option<StatusNameError> {
+        self.error
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.pending.is_some()
+    }
+}
+
+/// The modal that confirms removing a column, or the end of a removal
+/// under way, which needs no confirmation (D42).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Removing {
+    pub(crate) status: StatusId,
+    pub(crate) name: String,
+    pub(crate) pending: Option<Ticket>,
+    /// Ending a removal under way: no modal.
+    pub(crate) finishing: bool,
+}
+
+impl Removing {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.pending.is_some()
+    }
+}
+
+/// A change shown before the server answers (order, group, default done):
+/// the workflow as it was, to go back to if it is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Shown {
+    pub(crate) ticket: Ticket,
+    pub(crate) before: Workflow,
+    /// The group a regrouped status left, for `status_group_left_empty`.
+    pub(crate) left: Option<StatusGroup>,
+    pub(crate) default_done: bool,
+}
+
+/// Which issues the board shows (E6-2, D55).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardScope {
+    /// The issues of the active sprint, and the subtasks of those, when
+    /// there is an active sprint; every issue otherwise.
+    ActiveSprint,
+    /// Every issue of the project, in a sprint or in the backlog.
+    All,
+}
+
+/// The active sprint of the project, as the board shows it (E6-2, D55).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveSprint {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Board {
+    pub(crate) workflow: Loadable<Workflow>,
+    pub(crate) loading: Option<Ticket>,
+    /// The wait before asking again for a board being prepared, and how
+    /// many times it was asked.
+    pub(crate) waiting: Option<Ticket>,
+    pub(crate) attempts: u8,
+    /// How many times it was asked again while a column is being removed.
+    pub(crate) retiring_reads: u8,
+    /// Reads of the workflow asked for because an issue was in a status the
+    /// board did not have (D44): at most two in a row, never a loop.
+    pub(crate) unknown_reads: u8,
+    pub(crate) menu: Option<StatusId>,
+    pub(crate) adding: Option<NewStatus>,
+    pub(crate) renaming: Option<Renaming>,
+    pub(crate) removing: Option<Removing>,
+    pub(crate) shown: Option<Shown>,
+    pub(crate) notice: Option<BoardNotice>,
+    /// A change was refused or left unsure and what the board shows may not
+    /// be what the server has, until it is read again.
+    pub(crate) out_of_date: bool,
+    /// An issue is in a column the board could not read (D44). Kept apart
+    /// from `out_of_date`: each cause is cleared by what answers it.
+    pub(crate) unknown_column: bool,
+    /// The change that got no answer, until the board is read again.
+    pub(crate) unanswered: Option<WorkflowChange>,
+    /// The issues of the project, by number (E4-1, D44).
+    pub(crate) issues: Loadable<Vec<BoardIssue>>,
+    pub(crate) issues_loading: Option<Ticket>,
+    /// The modal of a new issue, while it is open.
+    pub(crate) creating: Option<NewIssueForm>,
+    /// The key of the issue just created, for its notice.
+    pub(crate) created: Option<String>,
+    /// The issue open in its panel (E4-2), if any.
+    pub(crate) panel: Option<IssuePanel>,
+    /// The card dropped whose move is on its way (E5-4, D54).
+    pub(crate) card_move: Option<CardMove>,
+    /// What the last card dropped answered, when it went back or may have
+    /// moved.
+    pub(crate) card_move_notice: Option<CardMoveNotice>,
+    /// The card dropped that got no answer: once a read shows it where it
+    /// was dropped, its notice goes (as with the columns, D39).
+    pub(crate) unsure_move: Option<CardMove>,
+    /// Every move of an issue of this project on its way, from this board,
+    /// from a panel that was closed or from a page that was left (D54: one
+    /// move at a time). Kept by `App` after every message.
+    pub(crate) moves_on_their_way: Vec<Ticket>,
+    /// A read of the issues arrived while a move was on its way: an answer
+    /// that only changes the order cannot tell, by its revision, whether
+    /// that read was older or newer (D54.7).
+    pub(crate) read_while_moving: bool,
+    /// Which issues the board shows (E6-2, D55).
+    pub(crate) scope: BoardScope,
+    /// The active sprint, once the sprints are read; none when there is
+    /// none, and the board shows every issue.
+    pub(crate) active_sprint: Option<ActiveSprint>,
+    /// The planned and active sprints of the last list read (D52), with the
+    /// ticket of that read; `None` until a list is read.
+    pub(crate) open_sprints: Option<(Ticket, Vec<String>)>,
+    /// The sprints known to be closed (D58): one that a list read had and a
+    /// later one does not, or one that issues read before a list point to
+    /// and that list does not have. Only their issues are left out: a
+    /// sprint the list does not have yet, because it was created after the
+    /// list was read, is not one of them. A closed sprint never opens again
+    /// (D56), so none leaves this list.
+    pub(crate) closed_sprints: Vec<String>,
+    /// The ticket of the read of the issues on the board.
+    pub(crate) issues_read: Option<Ticket>,
+    /// A sprint closed whose unfinished issues the server moves an instant
+    /// after answering (E6-3, D56), and how many reads already waited for
+    /// it: while a read still shows one of them in it, the issues are read
+    /// again after a wait.
+    pub(crate) released: Option<(String, u8)>,
+    /// The wait before that read.
+    pub(crate) release_wait: Option<Ticket>,
+}
+
+impl Board {
+    pub(crate) fn new() -> Self {
+        Self {
+            workflow: Loadable::Loading,
+            loading: None,
+            waiting: None,
+            attempts: 0,
+            retiring_reads: 0,
+            unknown_reads: 0,
+            menu: None,
+            adding: None,
+            renaming: None,
+            removing: None,
+            shown: None,
+            notice: None,
+            out_of_date: false,
+            unknown_column: false,
+            unanswered: None,
+            issues: Loadable::Loading,
+            issues_loading: None,
+            creating: None,
+            created: None,
+            panel: None,
+            card_move: None,
+            card_move_notice: None,
+            unsure_move: None,
+            moves_on_their_way: Vec::new(),
+            read_while_moving: false,
+            scope: BoardScope::ActiveSprint,
+            active_sprint: None,
+            open_sprints: None,
+            closed_sprints: Vec::new(),
+            issues_read: None,
+            released: None,
+            release_wait: None,
+        }
+    }
+
+    /// Whether an issue read is still unfinished in the sprint just closed
+    /// (E6-3, D56): its move has not been stored yet.
+    pub(crate) fn awaits_release(&self, sprint: &str) -> bool {
+        let Loadable::Loaded(workflow) = &self.workflow else {
+            return false;
+        };
+        let done: Vec<&StatusId> = workflow
+            .statuses
+            .iter()
+            .filter(|status| status.group == StatusGroup::Done)
+            .map(|status| &status.id)
+            .collect();
+        self.issues()
+            .iter()
+            .any(|issue| issue.sprint.as_deref() == Some(sprint) && !done.contains(&&issue.status))
+    }
+
+    /// Which issues the board shows (E6-2, D55).
+    pub fn scope(&self) -> BoardScope {
+        self.scope
+    }
+
+    /// The active sprint of the project, if the sprints were read and there
+    /// is one.
+    pub fn active_sprint(&self) -> Option<&ActiveSprint> {
+        self.active_sprint.as_ref()
+    }
+
+    /// The sprint an issue is in (E6-2, D55): its own, or for a subtask, the
+    /// one of its parent.
+    pub fn sprint_of<'a>(&'a self, issue: &'a BoardIssue) -> Option<&'a str> {
+        match (&issue.parent, issue.issue_type) {
+            (Some(parent), IssueType::Subtask) => self
+                .issues()
+                .iter()
+                .find(|candidate| candidate.id == *parent)
+                .and_then(|parent| parent.sprint.as_deref()),
+            _ => issue.sprint.as_deref(),
+        }
+    }
+
+    /// Whether the issue takes a sprint of its own (E6-2, D55): a story, a
+    /// task or a bug. An epic is in none, and a subtask is where its parent
+    /// is.
+    pub fn takes_sprint(issue: &BoardIssue) -> bool {
+        matches!(
+            issue.issue_type,
+            IssueType::Story | IssueType::Task | IssueType::Bug
+        )
+    }
+
+    /// Whether the board shows the issue in its column (E6-2, D55): with an
+    /// active sprint and its scope, only the issues of that sprint. In any
+    /// scope, never the issues of a closed sprint, nor their subtasks, as in
+    /// the backlog (D57.2, D58).
+    pub fn shows(&self, issue: &BoardIssue) -> bool {
+        if self.in_closed_sprint(issue) {
+            return false;
+        }
+        match (self.scope, &self.active_sprint) {
+            (BoardScope::ActiveSprint, Some(active)) => {
+                self.sprint_of(issue) == Some(active.id.as_str())
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether the issue is in a sprint known to be closed (D58), itself or,
+    /// for a subtask, through its parent. While no list was read, none is.
+    pub(crate) fn in_closed_sprint(&self, issue: &BoardIssue) -> bool {
+        self.sprint_of(issue)
+            .is_some_and(|sprint| self.is_closed(sprint))
+    }
+
+    /// Whether the sprint is known to be closed (D58).
+    pub(crate) fn is_closed(&self, sprint: &str) -> bool {
+        self.closed_sprints.iter().any(|closed| closed == sprint)
+    }
+
+    /// The sprints the issues read are in, themselves or through their
+    /// parent, that the last list read does not have and are not known to
+    /// be closed.
+    fn unlisted_sprints(&self) -> Vec<String> {
+        let Some((_, open)) = &self.open_sprints else {
+            return Vec::new();
+        };
+        let mut unlisted: Vec<String> = Vec::new();
+        for issue in self.issues() {
+            if let Some(sprint) = self.sprint_of(issue)
+                && !open.iter().any(|id| id == sprint)
+                && !self.is_closed(sprint)
+                && !unlisted.iter().any(|id| id == sprint)
+            {
+                unlisted.push(sprint.to_owned());
+            }
+        }
+        unlisted
+    }
+
+    /// Records the sprints as closed; returns the ones that were not yet.
+    fn mark_closed(&mut self, sprints: Vec<String>) -> Vec<String> {
+        let mut new = Vec::new();
+        for sprint in sprints {
+            if !self.is_closed(&sprint) {
+                self.closed_sprints.push(sprint.clone());
+                new.push(sprint);
+            }
+        }
+        new
+    }
+
+    /// A list of sprints read with `ticket` (D52, D58). A sprint the
+    /// previous list had and this one does not was closed; so is one the
+    /// issues point to and this list, asked for after them, does not have.
+    /// Returns the sprints found closed now.
+    pub(crate) fn sprints_read(&mut self, ticket: Ticket, open: Vec<String>) -> Vec<String> {
+        let mut closed: Vec<String> = match &self.open_sprints {
+            Some((_, before)) => before
+                .iter()
+                .filter(|sprint| !open.contains(sprint))
+                .cloned()
+                .collect(),
+            None => Vec::new(),
+        };
+        let after_issues = self.issues_read.is_some_and(|issues| ticket > issues);
+        self.open_sprints = Some((ticket, open));
+        if after_issues {
+            closed.extend(self.unlisted_sprints());
+        }
+        self.mark_closed(closed)
+    }
+
+    /// The issues read with `ticket` are on the board (D58). Returns whether
+    /// they point to a sprint the list does not have and that is not known
+    /// to be closed: it may have been created after the list was read, so
+    /// the list must be read again before leaving its issues out.
+    pub(crate) fn issues_read_with(&mut self, ticket: Ticket) -> bool {
+        self.issues_read = Some(ticket);
+        let unlisted = self.unlisted_sprints();
+        if unlisted.is_empty() {
+            return false;
+        }
+        let list_is_newer = self
+            .open_sprints
+            .as_ref()
+            .is_some_and(|(read, _)| *read > ticket);
+        if list_is_newer {
+            self.mark_closed(unlisted);
+            false
+        } else {
+            true
+        }
+    }
+
+    pub fn workflow(&self) -> &Loadable<Workflow> {
+        &self.workflow
+    }
+
+    /// The issues of the project, by number; none until they are loaded.
+    pub fn issues(&self) -> &[BoardIssue] {
+        match &self.issues {
+            Loadable::Loaded(issues) => issues,
+            _ => &[],
+        }
+    }
+
+    /// The cards of a column: the issues in that status, by rank, then by
+    /// number (D54). A card dropped whose move is on its way is drawn where
+    /// it was dropped (E5-4): the issues loaded are left as they are, so a
+    /// read arriving meanwhile does not undo it, and a move refused sends
+    /// it back by itself.
+    pub fn issues_in(&self, status: &StatusId) -> Vec<&BoardIssue> {
+        // A row dropped in the backlog view keeps its status, and its place
+        // in its column comes with the answer (E6-4, D57).
+        let dropped = self
+            .card_move
+            .as_ref()
+            .filter(|dropped| !dropped.in_backlog);
+        let mut cards: Vec<&BoardIssue> = self
+            .issues()
+            .iter()
+            .filter(|issue| issue.status == *status)
+            .filter(|issue| self.shows(issue))
+            .filter(|issue| dropped.is_none_or(|dropped| dropped.issue != issue.id))
+            .collect();
+        cards.sort_by(|a, b| a.rank.cmp(&b.rank).then(a.number.cmp(&b.number)));
+        if let Some(dropped) = dropped
+            && dropped.to == *status
+            && let Some(issue) = self.issue(&dropped.issue)
+        {
+            let at = Self::landing(&cards, issue, &dropped.placement);
+            cards.insert(at, issue);
+        }
+        cards
+    }
+
+    /// Where a card dropped lands among the other cards of its column: next
+    /// to its neighbour, or by its rank when it keeps it.
+    fn landing(cards: &[&BoardIssue], issue: &BoardIssue, placement: &Placement) -> usize {
+        let next_to = |neighbour: &IssueId| cards.iter().position(|card| card.id == *neighbour);
+        let by_rank = || {
+            cards
+                .iter()
+                .position(|card| (&card.rank, card.number) > (&issue.rank, issue.number))
+                .unwrap_or(cards.len())
+        };
+        match placement {
+            Placement::After(neighbour) => next_to(neighbour).map_or_else(by_rank, |at| at + 1),
+            Placement::Before(neighbour) => next_to(neighbour).unwrap_or_else(by_rank),
+            Placement::Keep => by_rank(),
+        }
+    }
+
+    /// Where a card dropped in the gap `gap` of the column `to` lands
+    /// (E5-4, D54): the gaps are counted among the cards of that column
+    /// without the one dragged. A column without other cards keeps its
+    /// rank; the first gap is above the first card; any other one is right
+    /// below the card above it. `None` when the card would stay where it is.
+    pub(crate) fn placement(
+        &self,
+        issue: &IssueId,
+        to: &StatusId,
+        gap: usize,
+    ) -> Option<Placement> {
+        let card = self.issue(issue)?;
+        let cards = self.issues_in(to);
+        let others: Vec<&BoardIssue> = cards
+            .iter()
+            .copied()
+            .filter(|other| other.id != *issue)
+            .collect();
+        let gap = gap.min(others.len());
+        let stays =
+            card.status == *to && cards.iter().position(|other| other.id == *issue) == Some(gap);
+        if stays {
+            return None;
+        }
+        match gap.checked_sub(1) {
+            _ if others.is_empty() => Some(Placement::Keep),
+            None => others
+                .first()
+                .map(|below| Placement::Before(below.id.clone())),
+            Some(above) => others
+                .get(above)
+                .map(|above| Placement::After(above.id.clone())),
+        }
+    }
+
+    /// The card right above or below the issue in its column, for «Subir»
+    /// and «Bajar» (E5-4, D54).
+    pub(crate) fn neighbour(&self, issue: &IssueId, below: bool) -> Option<&BoardIssue> {
+        let status = &self.issue(issue)?.status;
+        let cards = self.issues_in(status);
+        let at = cards.iter().position(|card| card.id == *issue)?;
+        let other = if below {
+            at.checked_add(1)?
+        } else {
+            at.checked_sub(1)?
+        };
+        cards.get(other).copied()
+    }
+
+    /// Whether a card may start being dragged (E5-4, D54): the issues are
+    /// loaded and no move is on its way. Whether the person may write is up
+    /// to the page.
+    pub(crate) fn may_move_cards(&self) -> bool {
+        matches!(self.issues, Loadable::Loaded(_)) && !self.is_moving_an_issue()
+    }
+
+    /// Whether a move of an issue of this project is on its way (D54: one
+    /// at a time), from this board, from a panel or from a page left.
+    pub fn is_moving_an_issue(&self) -> bool {
+        !self.moves_on_their_way.is_empty()
+            || self.card_move.is_some()
+            || self.panel.as_ref().is_some_and(IssuePanel::is_moving)
+    }
+
+    /// Whether the issues read show the card where it was dropped: next to
+    /// its neighbour, or in its column when it kept its rank.
+    pub(crate) fn shows_dropped(&self, dropped: &CardMove) -> bool {
+        if dropped.in_backlog {
+            return self.backlog_shows_dropped(dropped);
+        }
+        if self
+            .issue(&dropped.issue)
+            .is_none_or(|issue| issue.status != dropped.to)
+        {
+            return false;
+        }
+        let cards = self.issues_in(&dropped.to);
+        let Some(at) = cards.iter().position(|card| card.id == dropped.issue) else {
+            return false;
+        };
+        match &dropped.placement {
+            Placement::Keep => true,
+            Placement::After(neighbour) => at
+                .checked_sub(1)
+                .and_then(|above| cards.get(above))
+                .is_some_and(|above| above.id == *neighbour),
+            Placement::Before(neighbour) => at
+                .checked_add(1)
+                .and_then(|below| cards.get(below))
+                .is_some_and(|below| below.id == *neighbour),
+        }
+    }
+
+    /// Whether the backlog view lists the issue (E6-4, D57): stories, tasks
+    /// and bugs. Epics wait for their own panel, and a subtask is where its
+    /// parent is.
+    pub fn listed_in_backlog(issue: &BoardIssue) -> bool {
+        !matches!(issue.issue_type, IssueType::Epic | IssueType::Subtask)
+    }
+
+    /// The rows of a section of the backlog view (E6-4, D57): the stories,
+    /// tasks and bugs in `sprint`, or in none for the backlog, by rank and
+    /// then by number, as the columns (D54). A row dropped whose order is
+    /// on its way is drawn where it was dropped.
+    pub fn backlog_issues(&self, sprint: Option<&str>) -> Vec<&BoardIssue> {
+        let dropped = self.card_move.as_ref().filter(|dropped| dropped.in_backlog);
+        let mut rows: Vec<&BoardIssue> = self
+            .issues()
+            .iter()
+            .filter(|issue| Self::listed_in_backlog(issue) && issue.sprint.as_deref() == sprint)
+            .filter(|issue| dropped.is_none_or(|dropped| dropped.issue != issue.id))
+            .collect();
+        rows.sort_by(|a, b| a.rank.cmp(&b.rank).then(a.number.cmp(&b.number)));
+        if let Some(dropped) = dropped
+            && let Some(issue) = self.issue(&dropped.issue)
+            && Self::listed_in_backlog(issue)
+            && issue.sprint.as_deref() == sprint
+        {
+            let at = Self::landing(&rows, issue, &dropped.placement);
+            rows.insert(at, issue);
+        }
+        rows
+    }
+
+    /// Where a row dropped in the gap `gap` of its own section lands (E6-4,
+    /// D57), counted among the rows of that section without the one
+    /// dragged: the first gap is above the first row, any other one right
+    /// below the row above it. `None` when it would stay where it is, or
+    /// has no other row to be placed next to.
+    pub(crate) fn backlog_placement(&self, issue: &IssueId, gap: usize) -> Option<Placement> {
+        let row = self.issue(issue)?;
+        if !Self::listed_in_backlog(row) {
+            return None;
+        }
+        let rows = self.backlog_issues(row.sprint.as_deref());
+        let others: Vec<&BoardIssue> = rows
+            .iter()
+            .copied()
+            .filter(|other| other.id != *issue)
+            .collect();
+        let gap = gap.min(others.len());
+        if others.is_empty() || rows.iter().position(|other| other.id == *issue) == Some(gap) {
+            return None;
+        }
+        match gap.checked_sub(1) {
+            None => others
+                .first()
+                .map(|below| Placement::Before(below.id.clone())),
+            Some(above) => others
+                .get(above)
+                .map(|above| Placement::After(above.id.clone())),
+        }
+    }
+
+    /// The row right above or below the issue in its section of the
+    /// backlog view, for its «Subir» and «Bajar» (E6-4, D57).
+    pub(crate) fn backlog_neighbour(&self, issue: &IssueId, below: bool) -> Option<&BoardIssue> {
+        let row = self.issue(issue)?;
+        if !Self::listed_in_backlog(row) {
+            return None;
+        }
+        let rows = self.backlog_issues(row.sprint.as_deref());
+        let at = rows.iter().position(|other| other.id == *issue)?;
+        let other = if below {
+            at.checked_add(1)?
+        } else {
+            at.checked_sub(1)?
+        };
+        rows.get(other).copied()
+    }
+
+    /// Whether the issues read show the row where it was dropped in the
+    /// backlog view: in its section, next to its neighbour.
+    fn backlog_shows_dropped(&self, dropped: &CardMove) -> bool {
+        let Some(issue) = self.issue(&dropped.issue) else {
+            return false;
+        };
+        let rows = self.backlog_issues(issue.sprint.as_deref());
+        let Some(at) = rows.iter().position(|row| row.id == dropped.issue) else {
+            return false;
+        };
+        match &dropped.placement {
+            Placement::Keep => true,
+            Placement::After(neighbour) => at
+                .checked_sub(1)
+                .and_then(|above| rows.get(above))
+                .is_some_and(|above| above.id == *neighbour),
+            Placement::Before(neighbour) => at
+                .checked_add(1)
+                .and_then(|below| rows.get(below))
+                .is_some_and(|below| below.id == *neighbour),
+        }
+    }
+
+    /// The key of the parent of an issue, if it has one on the board.
+    pub fn parent_key(&self, issue: &BoardIssue) -> Option<&str> {
+        let parent = issue.parent.as_ref()?;
+        self.issues()
+            .iter()
+            .find(|candidate| candidate.id == *parent)
+            .map(|candidate| candidate.key.as_str())
+    }
+
+    /// The issues could not be loaded: «Volver a intentar» asks for them.
+    pub fn issues_failed(&self) -> bool {
+        self.issues == Loadable::Failed && self.issues_loading.is_none()
+    }
+
+    /// The issues a new one of `issue_type` may hang from (D40, D44). A
+    /// subtask is where its parent is (D55), so one in a closed sprint is
+    /// not offered: the subtask would never be seen on the board (D58).
+    pub fn parent_options(&self, issue_type: IssueType) -> Vec<&BoardIssue> {
+        self.parent_options_keeping(issue_type, None)
+    }
+
+    /// As [`Board::parent_options`], keeping `current`, the parent an issue
+    /// already has, so its form never drops it without being asked.
+    pub fn parent_options_keeping(
+        &self,
+        issue_type: IssueType,
+        current: Option<&IssueId>,
+    ) -> Vec<&BoardIssue> {
+        self.issues()
+            .iter()
+            .filter(|issue| issue_type.may_hang_from(issue.issue_type))
+            .filter(|issue| {
+                issue_type != IssueType::Subtask
+                    || !self.in_closed_sprint(issue)
+                    || current == Some(&issue.id)
+            })
+            .collect()
+    }
+
+    /// The modal of a new issue, while it is open.
+    pub fn creating(&self) -> Option<&NewIssueForm> {
+        self.creating.as_ref()
+    }
+
+    /// The key of the issue just created.
+    pub fn created(&self) -> Option<&str> {
+        self.created.as_deref()
+    }
+
+    /// The issue open in its panel (E4-2).
+    pub fn panel(&self) -> Option<&IssuePanel> {
+        self.panel.as_ref()
+    }
+
+    /// The issue of the project with that identifier, while it is on the
+    /// board.
+    pub fn issue(&self, id: &IssueId) -> Option<&BoardIssue> {
+        self.issues().iter().find(|issue| issue.id == *id)
+    }
+
+    /// The columns, in order; none until the board is loaded.
+    pub fn columns(&self) -> &[BoardStatus] {
+        match &self.workflow {
+            Loadable::Loaded(workflow) => &workflow.statuses,
+            _ => &[],
+        }
+    }
+
+    pub fn column(&self, status: &StatusId) -> Option<&BoardStatus> {
+        self.columns().iter().find(|column| column.id == *status)
+    }
+
+    pub fn is_default_done(&self, status: &StatusId) -> bool {
+        matches!(&self.workflow, Loadable::Loaded(workflow) if workflow.default_done == *status)
+    }
+
+    /// The statuses an issue may move to from its panel (E4-3): every
+    /// column, in order, but the ones being removed (D42, D47).
+    pub fn status_options(&self) -> Vec<&BoardStatus> {
+        self.columns()
+            .iter()
+            .filter(|column| !column.retiring)
+            .collect()
+    }
+
+    /// The column is being removed (D42): it only offers to end that.
+    pub fn is_retiring(&self, status: &StatusId) -> bool {
+        self.column(status).is_some_and(|column| column.retiring)
+    }
+
+    /// A column there that is not being removed.
+    fn settled(&self, status: &StatusId) -> bool {
+        self.column(status).is_some_and(|column| !column.retiring)
+    }
+
+    /// Whether any column is being removed.
+    pub(crate) fn has_retiring(&self) -> bool {
+        self.columns().iter().any(|column| column.retiring)
+    }
+
+    /// After a new workflow arrives: the editor of a name and the menu of a
+    /// column that is gone or is being removed close, so a refused name is
+    /// never sent again and the column offers to finish its removal (D42).
+    pub(crate) fn drop_stale_editors(&mut self) {
+        if self
+            .renaming
+            .as_ref()
+            .is_some_and(|renaming| !self.settled(&renaming.status))
+        {
+            self.renaming = None;
+        }
+        if self
+            .menu
+            .as_ref()
+            .is_some_and(|status| self.column(status).is_none())
+        {
+            self.menu = None;
+        }
+    }
+
+    /// While a column is being removed, the board is asked for again a few
+    /// times, [`PREPARING_WAIT_MS`] apart: the server ends a removal left
+    /// halfway in a moment (D42). Once none is, the count starts again.
+    pub(crate) fn poll_retiring(&mut self, wait: Ticket) -> Option<(Ticket, u32)> {
+        if !self.has_retiring() {
+            self.retiring_reads = 0;
+            return None;
+        }
+        if self.retiring_reads >= RETIRING_READS {
+            return None;
+        }
+        self.retiring_reads += 1;
+        self.waiting = Some(wait);
+        Some((wait, PREPARING_WAIT_MS))
+    }
+
+    pub fn can_rename(&self, status: &StatusId) -> bool {
+        self.settled(status)
+    }
+
+    pub fn can_regroup(&self, status: &StatusId) -> bool {
+        self.settled(status)
+    }
+
+    /// A column being removed keeps its place: it has no handle (D42).
+    pub fn can_drag(&self, status: &StatusId) -> bool {
+        self.settled(status)
+    }
+
+    /// «Terminar de quitar» on a column being removed (D42).
+    pub fn can_finish_removal(&self, status: &StatusId) -> bool {
+        self.is_retiring(status)
+    }
+
+    fn position(&self, status: &StatusId) -> Option<usize> {
+        self.columns()
+            .iter()
+            .position(|column| column.id == *status)
+    }
+
+    pub fn can_move_left(&self, status: &StatusId) -> bool {
+        self.settled(status) && self.position(status).is_some_and(|index| index > 0)
+    }
+
+    pub fn can_move_right(&self, status: &StatusId) -> bool {
+        self.settled(status)
+            && self
+                .position(status)
+                .is_some_and(|index| index + 1 < self.columns().len())
+    }
+
+    /// Only a column of the done group that is not the default done one
+    /// offers to become it.
+    pub fn offers_default_done(&self, status: &StatusId) -> bool {
+        self.column(status)
+            .is_some_and(|column| column.group == StatusGroup::Done && !column.retiring)
+            && !self.is_default_done(status)
+    }
+
+    /// The default done column is never removed: another one is made
+    /// default first (D37).
+    pub fn can_remove(&self, status: &StatusId) -> bool {
+        self.settled(status) && !self.is_default_done(status)
+    }
+
+    /// The column whose menu is open.
+    pub fn menu(&self) -> Option<&StatusId> {
+        self.menu.as_ref()
+    }
+
+    /// The form to add a status, while it is open.
+    pub fn adding(&self) -> Option<&NewStatus> {
+        self.adding.as_ref()
+    }
+
+    pub fn renaming(&self) -> Option<&Renaming> {
+        self.renaming.as_ref()
+    }
+
+    /// The modal that confirms removing a column, while it is open. Ending
+    /// a removal under way has none.
+    pub fn removing(&self) -> Option<&Removing> {
+        self.removing
+            .as_ref()
+            .filter(|removing| !removing.finishing)
+    }
+
+    pub fn notice(&self) -> Option<BoardNotice> {
+        self.notice
+    }
+
+    /// Whether pressing «Reintentar» asks the board again: it could not be
+    /// loaded, it gave up being prepared, or reading it again after a change
+    /// that left it out of date failed. It never sends a change again.
+    pub fn can_retry(&self) -> bool {
+        self.notice == Some(BoardNotice::Preparing { gave_up: true })
+            || self.workflow == Loadable::Failed
+            || ((self.out_of_date || self.unknown_column)
+                && self.loading.is_none()
+                && self.waiting.is_none()
+                && matches!(self.workflow, Loadable::Loaded(_)))
+    }
+
+    /// The board is asked for again after a change was refused or got no
+    /// answer: what it shows may be out of date until it arrives, so no
+    /// other change is accepted meanwhile.
+    pub fn is_reloading(&self) -> bool {
+        self.loading.is_some() && matches!(self.workflow, Loadable::Loaded(_))
+    }
+
+    /// A change is on its way, or the board is out of date or being asked
+    /// for again: the others wait for an answer or for the board to be read.
+    pub fn is_saving(&self) -> bool {
+        self.is_reloading()
+            || ((self.out_of_date || self.unknown_column)
+                && matches!(self.workflow, Loadable::Loaded(_)))
+            || self.is_sending()
+    }
+
+    /// A change is on its way, or a read of the board: an automatic read
+    /// waits for it (D42). A board out of date with nothing on its way is
+    /// read again.
+    pub(crate) fn is_busy(&self) -> bool {
+        self.loading.is_some() || self.is_sending()
+    }
+
+    /// The board could not show the column of an issue: it is out of date
+    /// until a read shows it, and «Reintentar» asks for it (D44).
+    /// A notice already shown for another reason the board is out of date
+    /// stays: its «Reintentar» reads the board, which answers both.
+    pub(crate) fn mark_unknown_column(&mut self) {
+        self.unknown_column = true;
+        if !self.out_of_date {
+            self.notice = Some(BoardNotice::UnknownColumn);
+        }
+    }
+
+    /// No issue is in an unknown column any more: only what that cause set
+    /// goes; another reason to be out of date keeps the board waiting.
+    pub(crate) fn clear_unknown_column(&mut self) {
+        self.unknown_column = false;
+        if self.notice == Some(BoardNotice::UnknownColumn) {
+            self.notice = None;
+        }
+    }
+
+    /// An issue is in a status that is not among the columns (D44).
+    pub(crate) fn has_unknown_statuses(&self) -> bool {
+        matches!(self.workflow, Loadable::Loaded(_))
+            && self
+                .issues()
+                .iter()
+                .any(|issue| self.column(&issue.status).is_none())
+    }
+
+    /// A card may be dropped in a column that is not being removed, not
+    /// even one of its own cards (E5-4, D54); its cards may be dragged out.
+    pub fn can_drop_in(&self, status: &StatusId) -> bool {
+        self.settled(status)
+    }
+
+    /// The card dropped whose move is on its way, to draw it as waiting.
+    pub fn moving_card(&self) -> Option<&IssueId> {
+        self.card_move.as_ref().map(|dropped| &dropped.issue)
+    }
+
+    /// What the last card dropped answered, when it went back or may have
+    /// moved (E5-4).
+    pub fn card_move_notice(&self) -> Option<CardMoveNotice> {
+        self.card_move_notice
+    }
+
+    pub(crate) fn is_sending(&self) -> bool {
+        self.shown.is_some()
+            || self.adding.as_ref().is_some_and(NewStatus::is_sending)
+            || self.renaming.as_ref().is_some_and(Renaming::is_sending)
+            || self.removing.as_ref().is_some_and(Removing::is_sending)
+    }
+}
+
+/// A card dropped on the board whose move is on its way (E5-4, D54): it is
+/// drawn where it was dropped until the server answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CardMove {
+    pub(crate) ticket: Ticket,
+    pub(crate) issue: IssueId,
+    pub(crate) to: StatusId,
+    pub(crate) placement: Placement,
+    /// Dropped in the backlog view (E6-4, D57): it keeps its status and
+    /// lands next to an issue of its own section, not of its column.
+    pub(crate) in_backlog: bool,
+}
+
+/// A notice above the board about the last card dropped (E5-4, D54): the
+/// card went back to where it was, or it may have moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardMoveNotice {
+    /// `changed_meanwhile`: someone moved it, or its neighbour, meanwhile;
+    /// the issues were read again.
+    ChangedMeanwhile,
+    /// `status_retiring` or `status_not_found`: the column is being removed
+    /// or is gone; the board was read again.
+    StatusGone,
+    /// `rank_exhausted`: no room left in that gap; the issues were read
+    /// again.
+    RankExhausted,
+    /// No answer: it may have moved; the issues were read again. It goes
+    /// once a read shows the card where it was dropped.
+    Unreachable,
+    /// An answer that could not be read: it may have moved too, and goes
+    /// the same way.
+    OutcomeUnknown,
+    /// `not_allowed`: the role changed; the project was asked for again.
+    NotAllowed,
+    /// `issue_not_found`: the issue was deleted meanwhile; the issues were
+    /// read again.
+    IssueGone,
+    /// Any other refusal: the card went back.
+    Unexpected,
+}
+
+/// The field of an edited issue that an error is about (E4-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditField {
+    Title,
+    Parent,
+    Assignee,
+    Points,
+    Labels,
+    Dates,
+    /// The sprint (E6-2, D55).
+    Sprint,
+}
+
+/// What is wrong with the edit of an issue (E4-2), shown under its field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueEditError {
+    /// The title is empty; the interface checks it without asking.
+    TitleMissing,
+    /// `issue_title_too_long`.
+    TitleTooLong,
+    /// A subtask without a parent; the interface checks it without asking.
+    ParentMissing,
+    /// `parent_not_found`, `parent_not_epic`, `subtask_parent_not_allowed`
+    /// or `epic_with_parent`: the issues are read again.
+    ParentNoLongerFits,
+    /// `assignee_not_allowed`: that account may not write in the project.
+    AssigneeNotAllowed,
+    /// `epic_with_points`.
+    EpicWithPoints,
+    /// The points are not a whole number.
+    PointsInvalid,
+    LabelEmpty,
+    LabelTooLong,
+    TooManyLabels,
+    LabelRepeated,
+    LabelInvalidCharacter,
+    StartAfterDue,
+    InvalidDate,
+    /// `sprint_not_found` or `sprint_closed` (E6-2, D55): the sprint is no
+    /// longer one an issue may go to; the sprints are read again.
+    SprintUnavailable,
+    /// `epic_with_sprint` or `subtask_with_sprint`: the issue does not take
+    /// a sprint of its own.
+    SprintNotAllowed,
+}
+
+impl IssueEditError {
+    pub fn field(self) -> EditField {
+        match self {
+            Self::TitleMissing | Self::TitleTooLong => EditField::Title,
+            Self::ParentMissing | Self::ParentNoLongerFits => EditField::Parent,
+            Self::AssigneeNotAllowed => EditField::Assignee,
+            Self::EpicWithPoints | Self::PointsInvalid => EditField::Points,
+            Self::LabelEmpty
+            | Self::LabelTooLong
+            | Self::TooManyLabels
+            | Self::LabelRepeated
+            | Self::LabelInvalidCharacter => EditField::Labels,
+            Self::StartAfterDue | Self::InvalidDate => EditField::Dates,
+            Self::SprintUnavailable | Self::SprintNotAllowed => EditField::Sprint,
+        }
+    }
+
+    /// The error of a code of the API, if it is one of this form.
+    pub(crate) fn of(code: Option<&str>) -> Option<Self> {
+        match code {
+            Some("issue_title_missing") => Some(Self::TitleMissing),
+            Some("issue_title_too_long") => Some(Self::TitleTooLong),
+            Some("subtask_without_parent") => Some(Self::ParentMissing),
+            Some(
+                "parent_not_found"
+                | "parent_not_epic"
+                | "subtask_parent_not_allowed"
+                | "epic_with_parent",
+            ) => Some(Self::ParentNoLongerFits),
+            Some("assignee_not_allowed") => Some(Self::AssigneeNotAllowed),
+            // The issue is an epic: it cannot have points, whatever was
+            // typed.
+            Some("epic_with_points") => Some(Self::EpicWithPoints),
+            Some("label_empty") => Some(Self::LabelEmpty),
+            Some("label_too_long") => Some(Self::LabelTooLong),
+            Some("too_many_labels") => Some(Self::TooManyLabels),
+            Some("label_repeated") => Some(Self::LabelRepeated),
+            Some("label_invalid_character") => Some(Self::LabelInvalidCharacter),
+            Some("start_after_due") => Some(Self::StartAfterDue),
+            Some("invalid_date") => Some(Self::InvalidDate),
+            Some("sprint_not_found" | "sprint_closed") => Some(Self::SprintUnavailable),
+            Some("epic_with_sprint" | "subtask_with_sprint") => Some(Self::SprintNotAllowed),
+            _ => None,
+        }
+    }
+}
+
+/// A notice in the panel of an issue, above its form (E4-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueEditNotice {
+    /// `changed_meanwhile`: the issues were read again; try again.
+    ChangedMeanwhile,
+    /// `not_allowed`: the role changed, and the project is asked for again.
+    NotAllowed,
+    /// No answer: it may have been saved.
+    Unreachable,
+    Unexpected,
+}
+
+/// The edit form of an issue (E4-2): the values as they are typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueEditForm {
+    /// The revision of the issue when the form opened: the edit is made
+    /// from it, whatever a later read of the issues says (E4-2). It only
+    /// moves when the form is reconciled after `changed_meanwhile`.
+    pub(crate) revision: u64,
+    /// The issue the form was made from, to tell what was typed from what
+    /// was left as it was.
+    pub(crate) opened: Box<BoardIssue>,
+    pub(crate) title: String,
+    pub(crate) description: String,
+    pub(crate) assignee: Option<AccountId>,
+    pub(crate) priority: Option<Priority>,
+    pub(crate) points: String,
+    pub(crate) parent: Option<IssueId>,
+    /// Comma-separated, as the field is typed.
+    pub(crate) labels: String,
+    /// `YYYY-MM-DD`.
+    pub(crate) start_date: String,
+    /// `YYYY-MM-DD`.
+    pub(crate) due_date: String,
+    /// The sprint chosen (E6-2, D55); none is the backlog.
+    pub(crate) sprint: Option<String>,
+    pub(crate) error: Option<IssueEditError>,
+    pub(crate) notice: Option<IssueEditNotice>,
+    pub(crate) pending: Option<Ticket>,
+}
+
+impl IssueEditForm {
+    /// The form that shows the issue as it is.
+    pub(crate) fn of(issue: &BoardIssue) -> Self {
+        Self {
+            revision: issue.revision,
+            opened: Box::new(issue.clone()),
+            title: issue.title.clone(),
+            description: issue.description.clone().unwrap_or_default(),
+            assignee: issue.assignee.clone(),
+            priority: issue.priority,
+            points: issue
+                .points
+                .map(|points| points.to_string())
+                .unwrap_or_default(),
+            parent: issue.parent.clone(),
+            labels: issue.labels.join(", "),
+            start_date: issue.start_date.clone().unwrap_or_default(),
+            due_date: issue.due_date.clone().unwrap_or_default(),
+            sprint: issue.sprint.clone(),
+            error: None,
+            notice: None,
+            pending: None,
+        }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Moves the form to the issue as it is now, after `changed_meanwhile`
+    /// (E4-2): a field left as it was takes the new value, a field that was
+    /// typed keeps what was typed, and the edit is made from the new
+    /// revision. Nothing is sent: the person has been told and saves again.
+    pub(crate) fn reconcile(&mut self, now: &BoardIssue) {
+        fn keep_typed<T: PartialEq + Clone>(typed: &mut T, was: &T, now: &T) {
+            if typed == was {
+                *typed = now.clone();
+            }
+        }
+        let was = Self::of(&self.opened);
+        let new = Self::of(now);
+        keep_typed(&mut self.title, &was.title, &new.title);
+        keep_typed(&mut self.description, &was.description, &new.description);
+        keep_typed(&mut self.assignee, &was.assignee, &new.assignee);
+        keep_typed(&mut self.priority, &was.priority, &new.priority);
+        keep_typed(&mut self.points, &was.points, &new.points);
+        keep_typed(&mut self.parent, &was.parent, &new.parent);
+        keep_typed(&mut self.labels, &was.labels, &new.labels);
+        keep_typed(&mut self.start_date, &was.start_date, &new.start_date);
+        keep_typed(&mut self.due_date, &was.due_date, &new.due_date);
+        keep_typed(&mut self.sprint, &was.sprint, &new.sprint);
+        self.revision = now.revision;
+        *self.opened = now.clone();
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+
+    pub fn assignee(&self) -> Option<&AccountId> {
+        self.assignee.as_ref()
+    }
+
+    pub fn priority(&self) -> Option<Priority> {
+        self.priority
+    }
+
+    pub fn points(&self) -> &str {
+        &self.points
+    }
+
+    pub fn parent(&self) -> Option<&IssueId> {
+        self.parent.as_ref()
+    }
+
+    pub fn labels(&self) -> &str {
+        &self.labels
+    }
+
+    pub fn start_date(&self) -> &str {
+        &self.start_date
+    }
+
+    pub fn due_date(&self) -> &str {
+        &self.due_date
+    }
+
+    /// The sprint chosen (E6-2, D55).
+    pub fn sprint(&self) -> Option<&str> {
+        self.sprint.as_deref()
+    }
+
+    pub fn error(&self) -> Option<IssueEditError> {
+        self.error
+    }
+
+    pub fn notice(&self) -> Option<IssueEditNotice> {
+        self.notice
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// The points as a number; `None` when the field is empty, and an
+    /// error when it is not a whole number.
+    pub(crate) fn points_value(&self) -> Result<Option<u32>, IssueEditError> {
+        let text = self.points.trim();
+        if text.is_empty() {
+            return Ok(None);
+        }
+        text.parse()
+            .map(Some)
+            .map_err(|_| IssueEditError::PointsInvalid)
+    }
+
+    /// The labels split by commas, without empty pieces.
+    pub(crate) fn labels_value(&self) -> Vec<String> {
+        self.labels
+            .split(',')
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// A date of the form, or none when the field is empty.
+    pub(crate) fn date_value(text: &str) -> Option<String> {
+        (!text.trim().is_empty()).then(|| text.trim().to_owned())
+    }
+}
+
+/// The panel of an issue (E4-2): the issue as it is, or its edit form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssuePanel {
+    pub(crate) issue: IssueId,
+    /// The edit form, while the issue is being edited.
+    pub(crate) form: Option<IssueEditForm>,
+    /// A move to another status on its way (E4-3): the selector waits.
+    pub(crate) moving: Option<Ticket>,
+    /// What the last move answered, when it was not the issue moved.
+    pub(crate) move_notice: Option<IssueMoveNotice>,
+    /// «Eliminar» was pressed and the confirmation is shown (E4-8).
+    pub(crate) confirming_delete: bool,
+    /// A deletion on its way: the panel waits.
+    pub(crate) deleting: Option<Ticket>,
+    /// What the last deletion answered, when the issue was not deleted.
+    pub(crate) delete_notice: Option<IssueDeleteNotice>,
+    /// The comments of the issue, as the panel reads them (E4-4, D49).
+    pub(crate) comments: Loadable<Vec<IssueComment>>,
+    /// A read of the comments on its way.
+    pub(crate) comments_loading: Option<Ticket>,
+    /// What is typed in the box of a new comment.
+    pub(crate) comment_draft: String,
+    /// A comment on its way: the button waits.
+    pub(crate) sending_comment: Option<Ticket>,
+    /// The text of the comment on its way: what the box may have become
+    /// since is not answered by it.
+    pub(crate) comment_sent: String,
+    /// What the last send answered, when the comment was not stored.
+    pub(crate) comment_notice: Option<IssueCommentNotice>,
+    /// What is wrong with the text of the box, under it.
+    pub(crate) comment_error: Option<IssueCommentError>,
+    /// The people watching the issue (E4-7, D50).
+    pub(crate) watchers: Loadable<Vec<IssueWatcher>>,
+    pub(crate) watchers_loading: Option<Ticket>,
+    /// A preference change waiting for the server.
+    pub(crate) saving_watch: Option<Ticket>,
+    pub(crate) watch_notice: Option<IssueWatchNotice>,
+    /// The selected tab in the panel (D50).
+    pub(crate) tab: IssuePanelTab,
+    /// The history, loaded only when its tab is opened.
+    pub(crate) history: Loadable<Vec<IssueHistoryEntry>>,
+    pub(crate) history_loading: Option<Ticket>,
+    /// The cursor of the next page of the history, if more follow (D50).
+    pub(crate) history_next: Option<String>,
+    /// A next page on its way.
+    pub(crate) history_more: Option<Ticket>,
+    /// The last next page could not be read; what was loaded stays.
+    pub(crate) history_more_failed: bool,
+}
+
+/// A tab of the issue panel (D50).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssuePanelTab {
+    Comments,
+    History,
+}
+
+/// A notice about changing the watch preference (E4-7, D50).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueWatchNotice {
+    /// The outcome is unknown; the list was read again, never re-sent.
+    Unreachable,
+    Unexpected,
+    /// The account sent too many writes this minute (D51); not saved.
+    TooFast,
+}
+
+/// A notice of the deletion of an issue, in its panel (E4-8, D48).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueDeleteNotice {
+    /// `issue_has_children`: delete its children or move them first.
+    HasChildren,
+    /// No answer: it may have been deleted; the issues were read again.
+    Unreachable,
+    Unexpected,
+}
+
+/// What is wrong with the text of a comment, under its box (E4-4, D49).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueCommentError {
+    /// Only spaces, tabs or line breaks.
+    Empty,
+    /// `comment_body_too_long`.
+    TooLong,
+}
+
+/// A notice of the comment box of the panel (E4-4, D49).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueCommentNotice {
+    /// No answer: it may have been saved; the comments were read again.
+    Unreachable,
+    Unexpected,
+    /// The account sent too many writes this minute (D51); not saved.
+    TooFast,
+}
+
+/// A notice of the status selector of the panel (E4-3, D47).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueMoveNotice {
+    /// `changed_meanwhile`: someone moved it meanwhile; the issues were read
+    /// again and the selector shows where it is now.
+    ChangedMeanwhile,
+    /// `status_retiring` or `status_not_found`: the status is being removed
+    /// or is gone; the board was read again.
+    StatusGone,
+    /// No answer: it may have moved; the issues were read again.
+    Unreachable,
+    /// `rank_exhausted`: no room left in that gap (D54); the issues were
+    /// read again.
+    RankExhausted,
+    Unexpected,
+}
+
+impl IssuePanel {
+    pub(crate) fn view(issue: IssueId) -> Self {
+        Self {
+            issue,
+            form: None,
+            moving: None,
+            move_notice: None,
+            confirming_delete: false,
+            deleting: None,
+            delete_notice: None,
+            comments: Loadable::Loading,
+            comments_loading: None,
+            comment_draft: String::new(),
+            sending_comment: None,
+            comment_sent: String::new(),
+            comment_notice: None,
+            comment_error: None,
+            watchers: Loadable::Loading,
+            watchers_loading: None,
+            saving_watch: None,
+            watch_notice: None,
+            tab: IssuePanelTab::Comments,
+            history: Loadable::Loading,
+            history_loading: None,
+            history_next: None,
+            history_more: None,
+            history_more_failed: false,
+        }
+    }
+
+    /// The confirmation of a deletion is shown (E4-8).
+    pub fn is_confirming_delete(&self) -> bool {
+        self.confirming_delete
+    }
+
+    /// A deletion of the issue is on its way.
+    pub fn is_deleting(&self) -> bool {
+        self.deleting.is_some()
+    }
+
+    pub fn delete_notice(&self) -> Option<IssueDeleteNotice> {
+        self.delete_notice
+    }
+
+    /// Something of the issue is on its way: an edit, a move or a deletion.
+    pub(crate) fn is_busy(&self) -> bool {
+        // A comment on its way is not counted: it does not change the issue
+        // (D49), so moving, editing or deleting it may go at the same time.
+        // Only closing the panel waits for it.
+        self.is_moving()
+            || self.is_deleting()
+            || self.form.as_ref().is_some_and(IssueEditForm::is_sending)
+    }
+
+    /// The comments of the issue, as the panel reads them (E4-4, D49).
+    pub fn comments(&self) -> &Loadable<Vec<IssueComment>> {
+        &self.comments
+    }
+
+    pub fn watchers(&self) -> &Loadable<Vec<IssueWatcher>> {
+        &self.watchers
+    }
+
+    pub fn is_watching(&self, account: &AccountId) -> bool {
+        matches!(&self.watchers, Loadable::Loaded(watchers) if watchers.iter().any(|watcher| watcher.account == *account))
+    }
+
+    /// Whether the watchers are loaded and no read of them is on its way:
+    /// only then the count and the toggle say the current preference (D50).
+    pub fn knows_watchers(&self) -> bool {
+        matches!(self.watchers, Loadable::Loaded(_)) && self.watchers_loading.is_none()
+    }
+
+    pub fn is_saving_watch(&self) -> bool {
+        self.saving_watch.is_some()
+    }
+
+    pub fn watch_notice(&self) -> Option<IssueWatchNotice> {
+        self.watch_notice
+    }
+
+    pub fn tab(&self) -> IssuePanelTab {
+        self.tab
+    }
+
+    pub fn history(&self) -> &Loadable<Vec<IssueHistoryEntry>> {
+        &self.history
+    }
+
+    /// Whether more history follows what is loaded (D50).
+    pub fn has_more_history(&self) -> bool {
+        self.history_next.is_some()
+    }
+
+    pub fn is_loading_more_history(&self) -> bool {
+        self.history_more.is_some()
+    }
+
+    pub fn more_history_failed(&self) -> bool {
+        self.history_more_failed
+    }
+
+    /// What is typed in the box of a new comment.
+    pub fn comment_draft(&self) -> &str {
+        &self.comment_draft
+    }
+
+    /// A comment is on its way.
+    pub fn is_sending_comment(&self) -> bool {
+        self.sending_comment.is_some()
+    }
+
+    /// What is wrong with the text of the box, under it.
+    pub fn comment_error(&self) -> Option<IssueCommentError> {
+        self.comment_error
+    }
+
+    /// What the last send answered, when the comment was not stored.
+    pub fn comment_notice(&self) -> Option<IssueCommentNotice> {
+        self.comment_notice
+    }
+
+    /// A move of the issue is on its way (E4-3).
+    pub fn is_moving(&self) -> bool {
+        self.moving.is_some()
+    }
+
+    pub fn move_notice(&self) -> Option<IssueMoveNotice> {
+        self.move_notice
+    }
+
+    pub fn issue(&self) -> &IssueId {
+        &self.issue
+    }
+
+    /// The form of the edit, while it is open.
+    pub fn form(&self) -> Option<&IssueEditForm> {
+        self.form.as_ref()
+    }
+
+    pub fn is_editing(&self) -> bool {
+        self.form.is_some()
+    }
+}

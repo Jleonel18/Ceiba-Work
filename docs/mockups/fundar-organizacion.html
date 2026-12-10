@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ceiba Work · Fundar la organización (E1-1)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="../../apps/web/assets/style.css" />
+    <link rel="stylesheet" href="nuevo.css" />
+    <link rel="stylesheet" href="mock.css" />
+  </head>
+  <body>
+    <main class="login">
+      <section class="visual">
+        <img class="grille" src="../../apps/web/assets/ceiba.svg" alt="Ilustración de una ceiba hecha de puntos" />
+        <div class="brand light"><span class="mark"><i></i></span>Ceiba Work</div>
+        <div class="caption">
+          <p class="headline">Menos menús. Más trabajo hecho.</p>
+          <p>El gestor de proyectos de tu equipo, en tu propio servidor.</p>
+        </div>
+      </section>
+      <section class="side">
+        <div class="top"><span class="brand narrow"><span class="mark"><i></i></span>Ceiba Work</span></div>
+        <form novalidate>
+          <h1>Poner en marcha Ceiba</h1>
+          <p class="sub">Este servidor, <b>ceiba.tallernorte.local</b>, todavía no tiene organización. Crea la de tu equipo y tu cuenta.</p>
+
+          <div class="field">
+            <label class="label" for="org">Nombre de la organización</label>
+            <div class="input" id="org-box">
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 17V7l7-4 7 4v10"/><path d="M8 17v-5h4v5"/></svg>
+              <input id="org" autocomplete="organization" placeholder="por ejemplo, Taller Norte" aria-describedby="org-msg" />
+            </div>
+            <div id="org-msg"></div>
+          </div>
+
+            <div class="field">
+              <label class="label" for="user">Nombre de usuario</label>
+              <div class="input" id="user-box">
+                <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="7" r="3.5"/><path d="M3.5 17c1.2-3 3.6-4.5 6.5-4.5s5.3 1.5 6.5 4.5"/></svg>
+                <input id="user" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="lucia.m" aria-describedby="user-msg" />
+              </div>
+              <div id="user-msg"></div>
+            </div>
+            <div class="field">
+              <label class="label" for="mail">Correo</label>
+              <div class="input" id="mail-box">
+                <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="4.5" width="15" height="11" rx="1.5"/><path d="m3 5.5 7 5 7-5"/></svg>
+                <input id="mail" type="email" autocomplete="email" spellcheck="false" placeholder="lucia@tallernorte.mx" aria-describedby="mail-msg" />
+              </div>
+              <div id="mail-msg"></div>
+            </div>
+
+          <div class="field">
+            <label class="label" for="pass">Contraseña</label>
+            <div class="input" id="pass-box">
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="4" y="9" width="12" height="8" rx="1.5"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/></svg>
+              <input id="pass" type="password" autocomplete="new-password" placeholder="Elige una contraseña" aria-describedby="pass-msg" />
+              <button type="button" class="eye" aria-label="Mostrar contraseña" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M1.5 10S4.5 4.5 10 4.5 18.5 10 18.5 10 15.5 15.5 10 15.5 1.5 10 1.5 10Z"/><circle cx="10" cy="10" r="2.5"/></svg></button>
+            </div>
+            <div id="pass-msg"></div>
+          </div>
+
+          <p class="owner-note"><i class="dot sm admin"></i><span>Quedarás como owner de la organización. Después, tu equipo se registra con el código del equipo.</span></p>
+          <div id="notice"></div>
+          <button class="btn go wide" id="submit" type="submit">Crear la organización
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 8h11M9 4l4 4-4 4"/></svg>
+          </button>
+        </form>
+        <div class="server"><span><i></i>ceiba.tallernorte.local</span><div class="lang" role="group" aria-label="Idioma"><button type="button" aria-pressed="true">ES</button><button type="button" aria-pressed="false">EN</button></div></div>
+      </section>
+    </main>
+
+    <div class="mock" role="group" aria-label="Estado del mockup">
+      <span>Estado</span>
+      <button type="button" data-s="empty" aria-pressed="true">Vacío</button>
+      <button type="button" data-s="filled" aria-pressed="false">Lleno</button>
+      <button type="button" data-s="missing" aria-pressed="false">Faltan datos</button>
+      <button type="button" data-s="rules" aria-pressed="false">No cumple las reglas</button>
+      <button type="button" data-s="sending" aria-pressed="false">Enviando</button>
+      <button type="button" data-s="taken" aria-pressed="false">Ya tiene organización</button>
+    </div>
+    <script src="mock.js"></script>
+    <script>
+      const F = {
+        org: ["Taller Norte", "Escribe el nombre de la organización.", "El nombre no puede pasar de 80 caracteres."],
+        user: ["lucia.m", "Escribe tu nombre de usuario.", "Empieza por una letra y usa solo minúsculas, cifras y . _ -"],
+        mail: ["lucia@tallernorte.mx", "Escribe tu correo.", "Ese correo no parece válido."],
+        pass: ["Ceiba-2026", "Escribe una contraseña.", "La contraseña necesita al menos una mayúscula."],
+      };
+      const HELP = {
+        user: "De 3 a 32: minúsculas, cifras y . _ -",
+        pass: "Al menos 8 caracteres, con una mayúscula, una minúscula y un símbolo.",
+      };
+      mock((s) => {
+        for (const [id, [value, missing, rule]] of Object.entries(F)) {
+          const input = document.getElementById(id);
+          input.value = s === "empty" ? "" : s === "missing" && id !== "org" ? "" : value;
+          input.readOnly = s === "sending";
+          const bad = (s === "missing" && id !== "org") || (s === "rules" && (id === "user" || id === "pass"));
+          document.getElementById(id + "-box").classList.toggle("invalid", bad);
+          input.setAttribute("aria-invalid", String(bad));
+          const text = s === "missing" ? missing : rule;
+          document.getElementById(id + "-msg").innerHTML = bad
+            ? `<p class="err"><i class="dot sm signal"></i>${text}</p>`
+            : HELP[id] ? `<p class="help">${HELP[id]}</p>` : "";
+        }
+        if (s === "rules") document.getElementById("user").value = "Lucia M";
+        notice(s === "taken" ? ["signal", "Este servidor ya tiene organización.", "Entra con tu cuenta o regístrate con el código del equipo."] : null);
+        sending(s === "sending", "Creando…");
+      });
+    </script>
+  </body>
+</html>

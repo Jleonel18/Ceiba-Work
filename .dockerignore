@@ -1,0 +1,7 @@
+# What the images never need (apps/server/Dockerfile, apps/web/Dockerfile).
+.git
+target
+apps/web/dist
+**/node_modules
+.env
+**/.env

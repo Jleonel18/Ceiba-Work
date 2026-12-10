@@ -1,0 +1,69 @@
+use std::fmt::Display;
+
+use ceiba_identity::application::ports::StorageError;
+
+/// Turns a failure of the database, or of data read from it, into the error
+/// of the identity ports.
+pub(crate) fn storage_error(error: impl Display) -> StorageError {
+    StorageError {
+        message: error.to_string(),
+    }
+}
+
+/// The same, for the ports of the projects module.
+pub(crate) fn project_storage_error(
+    error: impl Display,
+) -> ceiba_projects::application::ports::StorageError {
+    ceiba_projects::application::ports::StorageError {
+        message: error.to_string(),
+    }
+}
+
+/// An error of the shared helpers, which speak the identity ports, for the
+/// ports of the projects module.
+pub(crate) fn into_project_error(
+    error: StorageError,
+) -> ceiba_projects::application::ports::StorageError {
+    project_storage_error(error.message)
+}
+
+/// The same, for the ports of the workflow module.
+pub(crate) fn workflow_storage_error(
+    error: impl Display,
+) -> ceiba_workflow::application::ports::StorageError {
+    ceiba_workflow::application::ports::StorageError {
+        message: error.to_string(),
+    }
+}
+
+/// The same, for the budget of writes of the kernel (D51).
+pub(crate) fn budget_error(error: impl Display) -> ceiba_kernel::BudgetError {
+    ceiba_kernel::BudgetError {
+        message: error.to_string(),
+    }
+}
+
+/// The same, for the event inbox of the kernel (D29).
+pub(crate) fn delivery_error(error: impl Display) -> ceiba_kernel::DeliveryError {
+    ceiba_kernel::DeliveryError {
+        message: error.to_string(),
+    }
+}
+
+/// The same, for the ports of the issues module.
+pub(crate) fn issue_storage_error(
+    error: impl Display,
+) -> ceiba_issues::application::ports::StorageError {
+    ceiba_issues::application::ports::StorageError {
+        message: error.to_string(),
+    }
+}
+
+/// The same, for the ports of the planning module.
+pub(crate) fn planning_storage_error(
+    error: impl Display,
+) -> ceiba_planning::application::ports::StorageError {
+    ceiba_planning::application::ports::StorageError {
+        message: error.to_string(),
+    }
+}

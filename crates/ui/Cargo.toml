@@ -1,0 +1,26 @@
+[package]
+name = "ceiba-ui"
+description = "User interface shared by the web and the desktop: screens, their state and the Gateway port (D31)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# No dependencies yet: the screens are plain state machines, so they compile
+# to WASM and run in the acceptance tests natively. The Leptos views and the
+# HTTP adapter of the Gateway come with the green phase (D34).
+[dependencies]
+
+[dev-dependencies]
+cucumber.workspace = true
+futures.workspace = true
+
+# Acceptance tests (BDD). Cucumber brings its own runner, so the default
+# libtest harness is disabled for this target.
+[[test]]
+name = "bdd"
+path = "tests/bdd/main.rs"
+harness = false

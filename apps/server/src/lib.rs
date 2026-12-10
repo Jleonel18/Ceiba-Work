@@ -1,0 +1,353 @@
+//! The server (E13-3, D27): the composition root that wires PostgreSQL, the
+//! security adapters and the HTTP API, and runs them.
+//!
+//! No business logic lives here: only configuration, wiring and process
+//! concerns (listening, housekeeping, shutdown). Everything testable is in
+//! this library; `main` only reads the environment, builds the runtime and
+//! calls [`run`].
+//!
+//! Layout:
+//!
+//! - `config`: the environment variables, parsed by one pure function.
+//! - `ports`: [`ServerPorts`], the real implementations of the identity and
+//!   projects ports.
+//! - `hasher`: [`YieldingPasswordHasher`], which keeps Argon2id off the
+//!   async workers.
+//! - `delivery`: the task that delivers the stored events to the reactions.
+//!
+//! The bridges between modules live in `ceiba-integration` (D30) and are
+//! re-exported from here.
+
+mod config;
+mod delivery;
+mod hasher;
+mod ports;
+mod web;
+
+use std::fmt;
+use std::future::Future;
+use std::io;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use ceiba_http::HttpConfig;
+use ceiba_identity::application::ports::StorageError;
+use ceiba_identity::application::{ForgetIdleLoginAttempts, ForgetUnusedKnownDevices};
+use ceiba_identity::domain::LoginThrottlePolicy;
+use ceiba_kernel::SystemClock;
+use ceiba_storage_sql::UndoMigrationError;
+use ceiba_storage_sql::postgres::PostgresStorage;
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+use tokio::time::MissedTickBehavior;
+
+pub use ceiba_integration::{
+    IdentityOrganizationAccess, ORGANIZATION_STANDING, OrganizationStandingReaction,
+};
+pub use config::{
+    ALLOWED_ORIGINS, CLIENT_IP_HEADER, ConfigError, DATABASE_URL, DEFAULT_LISTEN, DatabaseUrl,
+    INSECURE_COOKIES, LISTEN, MAX_PASSWORD_CHECKS, ServerConfig, WEB_DIR, config_from,
+};
+pub use delivery::{DELIVERY_INTERVAL, ReportingHandler, spawn_event_delivery};
+pub use hasher::YieldingPasswordHasher;
+pub use ports::{DeliveryWaker, ServerPorts};
+pub use web::WebInterface;
+
+/// The limit per account (E1-11, D28). The housekeeping must use the same
+/// policy as `LogIn`, since it says when a record is old.
+const LOGIN_THROTTLE: LoginThrottlePolicy = LoginThrottlePolicy::standard();
+
+/// How often the idle login attempts are forgotten (D28).
+pub const HOUSEKEEPING_INTERVAL: Duration = Duration::from_secs(10 * 60);
+
+/// Prints the detail of an internal error to the error output, where the
+/// operator finds it until logging exists (E19). The prefix makes it easy
+/// to grep. The client only ever sees `internal_error`.
+pub fn report_internal_error(detail: &str) {
+    eprintln!("ceiba-server: internal error: {detail}");
+}
+
+/// The adapter's configuration for this server's configuration.
+pub fn http_config(config: &ServerConfig) -> HttpConfig {
+    let defaults = HttpConfig::default();
+    HttpConfig {
+        secure_cookies: config.secure_cookies,
+        allowed_origins: config.allowed_origins.clone(),
+        login_throttle: LOGIN_THROTTLE,
+        client_address_header: config.client_ip_header.clone(),
+        max_password_checks: config
+            .max_password_checks
+            .map_or(defaults.max_password_checks, std::num::NonZeroUsize::get),
+        on_internal_error: Arc::new(report_internal_error),
+        ..defaults
+    }
+}
+
+/// The API of the server on `storage`. Every event a use case publishes
+/// wakes `waker`, the one [`spawn_event_delivery`] waits on.
+///
+/// Serve it with `into_make_service_with_connect_info::<SocketAddr>()`, as
+/// [`serve`] does: the limit per client address reads the connection's
+/// address from there.
+///
+/// With `interface`, the same router also serves the web interface (D31).
+pub fn app(
+    storage: &PostgresStorage,
+    config: &ServerConfig,
+    waker: DeliveryWaker,
+    interface: Option<WebInterface>,
+) -> Router {
+    let api = ceiba_http::router(
+        Arc::new(ServerPorts::new(storage, waker)),
+        http_config(config),
+    );
+    match interface {
+        Some(interface) => api.layer(axum::middleware::from_fn_with_state(
+            interface,
+            web::serve_interface,
+        )),
+        None => api,
+    }
+}
+
+/// Forgets the idle login attempts and the known devices unused for a year,
+/// now and every [`HOUSEKEEPING_INTERVAL`] after (D28). A failure is reported and the
+/// next run tries again: it never stops the server.
+pub fn spawn_housekeeping(storage: &PostgresStorage) -> JoinHandle<()> {
+    let attempts = storage.login_attempts();
+    let devices = storage.known_devices();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(HOUSEKEEPING_INTERVAL);
+        // After a pause (a suspended machine), one run is enough.
+        every.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            every.tick().await;
+            let forgotten = ForgetIdleLoginAttempts::new(&attempts, &SystemClock, LOGIN_THROTTLE)
+                .execute()
+                .await;
+            if let Err(error) = forgotten {
+                report_internal_error(&format!(
+                    "forgetting idle login attempts failed: {}",
+                    error.message
+                ));
+            }
+            // Independent of the attempts: one failing never skips the other.
+            if let Err(error) = ForgetUnusedKnownDevices::new(&devices, &SystemClock)
+                .execute()
+                .await
+            {
+                report_internal_error(&format!(
+                    "forgetting unused known devices failed: {}",
+                    error.message
+                ));
+            }
+        }
+    })
+}
+
+/// Serves the API on `listener`, with the housekeeping and the delivery of
+/// events (D29) running beside it, until `shutdown` completes; then lets the requests in flight finish.
+///
+/// Fails at once if `CEIBA_WEB_DIR` holds no built interface.
+pub async fn serve(
+    listener: TcpListener,
+    storage: &PostgresStorage,
+    config: &ServerConfig,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> io::Result<()> {
+    let interface = config
+        .web_dir
+        .as_deref()
+        .map(WebInterface::open)
+        .transpose()?;
+    let housekeeping = spawn_housekeeping(storage);
+    let waker = DeliveryWaker::new();
+    let delivery = spawn_event_delivery(storage, waker.clone());
+    let served = axum::serve(
+        listener,
+        app(storage, config, waker, interface).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await;
+    housekeeping.abort();
+    delivery.abort();
+    served
+}
+
+/// Why the server stopped with an error.
+#[derive(Debug)]
+pub enum ServerError {
+    /// Connecting to the database or migrating it failed. The detail comes
+    /// from the driver and never holds the URL.
+    Database(StorageError),
+    Listen {
+        address: SocketAddr,
+        error: io::Error,
+    },
+    /// `CEIBA_WEB_DIR` holds no built interface.
+    WebDir(io::Error),
+    Serve(io::Error),
+    /// `undo-migration` changed nothing.
+    UndoMigration(UndoMigrationError),
+}
+
+impl fmt::Display for ServerError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Database(error) => write!(
+                formatter,
+                "cannot open the database of {DATABASE_URL}: {}",
+                error.message
+            ),
+            Self::Listen { address, error } => {
+                write!(formatter, "cannot listen on {address}: {error}")
+            }
+            Self::WebDir(error) => write!(
+                formatter,
+                "{WEB_DIR} must be the directory of the built web interface \
+                 (trunk build --release in apps/web): {error}"
+            ),
+            Self::Serve(error) => write!(formatter, "the server stopped: {error}"),
+            Self::UndoMigration(error) => write!(formatter, "nothing was undone: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for ServerError {}
+
+/// What `ceiba-server` was asked to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    /// No arguments: migrate the database and serve.
+    Serve,
+    /// `undo-migration <number>`: undo that migration, the latest one
+    /// applied, so that the release before it opens the database again
+    /// (see “Upgrading and rolling back” in `docs/architecture.md`).
+    UndoMigration(i64),
+}
+
+/// The command of the arguments after the program name.
+pub fn command_from(args: &[String]) -> Result<Command, String> {
+    match args {
+        [] => Ok(Command::Serve),
+        [name, version] if name == "undo-migration" => version
+            .parse::<i64>()
+            .ok()
+            .filter(|version| *version > 0)
+            .map(Command::UndoMigration)
+            .ok_or_else(|| format!("{version:?} is not the number of a migration")),
+        _ => Err("usage: ceiba-server [undo-migration <number>]".to_owned()),
+    }
+}
+
+/// Undoes a migration of the database of the configuration, without
+/// migrating it first. Every instance of the server must be stopped before.
+pub async fn undo_migration(config: &ServerConfig, version: i64) -> Result<(), ServerError> {
+    PostgresStorage::undo_migration(config.database_url.expose(), version)
+        .await
+        .map_err(ServerError::UndoMigration)?;
+    println!("ceiba-server: migration {version} undone");
+    Ok(())
+}
+
+/// Connects to the database (applying its pending migrations), listens and
+/// serves until Ctrl-C or, on Unix, SIGTERM.
+///
+/// Must run on a multi-threaded runtime: see [`YieldingPasswordHasher`].
+pub async fn run(config: ServerConfig) -> Result<(), ServerError> {
+    // Before anything else: a wrong directory is a mistake to fix now.
+    if let Some(dir) = &config.web_dir {
+        WebInterface::open(dir).map_err(ServerError::WebDir)?;
+    }
+    let storage = PostgresStorage::connect(config.database_url.expose())
+        .await
+        .map_err(ServerError::Database)?;
+    let listener = TcpListener::bind(config.listen)
+        .await
+        .map_err(|error| ServerError::Listen {
+            address: config.listen,
+            error,
+        })?;
+    let address = listener.local_addr().map_err(ServerError::Serve)?;
+    println!("ceiba-server: listening on http://{address}");
+    if let Some(dir) = &config.web_dir {
+        println!(
+            "ceiba-server: serving the web interface from {}",
+            dir.display()
+        );
+    }
+    let served = serve(listener, &storage, &config, shutdown_signal()).await;
+    storage.close().await;
+    served.map_err(ServerError::Serve)?;
+    println!("ceiba-server: stopped");
+    Ok(())
+}
+
+/// Completes on Ctrl-C or, on Unix, SIGTERM (what `docker stop` and
+/// systemd send). A signal that cannot be listened to is reported and
+/// ignored, so the other one still works.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            report_internal_error(&format!("cannot listen for Ctrl-C: {error}"));
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                terminate.recv().await;
+            }
+            Err(error) => {
+                report_internal_error(&format!("cannot listen for SIGTERM: {error}"));
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {}
+        () = terminate => {}
+    }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+
+    fn args(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    #[test]
+    fn no_arguments_serve() {
+        assert_eq!(command_from(&args(&[])), Ok(Command::Serve));
+    }
+
+    #[test]
+    fn undo_migration_takes_its_number() {
+        assert_eq!(
+            command_from(&args(&["undo-migration", "21"])),
+            Ok(Command::UndoMigration(21))
+        );
+        assert_eq!(
+            command_from(&args(&["undo-migration", "0021"])),
+            Ok(Command::UndoMigration(21))
+        );
+    }
+
+    #[test]
+    fn anything_else_is_refused() {
+        assert!(command_from(&args(&["undo-migration"])).is_err());
+        assert!(command_from(&args(&["undo-migration", "x"])).is_err());
+        assert!(command_from(&args(&["undo-migration", "0"])).is_err());
+        assert!(command_from(&args(&["serve"])).is_err());
+    }
+}
