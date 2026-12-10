@@ -367,7 +367,9 @@ Un círculo de tinta (26px; 30px en claro sobre el campo oscuro) con un punto na
 
 ### Ilustración de entrada
 
-Campo de puntos tipo rejilla de altavoz en una cuadrícula regular (paso de 13px, radio de 1.3px), generado en código como SVG: puntos apagados para el fondo, puntos claros y medios para dibujar la ceiba (copa en paraguas, raíces tabulares) y un único punto naranja como sol. Es provisional: puede sustituirse por fotografía.
+Campo de puntos tipo rejilla de altavoz en una cuadrícula regular (paso de 13px, radio de 1.3px), generado en código como SVG: puntos apagados para el fondo, puntos claros y medios para dibujar la ceiba (tronco corto y macizo con raíces tabulares, ramas gruesas y abiertas y una copa redondeada por capas que se sale por los dos lados, como las ceibas viejas de las plazas) y un único punto naranja como sol. Es provisional: puede sustituirse por fotografía.
+
+- **Movimiento:** los puntos del árbol crecen bajo el puntero (hasta un radio de 6.4px, sin llegar a tocarse) y los de su recorrido pasan a blanco y se quedan 450ms, dejando un rastro corto que se encoge en 900ms. Solo reacciona el árbol: ni el suelo, ni el fondo, ni el sol, y el rastro nunca es naranja (La Regla del Botón de Encendido). Sin movimiento con `prefers-reduced-motion`.
 
 ## Do's and Don'ts
 
