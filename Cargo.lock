@@ -436,6 +436,7 @@ dependencies = [
  "ceiba-projects",
  "ceiba-security",
  "ceiba-storage-sql",
+ "ceiba-wiring",
  "ceiba-workflow",
  "cucumber",
  "futures",
@@ -486,6 +487,28 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "ceiba-wiring"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "ceiba-http",
+ "ceiba-identity",
+ "ceiba-integration",
+ "ceiba-issues",
+ "ceiba-kernel",
+ "ceiba-planning",
+ "ceiba-projects",
+ "ceiba-security",
+ "ceiba-storage-sql",
+ "ceiba-wiring",
+ "ceiba-workflow",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tower",
 ]
 
 [[package]]

@@ -20,8 +20,10 @@ ceiba-planning.workspace = true
 ceiba-projects.workspace = true
 ceiba-security.workspace = true
 ceiba-workflow.workspace = true
-# Only PostgreSQL: the server never links SQLite (D5).
+# The server's public API and housekeeping use PostgreSQL types directly;
+# never enable SQLite here (D5).
 ceiba-storage-sql = { workspace = true, features = ["postgres"] }
+ceiba-wiring = { workspace = true, features = ["postgres"] }
 # `net`: the listener; `time`: the housekeeping and delivery intervals;
 # `signal`: graceful shutdown on Ctrl-C and SIGTERM; `sync`: the wake-up of
 # the delivery of events; `fs`: the files of the web interface (D31).

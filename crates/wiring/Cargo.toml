@@ -1,0 +1,44 @@
+[package]
+name = "ceiba-wiring"
+description = "Shared composition root for the server and desktop applications."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+postgres = ["ceiba-storage-sql/postgres"]
+sqlite = ["ceiba-storage-sql/sqlite"]
+
+[dependencies]
+ceiba-http.workspace = true
+ceiba-identity.workspace = true
+ceiba-integration.workspace = true
+ceiba-issues.workspace = true
+ceiba-kernel.workspace = true
+ceiba-planning.workspace = true
+ceiba-projects.workspace = true
+ceiba-security.workspace = true
+ceiba-storage-sql.workspace = true
+ceiba-workflow.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+
+[dev-dependencies]
+axum.workspace = true
+ceiba-wiring = { path = ".", features = ["sqlite", "postgres"] }
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tower.workspace = true
+
+# The dev-dependency on this crate above turns both engines on for every
+# test build, so this test always runs, `cargo test --workspace` included;
+# it needs both because it checks that both implement `Engine`.
+[[test]]
+name = "sqlite_local_mode"
+path = "tests/sqlite_local_mode.rs"
+required-features = ["sqlite", "postgres"]

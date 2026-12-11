@@ -9,19 +9,13 @@
 //! Layout:
 //!
 //! - `config`: the environment variables, parsed by one pure function.
-//! - `ports`: [`ServerPorts`], the real implementations of the identity and
-//!   projects ports.
-//! - `hasher`: [`YieldingPasswordHasher`], which keeps Argon2id off the
-//!   async workers.
-//! - `delivery`: the task that delivers the stored events to the reactions.
+//! - `ceiba-wiring`: the shared, engine-generic implementations of the
+//!   ports, password hasher and event delivery.
 //!
 //! The bridges between modules live in `ceiba-integration` (D30) and are
 //! re-exported from here.
 
 mod config;
-mod delivery;
-mod hasher;
-mod ports;
 mod web;
 
 use std::fmt;
@@ -46,14 +40,22 @@ use tokio::time::MissedTickBehavior;
 pub use ceiba_integration::{
     IdentityOrganizationAccess, ORGANIZATION_STANDING, OrganizationStandingReaction,
 };
+pub use ceiba_wiring::{
+    DELIVERY_INTERVAL, DeliveryWaker, ReportingHandler, YieldingPasswordHasher,
+};
 pub use config::{
     ALLOWED_ORIGINS, CLIENT_IP_HEADER, ConfigError, DATABASE_URL, DEFAULT_LISTEN, DatabaseUrl,
     INSECURE_COOKIES, LISTEN, MAX_PASSWORD_CHECKS, ServerConfig, WEB_DIR, config_from,
 };
-pub use delivery::{DELIVERY_INTERVAL, ReportingHandler, spawn_event_delivery};
-pub use hasher::YieldingPasswordHasher;
-pub use ports::{DeliveryWaker, ServerPorts};
 pub use web::WebInterface;
+
+/// The server's ports use PostgreSQL, the server's only storage engine (D5).
+pub type ServerPorts = ceiba_wiring::Ports<PostgresStorage>;
+
+/// Starts shared event delivery with the server's internal-error reporter.
+pub fn spawn_event_delivery(storage: &PostgresStorage, waker: DeliveryWaker) -> JoinHandle<()> {
+    ceiba_wiring::spawn_event_delivery(storage, waker, Arc::new(report_internal_error))
+}
 
 /// The limit per account (E1-11, D28). The housekeeping must use the same
 /// policy as `LogIn`, since it says when a record is old.
