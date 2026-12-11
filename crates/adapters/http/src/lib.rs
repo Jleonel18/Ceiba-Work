@@ -19,7 +19,8 @@
 //! - `routes`: one small module per resource, each with its handlers.
 //! - `error` and `error_mapping`: the one error response of the adapter and
 //!   the translation of every use-case error to it.
-//! - `session` and `cookie`: authentication from the session cookie.
+//! - `session` and `cookie`: authentication from the session cookie, or as
+//!   the local account in local mode (D63).
 //! - `origin`: rejection of writes from other sites.
 //! - `json`: JSON bodies whose rejections use the standard error format.
 //! - `throttle`: the limits of E1-11 (D28): per client address and password

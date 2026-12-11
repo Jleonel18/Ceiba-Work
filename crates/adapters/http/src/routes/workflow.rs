@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::ApiError;
 use crate::json::{JsonBody, PathParams};
 use crate::ports::WorkflowPorts;
-use crate::session::{self, CurrentSession};
+use crate::session::{self, Actor};
 use crate::state::AppState;
 use crate::wire;
 
@@ -87,17 +87,17 @@ fn answer(workflow: &Workflow) -> Answer {
     )
 }
 
-/// Runs a change as the actor of the session and answers with the saved
+/// Runs a change as the actor of the request and answers with the saved
 /// workflow.
 async fn change<P: WorkflowPorts>(
     state: &AppState<P>,
-    session: &CurrentSession,
+    actor: &Actor,
     organization: &str,
     project: &str,
     change: WorkflowChange,
 ) -> Result<Answer, ApiError> {
     let (actor, organization, project) =
-        wire::workflow_place(organization, project, session.account_id)?;
+        wire::workflow_place(organization, project, actor.account_id)?;
     let ports = &*state.ports;
     let workflow = ConfigureWorkflow::new(
         ports.workflows(),
@@ -115,11 +115,11 @@ async fn change<P: WorkflowPorts>(
 /// `GET /organizations/{org}/projects/{project}/workflow`.
 pub(crate) async fn show<P: WorkflowPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project)): PathParams<(String, String)>,
 ) -> Result<Answer, ApiError> {
     let (actor, organization, project) =
-        wire::workflow_place(&organization, &project, session.account_id)?;
+        wire::workflow_place(&organization, &project, actor.account_id)?;
     let ports = &*state.ports;
     let workflow = ViewWorkflow::new(ports.workflows(), ports.workflow_access())
         .execute(actor, organization, project)
@@ -138,7 +138,7 @@ pub(crate) struct NewStatusRequest {
 /// `POST /organizations/{org}/projects/{project}/workflow/statuses`.
 pub(crate) async fn add_status<P: WorkflowPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project)): PathParams<(String, String)>,
     JsonBody(request): JsonBody<NewStatusRequest>,
 ) -> Result<(StatusCode, Answer), ApiError> {
@@ -147,19 +147,19 @@ pub(crate) async fn add_status<P: WorkflowPorts>(
         name: request.name,
         category,
     };
-    let saved = change(&state, &session, &organization, &project, added).await?;
+    let saved = change(&state, &actor, &organization, &project, added).await?;
     Ok((StatusCode::CREATED, saved))
 }
 
 /// `DELETE /organizations/{org}/projects/{project}/workflow/statuses/{status}`.
 pub(crate) async fn remove_status<P: WorkflowPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, status)): PathParams<(String, String, String)>,
 ) -> Result<Answer, ApiError> {
     let status = wire::status_id(&status)?;
     let removed = WorkflowChange::RemoveStatus { status };
-    change(&state, &session, &organization, &project, removed).await
+    change(&state, &actor, &organization, &project, removed).await
 }
 
 #[derive(Deserialize)]
@@ -170,7 +170,7 @@ pub(crate) struct NameRequest {
 /// `PUT /organizations/{org}/projects/{project}/workflow/statuses/{status}/name`.
 pub(crate) async fn rename_status<P: WorkflowPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, status)): PathParams<(String, String, String)>,
     JsonBody(request): JsonBody<NameRequest>,
 ) -> Result<Answer, ApiError> {
@@ -179,7 +179,7 @@ pub(crate) async fn rename_status<P: WorkflowPorts>(
         status,
         name: request.name,
     };
-    change(&state, &session, &organization, &project, renamed).await
+    change(&state, &actor, &organization, &project, renamed).await
 }
 
 #[derive(Deserialize)]
@@ -190,14 +190,14 @@ pub(crate) struct CategoryRequest {
 /// `PUT /organizations/{org}/projects/{project}/workflow/statuses/{status}/category`.
 pub(crate) async fn change_category<P: WorkflowPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, status)): PathParams<(String, String, String)>,
     JsonBody(request): JsonBody<CategoryRequest>,
 ) -> Result<Answer, ApiError> {
     let status = wire::status_id(&status)?;
     let category = wire::parse_status_category(&request.category)?;
     let moved = WorkflowChange::ChangeCategory { status, category };
-    change(&state, &session, &organization, &project, moved).await
+    change(&state, &actor, &organization, &project, moved).await
 }
 
 #[derive(Deserialize)]
@@ -209,7 +209,7 @@ pub(crate) struct OrderRequest {
 /// status, in the new order.
 pub(crate) async fn reorder<P: WorkflowPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project)): PathParams<(String, String)>,
     JsonBody(request): JsonBody<OrderRequest>,
 ) -> Result<Answer, ApiError> {
@@ -219,7 +219,7 @@ pub(crate) async fn reorder<P: WorkflowPorts>(
         .map(|status| wire::status_id(status))
         .collect::<Result<Vec<_>, _>>()?;
     let reordered = WorkflowChange::Reorder { order };
-    change(&state, &session, &organization, &project, reordered).await
+    change(&state, &actor, &organization, &project, reordered).await
 }
 
 #[derive(Deserialize)]
@@ -230,11 +230,11 @@ pub(crate) struct DefaultDoneRequest {
 /// `PUT /organizations/{org}/projects/{project}/workflow/default-done`.
 pub(crate) async fn set_default_done<P: WorkflowPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project)): PathParams<(String, String)>,
     JsonBody(request): JsonBody<DefaultDoneRequest>,
 ) -> Result<Answer, ApiError> {
     let status = wire::status_id(&request.status_id)?;
     let chosen = WorkflowChange::SetDefaultDone { status };
-    change(&state, &session, &organization, &project, chosen).await
+    change(&state, &actor, &organization, &project, chosen).await
 }

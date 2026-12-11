@@ -210,4 +210,14 @@ impl AccountRepository for InMemoryAccountRepository {
             .cloned()
             .collect())
     }
+
+    async fn find_local(&self) -> Result<Option<Account>, StorageError> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .accounts
+            .iter()
+            .filter(|a| a.is_local())
+            .min_by_key(|a| (a.created_at(), a.id().as_id()))
+            .cloned())
+    }
 }

@@ -276,6 +276,7 @@ pub async fn founding_with_the_local_account_stores_it_without_email_or_password
         owner,
         events: vec![registered, founded],
     };
+    assert!(accounts.find_local().await.unwrap().is_none());
     found(organizations, &ana).await;
 
     for found in [
@@ -299,6 +300,12 @@ pub async fn founding_with_the_local_account_stores_it_without_email_or_password
             .map(|member| member.role()),
         Some(OrganizationRole::Owner)
     );
+    let local = accounts
+        .find_local()
+        .await
+        .unwrap()
+        .expect("the local account is found as such");
+    assert_eq!(local.id(), ana.account.id());
 
     // Saving it again, as deactivating it would, finds it: no password is
     // the same as no password.

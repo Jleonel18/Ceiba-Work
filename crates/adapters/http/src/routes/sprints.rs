@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::ApiError;
 use crate::json::{JsonBody, PathParams};
 use crate::ports::PlanningPorts;
-use crate::session::{self, CurrentSession};
+use crate::session::{self, Actor};
 use crate::state::AppState;
 use crate::wire;
 
@@ -60,11 +60,11 @@ pub(crate) struct SprintsResponse {
 /// `GET /organizations/{org}/projects/{project}/sprints`.
 pub(crate) async fn list<P: PlanningPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project)): PathParams<(String, String)>,
 ) -> Result<([(HeaderName, String); 1], Json<SprintsResponse>), ApiError> {
     let (actor, organization, project) =
-        wire::planning_place(&organization, &project, session.account_id)?;
+        wire::planning_place(&organization, &project, actor.account_id)?;
     let ports = &*state.ports;
     let sprints = ListSprints::new(ports.sprints(), ports.planning_access())
         .execute(actor, organization, project)
@@ -88,12 +88,12 @@ pub(crate) struct SprintRequest {
 /// `POST /organizations/{org}/projects/{project}/sprints`.
 pub(crate) async fn create<P: PlanningPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project)): PathParams<(String, String)>,
     JsonBody(request): JsonBody<SprintRequest>,
 ) -> Result<(StatusCode, [(HeaderName, String); 1], Json<SprintResponse>), ApiError> {
     let (actor, organization, project) =
-        wire::planning_place(&organization, &project, session.account_id)?;
+        wire::planning_place(&organization, &project, actor.account_id)?;
     let ports = &*state.ports;
     let sprint = CreateSprint::new(
         ports.sprints(),
@@ -132,12 +132,12 @@ pub(crate) struct EditSprintRequest {
 /// `PUT /organizations/{org}/projects/{project}/sprints/{sprint}`.
 pub(crate) async fn edit<P: PlanningPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, sprint)): PathParams<(String, String, String)>,
     JsonBody(request): JsonBody<EditSprintRequest>,
 ) -> Result<([(HeaderName, String); 1], Json<SprintResponse>), ApiError> {
     let (actor, organization, project) =
-        wire::planning_place(&organization, &project, session.account_id)?;
+        wire::planning_place(&organization, &project, actor.account_id)?;
     let sprint_id = wire::sprint_id(&sprint);
     let ports = &*state.ports;
     let edited = EditSprint::new(
@@ -170,12 +170,12 @@ pub(crate) async fn edit<P: PlanningPorts>(
 /// `POST /organizations/{org}/projects/{project}/sprints/{sprint}/start`.
 pub(crate) async fn start<P: PlanningPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, sprint)): PathParams<(String, String, String)>,
     JsonBody(request): JsonBody<StartSprintRequest>,
 ) -> Result<([(HeaderName, String); 1], Json<SprintResponse>), ApiError> {
     let (actor, organization, project) =
-        wire::planning_place(&organization, &project, session.account_id)?;
+        wire::planning_place(&organization, &project, actor.account_id)?;
     let sprint_id = wire::sprint_id(&sprint);
     let ports = &*state.ports;
     let started = StartSprint::new(
@@ -210,12 +210,12 @@ pub(crate) struct CloseSprintRequest {
 /// `POST /organizations/{org}/projects/{project}/sprints/{sprint}/close`.
 pub(crate) async fn close<P: PlanningPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, sprint)): PathParams<(String, String, String)>,
     JsonBody(request): JsonBody<CloseSprintRequest>,
 ) -> Result<([(HeaderName, String); 1], Json<SprintResponse>), ApiError> {
     let (actor, organization, project) =
-        wire::planning_place(&organization, &project, session.account_id)?;
+        wire::planning_place(&organization, &project, actor.account_id)?;
     let sprint_id = wire::sprint_id(&sprint);
     let ports = &*state.ports;
     let closed = CloseSprint::new(

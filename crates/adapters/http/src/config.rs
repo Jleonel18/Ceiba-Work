@@ -46,6 +46,15 @@ pub struct HttpConfig {
     /// core; zero is taken as one.
     pub max_password_checks: usize,
     pub on_internal_error: InternalErrorHook,
+    /// Local mode, for the desktop (E13-1, D63). The adapter reads no
+    /// cookie: every request acts as the workspace's local account, and
+    /// answers as without a session while the workspace is not open. It
+    /// adds `POST /workspace`, which opens it, and the routes that make no
+    /// sense with a single person (founding, signing up, sessions,
+    /// passwords, team code, expelling, project codes and members) answer
+    /// 404. The limits of the routes without session do not apply: they
+    /// do not exist here.
+    pub local_mode: bool,
 }
 
 impl Default for HttpConfig {
@@ -64,6 +73,7 @@ impl Default for HttpConfig {
             // The adapter never prints: whoever runs it decides where the
             // detail goes.
             on_internal_error: Arc::new(|_| {}),
+            local_mode: false,
         }
     }
 }
@@ -86,6 +96,7 @@ impl fmt::Debug for HttpConfig {
             )
             .field("client_address_header", &self.client_address_header)
             .field("max_password_checks", &self.max_password_checks)
+            .field("local_mode", &self.local_mode)
             .finish_non_exhaustive()
     }
 }

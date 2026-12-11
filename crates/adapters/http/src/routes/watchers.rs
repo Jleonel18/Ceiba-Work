@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::error::ApiError;
 use crate::json::PathParams;
 use crate::ports::IssuePorts;
-use crate::session::{self, CurrentSession};
+use crate::session::{self, Actor};
 use crate::state::AppState;
 use crate::wire;
 
@@ -37,11 +37,11 @@ pub(crate) struct WatchersResponse {
 /// `GET /organizations/{org}/projects/{project}/issues/{issue}/watchers`.
 pub(crate) async fn list<P: IssuePorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, issue)): PathParams<(String, String, String)>,
 ) -> Result<([(HeaderName, String); 1], Json<WatchersResponse>), ApiError> {
     let (actor, organization, project) =
-        wire::issue_place(&organization, &project, session.account_id)?;
+        wire::issue_place(&organization, &project, actor.account_id)?;
     let issue = wire::issue_id(&issue)?;
     let ports = &*state.ports;
     let watchers = ListIssueWatchers::new(ports.issues(), ports.issue_access())
@@ -58,11 +58,11 @@ pub(crate) async fn list<P: IssuePorts>(
 /// `PUT /organizations/{org}/projects/{project}/issues/{issue}/watchers/me`.
 pub(crate) async fn watch<P: IssuePorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, issue)): PathParams<(String, String, String)>,
 ) -> Result<(StatusCode, [(HeaderName, String); 1]), ApiError> {
     let (actor, organization, project) =
-        wire::issue_place(&organization, &project, session.account_id)?;
+        wire::issue_place(&organization, &project, actor.account_id)?;
     let issue = wire::issue_id(&issue)?;
     let ports = &*state.ports;
     WatchIssue::new(
@@ -80,11 +80,11 @@ pub(crate) async fn watch<P: IssuePorts>(
 /// `DELETE /organizations/{org}/projects/{project}/issues/{issue}/watchers/me`.
 pub(crate) async fn unwatch<P: IssuePorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, issue)): PathParams<(String, String, String)>,
 ) -> Result<(StatusCode, [(HeaderName, String); 1]), ApiError> {
     let (actor, organization, project) =
-        wire::issue_place(&organization, &project, session.account_id)?;
+        wire::issue_place(&organization, &project, actor.account_id)?;
     let issue = wire::issue_id(&issue)?;
     let ports = &*state.ports;
     UnwatchIssue::new(

@@ -240,7 +240,7 @@ async fn send_from(world: &mut HttpWorld, name: &str, call: Call<'_>) -> Answer 
     answer
 }
 
-fn last(world: &HttpWorld) -> &Answer {
+pub(crate) fn last(world: &HttpWorld) -> &Answer {
     world.last.as_ref().expect("a request was sent")
 }
 
@@ -1589,7 +1589,7 @@ fn projects_path(world: &HttpWorld) -> String {
 }
 
 /// The identifier the API gave the project with this key.
-fn project_path(world: &HttpWorld, key: &str) -> String {
+pub(crate) fn project_path(world: &HttpWorld, key: &str) -> String {
     let id = world
         .projects
         .get(key)
@@ -1614,7 +1614,7 @@ fn create_project_call(path: String, name: &str, key: &str, template: &str) -> C
 
 /// Creates a project from the browser of `username` and remembers its
 /// identifier when it was created.
-async fn create_project(
+pub(crate) async fn create_project(
     world: &mut HttpWorld,
     username: &str,
     name: &str,
@@ -2034,7 +2034,7 @@ async fn server_status_says(world: &mut HttpWorld, not: String) {
     let answer = last(world);
     assert_eq!(
         answer.json,
-        Some(json!({ "founded": not.is_empty() })),
+        Some(json!({ "founded": not.is_empty(), "mode": "server" })),
         "{}",
         answer.text
     );
@@ -2118,9 +2118,15 @@ fn answered_statuses(world: &HttpWorld) -> Vec<(String, String, bool)> {
 
 #[given(expr = "que el flujo del proyecto {string} ya está preparado")]
 async fn workflow_prepared(world: &mut HttpWorld, key: String) {
+    prepare_workflow(world, &key).await;
+}
+
+/// Delivers the creation of the project to the reaction that prepares its
+/// workflow, at once, as the delivery of the server does an instant later.
+pub(crate) async fn prepare_workflow(world: &HttpWorld, key: &str) {
     use ceiba_integration::ProjectTemplateReaction;
     use ceiba_kernel::{EventHandler, SystemClock, UuidV7Generator};
-    let id: Id = world.projects[&key].parse().unwrap();
+    let id: Id = world.projects[key].parse().unwrap();
     let created = world
         .ports
         .project_events
@@ -2537,7 +2543,12 @@ pub(crate) fn issue_id_of(world: &HttpWorld, key: &str) -> String {
 
 /// Creates an issue with that body, keeping the identifier of what it
 /// creates.
-async fn create_issue(world: &mut HttpWorld, username: &str, key: &str, body: Value) -> Answer {
+pub(crate) async fn create_issue(
+    world: &mut HttpWorld,
+    username: &str,
+    key: &str,
+    body: Value,
+) -> Answer {
     let call = Call {
         body: Some(body),
         ..Call::new(Method::POST, issues_path(world, key))
@@ -2936,7 +2947,12 @@ async fn issue_unchanged(
 
 /// Sends a move of the issue with that path, with `from` and `to` already
 /// as identifiers (or whatever text the scenario sends).
-async fn send_move(world: &mut HttpWorld, username: &str, path: String, body: Value) -> Answer {
+pub(crate) async fn send_move(
+    world: &mut HttpWorld,
+    username: &str,
+    path: String,
+    body: Value,
+) -> Answer {
     let call = Call {
         body: Some(body),
         ..Call::new(Method::PUT, format!("{path}/status"))
@@ -2944,7 +2960,7 @@ async fn send_move(world: &mut HttpWorld, username: &str, path: String, body: Va
     send_from(world, username, call).await
 }
 
-fn issue_path(world: &HttpWorld, key: &str, issue_key: &str) -> String {
+pub(crate) fn issue_path(world: &HttpWorld, key: &str, issue_key: &str) -> String {
     format!(
         "{}/{}",
         issues_path(world, key),
@@ -3178,7 +3194,7 @@ async fn project_lacks_issue(world: &mut HttpWorld, key: String, issue_key: Stri
 
 // Sprints (E6-1)
 
-fn sprints_path(world: &HttpWorld, key: &str) -> String {
+pub(crate) fn sprints_path(world: &HttpWorld, key: &str) -> String {
     format!("{}/sprints", project_path(world, key))
 }
 
@@ -3197,7 +3213,12 @@ fn expand_sprint_body(body: &str) -> Value {
     serde_json::from_str(&expanded).unwrap_or_else(|error| panic!("invalid scenario body: {error}"))
 }
 
-async fn create_sprint(world: &mut HttpWorld, username: &str, key: &str, body: &str) -> Answer {
+pub(crate) async fn create_sprint(
+    world: &mut HttpWorld,
+    username: &str,
+    key: &str,
+    body: &str,
+) -> Answer {
     let call = Call {
         body: Some(expand_sprint_body(body)),
         ..Call::new(Method::POST, sprints_path(world, key))
@@ -3227,7 +3248,7 @@ async fn edit_sprint(
     send_from(world, username, call).await
 }
 
-async fn start_sprint(
+pub(crate) async fn start_sprint(
     world: &mut HttpWorld,
     username: &str,
     key: &str,
@@ -3734,7 +3755,7 @@ pub(crate) async fn plan_issue(
     send_edit(world, username, path, body.to_string()).await;
 }
 
-fn sprint_id_of(world: &HttpWorld, name: &str) -> String {
+pub(crate) fn sprint_id_of(world: &HttpWorld, name: &str) -> String {
     world
         .sprint_ids
         .get(name)
@@ -3775,7 +3796,7 @@ async fn listed_without_sprint(world: &mut HttpWorld, key: String) {
 
 // Closing a sprint (E6-3, D56)
 
-async fn close_sprint(
+pub(crate) async fn close_sprint(
     world: &mut HttpWorld,
     username: &str,
     key: &str,
@@ -3790,7 +3811,12 @@ async fn close_sprint(
     send_from(world, username, call).await
 }
 
-fn close_body(world: &HttpWorld, revision: u64, destination: &str, move_to: &str) -> Value {
+pub(crate) fn close_body(
+    world: &HttpWorld,
+    revision: u64,
+    destination: &str,
+    move_to: &str,
+) -> Value {
     let move_to = (destination != "al backlog").then(|| sprint_id_of(world, move_to));
     json!({ "revision": revision, "move_to": move_to })
 }
@@ -3843,7 +3869,7 @@ async fn closes_sprint_with_body(
 }
 
 /// The issue as the list of the project answers it now.
-async fn read_issue(world: &mut HttpWorld, key: &str, issue_key: &str) -> Value {
+pub(crate) async fn read_issue(world: &mut HttpWorld, key: &str, issue_key: &str) -> Value {
     let call = Call::new(Method::GET, issues_path(world, key));
     let answer = send_from(world, "luis", call).await;
     answer.json.as_ref().expect("a list of issues")["issues"]

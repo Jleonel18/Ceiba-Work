@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::ApiError;
 use crate::json::{JsonBody, PathParams};
 use crate::ports::IssuePorts;
-use crate::session::{self, CurrentSession};
+use crate::session::{self, Actor};
 use crate::state::AppState;
 use crate::wire;
 
@@ -53,11 +53,11 @@ pub(crate) struct NewCommentRequest {
 /// (E4-4, D49): the comments of the issue, from the oldest to the newest.
 pub(crate) async fn list<P: IssuePorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, issue)): PathParams<(String, String, String)>,
 ) -> Result<([(HeaderName, String); 1], Json<CommentsResponse>), ApiError> {
     let (actor, organization, project) =
-        wire::issue_place(&organization, &project, session.account_id)?;
+        wire::issue_place(&organization, &project, actor.account_id)?;
     let issue = wire::issue_id(&issue)?;
     let ports = &*state.ports;
     let comments = ListIssueComments::new(ports.issues(), ports.issue_access())
@@ -75,12 +75,12 @@ pub(crate) async fn list<P: IssuePorts>(
 /// (E4-4, D49): writes a comment and answers it as it was stored.
 pub(crate) async fn add<P: IssuePorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, issue)): PathParams<(String, String, String)>,
     JsonBody(request): JsonBody<NewCommentRequest>,
 ) -> Result<(StatusCode, [(HeaderName, String); 1], Json<CommentResponse>), ApiError> {
     let (actor, organization, project) =
-        wire::issue_place(&organization, &project, session.account_id)?;
+        wire::issue_place(&organization, &project, actor.account_id)?;
     let issue = wire::issue_id(&issue)?;
     let ports = &*state.ports;
     let comment = AddComment::new(

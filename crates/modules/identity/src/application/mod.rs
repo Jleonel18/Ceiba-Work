@@ -18,6 +18,7 @@ mod authorization;
 mod change_password;
 mod check_organization_permission;
 mod expel_member;
+mod find_local_account;
 mod find_member_standing;
 mod find_organization_owner;
 mod forget_idle_login_attempts;
@@ -43,6 +44,7 @@ pub use change_password::{
 };
 pub use check_organization_permission::CheckOrganizationPermission;
 pub use expel_member::{ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemberError};
+pub use find_local_account::FindLocalAccount;
 pub use find_member_standing::{FindMemberStanding, MemberStanding};
 pub use find_organization_owner::FindOrganizationOwner;
 pub use forget_idle_login_attempts::ForgetIdleLoginAttempts;

@@ -201,6 +201,21 @@ impl AccountRepository for PostgresAccountRepository {
         .map_err(storage_error)?;
         rows.iter().map(account_from_row).collect()
     }
+
+    async fn find_local(&self) -> Result<Option<Account>, StorageError> {
+        let row = sqlx::query(
+            "SELECT id::text AS id, username, email, password_hash, credential_version, active,
+                    created_at, updated_at
+             FROM account
+             WHERE password_hash IS NULL
+             ORDER BY created_at, id
+             LIMIT 1",
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(storage_error)?;
+        row.as_ref().map(account_from_row).transpose()
+    }
 }
 
 fn account_from_row(row: &PgRow) -> Result<Account, StorageError> {

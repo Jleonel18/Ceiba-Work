@@ -1,7 +1,8 @@
 //! The routes of the API, one small module per resource.
 //!
-//! A handler reads the request (`JsonBody`, `PathParams`, and
-//! `CurrentSession` when it needs a session), builds its use case from the
+//! A handler reads the request (`JsonBody`, `PathParams`, and `Actor` when
+//! it acts as an account, or `CurrentSession` when it needs the session
+//! itself), builds its use case from the
 //! ports, awaits it and turns the result into a response; a use-case error
 //! becomes an `ApiError` with `?` (see `error_mapping`). It never decides a
 //! permission: the use case does.
@@ -22,6 +23,7 @@ mod sprints;
 mod team_code;
 mod watchers;
 mod workflow;
+mod workspace;
 
 use std::sync::Arc;
 
@@ -30,7 +32,7 @@ use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::header::{CACHE_CONTROL, HeaderValue};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{any, delete, get, post, put};
 
 use crate::config::HttpConfig;
 use crate::error;
@@ -62,6 +64,11 @@ pub const API_PREFIX: &str = "/api/v1";
 ///
 /// Each guard only spends what the ones before it let through: a refused
 /// request never reads a body or occupies a password check.
+///
+/// In local mode ([`HttpConfig::local_mode`], D63) the routes without
+/// session and those only of the server are left out, so they answer 404
+/// like any unknown path, and `POST /workspace` is added. With nobody to
+/// sign in, there is no budget per client address either.
 pub fn router<P: PlanningPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
     let config = Arc::new(config);
     let state = AppState {
@@ -73,9 +80,16 @@ pub fn router<P: PlanningPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
         )),
         config: Arc::clone(&config),
     };
-    let api = open::<P>()
-        .merge(without_session(state.clone()))
-        .merge(with_session::<P>());
+    let api = if config.local_mode {
+        open::<P>()
+            .merge(local_only::<P>())
+            .merge(with_actor::<P>())
+    } else {
+        open::<P>()
+            .merge(without_session(state.clone()))
+            .merge(with_actor::<P>())
+            .merge(server_only::<P>())
+    };
     Router::new()
         .nest(API_PREFIX, api)
         .fallback(error::route_not_found)
@@ -116,13 +130,27 @@ fn without_session<P: IdentityPorts>(state: AppState<P>) -> Router<AppState<P>> 
         ))
 }
 
-/// The routes that act as the account of the session.
-fn with_session<P: PlanningPorts>() -> Router<AppState<P>> {
+/// The routes of local mode only (D63). The local account is the only
+/// person, so opening the workspace needs no session and spends no budget.
+fn local_only<P: IdentityPorts>() -> Router<AppState<P>> {
+    Router::new()
+        .route("/workspace", post(workspace::open::<P>))
+        // Without its route, `join` would be taken for a project of
+        // `/organizations/{org}/projects/{project}` and answer 405.
+        .route(
+            "/organizations/{org}/projects/join",
+            any(error::route_not_found),
+        )
+}
+
+/// The routes of the server that act as the account of the session and
+/// make no sense with a single person (D63): sessions, the password, the
+/// team code, expelling, and the project's code and members.
+fn server_only<P: PlanningPorts>() -> Router<AppState<P>> {
     Router::new()
         .route("/sessions", get(sessions::list::<P>))
         .route("/sessions/current", delete(sessions::log_out_current::<P>))
         .route("/sessions/{id}", delete(sessions::log_out::<P>))
-        .route("/me", get(me::show::<P>))
         .route("/account/password", put(account::change_password::<P>))
         .route("/organizations/{org}/members", get(members::list::<P>))
         .route(
@@ -138,16 +166,8 @@ fn with_session<P: PlanningPorts>() -> Router<AppState<P>> {
             post(members::expel::<P>).delete(members::readmit::<P>),
         )
         .route(
-            "/organizations/{org}/projects",
-            get(projects::list::<P>).post(projects::create::<P>),
-        )
-        .route(
             "/organizations/{org}/projects/join",
             post(projects::join::<P>),
-        )
-        .route(
-            "/organizations/{org}/projects/{project}",
-            get(projects::open::<P>),
         )
         .route(
             "/organizations/{org}/projects/{project}/code",
@@ -160,6 +180,21 @@ fn with_session<P: PlanningPorts>() -> Router<AppState<P>> {
         .route(
             "/organizations/{org}/projects/{project}/members/{account}",
             put(projects::change_member_role::<P>).delete(projects::remove_member::<P>),
+        )
+}
+
+/// The routes that act as an account ([`crate::session::Actor`]): the one
+/// of the session on a server, the local account in local mode.
+fn with_actor<P: PlanningPorts>() -> Router<AppState<P>> {
+    Router::new()
+        .route("/me", get(me::show::<P>))
+        .route(
+            "/organizations/{org}/projects",
+            get(projects::list::<P>).post(projects::create::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}",
+            get(projects::open::<P>),
         )
         .route(
             "/organizations/{org}/projects/{project}/issues",

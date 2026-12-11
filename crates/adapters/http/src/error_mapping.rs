@@ -17,7 +17,8 @@ use ceiba_identity::application::ports::{SecurityError, StorageError};
 use ceiba_identity::application::{
     AuthenticateError, ChangePasswordError, CompletePasswordResetError, ExpelMemberError,
     FoundOrganizationError, IssuePasswordResetError, ListMembersError, LogInError, LogOutError,
-    ReadmitMemberError, RegenerateTeamCodeError, RegisterWithTeamCodeError, ViewTeamCodeError,
+    OpenLocalWorkspaceError, ReadmitMemberError, RegenerateTeamCodeError,
+    RegisterWithTeamCodeError, ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
     EmailViolation, OrganizationNameViolation, PasswordPolicyViolation, UsernameViolation,
@@ -150,6 +151,21 @@ impl From<FoundOrganizationError> for ApiError {
             FoundOrganizationError::OrganizationName(violation) => violation.into(),
             FoundOrganizationError::Storage(error) => error.into(),
             FoundOrganizationError::Security(error) => error.into(),
+        }
+    }
+}
+
+impl From<OpenLocalWorkspaceError> for ApiError {
+    fn from(error: OpenLocalWorkspaceError) -> Self {
+        match error {
+            // Opened once, like founding a second organization (D63).
+            OpenLocalWorkspaceError::AlreadyOpen => {
+                Self::new(StatusCode::FORBIDDEN, "registration_closed")
+            }
+            OpenLocalWorkspaceError::Username(violation) => violation.into(),
+            OpenLocalWorkspaceError::OrganizationName(violation) => violation.into(),
+            OpenLocalWorkspaceError::Storage(error) => error.into(),
+            OpenLocalWorkspaceError::Security(error) => error.into(),
         }
     }
 }

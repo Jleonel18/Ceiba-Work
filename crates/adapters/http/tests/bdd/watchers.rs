@@ -12,7 +12,7 @@ fn watchers_path(world: &HttpWorld, project: &str, issue: &str) -> String {
     format!("{}/{issue}/watchers", issues_path(world, project))
 }
 
-fn history_path(world: &HttpWorld, project: &str, issue: &str) -> String {
+pub(crate) fn history_path(world: &HttpWorld, project: &str, issue: &str) -> String {
     format!("{}/{issue}/history", issues_path(world, project))
 }
 

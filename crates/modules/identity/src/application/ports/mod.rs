@@ -83,6 +83,11 @@ pub trait AccountRepository {
         &self,
         ids: &[AccountId],
     ) -> impl Future<Output = Result<Vec<Account>, StorageError>> + Send;
+    /// The local account of local mode (D63): the one without a password.
+    /// `None` until the local workspace is opened, and always on a server,
+    /// which never creates one. A workspace has one at most; were there
+    /// several, the first created is the answer.
+    fn find_local(&self) -> impl Future<Output = Result<Option<Account>, StorageError>> + Send;
 }
 
 /// What happened when trying to found the first organization of a server.

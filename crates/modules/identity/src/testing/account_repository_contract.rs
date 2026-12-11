@@ -101,6 +101,7 @@ pub async fn an_empty_repository_has_no_accounts<R: AccountRepository>(accounts:
     let nobody = AccountId::new(Id::new_v7(now()));
     assert!(accounts.find_by_id(nobody).await.unwrap().is_none());
     assert!(accounts.find_by_ids(&[nobody]).await.unwrap().is_empty());
+    assert!(accounts.find_local().await.unwrap().is_none());
 }
 
 pub async fn a_saved_account_is_found_by_username_with_all_its_data<
@@ -142,6 +143,9 @@ pub async fn a_saved_account_is_found_by_id<O: OrganizationRepository, R: Accoun
 
     let nobody = AccountId::new(Id::new_v7(now()));
     assert!(accounts.find_by_id(nobody).await.unwrap().is_none());
+
+    // Accounts with a password are never the local account (D63).
+    assert!(accounts.find_local().await.unwrap().is_none());
 }
 
 pub async fn accounts_are_found_by_their_ids<O: OrganizationRepository, R: AccountRepository>(
