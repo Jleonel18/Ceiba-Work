@@ -215,7 +215,7 @@ El servidor publica los eventos de dominio por WebSocket. El cliente aplica sus 
 
 ## Interfaz
 
-Una sola interfaz en Rust compilada a WASM, usada en el navegador y dentro de la ventana de escritorio. La interfaz habla con un puerto `Gateway` que tiene dos adaptadores: llamadas directas al núcleo (escritorio local) y HTTP + WebSocket (conectado y web).
+Una sola interfaz en Rust compilada a WASM, usada en el navegador y dentro de la ventana de escritorio. La interfaz habla con un puerto `Gateway` cuyo adaptador es HTTP (+ WebSocket para el tiempo real) en todos los casos: en la web y en el escritorio conectado llama a la API del servidor; en el escritorio local llama a la misma API, ejecutada dentro de la aplicación sobre SQLite y alcanzada por un protocolo propio de Tauri, sin puerto de red (D63).
 
 **Decidido: Tauri 2 para el escritorio y Leptos, en modo CSR, para la interfaz (D31).** Tauri no empaqueta un navegador: usa el webview que ya trae el sistema operativo, por lo que el instalador y la memoria son una fracción de lo que pesa una app Electron. El núcleo corre nativo, no en el webview.
 
@@ -246,17 +246,18 @@ El chat integrado (E14-4) consulta el proyecto con los permisos del usuario que 
 
 ## Decisiones tomadas
 
-| #   | Decisión                                                                                                                       |
-| --- | ------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | Plugins propios compilados con contrato serializable; WASM de terceros más adelante.                                           |
-| 2   | Una interfaz WASM para web y escritorio; Tauri 2 en escritorio, Leptos en modo CSR para la interfaz (D31).                             |
-| 3   | SQLite en modo local; PostgreSQL en el servidor, autoalojado o en la nube.                                                     |
-| 4   | El navegador es solo cliente del servidor; el modo local existe solo en escritorio.                                            |
-| 5   | El owner y los admins de una organización pueden administrar cualquier proyecto de ella.                                       |
-| 6   | Motor de automatización genérico en el núcleo; los plugins aportan disparadores y acciones.                                    |
-| 7   | Un flujo por proyecto con transiciones libres; valores por defecto simples y reglas ajustables por el admin del proyecto.      |
-| 8   | IA con API key propia hoy; servicio gestionado de Ceiba como adaptador futuro.                                                 |
-| 9   | Inicio de sesión por nombre de usuario; el correo es obligatorio.                                                              |
-| 10  | Cuentas globales en el servidor y organizaciones con Owner, Admin y Member; el servidor no tiene roles en la aplicación (D22). |
-| 11  | MVP en el servidor desde el navegador, repartido en siete sprints; el modo local va después (D23).                             |
-| 12  | En la nube, la API y la interfaz web se despliegan por separado, en el mismo sitio (D59).                                      |
+| #  | Decisión                                                                                                                        |
+| -- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 1  | Plugins propios compilados con contrato serializable; WASM de terceros más adelante.                                            |
+| 2  | Una interfaz WASM para web y escritorio; Tauri 2 en escritorio, Leptos en modo CSR para la interfaz (D31).                      |
+| 3  | SQLite en modo local; PostgreSQL en el servidor, autoalojado o en la nube.                                                      |
+| 4  | El navegador es solo cliente del servidor; el modo local existe solo en escritorio.                                             |
+| 5  | El owner y los admins de una organización pueden administrar cualquier proyecto de ella.                                        |
+| 6  | Motor de automatización genérico en el núcleo; los plugins aportan disparadores y acciones.                                     |
+| 7  | Un flujo por proyecto con transiciones libres; valores por defecto simples y reglas ajustables por el admin del proyecto.       |
+| 8  | IA con API key propia hoy; servicio gestionado de Ceiba como adaptador futuro.                                                  |
+| 9  | Inicio de sesión por nombre de usuario; el correo es obligatorio.                                                               |
+| 10 | Cuentas globales en el servidor y organizaciones con Owner, Admin y Member; el servidor no tiene roles en la aplicación (D22).  |
+| 11 | MVP en el servidor desde el navegador, repartido en siete sprints; el modo local va después (D23).                              |
+| 12 | En la nube, la API y la interfaz web se despliegan por separado, en el mismo sitio (D59).                                       |
+| 13 | El modo local ejecuta la API del servidor dentro del escritorio, sobre SQLite, con una cuenta local que no inicia sesión (D63). |

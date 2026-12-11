@@ -215,7 +215,7 @@ The server publishes domain events over WebSocket. The client applies its change
 
 ## Interface
 
-A single interface in Rust compiled to WASM, used in the browser and inside the desktop window. The interface talks to a `Gateway` port that has two adapters: direct calls to the core (local desktop) and HTTP + WebSocket (connected and web).
+A single interface in Rust compiled to WASM, used in the browser and inside the desktop window. The interface talks to a `Gateway` port whose adapter is HTTP (+ WebSocket for real time) everywhere: on the web and the connected desktop it calls the server's API; on the local desktop it calls the same API, run inside the app on SQLite and reached through a Tauri custom protocol, without a network port (D63).
 
 **Decided: Tauri 2 for the desktop and Leptos, in CSR mode, for the interface (D31).** Tauri does not bundle a browser: it uses the webview the operating system already ships, so the installer and memory use are a fraction of an Electron app's. The core runs natively, not in the webview.
 
@@ -246,17 +246,18 @@ The built-in chat (E14-4) queries the project with the permissions of the user w
 
 ## Decisions made
 
-| #   | Decision                                                                                                                       |
-| --- | ------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | First-party plugins compiled in with a serializable contract; third-party WASM later.                                          |
-| 2   | One WASM interface for web and desktop; Tauri 2 on desktop, Leptos in CSR mode for the interface (D31).                        |
-| 3   | SQLite in local mode; PostgreSQL on the server, self-hosted or in the cloud.                                                   |
-| 4   | The browser is only a client of the server; local mode exists only on desktop.                                                 |
-| 5   | An organization's owner and admins can administer any of its projects.                                                         |
-| 6   | Generic automation engine in the core; plugins contribute triggers and actions.                                                |
-| 7   | One workflow per project with free transitions; simple defaults and rules adjustable by the project admin.                     |
-| 8   | AI with your own API key today; Ceiba's managed service as a future adapter.                                                   |
-| 9   | Sign-in by username; email is required.                                                                                        |
-| 10  | Global accounts on the server and organizations with Owner, Admin and Member; the server has no application-level roles (D22). |
-| 11  | MVP on the server from the browser, split across seven sprints; local mode comes later (D23).                                  |
-| 12  | In the cloud, the API and the web interface are deployed apart, on the same site (D59).                                        |
+| #  | Decision                                                                                                                       |
+| -- | ------------------------------------------------------------------------------------------------------------------------------ |
+| 1  | First-party plugins compiled in with a serializable contract; third-party WASM later.                                          |
+| 2  | One WASM interface for web and desktop; Tauri 2 on desktop, Leptos in CSR mode for the interface (D31).                        |
+| 3  | SQLite in local mode; PostgreSQL on the server, self-hosted or in the cloud.                                                   |
+| 4  | The browser is only a client of the server; local mode exists only on desktop.                                                 |
+| 5  | An organization's owner and admins can administer any of its projects.                                                         |
+| 6  | Generic automation engine in the core; plugins contribute triggers and actions.                                                |
+| 7  | One workflow per project with free transitions; simple defaults and rules adjustable by the project admin.                     |
+| 8  | AI with your own API key today; Ceiba's managed service as a future adapter.                                                   |
+| 9  | Sign-in by username; email is required.                                                                                        |
+| 10 | Global accounts on the server and organizations with Owner, Admin and Member; the server has no application-level roles (D22). |
+| 11 | MVP on the server from the browser, split across seven sprints; local mode comes later (D23).                                  |
+| 12 | In the cloud, the API and the web interface are deployed apart, on the same site (D59).                                        |
+| 13 | Local mode runs the server's API inside the desktop, on SQLite, with a local account that does not sign in (D63).              |
