@@ -87,7 +87,7 @@ fn with_email(account: &Account, email: &str) -> Account {
         account.id(),
         account.username().clone(),
         Some(Email::new(email).unwrap()),
-        account.password_hash().clone(),
+        account.password_hash().cloned(),
         account.credential_version(),
         account.is_active(),
         account.created_at(),
@@ -259,7 +259,10 @@ pub async fn a_changed_password_is_stored_with_its_event<
     assert_eq!(outcome, SaveOutcome::Saved);
 
     let found = accounts.find_by_id(ana.id()).await.unwrap().unwrap();
-    assert_eq!(found.password_hash(), &PasswordHash::new("another-hash"));
+    assert_eq!(
+        found.password_hash(),
+        Some(&PasswordHash::new("another-hash"))
+    );
     assert_eq!(found.credential_version(), 2);
     assert_eq!(found.updated_at(), later);
     assert_eq!(found.created_at(), now());
@@ -296,7 +299,10 @@ pub async fn a_copy_read_before_a_password_change_does_not_overwrite_it<
     assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Stale);
 
     let found = accounts.find_by_id(ana.id()).await.unwrap().unwrap();
-    assert_eq!(found.password_hash(), &PasswordHash::new("first-hash"));
+    assert_eq!(
+        found.password_hash(),
+        Some(&PasswordHash::new("first-hash"))
+    );
     assert_eq!(found.credential_version(), 2);
     assert_eq!(stored_event_ids().await, [first_changed.id()]);
 

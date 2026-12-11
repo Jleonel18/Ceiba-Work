@@ -246,6 +246,90 @@ pub async fn founding_stores_the_account_the_organization_and_its_owner<
     assert_eq!(sorted(stored_event_ids().await), sorted(ids(&ana.events)));
 }
 
+/// The local account of local mode (D63), founded with its organization,
+/// is stored without email or password, read back as local, and saved again
+/// as any other account.
+pub async fn founding_with_the_local_account_stores_it_without_email_or_password<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+) {
+    let (account, registered) = Account::local(
+        AccountId::new(new_id()),
+        new_id(),
+        Username::new("ana").unwrap(),
+        now(),
+    );
+    let (organization, owner, founded) = Organization::found(
+        OrganizationId::new(new_id()),
+        new_id(),
+        OrganizationName::new("Mi trabajo").unwrap(),
+        team_code(),
+        account.id(),
+        now(),
+    );
+    let ana = Founding {
+        account,
+        organization,
+        owner,
+        events: vec![registered, founded],
+    };
+    found(organizations, &ana).await;
+
+    for found in [
+        accounts.find_by_id(ana.account.id()).await.unwrap(),
+        accounts
+            .find_by_username(ana.account.username())
+            .await
+            .unwrap(),
+    ] {
+        let found = found.expect("the local account is found");
+        assert!(found.is_local());
+        assert_eq!(found.email(), None);
+        assert_eq!(found.password_hash(), None);
+        assert_eq!(found.username().as_str(), "ana");
+    }
+    assert_eq!(
+        organizations
+            .find_member(ana.organization.id(), ana.account.id())
+            .await
+            .unwrap()
+            .map(|member| member.role()),
+        Some(OrganizationRole::Owner)
+    );
+
+    // Saving it again, as deactivating it would, finds it: no password is
+    // the same as no password.
+    let stored = accounts
+        .find_by_id(ana.account.id())
+        .await
+        .unwrap()
+        .unwrap();
+    let deactivated = Account::restore(
+        stored.id(),
+        stored.username().clone(),
+        None,
+        None,
+        stored.credential_version(),
+        false,
+        stored.created_at(),
+        later(),
+    );
+    assert_eq!(
+        accounts.save(&deactivated, &[]).await.unwrap(),
+        SaveOutcome::Saved
+    );
+    let found = accounts
+        .find_by_id(ana.account.id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!found.is_active());
+    assert!(found.is_local());
+}
+
 pub async fn founding_refuses_when_an_organization_exists<
     O: OrganizationRepository,
     A: AccountRepository,
@@ -1310,7 +1394,7 @@ pub async fn an_organization_change_by_a_deactivated_actor_is_refused<
         ana.account.id(),
         ana.account.username().clone(),
         ana.account.email().cloned(),
-        ana.account.password_hash().clone(),
+        ana.account.password_hash().cloned(),
         ana.account.credential_version(),
         false,
         ana.account.created_at(),
@@ -1474,7 +1558,7 @@ pub async fn a_member_change_by_a_deactivated_actor_is_refused<
         marta.id(),
         marta.username().clone(),
         marta.email().cloned(),
-        marta.password_hash().clone(),
+        marta.password_hash().cloned(),
         marta.credential_version(),
         false,
         marta.created_at(),

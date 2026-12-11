@@ -28,6 +28,7 @@ mod list_my_organizations;
 mod list_sessions;
 mod log_in;
 mod log_out;
+mod open_local_workspace;
 pub mod ports;
 mod regenerate_team_code;
 mod register_with_team_code;
@@ -54,6 +55,9 @@ pub use list_my_organizations::{ListMyOrganizations, OrganizationSummary};
 pub use list_sessions::{ListSessions, SessionSummary};
 pub use log_in::{LogIn, LogInCommand, LogInError, LoggedIn};
 pub use log_out::{LogOut, LogOutError};
+pub use open_local_workspace::{
+    OpenLocalWorkspace, OpenLocalWorkspaceCommand, OpenLocalWorkspaceError,
+};
 
 pub use regenerate_team_code::{RegenerateTeamCode, RegenerateTeamCodeError};
 pub use register_with_team_code::{

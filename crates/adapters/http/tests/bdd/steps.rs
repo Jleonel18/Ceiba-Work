@@ -573,7 +573,15 @@ async fn answer_hides_password(world: &mut HttpWorld, username: String) {
     let account = account_named(world, &username).await;
     let text = &last(world).text;
     assert!(!text.contains(PASSWORD), "{text}");
-    assert!(!text.contains(account.password_hash().as_str()), "{text}");
+    assert!(
+        !text.contains(
+            account
+                .password_hash()
+                .expect("the account has a password")
+                .as_str()
+        ),
+        "{text}"
+    );
 }
 
 #[when(expr = "{string} se registra desde el navegador con el código del equipo {string}")]

@@ -224,7 +224,7 @@ async fn the_login_attempts_migration_applies_on_a_database_with_data() {
     .bind(ana.id().as_id().to_string())
     .bind(ana.username().as_str())
     .bind(ana.email().map(|email| email.as_str()))
-    .bind(ana.password_hash().as_str())
+    .bind(ana.password_hash().map(|hash| hash.as_str()))
     .bind(i64::from(ana.credential_version()))
     .bind(ana.is_active())
     .bind("2026-11-10T15:00:00.120Z")

@@ -84,6 +84,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
         31,
         include_str!("../../rollbacks/sqlite/0031_issue_closed_sprint.sql"),
     ),
+    (
+        32,
+        include_str!("../../rollbacks/sqlite/0032_local_account.sql"),
+    ),
 ];
 
 /// Undoes migration `version` if it is the latest one applied and has a
@@ -100,6 +104,30 @@ async fn undo(pool: &SqlitePool, version: i64) -> Result<(), UndoMigrationError>
         })
         .ok_or(UndoMigrationError::NotUndoable { version })?;
     let storage = |error: sqlx::Error| UndoMigrationError::Storage(storage_error(error));
+    // A script may rebuild a table others refer to (`0032_local_account`),
+    // which SQLite only allows with the references off; they are checked
+    // all at once before committing instead. The pool has one connection,
+    // so the setting is this undo's alone.
+    sqlx::query("PRAGMA foreign_keys = OFF")
+        .execute(pool)
+        .await
+        .map_err(storage)?;
+    let undone = undo_in_transaction(pool, version, script, &known.checksum).await;
+    // Best effort: the connection is closed right after the undo anyway.
+    let _ = sqlx::query("PRAGMA foreign_keys = ON").execute(pool).await;
+    undone
+}
+
+/// The undo itself, with the references off: the script, then every
+/// reference checked, then the row of the migration removed, all in one
+/// transaction.
+async fn undo_in_transaction(
+    pool: &SqlitePool,
+    version: i64,
+    script: &'static str,
+    known_checksum: &[u8],
+) -> Result<(), UndoMigrationError> {
+    let storage = |error: sqlx::Error| UndoMigrationError::Storage(storage_error(error));
     // Exclusive: nothing else reads or writes the file meanwhile.
     let mut transaction = pool.begin_with("BEGIN EXCLUSIVE").await.map_err(storage)?;
     let applied = sqlx::query("SELECT version, checksum FROM _sqlx_migrations WHERE success")
@@ -110,11 +138,22 @@ async fn undo(pool: &SqlitePool, version: i64) -> Result<(), UndoMigrationError>
         .map(|row| Ok((row.try_get("version")?, row.try_get("checksum")?)))
         .collect::<Result<Vec<(i64, Vec<u8>)>, sqlx::Error>>()
         .map_err(storage)?;
-    rollback::check_applied(version, &applied, &known.checksum)?;
+    rollback::check_applied(version, &applied, known_checksum)?;
     sqlx::raw_sql(script)
         .execute(&mut *transaction)
         .await
         .map_err(storage)?;
+    // Nothing is committed with a reference that finds no row.
+    let broken = sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(storage)?;
+    if !broken.is_empty() {
+        return Err(UndoMigrationError::Storage(storage_error(format!(
+            "undoing migration {version} would leave {} reference(s) without their row",
+            broken.len()
+        ))));
+    }
     sqlx::query("DELETE FROM _sqlx_migrations WHERE version = ?1")
         .bind(version)
         .execute(&mut *transaction)

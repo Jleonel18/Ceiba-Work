@@ -54,7 +54,7 @@ fn bind_account<'q>(query: Query<'q>, account: &'q Account) -> Query<'q> {
         .bind(account.id().as_id().to_string())
         .bind(account.username().as_str())
         .bind(account.email().map(|email| email.as_str()))
-        .bind(account.password_hash().as_str())
+        .bind(account.password_hash().map(|hash| hash.as_str()))
         .bind(i64::from(account.credential_version()))
         .bind(account.is_active())
         .bind(timestamp_to_sql(account.created_at()))
@@ -157,12 +157,12 @@ impl AccountRepository for PostgresAccountRepository {
              SET email = $2, password_hash = $3, credential_version = $4, active = $5,
                  updated_at = $6
              WHERE id = $1::uuid
-               AND ((credential_version = $4 AND password_hash = $3)
+               AND ((credential_version = $4 AND password_hash IS NOT DISTINCT FROM $3)
                     OR credential_version = $4 - 1)",
         )
         .bind(account.id().as_id().to_string())
         .bind(account.email().map(|email| email.as_str()))
-        .bind(account.password_hash().as_str())
+        .bind(account.password_hash().map(|hash| hash.as_str()))
         .bind(i64::from(account.credential_version()))
         .bind(account.is_active())
         .bind(timestamp_to_sql(account.updated_at()))
@@ -207,7 +207,7 @@ fn account_from_row(row: &PgRow) -> Result<Account, StorageError> {
     let id: String = row.try_get("id").map_err(storage_error)?;
     let username: String = row.try_get("username").map_err(storage_error)?;
     let email: Option<String> = row.try_get("email").map_err(storage_error)?;
-    let password_hash: String = row.try_get("password_hash").map_err(storage_error)?;
+    let password_hash: Option<String> = row.try_get("password_hash").map_err(storage_error)?;
     let credential_version: i64 = row.try_get("credential_version").map_err(storage_error)?;
     let active: bool = row.try_get("active").map_err(storage_error)?;
     let created_at: OffsetDateTime = row.try_get("created_at").map_err(storage_error)?;

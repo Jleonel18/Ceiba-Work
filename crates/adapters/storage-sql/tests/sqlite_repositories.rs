@@ -58,7 +58,7 @@ impl TestDatabase {
             .bind(account.id().as_id().to_string())
             .bind(account.username().as_str())
             .bind(account.email().map(|email| email.as_str()))
-            .bind(account.password_hash().as_str())
+            .bind(account.password_hash().map(|hash| hash.as_str()))
             .bind(i64::from(account.credential_version()))
             .bind(account.is_active())
             .bind(account.created_at().to_string())
@@ -483,6 +483,16 @@ async fn organization_founding_stores_the_account_the_organization_and_its_owner
         &database.storage.organizations(),
         &database.storage.accounts(),
         database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_founding_with_the_local_account_stores_it_without_email_or_password() {
+    let database = TestDatabase::create().await;
+    organization_contract::founding_with_the_local_account_stores_it_without_email_or_password(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
     )
     .await;
 }

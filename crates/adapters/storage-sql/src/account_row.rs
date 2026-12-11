@@ -20,7 +20,8 @@ pub(crate) fn account_from_columns(
     id: &str,
     username: &str,
     email: Option<&str>,
-    password_hash: String,
+    // `None` only for the local account (D63).
+    password_hash: Option<String>,
     credential_version: i64,
     active: bool,
     created_at: Timestamp,
@@ -41,7 +42,7 @@ pub(crate) fn account_from_columns(
         AccountId::new(id),
         username,
         email,
-        PasswordHash::new(password_hash),
+        password_hash.map(PasswordHash::new),
         credential_version_from_column(credential_version)?,
         active,
         created_at,

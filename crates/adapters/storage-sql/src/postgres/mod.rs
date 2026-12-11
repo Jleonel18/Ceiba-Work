@@ -114,6 +114,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
         31,
         include_str!("../../rollbacks/postgres/0031_issue_closed_sprint.sql"),
     ),
+    (
+        32,
+        include_str!("../../rollbacks/postgres/0032_local_account.sql"),
+    ),
 ];
 
 /// Undoes migration `version` if it is the latest one applied and has a

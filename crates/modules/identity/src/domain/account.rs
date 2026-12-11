@@ -174,9 +174,12 @@ fn is_domain(domain: &str) -> bool {
 pub struct Account {
     id: AccountId,
     username: Username,
-    /// `None` only for accounts created before the email was required.
+    /// `None` only for accounts created before the email was required, and
+    /// for the local account (D63).
     email: Option<Email>,
-    password_hash: PasswordHash,
+    /// `None` only for the local account of local mode (D63), which never
+    /// logs in.
+    password_hash: Option<PasswordHash>,
     credential_version: u32,
     active: bool,
     created_at: Timestamp,
@@ -211,7 +214,40 @@ impl Account {
             id,
             username,
             email: Some(email),
-            password_hash,
+            password_hash: Some(password_hash),
+            credential_version: Self::FIRST_CREDENTIAL_VERSION,
+            active: true,
+            created_at: now,
+            updated_at: now,
+        };
+        (account, event)
+    }
+
+    /// Creates the local account of local mode (E13-1, D63) and the event
+    /// that announces it: a username, and neither email nor password, so it
+    /// can never log in and never has sessions. It is only created together
+    /// with its organization, as its Owner, by `OpenLocalWorkspace`; the
+    /// server never creates one.
+    ///
+    /// Its password cannot change either: changing it needs a session, and
+    /// a one-time code is never issued to the owner of an organization.
+    pub fn local(
+        id: AccountId,
+        event_id: Id,
+        username: Username,
+        now: Timestamp,
+    ) -> (Self, IdentityEvent) {
+        let event = IdentityEvent::AccountRegistered {
+            event_id,
+            account_id: id,
+            username: username.clone(),
+            occurred_at: now,
+        };
+        let account = Self {
+            id,
+            username,
+            email: None,
+            password_hash: None,
             credential_version: Self::FIRST_CREDENTIAL_VERSION,
             active: true,
             created_at: now,
@@ -227,7 +263,7 @@ impl Account {
         id: AccountId,
         username: Username,
         email: Option<Email>,
-        password_hash: PasswordHash,
+        password_hash: Option<PasswordHash>,
         credential_version: u32,
         active: bool,
         created_at: Timestamp,
@@ -261,7 +297,7 @@ impl Account {
         kept_session: SessionId,
         now: Timestamp,
     ) -> IdentityEvent {
-        self.password_hash = password_hash;
+        self.password_hash = Some(password_hash);
         self.credential_version = self.credential_version.saturating_add(1);
         self.updated_at = now;
         IdentityEvent::PasswordChanged {
@@ -285,7 +321,7 @@ impl Account {
         reset_id: PasswordResetId,
         now: Timestamp,
     ) -> IdentityEvent {
-        self.password_hash = password_hash;
+        self.password_hash = Some(password_hash);
         self.credential_version = self.credential_version.saturating_add(1);
         self.updated_at = now;
         IdentityEvent::PasswordResetCompleted {
@@ -304,13 +340,21 @@ impl Account {
         &self.username
     }
 
-    /// `None` only for accounts created before the email was required.
+    /// `None` only for accounts created before the email was required, and
+    /// for the local account (D63).
     pub fn email(&self) -> Option<&Email> {
         self.email.as_ref()
     }
 
-    pub fn password_hash(&self) -> &PasswordHash {
-        &self.password_hash
+    /// `None` only for the local account (D63): there is no password to
+    /// check, so it never logs in.
+    pub fn password_hash(&self) -> Option<&PasswordHash> {
+        self.password_hash.as_ref()
+    }
+
+    /// Whether this is the local account of local mode (D63).
+    pub fn is_local(&self) -> bool {
+        self.password_hash.is_none()
     }
 
     /// How many passwords the account has had. A session records the version
@@ -422,6 +466,47 @@ mod tests {
     }
 
     #[test]
+    fn the_local_account_has_neither_email_nor_password() {
+        let now = at("2026-12-11T15:00:00Z");
+        let id = AccountId::new(Id::new_v7(now));
+        let event_id = Id::new_v7(now);
+
+        let (account, event) = Account::local(id, event_id, Username::new("ana").unwrap(), now);
+
+        assert!(account.is_local());
+        assert!(account.is_active());
+        assert_eq!(account.email(), None);
+        assert_eq!(account.password_hash(), None);
+        assert_eq!(
+            account.credential_version(),
+            Account::FIRST_CREDENTIAL_VERSION
+        );
+        assert_eq!(
+            event,
+            IdentityEvent::AccountRegistered {
+                event_id,
+                account_id: id,
+                username: Username::new("ana").unwrap(),
+                occurred_at: now,
+            }
+        );
+    }
+
+    #[test]
+    fn a_registered_account_is_not_local() {
+        let now = at("2026-12-11T15:00:00Z");
+        let (account, _) = Account::register(
+            AccountId::new(Id::new_v7(now)),
+            Id::new_v7(now),
+            Username::new("ana").unwrap(),
+            Email::new("ana@ejemplo.com").unwrap(),
+            PasswordHash::new("hash"),
+            now,
+        );
+        assert!(!account.is_local());
+    }
+
+    #[test]
     fn resetting_the_password_replaces_the_hash_and_moves_the_version() {
         let registered_at = at("2026-11-10T15:00:00Z");
         let (mut account, _) = Account::register(
@@ -439,7 +524,10 @@ mod tests {
         let event =
             account.reset_password(event_id, PasswordHash::new("new-hash"), reset_id, reset_at);
 
-        assert_eq!(account.password_hash(), &PasswordHash::new("new-hash"));
+        assert_eq!(
+            account.password_hash(),
+            Some(&PasswordHash::new("new-hash"))
+        );
         assert_eq!(account.credential_version(), 2);
         assert_eq!(account.updated_at(), reset_at);
         assert_eq!(
@@ -476,7 +564,10 @@ mod tests {
             changed_at,
         );
 
-        assert_eq!(account.password_hash(), &PasswordHash::new("new-hash"));
+        assert_eq!(
+            account.password_hash(),
+            Some(&PasswordHash::new("new-hash"))
+        );
         assert_eq!(account.credential_version(), 2);
         assert_eq!(account.updated_at(), changed_at);
         assert_eq!(account.created_at(), registered_at);

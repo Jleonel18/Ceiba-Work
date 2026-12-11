@@ -14,8 +14,8 @@ use ceiba_identity::application::{
     CompletePasswordResetError, FoundOrganization, FoundOrganizationCommand,
     FoundOrganizationError, IssuePasswordReset, IssuePasswordResetError, IssuedPasswordReset,
     ListMembers, ListMembersError, ListSessions, LogIn, LogInCommand, LogInError, LogOut,
-    LogOutError, MemberSummary, PasswordChanged, RegisterWithTeamCode, RegisterWithTeamCodeCommand,
-    ViewTeamCode, ViewTeamCodeError,
+    LogOutError, MemberSummary, OpenLocalWorkspace, OpenLocalWorkspaceCommand, PasswordChanged,
+    RegisterWithTeamCode, RegisterWithTeamCodeCommand, ViewTeamCode, ViewTeamCodeError,
 };
 use ceiba_identity::application::{
     CheckOrganizationPermission, ExpelMember, ExpelMemberError, FindMemberStanding,
@@ -556,7 +556,8 @@ async fn stored_password_is_not_plaintext(
     plaintext: String,
 ) {
     let account = account_named(world, &username).await;
-    assert_ne!(account.password_hash().as_str(), plaintext);
+    let stored = account.password_hash().expect("the account has a password");
+    assert_ne!(stored.as_str(), plaintext);
 }
 
 #[then(expr = "el registro se rechaza porque la contraseña {}")]
@@ -1390,7 +1391,7 @@ async fn deactivate(world: &IdentityWorld, username: &str) {
         account.id(),
         account.username().clone(),
         account.email().cloned(),
-        account.password_hash().clone(),
+        account.password_hash().cloned(),
         account.credential_version(),
         false,
         account.created_at(),
@@ -2569,7 +2570,12 @@ async fn answer_hides_password(world: &mut IdentityWorld) {
     let answer = format!("{seen:?}");
     assert!(!answer.contains(PASSWORD), "{answer}");
     assert!(
-        !answer.contains(stored.password_hash().as_str()),
+        !answer.contains(
+            stored
+                .password_hash()
+                .expect("the account has a password")
+                .as_str()
+        ),
         "{answer}"
     );
 }
@@ -2594,4 +2600,62 @@ async fn ask_server_status(world: &mut IdentityWorld) {
 fn server_status_is(world: &mut IdentityWorld, answer: String) {
     let status = world.server_status.expect("nobody asked about the server");
     assert_eq!(status.founded, answer == "ya la tiene");
+}
+
+// --- Local mode (E13-1, D63) ---
+
+async fn open_local_workspace(
+    world: &mut IdentityWorld,
+    username: &str,
+    organization_name: &str,
+) -> Result<(), Rejection> {
+    let organizations = organizations(world);
+    let result = OpenLocalWorkspace::new(
+        &organizations,
+        &world.events,
+        &world.clock,
+        &world.ids,
+        &world.team_codes,
+    )
+    .execute(OpenLocalWorkspaceCommand {
+        username: username.to_owned(),
+        organization_name: organization_name.to_owned(),
+    })
+    .await;
+    if let Ok(opened) = &result {
+        world.organization = Some(opened.organization_id);
+    }
+    result.map(|_| ()).map_err(Rejection::from)
+}
+
+#[given("un espacio de trabajo local nuevo, sin cuentas")]
+async fn fresh_local_workspace(world: &mut IdentityWorld) {
+    fresh_server(world).await;
+}
+
+#[given(expr = "que la persona ya abrió el espacio de trabajo local como {string}")]
+async fn local_workspace_already_open(world: &mut IdentityWorld, username: String) {
+    open_local_workspace(world, &username, "Mi trabajo")
+        .await
+        .unwrap();
+}
+
+#[when(
+    expr = "la persona abre el espacio de trabajo local como {string} con la organización {string}"
+)]
+async fn opens_local_workspace(world: &mut IdentityWorld, username: String, name: String) {
+    world.registration = Some(open_local_workspace(world, &username, &name).await);
+}
+
+#[then(expr = "la cuenta {string} es local, sin email ni contraseña")]
+async fn account_is_local(world: &mut IdentityWorld, username: String) {
+    let account = account_named(world, &username).await;
+    assert!(account.is_local());
+    assert_eq!(account.email(), None);
+    assert_eq!(account.password_hash(), None);
+}
+
+#[then("la apertura se rechaza porque el espacio de trabajo ya está abierto")]
+async fn local_workspace_is_already_open(world: &mut IdentityWorld) {
+    assert_eq!(world.registration, Some(Err(Rejection::AlreadyOpen)));
 }
