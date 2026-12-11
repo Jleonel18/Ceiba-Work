@@ -4,7 +4,7 @@ English · [Español](user-stories.es.md)
 
 Working copy of the user stories. This English file is a translation of the Spanish working copy, [user-stories.es.md](user-stories.es.md). **The source of truth is Notion** (in Spanish): the [Historias de Usuario](https://app.notion.com/p/4104345fddd98036971fda297db1437b) page, inside “Jira Open Source”. If the two differ, Notion wins: update this file in the same change in which you notice it.
 
-Last synced with Notion: December 1, 2026.
+Last synced with Notion: December 11, 2026.
 
 - Always cite the story ID (`E4-3`) in branches, commits, pull requests and scenarios.
 - The “Done” column marks the stories merged into `develop` with all their scenarios green.
