@@ -35,6 +35,7 @@ pub use sprint::PostgresSprintRepository;
 pub use workflow::PostgresWorkflowRepository;
 pub use write_budget::PostgresWriteBudget;
 
+use crate::WRITER_QUESTION_CONNECTIONS;
 use crate::error::storage_error;
 use crate::rollback::{self, UndoMigrationError};
 
@@ -185,12 +186,6 @@ async fn undo(pool: &PgPool, version: i64) -> Result<(), UndoMigrationError> {
         .map_err(storage)?;
     transaction.commit().await.map_err(storage)
 }
-
-/// Connections of the pool for the questions about who may write issues
-/// (D46). Those questions never wait for the copy of the writers, so they
-/// always give their connection back; the pool only bounds how many run at
-/// once.
-const WRITER_QUESTION_CONNECTIONS: u32 = 4;
 
 /// A pool of connections to a PostgreSQL database with its schema up to date.
 #[derive(Debug, Clone)]

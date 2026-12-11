@@ -10,6 +10,7 @@ use ceiba_identity::domain::{
 };
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_storage_sql::sqlite::SqliteStorage;
+use std::time::Duration;
 
 fn now() -> Timestamp {
     Timestamp::parse_rfc3339("2026-11-10T15:00:00.120Z").unwrap()
@@ -66,6 +67,48 @@ async fn data_survives_closing_and_reopening_the_database() {
         .await
         .unwrap();
     assert_eq!(found.map(|account| account.id()), Some(ana.id()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn writer_questions_answer_while_a_write_holds_the_lock_and_the_main_pool_is_full() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    let storage = SqliteStorage::open(&path).await.unwrap();
+    let ana = ana();
+    store_ana(&storage, &ana).await;
+
+    // A write holds SQLite's single write lock, as a refresh of the copy
+    // of the writers does while it asks (D46)...
+    let main = storage.main_pool_for_testing();
+    let mut transaction = main.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    // ...and every other connection of the main pool is taken, as by saves
+    // waiting for that lock. Only a pool of its own can answer now.
+    let mut taken = Vec::new();
+    for _ in 1..main.options().get_max_connections() {
+        taken.push(main.acquire().await.unwrap());
+    }
+    sqlx::query("UPDATE account SET email = ?1 WHERE username = ?2")
+        .bind("uncommitted@example.com")
+        .bind(ana.username().as_str())
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+
+    let account = tokio::time::timeout(
+        Duration::from_secs(1),
+        storage
+            .for_writer_questions()
+            .accounts()
+            .find_by_username(ana.username()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(account.map(|account| account.id()), Some(ana.id()));
+
+    drop(taken);
+    transaction.rollback().await.unwrap();
+    storage.close().await;
 }
 
 #[cfg(unix)]

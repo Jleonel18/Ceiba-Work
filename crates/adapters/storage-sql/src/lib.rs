@@ -33,6 +33,9 @@ mod rollback;
 mod sprint_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub use rollback::UndoMigrationError;
+/// Capacity reserved for issue-writer permission questions (D46).
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub(crate) const WRITER_QUESTION_CONNECTIONS: u32 = 4;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod session_row;
 #[cfg(feature = "sqlite")]

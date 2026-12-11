@@ -34,6 +34,7 @@ pub use sprint::SqliteSprintRepository;
 pub use workflow::SqliteWorkflowRepository;
 pub use write_budget::SqliteWriteBudget;
 
+use crate::WRITER_QUESTION_CONNECTIONS;
 use crate::error::storage_error;
 use crate::rollback::{self, UndoMigrationError};
 
@@ -166,9 +167,18 @@ async fn undo_in_transaction(
 #[derive(Debug, Clone)]
 pub struct SqliteStorage {
     pool: SqlitePool,
+    writer_questions: SqlitePool,
 }
 
 impl SqliteStorage {
+    /// The main pool, only for adapter tests that need to hold a transaction
+    /// open while exercising another connection to the same storage.
+    #[cfg(feature = "testing")]
+    #[doc(hidden)]
+    pub fn main_pool_for_testing(&self) -> &SqlitePool {
+        &self.pool
+    }
+
     /// Opens the database file, creating it if it does not exist, and applies
     /// the pending migrations. It refuses a database whose schema is newer
     /// than the one this version knows.
@@ -183,12 +193,20 @@ impl SqliteStorage {
             // database, and readers do not block the writer.
             .journal_mode(SqliteJournalMode::Wal);
         let pool = SqlitePoolOptions::new()
-            .connect_with(options)
+            .connect_with(options.clone())
             .await
             .map_err(storage_error)?;
 
         MIGRATOR.run(&pool).await.map_err(storage_error)?;
-        Ok(Self { pool })
+        let writer_questions = SqlitePoolOptions::new()
+            .max_connections(WRITER_QUESTION_CONNECTIONS)
+            .connect_with(options)
+            .await
+            .map_err(storage_error)?;
+        Ok(Self {
+            pool,
+            writer_questions,
+        })
     }
 
     /// Opens an existing database file, without migrating it, and undoes
@@ -307,10 +325,22 @@ impl SqliteStorage {
         SqliteWorkflowRepository::new(self.pool.clone())
     }
 
+    /// The same database, read through the pool reserved for questions
+    /// about who may write issues (D46). In WAL mode, readers do not wait
+    /// for the writer, so a question can finish while saves wait for the
+    /// single SQLite write lock.
+    pub fn for_writer_questions(&self) -> Self {
+        Self {
+            pool: self.writer_questions.clone(),
+            writer_questions: self.writer_questions.clone(),
+        }
+    }
+
     /// Closes every connection. Dropping the storage closes them too, but in
     /// the background; this waits until it is done.
     pub async fn close(self) {
         self.pool.close().await;
+        self.writer_questions.close().await;
     }
 }
 
