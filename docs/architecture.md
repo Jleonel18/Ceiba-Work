@@ -64,6 +64,7 @@ domain  <-  application (use cases + ports)  <-  adapters  <-  apps
 - `domain` depends on nothing external: not `sqlx`, not `axum`, not `tokio`, not `serde_json` for logic. Only types from the shared kernel.
 - `application` defines the inbound ports (use cases) and the outbound ports (repositories, clock, blob store, event publisher).
 - A module never imports another module's domain. They communicate through **domain events** or through **query ports** that the other module exposes in its application layer. The asking module declares its own port with what it needs, and the composition root implements it with the other module's query use case. For example, `projects` asks whether someone can create projects in an organization through its `OrganizationAccess` port, which is implemented with `CheckOrganizationPermission` from `identity` (D24). Likewise, modules that work inside a project will ask what someone can do in it with `CheckProjectPermission` from `projects` (D26). When a module needs data from another to enforce an invariant atomically, it does not read it from the other's database: it keeps its own copy, refreshed by the other's events and versioned so that a late notice does not overwrite a newer one, and checks it in its own save. Whatever it grants based on that data also stores the "generation" in which it was granted, so it stops being valid when the other module changes it even if the cleanup has not arrived yet. This is how `projects` does it with `OrganizationStanding` and the admission of each membership (D25).
+- `ceiba-wiring` (`crates/wiring`) is the shared composition root for storage-generic ports, event delivery and the password hasher. Only `apps/*` may depend on it; it may depend on modules, `ceiba-integration` and adapters, but modules and adapters never depend on the composition root.
 - Plugins only see the kernel's public API and the use cases; never the repositories.
 
 ## Workspace structure (planned)
@@ -82,6 +83,7 @@ crates/
     insights/             activity and reports
     automation/           trigger-condition-action rules
   integration/            bridges between modules: query ports and event reactions (D30)
+  wiring/                 shared composition root, used only by apps/*: generic ports and event delivery (D63)
   adapters/
     storage-sql/          SQLite (local mode) and PostgreSQL (server), same logical schema
     security/             password hashing with Argon2id and system randomness
