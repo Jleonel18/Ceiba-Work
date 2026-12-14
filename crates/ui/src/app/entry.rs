@@ -2,25 +2,56 @@
 //! out (E1-1, E1-2, E1-6, E1-3; D36).
 
 use super::{App, Command, Route, Screen, Ticket};
-use crate::gateway::{GatewayError, NewAccount, NewOrganization};
+use crate::gateway::{GatewayError, Mode, NewAccount, NewOrganization, NewWorkspace, ServerInfo};
 use crate::screens::entry::{
     EntryField, EntryForm, EntryKind, EntryNotice, compact_code, field_of,
 };
 use crate::screens::login::LoginForm;
 
 impl App {
-    pub(super) fn server_loaded(&mut self, answer: Result<bool, GatewayError>) -> Vec<Command> {
+    pub(super) fn server_loaded(
+        &mut self,
+        answer: Result<ServerInfo, GatewayError>,
+    ) -> Vec<Command> {
         match answer {
-            // A founded server does not become new again: a late «no» from
-            // an earlier question is out of date.
-            Ok(false) if self.founded == Some(true) => Vec::new(),
-            Ok(false) => {
-                self.founded = Some(false);
-                self.enter()
+            Ok(info) if info.mode == Mode::Local => {
+                self.mode = Some(Mode::Local);
+                // Once open it stays open: a late «not open» is out of date.
+                if info.open || self.workspace_open {
+                    self.workspace_open = true;
+                    self.founded = Some(true);
+                } else {
+                    self.founded = Some(info.founded);
+                }
+                if self.session.is_none() {
+                    // The first launch, or in as the local account.
+                    return self.enter();
+                }
+                // In before the mode was known (its first answer failed):
+                // the screens local mode lacks lead elsewhere now.
+                let route = self.allowed(self.route.clone());
+                if route == self.route {
+                    Vec::new()
+                } else {
+                    self.route = route;
+                    self.enter()
+                }
             }
-            Ok(true) => {
-                self.founded = Some(true);
-                self.starting_load_me()
+            Ok(info) => {
+                self.mode = Some(Mode::Server);
+                // A founded server does not become new again: a late «no» from
+                // an earlier question is out of date.
+                match info.founded {
+                    false if self.founded == Some(true) => Vec::new(),
+                    false => {
+                        self.founded = Some(false);
+                        self.enter()
+                    }
+                    true => {
+                        self.founded = Some(true);
+                        self.starting_load_me()
+                    }
+                }
             }
             // Without an answer it stays unknown: the login screen says
             // what it can, and going to /setup or pressing «Entrar» asks
@@ -87,16 +118,21 @@ impl App {
         form.error = None;
         form.notice = None;
         let username = form.username.trim().to_owned();
-        let email = form.email.trim().to_owned();
-        let password = form.password.clone();
         let command = match form.kind {
             EntryKind::Setup => Command::Found(
                 ticket,
                 NewOrganization {
                     organization_name: form.organization_name.trim().to_owned(),
                     username,
-                    email,
-                    password,
+                    email: form.email.trim().to_owned(),
+                    password: form.password.clone(),
+                },
+            ),
+            EntryKind::Workspace => Command::OpenWorkspace(
+                ticket,
+                NewWorkspace {
+                    username,
+                    organization_name: form.organization_name.trim().to_owned(),
                 },
             ),
             EntryKind::Register => Command::Register(
@@ -104,17 +140,68 @@ impl App {
                 NewAccount {
                     team_code: form.team_code.trim().to_owned(),
                     username,
-                    email,
-                    password,
+                    email: form.email.trim().to_owned(),
+                    password: form.password.clone(),
                 },
             ),
             EntryKind::PasswordReset => Command::CompletePasswordReset {
                 ticket,
                 code: compact_code(&form.reset_code),
-                password,
+                password: form.password.clone(),
             },
         };
         vec![command]
+    }
+
+    /// The answer of `POST /workspace` (E13-1, D63). Open, or already open
+    /// from another window: in without signing in, as the local account.
+    pub(super) fn workspace_opened(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<(), GatewayError>,
+    ) -> Vec<Command> {
+        let code = {
+            let Some(form) = self.entry_form_mut() else {
+                return Vec::new();
+            };
+            if form.pending != Some(ticket) {
+                return Vec::new();
+            }
+            form.pending = None;
+            match &answer {
+                Ok(()) => None,
+                Err(error) => Some(error.code().unwrap_or_default().to_owned()),
+            }
+        };
+        match code.as_deref() {
+            None | Some("registration_closed") => {
+                self.workspace_open = true;
+                self.founded = Some(true);
+                self.ask_local_account()
+            }
+            Some(code) => {
+                let Some(form) = self.entry_form_mut() else {
+                    return Vec::new();
+                };
+                match field_of(code) {
+                    Some(field) => form.error = Some((field, code.to_owned())),
+                    None => form.notice = Some(EntryNotice::Unexpected),
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    /// Asks for the local account (D63). The first-launch form on screen
+    /// waits for the answer, so «Empezar» is not sent again meanwhile.
+    pub(super) fn ask_local_account(&mut self) -> Vec<Command> {
+        let load = self.load_me(false);
+        if let Command::LoadMe(asked) = &load
+            && let Some(form) = self.entry_form_mut()
+        {
+            form.pending = Some(*asked);
+        }
+        vec![load]
     }
 
     /// The account of `Found` or `Register` was created, or not.
@@ -280,6 +367,10 @@ impl App {
     /// one would only race it. Without a session on screen it closes the
     /// one a sign-in may have left open (see `close_left_session`).
     pub(super) fn log_out(&mut self) -> Vec<Command> {
+        if self.is_local() {
+            // Nobody signs in or out in local mode (D63).
+            return Vec::new();
+        }
         if self.session.is_none() {
             return if self.closing.is_some() {
                 Vec::new()

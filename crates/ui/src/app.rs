@@ -10,16 +10,17 @@ mod sprints;
 
 use crate::gateway::{
     AccountId, BoardIssue, GatewayError, IssueComment, IssueEdit, IssueHistoryPage, IssueId,
-    IssueType, IssueWatcher, IssuedResetCode, Me, MyOrganization, NewAccount, NewIssue,
-    NewOrganization, NewProject, NewSprint, OpenedProject, OrganizationId, OrganizationMember,
-    Placement, Priority, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, SessionId,
-    SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId, Workflow, WorkflowChange,
+    IssueType, IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccount, NewIssue,
+    NewOrganization, NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId,
+    OrganizationMember, Placement, Priority, ProjectId, ProjectMembership, ProjectRole,
+    ProjectSummary, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId,
+    Workflow, WorkflowChange,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
 use crate::screens::board::{BoardScope, IssuePanelTab};
 use crate::screens::create::{CreateDialog, CreateNotice, KeyError, NameError, suggest_key};
-use crate::screens::entry::{EntryField, EntryForm, EntryKind};
+use crate::screens::entry::{EntryField, EntryForm, EntryKind, EntryNotice};
 use crate::screens::join::{JoinDialog, JoinNotice};
 use crate::screens::login::{LoginField, LoginForm, LoginNotice};
 use crate::screens::organization::{CopyTarget, MemberFilter, OrganizationPage};
@@ -260,8 +261,9 @@ pub enum Msg {
     DialogClosed,
 
     // Answers.
-    ServerLoaded(Result<bool, GatewayError>),
+    ServerLoaded(Result<ServerInfo, GatewayError>),
     Founded(Ticket, Result<(), GatewayError>),
+    WorkspaceOpened(Ticket, Result<(), GatewayError>),
     Registered(Ticket, Result<(), GatewayError>),
     PasswordReset(Ticket, Result<(), GatewayError>),
     LoggedOut(Ticket, Result<(), GatewayError>),
@@ -353,6 +355,7 @@ impl Msg {
 pub enum Command {
     LoadServer,
     Found(Ticket, NewOrganization),
+    OpenWorkspace(Ticket, NewWorkspace),
     Register(Ticket, NewAccount),
     CompletePasswordReset {
         ticket: Ticket,
@@ -461,6 +464,10 @@ pub struct App {
     device: Option<String>,
     /// Whether the server has an organization; unknown until it answers.
     founded: Option<bool>,
+    /// The mode `GET /server` said; unknown until it answers (D63).
+    mode: Option<Mode>,
+    /// Local mode: whether the workspace is open.
+    workspace_open: bool,
     /// The server did not confirm the sign-out: the session is still open.
     sign_out_failed: bool,
     /// The sign-out waiting for the server: another press waits for it.
@@ -521,6 +528,8 @@ impl App {
             language,
             device: None,
             founded: None,
+            mode: None,
+            workspace_open: false,
             sign_out_failed: false,
             signing_out: None,
             closing: None,
@@ -556,6 +565,29 @@ impl App {
     /// The name of the server, from the address the page is served from.
     pub fn host(&self) -> &str {
         &self.host
+    }
+
+    /// Whether the API runs inside the desktop (D63): what this says is hidden.
+    pub fn is_local(&self) -> bool {
+        self.mode == Some(Mode::Local)
+    }
+
+    /// In local mode the screens that need other people or a password do
+    /// not exist (D63); on a server every route stays as it is.
+    fn allowed(&self, route: Route) -> Route {
+        if !self.is_local() {
+            return route;
+        }
+        match route {
+            Route::Account | Route::Organization => Route::Projects,
+            Route::ProjectMembers(project) => Route::Project(project),
+            Route::Login | Route::Register | Route::PasswordReset | Route::Setup
+                if self.workspace_open =>
+            {
+                Route::Projects
+            }
+            other => other,
+        }
     }
 
     /// The last «Cerrar sesión» was not confirmed by the server, so the
@@ -648,6 +680,7 @@ impl App {
     fn apply(&mut self, msg: Msg) -> Vec<Command> {
         match msg {
             Msg::Navigate(route) => {
+                let route = self.allowed(route);
                 self.sign_out_failed = false;
                 if let Some(commands) = self.switch_tab(&route) {
                     self.route = route;
@@ -669,6 +702,7 @@ impl App {
             Msg::Founded(ticket, answer) | Msg::Registered(ticket, answer) => {
                 self.account_created(ticket, answer)
             }
+            Msg::WorkspaceOpened(ticket, answer) => self.workspace_opened(ticket, answer),
             Msg::PasswordReset(ticket, answer) => self.password_reset(ticket, answer),
             Msg::LogOutPressed => self.log_out(),
             Msg::LoggedOut(ticket, answer) => self.signed_out(ticket, answer),
@@ -1038,6 +1072,27 @@ impl App {
     /// Shows the screen of the current route, as far as the session allows.
     fn enter(&mut self) -> Vec<Command> {
         self.opening = None;
+        // Local mode without its workspace: only the first launch (D63).
+        if self.is_local() && !self.workspace_open {
+            self.route = Route::Setup;
+            if !matches!(&self.screen, Screen::Entry(form) if form.kind == EntryKind::Workspace) {
+                self.screen = Screen::Entry(EntryForm::new(EntryKind::Workspace));
+            }
+            return Vec::new();
+        }
+        self.route = self.allowed(self.route.clone());
+        // Local mode with its workspace open: nobody signs in, the local
+        // account is on its way (D63).
+        if self.is_local() && self.session.is_none() {
+            if !matches!(&self.screen, Screen::Entry(form) if form.kind == EntryKind::Workspace) {
+                self.screen = Screen::Starting;
+            }
+            return if self.loading_me.is_some() {
+                Vec::new()
+            } else {
+                self.ask_local_account()
+            };
+        }
         // A new server only has the screen to found it (D36).
         if self.founded == Some(false) {
             self.route = Route::Setup;
@@ -1270,6 +1325,17 @@ impl App {
         let me = match answer {
             Ok(me) => me,
             Err(error) => {
+                if self.is_local() {
+                    // Local mode has no login: the first launch again, with the
+                    // unexpected notice; «Empezar» asks again (D63).
+                    self.session = None;
+                    self.workspace_open = false;
+                    self.route = Route::Setup;
+                    let mut form = EntryForm::new(EntryKind::Workspace);
+                    form.notice = Some(EntryNotice::Unexpected);
+                    self.screen = Screen::Entry(form);
+                    return Vec::new();
+                }
                 let (notice, uncertain) = match error.code() {
                     Some("invalid_session") => (None, false),
                     _ => (Some(LoginNotice::Unexpected), true),
@@ -1326,6 +1392,11 @@ impl App {
         });
         let mut commands = vec![load_last];
         commands.extend(self.enter());
+        // The first question of the mode failed: asked again, so a desktop
+        // does not stay with the screens of a server (D63).
+        if self.mode.is_none() {
+            commands.push(Command::LoadServer);
+        }
         commands
     }
 
@@ -1335,6 +1406,7 @@ impl App {
     /// from one before a new sign-in leaves the new session alone.
     fn ended(&mut self, ticket: Ticket, error: &GatewayError) -> bool {
         if self.session.is_none()
+            || self.is_local()
             || ticket.0 <= self.session_began
             || error.code() != Some("invalid_session")
         {
@@ -1889,8 +1961,16 @@ mod tests {
         // Asked twice while unknown: the first answer says founded, the
         // second, older one says new.
         let (mut app, _) = signed_in(Route::Projects);
-        app.update(Msg::ServerLoaded(Ok(true)));
-        app.update(Msg::ServerLoaded(Ok(false)));
+        app.update(Msg::ServerLoaded(Ok(ServerInfo {
+            founded: true,
+            mode: Mode::Server,
+            open: false,
+        })));
+        app.update(Msg::ServerLoaded(Ok(ServerInfo {
+            founded: false,
+            mode: Mode::Server,
+            open: false,
+        })));
         assert_eq!(app.route(), &Route::Projects);
         assert!(app.session().is_some());
     }
@@ -1898,7 +1978,11 @@ mod tests {
     #[test]
     fn a_sign_in_left_behind_still_shows_who_is_signed_in() {
         let (mut app, _) = App::start("ceiba.test", Route::Login, Language::Spanish);
-        app.update(Msg::ServerLoaded(Ok(true)));
+        app.update(Msg::ServerLoaded(Ok(ServerInfo {
+            founded: true,
+            mode: Mode::Server,
+            open: false,
+        })));
         answer_me(
             &mut app,
             Err(GatewayError::Code("invalid_session".to_owned())),
@@ -1936,7 +2020,11 @@ mod tests {
     #[test]
     fn an_older_answer_of_who_is_signed_in_does_not_replace_a_newer_one() {
         let (mut app, _) = App::start("ceiba.test", Route::Login, Language::Spanish);
-        app.update(Msg::ServerLoaded(Ok(true)));
+        app.update(Msg::ServerLoaded(Ok(ServerInfo {
+            founded: true,
+            mode: Mode::Server,
+            open: false,
+        })));
         let Some((first, _)) = app.loading_me else {
             panic!("nobody asked")
         };
@@ -1952,7 +2040,11 @@ mod tests {
     #[test]
     fn an_unknown_session_after_signing_in_is_closed() {
         let (mut app, _) = App::start("ceiba.test", Route::Login, Language::Spanish);
-        app.update(Msg::ServerLoaded(Ok(true)));
+        app.update(Msg::ServerLoaded(Ok(ServerInfo {
+            founded: true,
+            mode: Mode::Server,
+            open: false,
+        })));
         answer_me(
             &mut app,
             Err(GatewayError::Code("invalid_session".to_owned())),
@@ -1992,7 +2084,11 @@ mod tests {
 
     fn signed_out_app() -> App {
         let (mut app, _) = App::start("ceiba.test", Route::Login, Language::Spanish);
-        app.update(Msg::ServerLoaded(Ok(true)));
+        app.update(Msg::ServerLoaded(Ok(ServerInfo {
+            founded: true,
+            mode: Mode::Server,
+            open: false,
+        })));
         answer_me(
             &mut app,
             Err(GatewayError::Code("invalid_session".to_owned())),
@@ -2085,7 +2181,11 @@ mod tests {
     #[test]
     fn a_sign_in_answered_after_a_confirmed_sign_out_is_closed_not_shown() {
         let (mut app, _) = App::start("ceiba.test", Route::Login, Language::Spanish);
-        app.update(Msg::ServerLoaded(Ok(true)));
+        app.update(Msg::ServerLoaded(Ok(ServerInfo {
+            founded: true,
+            mode: Mode::Server,
+            open: false,
+        })));
         answer_me(
             &mut app,
             Err(GatewayError::Code("invalid_session".to_owned())),
@@ -2174,5 +2274,120 @@ mod tests {
         app.update(Msg::CreateNameChanged("Clientes".to_owned()));
         assert_eq!(app.create_dialog().unwrap().key(), "CLI");
         assert_eq!(app.create_dialog().unwrap().key_error(), None);
+    }
+
+    // Local mode (E13-1, D63).
+
+    fn local(open: bool) -> ServerInfo {
+        ServerInfo {
+            founded: open,
+            mode: Mode::Local,
+            open,
+        }
+    }
+
+    /// The first launch of a desktop, with the two fields filled in.
+    fn first_launch() -> App {
+        let (mut app, _) = App::start("ceiba.localhost", Route::Projects, Language::Spanish);
+        app.update(Msg::ServerLoaded(Ok(local(false))));
+        app.update(Msg::EntryChanged(
+            EntryField::OrganizationName,
+            "Mi taller".to_owned(),
+        ));
+        app.update(Msg::EntryChanged(EntryField::Username, "ana".to_owned()));
+        app
+    }
+
+    fn open_ticket(commands: &[Command]) -> Ticket {
+        commands
+            .iter()
+            .find_map(|command| match command {
+                Command::OpenWorkspace(ticket, _) => Some(*ticket),
+                _ => None,
+            })
+            .expect("the workspace was not opened")
+    }
+
+    fn workspace_form(app: &App) -> &EntryForm {
+        match app.screen() {
+            Screen::Entry(form) if form.kind == EntryKind::Workspace => form,
+            other => panic!("not on the first launch: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_first_launch_waits_for_the_local_account_before_sending_again() {
+        let mut app = first_launch();
+        let ticket = open_ticket(&app.update(Msg::EntrySubmitted));
+        let commands = app.update(Msg::WorkspaceOpened(ticket, Ok(())));
+        assert!(matches!(commands.as_slice(), [Command::LoadMe(_)]));
+        assert!(workspace_form(&app).is_sending());
+        assert!(app.update(Msg::EntrySubmitted).is_empty());
+        answer_me(&mut app, Ok(me("ana")));
+        assert!(matches!(app.screen(), Screen::Projects(_)));
+        assert_eq!(app.route(), &Route::Projects);
+    }
+
+    #[test]
+    fn moving_around_while_the_local_account_loads_shows_no_login() {
+        let mut app = first_launch();
+        let ticket = open_ticket(&app.update(Msg::EntrySubmitted));
+        app.update(Msg::WorkspaceOpened(ticket, Ok(())));
+        let commands = app.update(Msg::Navigate(Route::Projects));
+        assert!(!matches!(app.screen(), Screen::Login(_)));
+        assert!(!commands.iter().any(|c| matches!(c, Command::LoadMe(_))));
+        answer_me(&mut app, Ok(me("ana")));
+        assert!(matches!(app.screen(), Screen::Projects(_)));
+    }
+
+    #[test]
+    fn an_older_answer_of_opening_the_workspace_changes_nothing() {
+        let mut app = first_launch();
+        let old = open_ticket(&app.update(Msg::EntrySubmitted));
+        app.update(Msg::WorkspaceOpened(
+            old,
+            Err(GatewayError::Code("internal".to_owned())),
+        ));
+        let new = open_ticket(&app.update(Msg::EntrySubmitted));
+        assert!(app.update(Msg::WorkspaceOpened(old, Ok(()))).is_empty());
+        assert!(workspace_form(&app).is_sending());
+        assert_eq!(workspace_form(&app).pending, Some(new));
+    }
+
+    #[test]
+    fn a_late_closed_answer_does_not_bring_back_the_first_launch() {
+        let mut app = first_launch();
+        let ticket = open_ticket(&app.update(Msg::EntrySubmitted));
+        app.update(Msg::WorkspaceOpened(ticket, Ok(())));
+        answer_me(&mut app, Ok(me("ana")));
+        app.update(Msg::ServerLoaded(Ok(local(false))));
+        assert!(matches!(app.screen(), Screen::Projects(_)));
+        app.update(Msg::Navigate(Route::Projects));
+        assert!(matches!(app.screen(), Screen::Projects(_)));
+    }
+
+    #[test]
+    fn a_late_open_answer_after_a_failed_account_shows_no_login() {
+        let (mut app, _) = App::start("ceiba.localhost", Route::Projects, Language::Spanish);
+        app.update(Msg::ServerLoaded(Ok(local(true))));
+        answer_me(&mut app, Err(GatewayError::Unreachable));
+        assert_eq!(workspace_form(&app).notice, Some(EntryNotice::Unexpected));
+        app.update(Msg::ServerLoaded(Ok(local(true))));
+        app.update(Msg::Navigate(Route::Projects));
+        assert!(!matches!(app.screen(), Screen::Login(_)));
+        answer_me(&mut app, Ok(me("ana")));
+        assert!(matches!(app.screen(), Screen::Projects(_)));
+    }
+
+    #[test]
+    fn a_mode_learned_late_takes_away_what_local_mode_has_not() {
+        let (mut app, _) = App::start("ceiba.localhost", Route::Organization, Language::Spanish);
+        app.update(Msg::ServerLoaded(Err(GatewayError::Unreachable)));
+        let commands = answer_me(&mut app, Ok(me("ana")));
+        assert!(commands.iter().any(|c| matches!(c, Command::LoadServer)));
+        app.update(Msg::ServerLoaded(Ok(local(true))));
+        assert!(app.is_local());
+        assert_eq!(app.route(), &Route::Projects);
+        assert!(matches!(app.screen(), Screen::Projects(_)));
     }
 }

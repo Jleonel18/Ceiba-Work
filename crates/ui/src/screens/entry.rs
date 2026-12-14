@@ -9,6 +9,8 @@ use crate::app::Ticket;
 pub enum EntryKind {
     /// `/setup`: the first account and its organization (E1-1).
     Setup,
+    /// `/setup` in local mode: the first launch of the desktop (E13-1, D63).
+    Workspace,
     /// `/register`: an account with the team code (E1-2).
     Register,
     /// `/password-reset`: a new password with a one-time code (E1-6).
@@ -32,6 +34,7 @@ impl EntryKind {
         use EntryField::{Email, OrganizationName, Password, ResetCode, TeamCode, Username};
         match self {
             Self::Setup => &[OrganizationName, Username, Email, Password],
+            Self::Workspace => &[OrganizationName, Username],
             Self::Register => &[TeamCode, Username, Email, Password],
             Self::PasswordReset => &[ResetCode, Password],
         }

@@ -137,6 +137,8 @@ fn Loaded() -> impl IntoView {
 #[component]
 fn ProjectHead() -> impl IntoView {
     let store = store();
+    // Read as it changes: the mode may arrive after the screen (D63).
+    let local = move || store.with(|app| app.is_local());
     let t = move || store.texts();
     let project = move || store.project(|page| Some(page.project().clone()));
     let name = move || project().map(|project| project.name).unwrap_or_default();
@@ -195,7 +197,7 @@ fn ProjectHead() -> impl IntoView {
                 {tab_link(ProjectTab::Board, |t| t.board.tab_board)}
                 {tab_link(ProjectTab::Backlog, |t| t.backlog.tab)}
                 {tab_link(ProjectTab::Sprints, |t| t.sprints.tab)}
-                {tab_link(ProjectTab::Members, |t| t.board.tab_members)}
+                {move || (!local()).then(|| tab_link(ProjectTab::Members, |t| t.board.tab_members))}
             </nav>
         </div>
     }
