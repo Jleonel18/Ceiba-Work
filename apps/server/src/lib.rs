@@ -16,7 +16,6 @@
 //! re-exported from here.
 
 mod config;
-mod web;
 
 use std::fmt;
 use std::future::Future;
@@ -41,13 +40,12 @@ pub use ceiba_integration::{
     IdentityOrganizationAccess, ORGANIZATION_STANDING, OrganizationStandingReaction,
 };
 pub use ceiba_wiring::{
-    DELIVERY_INTERVAL, DeliveryWaker, ReportingHandler, YieldingPasswordHasher,
+    DELIVERY_INTERVAL, DeliveryWaker, ReportingHandler, WebInterface, YieldingPasswordHasher,
 };
 pub use config::{
     ALLOWED_ORIGINS, CLIENT_IP_HEADER, ConfigError, DATABASE_URL, DEFAULT_LISTEN, DatabaseUrl,
     INSECURE_COOKIES, LISTEN, MAX_PASSWORD_CHECKS, ServerConfig, WEB_DIR, config_from,
 };
-pub use web::WebInterface;
 
 /// The server's ports use PostgreSQL, the server's only storage engine (D5).
 pub type ServerPorts = ceiba_wiring::Ports<PostgresStorage>;
@@ -108,7 +106,7 @@ pub fn app(
     match interface {
         Some(interface) => api.layer(axum::middleware::from_fn_with_state(
             interface,
-            web::serve_interface,
+            ceiba_wiring::serve_interface,
         )),
         None => api,
     }

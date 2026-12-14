@@ -8,8 +8,10 @@ mod delivery;
 mod engine;
 mod hasher;
 mod ports;
+mod web;
 
 pub use delivery::{DELIVERY_INTERVAL, ReportingHandler, spawn_event_delivery};
 pub use engine::Engine;
 pub use hasher::YieldingPasswordHasher;
 pub use ports::{DeliveryWaker, Ports};
+pub use web::{WebInterface, serve_interface};
