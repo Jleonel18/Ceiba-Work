@@ -166,6 +166,24 @@ En cada pull request hacia `develop`, y otra vez cuando se fusiona, GitHub Actio
 
 Cada push a `main` ejecuta [`.github/workflows/cd.yml`](.github/workflows/cd.yml): las mismas comprobaciones, después las imágenes etiquetadas con el SHA del commit y su despliegue (D62, README «Despliegue continuo»).
 
+Para compilar el workspace con Tauri 2 en Linux, instala antes `libwebkit2gtk-4.1-dev`, `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev` y `librsvg2-dev` (los [requisitos oficiales de Tauri](https://v2.tauri.app/start/prerequisites)).
+
+La aplicación de escritorio (`apps/desktop`, D63) lee la interfaz del disco al arrancar, así que compílala antes. Una compilación de depuración encuentra `apps/web/dist` sola; cualquier otra toma la carpeta de `CEIBA_DESKTOP_WEB_DIR` (con la página de prueba del protocolo, `apps/desktop/probe`):
+
+```bash
+(cd apps/web && trunk build --release)
+```
+
+```bash
+cargo run -p ceiba-desktop
+```
+
+El instalador lleva la interfaz como recurso, que se añade solo al empaquetar (`apps/desktop/tauri.bundle.conf.json`), así que compilar el workspace nunca necesita `apps/web/dist`. Se empaqueta con la [CLI de Tauri](https://v2.tauri.app/reference/cli/):
+
+```bash
+(cd apps/desktop && cargo tauri build --config tauri.bundle.conf.json)
+```
+
 ## Pendiente de acordar
 
 - Protección de las ramas `main` y `develop`.

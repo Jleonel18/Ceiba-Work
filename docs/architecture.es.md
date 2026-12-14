@@ -217,17 +217,19 @@ El servidor publica los eventos de dominio por WebSocket. El cliente aplica sus 
 
 ## Interfaz
 
-Una sola interfaz en Rust compilada a WASM, usada en el navegador y dentro de la ventana de escritorio. La interfaz habla con un puerto `Gateway` cuyo adaptador es HTTP (+ WebSocket para el tiempo real) en todos los casos: en la web y en el escritorio conectado llama a la API del servidor; en el escritorio local llama a la misma API, ejecutada dentro de la aplicación sobre SQLite y alcanzada por un protocolo propio de Tauri, sin puerto de red (D63).
+Una sola interfaz en Rust compilada a WASM, usada en el navegador y dentro de la ventana de escritorio. La interfaz habla con un puerto `Gateway` cuyo adaptador es HTTP (+ WebSocket para el tiempo real) en todos los casos: en la web y en el escritorio conectado llama a la API del servidor; en el escritorio local llama a la misma API, ejecutada dentro de la aplicación sobre SQLite y alcanzada por un protocolo propio de Tauri, sin puerto de red (D63). La compilación de escritorio deja `CEIBA_API_URL` sin definir, así que la interfaz y la API comparten el origen de la ventana.
 
 **Decidido: Tauri 2 para el escritorio y Leptos, en modo CSR, para la interfaz (D31).** Tauri no empaqueta un navegador: usa el webview que ya trae el sistema operativo, por lo que el instalador y la memoria son una fracción de lo que pesa una app Electron. El núcleo corre nativo, no en el webview.
 
 **En la web, dos formas de servirla (D31, D59).** El servidor puede servir él mismo los archivos estáticos de la interfaz, en el mismo origen que la API (`CEIBA_WEB_DIR`). En la nube, la interfaz y la API se despliegan por separado, cada una con su imagen (`apps/web/Dockerfile`, `apps/server/Dockerfile`) y su dirección en el mismo sitio (`app.example.com`, `api.example.com`): la interfaz se construye con el origen de la API (`CEIBA_API_URL`) y el servidor da CORS a esa interfaz (`CEIBA_ALLOWED_ORIGINS`).
 
-**Objetivos de peso** (se miden en cuanto exista la primera ventana; son metas, no una condición para usar Tauri):
+**Objetivos de peso** (son metas, no una condición para usar Tauri):
 
 - instalador de escritorio ≤ 15 MB;
 - binario del servidor ≤ 25 MB;
 - arranque en frío del escritorio < 1 s.
+
+Mediciones de las partes 4 y 6 (macOS arm64): el binario `ceiba-desktop` en release, después de las correcciones de la revisión, ocupa 20.771.488 bytes antes de retirar símbolos y 15.656.648 bytes después de `strip -S -x`; 480.896 de esos bytes (332.032 sin símbolos) son `tauri-plugin-dialog`, que se mantiene para el diálogo de error al arrancar (D63). Una reconstrucción limpia de release del paquete `ceiba-desktop` tardó 17,76 segundos con las dependencias ya en caché. El instalador DMG sin firmar, construido con el icono provisional, ocupa 9.367.292 bytes (por debajo de la meta de 15 MB). Desde el lanzamiento del ejecutable empaquetado hasta la primera petición API de la interfaz cargada pasaron 0,824, 0,323 y 0,311 segundos en tres arranques de procesos nuevos; el primero quedó por debajo de la meta de 1 s. Se midieron en una misma sesión de macOS, no después de reiniciar el sistema operativo.
 
 ## Inteligencia artificial
 
