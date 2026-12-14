@@ -399,7 +399,7 @@ El modo local usa el mismo esquema en un único archivo SQLite por espacio de tr
   attachments/<blob_key>     contenido de los adjuntos
 ```
 
-Para no tener dos modelos distintos, el modo local no elimina las tablas de identidad: al crear el espacio de trabajo se insertan una única fila en `ACCOUNT` (el usuario local) y su organización, de la que es Owner, y se le da membresía de admin en cada proyecto que crea. No hay contraseñas ni sesiones, y el código del equipo de la organización no se usa.
+Para no tener dos modelos distintos, el modo local no elimina las tablas de identidad: al crear el espacio de trabajo se insertan una única fila en `ACCOUNT` (el usuario local) y su organización, de la que es Owner, y se le da membresía de admin en cada proyecto que crea. La cuenta local (`Account::local`) tiene nombre de usuario y ni email ni contraseña, así que `password_hash` es opcional en los dos motores; nunca inicia sesión y no tiene sesiones. El código del equipo de la organización se genera, pero nunca se muestra ni se usa (D63).
 
 Al subir un proyecto al servidor (E2-5) se exportan sus filas y adjuntos y se importan en PostgreSQL, dentro de la organización que elige quien lo sube. Los UUID se conservan; las referencias al usuario local se sustituyen por la cuenta que lo sube, que queda como admin del proyecto. Si la clave del proyecto ya existe, se pide otra.
 

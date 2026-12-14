@@ -114,6 +114,17 @@ fn founding_stores_the_account_the_organization_and_its_owner() {
 }
 
 #[test]
+fn founding_with_the_local_account_stores_it_without_email_or_password() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::founding_with_the_local_account_stores_it_without_email_or_password(
+            &accounts.organizations(),
+            &accounts,
+        ),
+    );
+}
+
+#[test]
 fn founding_refuses_when_an_organization_exists() {
     let accounts = InMemoryAccountRepository::default();
     block_on(contract::founding_refuses_when_an_organization_exists(

@@ -73,6 +73,7 @@ pub struct Texts {
     pub projects_failed: Notice,
     pub retry: &'static str,
     pub no_projects: Notice,
+    pub no_projects_local: Notice,
     pub my_role: &'static str,
     pub all: &'static str,
     pub role_admin: &'static str,
@@ -136,6 +137,8 @@ pub struct Texts {
 
     // Entry screens (E1-1, E1-2, E1-6; D36).
     pub setup_title: &'static str,
+    pub workspace_title: &'static str,
+    pub workspace_sub: &'static str,
     /// Around the name of the server.
     pub setup_sub: Around,
     pub organization_name: &'static str,
@@ -145,6 +148,8 @@ pub struct Texts {
     pub choose_password: &'static str,
     pub owner_note: &'static str,
     pub create_organization: &'static str,
+    pub start: &'static str,
+    pub starting: &'static str,
     pub already_founded: Notice,
     pub have_account: &'static str,
     pub register_title: &'static str,
@@ -801,6 +806,10 @@ static SPANISH: Texts = Texts {
         title: "Todavía no estás en ningún proyecto.",
         detail: "Crea uno o únete a uno con el código que te dio su admin.",
     },
+    no_projects_local: Notice {
+        title: "Todavía no tienes proyectos.",
+        detail: "Crea el primero para empezar.",
+    },
     my_role: "Mi papel",
     all: "Todos",
     role_admin: "Admin del proyecto",
@@ -866,6 +875,8 @@ static SPANISH: Texts = Texts {
         detail: "Puede que no exista o que ya no seas miembro.",
     },
     setup_title: "Poner en marcha Ceiba",
+    workspace_title: "Empieza a trabajar en este equipo",
+    workspace_sub: "Tus proyectos se guardan solo en este equipo. No hace falta cuenta ni contraseña.",
     setup_sub: (
         "Este servidor, ",
         ", todavía no tiene organización. Crea la de tu equipo y tu cuenta.",
@@ -877,6 +888,8 @@ static SPANISH: Texts = Texts {
     choose_password: "Elige una contraseña",
     owner_note: "Quedarás como owner de la organización. Después, tu equipo se registra con el código del equipo.",
     create_organization: "Crear la organización",
+    start: "Empezar",
+    starting: "Empezando…",
     already_founded: Notice {
         title: "Este servidor ya tiene organización.",
         detail: "Entra con tu cuenta o regístrate con el código del equipo.",
@@ -1549,6 +1562,10 @@ static ENGLISH: Texts = Texts {
         title: "You're not in any project yet.",
         detail: "Create one, or join one with the code its admin gave you.",
     },
+    no_projects_local: Notice {
+        title: "You don't have any projects yet.",
+        detail: "Create the first one to begin.",
+    },
     my_role: "My role",
     all: "All",
     role_admin: "Project admin",
@@ -1614,6 +1631,8 @@ static ENGLISH: Texts = Texts {
         detail: "It may not exist, or you may no longer be a member.",
     },
     setup_title: "Set up Ceiba",
+    workspace_title: "Start working on this computer",
+    workspace_sub: "Your projects are kept only on this computer. No account or password needed.",
     setup_sub: (
         "This server, ",
         ", has no organization yet. Create your team's and your account.",
@@ -1625,6 +1644,8 @@ static ENGLISH: Texts = Texts {
     choose_password: "Choose a password",
     owner_note: "You'll be the owner of the organization. Then your team signs up with the team code.",
     create_organization: "Create the organization",
+    start: "Start",
+    starting: "Starting…",
     already_founded: Notice {
         title: "This server already has an organization.",
         detail: "Sign in with your account or sign up with the team code.",

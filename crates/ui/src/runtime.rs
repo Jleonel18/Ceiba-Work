@@ -14,9 +14,12 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
     command: Command,
 ) -> Option<Msg> {
     let msg = match command {
-        Command::LoadServer => Msg::ServerLoaded(gateway.server_founded().await),
+        Command::LoadServer => Msg::ServerLoaded(gateway.server().await),
         Command::Found(ticket, organization) => {
             Msg::Founded(ticket, gateway.found_organization(&organization).await)
+        }
+        Command::OpenWorkspace(ticket, workspace) => {
+            Msg::WorkspaceOpened(ticket, gateway.open_workspace(&workspace).await)
         }
         Command::Register(ticket, account) => {
             Msg::Registered(ticket, gateway.register(&account).await)

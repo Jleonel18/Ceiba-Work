@@ -39,6 +39,8 @@ fn filter_label(texts: &Texts, filter: RoleFilter) -> &'static str {
 #[component]
 pub fn ProjectsScreen() -> impl IntoView {
     let store = store();
+    // Read as it changes: the mode may arrive after the screen (D63).
+    let local = move || store.with(|app| app.is_local());
     let t = move || store.texts();
     let organization = move || {
         store
@@ -70,12 +72,14 @@ pub fn ProjectsScreen() -> impl IntoView {
     let actions = move || {
         view! {
             <div class="actions">
-                <button class="btn second" type="button" on:click=move |_| store.send(Msg::JoinPressed)>
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                        <circle cx="5" cy="8" r="3"/><path d="M8 8h7M12.5 8v2.5M15 8v2"/>
-                    </svg>
-                    {move || t().join_with_code}
-                </button>
+                {move || (!local()).then(|| view! {
+                    <button class="btn second" type="button" on:click=move |_| store.send(Msg::JoinPressed)>
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                            <circle cx="5" cy="8" r="3"/><path d="M8 8h7M12.5 8v2.5M15 8v2"/>
+                        </svg>
+                        {move || t().join_with_code}
+                    </button>
+                })}
                 <button class="btn go" type="button" on:click=move |_| store.send(Msg::CreatePressed)>
                     <PlusIcon/>{move || t().create_project}
                 </button>
@@ -108,8 +112,8 @@ pub fn ProjectsScreen() -> impl IntoView {
                     }.into_any(),
                     Content::Empty => view! {
                         <div class="empty-state">
-                            <p><b>{move || t().no_projects.title}</b></p>
-                            <p>{move || t().no_projects.detail}</p>
+                            <p><b>{move || if local() { t().no_projects_local.title } else { t().no_projects.title }}</b></p>
+                            <p>{move || if local() { t().no_projects_local.detail } else { t().no_projects.detail }}</p>
                             {actions()}
                         </div>
                     }.into_any(),

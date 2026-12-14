@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::ApiError;
 use crate::json::{JsonBody, PathParams};
 use crate::ports::ProjectPorts;
-use crate::session::{self, CurrentSession};
+use crate::session::{self, Actor};
 use crate::state::AppState;
 use crate::wire;
 
@@ -46,7 +46,7 @@ pub(crate) struct CreatedResponse {
 /// becomes its admin.
 pub(crate) async fn create<P: ProjectPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams(organization): PathParams<String>,
     JsonBody(request): JsonBody<CreateRequest>,
 ) -> Result<(StatusCode, Json<CreatedResponse>), ApiError> {
@@ -63,7 +63,7 @@ pub(crate) async fn create<P: ProjectPorts>(
         ports.project_codes(),
     )
     .execute(
-        wire::project_actor(session.account_id),
+        wire::project_actor(actor.account_id),
         organization,
         CreateProjectCommand {
             name: request.name,
@@ -100,13 +100,13 @@ pub(crate) struct ProjectSummaryResponse {
 /// presentation, so it is fixed here too and does not depend on it.
 pub(crate) async fn list<P: ProjectPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams(organization): PathParams<String>,
 ) -> Result<([(HeaderName, String); 1], Json<ProjectsResponse>), ApiError> {
     let organization = wire::project_organization_id(&organization)?;
     let ports = &*state.ports;
     let mut summaries = ListMyProjects::new(ports.projects(), ports.organization_access())
-        .execute(wire::project_actor(session.account_id), organization)
+        .execute(wire::project_actor(actor.account_id), organization)
         .await?;
     summaries.sort_by(|one, other| one.key.as_str().cmp(other.key.as_str()));
     let body = ProjectsResponse {
@@ -135,18 +135,14 @@ pub(crate) struct ProjectResponse {
 /// `GET /organizations/{org}/projects/{project}`.
 pub(crate) async fn open<P: ProjectPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project)): PathParams<(String, String)>,
 ) -> Result<([(HeaderName, String); 1], Json<ProjectResponse>), ApiError> {
     let organization = wire::project_organization_id(&organization)?;
     let project = wire::project_id(&project)?;
     let ports = &*state.ports;
     let opened = OpenProject::new(ports.projects(), ports.organization_access())
-        .execute_by_id(
-            wire::project_actor(session.account_id),
-            organization,
-            project,
-        )
+        .execute_by_id(wire::project_actor(actor.account_id), organization, project)
         .await?;
     let body = ProjectResponse {
         project_id: wire::id(opened.project.id().as_id()),
@@ -172,18 +168,14 @@ pub(crate) struct MemberResponse {
 /// `GET /organizations/{org}/projects/{project}/members`.
 pub(crate) async fn list_members<P: ProjectPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project)): PathParams<(String, String)>,
 ) -> Result<([(HeaderName, String); 1], Json<MembersResponse>), ApiError> {
     let organization = wire::project_organization_id(&organization)?;
     let project = wire::project_id(&project)?;
     let ports = &*state.ports;
     let members = ListProjectMembers::new(ports.projects(), ports.organization_access())
-        .execute(
-            wire::project_actor(session.account_id),
-            organization,
-            project,
-        )
+        .execute(wire::project_actor(actor.account_id), organization, project)
         .await?;
     let body = MembersResponse {
         members: members
@@ -207,7 +199,7 @@ pub(crate) struct AddMemberRequest {
 /// `POST /organizations/{org}/projects/{project}/members`.
 pub(crate) async fn add_member<P: ProjectPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project)): PathParams<(String, String)>,
     JsonBody(request): JsonBody<AddMemberRequest>,
 ) -> Result<StatusCode, ApiError> {
@@ -230,7 +222,7 @@ pub(crate) async fn add_member<P: ProjectPorts>(
         ports.ids(),
     )
     .execute(
-        wire::project_actor(session.account_id),
+        wire::project_actor(actor.account_id),
         organization,
         project,
         account,
@@ -248,7 +240,7 @@ pub(crate) struct ChangeRoleRequest {
 /// `PUT /organizations/{org}/projects/{project}/members/{account}`.
 pub(crate) async fn change_member_role<P: ProjectPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, account)): PathParams<(String, String, String)>,
     JsonBody(request): JsonBody<ChangeRoleRequest>,
 ) -> Result<StatusCode, ApiError> {
@@ -265,7 +257,7 @@ pub(crate) async fn change_member_role<P: ProjectPorts>(
         ports.ids(),
     )
     .execute(
-        wire::project_actor(session.account_id),
+        wire::project_actor(actor.account_id),
         organization,
         project,
         account,
@@ -278,7 +270,7 @@ pub(crate) async fn change_member_role<P: ProjectPorts>(
 /// `DELETE /organizations/{org}/projects/{project}/members/{account}`.
 pub(crate) async fn remove_member<P: ProjectPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, account)): PathParams<(String, String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let organization = wire::project_organization_id(&organization)?;
@@ -293,7 +285,7 @@ pub(crate) async fn remove_member<P: ProjectPorts>(
         ports.ids(),
     )
     .execute(
-        wire::project_actor(session.account_id),
+        wire::project_actor(actor.account_id),
         organization,
         project,
         account,
@@ -312,18 +304,14 @@ pub(crate) struct CodeResponse {
 /// project reads its code to share it (E3-5).
 pub(crate) async fn view_code<P: ProjectPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project)): PathParams<(String, String)>,
 ) -> Result<([(HeaderName, String); 1], Json<CodeResponse>), ApiError> {
     let organization = wire::project_organization_id(&organization)?;
     let project = wire::project_id(&project)?;
     let ports = &*state.ports;
     let code = ViewProjectCode::new(ports.projects(), ports.organization_access())
-        .execute(
-            wire::project_actor(session.account_id),
-            organization,
-            project,
-        )
+        .execute(wire::project_actor(actor.account_id), organization, project)
         .await?;
     Ok((
         [session::no_store()],
@@ -337,7 +325,7 @@ pub(crate) async fn view_code<P: ProjectPorts>(
 /// project regenerates its code and gets the new one (E3-5).
 pub(crate) async fn regenerate_code<P: ProjectPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project)): PathParams<(String, String)>,
 ) -> Result<([(HeaderName, String); 1], Json<CodeResponse>), ApiError> {
     let organization = wire::project_organization_id(&organization)?;
@@ -351,11 +339,7 @@ pub(crate) async fn regenerate_code<P: ProjectPorts>(
         ports.ids(),
         ports.project_codes(),
     )
-    .execute(
-        wire::project_actor(session.account_id),
-        organization,
-        project,
-    )
+    .execute(wire::project_actor(actor.account_id), organization, project)
     .await?;
     Ok((
         [session::no_store()],
@@ -376,7 +360,7 @@ pub(crate) struct JoinRequest {
 /// The answer is the project, as when opening it.
 pub(crate) async fn join<P: ProjectPorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams(organization): PathParams<String>,
     JsonBody(request): JsonBody<JoinRequest>,
 ) -> Result<(StatusCode, [(HeaderName, String); 1], Json<ProjectResponse>), ApiError> {
@@ -390,7 +374,7 @@ pub(crate) async fn join<P: ProjectPorts>(
         ports.ids(),
     )
     .execute(
-        wire::project_actor(session.account_id),
+        wire::project_actor(actor.account_id),
         organization,
         &request.code,
     )

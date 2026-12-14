@@ -362,7 +362,7 @@ mod tests {
     #[test]
     fn nginx_sends_the_same_policy() {
         let conf = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/nginx.conf"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/web/nginx.conf"),
         )
         .unwrap();
         let expected =

@@ -199,6 +199,7 @@ pub fn EntryScreen() -> impl IntoView {
     };
     let top = match kind {
         EntryKind::Setup => ().into_any(),
+        EntryKind::Workspace => ().into_any(),
         EntryKind::Register => view! {
             <span>{move || t().have_account}</span>
             <a href="/login" on:click=go(Route::Login)>{move || t().sign_in_title}</a>
@@ -211,6 +212,7 @@ pub fn EntryScreen() -> impl IntoView {
     };
     let heading = move || match kind {
         EntryKind::Setup => t().setup_title,
+        EntryKind::Workspace => t().workspace_title,
         EntryKind::Register => t().register_title,
         EntryKind::PasswordReset => t().reset_title,
     };
@@ -221,6 +223,7 @@ pub fn EntryScreen() -> impl IntoView {
                 let (before, after) = t().setup_sub;
                 view! { {before} <b>{host.clone()}</b> {after} }.into_any()
             }
+            EntryKind::Workspace => t().workspace_sub.into_any(),
             EntryKind::Register => {
                 let (before, after) = t().register_sub;
                 view! { {before} <b>{host.clone()}</b> {after} }.into_any()
@@ -232,6 +235,7 @@ pub fn EntryScreen() -> impl IntoView {
         let t = t();
         let (idle, busy) = match kind {
             EntryKind::Setup => (t.create_organization, t.creating),
+            EntryKind::Workspace => (t.start, t.starting),
             EntryKind::Register => (t.create_account, t.creating_account),
             EntryKind::PasswordReset => (t.save_password, t.saving),
         };

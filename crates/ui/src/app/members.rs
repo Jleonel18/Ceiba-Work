@@ -20,6 +20,27 @@ impl App {
     /// Loads the members (with the names the organization gives them) and,
     /// for the admin of the project, its code.
     pub(super) fn load_project_members(&mut self) -> Vec<Command> {
+        // Local mode has one person and no member endpoints (D63): the
+        // members of the project are that person, with the role the
+        // project gave it.
+        if self.is_local() {
+            let Some(session) = self.session.as_ref() else {
+                return Vec::new();
+            };
+            let account_id = session.account_id.clone();
+            let username = session.username.clone();
+            if let Some(page) = self.project_page_mut() {
+                let role = page.project.role;
+                page.loading = None;
+                page.members = Loadable::Loaded(vec![ProjectMember {
+                    account_id,
+                    username,
+                    role,
+                }]);
+                page.candidates = Vec::new();
+            }
+            return Vec::new();
+        }
         let Some(organization) = self.organization() else {
             return Vec::new();
         };

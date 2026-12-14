@@ -101,6 +101,8 @@ pub fn Brand() -> impl IntoView {
 #[component]
 pub fn TopBar() -> impl IntoView {
     let store = store();
+    // Read as it changes: the mode may arrive after the screen (D63).
+    let local = move || store.with(|app| app.is_local());
     let t = move || store.texts();
     let open = RwSignal::new(false);
     let username = move || {
@@ -153,9 +155,11 @@ pub fn TopBar() -> impl IntoView {
                 <a href="/projects" aria-current=move || on_projects().then_some("page") on:click=tab(Route::Projects)>
                     {move || t().projects}
                 </a>
-                <a href="/organization" aria-current=move || on_organization().then_some("page") on:click=tab(Route::Organization)>
-                    {move || t().organization}
-                </a>
+                {move || (!local()).then(|| view! {
+                    <a href="/organization" aria-current=move || on_organization().then_some("page") on:click=tab(Route::Organization)>
+                        {move || t().organization}
+                    </a>
+                })}
             </nav>
             <div class="user">
                 <LanguageSwitch/>
@@ -186,25 +190,29 @@ pub fn TopBar() -> impl IntoView {
                     on:click=move |ev: ev::MouseEvent| ev.stop_propagation()
                     on:keydown=move |ev: ev::KeyboardEvent| menu_keys(&ev, ".menu.person")>
                     <div class="menu-head"><b>{username}</b><span>{email}</span></div>
-                    <a role="menuitem" href="/account" on:click=move |ev: ev::MouseEvent| {
-                        if address::plain_click(&ev) {
-                            ev.prevent_default();
-                            open.set(false);
-                            store.send(Msg::Navigate(Route::Account));
-                        }
-                    }>
-                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="5.5" r="3"/><path d="M2.5 14c1-2.6 3-3.9 5.5-3.9s4.5 1.3 5.5 3.9"/></svg>
-                        {move || t().my_account}
-                    </a>
+                    {move || (!local()).then(|| view! {
+                        <a role="menuitem" href="/account" on:click=move |ev: ev::MouseEvent| {
+                            if address::plain_click(&ev) {
+                                ev.prevent_default();
+                                open.set(false);
+                                store.send(Msg::Navigate(Route::Account));
+                            }
+                        }>
+                            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="5.5" r="3"/><path d="M2.5 14c1-2.6 3-3.9 5.5-3.9s4.5 1.3 5.5 3.9"/></svg>
+                            {move || t().my_account}
+                        </a>
+                    })}
                     <div class="lang-row"><span>{move || t().language}</span><LanguageSwitch/></div>
-                    <hr/>
-                    <button role="menuitem" type="button" on:click=move |_| {
-                        open.set(false);
-                        store.send(Msg::LogOutPressed);
-                    }>
-                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 2.5H3.5v11H6M10 5l3 3-3 3M13 8H6"/></svg>
-                        {move || t().sign_out}
-                    </button>
+                    {move || (!local()).then(|| view! { <hr/> })}
+                    {move || (!local()).then(|| view! {
+                        <button role="menuitem" type="button" on:click=move |_| {
+                            open.set(false);
+                            store.send(Msg::LogOutPressed);
+                        }>
+                            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 2.5H3.5v11H6M10 5l3 3-3 3M13 8H6"/></svg>
+                            {move || t().sign_out}
+                        </button>
+                    })}
                 </div>
             })}
         </header>

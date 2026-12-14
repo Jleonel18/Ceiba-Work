@@ -6,10 +6,11 @@
 //! browser sends on its own; the page never sees it.
 
 use ceiba_ui::gateway::{
-    AccountId, Gateway, GatewayError, IssuedResetCode, Me, MyOrganization, NewAccount,
-    NewOrganization, NewProject, NewSprint, OpenedProject, OrganizationId, OrganizationMember,
-    OrganizationRole, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
-    SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
+    AccountId, Gateway, GatewayError, IssuedResetCode, Me, Mode, MyOrganization, NewAccount,
+    NewOrganization, NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId,
+    OrganizationMember, OrganizationRole, ProjectId, ProjectMembership, ProjectRole,
+    ProjectSummary, ProjectTemplate, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint,
+    SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueHistoryEntry, IssueHistoryKind,
@@ -98,6 +99,16 @@ struct LogInBody<'a> {
 #[derive(Deserialize)]
 struct ServerBody {
     founded: bool,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    open: Option<bool>,
+}
+
+#[derive(Serialize)]
+struct WorkspaceBody<'a> {
+    username: &'a str,
+    organization_name: &'a str,
 }
 
 #[derive(Serialize)]
@@ -496,9 +507,25 @@ fn project_path(organization: &OrganizationId, project: &ProjectId, rest: &str) 
 }
 
 impl Gateway for HttpGateway {
-    async fn server_founded(&self) -> Result<bool, GatewayError> {
+    async fn server(&self) -> Result<ServerInfo, GatewayError> {
         let body: ServerBody = read(&send("GET", "/server", None).await?)?;
-        Ok(body.founded)
+        let mode = match body.mode.as_deref() {
+            Some("local") => Mode::Local,
+            _ => Mode::Server,
+        };
+        Ok(ServerInfo {
+            founded: body.founded,
+            mode,
+            open: body.open.unwrap_or(false),
+        })
+    }
+
+    async fn open_workspace(&self, workspace: &NewWorkspace) -> Result<(), GatewayError> {
+        let body = write(&WorkspaceBody {
+            username: &workspace.username,
+            organization_name: &workspace.organization_name,
+        })?;
+        send("POST", "/workspace", Some(body)).await.map(|_| ())
     }
 
     async fn found_organization(&self, organization: &NewOrganization) -> Result<(), GatewayError> {

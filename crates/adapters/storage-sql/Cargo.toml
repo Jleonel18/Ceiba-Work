@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [features]
+testing = []
 # One feature per engine, so the desktop app does not link the PostgreSQL
 # driver and the server does not link SQLite.
 sqlite = ["sqlx/sqlite-bundled"]
@@ -34,7 +35,7 @@ time = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Enables both engines for this crate's own tests.
-ceiba-storage-sql = { path = ".", features = ["sqlite", "postgres"] }
+ceiba-storage-sql = { path = ".", features = ["sqlite", "postgres", "testing"] }
 ceiba-identity = { workspace = true, features = ["testing"] }
 ceiba-kernel = { workspace = true, features = ["testing"] }
 ceiba-issues = { workspace = true, features = ["testing"] }

@@ -29,6 +29,7 @@ Si un cambio contradice estos documentos, actualiza el documento en el mismo cam
 - **Los invariantes viven en el dominio**, en constructores y métodos de los agregados, no en los adaptadores ni en la interfaz.
 - **Todo cambio de estado emite un evento de dominio**; historial, avisos, informes, tiempo real y automatización dependen de ello.
 - **Peso:** antes de añadir una dependencia, valora su impacto en el tamaño del binario y el tiempo de compilación. Presupuesto en `docs/architecture.es.md`.
+- **Requisitos para compilar en Linux:** para compilar el workspace con Tauri 2, instala `libwebkit2gtk-4.1-dev`, `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev` y `librsvg2-dev` (consulta los [requisitos oficiales de Tauri](https://v2.tauri.app/start/prerequisites)).
 
 ## Convenciones
 

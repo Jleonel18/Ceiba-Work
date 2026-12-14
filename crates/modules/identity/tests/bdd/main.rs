@@ -13,8 +13,8 @@ use std::collections::HashMap;
 use ceiba_identity::application::{
     ChangePasswordError, CompletePasswordResetError, FoundOrganizationError,
     IssuePasswordResetError, ListMembersError, LogInError, LogOutError, MemberSummary,
-    OrganizationSummary, PasswordChanged, RegenerateTeamCodeError, RegisterWithTeamCodeError,
-    SessionSummary, ViewTeamCodeError,
+    OpenLocalWorkspaceError, OrganizationSummary, PasswordChanged, RegenerateTeamCodeError,
+    RegisterWithTeamCodeError, SessionSummary, ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
     EmailViolation, LoginThrottlePolicy, OrganizationId, OrganizationNameViolation,
@@ -118,6 +118,8 @@ pub enum Rejection {
     Email(EmailViolation),
     EmailTaken,
     OrganizationName(OrganizationNameViolation),
+    /// The local workspace already has its account (E13-1).
+    AlreadyOpen,
     /// A storage or security failure, which no scenario expects.
     Failure(String),
 }
@@ -132,6 +134,19 @@ impl From<FoundOrganizationError> for Rejection {
             FoundOrganizationError::Email(violation) => Self::Email(violation),
             FoundOrganizationError::EmailTaken => Self::EmailTaken,
             FoundOrganizationError::OrganizationName(violation) => {
+                Self::OrganizationName(violation)
+            }
+            other => Self::Failure(format!("{other:?}")),
+        }
+    }
+}
+
+impl From<OpenLocalWorkspaceError> for Rejection {
+    fn from(error: OpenLocalWorkspaceError) -> Self {
+        match error {
+            OpenLocalWorkspaceError::AlreadyOpen => Self::AlreadyOpen,
+            OpenLocalWorkspaceError::Username(violation) => Self::Username(violation),
+            OpenLocalWorkspaceError::OrganizationName(violation) => {
                 Self::OrganizationName(violation)
             }
             other => Self::Failure(format!("{other:?}")),

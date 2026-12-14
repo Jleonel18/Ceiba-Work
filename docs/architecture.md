@@ -64,6 +64,7 @@ domain  <-  application (use cases + ports)  <-  adapters  <-  apps
 - `domain` depends on nothing external: not `sqlx`, not `axum`, not `tokio`, not `serde_json` for logic. Only types from the shared kernel.
 - `application` defines the inbound ports (use cases) and the outbound ports (repositories, clock, blob store, event publisher).
 - A module never imports another module's domain. They communicate through **domain events** or through **query ports** that the other module exposes in its application layer. The asking module declares its own port with what it needs, and the composition root implements it with the other module's query use case. For example, `projects` asks whether someone can create projects in an organization through its `OrganizationAccess` port, which is implemented with `CheckOrganizationPermission` from `identity` (D24). Likewise, modules that work inside a project will ask what someone can do in it with `CheckProjectPermission` from `projects` (D26). When a module needs data from another to enforce an invariant atomically, it does not read it from the other's database: it keeps its own copy, refreshed by the other's events and versioned so that a late notice does not overwrite a newer one, and checks it in its own save. Whatever it grants based on that data also stores the "generation" in which it was granted, so it stops being valid when the other module changes it even if the cleanup has not arrived yet. This is how `projects` does it with `OrganizationStanding` and the admission of each membership (D25).
+- `ceiba-wiring` (`crates/wiring`) is the shared composition root for storage-generic ports, event delivery and the password hasher. Only `apps/*` may depend on it; it may depend on modules, `ceiba-integration` and adapters, but modules and adapters never depend on the composition root.
 - Plugins only see the kernel's public API and the use cases; never the repositories.
 
 ## Workspace structure (planned)
@@ -82,6 +83,7 @@ crates/
     insights/             activity and reports
     automation/           trigger-condition-action rules
   integration/            bridges between modules: query ports and event reactions (D30)
+  wiring/                 shared composition root, used only by apps/*: generic ports and event delivery (D63)
   adapters/
     storage-sql/          SQLite (local mode) and PostgreSQL (server), same logical schema
     security/             password hashing with Argon2id and system randomness
@@ -215,17 +217,19 @@ The server publishes domain events over WebSocket. The client applies its change
 
 ## Interface
 
-A single interface in Rust compiled to WASM, used in the browser and inside the desktop window. The interface talks to a `Gateway` port that has two adapters: direct calls to the core (local desktop) and HTTP + WebSocket (connected and web).
+A single interface in Rust compiled to WASM, used in the browser and inside the desktop window. The interface talks to a `Gateway` port whose adapter is HTTP (+ WebSocket for real time) everywhere: on the web and the connected desktop it calls the server's API; on the local desktop it calls the same API, run inside the app on SQLite and reached through a Tauri custom protocol, without a network port (D63). The desktop build leaves `CEIBA_API_URL` unset, so the interface and API share the window's origin.
 
 **Decided: Tauri 2 for the desktop and Leptos, in CSR mode, for the interface (D31).** Tauri does not bundle a browser: it uses the webview the operating system already ships, so the installer and memory use are a fraction of an Electron app's. The core runs natively, not in the webview.
 
 **On the web, two ways to serve it (D31, D59).** The server can serve the interface's static files itself, on the same origin as the API (`CEIBA_WEB_DIR`). In the cloud, the interface and the API are deployed apart, each with its own image (`apps/web/Dockerfile`, `apps/server/Dockerfile`) and its own address on the same site (`app.example.com`, `api.example.com`): the interface is built with the API's origin (`CEIBA_API_URL`), and the server gives that interface CORS (`CEIBA_ALLOWED_ORIGINS`).
 
-**Size targets** (measured as soon as the first window exists; they are goals, not a condition for using Tauri):
+**Size targets** (goals, not a condition for using Tauri):
 
 - desktop installer ≤ 15 MB;
 - server binary ≤ 25 MB;
 - desktop cold start < 1 s.
+
+Part 4 and 6 measurements (macOS arm64): the release `ceiba-desktop` binary, after the review fixes, is 20,771,488 bytes before stripping and 15,656,648 bytes after `strip -S -x`; 480,896 of those bytes (332,032 stripped) are `tauri-plugin-dialog`, kept for the startup error dialog (D63). A clean release rebuild of the `ceiba-desktop` package took 17.76 seconds with dependencies already cached. The unsigned DMG installer, built with the provisional icon, is 9,367,292 bytes (below the 15 MB target). From launching the bundled executable to the first API request from the loaded interface took 0.824, 0.323 and 0.311 seconds in three fresh-process launches; the first was below the 1 s target. These launches were measured in one macOS session, not after an operating-system restart.
 
 ## Artificial intelligence
 
@@ -246,17 +250,18 @@ The built-in chat (E14-4) queries the project with the permissions of the user w
 
 ## Decisions made
 
-| #   | Decision                                                                                                                       |
-| --- | ------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | First-party plugins compiled in with a serializable contract; third-party WASM later.                                          |
-| 2   | One WASM interface for web and desktop; Tauri 2 on desktop, Leptos in CSR mode for the interface (D31).                        |
-| 3   | SQLite in local mode; PostgreSQL on the server, self-hosted or in the cloud.                                                   |
-| 4   | The browser is only a client of the server; local mode exists only on desktop.                                                 |
-| 5   | An organization's owner and admins can administer any of its projects.                                                         |
-| 6   | Generic automation engine in the core; plugins contribute triggers and actions.                                                |
-| 7   | One workflow per project with free transitions; simple defaults and rules adjustable by the project admin.                     |
-| 8   | AI with your own API key today; Ceiba's managed service as a future adapter.                                                   |
-| 9   | Sign-in by username; email is required.                                                                                        |
-| 10  | Global accounts on the server and organizations with Owner, Admin and Member; the server has no application-level roles (D22). |
-| 11  | MVP on the server from the browser, split across seven sprints; local mode comes later (D23).                                  |
-| 12  | In the cloud, the API and the web interface are deployed apart, on the same site (D59).                                        |
+| #  | Decision                                                                                                                       |
+| -- | ------------------------------------------------------------------------------------------------------------------------------ |
+| 1  | First-party plugins compiled in with a serializable contract; third-party WASM later.                                          |
+| 2  | One WASM interface for web and desktop; Tauri 2 on desktop, Leptos in CSR mode for the interface (D31).                        |
+| 3  | SQLite in local mode; PostgreSQL on the server, self-hosted or in the cloud.                                                   |
+| 4  | The browser is only a client of the server; local mode exists only on desktop.                                                 |
+| 5  | An organization's owner and admins can administer any of its projects.                                                         |
+| 6  | Generic automation engine in the core; plugins contribute triggers and actions.                                                |
+| 7  | One workflow per project with free transitions; simple defaults and rules adjustable by the project admin.                     |
+| 8  | AI with your own API key today; Ceiba's managed service as a future adapter.                                                   |
+| 9  | Sign-in by username; email is required.                                                                                        |
+| 10 | Global accounts on the server and organizations with Owner, Admin and Member; the server has no application-level roles (D22). |
+| 11 | MVP on the server from the browser, split across seven sprints; local mode comes later (D23).                                  |
+| 12 | In the cloud, the API and the web interface are deployed apart, on the same site (D59).                                        |
+| 13 | Local mode runs the server's API inside the desktop, on SQLite, with a local account that does not sign in (D63).              |

@@ -56,7 +56,7 @@ impl<H: PasswordHasher> PasswordHasher for YieldingPasswordHasher<H> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};

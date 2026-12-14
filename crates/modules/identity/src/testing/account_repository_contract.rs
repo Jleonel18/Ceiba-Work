@@ -87,7 +87,7 @@ fn with_email(account: &Account, email: &str) -> Account {
         account.id(),
         account.username().clone(),
         Some(Email::new(email).unwrap()),
-        account.password_hash().clone(),
+        account.password_hash().cloned(),
         account.credential_version(),
         account.is_active(),
         account.created_at(),
@@ -101,6 +101,7 @@ pub async fn an_empty_repository_has_no_accounts<R: AccountRepository>(accounts:
     let nobody = AccountId::new(Id::new_v7(now()));
     assert!(accounts.find_by_id(nobody).await.unwrap().is_none());
     assert!(accounts.find_by_ids(&[nobody]).await.unwrap().is_empty());
+    assert!(accounts.find_local().await.unwrap().is_none());
 }
 
 pub async fn a_saved_account_is_found_by_username_with_all_its_data<
@@ -142,6 +143,9 @@ pub async fn a_saved_account_is_found_by_id<O: OrganizationRepository, R: Accoun
 
     let nobody = AccountId::new(Id::new_v7(now()));
     assert!(accounts.find_by_id(nobody).await.unwrap().is_none());
+
+    // Accounts with a password are never the local account (D63).
+    assert!(accounts.find_local().await.unwrap().is_none());
 }
 
 pub async fn accounts_are_found_by_their_ids<O: OrganizationRepository, R: AccountRepository>(
@@ -259,7 +263,10 @@ pub async fn a_changed_password_is_stored_with_its_event<
     assert_eq!(outcome, SaveOutcome::Saved);
 
     let found = accounts.find_by_id(ana.id()).await.unwrap().unwrap();
-    assert_eq!(found.password_hash(), &PasswordHash::new("another-hash"));
+    assert_eq!(
+        found.password_hash(),
+        Some(&PasswordHash::new("another-hash"))
+    );
     assert_eq!(found.credential_version(), 2);
     assert_eq!(found.updated_at(), later);
     assert_eq!(found.created_at(), now());
@@ -296,7 +303,10 @@ pub async fn a_copy_read_before_a_password_change_does_not_overwrite_it<
     assert_eq!(accounts.save(&ana, &[]).await.unwrap(), SaveOutcome::Stale);
 
     let found = accounts.find_by_id(ana.id()).await.unwrap().unwrap();
-    assert_eq!(found.password_hash(), &PasswordHash::new("first-hash"));
+    assert_eq!(
+        found.password_hash(),
+        Some(&PasswordHash::new("first-hash"))
+    );
     assert_eq!(found.credential_version(), 2);
     assert_eq!(stored_event_ids().await, [first_changed.id()]);
 

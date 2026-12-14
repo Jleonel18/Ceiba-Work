@@ -183,15 +183,16 @@ where
             Some(account) => account,
             None => self.accounts.find_by_username(&username).await?,
         };
-        // A deactivated account cannot log in (E1-7).
-        let Some(account) = account.filter(Account::is_active) else {
+        // A deactivated account cannot log in (E1-7), and the local account
+        // has no password (D63): both answer like a wrong one, just as late.
+        let Some((account, password_hash)) = account
+            .filter(Account::is_active)
+            .and_then(|account| account.password_hash().cloned().map(|hash| (account, hash)))
+        else {
             self.spend_as_long_as_a_check();
             return Err(LogInError::InvalidCredentials);
         };
-        if !self
-            .hasher
-            .verify(&command.password, account.password_hash())?
-        {
+        if !self.hasher.verify(&command.password, &password_hash)? {
             return Err(LogInError::InvalidCredentials);
         }
         // The right password starts again the count it was made under. From

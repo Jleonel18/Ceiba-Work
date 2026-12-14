@@ -399,7 +399,7 @@ Local mode uses the same schema in a single SQLite file per workspace:
   attachments/<blob_key>     attachment contents
 ```
 
-To avoid having two different models, local mode does not remove the identity tables: when the workspace is created, a single row is inserted into `ACCOUNT` (the local user) along with their organization, of which they are Owner, and they are given admin membership in each project they create. There are no passwords or sessions, and the organization's team code is not used.
+To avoid having two different models, local mode does not remove the identity tables: when the workspace is created, a single row is inserted into `ACCOUNT` (the local user) along with their organization, of which they are Owner, and they are given admin membership in each project they create. The local account (`Account::local`) has a username and neither email nor password, so `password_hash` is optional on both engines; it never signs in and has no sessions. The organization's team code is generated but never shown or used (D63).
 
 When a project is uploaded to the server (E2-5), its rows and attachments are exported and imported into PostgreSQL, within the organization chosen by whoever uploads it. The UUIDs are kept; references to the local user are replaced by the uploading account, which becomes admin of the project. If the project key already exists, another one is requested.
 

@@ -307,6 +307,11 @@ impl AccountRepository for FailingAccounts {
         self.check()?;
         self.inner.find_by_ids(ids).await
     }
+
+    async fn find_local(&self) -> Result<Option<Account>, StorageError> {
+        self.check()?;
+        self.inner.find_local().await
+    }
 }
 
 /// How long a held check waits at most. Only a safety net: a scenario

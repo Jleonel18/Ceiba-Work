@@ -18,6 +18,7 @@ mod authorization;
 mod change_password;
 mod check_organization_permission;
 mod expel_member;
+mod find_local_account;
 mod find_member_standing;
 mod find_organization_owner;
 mod forget_idle_login_attempts;
@@ -28,6 +29,7 @@ mod list_my_organizations;
 mod list_sessions;
 mod log_in;
 mod log_out;
+mod open_local_workspace;
 pub mod ports;
 mod regenerate_team_code;
 mod register_with_team_code;
@@ -42,6 +44,7 @@ pub use change_password::{
 };
 pub use check_organization_permission::CheckOrganizationPermission;
 pub use expel_member::{ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemberError};
+pub use find_local_account::FindLocalAccount;
 pub use find_member_standing::{FindMemberStanding, MemberStanding};
 pub use find_organization_owner::FindOrganizationOwner;
 pub use forget_idle_login_attempts::ForgetIdleLoginAttempts;
@@ -54,6 +57,9 @@ pub use list_my_organizations::{ListMyOrganizations, OrganizationSummary};
 pub use list_sessions::{ListSessions, SessionSummary};
 pub use log_in::{LogIn, LogInCommand, LogInError, LoggedIn};
 pub use log_out::{LogOut, LogOutError};
+pub use open_local_workspace::{
+    OpenLocalWorkspace, OpenLocalWorkspaceCommand, OpenLocalWorkspaceError,
+};
 
 pub use regenerate_team_code::{RegenerateTeamCode, RegenerateTeamCodeError};
 pub use register_with_team_code::{

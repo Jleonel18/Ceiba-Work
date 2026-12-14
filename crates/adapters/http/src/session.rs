@@ -1,11 +1,12 @@
-//! Authentication: who is behind the session cookie of a request.
+//! Authentication: who is behind a request. On a server, the account of its
+//! session cookie; in local mode (D63), the workspace's local account.
 
 use axum::extract::FromRequestParts;
 use axum::http::header::SET_COOKIE;
 use axum::http::request::Parts;
 use axum::http::{HeaderName, header};
 use axum::response::{IntoResponse, Response};
-use ceiba_identity::application::{Authenticate, AuthenticateError};
+use ceiba_identity::application::{Authenticate, AuthenticateError, FindLocalAccount};
 use ceiba_identity::domain::{AccountId, SessionId, SessionToken};
 use ceiba_kernel::Timestamp;
 
@@ -53,6 +54,47 @@ impl<P: IdentityPorts> FromRequestParts<AppState<P>> for CurrentSession {
                 Err(ApiError::from(error).into_response())
             }
         }
+    }
+}
+
+/// The account a request acts as: the account of its session on a server,
+/// and the local account in local mode (D63). The routes that are the same
+/// in both modes take it; those that need the session itself (closing it,
+/// changing the password) take [`CurrentSession`], and exist only on a
+/// server. A handler that takes it only runs for an authenticated request;
+/// the permission is still the use case's to decide.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Actor {
+    pub(crate) account_id: AccountId,
+}
+
+impl<P: IdentityPorts> FromRequestParts<AppState<P>> for Actor {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState<P>,
+    ) -> Result<Self, Self::Rejection> {
+        if !state.config.local_mode {
+            let session = CurrentSession::from_request_parts(parts, state).await?;
+            return Ok(Self {
+                account_id: session.account_id,
+            });
+        }
+        // No cookie is read: whoever reaches the adapter in local mode is the
+        // person of the desktop. Before the workspace is open there is nobody
+        // to act as, which answers as without a session.
+        let account_id = FindLocalAccount::new(state.ports.accounts())
+            .execute()
+            .await
+            .map_err(|error| ApiError::from(error).into_response())?
+            .ok_or_else(|| ApiError::invalid_session().into_response())?;
+        if throttle::is_write(&parts.method) {
+            throttle::spend_write(state, account_id.as_id())
+                .await
+                .map_err(IntoResponse::into_response)?;
+        }
+        Ok(Self { account_id })
     }
 }
 
