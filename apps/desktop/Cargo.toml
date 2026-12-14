@@ -1,0 +1,29 @@
+[package]
+name = "ceiba-desktop"
+description = "The desktop application's local HTTP bridge and composition root."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+ceiba-http.workspace = true
+ceiba-storage-sql = { workspace = true, features = ["sqlite"] }
+ceiba-wiring = { workspace = true, features = ["sqlite"] }
+http.workspace = true
+tauri.workspace = true
+tauri-plugin-dialog.workspace = true
+tokio.workspace = true
+tower.workspace = true
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dev-dependencies]
+futures.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true

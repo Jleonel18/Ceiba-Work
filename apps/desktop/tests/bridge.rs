@@ -1,0 +1,338 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::body::Body;
+use axum::routing::get;
+use ceiba_desktop::{app::desktop_router, bridge};
+use ceiba_http::InternalErrorHook;
+use ceiba_storage_sql::sqlite::SqliteStorage;
+use ceiba_wiring::{DeliveryWaker, WebInterface};
+use http::header::{CONTENT_TYPE, HOST, ORIGIN};
+use http::{Method, Request, Response, StatusCode};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+struct TestApp {
+    _directory: TempDir,
+    storage: SqliteStorage,
+    router: Router,
+}
+
+impl TestApp {
+    async fn open() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let web_dir = directory.path().join("web");
+        std::fs::create_dir(&web_dir).unwrap();
+        std::fs::write(
+            web_dir.join("index.html"),
+            "<!doctype html><script src=\"/app.js\"></script>",
+        )
+        .unwrap();
+        std::fs::write(web_dir.join("app.js"), "window.appLoaded = true;").unwrap();
+        let storage = SqliteStorage::open(&directory.path().join("ceiba.db"))
+            .await
+            .unwrap();
+        let interface = WebInterface::open(&web_dir).unwrap();
+        let router = desktop_router(&storage, DeliveryWaker::new(), interface, Arc::new(|_| {}));
+        Self {
+            _directory: directory,
+            storage,
+            router,
+        }
+    }
+
+    async fn close(self) {
+        let Self {
+            _directory,
+            storage,
+            router,
+        } = self;
+        drop(router);
+        storage.close().await;
+        drop(_directory);
+    }
+}
+
+fn request(
+    method: Method,
+    uri: &str,
+    origin: Option<&str>,
+    host: Option<&str>,
+    body: &str,
+) -> Request<Vec<u8>> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(CONTENT_TYPE, "application/json");
+    if let Some(origin) = origin {
+        builder = builder.header(ORIGIN, origin);
+    }
+    if let Some(host) = host {
+        builder = builder.header(HOST, host);
+    }
+    builder.body(body.as_bytes().to_vec()).unwrap()
+}
+
+/// Sends a webview request the way the desktop does (`bridge::handle`).
+async fn send(app: &Router, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let hook: InternalErrorHook = Arc::new(|detail| panic!("internal error: {detail}"));
+    bridge::handle(app.clone(), request, &hook).await
+}
+
+fn workspace_request(uri: &str, origin: Option<&str>, host: Option<&str>) -> Request<Vec<u8>> {
+    request(
+        Method::POST,
+        uri,
+        origin,
+        host,
+        &json!({
+            "username": "ana",
+            "organization_name": "Ceiba local",
+        })
+        .to_string(),
+    )
+}
+
+#[cfg(not(windows))]
+#[tokio::test]
+async fn ceiba_origin_opens_the_workspace_and_reads_the_local_account() {
+    let app = TestApp::open().await;
+    let response = send(
+        &app.router,
+        workspace_request(
+            "ceiba://localhost/api/v1/workspace",
+            Some("ceiba://localhost"),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(
+        response.headers()["access-control-allow-origin"],
+        "ceiba://localhost"
+    );
+
+    let response = send(
+        &app.router,
+        request(Method::GET, "/api/v1/me", None, None, ""),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let me: Value = serde_json::from_slice(response.body()).unwrap();
+    assert!(me["email"].is_null(), "{me}");
+    app.close().await;
+}
+
+#[tokio::test]
+async fn windows_origin_with_matching_host_opens_the_workspace() {
+    let app = TestApp::open().await;
+    let response = send(
+        &app.router,
+        workspace_request(
+            "http://ceiba.localhost/api/v1/workspace",
+            Some("http://ceiba.localhost"),
+            Some("ceiba.localhost"),
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    #[cfg(windows)]
+    assert_eq!(
+        response.headers()["access-control-allow-origin"],
+        "http://ceiba.localhost"
+    );
+    app.close().await;
+}
+
+#[tokio::test]
+async fn a_foreign_origin_is_rejected_as_a_cross_site_request() {
+    let app = TestApp::open().await;
+    let response = send(
+        &app.router,
+        workspace_request(
+            "/api/v1/workspace",
+            Some("https://evil.example"),
+            Some("ceiba.localhost"),
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body: Value = serde_json::from_slice(response.body()).unwrap();
+    assert_eq!(body["error"]["code"], "cross_site_request");
+    app.close().await;
+}
+
+#[tokio::test]
+async fn a_post_without_origin_opens_the_workspace() {
+    let app = TestApp::open().await;
+    let response = send(
+        &app.router,
+        workspace_request("/api/v1/workspace", None, Some("ceiba.localhost")),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    app.close().await;
+}
+
+#[tokio::test]
+async fn malformed_json_is_a_client_error_and_interface_responses_carry_csp() {
+    let app = TestApp::open().await;
+    let malformed = send(
+        &app.router,
+        request(
+            Method::POST,
+            "/api/v1/workspace",
+            None,
+            Some("ceiba.localhost"),
+            "{not-json",
+        ),
+    )
+    .await;
+    assert!(
+        malformed.status().is_client_error(),
+        "{}",
+        malformed.status()
+    );
+    assert_ne!(malformed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+    let script = send(&app.router, request(Method::GET, "/app.js", None, None, "")).await;
+    assert_eq!(script.status(), StatusCode::OK);
+    assert_eq!(script.body(), b"window.appLoaded = true;");
+    assert!(script.headers().contains_key("content-security-policy"));
+
+    let route = send(
+        &app.router,
+        request(Method::GET, "/tablero", None, None, ""),
+    )
+    .await;
+    assert_eq!(route.status(), StatusCode::OK);
+    assert_eq!(
+        route.body(),
+        b"<!doctype html><script src=\"/app.js\"></script>"
+    );
+    assert!(route.headers().contains_key("content-security-policy"));
+    app.close().await;
+}
+
+#[test]
+fn an_absolute_uri_reaches_axum_in_origin_form_with_its_host() {
+    let request = bridge::to_axum_request(request(
+        Method::GET,
+        "ceiba://localhost/api/v1/me?view=all",
+        None,
+        None,
+        "",
+    ))
+    .unwrap();
+    assert_eq!(request.uri(), "/api/v1/me?view=all");
+    assert!(request.uri().scheme().is_none());
+    assert!(request.uri().authority().is_none());
+    assert_eq!(request.headers()[HOST], "localhost");
+}
+
+#[test]
+fn a_host_that_comes_with_the_request_is_kept() {
+    let request = bridge::to_axum_request(request(
+        Method::GET,
+        "http://ceiba.localhost/api/v1/me",
+        None,
+        Some("other.localhost"),
+        "",
+    ))
+    .unwrap();
+    assert_eq!(request.uri(), "/api/v1/me");
+    let hosts: Vec<_> = request.headers().get_all(HOST).iter().collect();
+    assert_eq!(hosts, ["other.localhost"]);
+}
+
+#[test]
+fn a_uri_without_a_path_becomes_the_root() {
+    let request = bridge::to_axum_request(
+        Request::builder()
+            .uri("ceiba://localhost")
+            .body(Vec::new())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(request.uri(), "/");
+    assert_eq!(request.headers()[HOST], "localhost");
+}
+
+#[tokio::test]
+async fn repeated_headers_and_the_body_travel_both_ways() {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("ceiba://localhost/api/v1/echo")
+        .header("x-trace", "one")
+        .header("x-trace", "two")
+        .body(b"the body".to_vec())
+        .unwrap();
+    let request = bridge::to_axum_request(request).unwrap();
+    let traces: Vec<_> = request.headers().get_all("x-trace").iter().collect();
+    assert_eq!(traces, ["one", "two"]);
+    assert_eq!(
+        axum::body::to_bytes(request.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .as_ref(),
+        b"the body"
+    );
+
+    let response = axum::response::Response::builder()
+        .status(StatusCode::CREATED)
+        .header("vary", "origin")
+        .header("vary", "cookie")
+        .body(Body::from("answer"))
+        .unwrap();
+    let response = bridge::to_http_response(response).await.unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let vary: Vec<_> = response.headers().get_all("vary").iter().collect();
+    assert_eq!(vary, ["origin", "cookie"]);
+    assert_eq!(response.body(), b"answer");
+}
+
+#[tokio::test]
+async fn a_body_that_cannot_be_read_is_a_500_reported_through_the_hook() {
+    let router = Router::new().route(
+        "/api/v1/broken",
+        get(|| async {
+            Body::from_stream(futures::stream::once(async {
+                Err::<Vec<u8>, std::io::Error>(std::io::Error::other("disk gone"))
+            }))
+        }),
+    );
+    let reported = Arc::new(Mutex::new(Vec::<String>::new()));
+    let hook: InternalErrorHook = {
+        let reported = Arc::clone(&reported);
+        Arc::new(move |detail| reported.lock().unwrap().push(detail.to_owned()))
+    };
+    let response = bridge::handle(
+        router,
+        request(
+            Method::GET,
+            "ceiba://localhost/api/v1/broken",
+            None,
+            None,
+            "",
+        ),
+        &hook,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let reported = reported.lock().unwrap();
+    assert_eq!(reported.len(), 1, "{reported:?}");
+    assert!(
+        reported[0].starts_with("reading response body"),
+        "{reported:?}"
+    );
+}
+
+#[test]
+fn without_its_state_the_desktop_answers_503() {
+    assert_eq!(
+        bridge::unavailable().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+}

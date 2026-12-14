@@ -13,6 +13,7 @@ members = [
     "crates/adapters/security",
     "crates/adapters/storage-sql",
     "crates/ui",
+    "apps/desktop",
     "apps/server",
     "apps/web",
 ]
@@ -39,6 +40,10 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 # (D61); sqlx's PostgreSQL driver already links both.
 base64 = "0.22"
 blake2 = "0.11"
+http = "1"
+tauri = { version = "2.12.7", default-features = false, features = ["wry", "x11", "dbus"] }
+tauri-build = "2.8.0"
+tauri-plugin-dialog = "2.9.0"
 ceiba-http = { path = "crates/adapters/http" }
 ceiba-integration = { path = "crates/integration" }
 ceiba-identity = { path = "crates/modules/identity" }

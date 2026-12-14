@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ceiba Work protocol probe</title>
+  </head>
+  <body>
+    <main>
+      <h1>Ceiba Work protocol probe</h1>
+      <p>Use these requests to verify the local API and POST body delivery.</p>
+      <button id="server" type="button">GET /api/v1/server</button>
+      <button id="workspace" type="button">POST /api/v1/workspace</button>
+      <button id="me" type="button">GET /api/v1/me</button>
+      <pre id="output" aria-live="polite"></pre>
+    </main>
+    <script src="/probe.js" defer></script>
+  </body>
+</html>
