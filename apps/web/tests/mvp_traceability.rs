@@ -1,8 +1,7 @@
-//! Every story of the MVP of the server is tested on every layer it has
-//! (E13-3, D58).
+//! Every story of the MVP is tested on every layer it has (E13-3, D58).
 //!
 //! The stories are those of `docs/user-stories.md` whose column
-//! «Sprint» is S1 to S6. Each one needs, unless it is excused below with its
+//! «Sprint» is S1 to S7 (D23). Each one needs, unless it is excused below with its
 //! reason:
 //!
 //! - a Gherkin scenario tagged with its ID against the use cases of a module
@@ -64,8 +63,8 @@ fn is_story_id(word: &str) -> bool {
         && number.chars().all(|c| c.is_ascii_digit())
 }
 
-/// The stories of the MVP of the server: a row of a table of stories whose
-/// sprint starts with S1 to S6 (`S2 · parcial`, `S3–S6`).
+/// The stories of the MVP: a row of a table of stories whose sprint starts
+/// with S1 to S7 (`S2 · parcial`, `S3–S7`).
 fn mvp_stories() -> Vec<String> {
     let text = read(&root().join("docs/user-stories.md"));
     text.lines()
@@ -80,7 +79,7 @@ fn mvp_stories() -> Vec<String> {
                 .collect::<String>()
                 .parse()
                 .ok()?;
-            (is_story_id(id) && (1..=6).contains(&number)).then(|| id.to_owned())
+            (is_story_id(id) && (1..=7).contains(&number)).then(|| id.to_owned())
         })
         .collect()
 }
@@ -184,10 +183,10 @@ fn excused(story: &str, layer: Layer) -> bool {
 #[test]
 fn the_stories_of_the_mvp_are_read_from_the_table() {
     let stories = mvp_stories();
-    // The MVP of the server of D23 (29 stories when D58 closed it). The
+    // The MVP of D23 (29 server stories when D58 closed it). The
     // exact number is not checked, so that a story Notion moves into or out
-    // of S1 to S6 does not break the build; these show the table is read.
-    for id in ["E1-1", "E1-11", "E3-5", "E6-4", "E13-3", "E13-5"] {
+    // of S1 to S7 does not break the build; these show the table is read.
+    for id in ["E1-1", "E1-11", "E3-5", "E6-4", "E13-1", "E13-3", "E13-5"] {
         assert!(
             stories.iter().any(|story| story == id),
             "{id} is missing: is the table of docs/user-stories.md still `| ID | Sprint | …`? {stories:?}"
@@ -198,10 +197,6 @@ fn the_stories_of_the_mvp_are_read_from_the_table() {
         unique.len(),
         stories.len(),
         "a story is listed twice: {stories:?}"
-    );
-    assert!(
-        !stories.iter().any(|story| story == "E13-1"),
-        "E13-1 is the local mode, S7"
     );
 }
 
