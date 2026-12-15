@@ -6,7 +6,7 @@ Gestor de proyectos y tareas open source al estilo de Jira, escrito en Rust. Liv
 
 ## Estado
 
-El MVP del servidor está completo (S1–S6); lo siguiente es el modo local (S7, E13-1). Solo existen los crates listados en el `Cargo.toml` de la raíz; no asumas que existe otro crate o comando hasta verlo en el repo.
+El MVP está completo (S1–S7), incluido el modo local de escritorio (E13-1). Solo existen los crates listados en el `Cargo.toml` de la raíz; no asumas que existe otro crate o comando hasta verlo en el repo.
 
 ## Documentos que mandan
 
