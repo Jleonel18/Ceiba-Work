@@ -179,7 +179,7 @@ Cada push a `main` ejecuta [`.github/workflows/cd.yml`](.github/workflows/cd.yml
 
 Para compilar el workspace con Tauri 2 en Linux, instala antes `libwebkit2gtk-4.1-dev`, `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev` y `librsvg2-dev` (los [requisitos oficiales de Tauri](https://v2.tauri.app/start/prerequisites)).
 
-La aplicación de escritorio (`apps/desktop`, D63) lee la interfaz del disco al arrancar, así que compílala antes. Una compilación de depuración encuentra `apps/web/dist` sola; cualquier otra toma la carpeta de `CEIBA_DESKTOP_WEB_DIR` (con la página de prueba del protocolo, `apps/desktop/probe`):
+La aplicación de escritorio (`apps/desktop`, D63) lee la interfaz del disco al arrancar, así que compílala antes. Una compilación de depuración encuentra `apps/web/dist` sola; cualquier otra toma la carpeta de `CEIBA_DESKTOP_WEB_DIR`:
 
 ```bash
 (cd apps/web && trunk build --release)

@@ -179,7 +179,7 @@ Every push to `main` runs [`.github/workflows/cd.yml`](.github/workflows/cd.yml)
 
 To compile the workspace with Tauri 2 on Linux, first install `libwebkit2gtk-4.1-dev`, `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev` and `librsvg2-dev` (the [official Tauri prerequisites](https://v2.tauri.app/start/prerequisites)).
 
-The desktop app (`apps/desktop`, D63) reads the interface from disk when it starts, so build it first. A debug build finds `apps/web/dist` by itself; any other build takes the folder from `CEIBA_DESKTOP_WEB_DIR` (with the probe of the protocol, `apps/desktop/probe`):
+The desktop app (`apps/desktop`, D63) reads the interface from disk when it starts, so build it first. A debug build finds `apps/web/dist` by itself; any other build takes the folder from `CEIBA_DESKTOP_WEB_DIR`:
 
 ```bash
 (cd apps/web && trunk build --release)
