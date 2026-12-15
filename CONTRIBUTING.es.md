@@ -132,7 +132,7 @@ node apps/web/smoke/local.js <carpeta para las capturas>
 
 `mvp.js` también recorre el MVP con la interfaz y la API desplegadas por separado, cada una en su origen (D59): arráncalas con `docker compose --profile split up -d --build` y ejecútala con `CEIBA_SMOKE_BASE=http://localhost:8081`.
 
-Cada prueba de humo cuenta como error de la página cualquier cosa que rechace la Content-Security-Policy de la interfaz (D61): un atributo `style` o un script dentro de la página la hacen fallar.
+Cada prueba de humo cuenta como error de la página cualquier cosa que rechace la Content-Security-Policy de la interfaz (D61): un atributo `style` o un script dentro de la página la hacen fallar. Por lo mismo, esperan a la página con `until` (`apps/web/smoke/until.js`) en lugar de `page.waitForFunction`, que evalúa su condición como texto y la política la rechaza.
 
 Todavía no corren en CI. Lo que sí corre con `cargo test --workspace` es la prueba de trazabilidad (`apps/web/tests/mvp_traceability.rs`): cubre las historias del MVP de S1 a S7 (D23) y falla si una historia no tiene escenarios con su etiqueta en un módulo, en la API o en la interfaz, o una prueba de humo que diga que la recorre en la línea `// Covers:` de su comentario inicial. Al añadir una historia del MVP, añade sus escenarios en cada capa y su ID en la línea `// Covers:` de la prueba de humo que la recorre.
 

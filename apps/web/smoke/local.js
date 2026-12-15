@@ -19,6 +19,7 @@
 //
 // Covers: E13-1
 const { chromium } = require("playwright");
+const { until } = require("./until");
 const fs = require("node:fs/promises");
 const fsSync = require("node:fs");
 const os = require("node:os");
@@ -58,26 +59,6 @@ process.once("SIGTERM", abandon);
 process.once("exit", () => {
   for (const child of running) child.kill("SIGKILL");
 });
-
-// Waits, from Node, for a condition evaluated in the page. Playwright's
-// `waitForFunction` evaluates its predicate as a string while it polls, and
-// the interface's Content-Security-Policy (no 'unsafe-eval', D61) refuses
-// that; `evaluate` is not subject to it.
-async function until(
-  page,
-  predicate,
-  arg,
-  { timeout = 30000, what = "the page" } = {},
-) {
-  const deadline = Date.now() + timeout;
-  for (;;) {
-    // A navigation in progress destroys the context: try again.
-    if (await page.evaluate(predicate, arg).catch(() => false)) return;
-    if (Date.now() > deadline)
-      throw new Error(`timed out after ${timeout} ms waiting for ${what}`);
-    await page.waitForTimeout(100);
-  }
-}
 
 const TEXTS = {
   es: {

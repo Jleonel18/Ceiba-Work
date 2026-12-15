@@ -20,6 +20,7 @@
 // The stories it walks, read by `apps/web/tests/mvp_traceability.rs` (D58):
 // Covers: E4-1, E4-3, E4-4, E4-7, E4-8
 const { chromium } = require('playwright');
+const { until } = require('./until');
 
 const BASE = 'http://127.0.0.1:8080';
 const OUT = process.argv[2] || '.';
@@ -85,7 +86,7 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
       await page.locator('dialog[open] button[type=submit]').click();
       await page.waitForSelector('dialog[open]', { state: 'detached' });
     }
-    await page.waitForFunction(() => document.querySelectorAll('.card').length === 3);
+    await until(page, () => document.querySelectorAll('.card').length === 3);
     check(JSON.stringify(await cards(page, 'Por hacer')) === JSON.stringify([`${key}-1`, `${key}-2`, `${key}-3`]), `${tag}: the cards are in «Por hacer», by number`);
     check((await page.locator('.card', { hasText: `${key}-3` }).locator('.card-parent').innerText()).includes(`${key}-2`), `${tag}: the subtask shows its parent`);
     check((await page.locator('.notice').first().innerText()).includes(`${key}-3`), `${tag}: the notice tells the issue created`);
@@ -110,7 +111,7 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
     await page.waitForLoadState('networkidle');
     check((await page.locator('#issue-status').inputValue()) === toDo, `${tag}: a refused move shows the status stored again`);
     await page.selectOption('#issue-status', doing);
-    await page.waitForFunction(() => !document.querySelector('#issue-status:disabled'));
+    await until(page, () => !document.querySelector('#issue-status:disabled'));
     await page.waitForLoadState('networkidle');
     const panel = await page.locator('dialog[open]').boundingBox();
     const screen = page.viewportSize();
@@ -124,7 +125,7 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
 
     // After reading again, the issues are still there, and the move too.
     await page.reload();
-    await page.waitForFunction(() => document.querySelectorAll('.card').length === 3);
+    await until(page, () => document.querySelectorAll('.card').length === 3);
     check(true, `${tag}: the issues survive a reload`);
     check(JSON.stringify(await cards(page, 'En curso')) === JSON.stringify([`${key}-2`]), `${tag}: the move survives a reload`);
 
@@ -139,7 +140,7 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
     await page.keyboard.press('Escape');
     await page.waitForSelector('dialog[open]', { state: 'detached' });
     await page.reload();
-    await page.waitForFunction(() => document.querySelectorAll('.card').length === 3);
+    await until(page, () => document.querySelectorAll('.card').length === 3);
     await page.locator(`.card[aria-label^="${key}-2 "]`).click();
     await page.waitForSelector('dialog[open] .comment-body');
     check((await page.locator('dialog[open] .comment-body').innerText()).includes('Listo'), `${tag}: the comment survives a reload`);
@@ -154,7 +155,7 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
     check((await watcherCount()) === '0 observando', `${tag}: the issue starts with no watchers (${await watcherCount()})`);
     check((await watchButton('Observar').getAttribute('aria-pressed')) === 'false', `${tag}: the toggle offers «Observar»`);
     await watchButton('Observar').click();
-    await page.waitForFunction(() => {
+    await until(page, () => {
       const b = document.querySelector('dialog[open] .issue-watchers button');
       return b && b.textContent.trim() === 'Dejar de observar' && b.getAttribute('aria-pressed') === 'true' && !b.disabled;
     });
@@ -163,7 +164,7 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
     await page.keyboard.press('Escape');
     await page.waitForSelector('dialog[open]', { state: 'detached' });
     await page.reload();
-    await page.waitForFunction(() => document.querySelectorAll('.card').length === 3);
+    await until(page, () => document.querySelectorAll('.card').length === 3);
     await page.locator(`.card[aria-label^="${key}-2 "]`).click();
     await page.waitForSelector('dialog[open] .watcher-count');
     check((await watcherCount()) === '1 observando', `${tag}: the watcher survives a reload`);
@@ -179,7 +180,7 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
     await page.screenshot({ path: `${OUT}/issues-history-${tag}.png` });
     // Unwatch, so the next pass starts from no watchers.
     await watchButton('Dejar de observar').click();
-    await page.waitForFunction(() => {
+    await until(page, () => {
       const b = document.querySelector('dialog[open] .issue-watchers button');
       return b && b.textContent.trim() === 'Observar' && !b.disabled;
     });
@@ -204,10 +205,10 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
     await page.screenshot({ path: `${OUT}/issues-delete-${tag}.png` });
     await page.getByRole('button', { name: 'Sí, eliminar' }).click();
     await page.waitForSelector('dialog[open]', { state: 'detached' });
-    await page.waitForFunction(() => document.querySelectorAll('.card').length === 2);
+    await until(page, () => document.querySelectorAll('.card').length === 2);
     check(JSON.stringify(await cards(page, 'Por hacer')) === JSON.stringify([`${key}-1`]), `${tag}: the deleted card is gone`);
     await page.reload();
-    await page.waitForFunction(() => document.querySelectorAll('.card').length === 2);
+    await until(page, () => document.querySelectorAll('.card').length === 2);
     check(true, `${tag}: the deletion survives a reload`);
     check(errors.length === 0, `${tag}: no errors on the page ${errors.join(' | ')}`);
     await context.close();

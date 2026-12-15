@@ -29,6 +29,7 @@
 // The stories it walks, read by `apps/web/tests/mvp_traceability.rs` (D58):
 // Covers: E5-1, E5-4, E6-1
 const { chromium } = require('playwright');
+const { until } = require('./until');
 
 const BASE = 'http://127.0.0.1:8080';
 const OUT = process.argv[2] || '.';
@@ -37,7 +38,7 @@ const check = (ok, what) => { if (!ok) failures.push(what); console.log(`${ok ? 
 
 // Waits until no change of the board is on its way.
 async function settled(page) {
-  await page.waitForFunction(() => !document.querySelector('.grip:disabled'));
+  await until(page, () => !document.querySelector('.grip:disabled'));
   await page.waitForLoadState('networkidle');
 }
 
@@ -52,13 +53,13 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // Waits until the cards are not waiting for the server and the board is quiet.
 async function cardsSettled(page) {
-  await page.waitForFunction(() => !document.querySelector('.card.waiting') && !document.querySelector('.kanban.dragging'));
+  await until(page, () => !document.querySelector('.card.waiting') && !document.querySelector('.kanban.dragging'));
   await page.waitForLoadState('networkidle');
 }
 
 async function reloaded(page, count) {
   await page.reload();
-  await page.waitForFunction((n) => document.querySelectorAll('.card').length === n, count);
+  await until(page, (n) => document.querySelectorAll('.card').length === n, count);
 }
 
 // A mouse drag: press on `card`, move past the slop, then to `to`. It leaves
@@ -194,7 +195,7 @@ async function inViewport(page, selector, tag) {
     await page.screenshot({ path: `${OUT}/${tag}-menu.png` });
     // From the keyboard: «Mover a la derecha».
     await page.locator('#column-menu [role=menuitem]', { hasText: 'Mover a la derecha' }).click();
-    await page.waitForFunction(() => document.querySelectorAll('.kcol[data-status] h3')[2]?.textContent === 'En curso');
+    await until(page, () => document.querySelectorAll('.kcol[data-status] h3')[2]?.textContent === 'En curso');
     check(JSON.stringify(await names(page)) === JSON.stringify(['Por hacer', 'Hecho', 'En curso']), `${tag}: «Mover a la derecha» moves the column`);
     await settled(page);
 
@@ -231,7 +232,7 @@ async function inViewport(page, selector, tag) {
         fire('pointerup', target.x + 100, target.y + 100);
       });
     }
-    await page.waitForFunction(() => document.querySelectorAll('.kcol[data-status] h3')[1]?.textContent === 'En curso', null, { timeout: 5000 }).catch(() => {});
+    await until(page, () => document.querySelectorAll('.kcol[data-status] h3')[1]?.textContent === 'En curso', null, { timeout: 5000 }).catch(() => {});
     check(JSON.stringify(await names(page)) === JSON.stringify(['Por hacer', 'En curso', 'Hecho']), `${tag}: dragging a column moves it`);
     await settled(page);
     r = await context.request.get(`${BASE}/api/v1/organizations/${org}/projects/${project}/workflow`);
@@ -245,7 +246,7 @@ async function inViewport(page, selector, tag) {
     await inViewport(page, '.kcol.add.is-open', tag);
     await page.fill('#new-status', 'En revisión');
     await page.keyboard.press('Enter');
-    await page.waitForFunction(() => [...document.querySelectorAll('.kcol[data-status] h3')].some((h) => h.textContent === 'En revisión'));
+    await until(page, () => [...document.querySelectorAll('.kcol[data-status] h3')].some((h) => h.textContent === 'En revisión'));
     check(await page.inputValue('#new-status') === '', `${tag}: the form stays open and empty after adding`);
     await page.screenshot({ path: `${OUT}/${tag}-added.png` });
     // A repeated name is explained under the field.
@@ -261,7 +262,7 @@ async function inViewport(page, selector, tag) {
     await page.waitForSelector('#rename-input');
     await page.fill('#rename-input', 'Haciendo');
     await page.keyboard.press('Enter');
-    await page.waitForFunction(() => [...document.querySelectorAll('.kcol[data-status] h3')].some((h) => h.textContent === 'Haciendo'));
+    await until(page, () => [...document.querySelectorAll('.kcol[data-status] h3')].some((h) => h.textContent === 'Haciendo'));
     check((await names(page)).includes('Haciendo'), `${tag}: renaming in the header works`);
 
     // The members tab and back.
@@ -280,7 +281,7 @@ async function inViewport(page, selector, tag) {
       await page.fill('#issue-title-input', `Tarjeta ${n}`);
       await page.locator('dialog[open] button[type=submit]').click();
       await page.waitForSelector('dialog[open]', { state: 'detached' });
-      await page.waitForFunction((count) => document.querySelectorAll('.card').length === count, n);
+      await until(page, (count) => document.querySelectorAll('.card').length === count, n);
     }
     const all = [1, 2, 3, 4].map((n) => `${key}-${n}`);
     check(same(await keysOf(page, 'Por hacer'), all), `${tag}: four cards in «Por hacer» (${await keysOf(page, 'Por hacer')})`);
@@ -382,7 +383,7 @@ async function inViewport(page, selector, tag) {
     check(todo.length === 3, `${tag}: three cards left in «Por hacer» (${todo})`);
     const disabled = (id) => page.locator(id).getAttribute('aria-disabled').then((v) => v === 'true');
     const panelMoved = async () => {
-      await page.waitForFunction(() => !document.querySelector('dialog[open] [aria-busy=true]') && !document.querySelector('.card.waiting'));
+      await until(page, () => !document.querySelector('dialog[open] [aria-busy=true]') && !document.querySelector('.card.waiting'));
       await page.waitForLoadState('networkidle');
     };
     await cardOf(todo[0]).click();
@@ -466,7 +467,7 @@ async function inViewport(page, selector, tag) {
     check(!(await startDialog.locator('.sprint-dates').innerText()).includes('2026-12-01'), `${tag}: start confirmation formats the dates like the list`);
     await startDialog.getByRole('button', { name: 'Iniciar sprint' }).click();
     await page.waitForSelector('dialog[open] #sprint-start-title', { state: 'detached' });
-    await page.waitForFunction((name) => [...document.querySelectorAll('.sprint-card')].some((card) =>
+    await until(page, (name) => [...document.querySelectorAll('.sprint-card')].some((card) =>
       card.querySelector('h3')?.textContent === name && card.querySelector('.sprint-state')?.textContent === 'Activo'), `${key} Sprint editado`);
     check((await editedSprint.locator('.sprint-state').innerText()) === 'Activo', `${tag}: the started sprint is active`);
 

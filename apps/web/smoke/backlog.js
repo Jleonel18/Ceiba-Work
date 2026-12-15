@@ -27,6 +27,7 @@
 // The stories it walks, read by `apps/web/tests/mvp_traceability.rs` (D58):
 // Covers: E6-4
 const { chromium } = require('playwright');
+const { until } = require('./until');
 
 const BASE = process.env.CEIBA_SMOKE_BASE || 'http://127.0.0.1:8080';
 const OUT = process.argv[2] || '.';
@@ -45,7 +46,7 @@ async function quiet(page) {
 
 // Waits until no row waits for the server and nothing is dragged.
 async function settled(page) {
-  await page.waitForFunction(() => !document.querySelector('.backlog-row.waiting') && !document.querySelector('.backlog.dragging'));
+  await until(page, () => !document.querySelector('.backlog-row.waiting') && !document.querySelector('.backlog.dragging'));
   await quiet(page);
 }
 
@@ -230,7 +231,7 @@ async function touchDrag(page, key, ty, { hold, swipe = false }) {
   await page.waitForSelector('dialog.issue-panel', { timeout: 5000 });
   check((await page.locator('dialog.issue-panel').innerText()).includes('Medir el tiempo de carga'), 'a click opens the panel of the row');
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector('dialog.issue-panel'));
+  await until(page, () => !document.querySelector('dialog.issue-panel'));
 
   // «Subir» and «Bajar».
   const up = (key) => row(page, key).getByRole('button', { name: new RegExp(`^Subir ${key} `) });
