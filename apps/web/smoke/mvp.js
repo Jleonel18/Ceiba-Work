@@ -42,6 +42,7 @@
 // The stories it walks, read by `apps/web/tests/mvp_traceability.rs` (D58):
 // Covers: E1-1, E1-2, E1-3, E2-1, E2-2, E3-5, E4-1, E4-2, E5-4, E6-1, E6-2, E6-3, E6-4, E13-3, E13-5
 const { chromium } = require('playwright');
+const { until } = require('./until');
 
 const BASE = process.env.CEIBA_SMOKE_BASE || 'http://127.0.0.1:8080';
 const OUT = process.argv[2] || '.';
@@ -153,7 +154,7 @@ async function touchDrag(page, from, to) {
 }
 
 async function boardSettled(page) {
-  await page.waitForFunction(() => !document.querySelector('.card.waiting') && !document.querySelector('.kanban.dragging'));
+  await until(page, () => !document.querySelector('.card.waiting') && !document.querySelector('.kanban.dragging'));
   await quiet(page);
 }
 
@@ -282,7 +283,7 @@ async function walk(browser, pass) {
     await page.locator('dialog[open] button[type=submit]').click();
     await page.waitForSelector('dialog[open]', { state: 'detached' });
   }
-  await page.waitForFunction(() => document.querySelectorAll('.card').length === 4);
+  await until(page, () => document.querySelectorAll('.card').length === 4);
   await quiet(page);
   check(same(await keysOf(page, T.todo), keys), `${tag}: four issues in «${T.todo}»`);
   await noSideways(page, `${tag} board`);
@@ -393,7 +394,7 @@ async function walk(browser, pass) {
   const aim = { x: above.x + 40, y: above.y + 4 };
   if (device === 'phone') await touchDrag(page, grab, aim);
   else await mouseDrag(page, grab, aim);
-  await page.waitForFunction(() => !document.querySelector('.backlog-row.waiting') && !document.querySelector('.backlog.dragging'));
+  await until(page, () => !document.querySelector('.backlog-row.waiting') && !document.querySelector('.backlog.dragging'));
   await quiet(page);
   const reordered = [keys[3], keys[2]];
   check(same((await sections())[2], reordered), `${tag}: dragging orders the backlog (${JSON.stringify(await sections())})`);

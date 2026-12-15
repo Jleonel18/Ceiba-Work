@@ -14,7 +14,7 @@ GitHub, artificial intelligence and email are integrated as plugins.
 
 ## Status
 
-The MVP of the server is complete (sprints S1–S6): from the browser, a team signs in, creates a project, creates issues and moves them across a board within a sprint. Next comes local mode on the desktop (S7). Stories and sprints are in [docs/user-stories.md](docs/user-stories.md); the design is in `docs/`.
+The MVP is complete (sprints S1–S7): a team can complete the server journey from the browser, and one person can work locally on the desktop with SQLite (walked through by hand on macOS; Linux and Windows are pending, D63). Stories and sprints are in [docs/user-stories.md](docs/user-stories.md); the design is in `docs/`.
 
 ## Running the server
 

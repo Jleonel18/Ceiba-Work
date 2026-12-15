@@ -10,6 +10,12 @@ mod hasher;
 mod ports;
 mod web;
 
+#[cfg(feature = "sqlite")]
+pub mod local;
+
+#[cfg(feature = "sqlite")]
+pub use local::local_router;
+
 pub use delivery::{DELIVERY_INTERVAL, ReportingHandler, spawn_event_delivery};
 pub use engine::Engine;
 pub use hasher::YieldingPasswordHasher;

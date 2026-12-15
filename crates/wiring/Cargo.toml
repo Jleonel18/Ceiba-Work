@@ -35,7 +35,7 @@ axum.workspace = true
 ceiba-wiring = { path = ".", features = ["sqlite", "postgres"] }
 serde_json.workspace = true
 tempfile.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net", "signal"] }
 tower.workspace = true
 
 # The dev-dependency on this crate above turns both engines on for every
@@ -49,4 +49,9 @@ required-features = ["sqlite", "postgres"]
 [[test]]
 name = "sqlite_local_mvp"
 path = "tests/sqlite_local_mvp.rs"
+required-features = ["sqlite"]
+
+[[example]]
+name = "local_desktop"
+path = "examples/local_desktop.rs"
 required-features = ["sqlite"]

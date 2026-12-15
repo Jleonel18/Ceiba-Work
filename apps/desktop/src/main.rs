@@ -43,12 +43,6 @@ fn run() -> Result<(), Box<dyn Error>> {
             let router = state.router.clone();
             let hook = Arc::clone(&state.hook);
             drop(tauri::async_runtime::spawn(async move {
-                // The diagnostic of the probe (D63), only in debug builds.
-                #[cfg(debug_assertions)]
-                eprintln!(
-                    "ceiba-desktop: request Origin: {}",
-                    request_origin(&request)
-                );
                 let response = bridge::handle(router, request, &hook).await;
                 responder.respond(response);
             }));
@@ -205,17 +199,6 @@ fn open_outside(url: &Url, on_error: &InternalErrorHook) {
         // Waited for apart, so it leaves no zombie process behind.
         Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
         Err(error) => on_error(&format!("opening {url}: {error}")),
-    }
-}
-
-#[cfg(debug_assertions)]
-fn request_origin(request: &http::Request<Vec<u8>>) -> String {
-    match request.headers().get(http::header::ORIGIN) {
-        Some(value) => match value.to_str() {
-            Ok(origin) => origin.to_owned(),
-            Err(_) => format!("{value:?}"),
-        },
-        None => "<absent>".to_owned(),
     }
 }
 

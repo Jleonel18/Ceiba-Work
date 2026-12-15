@@ -95,7 +95,7 @@ cargo test -p ceiba-http --test bdd
 
 ## Smoke tests and traceability
 
-What the scenarios don't see (that the page doesn't scroll sideways on a phone, dragging with the mouse or with a finger, the real server on PostgreSQL) is checked by the smoke tests in `apps/web/smoke/`, with Playwright, against the built interface (decisions D34 and D58). Each one founds its own organization, so it needs a new, empty database:
+What the scenarios don't see (that the page doesn't scroll sideways on a phone, dragging with the mouse or with a finger, the real server on PostgreSQL) is checked by the smoke tests in `apps/web/smoke/`, with Playwright, against the built interface (decisions D34 and D58). The server-backed tests found their own organization, so each needs a new, empty database:
 
 ```bash
 (cd apps/web && trunk build)
@@ -110,9 +110,20 @@ CEIBA_DATABASE_URL=postgres://ceiba:ceiba@localhost:54329/<new database> CEIBA_L
 node apps/web/smoke/mvp.js <folder for the screenshots>
 ```
 
+The local-mode smoke starts its own loopback-only process and a fresh SQLite workspace for each pass; it does not need the server or PostgreSQL:
+
+```bash
+cargo build -p ceiba-wiring --example local_desktop
+```
+
+```bash
+node apps/web/smoke/local.js <folder for the screenshots>
+```
+
 | Test         | What it walks through                                                                                                                                     |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `mvp.js`     | The MVP through the interface only, in Spanish and English, on desktop and phone; founding and the second person, only in Spanish and on desktop (E13-3). |
+| `local.js`   | Local desktop mode: first launch, project, issues, sprint, drag, server-only routes and persistence through process restart, in Spanish and English (E13-1). |
 | `cuentas.js` | Accounts, organization, members and project code (E1, E3, E13-5).                                                                                         |
 | `issues.js`  | Creating, moving, commenting on, watching and deleting issues (E4).                                                                                       |
 | `board.js`   | The board: columns, dragged cards, sprints (E5-1, E5-4, E6-1).                                                                                            |
@@ -121,9 +132,9 @@ node apps/web/smoke/mvp.js <folder for the screenshots>
 
 `mvp.js` also walks the MVP with the interface and the API deployed apart, each on its own origin (D59): start them with `docker compose --profile split up -d --build` and run it with `CEIBA_SMOKE_BASE=http://localhost:8081`.
 
-Every smoke test counts as a page error anything the interface's Content-Security-Policy refuses (D61): a `style` attribute or an inline script fails it.
+Every smoke test counts as a page error anything the interface's Content-Security-Policy refuses (D61): a `style` attribute or an inline script fails it. For the same reason they wait for the page with `until` (`apps/web/smoke/until.js`) instead of `page.waitForFunction`, which evaluates its condition as a string and the policy refuses.
 
-They don't run in CI yet. What does run with `cargo test --workspace` is the traceability test (`apps/web/tests/mvp_traceability.rs`): it fails if an MVP story has no scenarios with its tag in a module, in the API or in the interface, or no smoke test that says it walks through it in the `// Covers:` line of its opening comment. When you add an MVP story, add its scenarios in each layer and its ID to the `// Covers:` line of the smoke test that walks through it.
+They don't run in CI yet. What does run with `cargo test --workspace` is the traceability test (`apps/web/tests/mvp_traceability.rs`): it covers the MVP stories from S1 through S7 (D23) and fails if a story has no scenarios with its tag in a module, in the API or in the interface, or no smoke test that says it walks through it in the `// Covers:` line of its opening comment. When you add an MVP story, add its scenarios in each layer and its ID to the `// Covers:` line of the smoke test that walks through it.
 
 ## Commits
 
@@ -168,7 +179,7 @@ Every push to `main` runs [`.github/workflows/cd.yml`](.github/workflows/cd.yml)
 
 To compile the workspace with Tauri 2 on Linux, first install `libwebkit2gtk-4.1-dev`, `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev` and `librsvg2-dev` (the [official Tauri prerequisites](https://v2.tauri.app/start/prerequisites)).
 
-The desktop app (`apps/desktop`, D63) reads the interface from disk when it starts, so build it first. A debug build finds `apps/web/dist` by itself; any other build takes the folder from `CEIBA_DESKTOP_WEB_DIR` (with the probe of the protocol, `apps/desktop/probe`):
+The desktop app (`apps/desktop`, D63) reads the interface from disk when it starts, so build it first. A debug build finds `apps/web/dist` by itself; any other build takes the folder from `CEIBA_DESKTOP_WEB_DIR`:
 
 ```bash
 (cd apps/web && trunk build --release)
@@ -178,11 +189,24 @@ The desktop app (`apps/desktop`, D63) reads the interface from disk when it star
 cargo run -p ceiba-desktop
 ```
 
-The installer carries the interface as a resource, added only when packaging (`apps/desktop/tauri.bundle.conf.json`), so compiling the workspace never needs `apps/web/dist`. It is packaged with the [Tauri CLI](https://v2.tauri.app/reference/cli/):
+The installer carries the interface as a resource, added only when packaging (`apps/desktop/tauri.bundle.conf.json`), so compiling the workspace never needs `apps/web/dist`. On macOS, generate the unsigned DMG with the [Tauri CLI](https://v2.tauri.app/reference/cli/):
 
 ```bash
-(cd apps/desktop && cargo tauri build --config tauri.bundle.conf.json)
+(cd apps/desktop && cargo tauri build --config tauri.bundle.conf.json --bundles dmg --no-sign)
 ```
+
+## The desktop, by hand
+
+Install the generated macOS DMG (or the installer for your platform), then check:
+
+1. **Install and launch.** Copy the app from the installer to the usual applications folder and open it. On macOS the app is not signed, so the first time Gatekeeper refuses it: open it with right click → Open, or allow it in System Settings → Privacy & Security → Open Anyway. Expected: the desktop window opens without a server address or sign-in.
+2. **First launch.** Enter an organization name and a username. Expected: the workspace opens and shows the empty project list; no email, password or account setup is requested.
+3. **Project work.** Create a Scrum project, two issues and a sprint; plan one issue, start the sprint and drag its card to “In progress”. Expected: the project, issues and sprint appear, and the moved card is in the destination column.
+4. **Language.** Switch the interface language. Expected: the labels change language without losing the open project or its data.
+5. **Restart.** Quit the desktop app and open it again. Expected: the project, issues, sprint and moved card are still there, and the first-launch form does not return.
+6. **SQLite file.** Open the app's data directory, named after its identifier `org.ceibawork.desktop`: `~/Library/Application Support/org.ceibawork.desktop` on macOS, `~/.local/share/org.ceibawork.desktop` on Linux and `%APPDATA%\org.ceibawork.desktop` on Windows. Check `ceiba.db` there (its layout is in [the data model](docs/data-model.md)). Expected: the workspace database is stored as that file, not in a server database.
+7. **Offline use.** Turn Wi-Fi off and open the project; create or move an issue. Expected: the local workspace remains usable without a network connection.
+8. **Single-person mode.** Look for account, organization, sign-in, project-member and join-code screens. Expected: none are offered; the workspace is local to its owner.
 
 ## Pending agreement
 

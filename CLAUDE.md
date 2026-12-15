@@ -6,7 +6,7 @@ An open source, Jira-style project and issue tracker written in Rust. Lightweigh
 
 ## Status
 
-The MVP of the server is complete (S1–S6); next comes local mode (S7, E13-1). Only the crates listed in the root `Cargo.toml` exist; do not assume another crate or command exists until you see it in the repo.
+The MVP is complete (S1–S7), including local desktop mode (E13-1). Only the crates listed in the root `Cargo.toml` exist; do not assume another crate or command exists until you see it in the repo.
 
 ## Governing documents
 
