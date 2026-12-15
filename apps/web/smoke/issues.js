@@ -102,10 +102,19 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
     const doing = await page.locator('#issue-status option', { hasText: 'En curso' }).getAttribute('value');
     // A move the server refuses: the selector goes back to the status stored.
     const toDo = await page.locator('#issue-status').inputValue();
-    await page.route('**/issues/*/status', (route) => route.fulfill({
-      status: 409, contentType: 'application/json',
-      body: JSON.stringify({ error: { code: 'status_retiring', message: 'retiring' } }),
-    }), { times: 1 });
+    // The route stays for the whole pass and lets every later move through.
+    // With `{ times: 1 }`, Playwright stops intercepting when it runs out,
+    // and a request caught at that moment (the reload of the panel that the
+    // refusal starts) could stay open for ever, so `networkidle` never came.
+    let statusRefused = false;
+    await page.route('**/issues/*/status', (route) => {
+      if (statusRefused) return route.continue();
+      statusRefused = true;
+      return route.fulfill({
+        status: 409, contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'status_retiring', message: 'retiring' } }),
+      });
+    });
     await page.selectOption('#issue-status', doing);
     await page.waitForSelector('dialog[open] .notice');
     await page.waitForLoadState('networkidle');
