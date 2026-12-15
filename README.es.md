@@ -14,7 +14,7 @@ GitHub, inteligencia artificial y correo se integran como plugins.
 
 ## Estado
 
-El MVP está completo (sprints S1–S7): un equipo puede completar el recorrido del servidor desde el navegador y una persona puede trabajar en local con SQLite en el escritorio. Las historias y los sprints están en [docs/user-stories.es.md](docs/user-stories.es.md); el diseño, en `docs/`.
+El MVP está completo (sprints S1–S7): un equipo puede completar el recorrido del servidor desde el navegador y una persona puede trabajar en local con SQLite en el escritorio (recorrido a mano en macOS; Linux y Windows están pendientes, D63). Las historias y los sprints están en [docs/user-stories.es.md](docs/user-stories.es.md); el diseño, en `docs/`.
 
 ## Arrancar el servidor
 

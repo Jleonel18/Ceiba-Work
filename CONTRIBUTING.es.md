@@ -95,7 +95,7 @@ cargo test -p ceiba-http --test bdd
 
 ## Pruebas de humo y trazabilidad
 
-Lo que los escenarios no ven (que la página no se desplace de lado en un teléfono, arrastrar con el ratón o con el dedo, el servidor real sobre PostgreSQL) lo comprueban las pruebas de humo de `apps/web/smoke/`, con Playwright, sobre la interfaz ya construida (decisiones D34 y D58). Cada una funda su propia organización, así que necesita una base nueva y vacía:
+Lo que los escenarios no ven (que la página no se desplace de lado en un teléfono, arrastrar con el ratón o con el dedo, el servidor real sobre PostgreSQL) lo comprueban las pruebas de humo de `apps/web/smoke/`, con Playwright, sobre la interfaz ya construida (decisiones D34 y D58). Las pruebas que usan el servidor fundan su propia organización, así que cada una necesita una base nueva y vacía:
 
 ```bash
 (cd apps/web && trunk build)
@@ -110,9 +110,20 @@ CEIBA_DATABASE_URL=postgres://ceiba:ceiba@localhost:54329/<base nueva> CEIBA_LIS
 node apps/web/smoke/mvp.js <carpeta para las capturas>
 ```
 
+La prueba del modo local arranca su propio proceso, limitado a loopback, y un espacio SQLite nuevo para cada pasada; no necesita servidor ni PostgreSQL:
+
+```bash
+cargo build -p ceiba-wiring --example local_desktop
+```
+
+```bash
+node apps/web/smoke/local.js <carpeta para las capturas>
+```
+
 | Prueba       | Qué recorre                                                                                                                                     |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `mvp.js`     | El MVP solo por la interfaz, en español e inglés, en ordenador y teléfono; fundar y la segunda persona, solo en español y en ordenador (E13-3). |
+| `local.js`   | El modo local del escritorio: primer arranque, proyecto, tareas, sprint, arrastre, rutas solo del servidor y persistencia al reiniciar el proceso, en español e inglés (E13-1). |
 | `cuentas.js` | Cuentas, organización, miembros y código del proyecto (E1, E3, E13-5).                                                                          |
 | `issues.js`  | Crear, mover, comentar, observar y eliminar tareas (E4).                                                                                        |
 | `board.js`   | El tablero: columnas, tarjetas arrastradas, sprints (E5-1, E5-4, E6-1).                                                                         |
@@ -123,7 +134,7 @@ node apps/web/smoke/mvp.js <carpeta para las capturas>
 
 Cada prueba de humo cuenta como error de la página cualquier cosa que rechace la Content-Security-Policy de la interfaz (D61): un atributo `style` o un script dentro de la página la hacen fallar.
 
-Todavía no corren en CI. Lo que sí corre con `cargo test --workspace` es la prueba de trazabilidad (`apps/web/tests/mvp_traceability.rs`): falla si una historia del MVP no tiene escenarios con su etiqueta en un módulo, en la API o en la interfaz, o una prueba de humo que diga que la recorre en la línea `// Covers:` de su comentario inicial. Al añadir una historia del MVP, añade sus escenarios en cada capa y su ID en la línea `// Covers:` de la prueba de humo que la recorre.
+Todavía no corren en CI. Lo que sí corre con `cargo test --workspace` es la prueba de trazabilidad (`apps/web/tests/mvp_traceability.rs`): cubre las historias del MVP de S1 a S7 (D23) y falla si una historia no tiene escenarios con su etiqueta en un módulo, en la API o en la interfaz, o una prueba de humo que diga que la recorre en la línea `// Covers:` de su comentario inicial. Al añadir una historia del MVP, añade sus escenarios en cada capa y su ID en la línea `// Covers:` de la prueba de humo que la recorre.
 
 ## Commits
 
@@ -178,11 +189,24 @@ La aplicación de escritorio (`apps/desktop`, D63) lee la interfaz del disco al 
 cargo run -p ceiba-desktop
 ```
 
-El instalador lleva la interfaz como recurso, que se añade solo al empaquetar (`apps/desktop/tauri.bundle.conf.json`), así que compilar el workspace nunca necesita `apps/web/dist`. Se empaqueta con la [CLI de Tauri](https://v2.tauri.app/reference/cli/):
+El instalador lleva la interfaz como recurso, que se añade solo al empaquetar (`apps/desktop/tauri.bundle.conf.json`), así que compilar el workspace nunca necesita `apps/web/dist`. En macOS, genera el DMG sin firmar con la [CLI de Tauri](https://v2.tauri.app/reference/cli/):
 
 ```bash
-(cd apps/desktop && cargo tauri build --config tauri.bundle.conf.json)
+(cd apps/desktop && cargo tauri build --config tauri.bundle.conf.json --bundles dmg --no-sign)
 ```
+
+## El escritorio, a mano
+
+Instala el DMG de macOS generado (o el instalador de tu sistema) y comprueba lo siguiente:
+
+1. **Instalación y apertura.** Copia la aplicación del instalador a la carpeta habitual de aplicaciones y ábrela. En macOS la aplicación no está firmada, así que la primera vez Gatekeeper la rechaza: ábrela con clic derecho → Abrir, o permítela en Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente. Resultado esperado: aparece la ventana del escritorio sin pedir la dirección de un servidor ni iniciar sesión.
+2. **Primer arranque.** Escribe un nombre de organización y un nombre de usuario. Resultado esperado: se abre el espacio local y aparece la lista vacía de proyectos; no se piden correo, contraseña ni configuración de cuenta.
+3. **Trabajo en un proyecto.** Crea un proyecto Scrum, dos tareas y un sprint; planifica una tarea, inicia el sprint y arrastra su tarjeta a «En curso». Resultado esperado: aparecen el proyecto, las tareas y el sprint, y la tarjeta queda en la columna de destino.
+4. **Idioma.** Cambia el idioma de la interfaz. Resultado esperado: cambian los textos sin perder el proyecto abierto ni sus datos.
+5. **Reinicio.** Cierra la aplicación de escritorio y vuelve a abrirla. Resultado esperado: siguen el proyecto, las tareas, el sprint y la tarjeta movida, y no vuelve el formulario del primer arranque.
+6. **Archivo SQLite.** Abre la carpeta de datos de la aplicación, con el nombre de su identificador `org.ceibawork.desktop`: `~/Library/Application Support/org.ceibawork.desktop` en macOS, `~/.local/share/org.ceibawork.desktop` en Linux y `%APPDATA%\org.ceibawork.desktop` en Windows. Comprueba que allí está `ceiba.db` (su estructura está en [el modelo de datos](docs/data-model.es.md)). Resultado esperado: la base del espacio local está en ese archivo, no en una base de datos de servidor.
+7. **Uso sin conexión.** Apaga el wifi y abre el proyecto; crea o mueve una tarea. Resultado esperado: el espacio local sigue funcionando sin conexión de red.
+8. **Modo de una persona.** Busca pantallas de cuenta, organización, inicio de sesión, miembros del proyecto y códigos para unirse. Resultado esperado: no se ofrecen; el espacio de trabajo es local a su propietario.
 
 ## Pendiente de acordar
 
