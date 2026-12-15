@@ -1,9 +1,10 @@
-//! The real implementations of the identity and projects ports the HTTP
-//! adapter calls the use cases with.
+//! The real implementations of the ports the HTTP adapter calls the use
+//! cases with.
 
-use ceiba_http::{IdentityPorts, IssuePorts, PlanningPorts, ProjectPorts, WorkflowPorts};
+use std::fmt;
 use std::sync::Arc;
 
+use ceiba_http::{IdentityPorts, IssuePorts, PlanningPorts, ProjectPorts, WorkflowPorts};
 use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublisher, StorageError};
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
@@ -15,6 +16,8 @@ use ceiba_issues::application::ports::{
 };
 use ceiba_issues::domain::IssueEvent;
 use ceiba_kernel::{SystemClock, UuidV7Generator};
+use ceiba_planning::application::ports::EventPublisher as PlanningEventPublisher;
+use ceiba_planning::domain::SprintEvent;
 use ceiba_projects::application::ports::{
     EventPublisher as ProjectsEventPublisher, StorageError as ProjectsStorageError,
 };
@@ -23,19 +26,13 @@ use ceiba_security::{
     Argon2idPasswordHasher, RandomProjectCodeGenerator, RandomSessionTokens,
     RandomTeamCodeGenerator,
 };
-use ceiba_storage_sql::postgres::{
-    PostgresAccountRepository, PostgresKnownDeviceRepository, PostgresLoginAttemptRepository,
-    PostgresOrganizationRepository, PostgresPasswordResetRepository, PostgresProjectRepository,
-    PostgresSessionRepository, PostgresStorage, PostgresWorkflowRepository, PostgresWriteBudget,
-};
-use ceiba_storage_sql::postgres::{PostgresIssueRepository, PostgresSprintRepository};
 use ceiba_workflow::application::ports::{
     EventPublisher as WorkflowEventPublisher, StorageError as WorkflowStorageError,
 };
 use ceiba_workflow::domain::WorkflowEvent;
-
 use tokio::sync::Notify;
 
+use crate::engine::Engine;
 use crate::hasher::YieldingPasswordHasher;
 
 /// Wakes the delivery of events to their subscribers (D29).
@@ -87,10 +84,10 @@ impl WorkflowEventPublisher for DeliveryWaker {
     }
 }
 
-impl ceiba_planning::application::ports::EventPublisher for DeliveryWaker {
+impl PlanningEventPublisher for DeliveryWaker {
     async fn publish(
         &self,
-        _event: ceiba_planning::domain::SprintEvent,
+        _event: SprintEvent,
     ) -> Result<(), ceiba_planning::application::ports::StorageError> {
         self.notify.notify_one();
         Ok(())
@@ -104,52 +101,34 @@ impl IssuesEventPublisher for DeliveryWaker {
     }
 }
 
-/// What projects asks of identity, over the same PostgreSQL repositories.
-type PostgresOrganizationAccess =
-    IdentityOrganizationAccess<PostgresAccountRepository, PostgresOrganizationRepository>;
-
-/// What workflow asks of projects, over the same PostgreSQL repositories.
-type PostgresWorkflowAccess =
-    ProjectsWorkflowAccess<PostgresProjectRepository, PostgresOrganizationAccess>;
-
-/// What workflow asks of issues while removing a status (D42), over the
-/// same PostgreSQL issue repository.
-type PostgresStatusRetirement = IssuesStatusRetirement<PostgresIssueRepository>;
-
-/// What issues asks of projects and of workflow (D40, D43), over the same
-/// PostgreSQL repositories.
-type PostgresIssueAccess =
-    ProjectsIssueAccess<PostgresProjectRepository, PostgresOrganizationAccess>;
-/// What planning asks of projects, over the same PostgreSQL repositories.
-type PostgresPlanningAccess =
-    ProjectsPlanningAccess<PostgresProjectRepository, PostgresOrganizationAccess>;
-type PostgresInitialStatus = WorkflowInitialStatus<PostgresWorkflowRepository>;
-type PostgresWorkflowStatus = WorkflowStatuses<PostgresWorkflowRepository>;
-/// What issues asks of planning about a sprint (D55).
-type PostgresIssueSprints = PlanningSprints<PostgresSprintRepository>;
-
-/// The server's ports: PostgreSQL, Argon2id kept off the async workers, the
-/// random source of the system and its clock.
-#[derive(Debug)]
-pub struct ServerPorts {
-    accounts: PostgresAccountRepository,
-    organizations: PostgresOrganizationRepository,
-    sessions: PostgresSessionRepository,
-    password_resets: PostgresPasswordResetRepository,
-    login_attempts: PostgresLoginAttemptRepository,
-    known_devices: PostgresKnownDeviceRepository,
-    projects: PostgresProjectRepository,
-    access: PostgresOrganizationAccess,
-    workflows: PostgresWorkflowRepository,
-    workflow_access: PostgresWorkflowAccess,
-    status_retirement: PostgresStatusRetirement,
-    issues: PostgresIssueRepository,
-    issue_access: PostgresIssueAccess,
-    sprints: PostgresSprintRepository,
-    planning_access: PostgresPlanningAccess,
-    initial_status: PostgresInitialStatus,
-    workflow_status: PostgresWorkflowStatus,
-    issue_sprints: PostgresIssueSprints,
+/// The implementations of the ports for one storage engine, together with
+/// Argon2id, the random source of the system and its clock.
+pub struct Ports<E: Engine> {
+    accounts: E::Accounts,
+    organizations: E::Organizations,
+    sessions: E::Sessions,
+    password_resets: E::PasswordResets,
+    login_attempts: E::LoginAttempts,
+    known_devices: E::KnownDevices,
+    projects: E::Projects,
+    access: IdentityOrganizationAccess<E::Accounts, E::Organizations>,
+    workflows: E::Workflows,
+    workflow_access: ProjectsWorkflowAccess<
+        E::Projects,
+        IdentityOrganizationAccess<E::Accounts, E::Organizations>,
+    >,
+    status_retirement: IssuesStatusRetirement<E::Issues>,
+    issues: E::Issues,
+    issue_access:
+        ProjectsIssueAccess<E::Projects, IdentityOrganizationAccess<E::Accounts, E::Organizations>>,
+    sprints: E::Sprints,
+    planning_access: ProjectsPlanningAccess<
+        E::Projects,
+        IdentityOrganizationAccess<E::Accounts, E::Organizations>,
+    >,
+    initial_status: WorkflowInitialStatus<E::Workflows>,
+    workflow_status: WorkflowStatuses<E::Workflows>,
+    issue_sprints: PlanningSprints<E::Sprints>,
     hasher: YieldingPasswordHasher<Argon2idPasswordHasher>,
     tokens: RandomSessionTokens,
     team_codes: RandomTeamCodeGenerator,
@@ -157,15 +136,27 @@ pub struct ServerPorts {
     events: DeliveryWaker,
     clock: SystemClock,
     ids: UuidV7Generator<SystemClock>,
-    write_budget: PostgresWriteBudget,
+    write_budget: E::WriteBudget,
 }
 
-impl ServerPorts {
+// By hand: `Engine` does not ask its repositories for `Debug`, so the
+// fields are left out.
+impl<E: Engine> fmt::Debug for Ports<E> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Ports")
+            .field("hasher", &self.hasher)
+            .field("events", &self.events)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<E: Engine> Ports<E> {
     /// Every repository shares the pool of `storage`, except the questions
-    /// about who may write issues ([`PostgresStorage::for_writer_questions`]);
-    /// publishing an event
-    /// wakes `waker`.
-    pub fn new(storage: &PostgresStorage, waker: DeliveryWaker) -> Self {
+    /// about who may write issues ([`Engine::for_writer_questions`]);
+    /// publishing an event wakes `waker`.
+    pub fn new(storage: &E, waker: DeliveryWaker) -> Self {
+        let asking = storage.for_writer_questions();
         Self {
             accounts: storage.accounts(),
             organizations: storage.organizations(),
@@ -182,25 +173,22 @@ impl ServerPorts {
             ),
             status_retirement: IssuesStatusRetirement::new(storage.issues()),
             issues: storage.issues(),
-            // Through the pool kept for the questions about the writers:
-            // creating and editing ask again while holding the copy of the
-            // writers of the project, and the saves waiting for it may hold
-            // every connection of the main pool (D46).
-            issue_access: {
-                let asking = storage.for_writer_questions();
-                ProjectsIssueAccess::new(
-                    asking.projects(),
-                    IdentityOrganizationAccess::new(asking.accounts(), asking.organizations()),
-                )
-            },
-            initial_status: WorkflowInitialStatus::new(storage.workflows()),
-            workflow_status: WorkflowStatuses::new(storage.workflows()),
+            // Permission questions use the reserved pool: create and edit
+            // ask again while holding the writers' copy, and saves waiting
+            // for that copy may occupy every connection in the main pool
+            // (D46).
+            issue_access: ProjectsIssueAccess::new(
+                asking.projects(),
+                IdentityOrganizationAccess::new(asking.accounts(), asking.organizations()),
+            ),
             sprints: storage.sprints(),
-            issue_sprints: PlanningSprints::new(storage.sprints()),
             planning_access: ProjectsPlanningAccess::new(
                 storage.projects(),
                 IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
             ),
+            initial_status: WorkflowInitialStatus::new(storage.workflows()),
+            workflow_status: WorkflowStatuses::new(storage.workflows()),
+            issue_sprints: PlanningSprints::new(storage.sprints()),
             hasher: YieldingPasswordHasher::new(Argon2idPasswordHasher::default()),
             tokens: RandomSessionTokens,
             team_codes: RandomTeamCodeGenerator,
@@ -213,20 +201,20 @@ impl ServerPorts {
     }
 }
 
-impl IdentityPorts for ServerPorts {
-    type Accounts = PostgresAccountRepository;
-    type Organizations = PostgresOrganizationRepository;
-    type Sessions = PostgresSessionRepository;
-    type PasswordResets = PostgresPasswordResetRepository;
-    type LoginAttempts = PostgresLoginAttemptRepository;
-    type KnownDevices = PostgresKnownDeviceRepository;
+impl<E: Engine> IdentityPorts for Ports<E> {
+    type Accounts = E::Accounts;
+    type Organizations = E::Organizations;
+    type Sessions = E::Sessions;
+    type PasswordResets = E::PasswordResets;
+    type LoginAttempts = E::LoginAttempts;
+    type KnownDevices = E::KnownDevices;
     type Hasher = YieldingPasswordHasher<Argon2idPasswordHasher>;
     type Tokens = RandomSessionTokens;
     type TeamCodes = RandomTeamCodeGenerator;
     type Events = DeliveryWaker;
     type Clock = SystemClock;
     type Ids = UuidV7Generator<SystemClock>;
-    type WriteBudget = PostgresWriteBudget;
+    type WriteBudget = E::WriteBudget;
 
     fn accounts(&self) -> &Self::Accounts {
         &self.accounts
@@ -269,11 +257,9 @@ impl IdentityPorts for ServerPorts {
     }
 }
 
-impl ProjectPorts for ServerPorts {
-    type Projects = PostgresProjectRepository;
-    type Access = PostgresOrganizationAccess;
-    // The same waker as identity's: any stored event shortens the wait of
-    // the delivery (D29).
+impl<E: Engine> ProjectPorts for Ports<E> {
+    type Projects = E::Projects;
+    type Access = IdentityOrganizationAccess<E::Accounts, E::Organizations>;
     type ProjectEvents = DeliveryWaker;
     type ProjectCodes = RandomProjectCodeGenerator;
 
@@ -291,11 +277,13 @@ impl ProjectPorts for ServerPorts {
     }
 }
 
-impl WorkflowPorts for ServerPorts {
-    type Workflows = PostgresWorkflowRepository;
-    type WorkflowAccess = PostgresWorkflowAccess;
-    type StatusRetirement = PostgresStatusRetirement;
-    // The same waker: any stored event shortens the wait of the delivery.
+impl<E: Engine> WorkflowPorts for Ports<E> {
+    type Workflows = E::Workflows;
+    type WorkflowAccess = ProjectsWorkflowAccess<
+        E::Projects,
+        IdentityOrganizationAccess<E::Accounts, E::Organizations>,
+    >;
+    type StatusRetirement = IssuesStatusRetirement<E::Issues>;
     type WorkflowEvents = DeliveryWaker;
 
     fn workflows(&self) -> &Self::Workflows {
@@ -312,12 +300,13 @@ impl WorkflowPorts for ServerPorts {
     }
 }
 
-impl IssuePorts for ServerPorts {
-    type Issues = PostgresIssueRepository;
-    type IssueAccess = PostgresIssueAccess;
-    type InitialStatus = PostgresInitialStatus;
-    type WorkflowStatus = PostgresWorkflowStatus;
-    type IssueSprints = PostgresIssueSprints;
+impl<E: Engine> IssuePorts for Ports<E> {
+    type Issues = E::Issues;
+    type IssueAccess =
+        ProjectsIssueAccess<E::Projects, IdentityOrganizationAccess<E::Accounts, E::Organizations>>;
+    type InitialStatus = WorkflowInitialStatus<E::Workflows>;
+    type WorkflowStatus = WorkflowStatuses<E::Workflows>;
+    type IssueSprints = PlanningSprints<E::Sprints>;
     type IssueEvents = DeliveryWaker;
 
     fn issues(&self) -> &Self::Issues {
@@ -340,9 +329,12 @@ impl IssuePorts for ServerPorts {
     }
 }
 
-impl PlanningPorts for ServerPorts {
-    type Sprints = PostgresSprintRepository;
-    type PlanningAccess = PostgresPlanningAccess;
+impl<E: Engine> PlanningPorts for Ports<E> {
+    type Sprints = E::Sprints;
+    type PlanningAccess = ProjectsPlanningAccess<
+        E::Projects,
+        IdentityOrganizationAccess<E::Accounts, E::Organizations>,
+    >;
     type PlanningEvents = DeliveryWaker;
 
     fn sprints(&self) -> &Self::Sprints {

@@ -6,7 +6,7 @@ Gestor de proyectos y tareas open source al estilo de Jira, escrito en Rust. Liv
 
 ## Estado
 
-El MVP del servidor está completo (S1–S6); lo siguiente es el modo local (S7, E13-1). Solo existen los crates listados en el `Cargo.toml` de la raíz; no asumas que existe otro crate o comando hasta verlo en el repo.
+El MVP está completo (S1–S7), incluido el modo local de escritorio (E13-1). Solo existen los crates listados en el `Cargo.toml` de la raíz; no asumas que existe otro crate o comando hasta verlo en el repo.
 
 ## Documentos que mandan
 
@@ -29,6 +29,7 @@ Si un cambio contradice estos documentos, actualiza el documento en el mismo cam
 - **Los invariantes viven en el dominio**, en constructores y métodos de los agregados, no en los adaptadores ni en la interfaz.
 - **Todo cambio de estado emite un evento de dominio**; historial, avisos, informes, tiempo real y automatización dependen de ello.
 - **Peso:** antes de añadir una dependencia, valora su impacto en el tamaño del binario y el tiempo de compilación. Presupuesto en `docs/architecture.es.md`.
+- **Requisitos para compilar en Linux:** para compilar el workspace con Tauri 2, instala `libwebkit2gtk-4.1-dev`, `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev` y `librsvg2-dev` (consulta los [requisitos oficiales de Tauri](https://v2.tauri.app/start/prerequisites)).
 
 ## Convenciones
 

@@ -12,6 +12,7 @@ mod board;
 mod comments;
 mod drag;
 mod issues;
+mod local;
 mod screens;
 mod sprint_issues;
 mod sprints;
@@ -78,6 +79,8 @@ pub struct UiWorld {
     pub typed_key: String,
     /// What the person typed in an entry form, field by field.
     pub typed_entry: Vec<(ceiba_ui::screens::entry::EntryField, String)>,
+    /// A second window opens the local workspace after this one checks GET /server.
+    pub other_window_opens: Option<String>,
 }
 
 impl Default for UiWorld {
@@ -109,6 +112,7 @@ impl Default for UiWorld {
             typed_name: String::new(),
             typed_key: String::new(),
             typed_entry: Vec::new(),
+            other_window_opens: None,
         }
     }
 }
@@ -162,6 +166,7 @@ impl UiWorld {
                 command,
                 Command::LogIn { .. }
                     | Command::Found(..)
+                    | Command::OpenWorkspace(..)
                     | Command::Register(..)
                     | Command::CreateProject(..)
                     | Command::JoinProject(..)

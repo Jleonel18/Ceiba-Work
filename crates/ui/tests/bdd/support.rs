@@ -7,10 +7,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ceiba_ui::gateway::{
     AccountId, Gateway, GatewayError, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
-    IssueWatcher, IssuedResetCode, Me, MyOrganization, NewAccount, NewOrganization, NewProject,
-    NewSprint, OpenedProject, OrganizationId, OrganizationMember, OrganizationRole, ProjectId,
-    ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate, SessionId, SessionInfo,
-    SessionStatus, Sprint, SprintEdit, SprintState,
+    IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccount, NewOrganization,
+    NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId, OrganizationMember,
+    OrganizationRole, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
+    ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement,
@@ -29,6 +29,7 @@ pub const HISTORY_PAGE: usize = 50;
 pub enum Call {
     Server,
     Found,
+    OpenWorkspace,
     Register,
     CompleteReset,
     LogIn,
@@ -161,6 +162,10 @@ pub fn template_workflow(server: &FakeServer, language: Language) -> Workflow {
 /// repeat are tried with [`FakeServer::fail_next`].
 #[derive(Debug, Default)]
 pub struct FakeServer {
+    /// Whether this fake API runs locally inside the desktop.
+    pub local: Cell<bool>,
+    /// The local account, once the workspace has been opened.
+    pub local_account: RefCell<Option<String>>,
     pub organizations: RefCell<BTreeMap<String, OrganizationId>>,
     pub team_codes: RefCell<BTreeMap<String, String>>,
     pub accounts: RefCell<BTreeMap<String, FakeAccount>>,
@@ -383,6 +388,13 @@ impl FakeServer {
     /// The account of the session, or `invalid_session`: the session of
     /// this browser must still be active, as the server checks (E1-3).
     fn signed_in(&self) -> Result<String, GatewayError> {
+        if self.local.get() {
+            return self
+                .local_account
+                .borrow()
+                .clone()
+                .ok_or_else(|| Self::code("invalid_session"));
+        }
         let username = self
             .session
             .borrow()
@@ -538,9 +550,42 @@ fn valid_sprint_date(date: &str) -> bool {
 }
 
 impl Gateway for FakeServer {
-    async fn server_founded(&self) -> Result<bool, GatewayError> {
+    async fn server(&self) -> Result<ServerInfo, GatewayError> {
         self.enter(Call::Server)?;
-        Ok(!self.organizations.borrow().is_empty())
+        Ok(ServerInfo {
+            founded: !self.organizations.borrow().is_empty(),
+            mode: if self.local.get() {
+                Mode::Local
+            } else {
+                Mode::Server
+            },
+            open: self.local.get() && self.local_account.borrow().is_some(),
+        })
+    }
+
+    async fn open_workspace(&self, workspace: &NewWorkspace) -> Result<(), GatewayError> {
+        self.enter(Call::OpenWorkspace)?;
+        // Like `OpenLocalWorkspace`: the data first, then whether it is open.
+        if workspace.username.chars().count() < 3 {
+            return Err(Self::code("username_too_short"));
+        }
+        if workspace.organization_name.trim().is_empty() {
+            return Err(Self::code("organization_name_missing"));
+        }
+        if self.local_account.borrow().is_some() {
+            return Err(Self::code("registration_closed"));
+        }
+        self.add_organization(&workspace.organization_name);
+        self.add_account(
+            &workspace.username,
+            &workspace.organization_name,
+            DEFAULT_PASSWORD,
+        );
+        self.with_account(&workspace.username, |account| {
+            account.role = OrganizationRole::Owner;
+        });
+        *self.local_account.borrow_mut() = Some(workspace.username.clone());
+        Ok(())
     }
 
     async fn found_organization(&self, organization: &NewOrganization) -> Result<(), GatewayError> {
@@ -621,6 +666,9 @@ impl Gateway for FakeServer {
 
     async fn log_out(&self) -> Result<(), GatewayError> {
         self.enter(Call::LogOut)?;
+        if self.local.get() {
+            return Err(Self::code("not_found"));
+        }
         if let Some(current) = self.browser_session.borrow_mut().take() {
             for session in self.sessions.borrow_mut().iter_mut() {
                 if session.id == current {
@@ -634,7 +682,14 @@ impl Gateway for FakeServer {
 
     async fn me(&self) -> Result<Me, GatewayError> {
         self.enter(Call::Me)?;
-        let username = self.signed_in()?;
+        let username = if self.local.get() {
+            self.local_account
+                .borrow()
+                .clone()
+                .ok_or_else(|| Self::code("invalid_session"))?
+        } else {
+            self.signed_in()?
+        };
         let accounts = self.accounts.borrow();
         let organizations = self.organizations.borrow();
         let account = accounts
@@ -659,6 +714,9 @@ impl Gateway for FakeServer {
 
     async fn list_sessions(&self) -> Result<Vec<SessionInfo>, GatewayError> {
         self.enter(Call::ListSessions)?;
+        if self.local.get() {
+            return Err(Self::code("not_found"));
+        }
         let username = self.signed_in()?;
         let current = self.browser_session.borrow().clone();
         let mut sessions: Vec<SessionInfo> = self
@@ -682,6 +740,9 @@ impl Gateway for FakeServer {
 
     async fn close_session(&self, session: &SessionId) -> Result<(), GatewayError> {
         self.enter(Call::CloseSession)?;
+        if self.local.get() {
+            return Err(Self::code("not_found"));
+        }
         let username = self.signed_in()?;
         let mut sessions = self.sessions.borrow_mut();
         let found = sessions
@@ -694,6 +755,9 @@ impl Gateway for FakeServer {
 
     async fn change_password(&self, current: &str, new: &str) -> Result<(), GatewayError> {
         self.enter(Call::ChangePassword)?;
+        if self.local.get() {
+            return Err(Self::code("not_found"));
+        }
         let username = self.signed_in()?;
         let right = self.accounts.borrow()[&username].password == current;
         if !right {
@@ -717,6 +781,9 @@ impl Gateway for FakeServer {
         organization: &OrganizationId,
     ) -> Result<Vec<OrganizationMember>, GatewayError> {
         self.enter(Call::ListMembers)?;
+        if self.local.get() {
+            return Err(Self::code("not_found"));
+        }
         let (me, name, role) = self.acting(organization)?;
         let manages = role.manages_members();
         Ok(self
@@ -738,6 +805,9 @@ impl Gateway for FakeServer {
 
     async fn team_code(&self, organization: &OrganizationId) -> Result<String, GatewayError> {
         self.enter(Call::TeamCode)?;
+        if self.local.get() {
+            return Err(Self::code("not_found"));
+        }
         let name = self.managing(organization)?;
         Ok(self.team_codes.borrow()[&name].clone())
     }
@@ -747,6 +817,9 @@ impl Gateway for FakeServer {
         organization: &OrganizationId,
     ) -> Result<String, GatewayError> {
         self.enter(Call::RegenerateTeamCode)?;
+        if self.local.get() {
+            return Err(Self::code("not_found"));
+        }
         let name = self.managing(organization)?;
         let code = Self::generated(&self.next_team_code, "ZZZZ-YYYY-XXXX".to_owned());
         self.team_codes.borrow_mut().insert(name, code.clone());
@@ -876,6 +949,9 @@ impl Gateway for FakeServer {
         code: &str,
     ) -> Result<OpenedProject, GatewayError> {
         self.enter(Call::JoinProject)?;
+        if self.local.get() {
+            return Err(Self::code("not_found"));
+        }
         let username = self.signed_in()?;
         let name = self.organization_of(&username, organization)?;
         let wanted = normalized_code(code);
@@ -1210,6 +1286,9 @@ impl Gateway for FakeServer {
         project: &ProjectId,
     ) -> Result<Vec<ProjectMembership>, GatewayError> {
         self.enter(Call::ListProjectMembers)?;
+        if self.local.get() {
+            return Err(Self::code("not_found"));
+        }
         self.project_role(organization, project)?;
         Ok(self.with_project_id(project, |found| {
             found
@@ -1306,6 +1385,9 @@ impl Gateway for FakeServer {
         project: &ProjectId,
     ) -> Result<String, GatewayError> {
         self.enter(Call::ProjectCode)?;
+        if self.local.get() {
+            return Err(Self::code("not_found"));
+        }
         self.administering(organization, project)?;
         Ok(self.with_project_id(project, |found| {
             found
@@ -1326,6 +1408,9 @@ impl Gateway for FakeServer {
         project: &ProjectId,
     ) -> Result<String, GatewayError> {
         self.enter(Call::RegenerateProjectCode)?;
+        if self.local.get() {
+            return Err(Self::code("not_found"));
+        }
         self.administering(organization, project)?;
         let code = Self::generated(&self.next_project_code, "RRRR-TTTT-YYYY".to_owned());
         self.with_project_id(project, |found| found.code = Some(code.clone()));

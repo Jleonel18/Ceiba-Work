@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::ApiError;
 use crate::json::{JsonBody, PathParams};
 use crate::ports::IssuePorts;
-use crate::session::{self, CurrentSession};
+use crate::session::{self, Actor};
 use crate::state::AppState;
 use crate::wire;
 
@@ -86,11 +86,11 @@ pub(crate) struct IssuesResponse {
 /// `GET /organizations/{org}/projects/{project}/issues`.
 pub(crate) async fn list<P: IssuePorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project)): PathParams<(String, String)>,
 ) -> Result<([(HeaderName, String); 1], Json<IssuesResponse>), ApiError> {
     let (actor, organization, project) =
-        wire::issue_place(&organization, &project, session.account_id)?;
+        wire::issue_place(&organization, &project, actor.account_id)?;
     let ports = &*state.ports;
     let issues = ListIssues::new(ports.issues(), ports.issue_access())
         .execute(actor, organization, project)
@@ -120,12 +120,12 @@ pub(crate) struct NewIssueRequest {
 /// `POST /organizations/{org}/projects/{project}/issues`.
 pub(crate) async fn create<P: IssuePorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project)): PathParams<(String, String)>,
     JsonBody(request): JsonBody<NewIssueRequest>,
 ) -> Result<(StatusCode, [(HeaderName, String); 1], Json<IssueResponse>), ApiError> {
     let (actor, organization, project) =
-        wire::issue_place(&organization, &project, session.account_id)?;
+        wire::issue_place(&organization, &project, actor.account_id)?;
     let issue_type = wire::parse_issue_type(&request.issue_type)?;
     let parent = request.parent_id.as_deref().map(wire::parent_issue_id);
     let ports = &*state.ports;
@@ -201,12 +201,12 @@ where
 /// sets every field of the issue and answers it as it was stored.
 pub(crate) async fn edit<P: IssuePorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, issue)): PathParams<(String, String, String)>,
     JsonBody(request): JsonBody<EditIssueRequest>,
 ) -> Result<([(HeaderName, String); 1], Json<IssueResponse>), ApiError> {
     let (actor, organization, project) =
-        wire::issue_place(&organization, &project, session.account_id)?;
+        wire::issue_place(&organization, &project, actor.account_id)?;
     let issue = wire::issue_id(&issue)?;
     let priority = request
         .priority
@@ -268,7 +268,7 @@ pub(crate) struct TransitionIssueRequest {
 /// (E4-3): moves the issue and answers it as it was stored.
 pub(crate) async fn transition<P: IssuePorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, issue)): PathParams<(String, String, String)>,
     JsonBody(request): JsonBody<TransitionIssueRequest>,
 ) -> Result<([(HeaderName, String); 1], Json<IssueResponse>), ApiError> {
@@ -279,7 +279,7 @@ pub(crate) async fn transition<P: IssuePorts>(
         (None, None) => Placement::Keep,
     };
     let (actor, organization, project) =
-        wire::issue_place(&organization, &project, session.account_id)?;
+        wire::issue_place(&organization, &project, actor.account_id)?;
     let issue = wire::issue_id(&issue)?;
     let ports = &*state.ports;
     let moved = TransitionIssue::new(
@@ -322,7 +322,7 @@ pub(crate) struct RankIssueRequest {
 /// change.
 pub(crate) async fn rank<P: IssuePorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, issue)): PathParams<(String, String, String)>,
     JsonBody(request): JsonBody<RankIssueRequest>,
 ) -> Result<([(HeaderName, String); 1], Json<IssueResponse>), ApiError> {
@@ -333,7 +333,7 @@ pub(crate) async fn rank<P: IssuePorts>(
         (Some(_), Some(_)) | (None, None) => return Err(ApiError::malformed_request()),
     };
     let (actor, organization, project) =
-        wire::issue_place(&organization, &project, session.account_id)?;
+        wire::issue_place(&organization, &project, actor.account_id)?;
     let issue = wire::issue_id(&issue)?;
     let ports = &*state.ports;
     let ranked = RankIssue::new(
@@ -358,11 +358,11 @@ pub(crate) async fn rank<P: IssuePorts>(
 /// D48): deletes the issue and answers 204 without a body.
 pub(crate) async fn delete<P: IssuePorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, issue)): PathParams<(String, String, String)>,
 ) -> Result<(StatusCode, [(HeaderName, String); 1]), ApiError> {
     let (actor, organization, project) =
-        wire::issue_place(&organization, &project, session.account_id)?;
+        wire::issue_place(&organization, &project, actor.account_id)?;
     let issue = wire::issue_id(&issue)?;
     let ports = &*state.ports;
     DeleteIssue::new(

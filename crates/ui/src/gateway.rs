@@ -156,6 +156,29 @@ pub struct NewOrganization {
     pub password: String,
 }
 
+/// What `GET /server` says (D36, D63).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServerInfo {
+    pub founded: bool,
+    pub mode: Mode,
+    /// Only in local mode: whether the workspace is open. Always false on a server.
+    pub open: bool,
+}
+
+/// Where the API runs: a server, or inside the desktop (D63).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Server,
+    Local,
+}
+
+/// The first launch of the desktop (E13-1, D63).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewWorkspace {
+    pub username: String,
+    pub organization_name: String,
+}
+
 /// An account that joins with the team code (E1-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewAccount {
@@ -532,9 +555,12 @@ impl GatewayError {
 /// its futures need not be `Send`; the trait is used through generics only.
 #[allow(async_fn_in_trait)]
 pub trait Gateway {
-    /// `GET /server`: whether the server already has an organization
-    /// (D36). No session needed.
-    async fn server_founded(&self) -> Result<bool, GatewayError>;
+    /// `GET /server`: whether it has an organization, its mode and whether
+    /// the local workspace is open. No session needed.
+    async fn server(&self) -> Result<ServerInfo, GatewayError>;
+
+    /// `POST /workspace` (E13-1, D63): opens the local workspace. No session.
+    async fn open_workspace(&self, workspace: &NewWorkspace) -> Result<(), GatewayError>;
 
     /// `POST /organizations` (E1-1). It creates no session.
     async fn found_organization(&self, organization: &NewOrganization) -> Result<(), GatewayError>;

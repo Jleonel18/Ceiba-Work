@@ -6,7 +6,7 @@ An open source, Jira-style project and issue tracker written in Rust. Lightweigh
 
 ## Status
 
-The MVP of the server is complete (S1–S6); next comes local mode (S7, E13-1). Only the crates listed in the root `Cargo.toml` exist; do not assume another crate or command exists until you see it in the repo.
+The MVP is complete (S1–S7), including local desktop mode (E13-1). Only the crates listed in the root `Cargo.toml` exist; do not assume another crate or command exists until you see it in the repo.
 
 ## Governing documents
 
@@ -29,6 +29,7 @@ If a change contradicts these documents, update the document in the same change 
 - **Invariants live in the domain**, in the constructors and methods of the aggregates, not in the adapters or the interface.
 - **Every state change emits a domain event**; history, notifications, reports, real time and automation depend on it.
 - **Weight:** before adding a dependency, weigh its impact on binary size and compile time. Budget in `docs/architecture.md`.
+- **Linux build prerequisites:** to compile the workspace with Tauri 2, install `libwebkit2gtk-4.1-dev`, `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev` and `librsvg2-dev` (see the [official Tauri prerequisites](https://v2.tauri.app/start/prerequisites)).
 
 ## Conventions
 

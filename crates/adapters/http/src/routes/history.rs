@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::error::ApiError;
 use crate::json::PathParams;
 use crate::ports::IssuePorts;
-use crate::session::{self, CurrentSession};
+use crate::session::{self, Actor};
 use crate::state::AppState;
 use crate::wire;
 
@@ -167,12 +167,12 @@ fn page_asked(query: Option<&str>) -> Result<(Option<Id>, Option<usize>), ApiErr
 /// `GET /organizations/{org}/projects/{project}/issues/{issue}/history`.
 pub(crate) async fn list<P: IssuePorts>(
     State(state): State<AppState<P>>,
-    session: CurrentSession,
+    actor: Actor,
     PathParams((organization, project, issue)): PathParams<(String, String, String)>,
     RawQuery(query): RawQuery,
 ) -> Result<([(HeaderName, String); 1], Json<HistoryResponse>), ApiError> {
     let (actor, organization, project) =
-        wire::issue_place(&organization, &project, session.account_id)?;
+        wire::issue_place(&organization, &project, actor.account_id)?;
     let issue = wire::issue_id(&issue)?;
     let (after, limit) = page_asked(query.as_deref())?;
     let ports = &*state.ports;

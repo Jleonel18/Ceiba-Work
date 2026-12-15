@@ -373,7 +373,7 @@ pub async fn a_code_issued_by_a_deactivated_account_is_not_stored<R, O, A>(
         stored.id(),
         stored.username().clone(),
         stored.email().cloned(),
-        stored.password_hash().clone(),
+        stored.password_hash().cloned(),
         stored.credential_version(),
         false,
         stored.created_at(),

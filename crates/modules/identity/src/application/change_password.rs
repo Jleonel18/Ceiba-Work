@@ -151,9 +151,14 @@ where
             return Err(ChangePasswordError::InvalidSession);
         };
 
+        // The local account has no password, nor sessions to get here with
+        // (D63).
+        let Some(current_hash) = account.password_hash() else {
+            return Err(ChangePasswordError::InvalidSession);
+        };
         if !self
             .hasher
-            .verify(&command.current_password, account.password_hash())?
+            .verify(&command.current_password, current_hash)?
         {
             return Err(ChangePasswordError::WrongCurrentPassword);
         }

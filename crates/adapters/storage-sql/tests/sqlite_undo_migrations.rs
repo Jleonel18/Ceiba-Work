@@ -1,4 +1,5 @@
-//! Undoing migrations on SQLite: each one with a script (`0031_issue_closed_sprint`,
+//! Undoing migrations on SQLite: each one with a script (`0032_local_account`,
+//! `0031_issue_closed_sprint`,
 //! `0030_issue_sprint`,
 //! `0029_issue_rank`,
 //! `0028_one_active_sprint`, `0027_sprints`, `0026_write_budget`,
@@ -29,8 +30,10 @@ const ONE_ACTIVE_SPRINT: i64 = 28;
 const ISSUE_RANK: i64 = 29;
 const ISSUE_SPRINT: i64 = 30;
 const ISSUE_CLOSED_SPRINT: i64 = 31;
+const LOCAL_ACCOUNT: i64 = 32;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 11] = [
+const UNDOABLE: [i64; 12] = [
+    LOCAL_ACCOUNT,
     ISSUE_CLOSED_SPRINT,
     ISSUE_SPRINT,
     ISSUE_RANK,
@@ -236,7 +239,7 @@ async fn upgrading_to_the_ranks_keeps_the_order_by_number() {
         .await
         .unwrap();
     assert_eq!(ranks, ["0000000001i", "0000000002i", "0000000003i"]);
-    assert_eq!(latest(&pool).await, ISSUE_CLOSED_SPRINT);
+    assert_eq!(latest(&pool).await, LOCAL_ACCOUNT);
     pool.close().await;
 }
 
@@ -266,7 +269,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
     // The current release migrates it again: the fields come back empty.
     SqliteStorage::open(&path).await.unwrap().close().await;
     let pool = self::pool(&path).await;
-    assert_eq!(latest(&pool).await, ISSUE_CLOSED_SPRINT);
+    assert_eq!(latest(&pool).await, LOCAL_ACCOUNT);
     let priority: Option<String> = sqlx::query_scalar("SELECT priority FROM issue WHERE id = ?1")
         .bind(ISSUE)
         .fetch_one(&pool)
@@ -291,9 +294,12 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         SqliteStorage::undo_migration(&path, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: ISSUE_CLOSED_SPRINT
+            latest: LOCAL_ACCOUNT
         })
     );
+    SqliteStorage::undo_migration(&path, LOCAL_ACCOUNT)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ISSUE_CLOSED_SPRINT)
         .await
         .unwrap();
@@ -323,6 +329,9 @@ async fn a_migration_applied_with_another_content_is_not_undone() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
     SqliteStorage::open(&path).await.unwrap().close().await;
+    SqliteStorage::undo_migration(&path, LOCAL_ACCOUNT)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ISSUE_CLOSED_SPRINT)
         .await
         .unwrap();
@@ -375,9 +384,12 @@ async fn nothing_is_undone_while_the_app_has_the_file_open() {
         other => panic!("expected the database in use, got {other:?}"),
     }
     let check = pool(&path).await;
-    assert_eq!(latest(&check).await, ISSUE_CLOSED_SPRINT);
+    assert_eq!(latest(&check).await, LOCAL_ACCOUNT);
     check.close().await;
     app.close().await;
+    SqliteStorage::undo_migration(&path, LOCAL_ACCOUNT)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ISSUE_CLOSED_SPRINT)
         .await
         .unwrap();
@@ -432,6 +444,9 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
         .unwrap();
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, LOCAL_ACCOUNT)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ISSUE_CLOSED_SPRINT)
         .await
         .unwrap();
@@ -552,6 +567,9 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     .await;
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, LOCAL_ACCOUNT)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ISSUE_CLOSED_SPRINT)
         .await
         .unwrap();
@@ -585,4 +603,135 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
         watchers,
         [(ISSUE.to_owned(), ana.to_owned(), AT.to_owned())]
     );
+}
+
+const ANA: &str = "0193a9a0-0000-7000-8000-0000000000a1";
+const ORGANIZATION: &str = "0193a9a0-0000-7000-8000-0000000000b1";
+
+/// An account with its password and its membership of an organization: a
+/// row other tables refer to.
+async fn account_with_membership(pool: &SqlitePool) {
+    sqlx::query(
+        "INSERT INTO account (id, username, email, password_hash, credential_version, active,
+                              created_at, updated_at)
+         VALUES (?1, 'ana', 'ana@ejemplo.com', 'hash', 1, 1, ?2, ?2)",
+    )
+    .bind(ANA)
+    .bind(AT)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO organization (id, name, team_code, created_at, updated_at)
+         VALUES (?1, 'Ceiba', 'K7QM2XRD9TFA', ?2, ?2)",
+    )
+    .bind(ORGANIZATION)
+    .bind(AT)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO organization_member
+             (organization_id, account_id, role, revision, created_at, updated_at)
+         VALUES (?1, ?2, 'owner', 1, ?3, ?3)",
+    )
+    .bind(ORGANIZATION)
+    .bind(ANA)
+    .bind(AT)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Rebuilding the table of the accounts (`0032_local_account`, D63) keeps
+/// every account and what refers to it, and the references are enforced
+/// again afterwards.
+#[tokio::test(flavor = "multi_thread")]
+async fn upgrading_to_the_local_account_keeps_the_accounts_and_their_references() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    let before = pool(&path).await;
+    release_before_migration(LOCAL_ACCOUNT)
+        .run(&before)
+        .await
+        .unwrap();
+    account_with_membership(&before).await;
+    before.close().await;
+
+    SqliteStorage::open(&path).await.unwrap().close().await;
+
+    let pool = self::pool(&path).await;
+    assert_eq!(latest(&pool).await, LOCAL_ACCOUNT);
+    let owner: String = sqlx::query_scalar(
+        "SELECT a.username FROM organization_member m JOIN account a ON a.id = m.account_id
+         WHERE m.organization_id = ?1",
+    )
+    .bind(ORGANIZATION)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(owner, "ana");
+    let broken: Vec<(String,)> = sqlx::query_as("SELECT \"table\" FROM pragma_foreign_key_check")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(broken.is_empty(), "{broken:?}");
+    // The references are enforced: a member needs its account.
+    let orphan = sqlx::query(
+        "INSERT INTO organization_member
+             (organization_id, account_id, role, revision, created_at, updated_at)
+         VALUES (?1, '0193a9a0-0000-7000-8000-0000000000ff', 'member', 1, ?2, ?2)",
+    )
+    .bind(ORGANIZATION)
+    .bind(AT)
+    .execute(&pool)
+    .await;
+    assert!(orphan.is_err());
+    // And an account without a password is accepted.
+    sqlx::query(
+        "INSERT INTO account (id, username, password_hash, credential_version, active,
+                              created_at, updated_at)
+         VALUES ('0193a9a0-0000-7000-8000-0000000000a2', 'local', NULL, 1, 1, ?1, ?1)",
+    )
+    .bind(AT)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+}
+
+/// A database with the local account (a desktop's) cannot go back to the
+/// release before `0032_local_account`: nothing changes.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_local_account_cannot_be_undone() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    SqliteStorage::open(&path).await.unwrap().close().await;
+    let pool = self::pool(&path).await;
+    account_with_membership(&pool).await;
+    sqlx::query("UPDATE account SET password_hash = NULL, email = NULL WHERE id = ?1")
+        .bind(ANA)
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+
+    match SqliteStorage::undo_migration(&path, LOCAL_ACCOUNT).await {
+        Err(UndoMigrationError::Storage(_)) => {}
+        other => panic!("expected the undo refused, got {other:?}"),
+    }
+
+    let pool = self::pool(&path).await;
+    assert_eq!(latest(&pool).await, LOCAL_ACCOUNT);
+    let members: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM organization_member")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(members, 1);
+    let hash: Option<String> = sqlx::query_scalar("SELECT password_hash FROM account")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(hash, None);
+    pool.close().await;
 }

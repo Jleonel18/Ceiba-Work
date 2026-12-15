@@ -64,6 +64,7 @@ dominio  <-  aplicación (casos de uso + puertos)  <-  adaptadores  <-  apps
 - `domain` no depende de nada externo: ni `sqlx`, ni `axum`, ni `tokio`, ni `serde_json` para lógica. Solo tipos del kernel compartido.
 - `application` define los puertos de entrada (casos de uso) y de salida (repositorios, reloj, almacén de blobs, publicador de eventos).
 - Un módulo nunca importa el dominio de otro. Se comunican por **eventos de dominio** o por **puertos de consulta** que el otro módulo expone en su capa de aplicación. El módulo que pregunta declara su propio puerto con lo que necesita, y la raíz de composición lo implementa con el caso de uso de consulta del otro. Por ejemplo, `projects` pregunta si alguien puede crear proyectos en una organización por su puerto `OrganizationAccess`, que se implementa con `CheckOrganizationPermission` de `identity` (D24). Del mismo modo, los módulos que trabajan dentro de un proyecto preguntarán qué puede hacer alguien en él con `CheckProjectPermission` de `projects` (D26). Cuando un módulo necesita un dato de otro para hacer cumplir un invariante de forma atómica, no lo lee en la base del otro: guarda su propia copia, refrescada con los eventos del otro y versionada para que un aviso atrasado no pise uno nuevo, y la comprueba en su propio guardado. Lo que concede a partir de ese dato guarda también la «generación» en que lo concedió, para dejar de valer cuando el otro módulo la cambia aunque la limpieza todavía no haya llegado. Así lo hace `projects` con `OrganizationStanding` y la admisión de cada membresía (D25).
+- `ceiba-wiring` (`crates/wiring`) es la raíz de composición compartida para puertos genéricos sobre el almacenamiento, entrega de eventos y el hasher de contraseñas. Solo `apps/*` puede depender de ella; puede depender de módulos, `ceiba-integration` y adaptadores, pero los módulos y adaptadores nunca dependen de la raíz de composición.
 - Los plugins solo ven la API pública del kernel y los casos de uso; nunca los repositorios.
 
 ## Estructura del workspace (prevista)
@@ -82,6 +83,7 @@ crates/
     insights/             actividad e informes
     automation/           reglas disparador-condición-acción
   integration/            puentes entre módulos: puertos de consulta y reacciones a eventos (D30)
+  wiring/                 raíz de composición compartida, solo para apps/*: puertos genéricos y entrega de eventos (D63)
   adapters/
     storage-sql/          SQLite (modo local) y PostgreSQL (servidor), mismo esquema lógico
     security/             hash de contraseñas con Argon2id y aleatoriedad del sistema
@@ -215,17 +217,19 @@ El servidor publica los eventos de dominio por WebSocket. El cliente aplica sus 
 
 ## Interfaz
 
-Una sola interfaz en Rust compilada a WASM, usada en el navegador y dentro de la ventana de escritorio. La interfaz habla con un puerto `Gateway` que tiene dos adaptadores: llamadas directas al núcleo (escritorio local) y HTTP + WebSocket (conectado y web).
+Una sola interfaz en Rust compilada a WASM, usada en el navegador y dentro de la ventana de escritorio. La interfaz habla con un puerto `Gateway` cuyo adaptador es HTTP (+ WebSocket para el tiempo real) en todos los casos: en la web y en el escritorio conectado llama a la API del servidor; en el escritorio local llama a la misma API, ejecutada dentro de la aplicación sobre SQLite y alcanzada por un protocolo propio de Tauri, sin puerto de red (D63). La compilación de escritorio deja `CEIBA_API_URL` sin definir, así que la interfaz y la API comparten el origen de la ventana.
 
 **Decidido: Tauri 2 para el escritorio y Leptos, en modo CSR, para la interfaz (D31).** Tauri no empaqueta un navegador: usa el webview que ya trae el sistema operativo, por lo que el instalador y la memoria son una fracción de lo que pesa una app Electron. El núcleo corre nativo, no en el webview.
 
 **En la web, dos formas de servirla (D31, D59).** El servidor puede servir él mismo los archivos estáticos de la interfaz, en el mismo origen que la API (`CEIBA_WEB_DIR`). En la nube, la interfaz y la API se despliegan por separado, cada una con su imagen (`apps/web/Dockerfile`, `apps/server/Dockerfile`) y su dirección en el mismo sitio (`app.example.com`, `api.example.com`): la interfaz se construye con el origen de la API (`CEIBA_API_URL`) y el servidor da CORS a esa interfaz (`CEIBA_ALLOWED_ORIGINS`).
 
-**Objetivos de peso** (se miden en cuanto exista la primera ventana; son metas, no una condición para usar Tauri):
+**Objetivos de peso** (son metas, no una condición para usar Tauri):
 
 - instalador de escritorio ≤ 15 MB;
 - binario del servidor ≤ 25 MB;
 - arranque en frío del escritorio < 1 s.
+
+Mediciones de las partes 4 y 6 (macOS arm64): el binario `ceiba-desktop` en release, después de las correcciones de la revisión, ocupa 20.771.488 bytes antes de retirar símbolos y 15.656.648 bytes después de `strip -S -x`; 480.896 de esos bytes (332.032 sin símbolos) son `tauri-plugin-dialog`, que se mantiene para el diálogo de error al arrancar (D63). Una reconstrucción limpia de release del paquete `ceiba-desktop` tardó 17,76 segundos con las dependencias ya en caché. El DMG sin firmar anterior, construido con el icono provisional, ocupó 9.367.292 bytes. En la iteración 2 se volvió a construir el DMG sin firmar con `(cd apps/desktop && cargo tauri build --config tauri.bundle.conf.json --bundles dmg --no-sign)` y se midió el 2026-12-14: 9.388.510 bytes (por debajo de la meta de 15 MB). Desde el lanzamiento del ejecutable empaquetado hasta la primera petición API de la interfaz cargada pasaron 0,824, 0,323 y 0,311 segundos en tres arranques de procesos nuevos; el primero quedó por debajo de la meta de 1 s. Estos arranques anteriores se midieron en una misma sesión de macOS, no después de reiniciar el sistema operativo, y en la iteración 2 no se obtuvieron nuevos tiempos de arranque en frío.
 
 ## Inteligencia artificial
 
@@ -246,17 +250,18 @@ El chat integrado (E14-4) consulta el proyecto con los permisos del usuario que 
 
 ## Decisiones tomadas
 
-| #   | Decisión                                                                                                                       |
-| --- | ------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | Plugins propios compilados con contrato serializable; WASM de terceros más adelante.                                           |
-| 2   | Una interfaz WASM para web y escritorio; Tauri 2 en escritorio, Leptos en modo CSR para la interfaz (D31).                             |
-| 3   | SQLite en modo local; PostgreSQL en el servidor, autoalojado o en la nube.                                                     |
-| 4   | El navegador es solo cliente del servidor; el modo local existe solo en escritorio.                                            |
-| 5   | El owner y los admins de una organización pueden administrar cualquier proyecto de ella.                                       |
-| 6   | Motor de automatización genérico en el núcleo; los plugins aportan disparadores y acciones.                                    |
-| 7   | Un flujo por proyecto con transiciones libres; valores por defecto simples y reglas ajustables por el admin del proyecto.      |
-| 8   | IA con API key propia hoy; servicio gestionado de Ceiba como adaptador futuro.                                                 |
-| 9   | Inicio de sesión por nombre de usuario; el correo es obligatorio.                                                              |
-| 10  | Cuentas globales en el servidor y organizaciones con Owner, Admin y Member; el servidor no tiene roles en la aplicación (D22). |
-| 11  | MVP en el servidor desde el navegador, repartido en siete sprints; el modo local va después (D23).                             |
-| 12  | En la nube, la API y la interfaz web se despliegan por separado, en el mismo sitio (D59).                                      |
+| #  | Decisión                                                                                                                        |
+| -- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 1  | Plugins propios compilados con contrato serializable; WASM de terceros más adelante.                                            |
+| 2  | Una interfaz WASM para web y escritorio; Tauri 2 en escritorio, Leptos en modo CSR para la interfaz (D31).                      |
+| 3  | SQLite en modo local; PostgreSQL en el servidor, autoalojado o en la nube.                                                      |
+| 4  | El navegador es solo cliente del servidor; el modo local existe solo en escritorio.                                             |
+| 5  | El owner y los admins de una organización pueden administrar cualquier proyecto de ella.                                        |
+| 6  | Motor de automatización genérico en el núcleo; los plugins aportan disparadores y acciones.                                     |
+| 7  | Un flujo por proyecto con transiciones libres; valores por defecto simples y reglas ajustables por el admin del proyecto.       |
+| 8  | IA con API key propia hoy; servicio gestionado de Ceiba como adaptador futuro.                                                  |
+| 9  | Inicio de sesión por nombre de usuario; el correo es obligatorio.                                                               |
+| 10 | Cuentas globales en el servidor y organizaciones con Owner, Admin y Member; el servidor no tiene roles en la aplicación (D22).  |
+| 11 | MVP en el servidor desde el navegador, repartido en siete sprints; el modo local va después (D23).                              |
+| 12 | En la nube, la API y la interfaz web se despliegan por separado, en el mismo sitio (D59).                                       |
+| 13 | El modo local ejecuta la API del servidor dentro del escritorio, sobre SQLite, con una cuenta local que no inicia sesión (D63). |

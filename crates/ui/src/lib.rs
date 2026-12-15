@@ -17,7 +17,7 @@ pub mod storage;
 
 pub use app::{App, Command, Msg, Route, Screen, Session, Ticket};
 pub use clipboard::Clipboard;
-pub use gateway::Gateway;
+pub use gateway::{Gateway, Mode, NewWorkspace, ServerInfo};
 pub use language::Language;
 pub use runtime::perform;
 pub use storage::Storage;
