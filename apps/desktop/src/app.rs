@@ -1,9 +1,7 @@
-use std::sync::Arc;
-
 use axum::Router;
-use ceiba_http::{HttpConfig, InternalErrorHook};
+use ceiba_http::InternalErrorHook;
 use ceiba_storage_sql::sqlite::SqliteStorage;
-use ceiba_wiring::{DeliveryWaker, Ports, WebInterface};
+use ceiba_wiring::{DeliveryWaker, WebInterface, local_router};
 
 use crate::DESKTOP_ORIGIN;
 
@@ -14,17 +12,11 @@ pub fn desktop_router(
     interface: WebInterface,
     hook: InternalErrorHook,
 ) -> Router {
-    let api = ceiba_http::router(
-        Arc::new(Ports::<SqliteStorage>::new(storage, waker)),
-        HttpConfig {
-            allowed_origins: vec![DESKTOP_ORIGIN.to_owned()],
-            on_internal_error: hook,
-            local_mode: true,
-            ..HttpConfig::default()
-        },
-    );
-    api.layer(axum::middleware::from_fn_with_state(
+    local_router(
+        storage,
+        waker,
         interface,
-        ceiba_wiring::serve_interface,
-    ))
+        hook,
+        vec![DESKTOP_ORIGIN.to_owned()],
+    )
 }
