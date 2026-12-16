@@ -2,26 +2,27 @@ use std::error::Error;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use axum::Router;
 use ceiba_desktop::navigation::{Navigation, navigation};
 use ceiba_desktop::{app::desktop_router, bridge};
-use ceiba_http::InternalErrorHook;
 use ceiba_storage_sql::sqlite::SqliteStorage;
-use ceiba_wiring::{DeliveryWaker, WebInterface, spawn_event_delivery};
+use ceiba_wiring::{DeliveryWaker, LogFilter, WebInterface, install_logs, spawn_event_delivery};
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tokio::task::JoinHandle;
 
 struct DesktopState {
     router: Router,
-    hook: InternalErrorHook,
     storage: Mutex<Option<SqliteStorage>>,
     delivery: Mutex<Option<DeliveryTask>>,
 }
 
 struct DeliveryTask(JoinHandle<()>);
+
+/// The name the desktop gives itself in its logs (D64).
+const SERVICE_NAME: &str = "ceiba-desktop";
 
 fn main() {
     if let Err(error) = run() {
@@ -31,6 +32,9 @@ fn main() {
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
+    // The logs first, on the standard error, with the level of `CEIBA_LOG`
+    // (D64). A wrong level stops the app.
+    install_logs(LogFilter::from_environment()?)?;
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("ceiba", |context, request, responder| {
@@ -41,9 +45,8 @@ fn run() -> Result<(), Box<dyn Error>> {
                 return;
             };
             let router = state.router.clone();
-            let hook = Arc::clone(&state.hook);
             drop(tauri::async_runtime::spawn(async move {
-                let response = bridge::handle(router, request, &hook).await;
+                let response = bridge::handle(router, request).await;
                 responder.respond(response);
             }));
         })
@@ -60,6 +63,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             && let Some(state) = app.try_state::<DesktopState>()
         {
             close_state(&state);
+            tracing::info!(service.name = SERVICE_NAME, "stopped");
         }
     });
     Ok(())
@@ -71,21 +75,13 @@ fn initialize(app: &mut tauri::App) -> Result<(), Box<dyn Error>> {
     create_private_directory(&data_dir)?;
     let storage = tauri::async_runtime::block_on(SqliteStorage::open(&data_dir.join("ceiba.db")))
         .map_err(|error| io::Error::other(error.message))?;
-    let hook: InternalErrorHook =
-        Arc::new(|detail: &str| eprintln!("ceiba-desktop: internal error: {detail}"));
     let waker = DeliveryWaker::new();
     let delivery = tauri::async_runtime::block_on(async {
-        DeliveryTask(spawn_event_delivery(
-            &storage,
-            waker.clone(),
-            Arc::clone(&hook),
-        ))
+        DeliveryTask(spawn_event_delivery(&storage, waker.clone()))
     });
-    let router = desktop_router(&storage, waker, interface, Arc::clone(&hook));
-    let navigation_hook = Arc::clone(&hook);
+    let router = desktop_router(&storage, waker, interface);
     if !app.manage(DesktopState {
         router,
-        hook,
         storage: Mutex::new(Some(storage)),
         delivery: Mutex::new(Some(delivery)),
     }) {
@@ -99,7 +95,7 @@ fn initialize(app: &mut tauri::App) -> Result<(), Box<dyn Error>> {
         .on_navigation(move |url| match navigation(url) {
             Navigation::Stay => true,
             Navigation::OpenOutside => {
-                open_outside(url, &navigation_hook);
+                open_outside(url);
                 false
             }
             Navigation::Refuse => false,
@@ -111,6 +107,11 @@ fn initialize(app: &mut tauri::App) -> Result<(), Box<dyn Error>> {
     }
     #[cfg(not(debug_assertions))]
     let _ = window;
+    tracing::info!(
+        service.name = SERVICE_NAME,
+        service.version = env!("CARGO_PKG_VERSION"),
+        "started"
+    );
     Ok(())
 }
 
@@ -166,7 +167,7 @@ fn create_private_directory(path: &Path) -> Result<(), io::Error> {
 
 fn show_startup_error(app: &tauri::App, error: Box<dyn Error>) {
     let message = error.to_string();
-    eprintln!("ceiba-desktop: startup error: {message}");
+    tracing::error!(error.message = %message, "the desktop could not start");
     let app_handle = app.handle().clone();
     app.dialog()
         .message(message)
@@ -176,7 +177,7 @@ fn show_startup_error(app: &tauri::App, error: Box<dyn Error>) {
 
 /// Opens a web or mail address with the system's browser or mail app,
 /// without a shell: the address is one argument of the program.
-fn open_outside(url: &Url, on_error: &InternalErrorHook) {
+fn open_outside(url: &Url) {
     #[cfg(target_os = "macos")]
     let mut command = {
         let mut command = std::process::Command::new("open");
@@ -198,7 +199,11 @@ fn open_outside(url: &Url, on_error: &InternalErrorHook) {
     match command.spawn() {
         // Waited for apart, so it leaves no zombie process behind.
         Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
-        Err(error) => on_error(&format!("opening {url}: {error}")),
+        Err(error) => tracing::error!(
+            url.scheme = url.scheme(),
+            error.message = %error,
+            "opening an address outside failed"
+        ),
     }
 }
 

@@ -21,12 +21,14 @@ use axum::extract::Request;
 use axum::http::{StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use ceiba_http::InternalErrorHook;
 use ceiba_storage_sql::sqlite::SqliteStorage;
-use ceiba_wiring::{DeliveryWaker, WebInterface, local_router, spawn_event_delivery};
+use ceiba_wiring::{
+    DeliveryWaker, LogFilter, WebInterface, install_logs, local_router, spawn_event_delivery,
+};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    install_logs(LogFilter::from_environment()?)?;
     let data_dir = required_path("CEIBA_DATA_DIR")?;
     let web_dir = required_path("CEIBA_WEB_DIR")?;
     if !web_dir.is_dir() {
@@ -59,10 +61,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let storage = SqliteStorage::open(&data_dir.join("ceiba.db"))
         .await
         .map_err(|error| io::Error::other(error.message))?;
-    let hook: InternalErrorHook =
-        Arc::new(|detail: &str| eprintln!("local_desktop: internal error: {detail}"));
     let waker = DeliveryWaker::new();
-    let delivery = spawn_event_delivery(&storage, waker.clone(), Arc::clone(&hook));
+    let delivery = spawn_event_delivery(&storage, waker.clone());
     let interface = match WebInterface::open(&web_dir) {
         Ok(interface) => interface,
         Err(error) => {
@@ -72,7 +72,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             return Err(error.into());
         }
     };
-    let app = local_router(&storage, waker, interface, hook, Vec::new()).layer(
+    let app = local_router(&storage, waker, interface, Vec::new()).layer(
         axum::middleware::from_fn(move |request: Request, next: Next| {
             let hosts = Arc::clone(&hosts);
             async move { only_loopback_host(&hosts, request, next).await }

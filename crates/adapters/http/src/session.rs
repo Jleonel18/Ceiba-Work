@@ -13,6 +13,7 @@ use ceiba_kernel::Timestamp;
 use crate::config::HttpConfig;
 use crate::cookie;
 use crate::error::ApiError;
+use crate::observe;
 use crate::ports::IdentityPorts;
 use crate::state::AppState;
 use crate::throttle;
@@ -89,6 +90,7 @@ impl<P: IdentityPorts> FromRequestParts<AppState<P>> for Actor {
             .await
             .map_err(|error| ApiError::from(error).into_response())?
             .ok_or_else(|| ApiError::invalid_session().into_response())?;
+        observe::record_account(account_id);
         if throttle::is_write(&parts.method) {
             throttle::spend_write(state, account_id.as_id())
                 .await
@@ -142,6 +144,7 @@ async fn authenticate<P: IdentityPorts>(
     )
     .execute(token)
     .await?;
+    observe::record_account(authenticated.account_id);
     Ok(Some(CurrentSession {
         account_id: authenticated.account_id,
         session_id: authenticated.session_id,

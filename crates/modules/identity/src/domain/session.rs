@@ -39,8 +39,15 @@ impl SessionToken {
 }
 
 /// One-way hash of a [`SessionToken`]: what the storage keeps and searches.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct SessionTokenHash(String);
+
+/// Hides the hash, so it does not end up in a log by accident (D64).
+impl std::fmt::Debug for SessionTokenHash {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("SessionTokenHash(****)")
+    }
+}
 
 impl SessionTokenHash {
     pub fn new(value: impl Into<String>) -> Self {
@@ -321,6 +328,12 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn token_hash_debug_hides_the_hash() {
+        let hash = SessionTokenHash::new("a1b2c3");
+        assert_eq!(format!("{hash:?}"), "SessionTokenHash(****)");
+    }
 
     fn at(text: &str) -> Timestamp {
         Timestamp::parse_rfc3339(text).unwrap()

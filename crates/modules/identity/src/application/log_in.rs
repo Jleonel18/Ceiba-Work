@@ -37,8 +37,12 @@ pub struct LoggedIn {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LogInError {
     /// The same answer for an unknown username and a wrong password, so
-    /// nobody learns which usernames exist.
-    InvalidCredentials,
+    /// nobody learns which usernames exist. `account` is the account the
+    /// username belongs to, when there is one: only for the server's logs
+    /// (E19-1, D64), never for the answer.
+    InvalidCredentials {
+        account: Option<AccountId>,
+    },
     /// Too many attempts in a row for this username (E1-11): no password is
     /// checked until `retry_at`. The same answer whether or not an account
     /// has the username, and whether or not the password was right.
@@ -133,7 +137,7 @@ where
         // checks nothing, so there is nothing to count either.
         let Ok(username) = Username::new(&command.username) else {
             self.spend_as_long_as_a_check();
-            return Err(LogInError::InvalidCredentials);
+            return Err(LogInError::InvalidCredentials { account: None });
         };
         // With a mark, the account is needed first, to tell whether the mark
         // is one of its devices. Both lookups are made whether or not it is,
@@ -185,15 +189,23 @@ where
         };
         // A deactivated account cannot log in (E1-7), and the local account
         // has no password (D63): both answer like a wrong one, just as late.
-        let Some((account, password_hash)) = account
-            .filter(Account::is_active)
-            .and_then(|account| account.password_hash().cloned().map(|hash| (account, hash)))
+        let Some(account) = account else {
+            self.spend_as_long_as_a_check();
+            return Err(LogInError::InvalidCredentials { account: None });
+        };
+        let rejected = LogInError::InvalidCredentials {
+            account: Some(account.id()),
+        };
+        let Some(password_hash) = account
+            .password_hash()
+            .filter(|_| account.is_active())
+            .cloned()
         else {
             self.spend_as_long_as_a_check();
-            return Err(LogInError::InvalidCredentials);
+            return Err(rejected);
         };
         if !self.hasher.verify(&command.password, &password_hash)? {
-            return Err(LogInError::InvalidCredentials);
+            return Err(rejected);
         }
         // The right password starts again the count it was made under. From
         // a known device that is the device's own (reset below), never the

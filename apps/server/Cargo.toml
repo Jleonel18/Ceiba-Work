@@ -28,6 +28,8 @@ ceiba-wiring = { workspace = true, features = ["postgres"] }
 # `signal`: graceful shutdown on Ctrl-C and SIGTERM; `sync`: the wake-up of
 # the delivery of events.
 tokio = { workspace = true, features = ["net", "time", "signal", "sync"] }
+# The logs (D64); `ceiba-wiring` installs the subscriber.
+tracing.workspace = true
 
 [dev-dependencies]
 ceiba-identity = { workspace = true, features = ["testing"] }

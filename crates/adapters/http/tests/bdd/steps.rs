@@ -274,7 +274,7 @@ async fn find_account(world: &HttpWorld, username: &str) -> Option<Account> {
         .unwrap()
 }
 
-async fn account_named(world: &HttpWorld, username: &str) -> Account {
+pub(crate) async fn account_named(world: &HttpWorld, username: &str) -> Account {
     find_account(world, username)
         .await
         .unwrap_or_else(|| panic!("no account with username {username:?}"))
@@ -1261,6 +1261,11 @@ async fn storage_fails(world: &mut HttpWorld) {
     world.ports.accounts.start_failing();
 }
 
+#[given("que guardar las cuentas falla en el servidor")]
+async fn account_saves_fail(world: &mut HttpWorld) {
+    world.ports.accounts.start_failing_saves();
+}
+
 #[then("la respuesta no contiene el mensaje del fallo del almacenamiento")]
 async fn answer_hides_storage_failure(world: &mut HttpWorld) {
     let answer = last(world);
@@ -1270,12 +1275,9 @@ async fn answer_hides_storage_failure(world: &mut HttpWorld) {
         let value = value.to_str().unwrap_or_default();
         assert!(!value.contains("secret-detail"), "{value}");
     }
-    let reported = world.internal_errors.lock().unwrap().clone();
     assert!(
-        reported
-            .iter()
-            .any(|detail| detail.contains(STORAGE_FAILURE)),
-        "the failure was not reported: {reported:?}"
+        crate::logs::any_record_contains(world, STORAGE_FAILURE),
+        "the failure was not logged"
     );
 }
 
@@ -1413,6 +1415,20 @@ async fn address_tried_to_log_in(world: &mut HttpWorld, from: String, times: usi
 #[when(expr = "la dirección {string} intenta iniciar sesión como {string}")]
 async fn address_logs_in_as(world: &mut HttpWorld, from: String, username: String) {
     let call = log_in_call(&username, PASSWORD, None);
+    let answer = send(&world.app, from_address(call, address(&from))).await;
+    world.last = Some(answer);
+}
+
+#[when(
+    expr = "la dirección {string} intenta iniciar sesión como {string} con la contraseña {string}"
+)]
+async fn address_logs_in_with(
+    world: &mut HttpWorld,
+    from: String,
+    username: String,
+    password: String,
+) {
+    let call = log_in_call(&username, &password, None);
     let answer = send(&world.app, from_address(call, address(&from))).await;
     world.last = Some(answer);
 }

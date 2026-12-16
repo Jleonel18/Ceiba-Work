@@ -190,7 +190,7 @@ impl From<RegisterWithTeamCodeError> for ApiError {
 /// `From`, `?` cannot answer it without `Retry-After` by mistake.
 pub(crate) fn log_in_error(error: LogInError, now: Timestamp) -> ApiError {
     match error {
-        LogInError::InvalidCredentials => {
+        LogInError::InvalidCredentials { .. } => {
             ApiError::new(StatusCode::UNAUTHORIZED, "invalid_credentials")
         }
         LogInError::TooManyAttempts { retry_at } => ApiError::too_many_attempts(

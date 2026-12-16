@@ -33,9 +33,10 @@ expect_used = "deny"
 
 [workspace.dependencies]
 argon2 = "0.6"
-# Only HTTP/1, JSON bodies and the tokio server (`axum::serve`, used by the
-# composition root); no forms, query strings, tracing or matched paths.
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+# Only HTTP/1, JSON bodies, the tokio server (`axum::serve`, used by the
+# composition root) and the matched route, which the logs write as a
+# template (D64); no forms, query strings or axum's own tracing.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "matched-path"] }
 # The hash of the interface's own scripts for its Content-Security-Policy
 # (D61); sqlx's PostgreSQL driver already links both.
 base64 = "0.22"
@@ -68,6 +69,11 @@ time = { version = "0.3", features = ["formatting", "parsing"] }
 # one slow request never holds up the rest.
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 uuid = { version = "1", default-features = false, features = ["std", "v7"] }
+# Logs (D64). `tracing` already comes with sqlx. The subscriber only with
+# its registry and text formatter: no `env-filter` (it brings `regex`; the
+# filter is `Targets`), no colours, no `log` bridge.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "registry", "fmt"] }
 
 # The web interface (D31): client-side rendering only, compiled to WASM.
 leptos = { version = "0.8", default-features = false, features = ["csr"] }

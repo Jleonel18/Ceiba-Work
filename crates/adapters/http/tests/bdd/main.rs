@@ -10,6 +10,7 @@
 mod backlog;
 mod comments;
 mod local;
+mod logs;
 mod mvp;
 mod steps;
 mod support;
@@ -18,12 +19,13 @@ mod watchers;
 use std::collections::HashMap;
 use std::fmt;
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use axum::Router;
 use axum::http::HeaderMap;
 use ceiba_http::HttpConfig;
 use cucumber::World;
+use logs::CapturedLogs;
 use support::TestPorts;
 
 /// A browser of the scenario: a cookie jar with the session cookie it was
@@ -92,8 +94,10 @@ pub struct HttpWorld {
     /// with another limit on the same storage.
     pub config: HttpConfig,
     pub app: Router,
-    /// Details the router handed to whoever runs the server.
-    pub internal_errors: Arc<Mutex<Vec<String>>>,
+    /// What the requests of the scenario logged (E19-1).
+    pub logs: CapturedLogs,
+    /// The level the logs are captured at, as `CEIBA_LOG` would say it.
+    pub log_level: String,
     pub browsers: HashMap<String, Browser>,
     /// The answer to the last request of a step.
     pub last: Option<Answer>,
@@ -123,18 +127,17 @@ pub struct HttpWorld {
     pub history_seen: Vec<String>,
 }
 
+/// The level of the logs when the scenario does not say another, the
+/// default of `CEIBA_LOG` (D64).
+const DEFAULT_LOG_LEVEL: &str = "info";
+
 /// More password checks at once than any scenario sends.
 const UNLIMITED_PASSWORD_CHECKS: usize = 1024;
 
 impl HttpWorld {
     fn new() -> Self {
         let ports = Arc::new(TestPorts::default());
-        let internal_errors = Arc::new(Mutex::new(Vec::new()));
-        let reported = Arc::clone(&internal_errors);
         let config = HttpConfig {
-            on_internal_error: Arc::new(move |detail: &str| {
-                reported.lock().unwrap().push(detail.to_owned());
-            }),
             // The default is the machine's parallelism, so a scenario that
             // sends many logins at once would meet a different limit on
             // each machine (on 4 cores, 21 at once get `server_busy`).
@@ -143,11 +146,18 @@ impl HttpWorld {
             max_password_checks: UNLIMITED_PASSWORD_CHECKS,
             ..HttpConfig::default()
         };
+        let logs = CapturedLogs::default();
+        let log_level = DEFAULT_LOG_LEVEL.to_owned();
         Self {
-            app: ceiba_http::router(Arc::clone(&ports), config.clone()),
+            app: logs::capturing(
+                ceiba_http::router(Arc::clone(&ports), config.clone()),
+                &logs,
+                &log_level,
+            ),
             config,
             ports,
-            internal_errors,
+            logs,
+            log_level,
             browsers: HashMap::new(),
             last: None,
             simultaneous: Vec::new(),
@@ -165,7 +175,11 @@ impl HttpWorld {
     /// Rebuilds the router with `config`, on the same storage. The limits
     /// of the router start again.
     pub fn reconfigure(&mut self, config: HttpConfig) {
-        self.app = ceiba_http::router(Arc::clone(&self.ports), config.clone());
+        self.app = logs::capturing(
+            ceiba_http::router(Arc::clone(&self.ports), config.clone()),
+            &self.logs,
+            &self.log_level,
+        );
         self.config = config;
     }
 }
