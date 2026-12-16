@@ -39,6 +39,7 @@ The API is served at `http://127.0.0.1:8080/api/v1` (decision D27). Environment 
 | `CEIBA_CLIENT_IP_HEADER`    | Header with the client's address added by your proxy (`X-Forwarded-For`). Only if the server is behind that proxy. | the connection's |
 | `CEIBA_MAX_PASSWORD_CHECKS` | Passwords checked at the same time (D28).                                                                          | one per core     |
 | `CEIBA_WEB_DIR`             | Folder of the built web interface (`apps/web/dist`), which the server serves on the same origin as the API (D31).  | the API only     |
+| `CEIBA_LOG`                 | Level of the logs, overall and per module, as in `RUST_LOG`: `warn,ceiba_http=debug` (D64). Modules not named stay at the overall level, `info` if none is given. The desktop reads it too. | `info`           |
 
 An invalid value stops the server at startup with a message saying which variable is wrong.
 
