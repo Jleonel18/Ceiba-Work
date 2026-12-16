@@ -266,11 +266,18 @@ pub type TestAccess =
 pub struct FailingAccounts {
     pub inner: InMemoryAccountRepository,
     failing: AtomicBool,
+    /// Only saves fail: reads still work, so a request authenticates and
+    /// then fails (E19-1).
+    failing_saves: AtomicBool,
 }
 
 impl FailingAccounts {
     pub fn start_failing(&self) {
         self.failing.store(true, Ordering::SeqCst);
+    }
+
+    pub fn start_failing_saves(&self) {
+        self.failing_saves.store(true, Ordering::SeqCst);
     }
 
     fn check(&self) -> Result<(), StorageError> {
@@ -300,6 +307,11 @@ impl AccountRepository for FailingAccounts {
         events: &[IdentityEvent],
     ) -> Result<SaveOutcome, StorageError> {
         self.check()?;
+        if self.failing_saves.load(Ordering::SeqCst) {
+            return Err(StorageError {
+                message: STORAGE_FAILURE.to_owned(),
+            });
+        }
         self.inner.save(account, events).await
     }
 

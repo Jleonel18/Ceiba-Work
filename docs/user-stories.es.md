@@ -29,6 +29,8 @@ El MVP completo (S1–S7) se publicó como la versión [v0.1.0](https://github.c
 
 Después del MVP: las historias marcadas «—», las partes que quedan fuera y la épica E19 (registros y errores).
 
+**S8 · Registros y errores**, el primer sprint después del MVP (D64): E19-1, E19-2 y E19-3, con los errores en el formato de la RFC 9457 y los registros con `tracing`; E19-4 entra solo si sobra tiempo.
+
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
 ## Núcleo
@@ -167,9 +169,9 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 
 | ID    | Sprint | Historia                                                                                                                                                                                                                                                                                       | Hecha |
 | ----- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| E19-1 | —      | Como **quien opera el servidor**, quiero registros (logs) estructurados con niveles (error, warn, info, debug, trace), y poder cambiar el nivel general y el de cada módulo sin recompilar, para diagnosticar problemas. Los registros nunca incluyen contraseñas, tokens, códigos ni correos. |       |
-| E19-2 | —      | Como **quien opera el servidor**, quiero que cada petición lleve un identificador que aparezca en todos sus registros y en la respuesta de error, para seguir un fallo de principio a fin.                                                                                                     |       |
-| E19-3 | —      | Como **usuario**, quiero que un error me diga en mi idioma si puedo corregirlo yo (dato inválido, sin permiso, no existe, alguien lo cambió antes) o si es un fallo del sistema. Un fallo del sistema se muestra sin detalles internos y con un código para reportarlo.                        |       |
+| E19-1 | S8     | Como **quien opera el servidor**, quiero registros (logs) estructurados con niveles (error, warn, info, debug, trace), y poder cambiar el nivel general y el de cada módulo sin recompilar, para diagnosticar problemas. Los registros nunca incluyen contraseñas, tokens, códigos ni correos. | ✅    |
+| E19-2 | S8     | Como **quien opera el servidor**, quiero que cada petición lleve un identificador que aparezca en todos sus registros y en la respuesta de error, para seguir un fallo de principio a fin.                                                                                                     |       |
+| E19-3 | S8     | Como **usuario**, quiero que un error me diga en mi idioma si puedo corregirlo yo (dato inválido, sin permiso, no existe, alguien lo cambió antes) o si es un fallo del sistema. Un fallo del sistema se muestra sin detalles internos y con un código para reportarlo.                        |       |
 | E19-4 | —      | Como **quien opera el servidor**, quiero registros en JSON, métricas básicas (peticiones, tiempos de respuesta, errores) y un punto de salud, para conectarlos a mi herramienta de monitoreo y saber cuándo escalar.                                                                           |       |
 
 ## Integraciones (plug-ins)

@@ -1,14 +1,7 @@
-use std::sync::Arc;
-
 use axum::Json;
-use axum::extract::Request;
-use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
-
-use crate::config::HttpConfig;
 
 /// The one error response of the adapter: a status and a stable code,
 /// `{"error":{"code":"username_taken"}}`, with no human text. The user
@@ -25,8 +18,7 @@ pub(crate) struct ApiError {
     /// of a limit of E1-11 carries it (D28).
     retry_after: Option<u64>,
     /// What went wrong inside, for a 500 only. It never reaches the
-    /// response: [`report_internal_errors`] hands it to
-    /// [`HttpConfig::on_internal_error`].
+    /// response: the log of the request writes it (`observe`, D64).
     internal_detail: Option<String>,
 }
 
@@ -117,9 +109,14 @@ struct ErrorCode {
 }
 
 /// The detail of a 500, carried in the extensions of the response (never
-/// sent) from the handler to [`report_internal_errors`].
+/// sent) from the handler to the log of the request (`observe`).
 #[derive(Clone)]
-struct InternalErrorDetail(String);
+pub(crate) struct InternalErrorDetail(pub(crate) String);
+
+/// The stable code of an error response, carried in its extensions for the
+/// log of the request (`error.type`, D64).
+#[derive(Clone, Copy)]
+pub(crate) struct ResponseCode(pub(crate) &'static str);
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
@@ -127,6 +124,7 @@ impl IntoResponse for ApiError {
             error: ErrorCode { code: self.code },
         };
         let mut response = (self.status, Json(body)).into_response();
+        response.extensions_mut().insert(ResponseCode(self.code));
         if let Some(seconds) = self.retry_after {
             response
                 .headers_mut()
@@ -139,21 +137,6 @@ impl IntoResponse for ApiError {
         }
         response
     }
-}
-
-/// Middleware: hands the detail of every internal error to
-/// [`HttpConfig::on_internal_error`], so it reaches whoever runs the server
-/// and never the client.
-pub(crate) async fn report_internal_errors(
-    State(config): State<Arc<HttpConfig>>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let mut response = next.run(request).await;
-    if let Some(InternalErrorDetail(detail)) = response.extensions_mut().remove() {
-        (config.on_internal_error)(&detail);
-    }
-    response
 }
 
 /// Answer to a path no route has.

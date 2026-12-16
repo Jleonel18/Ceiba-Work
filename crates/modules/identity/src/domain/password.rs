@@ -47,8 +47,16 @@ fn is_symbol(character: char) -> bool {
 }
 
 /// One-way hash of a password, the only form in which it is stored.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PasswordHash(String);
+
+/// Hides the hash, which can be attacked offline, so it does not end up in
+/// a log by accident (D64).
+impl std::fmt::Debug for PasswordHash {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("PasswordHash(****)")
+    }
+}
 
 impl PasswordHash {
     pub fn new(value: impl Into<String>) -> Self {
@@ -57,5 +65,16 @@ impl PasswordHash {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hash_debug_hides_the_hash() {
+        let hash = PasswordHash::new("$argon2id$v=19$secret");
+        assert_eq!(format!("{hash:?}"), "PasswordHash(****)");
     }
 }

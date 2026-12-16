@@ -50,10 +50,14 @@ pub use config::{
 /// The server's ports use PostgreSQL, the server's only storage engine (D5).
 pub type ServerPorts = ceiba_wiring::Ports<PostgresStorage>;
 
-/// Starts shared event delivery with the server's internal-error reporter.
+/// Starts the shared event delivery on the server's storage; its failures
+/// go to the logs (D64).
 pub fn spawn_event_delivery(storage: &PostgresStorage, waker: DeliveryWaker) -> JoinHandle<()> {
-    ceiba_wiring::spawn_event_delivery(storage, waker, Arc::new(report_internal_error))
+    ceiba_wiring::spawn_event_delivery(storage, waker)
 }
+
+/// The name the server gives itself in its logs (D64).
+pub const SERVICE_NAME: &str = "ceiba-server";
 
 /// The limit per account (E1-11, D28). The housekeeping must use the same
 /// policy as `LogIn`, since it says when a record is old.
@@ -61,13 +65,6 @@ const LOGIN_THROTTLE: LoginThrottlePolicy = LoginThrottlePolicy::standard();
 
 /// How often the idle login attempts are forgotten (D28).
 pub const HOUSEKEEPING_INTERVAL: Duration = Duration::from_secs(10 * 60);
-
-/// Prints the detail of an internal error to the error output, where the
-/// operator finds it until logging exists (E19). The prefix makes it easy
-/// to grep. The client only ever sees `internal_error`.
-pub fn report_internal_error(detail: &str) {
-    eprintln!("ceiba-server: internal error: {detail}");
-}
 
 /// The adapter's configuration for this server's configuration.
 pub fn http_config(config: &ServerConfig) -> HttpConfig {
@@ -80,7 +77,6 @@ pub fn http_config(config: &ServerConfig) -> HttpConfig {
         max_password_checks: config
             .max_password_checks
             .map_or(defaults.max_password_checks, std::num::NonZeroUsize::get),
-        on_internal_error: Arc::new(report_internal_error),
         ..defaults
     }
 }
@@ -128,20 +124,20 @@ pub fn spawn_housekeeping(storage: &PostgresStorage) -> JoinHandle<()> {
                 .execute()
                 .await;
             if let Err(error) = forgotten {
-                report_internal_error(&format!(
-                    "forgetting idle login attempts failed: {}",
-                    error.message
-                ));
+                tracing::error!(
+                    error.message = %error.message,
+                    "forgetting idle login attempts failed"
+                );
             }
             // Independent of the attempts: one failing never skips the other.
             if let Err(error) = ForgetUnusedKnownDevices::new(&devices, &SystemClock)
                 .execute()
                 .await
             {
-                report_internal_error(&format!(
-                    "forgetting unused known devices failed: {}",
-                    error.message
-                ));
+                tracing::error!(
+                    error.message = %error.message,
+                    "forgetting unused known devices failed"
+                );
             }
         }
     })
@@ -248,7 +244,10 @@ pub async fn undo_migration(config: &ServerConfig, version: i64) -> Result<(), S
     PostgresStorage::undo_migration(config.database_url.expose(), version)
         .await
         .map_err(ServerError::UndoMigration)?;
+    // The answer of a command run by hand, not a log: it is written
+    // whatever the level of the logs.
     println!("ceiba-server: migration {version} undone");
+    tracing::info!(migration = version, "migration undone");
     Ok(())
 }
 
@@ -271,17 +270,17 @@ pub async fn run(config: ServerConfig) -> Result<(), ServerError> {
             error,
         })?;
     let address = listener.local_addr().map_err(ServerError::Serve)?;
-    println!("ceiba-server: listening on http://{address}");
-    if let Some(dir) = &config.web_dir {
-        println!(
-            "ceiba-server: serving the web interface from {}",
-            dir.display()
-        );
-    }
+    tracing::info!(
+        service.name = SERVICE_NAME,
+        service.version = env!("CARGO_PKG_VERSION"),
+        server.address = %address,
+        web_dir = config.web_dir.as_ref().map(|dir| tracing::field::debug(dir.display())),
+        "listening"
+    );
     let served = serve(listener, &storage, &config, shutdown_signal()).await;
     storage.close().await;
     served.map_err(ServerError::Serve)?;
-    println!("ceiba-server: stopped");
+    tracing::info!(service.name = SERVICE_NAME, "stopped");
     Ok(())
 }
 
@@ -291,7 +290,7 @@ pub async fn run(config: ServerConfig) -> Result<(), ServerError> {
 async fn shutdown_signal() {
     let ctrl_c = async {
         if let Err(error) = tokio::signal::ctrl_c().await {
-            report_internal_error(&format!("cannot listen for Ctrl-C: {error}"));
+            tracing::error!(error.message = %error, "cannot listen for Ctrl-C");
             std::future::pending::<()>().await;
         }
     };
@@ -304,7 +303,7 @@ async fn shutdown_signal() {
                 terminate.recv().await;
             }
             Err(error) => {
-                report_internal_error(&format!("cannot listen for SIGTERM: {error}"));
+                tracing::error!(error.message = %error, "cannot listen for SIGTERM");
                 std::future::pending::<()>().await;
             }
         }

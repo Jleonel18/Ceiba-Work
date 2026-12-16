@@ -11,7 +11,7 @@ use ceiba_kernel::{Clock, EventInbox, Subscription, SystemClock};
 use ceiba_projects::domain::ProjectEvent;
 use ceiba_storage_sql::postgres::PostgresStorage;
 use ceiba_storage_sql::sqlite::SqliteStorage;
-use ceiba_wiring::{DeliveryWaker, Engine, Ports, spawn_event_delivery};
+use ceiba_wiring::{DeliveryWaker, Engine, LogFilter, Ports, log_subscriber, spawn_event_delivery};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -68,6 +68,43 @@ fn both_storage_engines_use_the_same_generic_wiring() {
     assert_engine::<PostgresStorage>();
 }
 
+/// The errors the logs write, kept for the test to read: the subscriber of
+/// the whole test process, at `error` (D64).
+#[derive(Clone, Default)]
+struct LoggedErrors(Arc<Mutex<Vec<u8>>>);
+
+impl LoggedErrors {
+    fn install() -> Self {
+        let errors = Self::default();
+        let filter = LogFilter::from_variable(Some("error")).unwrap();
+        tracing::subscriber::set_global_default(log_subscriber(filter, errors.clone())).unwrap();
+        errors
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
+impl std::io::Write for LoggedErrors {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'writer> tracing_subscriber::fmt::MakeWriter<'writer> for LoggedErrors {
+    type Writer = Self;
+
+    fn make_writer(&'writer self) -> Self::Writer {
+        self.clone()
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn local_mode_composes_sqlite_http_and_event_delivery() {
     let directory = tempfile::tempdir().unwrap();
@@ -75,13 +112,8 @@ async fn local_mode_composes_sqlite_http_and_event_delivery() {
         .await
         .unwrap();
     let waker = DeliveryWaker::new();
-    let errors = Arc::new(Mutex::new(Vec::<String>::new()));
-    let reported = Arc::clone(&errors);
-    let delivery = spawn_event_delivery(
-        &storage,
-        waker.clone(),
-        Arc::new(move |detail: &str| reported.lock().unwrap().push(detail.to_owned())),
-    );
+    let errors = LoggedErrors::install();
+    let delivery = spawn_event_delivery(&storage, waker.clone());
     let app = ceiba_http::router(
         Arc::new(Ports::<SqliteStorage>::new(&storage, waker)),
         HttpConfig {
@@ -143,11 +175,8 @@ async fn local_mode_composes_sqlite_http_and_event_delivery() {
     // creating the issue does not need it, so wait for it on its own.
     wait_until_delivered(&storage, WORKFLOW_FROM_TEMPLATE).await;
     wait_until_delivered(&storage, PROJECT_WRITERS).await;
-    let reported = errors.lock().unwrap().clone();
-    assert!(
-        reported.is_empty(),
-        "delivery reported errors: {reported:?}"
-    );
+    let reported = errors.text();
+    assert!(reported.is_empty(), "delivery reported errors: {reported}");
 
     let (status, me) = send(&app, Method::GET, "/api/v1/me", None).await;
     assert_eq!(status, StatusCode::OK, "{me}");

@@ -7,6 +7,7 @@
 mod delivery;
 mod engine;
 mod hasher;
+pub mod logging;
 mod ports;
 mod web;
 
@@ -16,8 +17,9 @@ pub mod local;
 #[cfg(feature = "sqlite")]
 pub use local::local_router;
 
-pub use delivery::{DELIVERY_INTERVAL, ReportingHandler, spawn_event_delivery};
+pub use delivery::{DELIVERY_INTERVAL, ReportingHandler, StoredEvent, spawn_event_delivery};
 pub use engine::Engine;
 pub use hasher::YieldingPasswordHasher;
+pub use logging::{InvalidLogFilter, LOG_VARIABLE, LogFilter, install_logs, log_subscriber};
 pub use ports::{DeliveryWaker, Ports};
 pub use web::{WebInterface, serve_interface};

@@ -9,7 +9,6 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::Request;
 use axum::response::Response;
-use ceiba_http::InternalErrorHook;
 use http::header::{CONTENT_TYPE, HOST, HeaderValue, InvalidHeaderValue};
 use http::uri::{InvalidUriParts, PathAndQuery, Uri};
 use http::{Request as HttpRequest, Response as HttpResponse, StatusCode};
@@ -71,16 +70,12 @@ pub async fn to_http_response(response: Response) -> Result<HttpResponse<Vec<u8>
 
 /// Answers one request of the webview with the router. A request that
 /// cannot become an HTTP request is a 400; a response whose body cannot be
-/// read is a 500, reported through `on_error` like any internal error.
-pub async fn handle(
-    router: Router,
-    request: HttpRequest<Vec<u8>>,
-    on_error: &InternalErrorHook,
-) -> HttpResponse<Vec<u8>> {
+/// read is a 500, logged as an `error` like any internal error (D64).
+pub async fn handle(router: Router, request: HttpRequest<Vec<u8>>) -> HttpResponse<Vec<u8>> {
     let request = match to_axum_request(request) {
         Ok(request) => request,
         Err(error) => {
-            on_error(&format!("invalid protocol request: {error}"));
+            tracing::error!(error.message = %error, "invalid protocol request");
             return plain(StatusCode::BAD_REQUEST, "bad request");
         }
     };
@@ -91,7 +86,7 @@ pub async fn handle(
     match to_http_response(response).await {
         Ok(response) => response,
         Err(error) => {
-            on_error(&format!("reading response body: {error}"));
+            tracing::error!(error.message = %error, "reading response body failed");
             plain(StatusCode::INTERNAL_SERVER_ERROR, "internal server error")
         }
     }

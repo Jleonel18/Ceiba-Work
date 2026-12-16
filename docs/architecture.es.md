@@ -265,3 +265,4 @@ El chat integrado (E14-4) consulta el proyecto con los permisos del usuario que 
 | 11 | MVP en el servidor desde el navegador, repartido en siete sprints; el modo local va después (D23).                              |
 | 12 | En la nube, la API y la interfaz web se despliegan por separado, en el mismo sitio (D59).                                       |
 | 13 | El modo local ejecuta la API del servidor dentro del escritorio, sobre SQLite, con una cuenta local que no inicia sesión (D63). |
+| 14 | Registros con `tracing`, filtrados por `CEIBA_LOG`; errores como problem details de la RFC 9457 con identificador de petición (D64). |

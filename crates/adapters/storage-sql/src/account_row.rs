@@ -31,11 +31,12 @@ pub(crate) fn account_from_columns(
         .parse()
         .map_err(|_| storage_error(format!("stored account id {id:?} is not a UUID")))?;
     let username = Username::new(username)
-        .map_err(|_| storage_error(format!("stored username {username:?} is not valid")))?;
+        // The value is never written: it would reach the logs (D64).
+        .map_err(|_| storage_error(format!("stored username of account {id} is not valid")))?;
     let email = email
         .map(|text| {
             Email::new(text)
-                .map_err(|_| storage_error(format!("stored email {text:?} is not valid")))
+                .map_err(|_| storage_error(format!("stored email of account {id} is not valid")))
         })
         .transpose()?;
     Ok(Account::restore(

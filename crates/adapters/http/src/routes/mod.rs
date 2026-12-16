@@ -37,6 +37,7 @@ use axum::routing::{any, delete, get, post, put};
 use crate::config::HttpConfig;
 use crate::error;
 use crate::json::MAX_BODY_BYTES;
+use crate::observe;
 use crate::origin;
 use crate::ports::{IdentityPorts, IssuePorts, PlanningPorts};
 use crate::state::AppState;
@@ -80,6 +81,7 @@ pub fn router<P: PlanningPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
         )),
         config: Arc::clone(&config),
     };
+    let client_addresses = Arc::clone(&state.client_addresses);
     let api = if config.local_mode {
         open::<P>()
             .merge(local_only::<P>())
@@ -96,15 +98,15 @@ pub fn router<P: PlanningPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
         .method_not_allowed_fallback(error::method_not_allowed)
         .with_state(state)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(middleware::from_fn_with_state(
-            Arc::clone(&config),
-            error::report_internal_errors,
-        ))
-        // Outermost: a write from another site is refused before anything
-        // else runs.
+        // A write from another site is refused before anything else runs.
         .layer(middleware::from_fn_with_state(
             config,
             origin::reject_cross_site,
+        ))
+        // Outermost: every request is logged, refused ones included (D64).
+        .layer(middleware::from_fn_with_state(
+            client_addresses,
+            observe::log_requests,
         ))
 }
 

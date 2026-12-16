@@ -20,6 +20,8 @@ ceiba-workflow.workspace = true
 serde.workspace = true
 # The cap on password checks at the same time (E1-11, D28).
 tokio = { workspace = true, features = ["sync"] }
+# The logs of each request (E19-1, D64).
+tracing.workspace = true
 
 [dev-dependencies]
 ceiba-kernel = { workspace = true, features = ["testing"] }
@@ -35,6 +37,9 @@ serde_json.workspace = true
 # password check.
 tokio = { workspace = true, features = ["time"] }
 tower.workspace = true
+# Each scenario captures the logs of its own requests (E19-1, D64).
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
 # Acceptance tests (BDD). Cucumber brings its own runner, so the default
 # libtest harness is disabled for this target.
