@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "design-system-font",
+        "value": "grotesk\",system-ui,sans-serif",
+        "createdAt": "2026-12-14T14:22:44.661Z",
+        "reason": "Claude: DESIGN.md declares Schibsted Grotesk, system-ui, sans-serif; the hook misreads the quoted CSS stack in apps/web/assets/style.css"
+      }
+    ]
+  }
+}
