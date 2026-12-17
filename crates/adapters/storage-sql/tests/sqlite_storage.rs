@@ -8,12 +8,36 @@ use ceiba_identity::domain::{
     Account, AccountId, Email, IdentityEvent, Organization, OrganizationId, OrganizationName,
     PasswordHash, TeamCode, Username,
 };
-use ceiba_kernel::{Id, Timestamp};
+use ceiba_kernel::{Id, StorageHealth, Timestamp};
 use ceiba_storage_sql::sqlite::SqliteStorage;
 use std::time::Duration;
 
 fn now() -> Timestamp {
     Timestamp::parse_rfc3339("2026-11-10T15:00:00.120Z").unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn health_answers_while_the_storage_is_open() {
+    let directory = tempfile::tempdir().unwrap();
+    let storage = SqliteStorage::open(&directory.path().join("ceiba.db"))
+        .await
+        .unwrap();
+    let health = storage.health();
+
+    assert_eq!(health.check().await, Ok(()));
+    storage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn health_fails_once_the_storage_is_closed() {
+    let directory = tempfile::tempdir().unwrap();
+    let storage = SqliteStorage::open(&directory.path().join("ceiba.db"))
+        .await
+        .unwrap();
+    let health = storage.health();
+    storage.close().await;
+
+    assert!(health.check().await.is_err());
 }
 
 fn ana_registers() -> (Account, IdentityEvent) {

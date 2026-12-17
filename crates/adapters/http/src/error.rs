@@ -23,9 +23,14 @@ pub(crate) struct ApiError {
     /// Seconds to wait before retrying, sent as `Retry-After`: every answer
     /// of a limit of E1-11 carries it (D28).
     retry_after: Option<u64>,
-    /// What went wrong inside, for a 500 only. It never reaches the
+    /// What went wrong inside, for a 5xx only. It never reaches the
     /// response: the log of the request writes it (`observe`, D64).
     internal_detail: Option<String>,
+    /// Sent as `Cache-Control: no-store`: an answer about the state of this
+    /// instance right now, which no cache may keep (D65).
+    no_store: bool,
+    /// Ask the caller to authenticate with a bearer token (RFC 6750).
+    bearer_challenge: bool,
 }
 
 impl ApiError {
@@ -35,6 +40,8 @@ impl ApiError {
             code,
             retry_after: None,
             internal_detail: None,
+            no_store: false,
+            bearer_challenge: false,
         }
     }
 
@@ -48,12 +55,30 @@ impl ApiError {
         }
     }
 
+    /// Storage cannot answer the readiness probe (D65); its detail is only
+    /// for the request log, never the response.
+    pub(crate) fn storage_unavailable(detail: impl Into<String>) -> Self {
+        Self {
+            internal_detail: Some(detail.into()),
+            no_store: true,
+            ..Self::new(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable")
+        }
+    }
+
     pub(crate) fn malformed_request() -> Self {
         Self::new(StatusCode::BAD_REQUEST, "malformed_request")
     }
 
     pub(crate) fn invalid_session() -> Self {
         Self::new(StatusCode::UNAUTHORIZED, "invalid_session")
+    }
+
+    /// The caller did not present the metrics bearer token (D65).
+    pub(crate) fn invalid_metrics_token() -> Self {
+        Self {
+            bearer_challenge: true,
+            ..Self::new(StatusCode::UNAUTHORIZED, "invalid_metrics_token")
+        }
     }
 
     pub(crate) fn not_allowed() -> Self {
@@ -164,6 +189,16 @@ impl IntoResponse for ApiError {
             response
                 .headers_mut()
                 .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
+        if self.no_store {
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        }
+        if self.bearer_challenge {
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         }
         if let Some(detail) = self.internal_detail {
             response

@@ -71,9 +71,10 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 uuid = { version = "1", default-features = false, features = ["std", "v7"] }
 # Logs (D64). `tracing` already comes with sqlx. The subscriber only with
 # its registry and text formatter: no `env-filter` (it brings `regex`; the
-# filter is `Targets`), no colours, no `log` bridge.
+# filter is `Targets`), no colours, no `log` bridge. `json` is the format of
+# D65; it brings `tracing-serde`, and `serde_json` is already built.
 tracing = { version = "0.1", default-features = false, features = ["std"] }
-tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "registry", "fmt"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "registry", "fmt", "json"] }
 
 # The web interface (D31): client-side rendering only, compiled to WASM.
 leptos = { version = "0.8", default-features = false, features = ["csr"] }

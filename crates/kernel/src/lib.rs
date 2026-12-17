@@ -9,6 +9,7 @@
 mod budget;
 mod clock;
 mod events;
+mod health;
 mod id;
 mod language;
 
@@ -18,6 +19,7 @@ pub use events::{
     DEFAULT_DELIVERY_BATCH, DeliverPendingEvents, DeliveryError, DeliveryReport, EventHandler,
     EventInbox, HandlerError, PendingEvent, RetryPolicy, Subscription,
 };
+pub use health::{StorageHealth, StorageUnavailable};
 pub use id::{Id, IdGenerator, InvalidId, UuidV7Generator};
 pub use language::{Language, UnknownLanguage};
 

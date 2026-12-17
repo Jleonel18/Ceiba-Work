@@ -29,7 +29,7 @@ The complete MVP (S1–S7) was released as version [v0.1.0](https://github.com/J
 
 After the MVP: the stories marked “—”, the parts left out, and epic E19 (logs and errors).
 
-**S8 · Logs and errors**, the first sprint after the MVP (D64): E19-1, E19-2 and E19-3, with errors in the RFC 9457 format and logs with `tracing`; E19-4 enters only if time is left.
+**S8 · Logs and errors**, the first sprint after the MVP (D64): E19-1, E19-2, E19-3 and E19-4 (done), with errors in the RFC 9457 format and logs with `tracing`; E19-4 entered because time was left (D65): JSON logs, metrics and health.
 
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
@@ -172,7 +172,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | E19-1 | S8     | As **whoever runs the server**, I want structured logs with levels (error, warn, info, debug, trace), and to be able to change the overall level and each module's level without recompiling, to diagnose problems. Logs never include passwords, tokens, codes or emails.       | ✅   |
 | E19-2 | S8     | As **whoever runs the server**, I want each request to carry an identifier that appears in all its logs and in the error response, to follow a failure from start to finish.                                                                                                     | ✅   |
 | E19-3 | S8     | As a **user**, I want an error to tell me in my language whether I can fix it myself (invalid data, no permission, does not exist, someone changed it first) or whether it is a system failure. A system failure is shown without internal details and with a code to report it. | ✅   |
-| E19-4 | —      | As **whoever runs the server**, I want JSON logs, basic metrics (requests, response times, errors) and a health endpoint, to connect them to my monitoring tool and know when to scale.                                                                                          |      |
+| E19-4 | S8     | As **whoever runs the server**, I want JSON logs, basic metrics (requests, response times, errors) and a health endpoint, to connect them to my monitoring tool and know when to scale.                                                                                          | ✅   |
 
 ## Integrations (plug-ins)
 

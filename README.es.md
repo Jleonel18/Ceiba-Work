@@ -40,6 +40,8 @@ La API queda en `http://127.0.0.1:8080/api/v1` (decisión D27). Variables de ent
 | `CEIBA_MAX_PASSWORD_CHECKS` | Contraseñas que se comprueban a la vez (D28).                                                                               | una por núcleo    |
 | `CEIBA_WEB_DIR`             | Carpeta de la interfaz web ya compilada (`apps/web/dist`), que el servidor sirve en el mismo origen que la API (D31).       | solo la API       |
 | `CEIBA_LOG`                 | Nivel de los registros, general y por módulo, como en `RUST_LOG`: `warn,ceiba_http=debug` (D64). Los módulos que no se nombran siguen el nivel general, `info` si no se da. El escritorio también la lee. | `info`            |
+| `CEIBA_LOG_FORMAT`          | Formato de los registros: `text`, una línea por evento, o `json`, un objeto JSON por línea para un recolector de registros (D65). El escritorio también la lee. | `text`            |
+| `CEIBA_METRICS_TOKEN`       | Token, de al menos 32 caracteres ASCII visibles sin espacios, que tu herramienta de monitoreo envía como `Authorization: Bearer <token>` para leer `/api/v1/metrics` (D65). Un secreto en la nube. | sin métricas      |
 
 Un valor no válido detiene el servidor al arrancar con un mensaje que dice qué variable falla.
 
@@ -112,6 +114,7 @@ Lo que necesita un despliegue:
   `CEIBA_DATABASE_URL` es un secreto de la plataforma. Sin `sslmode`, el servidor usa TLS solo si la base lo ofrece y sin comprobar su certificado: basta en una red privada, no por internet.
 
 - **Detrás del balanceador de la plataforma**, `CEIBA_CLIENT_IP_HEADER=X-Forwarded-For` si el balanceador pone esa cabecera, para que los límites de inicio de sesión (D28) vean la dirección de cada cliente.
+- **Salud y monitoreo** (D65). Apunta la comprobación de salud de la plataforma a `/api/v1/health/ready`, que responde 200 solo cuando la API llega a su base de datos; un orquestador que reinicia lo que no responde usa `/api/v1/health/live`, que nunca pregunta a la base de datos. Para las métricas, define `CEIBA_METRICS_TOKEN` (un secreto, `openssl rand -hex 32`) y haz que Prometheus, Grafana Agent o el OpenTelemetry Collector lean `/api/v1/metrics` con `Authorization: Bearer <token>`: peticiones, tiempos de respuesta y errores por ruta y estado (`http_server_request_duration_seconds`) y las peticiones que se están atendiendo (`http_server_active_requests`). Cada instancia publica las suyas. Para un recolector de registros, `CEIBA_LOG_FORMAT=json`.
 
 Para probarlo en tu equipo, cada aplicación en su contenedor y en su origen, con el PostgreSQL del repositorio:
 

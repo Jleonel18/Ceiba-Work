@@ -23,12 +23,15 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use ceiba_storage_sql::sqlite::SqliteStorage;
 use ceiba_wiring::{
-    DeliveryWaker, LogFilter, WebInterface, install_logs, local_router, spawn_event_delivery,
+    DeliveryWaker, LogFilter, LogFormat, WebInterface, install_logs, local_router,
+    spawn_event_delivery,
 };
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    install_logs(LogFilter::from_environment()?)?;
+    let filter = LogFilter::from_environment()?;
+    let format = LogFormat::from_environment()?;
+    install_logs(filter, format)?;
     let data_dir = required_path("CEIBA_DATA_DIR")?;
     let web_dir = required_path("CEIBA_WEB_DIR")?;
     if !web_dir.is_dir() {

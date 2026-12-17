@@ -2,6 +2,7 @@
 
 mod account;
 mod event_inbox;
+mod health;
 mod issue;
 mod known_device;
 mod login_attempt;
@@ -24,6 +25,7 @@ use time::OffsetDateTime;
 
 pub use account::PostgresAccountRepository;
 pub use event_inbox::PostgresEventInbox;
+pub use health::PostgresStorageHealth;
 pub use issue::PostgresIssueRepository;
 pub use known_device::PostgresKnownDeviceRepository;
 pub use login_attempt::PostgresLoginAttemptRepository;
@@ -251,6 +253,11 @@ impl PostgresStorage {
     /// using this database.
     pub fn write_budget(&self) -> PostgresWriteBudget {
         PostgresWriteBudget::new(self.pool.clone())
+    }
+
+    /// Checks the main database pool without reading or writing application data (D65).
+    pub fn health(&self) -> PostgresStorageHealth {
+        PostgresStorageHealth::new(self.pool.clone())
     }
 
     /// The stored identity events and what each subscriber has handled of

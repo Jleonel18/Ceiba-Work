@@ -58,7 +58,7 @@ fn instant(text: &str) -> Timestamp {
 
 /// One request to the API, as a browser would send it.
 #[derive(Default)]
-struct Call<'a> {
+pub(crate) struct Call<'a> {
     method: Method,
     /// Below the API prefix: `/sessions`.
     path: String,
@@ -66,6 +66,7 @@ struct Call<'a> {
     /// The mark of known device the browser sends (E1-11).
     device: Option<&'a str>,
     origin: Option<&'a str>,
+    pub(crate) authorization: Option<&'a str>,
     body: Option<Value>,
     /// A body sent as it is, with a JSON content type.
     raw_body: Option<String>,
@@ -73,17 +74,22 @@ struct Call<'a> {
     address: Option<IpAddr>,
 }
 
-impl Call<'_> {
-    fn new(method: Method, path: impl Into<String>) -> Self {
+impl<'a> Call<'a> {
+    pub(crate) fn new(method: Method, path: impl Into<String>) -> Self {
         Self {
             method,
             path: path.into(),
             ..Self::default()
         }
     }
+
+    pub(crate) fn with_authorization(mut self, authorization: Option<&'a str>) -> Self {
+        self.authorization = authorization;
+        self
+    }
 }
 
-async fn send(app: &Router, call: Call<'_>) -> Answer {
+pub(crate) async fn send(app: &Router, call: Call<'_>) -> Answer {
     let mut request = Request::builder()
         .method(call.method)
         .uri(format!("{API_PREFIX}{}", call.path))
@@ -100,6 +106,9 @@ async fn send(app: &Router, call: Call<'_>) -> Answer {
     }
     if let Some(origin) = call.origin {
         request = request.header(ORIGIN, origin);
+    }
+    if let Some(authorization) = call.authorization {
+        request = request.header("authorization", authorization);
     }
     let body = match (call.body, call.raw_body) {
         (Some(body), _) => {

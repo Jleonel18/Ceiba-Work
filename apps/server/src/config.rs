@@ -11,6 +11,7 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use axum::http::HeaderName;
+use ceiba_http::MetricsToken;
 
 pub const DATABASE_URL: &str = "CEIBA_DATABASE_URL";
 pub const LISTEN: &str = "CEIBA_LISTEN";
@@ -19,6 +20,7 @@ pub const ALLOWED_ORIGINS: &str = "CEIBA_ALLOWED_ORIGINS";
 pub const CLIENT_IP_HEADER: &str = "CEIBA_CLIENT_IP_HEADER";
 pub const MAX_PASSWORD_CHECKS: &str = "CEIBA_MAX_PASSWORD_CHECKS";
 pub const WEB_DIR: &str = "CEIBA_WEB_DIR";
+pub const METRICS_TOKEN: &str = "CEIBA_METRICS_TOKEN";
 
 /// Where the server listens when `CEIBA_LISTEN` is not set: only this
 /// machine, so a fresh install is not exposed before its operator decides.
@@ -66,6 +68,9 @@ pub struct ServerConfig {
     /// from the same origin as the API (D31). Unset, the server is only the
     /// API.
     pub web_dir: Option<PathBuf>,
+    /// `CEIBA_METRICS_TOKEN`; unset or empty means the metrics route does
+    /// not exist. Its Debug implementation hides the value (D65).
+    pub metrics_token: Option<MetricsToken>,
 }
 
 /// A variable of the environment that stops the server at startup.
@@ -78,6 +83,9 @@ pub enum ConfigError {
     /// The database URL is not a PostgreSQL one. The value is not kept: it
     /// may hold a password.
     UnsupportedDatabaseUrl,
+    /// The metrics token is invalid. The value is not kept because it is a
+    /// secret.
+    InvalidMetricsToken,
     InvalidListen(String),
     InvalidInsecureCookies(String),
     InvalidAllowedOrigin(String),
@@ -96,6 +104,10 @@ impl fmt::Display for ConfigError {
             Self::UnsupportedDatabaseUrl => write!(
                 formatter,
                 "{DATABASE_URL} must be a postgres:// or postgresql:// URL"
+            ),
+            Self::InvalidMetricsToken => write!(
+                formatter,
+                "{METRICS_TOKEN} must contain at least 32 visible ASCII characters, without spaces"
             ),
             Self::InvalidListen(value) => write!(
                 formatter,
@@ -226,6 +238,10 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         },
     };
 
+    let metrics_token = var(METRICS_TOKEN)
+        .map(|value| MetricsToken::new(value).map_err(|_| ConfigError::InvalidMetricsToken))
+        .transpose()?;
+
     Ok(ServerConfig {
         database_url: DatabaseUrl(database_url),
         listen,
@@ -233,6 +249,7 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         allowed_origins,
         client_ip_header,
         max_password_checks,
+        metrics_token,
         // Whether it holds an interface is checked when the server starts.
         web_dir: var(WEB_DIR).map(PathBuf::from),
     })
@@ -272,6 +289,7 @@ mod tests {
         assert_eq!(config.client_ip_header, None);
         assert_eq!(config.max_password_checks, None);
         assert_eq!(config.web_dir, None);
+        assert_eq!(config.metrics_token, None);
     }
 
     #[test]
@@ -288,6 +306,29 @@ mod tests {
             parse(&[(DATABASE_URL, "")]),
             Err(ConfigError::MissingDatabaseUrl)
         );
+    }
+
+    #[test]
+    fn metrics_token_is_optional_validated_and_never_shown() {
+        assert_eq!(with_url(&[]).unwrap().metrics_token, None);
+        assert_eq!(
+            with_url(&[(METRICS_TOKEN, "")]).unwrap().metrics_token,
+            None
+        );
+
+        let value = "metricas-de-prueba-0123456789abcdef";
+        let config = with_url(&[(METRICS_TOKEN, value)]).unwrap();
+        assert_eq!(
+            config.metrics_token,
+            Some(MetricsToken::new(value).unwrap())
+        );
+        assert!(!format!("{config:?}").contains(value));
+
+        let invalid = "x".repeat(31);
+        let error = with_url(&[(METRICS_TOKEN, &invalid)]).unwrap_err();
+        assert_eq!(error, ConfigError::InvalidMetricsToken);
+        assert!(error.to_string().contains(METRICS_TOKEN));
+        assert!(!error.to_string().contains(&invalid));
     }
 
     #[test]

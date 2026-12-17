@@ -153,6 +153,10 @@ jobs:
         run: |
           # Docker resets the connections that arrive before the server listens.
           curl -fsS --retry 15 --retry-all-errors --retry-delay 2 http://localhost:8082/api/v1/server
+          # Ready on PostgreSQL, and no metrics without a token (D65).
+          curl -fsS -D - http://localhost:8082/api/v1/health/ready \
+            | grep -i "^content-type: application/health+json"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8082/api/v1/metrics)" = 404
           curl -fsS -o /dev/null -D - http://localhost:8082/login \
             | grep -i "^content-security-policy: .*'sha256-.*connect-src 'self';"
           # A route of the interface gets its page; a missing file is a 404.

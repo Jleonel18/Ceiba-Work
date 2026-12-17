@@ -266,3 +266,4 @@ The built-in chat (E14-4) queries the project with the permissions of the user w
 | 12 | In the cloud, the API and the web interface are deployed apart, on the same site (D59).                                        |
 | 13 | Local mode runs the server's API inside the desktop, on SQLite, with a local account that does not sign in (D63).              |
 | 14 | Logs with `tracing`, filtered by `CEIBA_LOG`; errors as RFC 9457 problem details with a request identifier (D64).              |
+| 15 | JSON logs with `CEIBA_LOG_FORMAT`, liveness and readiness probes, and Prometheus metrics behind a token (D65).                    |

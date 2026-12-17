@@ -29,6 +29,7 @@ pub trait Engine: Send + Sync + 'static {
     type Issues: IssueRepository + Send + Sync + 'static;
     type Sprints: SprintRepository + Send + Sync + 'static;
     type WriteBudget: ceiba_kernel::WriteBudget + Send + Sync + 'static;
+    type Health: ceiba_kernel::StorageHealth + Send + Sync + 'static;
     type Inbox: EventInboxPort<IdentityEvent>
         + EventInboxPort<ProjectEvent>
         + EventInboxPort<WorkflowEvent>
@@ -48,6 +49,7 @@ pub trait Engine: Send + Sync + 'static {
     fn issues(&self) -> Self::Issues;
     fn sprints(&self) -> Self::Sprints;
     fn write_budget(&self) -> Self::WriteBudget;
+    fn health(&self) -> Self::Health;
     fn event_inbox(&self) -> Self::Inbox;
 
     /// Returns storage that uses the capacity reserved for writer questions
@@ -68,6 +70,7 @@ impl Engine for ceiba_storage_sql::postgres::PostgresStorage {
     type Issues = ceiba_storage_sql::postgres::PostgresIssueRepository;
     type Sprints = ceiba_storage_sql::postgres::PostgresSprintRepository;
     type WriteBudget = ceiba_storage_sql::postgres::PostgresWriteBudget;
+    type Health = ceiba_storage_sql::postgres::PostgresStorageHealth;
     type Inbox = ceiba_storage_sql::postgres::PostgresEventInbox;
 
     fn accounts(&self) -> Self::Accounts {
@@ -114,6 +117,10 @@ impl Engine for ceiba_storage_sql::postgres::PostgresStorage {
         ceiba_storage_sql::postgres::PostgresStorage::write_budget(self)
     }
 
+    fn health(&self) -> Self::Health {
+        ceiba_storage_sql::postgres::PostgresStorage::health(self)
+    }
+
     fn event_inbox(&self) -> Self::Inbox {
         ceiba_storage_sql::postgres::PostgresStorage::event_inbox(self)
     }
@@ -136,6 +143,7 @@ impl Engine for ceiba_storage_sql::sqlite::SqliteStorage {
     type Issues = ceiba_storage_sql::sqlite::SqliteIssueRepository;
     type Sprints = ceiba_storage_sql::sqlite::SqliteSprintRepository;
     type WriteBudget = ceiba_storage_sql::sqlite::SqliteWriteBudget;
+    type Health = ceiba_storage_sql::sqlite::SqliteStorageHealth;
     type Inbox = ceiba_storage_sql::sqlite::SqliteEventInbox;
 
     fn accounts(&self) -> Self::Accounts {
@@ -180,6 +188,10 @@ impl Engine for ceiba_storage_sql::sqlite::SqliteStorage {
 
     fn write_budget(&self) -> Self::WriteBudget {
         ceiba_storage_sql::sqlite::SqliteStorage::write_budget(self)
+    }
+
+    fn health(&self) -> Self::Health {
+        ceiba_storage_sql::sqlite::SqliteStorage::health(self)
     }
 
     fn event_inbox(&self) -> Self::Inbox {
