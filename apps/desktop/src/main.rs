@@ -8,7 +8,9 @@ use axum::Router;
 use ceiba_desktop::navigation::{Navigation, navigation};
 use ceiba_desktop::{app::desktop_router, bridge};
 use ceiba_storage_sql::sqlite::SqliteStorage;
-use ceiba_wiring::{DeliveryWaker, LogFilter, WebInterface, install_logs, spawn_event_delivery};
+use ceiba_wiring::{
+    DeliveryWaker, LogFilter, LogFormat, WebInterface, install_logs, spawn_event_delivery,
+};
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tokio::task::JoinHandle;
@@ -34,7 +36,9 @@ fn main() {
 fn run() -> Result<(), Box<dyn Error>> {
     // The logs first, on the standard error, with the level of `CEIBA_LOG`
     // (D64). A wrong level stops the app.
-    install_logs(LogFilter::from_environment()?)?;
+    let filter = LogFilter::from_environment()?;
+    let format = LogFormat::from_environment()?;
+    install_logs(filter, format)?;
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("ceiba", |context, request, responder| {

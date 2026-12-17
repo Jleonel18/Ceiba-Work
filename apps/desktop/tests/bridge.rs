@@ -7,7 +7,7 @@ use axum::body::Body;
 use axum::routing::get;
 use ceiba_desktop::{app::desktop_router, bridge};
 use ceiba_storage_sql::sqlite::SqliteStorage;
-use ceiba_wiring::{DeliveryWaker, LogFilter, WebInterface, log_subscriber};
+use ceiba_wiring::{DeliveryWaker, LogFilter, LogFormat, WebInterface, log_subscriber};
 use http::header::{CONTENT_TYPE, HOST, ORIGIN};
 use http::{Method, Request, Response, StatusCode};
 use serde_json::{Value, json};
@@ -332,7 +332,11 @@ async fn a_body_that_cannot_be_read_is_a_500_logged_as_an_error() {
         }),
     );
     let logged = Logged::default();
-    let subscriber = log_subscriber(LogFilter::from_variable(None).unwrap(), logged.clone());
+    let subscriber = log_subscriber(
+        LogFilter::from_variable(None).unwrap(),
+        LogFormat::Text,
+        logged.clone(),
+    );
     let response = bridge::handle(
         router,
         request(
