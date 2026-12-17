@@ -40,6 +40,8 @@ The API is served at `http://127.0.0.1:8080/api/v1` (decision D27). Environment 
 | `CEIBA_MAX_PASSWORD_CHECKS` | Passwords checked at the same time (D28).                                                                          | one per core     |
 | `CEIBA_WEB_DIR`             | Folder of the built web interface (`apps/web/dist`), which the server serves on the same origin as the API (D31).  | the API only     |
 | `CEIBA_LOG`                 | Level of the logs, overall and per module, as in `RUST_LOG`: `warn,ceiba_http=debug` (D64). Modules not named stay at the overall level, `info` if none is given. The desktop reads it too. | `info`           |
+| `CEIBA_LOG_FORMAT`          | Format of the logs: `text`, one line per event, or `json`, one JSON object per line for a log collector (D65). The desktop reads it too. | `text`           |
+| `CEIBA_METRICS_TOKEN`       | Token, at least 32 visible ASCII characters without spaces, that your monitoring tool sends as `Authorization: Bearer <token>` to read `/api/v1/metrics` (D65). A secret in the cloud. | no metrics       |
 
 An invalid value stops the server at startup with a message saying which variable is wrong.
 
@@ -112,6 +114,7 @@ What a deployment needs:
   `CEIBA_DATABASE_URL` is a secret of the platform. Without `sslmode`, the server uses TLS only if the database offers it and without checking its certificate: enough on a private network, not over the internet.
 
 - **Behind the platform's load balancer**, `CEIBA_CLIENT_IP_HEADER=X-Forwarded-For` if the balancer sets that header, so that the sign-in limits (D28) see each client's address.
+- **Health and monitoring** (D65). Point the platform's health check at `/api/v1/health/ready`, which answers 200 only when the API reaches its database; an orchestrator that restarts what does not answer uses `/api/v1/health/live`, which never asks the database. For metrics, set `CEIBA_METRICS_TOKEN` (a secret, `openssl rand -hex 32`) and have Prometheus, Grafana Agent or the OpenTelemetry Collector read `/api/v1/metrics` with `Authorization: Bearer <token>`: requests, response times and errors by route and status (`http_server_request_duration_seconds`) and the requests being answered (`http_server_active_requests`). Each instance publishes its own. For a log collector, `CEIBA_LOG_FORMAT=json`.
 
 To try it on your machine, each application in its own container and on its own origin, with the repository's PostgreSQL:
 
