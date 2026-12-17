@@ -35,7 +35,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if let Err(error) = ceiba_wiring::install_logs(filter) {
+    let format = match ceiba_wiring::LogFormat::from_environment() {
+        Ok(format) => format,
+        Err(error) => {
+            eprintln!("ceiba-server: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Err(error) = ceiba_wiring::install_logs(filter, format) {
         eprintln!("ceiba-server: cannot install the logs: {error}");
         return ExitCode::FAILURE;
     }

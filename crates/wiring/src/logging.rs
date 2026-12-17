@@ -1,4 +1,4 @@
-//! The logs of the server and the desktop (E19-1, D64).
+//! The logs of the server and the desktop (E19-1, E19-4, D64, D65).
 //!
 //! Both read the level from [`LOG_VARIABLE`] when they start, with the
 //! syntax of `RUST_LOG`: an overall level and, if needed, `module=level`
@@ -9,6 +9,8 @@
 //! `tracing_subscriber::filter::Targets`, which parses that list without
 //! regular expressions. Each event is one line on the standard error, with
 //! its fields recorded as `Debug`, which escapes line breaks.
+//! `CEIBA_LOG_FORMAT` selects this text format or one-line JSON at startup.
+//! JSON records keep event fields at the top level and the current span under `span` (D65).
 
 use std::ffi::OsStr;
 use std::fmt;
@@ -23,6 +25,65 @@ use tracing_subscriber::{Layer, Registry};
 
 /// The variable that holds the level of the logs.
 pub const LOG_VARIABLE: &str = "CEIBA_LOG";
+
+/// The variable that holds the format of the logs.
+pub const LOG_FORMAT_VARIABLE: &str = "CEIBA_LOG_FORMAT";
+
+/// How the logs are written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LogFormat {
+    /// Human-readable text, the default.
+    #[default]
+    Text,
+    /// One JSON object per line, including the current span.
+    Json,
+}
+
+impl LogFormat {
+    /// The format of [`LOG_FORMAT_VARIABLE`] in the environment of the process.
+    pub fn from_environment() -> Result<Self, InvalidLogFormat> {
+        Self::from_os_value(std::env::var_os(LOG_FORMAT_VARIABLE).as_deref())
+    }
+
+    /// The format of the value of [`LOG_FORMAT_VARIABLE`] as the environment holds it.
+    /// A value that is not valid Unicode is read lossily, so it fails its own check.
+    pub fn from_os_value(value: Option<&OsStr>) -> Result<Self, InvalidLogFormat> {
+        Self::from_variable(value.map(OsStr::to_string_lossy).as_deref())
+    }
+
+    /// The format of the value of [`LOG_FORMAT_VARIABLE`]. Not set, or empty, is text.
+    /// Only `text` and `json` are accepted, ignoring case and surrounding spaces.
+    pub fn from_variable(value: Option<&str>) -> Result<Self, InvalidLogFormat> {
+        let value = value.map(str::trim).unwrap_or_default();
+        if value.is_empty() || value.eq_ignore_ascii_case("text") {
+            Ok(Self::Text)
+        } else if value.eq_ignore_ascii_case("json") {
+            Ok(Self::Json)
+        } else {
+            Err(InvalidLogFormat {
+                value: value.to_owned(),
+            })
+        }
+    }
+}
+
+/// The value of [`LOG_FORMAT_VARIABLE`] is not a supported log format.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidLogFormat {
+    value: String,
+}
+
+impl fmt::Display for InvalidLogFormat {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "{LOG_FORMAT_VARIABLE}={:?} is not valid: write text or json",
+            self.value
+        )
+    }
+}
+
+impl std::error::Error for InvalidLogFormat {}
 
 /// The level when [`LOG_VARIABLE`] is not set.
 const DEFAULT_LEVEL: LevelFilter = LevelFilter::INFO;
@@ -134,19 +195,46 @@ impl std::error::Error for InvalidLogFilter {}
 
 /// The subscriber that writes the logs `filter` lets through to `writer`,
 /// one line per event, without colours.
-pub fn log_subscriber<W>(filter: LogFilter, writer: W) -> impl Subscriber + Send + Sync
+pub fn log_subscriber<W>(
+    filter: LogFilter,
+    format: LogFormat,
+    writer: W,
+) -> impl Subscriber + Send + Sync
 where
     W: for<'writer> MakeWriter<'writer> + Send + Sync + 'static,
 {
-    let lines = tracing_subscriber::fmt::layer()
-        .with_writer(writer)
-        .with_ansi(false)
-        .with_filter(filter.targets);
-    Registry::default().with(lines)
+    let (text, json) = match format {
+        LogFormat::Text => (
+            Some(
+                tracing_subscriber::fmt::layer()
+                    .with_writer(writer)
+                    .with_ansi(false)
+                    .with_filter(filter.targets),
+            ),
+            None,
+        ),
+        LogFormat::Json => (
+            None,
+            Some(
+                tracing_subscriber::fmt::layer()
+                    .json()
+                    .flatten_event(true)
+                    .with_current_span(true)
+                    .with_span_list(false)
+                    .with_writer(writer)
+                    .with_filter(filter.targets),
+            ),
+        ),
+    };
+    // Optional layers keep the two formatter branches in one concrete subscriber type.
+    Registry::default().with(text).with(json)
 }
 
 /// Makes [`log_subscriber`] on the standard error the one of the whole
 /// process. Called once, when the application starts.
-pub fn install_logs(filter: LogFilter) -> Result<(), tracing::subscriber::SetGlobalDefaultError> {
-    tracing::subscriber::set_global_default(log_subscriber(filter, std::io::stderr))
+pub fn install_logs(
+    filter: LogFilter,
+    format: LogFormat,
+) -> Result<(), tracing::subscriber::SetGlobalDefaultError> {
+    tracing::subscriber::set_global_default(log_subscriber(filter, format, std::io::stderr))
 }

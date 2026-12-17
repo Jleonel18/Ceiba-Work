@@ -11,7 +11,7 @@ use ceiba_kernel::{
     DeliveryError, EventHandler, EventInbox, HandlerError, Id, PendingEvent, Subscription,
     Timestamp,
 };
-use ceiba_wiring::{DeliveryLanes, DeliveryWaker, LogFilter, log_subscriber};
+use ceiba_wiring::{DeliveryLanes, DeliveryWaker, LogFilter, LogFormat, log_subscriber};
 use cucumber::{given, then, when};
 use tokio::time::Instant;
 use tracing::instrument::WithSubscriber;
@@ -236,7 +236,12 @@ fn delivery_runs(world: &mut WiringWorld, seconds: u64) {
     let first = scene.first().clone();
     let later = scene.later.clone();
     let started = Arc::clone(&scene.started);
-    let logs = log_subscriber(LogFilter::from_variable(None).unwrap(), scene.logs.clone());
+    // The text format: the steps read its `field=value` pairs.
+    let logs = log_subscriber(
+        LogFilter::from_variable(None).unwrap(),
+        LogFormat::Text,
+        scene.logs.clone(),
+    );
     // A paused clock needs a runtime on one thread, which cannot start
     // inside the one cucumber runs on.
     std::thread::scope(|threads| {

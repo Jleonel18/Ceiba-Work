@@ -8,7 +8,9 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode};
 use ceiba_http::HttpConfig;
 use ceiba_storage_sql::sqlite::SqliteStorage;
-use ceiba_wiring::{DeliveryWaker, LogFilter, Ports, log_subscriber, spawn_event_delivery};
+use ceiba_wiring::{
+    DeliveryWaker, LogFilter, LogFormat, Ports, log_subscriber, spawn_event_delivery,
+};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 use tower::ServiceExt;
@@ -64,7 +66,12 @@ impl LoggedErrors {
     fn install() -> Self {
         let errors = Self::default();
         let filter = LogFilter::from_variable(Some("error")).unwrap();
-        tracing::subscriber::set_global_default(log_subscriber(filter, errors.clone())).unwrap();
+        tracing::subscriber::set_global_default(log_subscriber(
+            filter,
+            LogFormat::Text,
+            errors.clone(),
+        ))
+        .unwrap();
         errors
     }
 

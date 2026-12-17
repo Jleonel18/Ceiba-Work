@@ -143,6 +143,7 @@ pub struct Ports<E: Engine> {
     clock: SystemClock,
     ids: UuidV7Generator<SystemClock>,
     write_budget: E::WriteBudget,
+    health: E::Health,
 }
 
 // By hand: `Engine` does not ask its repositories for `Debug`, so the
@@ -203,11 +204,13 @@ impl<E: Engine> Ports<E> {
             clock: SystemClock,
             ids: UuidV7Generator::new(SystemClock),
             write_budget: storage.write_budget(),
+            health: storage.health(),
         }
     }
 }
 
 impl<E: Engine> IdentityPorts for Ports<E> {
+    type Health = E::Health;
     type Accounts = E::Accounts;
     type Organizations = E::Organizations;
     type Sessions = E::Sessions;
@@ -222,6 +225,9 @@ impl<E: Engine> IdentityPorts for Ports<E> {
     type Ids = UuidV7Generator<SystemClock>;
     type WriteBudget = E::WriteBudget;
 
+    fn health(&self) -> &Self::Health {
+        &self.health
+    }
     fn accounts(&self) -> &Self::Accounts {
         &self.accounts
     }

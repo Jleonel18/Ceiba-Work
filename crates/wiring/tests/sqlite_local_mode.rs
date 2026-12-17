@@ -11,7 +11,9 @@ use ceiba_kernel::{Clock, EventInbox, Subscription, SystemClock};
 use ceiba_projects::domain::ProjectEvent;
 use ceiba_storage_sql::postgres::PostgresStorage;
 use ceiba_storage_sql::sqlite::SqliteStorage;
-use ceiba_wiring::{DeliveryWaker, Engine, LogFilter, Ports, log_subscriber, spawn_event_delivery};
+use ceiba_wiring::{
+    DeliveryWaker, Engine, LogFilter, LogFormat, Ports, log_subscriber, spawn_event_delivery,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -77,7 +79,12 @@ impl LoggedErrors {
     fn install() -> Self {
         let errors = Self::default();
         let filter = LogFilter::from_variable(Some("error")).unwrap();
-        tracing::subscriber::set_global_default(log_subscriber(filter, errors.clone())).unwrap();
+        tracing::subscriber::set_global_default(log_subscriber(
+            filter,
+            LogFormat::Text,
+            errors.clone(),
+        ))
+        .unwrap();
         errors
     }
 

@@ -24,6 +24,8 @@
 //! - `origin`: rejection of writes from other sites.
 //! - `observe`: the log line of each request and its security events
 //!   (E19-1, D64).
+//! - `metrics`: the counts and times of the requests, published in the
+//!   Prometheus format to the holder of the metrics token (E19-4, D65).
 //! - `json`: JSON bodies whose rejections use the standard error format.
 //! - `throttle`: the limits of E1-11 (D28): per client address and password
 //!   checks at the same time.
@@ -33,6 +35,7 @@ mod cookie;
 mod error;
 mod error_mapping;
 mod json;
+mod metrics;
 mod observe;
 mod origin;
 mod ports;
@@ -42,6 +45,6 @@ mod state;
 mod throttle;
 mod wire;
 
-pub use config::HttpConfig;
+pub use config::{HttpConfig, InvalidMetricsToken, MIN_METRICS_TOKEN_LENGTH, MetricsToken};
 pub use ports::{IdentityPorts, IssuePorts, PlanningPorts, ProjectPorts, WorkflowPorts};
 pub use routes::{API_PREFIX, router};

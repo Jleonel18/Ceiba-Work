@@ -2,6 +2,7 @@
 
 mod account;
 mod event_inbox;
+mod health;
 mod issue;
 mod known_device;
 mod login_attempt;
@@ -23,6 +24,7 @@ use sqlx::{Row as _, SqlitePool};
 
 pub use account::SqliteAccountRepository;
 pub use event_inbox::SqliteEventInbox;
+pub use health::SqliteStorageHealth;
 pub use issue::SqliteIssueRepository;
 pub use known_device::SqliteKnownDeviceRepository;
 pub use login_attempt::SqliteLoginAttemptRepository;
@@ -265,6 +267,11 @@ impl SqliteStorage {
     /// using this database.
     pub fn write_budget(&self) -> SqliteWriteBudget {
         SqliteWriteBudget::new(self.pool.clone())
+    }
+
+    /// Checks the main database pool without reading or writing application data (D65).
+    pub fn health(&self) -> SqliteStorageHealth {
+        SqliteStorageHealth::new(self.pool.clone())
     }
 
     /// The stored identity events and what each subscriber has handled of

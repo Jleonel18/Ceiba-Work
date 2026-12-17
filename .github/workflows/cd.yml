@@ -248,9 +248,9 @@ jobs:
             echo "::error::Set the variable CEIBA_APP_URL to the address of the application."
             exit 1
           fi
-          # The API answers only if it reached the database. A free instance
-          # may take about a minute to wake up.
-          curl -fsS --retry 12 --retry-all-errors --retry-delay 10 "$API/api/v1/server"
+          # Ready answers 200 only if the API reached its database (D65). A
+          # free instance may take about a minute to wake up.
+          curl -fsS --retry 12 --retry-all-errors --retry-delay 10 "$API/api/v1/health/ready"
           echo
           if [ "$API" = "$APP" ]; then
             curl -fsS -o /dev/null -D - "$APP/login" \

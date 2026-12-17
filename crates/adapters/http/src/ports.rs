@@ -7,7 +7,7 @@ use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, InitialStatus, IssueRepository, PlanningSprint,
     ProjectAccess as IssueAccess, WorkflowStatus,
 };
-use ceiba_kernel::{Clock, IdGenerator, WriteBudget};
+use ceiba_kernel::{Clock, IdGenerator, StorageHealth, WriteBudget};
 use ceiba_planning::application::ports::{
     EventPublisher as PlanningEventPublisher, ProjectAccess as PlanningAccess, SprintRepository,
 };
@@ -30,6 +30,7 @@ use ceiba_workflow::application::ports::{
 /// Every implementation must be `Send + Sync`: a request runs on whichever
 /// thread of the runtime is free, and many requests share them.
 pub trait IdentityPorts: Send + Sync + 'static {
+    type Health: StorageHealth + Send + Sync;
     type Accounts: AccountRepository + Send + Sync;
     type Organizations: OrganizationRepository + Send + Sync;
     type Sessions: SessionRepository + Send + Sync;
@@ -45,6 +46,8 @@ pub trait IdentityPorts: Send + Sync + 'static {
     /// The budget of writes of each account (D51), shared by every instance.
     type WriteBudget: WriteBudget + Send + Sync;
 
+    /// Storage health used by the readiness probe (D65).
+    fn health(&self) -> &Self::Health;
     fn accounts(&self) -> &Self::Accounts;
     fn organizations(&self) -> &Self::Organizations;
     fn sessions(&self) -> &Self::Sessions;

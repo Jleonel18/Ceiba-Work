@@ -28,7 +28,7 @@ use ceiba_issues::domain::{
 };
 use ceiba_issues::testing::issue_repository_contract as issue_contract;
 use ceiba_kernel::testing::write_budget_contract;
-use ceiba_kernel::{Id, Timestamp};
+use ceiba_kernel::{Id, StorageHealth, Timestamp};
 use ceiba_planning::testing::sprint_repository_contract as sprint_contract;
 use ceiba_projects::domain as projects;
 use ceiba_projects::testing::project_repository_contract as project_contract;
@@ -3895,6 +3895,15 @@ async fn write_budget_writes_at_the_same_time_spend_exactly_the_budget() {
         &database.storage.write_budget(),
     )
     .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn health_answers_while_the_storage_is_open() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    assert_eq!(database.storage.health().check().await, Ok(()));
     database.drop().await;
 }
 

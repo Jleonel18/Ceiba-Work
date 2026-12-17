@@ -11,7 +11,10 @@
 // Two passes: Spanish at 1280 × 800 with a mouse, and English at 390 × 844
 // with a finger through CDP touch input. Each pass checks the first launch,
 // hidden server-only controls, horizontal overflow, page and CSP errors, and
-// refused API writes.
+// refused API writes. Each pass also checks that every API response carries
+// its own `X-Request-Id` and that a forced server failure (a SQLite trigger
+// that aborts a comment insert) shows its code on screen, with the same id
+// written next to the error in the logs (E19-2, E19-3, D64).
 //
 //   (cd apps/web && trunk build)
 //   cargo build -p ceiba-wiring --example local_desktop
@@ -20,6 +23,7 @@
 // Covers: E13-1
 const { chromium } = require("playwright");
 const { until } = require("./until");
+const { DatabaseSync } = require("node:sqlite");
 const fs = require("node:fs/promises");
 const fsSync = require("node:fs");
 const os = require("node:os");
@@ -87,6 +91,7 @@ const TEXTS = {
     startSprint: "Iniciar sprint",
     edit: "Editar",
     save: "Guardar",
+    code: "Código",
     todo: "Por hacer",
     doing: "En curso",
   },
@@ -116,6 +121,7 @@ const TEXTS = {
     startSprint: "Start sprint",
     edit: "Edit",
     save: "Save",
+    code: "Code",
     todo: "To do",
     doing: "In progress",
   },
@@ -143,6 +149,10 @@ const column = (page, name) => page.locator(`.kcol[aria-label^="${name}"]`);
 const keysOf = (page, name) =>
   column(page, name).locator(".card .key").allInnerTexts();
 const card = (page, key) => page.locator(`.card[aria-label^="${key} "]`);
+const backlogOpen = (page, key) =>
+  page.locator(
+    `.backlog-row:has(.backlog-open[aria-label^="${key} "]) .backlog-open`,
+  );
 
 const pending = new WeakMap();
 function track(page) {
@@ -289,8 +299,21 @@ function startServer(dataDir) {
         );
     });
   });
-  return { child, ready };
+  return { child, ready, stderr: () => stderr };
 }
+
+function executeSqlite(dataDir, statement) {
+  const database = new DatabaseSync(path.join(dataDir, "ceiba.db"));
+  try {
+    database.exec(statement);
+  } finally {
+    database.close();
+  }
+}
+
+const isCommentPost = (request) =>
+  request.method() === "POST" &&
+  new URL(request.url()).pathname.endsWith("/comments");
 
 function waitForExit(child, timeout) {
   if (child.exitCode !== null || child.signalCode !== null || !child.pid)
@@ -329,25 +352,87 @@ async function stopServer(server) {
   return { graceful: false, how: "ignored SIGTERM for 5 s and was killed" };
 }
 
-function watch(page, errors, refused) {
+function watch(page, errors, refused, expectedFailure, tag) {
   track(page);
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => {
     if (/Content Security Policy/i.test(message.text()))
       errors.push(message.text());
   });
+  const apiResponses = [];
+  const badIds = [];
+  const responseChecks = [];
+  page.on("request", (request) => {
+    if (expectedFailure.active && isCommentPost(request))
+      expectedFailure.request = request;
+  });
   page.on("response", (response) => {
     const request = response.request();
+    const url = new URL(response.url());
+    if (url.pathname.startsWith("/api/")) {
+      const header = response.headers()["x-request-id"];
+      const entry = {
+        method: request.method(),
+        path: url.pathname,
+        status: response.status(),
+        header,
+      };
+      apiResponses.push(entry);
+      if (!/^[0-9a-f]{32}$/.test(header || "") || header === "0".repeat(32)) {
+        badIds.push(
+          `${entry.method} ${entry.path} ${entry.status} header=${header ?? "<missing>"}`,
+        );
+      }
+      const contentType = (response.headers()["content-type"] || "")
+        .split(";")[0]
+        .trim()
+        .toLowerCase();
+      if (entry.status >= 400 && contentType === "application/problem+json") {
+        responseChecks.push(
+          (async () => {
+            try {
+              const body = await response.json();
+              if (body.request_id !== header) {
+                badIds.push(
+                  `${entry.method} ${entry.path} ${entry.status} header=${header ?? "<missing>"} body request_id=${body.request_id ?? "<missing>"}`,
+                );
+              }
+            } catch {
+              // Some responses cannot be read after they arrive; their header is still checked.
+            }
+          })(),
+        );
+      }
+    }
     if (
       request.method() !== "GET" &&
-      response.url().includes("/api/") &&
-      response.status() >= 400
+      url.pathname.startsWith("/api/") &&
+      response.status() >= 400 &&
+      !(
+        expectedFailure.active &&
+        response.status() === 500 &&
+        request === expectedFailure.request
+      )
     ) {
-      refused.push(
-        `${request.method()} ${new URL(response.url()).pathname} ${response.status()}`,
-      );
+      refused.push(`${request.method()} ${url.pathname} ${response.status()}`);
     }
   });
+  return async () => {
+    await Promise.all(responseChecks);
+    const issues = [
+      ...(apiResponses.length === 0 ? ["no API responses were seen"] : []),
+      ...badIds,
+    ];
+    check(
+      apiResponses.length > 0 && badIds.length === 0,
+      `${tag}: every API response carries X-Request-Id (${apiResponses.length} responses)${issues.length ? ` (${issues.join("; ")})` : ""}`,
+    );
+    const ids = apiResponses.map((entry) => entry.header);
+    check(
+      new Set(ids).size === ids.length,
+      `${tag}: every API response has its own X-Request-Id`,
+    );
+  };
 }
 
 async function noServerControls(page, T, tag) {
@@ -389,6 +474,8 @@ async function walk(browser, pass) {
     });
   const errors = [];
   const refused = [];
+  const expectedFailure = { active: false, request: null };
+  let checkApiResponses;
   let dataDir;
   let context;
   let server;
@@ -411,7 +498,7 @@ async function walk(browser, pass) {
         }
       }, 100);
     });
-    watch(page, errors, refused);
+    checkApiResponses = watch(page, errors, refused, expectedFailure, tag);
     server = startServer(dataDir);
     const address = await server.ready;
     check(address === BASE, `${tag}: the process listens on ${BASE} (${address})`);
@@ -646,7 +733,101 @@ async function walk(browser, pass) {
     await noSideways(page, `${tag} after process restart`);
     await shot(page, "06-persisted-after-restart");
 
-    await page.waitForTimeout(150);
+    try {
+      executeSqlite(
+        dataDir,
+        "CREATE TRIGGER smoke_forced_failure BEFORE INSERT ON comment BEGIN SELECT RAISE(ABORT, 'forced by the smoke test'); END;",
+      );
+      // The unplanned To-do issue stays in the backlog rather than the active board.
+      await page.waitForSelector(".backlog-row");
+      await backlogOpen(page, keys[1]).click();
+      await page.waitForSelector("dialog[open] #new-comment");
+      await page
+        .locator("dialog[open] #new-comment")
+        .fill("Smoke test comment");
+      const commentResponsePromise = page.waitForResponse(
+        (response) => isCommentPost(response.request()),
+        { timeout: 15000 },
+      );
+      // Exempt only this request's expected server failure, not other write errors.
+      expectedFailure.active = true;
+      let commentResponse;
+      try {
+        await page
+          .locator("dialog[open] .comment-form button[type=submit]")
+          .click();
+        commentResponse = await commentResponsePromise;
+      } finally {
+        expectedFailure.active = false;
+      }
+      await until(
+        page,
+        () => !!document.querySelector('dialog[open] .failure-code code'),
+        undefined,
+        { timeout: 15000, what: "the comment failure code" },
+      );
+      const screenId = await page
+        .locator("dialog[open] .failure-code code")
+        .innerText();
+      const responseId = commentResponse.headers()["x-request-id"];
+      const notice = page.locator('dialog[open] .notice[role="alert"]');
+      const noticeText = await notice.innerText();
+      check(
+        commentResponse.status() === 500,
+        `${tag}: comment POST answered 500 (${commentResponse.status()})`,
+      );
+      check(
+        /^[0-9a-f]{32}$/.test(screenId) && screenId === responseId,
+        `${tag}: failure code is a valid request id matching the response header (${screenId}, ${responseId})`,
+      );
+      check(
+        noticeText.includes(T.code),
+        `${tag}: failure notice shows the localized code label «${T.code}»`,
+      );
+      check(
+        (await notice.locator(".failure-code button").count()) > 0,
+        `${tag}: failure notice has a copy-code button`,
+      );
+      let errorLine;
+      const logDeadline = Date.now() + 5000;
+      while (!errorLine && Date.now() <= logDeadline) {
+        errorLine = server
+          .stderr()
+          .split("\n")
+          .find(
+            (line) =>
+              line.includes("ERROR") &&
+              line.includes(`trace_id=${screenId}`) &&
+              line.includes("internal_error") &&
+              line.includes("forced by the smoke test"),
+          );
+        if (!errorLine) await page.waitForTimeout(100);
+      }
+      check(
+        Boolean(errorLine),
+        `${tag}: the logs write the failure with trace_id=${screenId} and its internal detail`,
+      );
+      const projectId = new URL(projectUrl).pathname.split("/").at(-1);
+      check(
+        Boolean(errorLine) &&
+          errorLine.includes("http.route=") &&
+          errorLine.includes("{issue}") &&
+          !errorLine.includes(projectId),
+        `${tag}: the failed request is logged with its route template, not its path`,
+      );
+      check(
+        !/forced by the smoke test|SQLITE|sqlx|trigger/i.test(noticeText),
+        `${tag}: failure notice does not show internal details`,
+      );
+      await shot(page, "07-forced-failure");
+    } finally {
+      executeSqlite(dataDir, "DROP TRIGGER IF EXISTS smoke_forced_failure;");
+    }
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("dialog[open]", { state: "detached" });
+    await quiet(page);
+
+    await checkApiResponses();
     check(
       await page.evaluate(() => !window.__horizontalScroll),
       `${tag}: no horizontal overflow during the whole pass`,

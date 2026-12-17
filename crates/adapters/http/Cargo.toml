@@ -19,7 +19,7 @@ ceiba-projects.workspace = true
 ceiba-workflow.workspace = true
 serde.workspace = true
 # The cap on password checks at the same time (E1-11, D28).
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 # The logs of each request (E19-1, D64).
 tracing.workspace = true
 # The identifier of each request, a UUID v7 (E19-2, D64). Already built
