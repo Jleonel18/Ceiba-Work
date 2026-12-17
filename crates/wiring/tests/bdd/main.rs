@@ -1,7 +1,10 @@
 //! Acceptance tests (BDD) of the shared composition root: the level and format
-//! of the logs of the server and the desktop (E19-1, E19-4, D64, D65).
+//! of the logs of the server and the desktop (E19-1, E19-4, D64, D65), and
+//! the wait of event delivery after its storage fails (E13-3, D66).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod delivery;
 
 use std::ffi::OsString;
 use std::io;
@@ -29,6 +32,8 @@ pub struct WiringWorld {
     prepared_format: Option<Result<LogFormat, InvalidLogFormat>>,
     /// Everything the logs wrote.
     output: SharedBuffer,
+    /// The scenarios of the wait of event delivery (E13-3, D66).
+    delivery: delivery::DeliveryScene,
 }
 
 /// A writer the scenario reads afterwards.

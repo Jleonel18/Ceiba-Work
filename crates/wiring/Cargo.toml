@@ -38,7 +38,7 @@ cucumber.workspace = true
 ceiba-wiring = { path = ".", features = ["sqlite", "postgres"] }
 serde_json.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["net", "signal"] }
+tokio = { workspace = true, features = ["net", "signal", "rt", "test-util"] }
 tower.workspace = true
 
 # Acceptance tests (BDD): the level and the shape of the logs (E19-1).

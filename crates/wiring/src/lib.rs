@@ -17,7 +17,10 @@ pub mod local;
 #[cfg(feature = "sqlite")]
 pub use local::local_router;
 
-pub use delivery::{DELIVERY_INTERVAL, ReportingHandler, StoredEvent, spawn_event_delivery};
+pub use delivery::{
+    DELIVERY_BACKOFF, DELIVERY_INTERVAL, DeliveryLanes, ReportingHandler, StoredEvent,
+    spawn_event_delivery,
+};
 pub use engine::Engine;
 pub use hasher::YieldingPasswordHasher;
 pub use logging::{

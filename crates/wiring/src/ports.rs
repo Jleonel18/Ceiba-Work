@@ -61,25 +61,31 @@ impl DeliveryWaker {
     pub async fn notified(&self) {
         self.notify.notified().await;
     }
+
+    /// Ends the current or next wait of delivery: what publishing an event
+    /// does.
+    pub fn wake(&self) {
+        self.notify.notify_one();
+    }
 }
 
 impl IdentityEventPublisher for DeliveryWaker {
     async fn publish(&self, _event: IdentityEvent) -> Result<(), StorageError> {
-        self.notify.notify_one();
+        self.wake();
         Ok(())
     }
 }
 
 impl ProjectsEventPublisher for DeliveryWaker {
     async fn publish(&self, _event: ProjectEvent) -> Result<(), ProjectsStorageError> {
-        self.notify.notify_one();
+        self.wake();
         Ok(())
     }
 }
 
 impl WorkflowEventPublisher for DeliveryWaker {
     async fn publish(&self, _event: WorkflowEvent) -> Result<(), WorkflowStorageError> {
-        self.notify.notify_one();
+        self.wake();
         Ok(())
     }
 }
@@ -89,14 +95,14 @@ impl PlanningEventPublisher for DeliveryWaker {
         &self,
         _event: SprintEvent,
     ) -> Result<(), ceiba_planning::application::ports::StorageError> {
-        self.notify.notify_one();
+        self.wake();
         Ok(())
     }
 }
 
 impl IssuesEventPublisher for DeliveryWaker {
     async fn publish(&self, _event: IssueEvent) -> Result<(), IssuesStorageError> {
-        self.notify.notify_one();
+        self.wake();
         Ok(())
     }
 }

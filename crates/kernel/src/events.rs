@@ -56,11 +56,16 @@ impl RetryPolicy {
     /// When to try again an event that failed at `failed_at` for the
     /// `attempts`-th time (the first failure is 1).
     pub fn retry_at(&self, failed_at: Timestamp, attempts: u32) -> Timestamp {
+        failed_at.saturating_add(self.wait(attempts))
+    }
+
+    /// How long to wait after the `attempts`-th failure in a row (the first
+    /// failure is 1).
+    pub fn wait(&self, attempts: u32) -> Duration {
         // 2^(attempts - 1), saturating: past 2^31 the wait is `max` anyway.
         let doublings = attempts.saturating_sub(1);
         let factor = 1_u32.checked_shl(doublings).unwrap_or(u32::MAX);
-        let wait = self.first.saturating_mul(factor).min(self.max);
-        failed_at.saturating_add(wait)
+        self.first.saturating_mul(factor).min(self.max)
     }
 }
 
