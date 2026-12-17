@@ -20,7 +20,7 @@ use super::board::BoardTab;
 use super::dialogs::{CloseButton, Modal};
 use super::organization::{CodeBox, ConfirmFoot};
 use super::sprints::SprintsTab;
-use super::{NoticeBox, PlusIcon, TextNotice, TopBar, store};
+use super::{FailureNotice, NoticeBox, PlusIcon, TextNotice, TopBar, store};
 use crate::{address, texts};
 
 const ROLES: [ProjectRole; 3] = [
@@ -227,7 +227,7 @@ fn MembersTab() -> impl IntoView {
             }
             ProjectNotice::LastAdmin => view! { <NoticeBox notice=move || t().last_admin dot="dot signal"/> }.into_any(),
             ProjectNotice::ChangedMeanwhile => view! { <NoticeBox notice=move || t().changed_meanwhile dot="dot signal"/> }.into_any(),
-            ProjectNotice::Unexpected => view! { <NoticeBox notice=move || t().unexpected dot="dot signal"/> }.into_any(),
+            ProjectNotice::Failed(failure) => view! { <FailureNotice failure=failure/> }.into_any(),
         })
     };
     let members = move || {

@@ -29,9 +29,12 @@ use wasm_bindgen::JsCast;
 
 use super::dialogs::{CloseButton, Modal};
 use super::organization::ConfirmFoot;
-use super::{NoticeBox, PlusIcon, Spinner, TextNotice, focus, focus_first_item, menu_keys, store};
+use super::{
+    FailureNotice, NoticeBox, PlusIcon, Spinner, TextNotice, focus, focus_first_item, menu_keys,
+    store,
+};
 use crate::store::Store;
-use crate::texts::{self, BoardTexts};
+use crate::texts::{self, BoardTexts, Notice};
 use crate::time;
 
 const GROUPS: [StatusGroup; 3] = [
@@ -644,23 +647,31 @@ fn bring_into_view(selector: &'static str) {
 pub(super) fn card_move_notice() -> Option<impl IntoView> {
     store()
         .project(|page| page.board().card_move_notice())
-        .map(|notice| {
-            let text = move || match notice {
-                CardMoveNotice::ChangedMeanwhile => bt().card_changed_meanwhile,
-                CardMoveNotice::StatusGone => bt().card_status_gone,
-                CardMoveNotice::RankExhausted => bt().card_rank_exhausted,
-                CardMoveNotice::Unreachable => bt().card_unreachable,
-                CardMoveNotice::OutcomeUnknown => bt().card_outcome_unknown,
-                CardMoveNotice::NotAllowed => bt().card_not_allowed,
-                CardMoveNotice::IssueGone => bt().card_issue_gone,
-                CardMoveNotice::Unexpected => bt().card_unexpected,
-            };
-            view! {
+        .map(|notice| match notice {
+            CardMoveNotice::ChangedMeanwhile => card_box(move || bt().card_changed_meanwhile),
+            CardMoveNotice::StatusGone => card_box(move || bt().card_status_gone),
+            CardMoveNotice::RankExhausted => card_box(move || bt().card_rank_exhausted),
+            CardMoveNotice::Unreachable => card_box(move || bt().card_unreachable),
+            CardMoveNotice::OutcomeUnknown => card_box(move || bt().card_outcome_unknown),
+            CardMoveNotice::NotAllowed => card_box(move || bt().card_not_allowed),
+            CardMoveNotice::IssueGone => card_box(move || bt().card_issue_gone),
+            CardMoveNotice::Failed(failure) => view! {
                 <div class="card-notice">
-                    <NoticeBox notice=text dot="dot signal"/>
+                    <FailureNotice failure=failure/>
                 </div>
             }
+            .into_any(),
         })
+}
+
+/// The notice under a card or a row that was dropped (E5-4, E6-4).
+pub(super) fn card_box(notice: impl Fn() -> Notice + Copy + Send + Sync + 'static) -> AnyView {
+    view! {
+        <div class="card-notice">
+            <NoticeBox notice=notice dot="dot signal"/>
+        </div>
+    }
+    .into_any()
 }
 
 /// The notice of the board above it (D39, D42, D44): the workflow being
@@ -754,9 +765,12 @@ pub(super) fn board_notice() -> Option<impl IntoView> {
             }
             .into_any(),
             // The press only reads the board again; it never re-sends the change.
-            BoardNotice::Unreachable | BoardNotice::Unexpected => view! {
+            BoardNotice::Unreachable | BoardNotice::Failed(_) => view! {
                 <div class="notice-row">
-                    <NoticeBox notice=move || t().unexpected dot="dot signal"/>
+                    {match notice {
+                        BoardNotice::Failed(failure) => view! { <FailureNotice failure=failure/> }.into_any(),
+                        _ => view! { <NoticeBox notice=move || t().unexpected dot="dot signal"/> }.into_any(),
+                    }}
                     {can_retry.then(|| view! {
                         <button class="btn second small" type="button" on:click=move |_| store.send(Msg::RetryPressed)>
                             {move || t().retry}
@@ -1871,8 +1885,11 @@ fn NewIssueDialog() -> impl IntoView {
                         IssueFormNotice::Preparing => view! {
                             <NoticeBox notice=move || bt().form_preparing dot="dot ro"/>
                         }.into_any(),
-                        IssueFormNotice::Unreachable | IssueFormNotice::Unexpected => view! {
+                        IssueFormNotice::Unreachable => view! {
                             <NoticeBox notice=move || t().unexpected dot="dot signal"/>
+                        }.into_any(),
+                        IssueFormNotice::Failed(failure) => view! {
+                            <FailureNotice failure=failure/>
                         }.into_any(),
                     })}
                 </div>
@@ -2290,8 +2307,8 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
                     IssueDeleteNotice::Unreachable => view! {
                         <NoticeBox notice=move || bt().delete_unreachable dot="dot signal"/>
                     }.into_any(),
-                    IssueDeleteNotice::Unexpected => view! {
-                        <NoticeBox notice=move || bt().delete_unexpected dot="dot signal"/>
+                    IssueDeleteNotice::Failed(failure) => view! {
+                        <FailureNotice failure=failure/>
                     }.into_any(),
                 })}
                 {move || confirming().then(|| view! {
@@ -2310,8 +2327,8 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
                     IssueMoveNotice::RankExhausted => view! {
                         <NoticeBox notice=move || bt().move_rank_exhausted dot="dot signal"/>
                     }.into_any(),
-                    IssueMoveNotice::Unexpected => view! {
-                        <NoticeBox notice=move || bt().move_unexpected dot="dot signal"/>
+                    IssueMoveNotice::Failed(failure) => view! {
+                        <FailureNotice failure=failure/>
                     }.into_any(),
                 })}
                 {move || issue().map(|issue| view! {
@@ -2396,8 +2413,8 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
                             IssueWatchNotice::Unreachable => view! {
                                 <NoticeBox notice=move || bt().watch_unreachable dot="dot signal"/>
                             }.into_any(),
-                            IssueWatchNotice::Unexpected => view! {
-                                <NoticeBox notice=move || bt().watch_unexpected dot="dot signal"/>
+                            IssueWatchNotice::Failed(failure) => view! {
+                                <FailureNotice failure=failure/>
                             }.into_any(),
                             IssueWatchNotice::TooFast => view! {
                                 <NoticeBox notice=move || bt().too_fast dot="dot signal"/>
@@ -2474,8 +2491,8 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
                                         IssueCommentNotice::Unreachable => view! {
                                             <NoticeBox notice=move || bt().comment_unreachable dot="dot signal"/>
                                         }.into_any(),
-                                        IssueCommentNotice::Unexpected => view! {
-                                            <NoticeBox notice=move || t().unexpected dot="dot signal"/>
+                                        IssueCommentNotice::Failed(failure) => view! {
+                                            <FailureNotice failure=failure/>
                                         }.into_any(),
                                         IssueCommentNotice::TooFast => view! {
                                             <NoticeBox notice=move || bt().too_fast dot="dot signal"/>
@@ -2698,8 +2715,8 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
                             IssueEditNotice::Unreachable => view! {
                                 <NoticeBox notice=move || bt().edit_unreachable dot="dot signal"/>
                             }.into_any(),
-                            IssueEditNotice::Unexpected => view! {
-                                <NoticeBox notice=move || bt().edit_unexpected dot="dot signal"/>
+                            IssueEditNotice::Failed(failure) => view! {
+                                <FailureNotice failure=failure/>
                             }.into_any(),
                         })}
                     </form>

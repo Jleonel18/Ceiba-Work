@@ -199,10 +199,9 @@ fn no_comment_box(world: &mut UiWorld) {
 
 #[given(expr = "que el servidor rechaza el siguiente comentario con {string}")]
 fn comments_rejected(world: &mut UiWorld, code: String) {
-    world.server.fail_next(
-        Call::AddComment,
-        ceiba_ui::gateway::GatewayError::Code(code),
-    );
+    world
+        .server
+        .fail_next(Call::AddComment, crate::support::refusal(code));
 }
 
 #[given(expr = "que el servidor no responde al siguiente comentario")]

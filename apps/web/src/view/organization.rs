@@ -12,7 +12,10 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::dialogs::{CloseButton, Modal};
-use super::{NoticeBox, Spinner, TextNotice, TopBar, focus, focus_first_item, menu_keys, store};
+use super::{
+    FailureNotice, NoticeBox, Spinner, TextNotice, TopBar, focus, focus_first_item, menu_keys,
+    store,
+};
 use crate::time;
 
 /// Copy and regenerate, under a code to share (E1-8, E3-5).
@@ -126,7 +129,7 @@ pub fn OrganizationScreen() -> impl IntoView {
             }
             OrganizationNotice::ChangedMeanwhile => view! { <NoticeBox notice=move || t().changed_meanwhile dot="dot signal"/> }.into_any(),
             OrganizationNotice::NotAllowed => view! { <NoticeBox notice=move || t().not_allowed dot="dot signal"/> }.into_any(),
-            OrganizationNotice::Unexpected => view! { <NoticeBox notice=move || t().unexpected dot="dot signal"/> }.into_any(),
+            OrganizationNotice::Failed(failure) => view! { <FailureNotice failure=failure/> }.into_any(),
         })
     };
     let rail = move || {
@@ -485,9 +488,10 @@ fn ResetCodeDialog(username: String) -> impl IntoView {
                                     dot="dot signal"/>
                             }
                         })}
-                        {(notice == Some(ResetCodeNotice::Unexpected)).then(|| view! {
-                            <NoticeBox notice=move || t().unexpected dot="dot signal"/>
-                        })}
+                        {match notice {
+                            Some(ResetCodeNotice::Failed(failure)) => Some(view! { <FailureNotice failure=failure/> }),
+                            _ => None,
+                        }}
                     }
                     .into_any()
                 }

@@ -16,10 +16,10 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::board::{
-    EdgeScroll, HOLD, IssuePanelDialog, SLOP, TOUCH_SLOP, around, board_notice, bt, elements,
-    menu_icon, type_class, type_name,
+    EdgeScroll, HOLD, IssuePanelDialog, SLOP, TOUCH_SLOP, around, board_notice, bt, card_box,
+    elements, menu_icon, type_class, type_name,
 };
-use super::{NoticeBox, focus, store};
+use super::{FailureNotice, NoticeBox, focus, store};
 use crate::store::Store;
 use crate::texts::{self, BacklogTexts};
 
@@ -34,25 +34,23 @@ fn blt() -> &'static BacklogTexts {
 fn row_move_notice() -> Option<impl IntoView> {
     store()
         .project(|page| page.board().card_move_notice())
-        .map(|notice| {
-            let text = move || match notice {
-                // A rank keeps the status: a column going away is no reason,
-                // and the issue did change meanwhile.
-                CardMoveNotice::ChangedMeanwhile | CardMoveNotice::StatusGone => {
-                    blt().row_changed_meanwhile
-                }
-                CardMoveNotice::RankExhausted => blt().row_rank_exhausted,
-                CardMoveNotice::Unreachable => blt().row_unreachable,
-                CardMoveNotice::OutcomeUnknown => blt().row_outcome_unknown,
-                CardMoveNotice::NotAllowed => blt().row_not_allowed,
-                CardMoveNotice::IssueGone => blt().row_issue_gone,
-                CardMoveNotice::Unexpected => blt().row_unexpected,
-            };
-            view! {
+        .map(|notice| match notice {
+            // A rank keeps the status: a column going away is no reason,
+            // and the issue did change meanwhile.
+            CardMoveNotice::ChangedMeanwhile | CardMoveNotice::StatusGone => {
+                card_box(move || blt().row_changed_meanwhile)
+            }
+            CardMoveNotice::RankExhausted => card_box(move || blt().row_rank_exhausted),
+            CardMoveNotice::Unreachable => card_box(move || blt().row_unreachable),
+            CardMoveNotice::OutcomeUnknown => card_box(move || blt().row_outcome_unknown),
+            CardMoveNotice::NotAllowed => card_box(move || blt().row_not_allowed),
+            CardMoveNotice::IssueGone => card_box(move || blt().row_issue_gone),
+            CardMoveNotice::Failed(failure) => view! {
                 <div class="card-notice">
-                    <NoticeBox notice=text dot="dot signal"/>
+                    <FailureNotice failure=failure/>
                 </div>
             }
+            .into_any(),
         })
 }
 

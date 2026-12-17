@@ -11,6 +11,7 @@ mod backlog;
 mod board;
 mod comments;
 mod drag;
+mod errors;
 mod issues;
 mod local;
 mod screens;

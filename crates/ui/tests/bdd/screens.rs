@@ -248,7 +248,7 @@ fn call_fails(world: &mut UiWorld, call: String, code: String) {
         "cambiar el papel" => Call::ChangeProjectRole,
         other => panic!("unknown call {other:?}"),
     };
-    world.server.fail_next(call, GatewayError::Code(code));
+    world.server.fail_next(call, crate::support::refusal(code));
 }
 
 #[given(regex = r"^que el servidor falla una vez al dar (las sesiones|los miembros)$")]
@@ -1143,9 +1143,10 @@ async fn answer_arrives(world: &mut UiWorld) {
 
 #[then(expr = "ve el aviso de que algo salió mal")]
 fn unexpected_notice(world: &mut UiWorld) {
-    assert_eq!(
-        organization(world).notice(),
-        Some(&OrganizationNotice::Unexpected)
+    let notice = organization(world).notice();
+    assert!(
+        matches!(notice, Some(OrganizationNotice::Failed(_))),
+        "expected a failure, got {notice:?}"
     );
 }
 
@@ -1170,7 +1171,11 @@ fn role_answer_lost(world: &mut UiWorld) {
 fn project_unexpected(world: &mut UiWorld) {
     match world.app().screen() {
         Screen::Project(ProjectView::Loaded(page)) => {
-            assert_eq!(page.notice(), Some(&ProjectNotice::Unexpected));
+            assert!(
+                matches!(page.notice(), Some(ProjectNotice::Failed(_))),
+                "expected a failure, got {:?}",
+                page.notice()
+            );
         }
         other => panic!("no project on {other:?}"),
     }

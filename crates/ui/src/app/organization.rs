@@ -256,7 +256,7 @@ impl App {
         let notice = match error.code() {
             Some("changed_meanwhile") => OrganizationNotice::ChangedMeanwhile,
             Some("not_allowed") => OrganizationNotice::NotAllowed,
-            _ => OrganizationNotice::Unexpected,
+            _ => OrganizationNotice::Failed(error.failure()),
         };
         if let Some(page) = self.organization_page_mut() {
             // A dialog whose own request is on its way keeps it: its answer
@@ -357,7 +357,7 @@ impl App {
                         Some("belongs_to_another_organization") => {
                             ResetCodeNotice::OtherOrganization
                         }
-                        _ => ResetCodeNotice::Unexpected,
+                        _ => ResetCodeNotice::Failed(error.failure()),
                     });
                 }
             }
@@ -426,6 +426,7 @@ impl App {
             (Screen::Project(ProjectView::Loaded(page)), CopyTarget::ProjectCode) => {
                 page.code.clone()
             }
+            (_, CopyTarget::FailureCode(id)) => Some(id.to_string()),
             _ => None,
         }
     }

@@ -236,6 +236,22 @@ a {
   font-weight: 600;
   display: block;
 }
+/* the code of a failure of the system (E19-3), under its sentence */
+.notice .failure-code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.notice .failure-code code {
+  color: var(--ink);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
 .err {
   font-size: 13px;
   color: var(--signal);

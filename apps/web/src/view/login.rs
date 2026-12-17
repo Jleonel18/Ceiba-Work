@@ -7,7 +7,7 @@ use leptos::prelude::*;
 
 use super::ceiba::Ceiba;
 use super::entry::go;
-use super::{LanguageSwitch, LeftSessionNotice, NoticeBox, Spinner, store};
+use super::{FailureNotice, LanguageSwitch, LeftSessionNotice, NoticeBox, Spinner, store};
 
 #[component]
 pub fn LoginScreen() -> impl IntoView {
@@ -19,11 +19,14 @@ pub fn LoginScreen() -> impl IntoView {
     let missing = move || store.login(|form| form.missing());
     let notice = move || {
         store.login(|form| form.notice()).map(|notice| {
+            if let LoginNotice::Failed(failure) = notice {
+                return view! { <FailureNotice failure=failure/> }.into_any();
+            }
             let dot = match notice {
                 LoginNotice::SessionEnded => "dot ro",
                 _ => "dot signal",
             };
-            view! { <NoticeBox notice=move || t().login_notice(notice) dot=dot/> }
+            view! { <NoticeBox notice=move || t().login_notice(notice) dot=dot/> }.into_any()
         })
     };
     let submit = move |ev: ev::SubmitEvent| {

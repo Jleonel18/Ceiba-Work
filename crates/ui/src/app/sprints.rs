@@ -1,7 +1,7 @@
 //! The sprints tab and create/edit dialog (E6-1).
 
 use super::{App, Command, Screen, Ticket};
-use crate::gateway::{GatewayError, NewSprint, Sprint, SprintEdit, SprintState};
+use crate::gateway::{Failure, GatewayError, NewSprint, Sprint, SprintEdit, SprintState};
 use crate::screens::account::Loadable;
 use crate::screens::board::ActiveSprint;
 use crate::screens::project::ProjectView;
@@ -97,7 +97,8 @@ impl App {
             if let Some(now) = sprints.iter().find(|sprint| sprint.id == sprint_id) {
                 form.reconcile(now);
             } else {
-                form.notice = Some(SprintFormNotice::Unexpected);
+                // The sprint is gone.
+                form.notice = Some(SprintFormNotice::Failed(Failure::NotFound));
             }
         }
         // A sprint closed meanwhile, here or elsewhere, whose unfinished
@@ -375,7 +376,7 @@ impl App {
                 Some("sprint_closed") => Some(SprintStartNotice::AlreadyClosed),
                 Some("changed_meanwhile") => Some(SprintStartNotice::ChangedMeanwhile),
                 Some("destination_not_planned") => Some(SprintStartNotice::DestinationNotPlanned),
-                Some(_) | None => Some(SprintStartNotice::Unexpected),
+                Some(_) | None => Some(SprintStartNotice::Failed(error.failure())),
             },
         };
         if let Some(page) = self.project_page_mut() {
@@ -575,11 +576,11 @@ impl App {
                 Vec::new()
             }
             Some("sprint_not_found") => {
-                self.set_sprint_start_notice(SprintStartNotice::Unexpected);
+                self.set_sprint_start_notice(SprintStartNotice::Failed(error.failure()));
                 self.load_sprints()
             }
             Some(_) | None => {
-                self.set_sprint_start_notice(SprintStartNotice::Unexpected);
+                self.set_sprint_start_notice(SprintStartNotice::Failed(error.failure()));
                 Vec::new()
             }
         }
@@ -636,7 +637,7 @@ impl App {
                     form.pending = None;
                     form.notice = Some(match error {
                         GatewayError::Unreachable => SprintFormNotice::Unreachable,
-                        GatewayError::Code(_) => SprintFormNotice::Unexpected,
+                        GatewayError::Code { .. } => SprintFormNotice::Failed(error.failure()),
                     });
                 }
                 self.load_sprints()
@@ -684,11 +685,11 @@ impl App {
                 self.load_sprints()
             }
             Some("sprint_not_found") => {
-                form.notice = Some(SprintFormNotice::Unexpected);
+                form.notice = Some(SprintFormNotice::Failed(error.failure()));
                 self.load_sprints()
             }
             Some(_) | None => {
-                form.notice = Some(SprintFormNotice::Unexpected);
+                form.notice = Some(SprintFormNotice::Failed(error.failure()));
                 Vec::new()
             }
         }

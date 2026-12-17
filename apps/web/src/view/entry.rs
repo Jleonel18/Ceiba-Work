@@ -8,7 +8,7 @@ use leptos::ev;
 use leptos::prelude::*;
 
 use super::ceiba::Ceiba;
-use super::{LanguageSwitch, LeftSessionNotice, NoticeBox, Spinner, store};
+use super::{FailureNotice, LanguageSwitch, LeftSessionNotice, NoticeBox, Spinner, store};
 use crate::address;
 use crate::texts::{Notice, Texts};
 
@@ -82,7 +82,7 @@ fn notice(t: &Texts, notice: EntryNotice) -> Notice {
         EntryNotice::AlreadyFounded => t.already_founded,
         EntryNotice::WrongTeamCode => t.wrong_team_code,
         EntryNotice::InvalidResetCode => t.invalid_reset_code,
-        EntryNotice::Unexpected => t.unexpected,
+        EntryNotice::Failed(failure) => t.failure(failure),
     }
 }
 
@@ -252,9 +252,12 @@ pub fn EntryScreen() -> impl IntoView {
         }
     };
     let notice = move || {
-        store
-            .entry(|form| form.notice())
-            .map(|which| view! { <NoticeBox notice=move || notice(t(), which) dot="dot signal"/> })
+        store.entry(|form| form.notice()).map(|which| match which {
+            EntryNotice::Failed(failure) => view! { <FailureNotice failure=failure/> }.into_any(),
+            _ => {
+                view! { <NoticeBox notice=move || notice(t(), which) dot="dot signal"/> }.into_any()
+            }
+        })
     };
     view! {
         <main class="login">
