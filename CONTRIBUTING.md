@@ -123,7 +123,7 @@ node apps/web/smoke/local.js <folder for the screenshots>
 | Test         | What it walks through                                                                                                                                     |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `mvp.js`     | The MVP through the interface only, in Spanish and English, on desktop and phone; founding and the second person, only in Spanish and on desktop (E13-3). |
-| `local.js`   | Local desktop mode: first launch, project, issues, sprint, drag, server-only routes and persistence through process restart, in Spanish and English (E13-1). |
+| `local.js`   | Local desktop mode: first launch, project, issues, sprint, drag, server-only routes, persistence through process restart, every response's `X-Request-Id` and a forced failure followed from the screen to the logs, in Spanish and English (E13-1, D64). |
 | `cuentas.js` | Accounts, organization, members and project code (E1, E3, E13-5).                                                                                         |
 | `issues.js`  | Creating, moving, commenting on, watching and deleting issues (E4).                                                                                       |
 | `board.js`   | The board: columns, dragged cards, sprints (E5-1, E5-4, E6-1).                                                                                            |

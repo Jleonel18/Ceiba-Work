@@ -1271,6 +1271,13 @@ Date of this round: November 10, 2026.
 - **Scenarios:** `crates/ui/tests/features/E19-3-errores-comprensibles.feature` (23, counting the examples), on the dialog to create a project, the sign-in and the modal of a new issue; the other screens are held by the compiler. The steps written before E19-3 name only the code: `refusal` (`crates/ui/tests/bdd/support.rs`) gives it the status `ceiba-http` gives it. Unit tests of `RequestId` and of the kinds in `gateway.rs`, and of the status and the identifier in `http.rs`.
 - **Left for the last iteration of D64:** the smoke tests (every response carries `X-Request-Id`, a forced error shows its code), the weight and the manual check of a forced 500 from the screen to the logs.
 
+### Closing D64 (2026-12-17)
+
+- **Smoke test** (`apps/web/smoke/local.js`): every pass checks that every response of the API carries a valid `X-Request-Id` of its own (32 lowercase hexadecimal characters, not all zeros, never repeated), and that the `request_id` of every error body is the one of its header.
+- **A forced 500, from the screen to the logs**, automated instead of by hand: the test adds to the SQLite database of the pass a trigger that aborts the insert of a comment, so the server fails for real, without mocking the network. It checks that posting a comment answers 500; that the panel shows the failure of the system with «Código» / «Code», the button to copy it, and the identifier of the response's `X-Request-Id`; that the screen shows no internal detail (neither the message of SQLite nor the names of the engine); and that the standard error of the process has an `ERROR` line with `trace_id` equal to that identifier, the code `internal_error`, the internal detail and the route as a template (`{issue}`), without the project's id. Then it removes the trigger. Only that request is excused from the check that no write is refused. The local mode was chosen because it needs no PostgreSQL and the test starts the process itself, so it can read its logs; the HTTP layer and the logs are the same as the server's.
+- **Weight (macOS arm64, release, 2026-12-17)**, after E19-2 and E19-3: `ceiba-server` 11,916,016 bytes (stripped, 9,438,960) and `ceiba-desktop` 21,013,120 (stripped, 15,851,216). Against E19-1, +30,480 and +17,744 bytes. For the whole of D64, from before E19-1: the server +248,176 bytes (stripped, +174,648) and the desktop +237,024 (stripped, +157,640), within the 25 MB of D4.
+- D64 is closed: E19-1, E19-2 and E19-3 are done, and sprint S8 goes on with E19-4 (D65).
+
 ## Undecided
 
 - JQL grammar and its keywords in Spanish.
