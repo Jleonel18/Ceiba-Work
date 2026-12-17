@@ -19,24 +19,49 @@
 //! failed login.
 //!
 //! Bodies and headers are never logged.
+//!
+//! Each request gets its own identifier (E19-2): a UUID v7, written as 32
+//! lowercase hexadecimal characters, which is a W3C `trace-id`. Every log
+//! of the request carries it as `trace_id`, every response of the API in
+//! `X-Request-Id`, and every error in its body. An identifier that comes
+//! with the request (`X-Request-Id`, `traceparent`) is never taken, so
+//! nobody outside can inject one.
 
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
 use axum::extract::{MatchedPath, Request, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
 use ceiba_identity::domain::AccountId;
 use tracing::Instrument;
 use tracing::field::{self, display};
 
-use crate::error::{InternalErrorDetail, ResponseCode};
+use crate::error::{InternalErrorDetail, ResponseCode, problem_body};
 use crate::throttle::ClientAddresses;
 
 /// The field of the request span that names the account.
 const USER_ID: &str = "user.id";
+
+/// The header that gives every response the identifier of its request.
+/// W3C Trace Context defines no response header; this is the usual one.
+pub(crate) const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
+
+/// The identifier of one request (E19-2, D64): a UUID v7 as 32 lowercase
+/// hexadecimal characters, without hyphens, a valid W3C `trace-id`.
+pub(crate) struct RequestId(String);
+
+impl RequestId {
+    fn new() -> Self {
+        Self(uuid::Uuid::now_v7().simple().to_string())
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 /// Middleware, the outermost of the router: the span and the log line of
 /// every request, refused ones included.
@@ -58,8 +83,20 @@ pub(crate) async fn log_requests(
     let client = addresses.address_of(&request);
     // At `error` level, so its fields reach every line that passes the
     // filter, even with `CEIBA_LOG=error`.
-    let span = tracing::error_span!("request", "user.id" = field::Empty);
-    let response = next.run(request).instrument(span.clone()).await;
+    let request_id = RequestId::new();
+    let span = tracing::error_span!(
+        "request",
+        trace_id = %request_id.as_str(),
+        "user.id" = field::Empty
+    );
+    let mut response = next.run(request).instrument(span.clone()).await;
+    if let Some(ResponseCode(code)) = response.extensions().get::<ResponseCode>().copied() {
+        problem_body(&mut response, code, &request_id);
+    }
+    // Hexadecimal characters are always a valid header value.
+    if let Ok(value) = HeaderValue::from_str(request_id.as_str()) {
+        response.headers_mut().insert(REQUEST_ID_HEADER, value);
+    }
     let seconds = started.elapsed().as_secs_f64();
     span.in_scope(|| {
         let status = response.status();

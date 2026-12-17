@@ -78,14 +78,19 @@ fn credentials(origin: &str) -> RequestCredentials {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HttpGateway;
 
+/// An error of the API, in the format of RFC 9457 (D64). The interface
+/// reads only its stable code; the other members are ignored.
 #[derive(Deserialize)]
 struct ErrorBody {
-    error: ErrorCode,
+    code: String,
 }
 
-#[derive(Deserialize)]
-struct ErrorCode {
-    code: String,
+/// The error an answer that is not a success says.
+fn error_of(text: &str) -> GatewayError {
+    match serde_json::from_str::<ErrorBody>(text) {
+        Ok(body) => GatewayError::Code(body.code),
+        Err(_) => unreadable(),
+    }
 }
 
 #[derive(Serialize)]
@@ -424,10 +429,7 @@ async fn send(method: &str, path: &str, body: Option<String>) -> Result<String, 
     if response.ok() {
         return Ok(text);
     }
-    match serde_json::from_str::<ErrorBody>(&text) {
-        Ok(body) => Err(GatewayError::Code(body.error.code)),
-        Err(_) => Err(unreadable()),
-    }
+    Err(error_of(&text))
 }
 
 fn read<T: DeserializeOwned>(text: &str) -> Result<T, GatewayError> {
@@ -1515,6 +1517,21 @@ mod tests {
             "https://api.example.com/api/v1/me"
         );
         assert_eq!(credentials(origin), RequestCredentials::Include);
+    }
+
+    #[test]
+    fn an_error_is_read_from_its_problem_details() {
+        let body = r#"{"type":"about:blank","title":"Conflict","status":409,"code":"username_taken","request_id":"0193b8a2f1c47e3a9d2b5c6e8f0a1b2c"}"#;
+        assert_eq!(error_of(body).code(), Some("username_taken"));
+    }
+
+    #[test]
+    fn an_error_without_a_code_cannot_be_read() {
+        assert_eq!(error_of("").code(), Some("unreadable_response"));
+        assert_eq!(
+            error_of(r#"{"error":{"code":"username_taken"}}"#).code(),
+            Some("unreadable_response")
+        );
     }
 
     #[test]

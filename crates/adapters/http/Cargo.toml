@@ -22,6 +22,9 @@ serde.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 # The logs of each request (E19-1, D64).
 tracing.workspace = true
+# The identifier of each request, a UUID v7 (E19-2, D64). Already built
+# for the kernel's identifiers.
+uuid.workspace = true
 
 [dev-dependencies]
 ceiba-kernel = { workspace = true, features = ["testing"] }
