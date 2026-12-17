@@ -37,7 +37,7 @@ use crate::{Answer, Browser, DeviceCookie, HttpWorld};
 const PASSWORD: &str = "Clave-de-Prueba";
 
 /// The host the requests are sent to: the server's own origin.
-const SERVER_HOST: &str = "ceiba.example";
+pub(crate) const SERVER_HOST: &str = "ceiba.example";
 
 /// The address requests come from when the scenario does not name one.
 const DEFAULT_ADDRESS: &str = "192.0.2.10";
@@ -125,7 +125,7 @@ async fn send(app: &Router, call: Call<'_>) -> Answer {
 }
 
 /// Sends a request built by hand and reads the whole answer.
-async fn answer_of(app: &Router, request: Request<Body>) -> Answer {
+pub(crate) async fn answer_of(app: &Router, request: Request<Body>) -> Answer {
     let response = app.clone().oneshot(request).await.unwrap();
     let status = response.status().as_u16();
     let headers = response.headers().clone();
@@ -253,7 +253,7 @@ pub(crate) fn last_json(world: &HttpWorld) -> &Value {
 }
 
 fn error_code(answer: &Answer) -> Option<&str> {
-    answer.json.as_ref()?.pointer("/error/code")?.as_str()
+    answer.json.as_ref()?.get("code")?.as_str()
 }
 
 fn organization(world: &HttpWorld) -> String {
@@ -429,11 +429,35 @@ async fn server_answers(world: &mut HttpWorld, status: u16) {
 
 #[then(expr = "el servidor responde {int} con el error {string}")]
 async fn server_answers_error(world: &mut HttpWorld, status: u16, code: String) {
-    let answer = last(world);
+    assert_problem(last(world), status, &code);
+}
+
+/// An error in the format of RFC 9457 (D64): `about:blank`, the status's
+/// standard phrase, the status, the stable code and the identifier of the
+/// request, the same one as in `X-Request-Id`.
+pub(crate) fn assert_problem(answer: &Answer, status: u16, code: &str) {
     assert_eq!(answer.status, status, "{}", answer.text);
     assert_eq!(
+        header_of(answer, "content-type"),
+        Some("application/problem+json"),
+        "{:?}",
+        answer.headers
+    );
+    let request_id = header_of(answer, "x-request-id")
+        .unwrap_or_else(|| panic!("no X-Request-Id in {:?}", answer.headers));
+    let title = axum::http::StatusCode::from_u16(status)
+        .unwrap()
+        .canonical_reason()
+        .unwrap();
+    assert_eq!(
         answer.json,
-        Some(json!({ "error": { "code": code } })),
+        Some(json!({
+            "type": "about:blank",
+            "title": title,
+            "status": status,
+            "code": code,
+            "request_id": request_id,
+        })),
         "{}",
         answer.text
     );
@@ -1124,7 +1148,7 @@ async fn browsers_expel_at_once(
 // ---------------------------------------------------------------------------
 
 /// Reads a request line of the scenarios: `POST /api/v1/sessions`.
-fn request_line(line: &str) -> (Method, String) {
+pub(crate) fn request_line(line: &str) -> (Method, String) {
     let (method, path) = line.split_once(' ').expect("a method and a path");
     let path = path
         .strip_prefix(API_PREFIX)
@@ -1192,7 +1216,7 @@ async fn preflight(world: &mut HttpWorld, site: String, method: String, path: St
     world.last = Some(answer_of(&world.app, request).await);
 }
 
-fn header_of<'a>(answer: &'a Answer, name: &str) -> Option<&'a str> {
+pub(crate) fn header_of<'a>(answer: &'a Answer, name: &str) -> Option<&'a str> {
     answer
         .headers
         .get(name)
@@ -1868,13 +1892,7 @@ async fn opens_project_and_is_refused(
     code: String,
 ) {
     let answer = open_project(world, &username, &key).await;
-    assert_eq!(answer.status, status, "{}", answer.text);
-    assert_eq!(
-        answer.json,
-        Some(json!({ "error": { "code": code } })),
-        "{}",
-        answer.text
-    );
+    assert_problem(&answer, status, &code);
 }
 
 #[then(

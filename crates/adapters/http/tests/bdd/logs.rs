@@ -36,7 +36,7 @@ pub struct LogRecord {
 }
 
 impl LogRecord {
-    fn field(&self, name: &str) -> Option<&str> {
+    pub(crate) fn field(&self, name: &str) -> Option<&str> {
         self.fields.get(name).map(String::as_str)
     }
 
@@ -125,13 +125,13 @@ where
 // Steps
 // ---------------------------------------------------------------------------
 
-fn records(world: &HttpWorld) -> Vec<LogRecord> {
+pub(crate) fn records(world: &HttpWorld) -> Vec<LogRecord> {
     world.logs.lock().unwrap().clone()
 }
 
 /// The line each request leaves: the record that says its status and is
 /// not a security event (those say the status too, and come after it).
-fn request_lines(world: &HttpWorld) -> Vec<LogRecord> {
+pub(crate) fn request_lines(world: &HttpWorld) -> Vec<LogRecord> {
     records(world)
         .into_iter()
         .filter(|record| {
@@ -142,7 +142,7 @@ fn request_lines(world: &HttpWorld) -> Vec<LogRecord> {
 }
 
 /// The line of the last request.
-fn request_line(world: &HttpWorld) -> LogRecord {
+pub(crate) fn request_line(world: &HttpWorld) -> LogRecord {
     let lines = request_lines(world);
     lines
         .last()
@@ -151,7 +151,7 @@ fn request_line(world: &HttpWorld) -> LogRecord {
 }
 
 /// The security event named `name` (its `event.name`).
-fn security_event(world: &HttpWorld, name: &str) -> LogRecord {
+pub(crate) fn security_event(world: &HttpWorld, name: &str) -> LogRecord {
     records(world)
         .into_iter()
         .rev()

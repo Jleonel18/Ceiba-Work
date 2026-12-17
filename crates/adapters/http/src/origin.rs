@@ -101,7 +101,7 @@ fn allow_reading(response: &mut Response, origin: HeaderValue) {
     );
     headers.insert(
         header::ACCESS_CONTROL_EXPOSE_HEADERS,
-        HeaderValue::from_static("retry-after"),
+        HeaderValue::from_static("retry-after, x-request-id"),
     );
     headers.append(header::VARY, HeaderValue::from_static("origin"));
 }

@@ -152,7 +152,7 @@ async function quiet(page) {
   // No issue goes to the closed sprint any more.
   const pc3 = moved.find((issue) => issue.key === 'PC-3');
   a = await call('PUT', `${base}/issues/${pc3.issue_id}`, { revision: pc3.revision, title: pc3.title, sprint_id: sprints['PC Sprint 1'].sprint_id });
-  check(a.status === 409 && a.body.error.code === 'sprint_closed', `the closed sprint takes no issue (${a.status} ${a.body && a.body.error.code})`);
+  check(a.status === 409 && a.body.code === 'sprint_closed', `the closed sprint takes no issue (${a.status} ${a.body && a.body.code})`);
 
   await page.getByRole('link', { name: 'Tablero' }).click();
   await page.waitForSelector('.kcol[data-status]');

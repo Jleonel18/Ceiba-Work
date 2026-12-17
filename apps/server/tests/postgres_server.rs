@@ -206,9 +206,7 @@ impl Answer {
     }
 
     fn error_code(&self) -> &str {
-        self.json.as_ref().unwrap()["error"]["code"]
-            .as_str()
-            .unwrap()
+        self.json.as_ref().unwrap()["code"].as_str().unwrap()
     }
 
     /// The whole `Set-Cookie` of the cookie `name`.

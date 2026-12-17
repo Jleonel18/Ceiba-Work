@@ -12,6 +12,7 @@ mod comments;
 mod local;
 mod logs;
 mod mvp;
+mod request_id;
 mod steps;
 mod support;
 mod watchers;

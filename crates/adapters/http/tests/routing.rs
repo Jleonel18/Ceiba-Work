@@ -1,5 +1,6 @@
 //! What any route answers before its handler runs: unknown paths, wrong
-//! methods and writes from other sites, all in the standard error format.
+//! methods and writes from other sites, all in the standard error format
+//! (RFC 9457, D64).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -21,14 +22,35 @@ async fn send(request: Request<Body>, config: HttpConfig) -> (StatusCode, Value)
     let app = ceiba_http::router(Arc::new(TestPorts::default()), config);
     let response = app.oneshot(request).await.unwrap();
     let status = response.status();
+    let request_id = response
+        .headers()
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap())
+    let mut body: Value = serde_json::from_slice(&bytes).unwrap();
+    // The identifier changes with every request: it must be the one of the
+    // header, and the rest of the body is compared whole.
+    if let Some(object) = body.as_object_mut() {
+        let id = object.remove("request_id");
+        assert_eq!(id.as_ref().and_then(Value::as_str), request_id.as_deref());
+    }
+    (status, body)
 }
 
-fn error(code: &str) -> Value {
-    json!({ "error": { "code": code } })
+/// An error in the format of RFC 9457, without its `request_id`.
+fn problem(status: StatusCode, code: &str) -> (StatusCode, Value) {
+    (
+        status,
+        json!({
+            "type": "about:blank",
+            "title": status.canonical_reason().unwrap(),
+            "status": status.as_u16(),
+            "code": code,
+        }),
+    )
 }
 
 fn request(method: Method, path: &str) -> axum::http::request::Builder {
@@ -45,7 +67,7 @@ async fn an_unknown_path_is_not_found() {
         let answer = send(request, HttpConfig::default()).await;
         assert_eq!(
             answer,
-            (StatusCode::NOT_FOUND, error("not_found")),
+            problem(StatusCode::NOT_FOUND, "not_found"),
             "{path}"
         );
     }
@@ -59,7 +81,7 @@ async fn a_known_path_with_another_method_is_not_allowed() {
     let answer = send(request, HttpConfig::default()).await;
     assert_eq!(
         answer,
-        (StatusCode::METHOD_NOT_ALLOWED, error("method_not_allowed"))
+        problem(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")
     );
 }
 
@@ -72,7 +94,7 @@ async fn a_body_of_another_content_type_is_malformed() {
     let answer = send(request, HttpConfig::default()).await;
     assert_eq!(
         answer,
-        (StatusCode::BAD_REQUEST, error("malformed_request"))
+        problem(StatusCode::BAD_REQUEST, "malformed_request")
     );
 }
 
@@ -85,7 +107,7 @@ async fn a_body_with_a_missing_field_is_malformed() {
     let answer = send(request, HttpConfig::default()).await;
     assert_eq!(
         answer,
-        (StatusCode::BAD_REQUEST, error("malformed_request"))
+        problem(StatusCode::BAD_REQUEST, "malformed_request")
     );
 }
 
@@ -97,7 +119,7 @@ async fn a_write_from_another_site_is_refused_even_without_a_session() {
         .body(Body::from("{}"))
         .unwrap();
     let answer = send(request, HttpConfig::default()).await;
-    assert_eq!(answer, (StatusCode::FORBIDDEN, error("cross_site_request")));
+    assert_eq!(answer, problem(StatusCode::FORBIDDEN, "cross_site_request"));
 }
 
 #[tokio::test]
@@ -114,7 +136,7 @@ async fn a_write_from_an_allowed_origin_reaches_its_handler() {
     let answer = send(request, config).await;
     assert_eq!(
         answer,
-        (StatusCode::UNAUTHORIZED, error("invalid_credentials"))
+        problem(StatusCode::UNAUTHORIZED, "invalid_credentials")
     );
 }
 
@@ -222,7 +244,7 @@ async fn a_body_over_64_kib_is_payload_too_large() {
     .await;
     assert_eq!(
         response,
-        (StatusCode::PAYLOAD_TOO_LARGE, error("payload_too_large"))
+        problem(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large")
     );
 }
 
@@ -246,7 +268,7 @@ async fn every_write_of_projects_from_another_site_is_refused() {
         let answer = send(request, HttpConfig::default()).await;
         assert_eq!(
             answer,
-            (StatusCode::FORBIDDEN, error("cross_site_request")),
+            problem(StatusCode::FORBIDDEN, "cross_site_request"),
             "{method} {path}"
         );
     }

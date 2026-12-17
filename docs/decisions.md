@@ -1253,6 +1253,14 @@ Date of this round: November 10, 2026.
 - **Scenarios:** `crates/wiring/tests/features/E19-1-nivel-de-registros.feature` (15, in the new BDD harness of `ceiba-wiring`) and `crates/adapters/http/tests/features/E19-1-registros-de-peticiones.feature` (17, each scenario capturing the logs of its own requests). The tests that used the hook now read what the logs wrote.
 - **Weight (macOS arm64, release, 2026-12-16):** `ceiba-server` goes from 11,667,840 to 11,885,536 bytes (+217,696; stripped with `strip -S -x`, from 9,264,312 to 9,420,128, +155,816), within the 25 MB of D4; `ceiba-desktop` from 20,776,096 to 20,995,376 bytes (+219,280; stripped, from 15,693,576 to 15,832,920, +139,344). `tracing` already came with sqlx: what is new is `tracing-subscriber` and the code of the logs. The build times measured are not comparable (one build was incremental, the other clean in its own folder), so no difference in build time is recorded; the installer was not rebuilt.
 
+### How E19-2 is built (2026-12-17)
+
+- **The identifier** (`crates/adapters/http/src/observe.rs`): `log_requests`, the outermost layer, gives each request a `RequestId`, a UUID v7 written with `simple()` (32 lowercase hexadecimal characters), and records it as `trace_id` in the `request` span, so every log of the request carries it, security events included. Every response of the API carries it in `X-Request-Id`, the preflights of CORS too; the static files of the interface do not, because they are not logged. An `X-Request-Id` or a `traceparent` that comes with the request is ignored. `uuid` was already built for the kernel's identifiers, so no crate is added.
+- **The body of an error** (`crates/adapters/http/src/error.rs`): `ApiError` answers with its status, its headers and its code in the extensions (`ResponseCode`), without a body; the outermost layer, which knows the identifier, writes the body with `problem_body` on every response that carries a code. So no error leaves without `request_id`, and no global state is needed. The body is `application/problem+json`: `type` `about:blank`, `title` the status's standard phrase, `status`, `code` and `request_id`. `Retry-After` stays a header.
+- **CORS:** `Access-Control-Expose-Headers` is now `retry-after, x-request-id`, so an interface on another origin can read the identifier.
+- **The web client** (`apps/web/src/http.rs`) reads `code` from the body of RFC 9457; a body without it is still `unreadable_response`. `GatewayError` keeps only the code: the status and the `request_id` come with E19-3.
+- **Scenarios:** `crates/adapters/http/tests/features/E19-2-identificador-de-peticion.feature` (16, counting the examples). The shared steps «el servidor responde N con el error X» check the whole format of RFC 9457 and that `request_id` is the identifier of `X-Request-Id`, so every error scenario of the API checks the format.
+
 ## Undecided
 
 - JQL grammar and its keywords in Spanish.

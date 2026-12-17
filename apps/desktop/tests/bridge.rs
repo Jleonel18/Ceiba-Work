@@ -188,7 +188,7 @@ async fn a_foreign_origin_is_rejected_as_a_cross_site_request() {
     .await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let body: Value = serde_json::from_slice(response.body()).unwrap();
-    assert_eq!(body["error"]["code"], "cross_site_request");
+    assert_eq!(body["code"], "cross_site_request");
     app.close().await;
 }
 
