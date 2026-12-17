@@ -44,7 +44,8 @@ pub use ceiba_wiring::{
 };
 pub use config::{
     ALLOWED_ORIGINS, CLIENT_IP_HEADER, ConfigError, DATABASE_URL, DEFAULT_LISTEN, DatabaseUrl,
-    INSECURE_COOKIES, LISTEN, MAX_PASSWORD_CHECKS, ServerConfig, WEB_DIR, config_from,
+    INSECURE_COOKIES, LISTEN, MAX_PASSWORD_CHECKS, METRICS_TOKEN, ServerConfig, WEB_DIR,
+    config_from,
 };
 
 /// The server's ports use PostgreSQL, the server's only storage engine (D5).
@@ -77,6 +78,7 @@ pub fn http_config(config: &ServerConfig) -> HttpConfig {
         max_password_checks: config
             .max_password_checks
             .map_or(defaults.max_password_checks, std::num::NonZeroUsize::get),
+        metrics_token: config.metrics_token.clone(),
         ..defaults
     }
 }

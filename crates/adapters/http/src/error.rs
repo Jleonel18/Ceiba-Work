@@ -29,6 +29,8 @@ pub(crate) struct ApiError {
     /// Sent as `Cache-Control: no-store`: an answer about the state of this
     /// instance right now, which no cache may keep (D65).
     no_store: bool,
+    /// Ask the caller to authenticate with a bearer token (RFC 6750).
+    bearer_challenge: bool,
 }
 
 impl ApiError {
@@ -39,6 +41,7 @@ impl ApiError {
             retry_after: None,
             internal_detail: None,
             no_store: false,
+            bearer_challenge: false,
         }
     }
 
@@ -68,6 +71,14 @@ impl ApiError {
 
     pub(crate) fn invalid_session() -> Self {
         Self::new(StatusCode::UNAUTHORIZED, "invalid_session")
+    }
+
+    /// The caller did not present the metrics bearer token (D65).
+    pub(crate) fn invalid_metrics_token() -> Self {
+        Self {
+            bearer_challenge: true,
+            ..Self::new(StatusCode::UNAUTHORIZED, "invalid_metrics_token")
+        }
     }
 
     pub(crate) fn not_allowed() -> Self {
@@ -183,6 +194,11 @@ impl IntoResponse for ApiError {
             response
                 .headers_mut()
                 .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        }
+        if self.bearer_challenge {
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         }
         if let Some(detail) = self.internal_detail {
             response

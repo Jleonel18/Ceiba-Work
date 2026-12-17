@@ -40,6 +40,7 @@ use tracing::Instrument;
 use tracing::field::{self, display};
 
 use crate::error::{InternalErrorDetail, ResponseCode, problem_body};
+use crate::metrics::HttpMetrics;
 use crate::routes::API_PREFIX;
 use crate::throttle::ClientAddresses;
 
@@ -53,7 +54,7 @@ pub(crate) const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-requ
 /// The routes monitors call every few seconds, under [`API_PREFIX`]. A
 /// success there is logged as `debug`, so they do not bury the rest; a
 /// failure keeps the level of any other request (D65).
-const PROBE_ROUTES: [&str; 2] = ["/health/live", "/health/ready"];
+const PROBE_ROUTES: [&str; 3] = ["/health/live", "/health/ready", "/metrics"];
 
 /// The identifier of one request (E19-2, D64): a UUID v7 as 32 lowercase
 /// hexadecimal characters, without hyphens, a valid W3C `trace-id`.
@@ -71,11 +72,21 @@ impl RequestId {
 
 /// Middleware, the outermost of the router: the span and the log line of
 /// every request, refused ones included.
+///
+/// These shared handles let it count unmatched/refused requests and update
+/// the same registry the scrape handler reads.
+#[derive(Clone)]
+pub(crate) struct Observation {
+    pub(crate) addresses: Arc<ClientAddresses>,
+    pub(crate) metrics: Arc<HttpMetrics>,
+}
+
 pub(crate) async fn log_requests(
-    State(addresses): State<Arc<ClientAddresses>>,
+    State(observation): State<Observation>,
     request: Request,
     next: Next,
 ) -> Response {
+    let _active = observation.metrics.start();
     let started = Instant::now();
     let known_method = known_method(request.method());
     // Recorded as a `&str`, which the log writes with `Debug`.
@@ -86,7 +97,7 @@ pub(crate) async fn log_requests(
         .extensions()
         .get::<MatchedPath>()
         .map(|path| path.as_str().to_owned());
-    let client = addresses.address_of(&request);
+    let client = observation.addresses.address_of(&request);
     // At `error` level, so its fields reach every line that passes the
     // filter, even with `CEIBA_LOG=error`.
     let request_id = RequestId::new();
@@ -106,6 +117,12 @@ pub(crate) async fn log_requests(
     let seconds = started.elapsed().as_secs_f64();
     span.in_scope(|| {
         let status = response.status();
+        observation.metrics.record(
+            known_method.unwrap_or(OTHER_METHOD),
+            route.as_deref(),
+            status.as_u16(),
+            seconds,
+        );
         let code = response
             .extensions()
             .get::<ResponseCode>()
@@ -179,6 +196,7 @@ fn security_event(code: &'static str) -> Option<&'static str> {
         "invalid_credentials" => Some("login_failed"),
         "too_many_attempts" | "too_many_requests" | "server_busy" | "not_allowed"
         | "cross_site_request" => Some(code),
+        "invalid_metrics_token" => Some("metrics_token_refused"),
         _ => None,
     }
 }
