@@ -1270,6 +1270,13 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Escenarios:** `crates/ui/tests/features/E19-3-errores-comprensibles.feature` (23, contando los ejemplos), en el modal de crear proyecto, el inicio de sesión y el modal de una tarea nueva; de las demás pantallas se encarga el compilador. Los pasos escritos antes de E19-3 solo nombran el código: `refusal` (`crates/ui/tests/bdd/support.rs`) le pone el estado que le da `ceiba-http`. Pruebas unitarias de `RequestId` y de las categorías en `gateway.rs`, y del estado y el identificador en `http.rs`.
 - **Queda para la última iteración del D64:** las pruebas de humo (toda respuesta lleva `X-Request-Id`, un error forzado muestra su código), el peso y la comprobación a mano de un 500 forzado desde la pantalla hasta los registros.
 
+### Cierre del D64 (2026-12-17)
+
+- **Prueba de humo** (`apps/web/smoke/local.js`): cada pasada comprueba que toda respuesta de la API lleva un `X-Request-Id` válido y propio (32 caracteres hexadecimales en minúscula, no todos ceros, nunca repetido), y que el `request_id` de cada cuerpo de error es el de su cabecera.
+- **Un 500 forzado, desde la pantalla hasta los registros**, automatizado en lugar de a mano: la prueba añade a la base SQLite de la pasada un disparador que aborta la inserción de un comentario, así que el servidor falla de verdad, sin simular la red. Comprueba que publicar un comentario responde 500; que el panel muestra el fallo del sistema con «Código» / «Code», el botón para copiarlo y el identificador del `X-Request-Id` de la respuesta; que la pantalla no muestra ningún detalle interno (ni el mensaje de SQLite ni nombres del motor); y que la salida de error del proceso tiene una línea `ERROR` con `trace_id` igual a ese identificador, el código `internal_error`, el detalle interno y la ruta como plantilla (`{issue}`), sin el id del proyecto. Después quita el disparador. Solo esa petición queda exenta de la comprobación de que ninguna escritura se rechaza. Se eligió el modo local porque no necesita PostgreSQL y la prueba arranca ella misma el proceso, así que puede leer sus registros; la capa HTTP y los registros son los mismos que los del servidor.
+- **Peso (macOS arm64, release, 2026-12-17)**, después de E19-2 y E19-3: `ceiba-server` 11.916.016 bytes (sin símbolos, 9.438.960) y `ceiba-desktop` 21.013.120 (sin símbolos, 15.851.216). Frente a E19-1, +30.480 y +17.744 bytes. Para todo el D64, desde antes de E19-1: el servidor +248.176 bytes (sin símbolos, +174.648) y el escritorio +237.024 (sin símbolos, +157.640), dentro de los 25 MB del D4.
+- El D64 queda cerrado: E19-1, E19-2 y E19-3 están hechas, y el sprint S8 sigue con E19-4 (D65).
+
 ## Sin decidir
 
 - Gramática del JQL y sus palabras clave en español.
