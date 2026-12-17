@@ -349,7 +349,7 @@ impl App {
         if error.outcome_unknown() {
             form.notice = Some(match error {
                 GatewayError::Unreachable => IssueFormNotice::Unreachable,
-                GatewayError::Code(_) => IssueFormNotice::Unexpected,
+                GatewayError::Code { .. } => IssueFormNotice::Failed(error.failure()),
             });
             return self.load_issues();
         }
@@ -383,7 +383,7 @@ impl App {
             Some("project_not_found") => {
                 self.screen = Screen::Project(ProjectView::NotFound);
             }
-            Some(_) | None => form.notice = Some(IssueFormNotice::Unexpected),
+            Some(_) | None => form.notice = Some(IssueFormNotice::Failed(error.failure())),
         }
         Vec::new()
     }
@@ -668,7 +668,7 @@ impl App {
         if error.outcome_unknown() {
             form.notice = Some(match error {
                 GatewayError::Unreachable => IssueEditNotice::Unreachable,
-                GatewayError::Code(_) => IssueEditNotice::Unexpected,
+                GatewayError::Code { .. } => IssueEditNotice::Failed(error.failure()),
             });
             let mut commands = self.load_issues();
             commands.extend(self.reload_open_history());
@@ -711,7 +711,7 @@ impl App {
                     return commands;
                 }
                 if form.error.is_none() {
-                    form.notice = Some(IssueEditNotice::Unexpected);
+                    form.notice = Some(IssueEditNotice::Failed(error.failure()));
                 }
                 Vec::new()
             }
@@ -1012,7 +1012,7 @@ impl App {
                 page,
                 match error {
                     GatewayError::Unreachable => IssueMoveNotice::Unreachable,
-                    GatewayError::Code(_) => IssueMoveNotice::Unexpected,
+                    GatewayError::Code { .. } => IssueMoveNotice::Failed(error.failure()),
                 },
             );
             let mut commands = self.load_issues();
@@ -1052,7 +1052,7 @@ impl App {
                 self.load_issues()
             }
             Some(_) | None => {
-                notice(page, IssueMoveNotice::Unexpected);
+                notice(page, IssueMoveNotice::Failed(error.failure()));
                 Vec::new()
             }
         }
@@ -1116,7 +1116,7 @@ impl App {
         let notice = if error.outcome_unknown() {
             match error {
                 GatewayError::Unreachable => Some(CardMoveNotice::Unreachable),
-                GatewayError::Code(_) => Some(CardMoveNotice::OutcomeUnknown),
+                GatewayError::Code { .. } => Some(CardMoveNotice::OutcomeUnknown),
             }
         } else {
             match error.code() {
@@ -1126,7 +1126,7 @@ impl App {
                 Some("not_allowed") => Some(CardMoveNotice::NotAllowed),
                 Some("issue_not_found") => Some(CardMoveNotice::IssueGone),
                 Some("project_not_found") => None,
-                Some(_) | None => Some(CardMoveNotice::Unexpected),
+                Some(_) | None => Some(CardMoveNotice::Failed(error.failure())),
             }
         };
         page.board.card_move_notice = notice;
@@ -1293,7 +1293,7 @@ impl App {
         if error.outcome_unknown() {
             panel.delete_notice = Some(match error {
                 GatewayError::Unreachable => IssueDeleteNotice::Unreachable,
-                GatewayError::Code(_) => IssueDeleteNotice::Unexpected,
+                GatewayError::Code { .. } => IssueDeleteNotice::Failed(error.failure()),
             });
             return self.load_issues();
         }
@@ -1317,7 +1317,7 @@ impl App {
                 Vec::new()
             }
             Some(_) | None => {
-                panel.delete_notice = Some(IssueDeleteNotice::Unexpected);
+                panel.delete_notice = Some(IssueDeleteNotice::Failed(error.failure()));
                 Vec::new()
             }
         }
@@ -1489,7 +1489,7 @@ impl App {
         if comment.outcome_unknown() {
             panel.comment_notice = Some(match comment {
                 GatewayError::Unreachable => IssueCommentNotice::Unreachable,
-                GatewayError::Code(_) => IssueCommentNotice::Unexpected,
+                GatewayError::Code { .. } => IssueCommentNotice::Failed(comment.failure()),
             });
             let mut commands = self.load_issue_comments();
             commands.extend(self.reload_open_history());
@@ -1530,7 +1530,7 @@ impl App {
                 Vec::new()
             }
             Some(_) | None => {
-                panel.comment_notice = Some(IssueCommentNotice::Unexpected);
+                panel.comment_notice = Some(IssueCommentNotice::Failed(comment.failure()));
                 Vec::new()
             }
         }
@@ -1686,7 +1686,7 @@ impl App {
                     Vec::new()
                 }
                 _ => {
-                    panel.watch_notice = Some(IssueWatchNotice::Unexpected);
+                    panel.watch_notice = Some(IssueWatchNotice::Failed(error.failure()));
                     Vec::new()
                 }
             },

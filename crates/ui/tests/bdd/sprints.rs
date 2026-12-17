@@ -1,7 +1,7 @@
 //! State-machine steps for the sprints tab (E6-1). The browser DOM is
 //! checked by the web smoke test, not reimplemented in this test double.
 
-use ceiba_ui::gateway::{GatewayError, Sprint, SprintState};
+use ceiba_ui::gateway::{Sprint, SprintState};
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::project::{ProjectPage, ProjectView};
 use ceiba_ui::screens::sprints::{SprintFormError, SprintFormNotice, SprintStartNotice};
@@ -119,21 +119,21 @@ fn active_sprint(world: &mut UiWorld, key: String, name: String) {
 fn create_fails(world: &mut UiWorld, code: String) {
     world
         .server
-        .fail_next(Call::CreateSprint, GatewayError::Code(code));
+        .fail_next(Call::CreateSprint, crate::support::refusal(code));
 }
 
 #[given(expr = "que el servidor rechaza la siguiente edición de sprint con {string}")]
 fn edit_fails(world: &mut UiWorld, code: String) {
     world
         .server
-        .fail_next(Call::EditSprint, GatewayError::Code(code.clone()));
+        .fail_next(Call::EditSprint, crate::support::refusal(code.clone()));
 }
 
 #[given(expr = "que el servidor rechaza el siguiente inicio de sprint con {string}")]
 fn start_fails(world: &mut UiWorld, code: String) {
     world
         .server
-        .fail_next(Call::StartSprint, GatewayError::Code(code));
+        .fail_next(Call::StartSprint, crate::support::refusal(code));
 }
 
 #[given("que el servidor no responde a la siguiente creación de sprint")]
@@ -151,7 +151,7 @@ fn start_answer_lost(world: &mut UiWorld) {
 fn list_sprints_fails(world: &mut UiWorld, code: String) {
     world
         .server
-        .fail_next(Call::ListSprints, GatewayError::Code(code));
+        .fail_next(Call::ListSprints, crate::support::refusal(code));
 }
 
 #[when(expr = "abre el proyecto {string} y pulsa la pestaña «Sprints»")]

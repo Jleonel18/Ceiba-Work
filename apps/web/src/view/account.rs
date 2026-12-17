@@ -7,7 +7,7 @@ use ceiba_ui::screens::account::{Loadable, PasswordField, PasswordNotice, Sessio
 use leptos::ev;
 use leptos::prelude::*;
 
-use super::{NoticeBox, Spinner, TextNotice, TopBar, store};
+use super::{FailureNotice, NoticeBox, Spinner, TextNotice, TopBar, store};
 use crate::time;
 
 #[component]
@@ -67,7 +67,7 @@ fn Sessions() -> impl IntoView {
                 }
                 .into_any()
             }
-            SessionNotice::Unexpected => view! { <NoticeBox notice=move || t().unexpected dot="dot signal"/> }.into_any(),
+            SessionNotice::Failed(failure) => view! { <FailureNotice failure=failure/> }.into_any(),
         })
     };
     let content = move || {
@@ -220,8 +220,8 @@ fn Password() -> impl IntoView {
                     view! { <NoticeBox notice=move || t().password_changed dot="dot member"/> }
                         .into_any()
                 }
-                PasswordNotice::Unexpected => {
-                    view! { <NoticeBox notice=move || t().unexpected dot="dot signal"/> }.into_any()
+                PasswordNotice::Failed(failure) => {
+                    view! { <FailureNotice failure=failure/> }.into_any()
                 }
             })
     };

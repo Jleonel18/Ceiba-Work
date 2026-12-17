@@ -7,7 +7,7 @@
 //! in between, as it changes.
 
 use ceiba_ui::Language;
-use ceiba_ui::gateway::{OrganizationRole, ProjectRole, SessionStatus};
+use ceiba_ui::gateway::{Failure, OrganizationRole, ProjectRole, SessionStatus};
 use ceiba_ui::screens::create::{KeyError, NAME_MAX_LENGTH, NameError};
 use ceiba_ui::screens::join::JoinNotice;
 use ceiba_ui::screens::login::LoginNotice;
@@ -21,6 +21,27 @@ pub struct Notice {
 
 /// The words before and after a value.
 pub type Around = (&'static str, &'static str);
+
+/// The notice of each kind of failure (E19-3, D64): whether the person can
+/// fix it, or the system failed.
+#[derive(Debug)]
+pub struct FailureTexts {
+    pub invalid: Notice,
+    pub not_allowed: Notice,
+    pub not_found: Notice,
+    pub changed_meanwhile: Notice,
+    pub busy: Notice,
+    /// Shown without internal details; the code goes under it.
+    pub system: Notice,
+    /// The same, when the answer could not be read: what was asked may
+    /// have been done, so it does not invite trying again blindly.
+    pub system_unknown: Notice,
+    /// No answer: not a failure of the system, and it may be the
+    /// connection, so it never says the person is offline.
+    pub unreachable: Notice,
+    /// Before the code of a failure of the system.
+    pub code: &'static str,
+}
 
 /// Every word of the interface, in one language.
 #[derive(Debug)]
@@ -55,6 +76,9 @@ pub struct Texts {
     pub session_ended: Notice,
     /// No answer, or one the interface did not expect.
     pub unexpected: Notice,
+    /// What went wrong, by its kind, where the screen has no words of its
+    /// own for the error (E19-3).
+    pub failures: FailureTexts,
 
     /// Expelled from the only organization: around its name, and the rest.
     pub expelled: Around,
@@ -433,14 +457,12 @@ pub struct BoardTexts {
     pub epic_with_points: &'static str,
     pub edit_changed_meanwhile: Notice,
     pub edit_unreachable: Notice,
-    pub edit_unexpected: Notice,
     /// The status selector of the panel (E4-3).
     pub status: &'static str,
     pub moving: &'static str,
     pub move_changed_meanwhile: Notice,
     pub move_status_gone: Notice,
     pub move_unreachable: Notice,
-    pub move_unexpected: Notice,
     /// `rank_exhausted` after «Subir» or «Bajar» (E5-4, D54).
     pub move_rank_exhausted: Notice,
     /// «Subir» and «Bajar» in the panel: their words, their accessible
@@ -462,7 +484,6 @@ pub struct BoardTexts {
     pub card_outcome_unknown: Notice,
     pub card_not_allowed: Notice,
     pub card_issue_gone: Notice,
-    pub card_unexpected: Notice,
     /// Deleting the issue from its panel (E4-8).
     pub delete: &'static str,
     pub deleting: &'static str,
@@ -470,7 +491,6 @@ pub struct BoardTexts {
     pub delete_confirm_button: &'static str,
     pub delete_has_children: Notice,
     pub delete_unreachable: Notice,
-    pub delete_unexpected: Notice,
     pub failed: Notice,
     pub loading: &'static str,
     pub adding: &'static str,
@@ -499,7 +519,6 @@ pub struct BoardTexts {
     pub unwatch: &'static str,
     pub watch_saving: &'static str,
     pub watch_unreachable: Notice,
-    pub watch_unexpected: Notice,
     pub issue_tabs_label: &'static str,
     pub history: &'static str,
     pub history_loading: &'static str,
@@ -600,7 +619,6 @@ pub struct BacklogTexts {
     pub row_outcome_unknown: Notice,
     pub row_not_allowed: Notice,
     pub row_issue_gone: Notice,
-    pub row_unexpected: Notice,
 }
 
 /// The words of `language`.
@@ -618,12 +636,33 @@ pub const LANGUAGES: [(Language, &str, &str); 2] = [
 ];
 
 impl Texts {
+    /// The words of a failure the screen has no words of its own for.
+    pub fn failure(&self, failure: Failure) -> Notice {
+        let words = &self.failures;
+        match failure {
+            Failure::Invalid => words.invalid,
+            Failure::NotAllowed => words.not_allowed,
+            Failure::NotFound => words.not_found,
+            Failure::ChangedMeanwhile => words.changed_meanwhile,
+            Failure::Busy => words.busy,
+            Failure::System {
+                outcome_unknown: false,
+                ..
+            } => words.system,
+            Failure::System {
+                outcome_unknown: true,
+                ..
+            } => words.system_unknown,
+            Failure::Unreachable => words.unreachable,
+        }
+    }
+
     pub fn login_notice(&self, notice: LoginNotice) -> Notice {
         match notice {
             LoginNotice::Generic => self.login_generic,
             LoginNotice::ServerBusy => self.server_busy,
             LoginNotice::SessionEnded => self.session_ended,
-            LoginNotice::Unexpected => self.unexpected,
+            LoginNotice::Failed(failure) => self.failure(failure),
         }
     }
 
@@ -632,7 +671,7 @@ impl Texts {
             JoinNotice::WrongCode => self.wrong_code,
             JoinNotice::AlreadyMember => self.already_member,
             JoinNotice::Removed => self.removed,
-            JoinNotice::Unexpected => self.unexpected,
+            JoinNotice::Failed(failure) => self.failure(failure),
         }
     }
 
@@ -785,6 +824,41 @@ static SPANISH: Texts = Texts {
     unexpected: Notice {
         title: "No pudimos hablar con el servidor.",
         detail: "Vuelve a intentarlo en unos segundos.",
+    },
+    failures: FailureTexts {
+        invalid: Notice {
+            title: "Hay un dato que no es válido.",
+            detail: "Revisa lo que escribiste y vuelve a intentarlo.",
+        },
+        not_allowed: Notice {
+            title: "No tienes permiso para hacer esto.",
+            detail: "Si lo necesitas, pídeselo a un admin.",
+        },
+        not_found: Notice {
+            title: "Eso ya no existe.",
+            detail: "Puede que alguien lo haya eliminado mientras tanto.",
+        },
+        changed_meanwhile: Notice {
+            title: "Alguien lo cambió antes que tú.",
+            detail: "Comprueba cómo quedó e inténtalo otra vez.",
+        },
+        busy: Notice {
+            title: "El servidor está ocupado.",
+            detail: "No es por lo que hiciste: vuelve a intentarlo en unos segundos.",
+        },
+        system: Notice {
+            title: "Algo falló en el sistema.",
+            detail: "No es por lo que hiciste. Vuelve a intentarlo; si se repite, comparte el código con quien administra el servidor.",
+        },
+        system_unknown: Notice {
+            title: "No pudimos leer la respuesta del servidor.",
+            detail: "Puede que se haya hecho: compruébalo antes de volver a intentarlo. Si se repite, comparte el código con quien administra el servidor.",
+        },
+        unreachable: Notice {
+            title: "No pudimos llegar al servidor.",
+            detail: "Revisa tu conexión y vuelve a intentarlo.",
+        },
+        code: "Código",
     },
 
     expelled: ("Ya no perteneces a ", "."),
@@ -1230,10 +1304,6 @@ static SPANISH: Texts = Texts {
             title: "No sabemos si se guardó.",
             detail: "Revisa la tarea antes de volver a guardar: el servidor pudo haberla guardado.",
         },
-        edit_unexpected: Notice {
-            title: "No pudimos guardar la tarea.",
-            detail: "Revisa tu conexión y vuelve a intentarlo.",
-        },
         delete: "Eliminar",
         deleting: "Eliminando…",
         delete_confirm: Notice {
@@ -1249,10 +1319,6 @@ static SPANISH: Texts = Texts {
             title: "No sabemos si se eliminó.",
             detail: "Volvimos a cargar las tareas; revisa el tablero antes de intentarlo otra vez.",
         },
-        delete_unexpected: Notice {
-            title: "No pudimos eliminar la tarea.",
-            detail: "Revisa tu conexión y vuelve a intentarlo.",
-        },
         status: "Estado",
         moving: "Moviendo…",
         move_changed_meanwhile: Notice {
@@ -1266,10 +1332,6 @@ static SPANISH: Texts = Texts {
         move_unreachable: Notice {
             title: "No sabemos si se movió.",
             detail: "Volvimos a cargar las tareas; revisa dónde está antes de moverla otra vez.",
-        },
-        move_unexpected: Notice {
-            title: "No pudimos mover la tarea.",
-            detail: "Revisa tu conexión y vuelve a intentarlo.",
         },
         move_rank_exhausted: Notice {
             title: "No queda sitio entre esas dos tarjetas.",
@@ -1309,10 +1371,6 @@ static SPANISH: Texts = Texts {
         card_issue_gone: Notice {
             title: "Esa tarea ya no existe.",
             detail: "Alguien la eliminó mientras tanto; el tablero se ha vuelto a leer.",
-        },
-        card_unexpected: Notice {
-            title: "No pudimos mover la tarjeta.",
-            detail: "Volvió a su sitio; inténtalo otra vez.",
         },
         failed: Notice {
             title: "No pudimos cargar el tablero.",
@@ -1356,10 +1414,6 @@ static SPANISH: Texts = Texts {
         watch_unreachable: Notice {
             title: "No sabemos si se guardó.",
             detail: "Volvimos a leer quién observa la tarea.",
-        },
-        watch_unexpected: Notice {
-            title: "No pudimos cambiar quién observa la tarea.",
-            detail: "Revisa tu conexión y vuelve a intentarlo.",
         },
         issue_tabs_label: "Comentarios e historial",
         history: "Historial",
@@ -1495,10 +1549,6 @@ static SPANISH: Texts = Texts {
             title: "Esa tarea ya no existe.",
             detail: "Alguien la eliminó mientras tanto; el backlog se ha vuelto a leer.",
         },
-        row_unexpected: Notice {
-            title: "No pudimos ordenar la fila.",
-            detail: "Volvió a su sitio; inténtalo otra vez.",
-        },
     },
 };
 
@@ -1541,6 +1591,41 @@ static ENGLISH: Texts = Texts {
     unexpected: Notice {
         title: "We couldn't reach the server.",
         detail: "Try again in a few seconds.",
+    },
+    failures: FailureTexts {
+        invalid: Notice {
+            title: "Something you entered isn't valid.",
+            detail: "Check what you entered and try again.",
+        },
+        not_allowed: Notice {
+            title: "You don't have permission to do this.",
+            detail: "If you need to, ask an admin.",
+        },
+        not_found: Notice {
+            title: "That no longer exists.",
+            detail: "Someone may have deleted it meanwhile.",
+        },
+        changed_meanwhile: Notice {
+            title: "Someone changed it before you.",
+            detail: "Check how it is now and try again.",
+        },
+        busy: Notice {
+            title: "The server is busy.",
+            detail: "It's not something you did: try again in a few seconds.",
+        },
+        system: Notice {
+            title: "Something went wrong in the system.",
+            detail: "It's not something you did. Try again; if it happens again, share the code with whoever runs the server.",
+        },
+        system_unknown: Notice {
+            title: "We couldn't read the server's answer.",
+            detail: "It may have been done: check before you try again. If it happens again, share the code with whoever runs the server.",
+        },
+        unreachable: Notice {
+            title: "We couldn't reach the server.",
+            detail: "Check your connection and try again.",
+        },
+        code: "Code",
     },
 
     expelled: ("You no longer belong to ", "."),
@@ -1986,10 +2071,6 @@ static ENGLISH: Texts = Texts {
             title: "We don't know whether it was saved.",
             detail: "Check the issue before saving again: the server may have saved it.",
         },
-        edit_unexpected: Notice {
-            title: "We couldn't save the issue.",
-            detail: "Check your connection and try again.",
-        },
         delete: "Delete",
         deleting: "Deleting…",
         delete_confirm: Notice {
@@ -2005,10 +2086,6 @@ static ENGLISH: Texts = Texts {
             title: "We don't know whether it was deleted.",
             detail: "We reloaded the issues; check the board before trying again.",
         },
-        delete_unexpected: Notice {
-            title: "We couldn't delete the issue.",
-            detail: "Check your connection and try again.",
-        },
         status: "Status",
         moving: "Moving…",
         move_changed_meanwhile: Notice {
@@ -2022,10 +2099,6 @@ static ENGLISH: Texts = Texts {
         move_unreachable: Notice {
             title: "We don't know whether it moved.",
             detail: "We reloaded the issues; check where it is before moving it again.",
-        },
-        move_unexpected: Notice {
-            title: "We couldn't move the issue.",
-            detail: "Check your connection and try again.",
         },
         move_rank_exhausted: Notice {
             title: "There is no room left between those two cards.",
@@ -2065,10 +2138,6 @@ static ENGLISH: Texts = Texts {
         card_issue_gone: Notice {
             title: "That issue no longer exists.",
             detail: "Someone deleted it meanwhile; we reloaded the board.",
-        },
-        card_unexpected: Notice {
-            title: "We couldn't move the card.",
-            detail: "It went back; try again.",
         },
         failed: Notice {
             title: "We could not load the board.",
@@ -2112,10 +2181,6 @@ static ENGLISH: Texts = Texts {
         watch_unreachable: Notice {
             title: "We don't know whether it was saved.",
             detail: "We read again who is watching the issue.",
-        },
-        watch_unexpected: Notice {
-            title: "We couldn't change who watches the issue.",
-            detail: "Check your connection and try again.",
         },
         issue_tabs_label: "Comments and history",
         history: "History",
@@ -2250,10 +2315,6 @@ static ENGLISH: Texts = Texts {
         row_issue_gone: Notice {
             title: "That issue no longer exists.",
             detail: "Someone deleted it meanwhile; the backlog was read again.",
-        },
-        row_unexpected: Notice {
-            title: "We could not order the row.",
-            detail: "It went back to its place; try again.",
         },
     },
 };

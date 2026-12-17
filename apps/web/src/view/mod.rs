@@ -13,6 +13,8 @@ mod project;
 mod projects;
 mod sprints;
 
+use ceiba_ui::gateway::Failure;
+use ceiba_ui::screens::organization::CopyTarget;
 use ceiba_ui::{Msg, Route, Screen};
 use leptos::ev;
 use leptos::prelude::*;
@@ -318,6 +320,49 @@ pub fn NoticeBox(
         <div class="notice" role="alert">
             <i class=dot></i>
             <span><b>{move || notice().title}</b>{move || notice().detail}</span>
+        </div>
+    }
+}
+
+/// The notice of a failure a screen has no words of its own for, by its
+/// kind (E19-3). A failure of the system says nothing internal and carries,
+/// under its sentence, the identifier of the request as the code to report
+/// it, with a button to copy it.
+#[component]
+pub fn FailureNotice(failure: Failure) -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let notice = move || t().failure(failure);
+    let code = match failure {
+        Failure::System {
+            request_id: Some(id),
+            ..
+        } => Some(view! {
+            <span class="failure-code">
+                {move || t().failures.code}": "<code>{id.to_string()}</code>
+                <button class="btn second small" type="button"
+                    on:click=move |_| store.send(Msg::CopyPressed(CopyTarget::FailureCode(id)))>
+                    {move || t().copy_code}
+                </button>
+                <span class="copied" role="status">
+                    {move || store
+                        .with(|app| app.failure_code_copied(id))
+                        .then(|| view! { <i class="dot sm member"></i>{t().copied} })}
+                </span>
+            </span>
+        }),
+        _ => None,
+    };
+    // Every failure is an error but a limit (DESIGN.md: signal red is for
+    // errors); a change by someone else is red, as on every other screen.
+    let dot = match failure {
+        Failure::Busy => "dot ro",
+        _ => "dot signal",
+    };
+    view! {
+        <div class="notice" role="alert">
+            <i class=dot></i>
+            <span><b>{move || notice().title}</b>{move || notice().detail}{code}</span>
         </div>
     }
 }

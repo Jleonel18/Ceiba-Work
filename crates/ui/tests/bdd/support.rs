@@ -382,7 +382,7 @@ impl FakeServer {
     }
 
     fn code(code: &str) -> GatewayError {
-        GatewayError::Code(code.to_owned())
+        refusal(code)
     }
 
     /// The account of the session, or `invalid_session`: the session of
@@ -2208,4 +2208,36 @@ impl FakeServer {
             release(found, &sprint, move_to.as_deref(), &done);
         });
     }
+}
+
+/// The error the server answers with this code, with the HTTP status it
+/// gives it (`ceiba-http`, `error_mapping.rs`), and no identifier: the
+/// scenarios written before E19-3 name only the code.
+pub fn refusal(code: impl Into<String>) -> GatewayError {
+    let code = code.into();
+    let status = match code.as_str() {
+        "invalid_credentials" | "invalid_session" => 401,
+        "not_allowed" | "registration_closed" | "removed_from_project" => 403,
+        "too_many_attempts" | "too_many_requests" => 429,
+        "server_busy" => 503,
+        "internal" | GatewayError::UNREADABLE => 500,
+        "changed_meanwhile"
+        | "already_expelled"
+        | "not_expelled"
+        | "last_project_admin"
+        | "workflow_not_prepared"
+        | "status_retiring"
+        | "status_has_issues"
+        | "sprint_closed"
+        | "sprint_already_active"
+        | "sprint_not_active"
+        | "another_sprint_active"
+        | "issue_has_children"
+        | "rank_exhausted" => 409,
+        taken if taken.ends_with("_taken") => 409,
+        already if already.starts_with("already_") || already.starts_with("same_") => 409,
+        missing if missing.ends_with("_not_found") => 404,
+        _ => 422,
+    };
+    GatewayError::refused(status, code)
 }

@@ -520,21 +520,116 @@ impl WorkflowChange {
     }
 }
 
+/// The identifier the server gives each request (E19-2, D64): a W3C
+/// `trace-id`, 32 lowercase hexadecimal characters, not all zeros. It is the code a person
+/// reports when the system fails (E19-3).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RequestId(u128);
+
+impl std::fmt::Debug for RequestId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "RequestId({self})")
+    }
+}
+
+impl RequestId {
+    /// Reads the `X-Request-Id` header: exactly 32 lowercase hexadecimal
+    /// characters, or nothing.
+    pub fn parse(text: &str) -> Option<Self> {
+        let well_formed = text.len() == 32
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        if !well_formed {
+            return None;
+        }
+        // All zeros is not a valid `trace-id` (W3C Trace Context).
+        u128::from_str_radix(text, 16)
+            .ok()
+            .filter(|id| *id != 0)
+            .map(Self)
+    }
+}
+
+impl std::fmt::Display for RequestId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:032x}", self.0)
+    }
+}
+
+/// What kind of failure an error is, for a screen that has no words of its
+/// own for its code (E19-3, D64). It comes from the HTTP status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// 400, 413, 422, or a 409 other than `changed_meanwhile`: the person
+    /// can fix what they sent.
+    Invalid,
+    /// 403.
+    NotAllowed,
+    /// 404.
+    NotFound,
+    /// 409 `changed_meanwhile`.
+    ChangedMeanwhile,
+    /// 429 or 503 (D28): a limit, not a fault; try again in a moment.
+    Busy,
+    /// Any other 5xx, or an answer the interface cannot read: shown
+    /// without internal details, with the identifier of the request to
+    /// report it, if known. An answer that cannot be read may come from a
+    /// call that was carried out: `outcome_unknown` says so, so the notice
+    /// does not invite trying again blindly.
+    System {
+        request_id: Option<RequestId>,
+        outcome_unknown: bool,
+    },
+    /// No answer: the server could not be reached. Not a failure of the
+    /// system.
+    Unreachable,
+}
+
 /// Why a call failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GatewayError {
     /// The system answered with a stable error code (D27), such as
-    /// `invalid_credentials` or `project_key_taken`.
-    Code(String),
+    /// `invalid_credentials` or `project_key_taken`, the HTTP status of the
+    /// answer and the identifier of the request (E19-3).
+    Code {
+        code: String,
+        status: u16,
+        request_id: Option<RequestId>,
+    },
     /// No answer: the connection failed.
     Unreachable,
 }
 
 impl GatewayError {
+    /// The code of an answer that could not be read.
+    pub const UNREADABLE: &'static str = "unreadable_response";
+
+    /// An answer with this status and code, and no identifier.
+    pub fn refused(status: u16, code: impl Into<String>) -> Self {
+        Self::Code {
+            code: code.into(),
+            status,
+            request_id: None,
+        }
+    }
+
+    /// The same error, with the identifier of its request.
+    pub fn with_request_id(self, id: Option<RequestId>) -> Self {
+        match self {
+            Self::Code { code, status, .. } => Self::Code {
+                code,
+                status,
+                request_id: id,
+            },
+            Self::Unreachable => Self::Unreachable,
+        }
+    }
+
     /// The error code, if the system answered with one.
     pub fn code(&self) -> Option<&str> {
         match self {
-            Self::Code(code) => Some(code),
+            Self::Code { code, .. } => Some(code),
             Self::Unreachable => None,
         }
     }
@@ -543,8 +638,58 @@ impl GatewayError {
     /// the interface could not read (the system may have stored it).
     pub fn outcome_unknown(&self) -> bool {
         match self {
-            Self::Code(code) => code == "unreadable_response",
+            Self::Code { code, .. } => code == Self::UNREADABLE,
             Self::Unreachable => true,
+        }
+    }
+
+    /// The identifier of the request, if the system answered with one.
+    pub fn request_id(&self) -> Option<RequestId> {
+        match self {
+            Self::Code { request_id, .. } => *request_id,
+            Self::Unreachable => None,
+        }
+    }
+
+    /// Its kind for an answer the screen never expects, such as a refusal
+    /// of a call no person can get wrong: no answer stays no answer, and
+    /// anything else is a failure of the system (E19-3).
+    pub fn unexpected(&self) -> Failure {
+        match self {
+            Self::Code { request_id, .. } => Failure::System {
+                request_id: *request_id,
+                outcome_unknown: self.outcome_unknown(),
+            },
+            Self::Unreachable => Failure::Unreachable,
+        }
+    }
+
+    /// Its kind, from the HTTP status (E19-3, D64).
+    pub fn failure(&self) -> Failure {
+        let Self::Code {
+            code,
+            status,
+            request_id,
+        } = self
+        else {
+            return Failure::Unreachable;
+        };
+        if code == Self::UNREADABLE {
+            return Failure::System {
+                request_id: *request_id,
+                outcome_unknown: true,
+            };
+        }
+        match status {
+            403 => Failure::NotAllowed,
+            404 => Failure::NotFound,
+            409 if code == "changed_meanwhile" => Failure::ChangedMeanwhile,
+            429 | 503 => Failure::Busy,
+            400..=499 => Failure::Invalid,
+            _ => Failure::System {
+                request_id: *request_id,
+                outcome_unknown: false,
+            },
         }
     }
 }
@@ -885,4 +1030,99 @@ pub trait Gateway {
         issue: &IssueId,
         after: Option<&str>,
     ) -> Result<IssueHistoryPage, GatewayError>;
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+
+    const ID: &str = "0193b8a2f1c47e3a9d2b5c6e8f0a1b2c";
+
+    #[test]
+    fn a_request_id_is_read_and_written_as_it_came() {
+        let id = RequestId::parse(ID).unwrap();
+        assert_eq!(id.to_string(), ID);
+        assert_eq!(
+            RequestId::parse("00000000000000000000000000000001")
+                .unwrap()
+                .to_string(),
+            "00000000000000000000000000000001"
+        );
+    }
+
+    #[test]
+    fn only_a_trace_id_is_a_request_id() {
+        for text in [
+            "",
+            "0193b8a2f1c47e3a9d2b5c6e8f0a1b2",
+            "0193b8a2f1c47e3a9d2b5c6e8f0a1b2c0",
+            "0193B8A2F1C47E3A9D2B5C6E8F0A1B2C",
+            "0193b8a2-f1c4-7e3a-9d2b-5c6e8f0a",
+            "+193b8a2f1c47e3a9d2b5c6e8f0a1b2c",
+            "0193b8a2f1c47e3a9d2b5c6e8f0a1b2g",
+            "00000000000000000000000000000000",
+        ] {
+            assert_eq!(RequestId::parse(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_kind_comes_from_the_status() {
+        let id = RequestId::parse(ID);
+        let kind = |status, code: &str| {
+            GatewayError::refused(status, code)
+                .with_request_id(id)
+                .failure()
+        };
+        assert_eq!(kind(400, "malformed_body"), Failure::Invalid);
+        assert_eq!(kind(401, "invalid_credentials"), Failure::Invalid);
+        assert_eq!(kind(413, "body_too_large"), Failure::Invalid);
+        assert_eq!(kind(422, "project_key_too_short"), Failure::Invalid);
+        assert_eq!(kind(409, "username_taken"), Failure::Invalid);
+        assert_eq!(kind(403, "not_allowed"), Failure::NotAllowed);
+        assert_eq!(kind(404, "issue_not_found"), Failure::NotFound);
+        assert_eq!(kind(409, "changed_meanwhile"), Failure::ChangedMeanwhile);
+        assert_eq!(kind(429, "too_many_requests"), Failure::Busy);
+        assert_eq!(kind(503, "server_busy"), Failure::Busy);
+        let system = Failure::System {
+            request_id: id,
+            outcome_unknown: false,
+        };
+        assert_eq!(kind(500, "internal"), system);
+        assert_eq!(kind(502, "bad_gateway"), system);
+        assert_eq!(GatewayError::Unreachable.failure(), Failure::Unreachable);
+    }
+
+    #[test]
+    fn an_answer_that_cannot_be_read_is_a_failure_of_the_system() {
+        let id = RequestId::parse(ID);
+        for status in [200, 404, 502] {
+            let error = GatewayError::refused(status, GatewayError::UNREADABLE).with_request_id(id);
+            assert_eq!(
+                error.failure(),
+                Failure::System {
+                    request_id: id,
+                    outcome_unknown: true,
+                }
+            );
+            assert!(error.outcome_unknown());
+        }
+    }
+
+    #[test]
+    fn an_unexpected_refusal_is_a_failure_of_the_system() {
+        let id = RequestId::parse(ID);
+        let error = GatewayError::refused(403, "not_allowed").with_request_id(id);
+        assert_eq!(
+            error.unexpected(),
+            Failure::System {
+                request_id: id,
+                outcome_unknown: false,
+            }
+        );
+        assert_eq!(error.request_id(), id);
+        assert_eq!(GatewayError::Unreachable.unexpected(), Failure::Unreachable);
+    }
 }

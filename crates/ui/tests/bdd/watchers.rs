@@ -94,10 +94,9 @@ fn watch_answer_is_lost(world: &mut UiWorld) {
 
 #[given(expr = "que el servidor rechaza la siguiente petición de observar con {string}")]
 fn watch_is_rejected(world: &mut UiWorld, code: String) {
-    world.server.fail_next(
-        Call::WatchIssue,
-        ceiba_ui::gateway::GatewayError::Code(code),
-    );
+    world
+        .server
+        .fail_next(Call::WatchIssue, crate::support::refusal(code));
 }
 
 #[then(expr = "se piden los observadores de la tarea {string}")]
@@ -390,10 +389,9 @@ fn history_fails_once(world: &mut UiWorld) {
 
 #[given(expr = "que el servidor rechaza el siguiente historial con {string}")]
 fn history_is_rejected(world: &mut UiWorld, code: String) {
-    world.server.fail_next(
-        Call::IssueHistory,
-        ceiba_ui::gateway::GatewayError::Code(code),
-    );
+    world
+        .server
+        .fail_next(Call::IssueHistory, crate::support::refusal(code));
 }
 
 #[then(expr = "el historial de la tarea {string} no se ha pedido")]

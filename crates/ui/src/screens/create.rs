@@ -6,7 +6,7 @@
 //! answers (D30).
 
 use crate::app::Ticket;
-use crate::gateway::ProjectTemplate;
+use crate::gateway::{Failure, ProjectTemplate};
 
 /// The longest name the domain accepts, for the counter of the field.
 pub const NAME_MAX_LENGTH: usize = 80;
@@ -41,7 +41,8 @@ pub enum KeyError {
 /// An answer that belongs to no field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CreateNotice {
-    Unexpected,
+    /// A code the dialog has no words for, explained by its kind (E19-3).
+    Failed(Failure),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

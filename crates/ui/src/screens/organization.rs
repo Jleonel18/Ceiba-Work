@@ -3,7 +3,7 @@
 //! `docs/mockups/organizacion.html` (D36).
 
 use crate::app::Ticket;
-use crate::gateway::{IssuedResetCode, OrganizationMember, OrganizationRole};
+use crate::gateway::{Failure, IssuedResetCode, OrganizationMember, OrganizationRole, RequestId};
 use crate::screens::account::Loadable;
 
 /// Which people the table shows. Only those who may readmit see the
@@ -21,6 +21,9 @@ pub enum CopyTarget {
     TeamCode,
     ProjectCode,
     ResetCode,
+    /// The code of a failure of the system (E19-3): the identifier of the
+    /// request the notice that shows it carries.
+    FailureCode(RequestId),
 }
 
 /// A notice above the table.
@@ -32,7 +35,9 @@ pub enum OrganizationNotice {
     ChangedMeanwhile,
     /// `not_allowed`: the role changed meanwhile; the page was loaded again.
     NotAllowed,
-    Unexpected,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
 }
 
 /// Why no one-time code was issued, said inside its dialog.
@@ -40,7 +45,9 @@ pub enum OrganizationNotice {
 pub enum ResetCodeNotice {
     /// `belongs_to_another_organization`.
     OtherOrganization,
-    Unexpected,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
 }
 
 /// The dialog open on the page.

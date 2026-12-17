@@ -1,7 +1,7 @@
 //! Step definitions: the glue between the Gherkin sentences (Spanish) and
 //! the state of the screens.
 
-use ceiba_ui::gateway::{GatewayError, ProjectId, ProjectRole, ProjectTemplate};
+use ceiba_ui::gateway::{ProjectId, ProjectRole, ProjectTemplate};
 use ceiba_ui::screens::create::{CreateDialog, KeyError, NAME_MAX_LENGTH, NameError};
 use ceiba_ui::screens::join::{JoinDialog, JoinNotice};
 use ceiba_ui::screens::login::{LoginField, LoginForm, LoginLink, LoginNotice};
@@ -189,29 +189,28 @@ fn removed_by_admin(world: &mut UiWorld, username: String, key: String) {
 fn login_fails(world: &mut UiWorld, code: String) {
     world
         .server
-        .fail_next(Call::LogIn, GatewayError::Code(code));
+        .fail_next(Call::LogIn, crate::support::refusal(code));
 }
 
 #[given(expr = "que el servidor responde a crear el proyecto con el error {string}")]
 fn creation_fails(world: &mut UiWorld, code: String) {
     world
         .server
-        .fail_next(Call::CreateProject, GatewayError::Code(code));
+        .fail_next(Call::CreateProject, crate::support::refusal(code));
 }
 
 #[given(expr = "que el servidor responde al unirse con el error {string}")]
 fn joining_fails(world: &mut UiWorld, code: String) {
     world
         .server
-        .fail_next(Call::JoinProject, GatewayError::Code(code));
+        .fail_next(Call::JoinProject, crate::support::refusal(code));
 }
 
 #[given(expr = "que el servidor falla una vez al dar los proyectos")]
 fn listing_fails_once(world: &mut UiWorld) {
-    world.server.fail_next(
-        Call::ListProjects,
-        GatewayError::Code("internal".to_owned()),
-    );
+    world
+        .server
+        .fail_next(Call::ListProjects, crate::support::refusal("internal"));
 }
 
 #[given(expr = "que el servidor tarda en responder")]

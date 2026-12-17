@@ -9,12 +9,12 @@ mod organization;
 mod sprints;
 
 use crate::gateway::{
-    AccountId, BoardIssue, GatewayError, IssueComment, IssueEdit, IssueHistoryPage, IssueId,
-    IssueType, IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccount, NewIssue,
-    NewOrganization, NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId,
+    AccountId, BoardIssue, Failure, GatewayError, IssueComment, IssueEdit, IssueHistoryPage,
+    IssueId, IssueType, IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccount,
+    NewIssue, NewOrganization, NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId,
     OrganizationMember, Placement, Priority, ProjectId, ProjectMembership, ProjectRole,
-    ProjectSummary, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId,
-    Workflow, WorkflowChange,
+    ProjectSummary, RequestId, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup,
+    StatusId, Workflow, WorkflowChange,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -470,6 +470,9 @@ pub struct App {
     workspace_open: bool,
     /// The server did not confirm the sign-out: the session is still open.
     sign_out_failed: bool,
+    /// The code of a failure of the system last copied (E19-3), for its
+    /// notice to say so.
+    copied_failure: Option<RequestId>,
     /// The sign-out waiting for the server: another press waits for it.
     signing_out: Option<Ticket>,
     /// The closing of a session a sign-in left open while the screen shows
@@ -531,6 +534,7 @@ impl App {
             mode: None,
             workspace_open: false,
             sign_out_failed: false,
+            copied_failure: None,
             signing_out: None,
             closing: None,
             held_sign_in: None,
@@ -619,6 +623,11 @@ impl App {
             Screen::Projects(list) => list.join_dialog(),
             _ => None,
         }
+    }
+
+    /// Whether the code of this failure of the system was copied (E19-3).
+    pub fn failure_code_copied(&self, id: RequestId) -> bool {
+        self.copied_failure == Some(id)
     }
 
     pub fn create_dialog(&self) -> Option<&CreateDialog> {
@@ -734,6 +743,9 @@ impl App {
                 // Only if the code copied is still the one on screen: a code
                 // regenerated meanwhile was not copied.
                 if copied && self.copy_text(target).as_deref() == Some(text.as_str()) {
+                    if let CopyTarget::FailureCode(id) = target {
+                        self.copied_failure = Some(id);
+                    }
                     match &mut self.screen {
                         Screen::Organization(page) => page.copied = Some(target),
                         Screen::Project(ProjectView::Loaded(page)) => page.copied = Some(target),
@@ -1265,11 +1277,11 @@ impl App {
                     self.route = Route::Projects;
                     vec![self.load_me(true)]
                 }
-                Err(_) => {
+                Err(error) => {
                     // The account exists: the login screen lets them in.
                     self.route = Route::Login;
                     self.screen = Screen::Login(LoginForm {
-                        notice: Some(LoginNotice::Unexpected),
+                        notice: Some(LoginNotice::Failed(error.unexpected())),
                         ..LoginForm::default()
                     });
                     Vec::new()
@@ -1297,7 +1309,13 @@ impl App {
                         LoginNotice::Generic
                     }
                     Some("server_busy") => LoginNotice::ServerBusy,
-                    _ => LoginNotice::Unexpected,
+                    _ => match LoginNotice::of(error.failure()) {
+                        LoginNotice::Generic => {
+                            form.password.clear();
+                            LoginNotice::Generic
+                        }
+                        notice => notice,
+                    },
                 });
                 Vec::new()
             }
@@ -1332,13 +1350,13 @@ impl App {
                     self.workspace_open = false;
                     self.route = Route::Setup;
                     let mut form = EntryForm::new(EntryKind::Workspace);
-                    form.notice = Some(EntryNotice::Unexpected);
+                    form.notice = Some(EntryNotice::Failed(error.unexpected()));
                     self.screen = Screen::Entry(form);
                     return Vec::new();
                 }
                 let (notice, uncertain) = match error.code() {
                     Some("invalid_session") => (None, false),
-                    _ => (Some(LoginNotice::Unexpected), true),
+                    _ => (Some(LoginNotice::Failed(error.unexpected())), true),
                 };
                 self.session = None;
                 // The cookie a sign-in just set may still open a session
@@ -1370,8 +1388,13 @@ impl App {
                 Some(organization) => Screen::NotInOrganization {
                     organization: organization.name.clone(),
                 },
+                // An answer the interface did not expect: no organization at
+                // all.
                 None => Screen::Login(LoginForm {
-                    notice: Some(LoginNotice::Unexpected),
+                    notice: Some(LoginNotice::Failed(Failure::System {
+                        request_id: None,
+                        outcome_unknown: false,
+                    })),
                     ..LoginForm::default()
                 }),
             };
@@ -1629,7 +1652,7 @@ impl App {
                     Some("invalid_project_code") => JoinNotice::WrongCode,
                     Some("already_project_member") => JoinNotice::AlreadyMember,
                     Some("removed_from_project") => JoinNotice::Removed,
-                    _ => JoinNotice::Unexpected,
+                    _ => JoinNotice::Failed(error.failure()),
                 };
                 dialog.notice = Some(notice);
                 // A retry after an answer that got lost: the person is in,
@@ -1711,7 +1734,7 @@ impl App {
                     Some("project_key_taken") => {
                         dialog.key_error = Some(KeyError::Taken(dialog.key.trim().to_owned()));
                     }
-                    _ => dialog.notice = Some(CreateNotice::Unexpected),
+                    _ => dialog.notice = Some(CreateNotice::Failed(error.failure())),
                 }
                 Vec::new()
             }
@@ -1835,7 +1858,7 @@ mod tests {
         };
         app.update(Msg::ProjectOpened(
             first,
-            Err(GatewayError::Code("internal".to_owned())),
+            Err(GatewayError::refused(500, "internal")),
         ));
         app.update(Msg::ProjectOpened(second, Ok(opened("a"))));
         match app.screen() {
@@ -1859,7 +1882,7 @@ mod tests {
         app.update(Msg::CreateNameChanged("Portal".to_owned()));
         app.update(Msg::Joined(
             ticket,
-            Err(GatewayError::Code("invalid_project_code".to_owned())),
+            Err(GatewayError::refused(422, "invalid_project_code")),
         ));
         let dialog = app.create_dialog().expect("the create dialog closed");
         assert_eq!(dialog.name(), "Portal");
@@ -1892,7 +1915,7 @@ mod tests {
         };
         let reload = app.update(Msg::Joined(
             ticket,
-            Err(GatewayError::Code("already_project_member".to_owned())),
+            Err(GatewayError::refused(409, "already_project_member")),
         ));
         list_ticket(&reload);
         assert_eq!(
@@ -1936,7 +1959,7 @@ mod tests {
         let ticket = list_ticket(&list);
         app.update(Msg::ProjectsLoaded(
             ticket,
-            Err(GatewayError::Code("invalid_session".to_owned())),
+            Err(GatewayError::refused(401, "invalid_session")),
         ));
         assert!(app.session().is_none());
         answer_me(
@@ -1951,7 +1974,7 @@ mod tests {
         // The join of the old session answers now.
         app.update(Msg::Joined(
             old,
-            Err(GatewayError::Code("invalid_session".to_owned())),
+            Err(GatewayError::refused(401, "invalid_session")),
         ));
         assert!(app.session().is_some(), "the new session was ended");
     }
@@ -1983,10 +2006,7 @@ mod tests {
             mode: Mode::Server,
             open: false,
         })));
-        answer_me(
-            &mut app,
-            Err(GatewayError::Code("invalid_session".to_owned())),
-        );
+        answer_me(&mut app, Err(GatewayError::refused(401, "invalid_session")));
         app.update(Msg::UsernameChanged("lucia.m".to_owned()));
         app.update(Msg::PasswordChanged("Ceiba-2026!".to_owned()));
         let sent = app.update(Msg::LogInPressed);
@@ -2003,7 +2023,7 @@ mod tests {
         // A refused one changes nothing.
         let commands = app.update(Msg::LoggedIn(
             old,
-            Err(GatewayError::Code("invalid_credentials".to_owned())),
+            Err(GatewayError::refused(401, "invalid_credentials")),
         ));
         assert!(commands.is_empty());
     }
@@ -2045,10 +2065,7 @@ mod tests {
             mode: Mode::Server,
             open: false,
         })));
-        answer_me(
-            &mut app,
-            Err(GatewayError::Code("invalid_session".to_owned())),
-        );
+        answer_me(&mut app, Err(GatewayError::refused(401, "invalid_session")));
         app.update(Msg::UsernameChanged("lucia.m".to_owned()));
         app.update(Msg::PasswordChanged("Ceiba-2026!".to_owned()));
         let sent = app.update(Msg::LogInPressed);
@@ -2089,10 +2106,7 @@ mod tests {
             mode: Mode::Server,
             open: false,
         })));
-        answer_me(
-            &mut app,
-            Err(GatewayError::Code("invalid_session".to_owned())),
-        );
+        answer_me(&mut app, Err(GatewayError::refused(401, "invalid_session")));
         app
     }
 
@@ -2186,10 +2200,7 @@ mod tests {
             mode: Mode::Server,
             open: false,
         })));
-        answer_me(
-            &mut app,
-            Err(GatewayError::Code("invalid_session".to_owned())),
-        );
+        answer_me(&mut app, Err(GatewayError::refused(401, "invalid_session")));
         // A's sign-in is sent, and its form left for «Registrarse».
         app.update(Msg::UsernameChanged("lucia.m".to_owned()));
         app.update(Msg::PasswordChanged("Ceiba-2026!".to_owned()));
@@ -2234,7 +2245,7 @@ mod tests {
         assert!(app.session().is_none());
         app.update(Msg::MeLoaded(
             again,
-            Err(GatewayError::Code("invalid_session".to_owned())),
+            Err(GatewayError::refused(401, "invalid_session")),
         ));
         assert!(app.session().is_none());
         assert!(matches!(app.screen(), Screen::Login(_)));
@@ -2249,7 +2260,7 @@ mod tests {
         let list = app.update(Msg::Navigate(Route::Projects));
         app.update(Msg::ProjectsLoaded(
             list_ticket(&list),
-            Err(GatewayError::Code("invalid_session".to_owned())),
+            Err(GatewayError::refused(401, "invalid_session")),
         ));
         assert!(app.session().is_none());
         app.update(Msg::MeLoaded(question, Ok(me("pedro.r"))));
@@ -2267,7 +2278,7 @@ mod tests {
         };
         app.update(Msg::Created(
             ticket,
-            Err(GatewayError::Code("project_key_taken".to_owned())),
+            Err(GatewayError::refused(409, "project_key_taken")),
         ));
         app.update(Msg::CreateNameChanged("Portal ".to_owned()));
         assert!(app.create_dialog().unwrap().key_error().is_some());
@@ -2346,7 +2357,7 @@ mod tests {
         let old = open_ticket(&app.update(Msg::EntrySubmitted));
         app.update(Msg::WorkspaceOpened(
             old,
-            Err(GatewayError::Code("internal".to_owned())),
+            Err(GatewayError::refused(500, "internal")),
         ));
         let new = open_ticket(&app.update(Msg::EntrySubmitted));
         assert!(app.update(Msg::WorkspaceOpened(old, Ok(()))).is_empty());
@@ -2371,7 +2382,10 @@ mod tests {
         let (mut app, _) = App::start("ceiba.localhost", Route::Projects, Language::Spanish);
         app.update(Msg::ServerLoaded(Ok(local(true))));
         answer_me(&mut app, Err(GatewayError::Unreachable));
-        assert_eq!(workspace_form(&app).notice, Some(EntryNotice::Unexpected));
+        assert_eq!(
+            workspace_form(&app).notice,
+            Some(EntryNotice::Failed(Failure::Unreachable))
+        );
         app.update(Msg::ServerLoaded(Ok(local(true))));
         app.update(Msg::Navigate(Route::Projects));
         assert!(!matches!(app.screen(), Screen::Login(_)));

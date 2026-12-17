@@ -269,7 +269,7 @@ impl App {
             Some("changed_meanwhile" | "already_project_member" | "project_member_not_found") => {
                 ProjectNotice::ChangedMeanwhile
             }
-            _ => ProjectNotice::Unexpected,
+            _ => ProjectNotice::Failed(error.failure()),
         };
         if let Some(page) = self.project_page_mut() {
             page.dialog = None;
@@ -424,7 +424,7 @@ impl App {
                 page.notice = Some(match error.code() {
                     Some("last_project_admin") => ProjectNotice::LastAdmin,
                     Some("changed_meanwhile") => ProjectNotice::ChangedMeanwhile,
-                    _ => ProjectNotice::Unexpected,
+                    _ => ProjectNotice::Failed(error.failure()),
                 });
                 // Unless the server refused it, the list may differ from
                 // the row: someone else changed it, or the change went

@@ -9,8 +9,8 @@ use leptos::html;
 use leptos::prelude::*;
 
 use super::dialogs::{CloseButton, Modal};
-use super::{NoticeBox, PlusIcon, Spinner, store};
-use crate::texts::SprintsTexts;
+use super::{FailureNotice, NoticeBox, PlusIcon, Spinner, store};
+use crate::texts::{Notice, SprintsTexts, Texts};
 use crate::time;
 
 /// The dates of a sprint row: both as a range, one alone with whether it is
@@ -87,19 +87,27 @@ pub fn SprintsTab() -> impl IntoView {
                     </button>
                 })}
             </div>
-            {move || store.project(|page| page.sprint_notice()).map(|notice| view! {
-                <NoticeBox notice=move || match notice {
-                    SprintStartNotice::DatesRequired => t().sprints.dates_required,
-                    SprintStartNotice::AnotherSprintActive => t().sprints.another_sprint_active,
-                    SprintStartNotice::AlreadyActive => t().sprints.already_active,
-                    SprintStartNotice::ChangedMeanwhile => t().sprints.changed_meanwhile,
-                    SprintStartNotice::Unreachable => t().sprints.unreachable,
-                    SprintStartNotice::Closed => t().sprints.start_closed,
-                    SprintStartNotice::Unexpected => t().unexpected,
-                    SprintStartNotice::NotActive => t().sprints.not_active,
-                    SprintStartNotice::DestinationNotPlanned => t().sprints.destination_not_planned,
-                    SprintStartNotice::AlreadyClosed => t().sprints.start_closed,
-                } dot="dot signal"/>
+            {move || store.project(|page| page.sprint_notice()).map(|notice| {
+                let says = move |words: fn(&Texts) -> Notice| {
+                    view! { <NoticeBox notice=move || words(t()) dot="dot signal"/> }.into_any()
+                };
+                match notice {
+                    SprintStartNotice::DatesRequired => says(|t| t.sprints.dates_required),
+                    SprintStartNotice::AnotherSprintActive => says(|t| t.sprints.another_sprint_active),
+                    SprintStartNotice::AlreadyActive => says(|t| t.sprints.already_active),
+                    SprintStartNotice::ChangedMeanwhile => says(|t| t.sprints.changed_meanwhile),
+                    SprintStartNotice::Unreachable => says(|t| t.sprints.unreachable),
+                    SprintStartNotice::Closed | SprintStartNotice::AlreadyClosed => {
+                        says(|t| t.sprints.start_closed)
+                    }
+                    SprintStartNotice::NotActive => says(|t| t.sprints.not_active),
+                    SprintStartNotice::DestinationNotPlanned => {
+                        says(|t| t.sprints.destination_not_planned)
+                    }
+                    SprintStartNotice::Failed(failure) => {
+                        view! { <FailureNotice failure=failure/> }.into_any()
+                    }
+                }
             })}
             <div class="status" role="status">{list}</div>
         </section>
@@ -270,8 +278,8 @@ fn SprintDialog() -> impl IntoView {
                             SprintFormNotice::Closed => view! {
                                 <NoticeBox notice=move || t().sprints.closed dot="dot signal"/>
                             }.into_any(),
-                            SprintFormNotice::Unexpected => view! {
-                                <NoticeBox notice=move || t().unexpected dot="dot signal"/>
+                            SprintFormNotice::Failed(failure) => view! {
+                                <FailureNotice failure=failure/>
                             }.into_any(),
                         })}
                     </div>

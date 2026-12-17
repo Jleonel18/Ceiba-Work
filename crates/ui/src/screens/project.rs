@@ -6,7 +6,8 @@
 
 use crate::app::Ticket;
 use crate::gateway::{
-    AccountId, BoardIssue, IssueId, OpenedProject, ProjectId, ProjectRole, Sprint, SprintState,
+    AccountId, BoardIssue, Failure, IssueId, OpenedProject, ProjectId, ProjectRole, Sprint,
+    SprintState,
 };
 use crate::screens::account::Loadable;
 use crate::screens::board::Board;
@@ -69,7 +70,9 @@ pub enum ProjectNotice {
     LastAdmin,
     /// `changed_meanwhile`: the members were loaded again.
     ChangedMeanwhile,
-    Unexpected,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
 }
 
 /// The dialog open on the page.

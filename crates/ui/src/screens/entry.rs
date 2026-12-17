@@ -3,6 +3,7 @@
 //! (E1-2) and choose a new password with a one-time code (E1-6).
 
 use crate::app::Ticket;
+use crate::gateway::Failure;
 
 /// Which entry screen a form is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,8 +51,9 @@ pub enum EntryNotice {
     WrongTeamCode,
     /// `invalid_reset_code`: wrong, used or older than 24 hours.
     InvalidResetCode,
-    /// No answer, or an answer the interface did not expect.
-    Unexpected,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
 }
 
 /// The state of an entry form.
