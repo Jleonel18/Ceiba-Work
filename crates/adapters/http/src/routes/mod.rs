@@ -10,6 +10,7 @@
 mod account;
 mod accounts;
 mod comments;
+mod health;
 mod history;
 mod issues;
 mod me;
@@ -113,7 +114,10 @@ pub fn router<P: PlanningPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
 /// The routes anyone may call that check no password and no secret: they
 /// spend no budget of the client address.
 fn open<P: IdentityPorts>() -> Router<AppState<P>> {
-    Router::new().route("/server", get(server::show::<P>))
+    Router::new()
+        .route("/server", get(server::show::<P>))
+        .route("/health/live", get(health::live))
+        .route("/health/ready", get(health::ready::<P>))
 }
 
 /// The routes that need no session. They check a password or a secret, so

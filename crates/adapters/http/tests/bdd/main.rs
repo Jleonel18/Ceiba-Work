@@ -9,6 +9,7 @@
 
 mod backlog;
 mod comments;
+mod health;
 mod local;
 mod logs;
 mod mvp;

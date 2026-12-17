@@ -40,6 +40,7 @@ use tracing::Instrument;
 use tracing::field::{self, display};
 
 use crate::error::{InternalErrorDetail, ResponseCode, problem_body};
+use crate::routes::API_PREFIX;
 use crate::throttle::ClientAddresses;
 
 /// The field of the request span that names the account.
@@ -48,6 +49,11 @@ const USER_ID: &str = "user.id";
 /// The header that gives every response the identifier of its request.
 /// W3C Trace Context defines no response header; this is the usual one.
 pub(crate) const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
+
+/// The routes monitors call every few seconds, under [`API_PREFIX`]. A
+/// success there is logged as `debug`, so they do not bury the rest; a
+/// failure keeps the level of any other request (D65).
+const PROBE_ROUTES: [&str; 2] = ["/health/live", "/health/ready"];
 
 /// The identifier of one request (E19-2, D64): a UUID v7 as 32 lowercase
 /// hexadecimal characters, without hyphens, a valid W3C `trace-id`.
@@ -120,6 +126,16 @@ pub(crate) async fn log_requests(
                 error.message = detail,
                 "request failed"
             );
+        } else if status.is_success() && is_probe_route(route.as_deref()) {
+            tracing::debug!(
+                http.request.method = known_method.unwrap_or(OTHER_METHOD),
+                http.request.method_original = original_method.as_deref(),
+                http.route = route.as_deref(),
+                http.response.status_code = status.as_u16(),
+                http.server.request.duration = seconds,
+                ceiba.error.code = code,
+                "request"
+            );
         } else {
             tracing::info!(
                 http.request.method = known_method.unwrap_or(OTHER_METHOD),
@@ -136,6 +152,12 @@ pub(crate) async fn log_requests(
         }
     });
     response
+}
+
+fn is_probe_route(route: Option<&str>) -> bool {
+    route
+        .and_then(|route| route.strip_prefix(API_PREFIX))
+        .is_some_and(|route| PROBE_ROUTES.contains(&route))
 }
 
 /// What OpenTelemetry writes for a method it does not know.
