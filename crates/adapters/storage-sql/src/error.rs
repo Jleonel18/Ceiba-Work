@@ -77,6 +77,13 @@ pub(crate) fn plugin_storage_error(
     }
 }
 
+/// The same, for the ports of the AI plugin.
+pub(crate) fn ai_storage_error(error: impl ToString) -> ceiba_ai::application::ports::StorageError {
+    ceiba_ai::application::ports::StorageError {
+        message: error.to_string(),
+    }
+}
+
 /// The same, for the ports of the email plugin.
 pub(crate) fn email_storage_error(
     error: impl Display,

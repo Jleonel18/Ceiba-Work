@@ -93,6 +93,10 @@ pub enum OrganizationAction {
     /// See and choose the plugins of the organization (E11-4). The plugins
     /// module asks through `CheckOrganizationPermission` (D71).
     ManagePlugins,
+    /// Connect the organization with a provider of artificial intelligence,
+    /// whose key everyone uses and one pays for (E14-2). The AI plugin asks
+    /// through `CheckOrganizationPermission` (D76).
+    ConfigureAi,
 }
 
 impl OrganizationRole {
@@ -101,8 +105,8 @@ impl OrganizationRole {
     /// every role but the Owner until its row says otherwise.
     pub fn allows(self, action: OrganizationAction) -> bool {
         use OrganizationAction::{
-            CreateProjects, ExpelMembers, IssuePasswordReset, ManagePlugins, RegenerateTeamCode,
-            UseProjects, ViewMemberEmails, ViewMembers, ViewTeamCode,
+            ConfigureAi, CreateProjects, ExpelMembers, IssuePasswordReset, ManagePlugins,
+            RegenerateTeamCode, UseProjects, ViewMemberEmails, ViewMembers, ViewTeamCode,
         };
         match self {
             Self::Owner => true,
@@ -117,6 +121,7 @@ impl OrganizationRole {
                     | CreateProjects
                     | UseProjects
                     | ManagePlugins
+                    | ConfigureAi
             ),
             Self::Member => matches!(action, ViewMembers | CreateProjects | UseProjects),
         }

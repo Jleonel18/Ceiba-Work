@@ -1,6 +1,7 @@
 //! How a domain event is written to a row of `change_event`, shared by both
 //! engines.
 
+use ceiba_ai::domain::{AiConnected, AiDisconnected};
 use ceiba_github::domain::{
     AccountId as GitHubAccountId, Repository, RepositoryConnected, RepositoryDisconnected,
     RepositoryId,
@@ -606,7 +607,35 @@ pub(crate) fn github_disconnected_event_row(event: &RepositoryDisconnected) -> E
     }
 }
 
-/// A sprint's goal stays in its row, not in the event history (E6-1).
+/// Never the key, not even sealed.
+pub(crate) fn ai_connected_event_row(event: &AiConnected) -> EventRow {
+    let connection = &event.connection;
+    let payload = json!({
+        "organization_id": connection.organization_id.as_id().to_string(),
+        "model": connection.model.id(),
+        "account_id": connection.connected_by.as_id().to_string(),
+    });
+    EventRow {
+        id: event.event_id.to_string(),
+        kind: AiConnected::NAME,
+        payload: payload.to_string(),
+        occurred_at: connection.connected_at,
+    }
+}
+
+pub(crate) fn ai_disconnected_event_row(event: &AiDisconnected) -> EventRow {
+    let payload = json!({
+        "organization_id": event.organization_id.as_id().to_string(),
+        "account_id": event.account_id.as_id().to_string(),
+    });
+    EventRow {
+        id: event.event_id.to_string(),
+        kind: AiDisconnected::NAME,
+        payload: payload.to_string(),
+        occurred_at: event.occurred_at,
+    }
+}
+
 pub(crate) fn plugins_event_row(event: &PluginsChosen) -> EventRow {
     let plugins: Vec<_> = event
         .selection
@@ -627,6 +656,7 @@ pub(crate) fn plugins_event_row(event: &PluginsChosen) -> EventRow {
     }
 }
 
+/// A sprint's goal stays in its row, not in the event history (E6-1).
 pub(crate) fn sprint_event_row(event: &SprintEvent) -> EventRow {
     let payload = match event {
         SprintEvent::SprintCreated {

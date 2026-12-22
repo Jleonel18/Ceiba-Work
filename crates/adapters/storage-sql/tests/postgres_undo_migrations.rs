@@ -1,5 +1,5 @@
 //! Undoing migrations on PostgreSQL: each one with a script
-//! (`0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
+//! (`0040_ai`, `0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
 //! `0033_ordered_dates`, `0032_local_account`, `0031_issue_closed_sprint`,
 //! `0030_issue_sprint`,
 //! `0029_issue_rank`, `0028_one_active_sprint`, `0027_sprints`,
@@ -41,8 +41,10 @@ const NOTIFICATION: i64 = 36;
 const ACCESS_TOKEN: i64 = 37;
 const GITHUB: i64 = 38;
 const EMAIL: i64 = 39;
+const AI: i64 = 40;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 19] = [
+const UNDOABLE: [i64; 20] = [
+    AI,
     EMAIL,
     GITHUB,
     ACCESS_TOKEN,
@@ -286,7 +288,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
 
     // The current release migrates it again: the fields come back empty.
     PostgresStorage::connect(&url).await.unwrap().close().await;
-    assert_eq!(latest(&pool).await, EMAIL);
+    assert_eq!(latest(&pool).await, AI);
     let priority: Option<String> =
         sqlx::query_scalar("SELECT priority FROM issue WHERE id = $1::uuid")
             .bind(ISSUE)
@@ -316,9 +318,10 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         PostgresStorage::undo_migration(&url, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: EMAIL
+            latest: AI
         })
     );
+    PostgresStorage::undo_migration(&url, AI).await.unwrap();
     PostgresStorage::undo_migration(&url, EMAIL).await.unwrap();
     PostgresStorage::undo_migration(&url, GITHUB).await.unwrap();
     PostgresStorage::undo_migration(&url, ACCESS_TOKEN)
@@ -375,18 +378,19 @@ async fn nothing_is_undone_while_anything_uses_the_database() {
     // Any other connection, not only a server: here, a plain pool, as an
     // older server or a console would have.
     sqlx::query("SELECT 1").execute(&other).await.unwrap();
-    match PostgresStorage::undo_migration(&url, EMAIL).await {
+    match PostgresStorage::undo_migration(&url, AI).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     other.close().await;
     // A server connected to the database, as `ceiba-server` connects.
     let server = PostgresStorage::connect(&url).await.unwrap();
-    match PostgresStorage::undo_migration(&url, EMAIL).await {
+    match PostgresStorage::undo_migration(&url, AI).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     server.close().await;
+    PostgresStorage::undo_migration(&url, AI).await.unwrap();
     PostgresStorage::undo_migration(&url, EMAIL).await.unwrap();
     PostgresStorage::undo_migration(&url, GITHUB).await.unwrap();
     PostgresStorage::undo_migration(&url, ACCESS_TOKEN)
@@ -467,6 +471,7 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, AI).await.unwrap();
     PostgresStorage::undo_migration(&url, EMAIL).await.unwrap();
     PostgresStorage::undo_migration(&url, GITHUB).await.unwrap();
     PostgresStorage::undo_migration(&url, ACCESS_TOKEN)
@@ -581,6 +586,7 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, AI).await.unwrap();
     PostgresStorage::undo_migration(&url, EMAIL).await.unwrap();
     PostgresStorage::undo_migration(&url, GITHUB).await.unwrap();
     PostgresStorage::undo_migration(&url, ACCESS_TOKEN)

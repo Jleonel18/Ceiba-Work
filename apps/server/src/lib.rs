@@ -56,10 +56,10 @@ pub use ceiba_wiring::{
     DELIVERY_INTERVAL, DeliveryWaker, ReportingHandler, WebInterface, YieldingPasswordHasher,
 };
 pub use config::{
-    ALLOWED_ORIGINS, BACKUP_DIR, BACKUP_KEEP, CLIENT_IP_HEADER, ConfigError, DATABASE_URL,
-    DEFAULT_LISTEN, DatabaseUrl, GITHUB_API_URL, GITHUB_SYNC_MINUTES, INSECURE_COOKIES, LISTEN,
-    MAIL_FROM, MAX_PASSWORD_CHECKS, METRICS_TOKEN, MailConfig, PUBLIC_URL, SECRET_KEY, SMTP_URL,
-    ServerConfig, WEB_DIR, config_from,
+    AI_API_URL, ALLOWED_ORIGINS, BACKUP_DIR, BACKUP_KEEP, CLIENT_IP_HEADER, ConfigError,
+    DATABASE_URL, DEFAULT_LISTEN, DatabaseUrl, GITHUB_API_URL, GITHUB_SYNC_MINUTES,
+    INSECURE_COOKIES, LISTEN, MAIL_FROM, MAX_PASSWORD_CHECKS, METRICS_TOKEN, MailConfig,
+    PUBLIC_URL, SECRET_KEY, SMTP_URL, ServerConfig, WEB_DIR, config_from,
 };
 
 /// The server's ports use PostgreSQL, the server's only storage engine (D5).
@@ -114,6 +114,7 @@ pub fn app(
     let api = ceiba_http::router(
         Arc::new(
             ServerPorts::with_github(storage, waker, config.github.clone())
+                .asking_ai_at(config.ai.clone())
                 .sending_email(config.mail.is_some()),
         ),
         http_config(config),

@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 axum.workspace = true
 ceiba-email.workspace = true
+ceiba-ai.workspace = true
 ceiba-github.workspace = true
 ceiba-identity.workspace = true
 ceiba-issues.workspace = true
@@ -36,6 +37,7 @@ uuid.workspace = true
 [dev-dependencies]
 ceiba-kernel = { workspace = true, features = ["testing"] }
 ceiba-email = { workspace = true, features = ["testing"] }
+ceiba-ai = { workspace = true, features = ["testing"] }
 ceiba-github = { workspace = true, features = ["testing"] }
 ceiba-identity = { workspace = true, features = ["testing"] }
 ceiba-integration.workspace = true

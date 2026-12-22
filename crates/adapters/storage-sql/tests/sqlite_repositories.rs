@@ -6,6 +6,7 @@
 use ceiba_kernel::testing::write_budget_contract;
 use std::time::Duration;
 
+use ceiba_ai::testing::connection_store_contract as ai_contract;
 use ceiba_email::testing::preference_repository_contract as preference_contract;
 use ceiba_github::testing::repository_store_contract as github_contract;
 use ceiba_identity::application::ports::LoginAttemptRepository;
@@ -2978,6 +2979,24 @@ async fn what_is_not_read_in_time_is_taken_once() {
         [ana, luis].map(|one| ceiba_notifications::domain::AccountId::new(one.as_id())),
         ceiba_notifications::domain::OrganizationId::new(organization.as_id()),
         events,
+    )
+    .await;
+}
+
+// The provider of artificial intelligence (E14-2).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_organization_has_one_ai_connection_at_most() {
+    let database = TestDatabase::create().await;
+    let (organization, account) = database.organization_with_member()().await;
+    let (other, _) = database.organization_with_member()().await;
+    let [organization, other] =
+        [organization, other].map(|one| ceiba_ai::domain::OrganizationId::new(one.as_id()));
+    ai_contract::an_organization_has_one_connection_at_most(
+        &database.storage.ai_connections(),
+        ceiba_ai::domain::AccountId::new(account.as_id()),
+        organization,
+        other,
     )
     .await;
 }

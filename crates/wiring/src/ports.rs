@@ -5,15 +5,16 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ceiba_claude_api::ClaudeApi;
 use ceiba_github_api::GitHubApi;
 use ceiba_http::{
-    EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts, PlanningPorts,
-    PluginPorts, ProjectPorts, WorkflowPorts,
+    AiPorts, EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts,
+    PlanningPorts, PluginPorts, ProjectPorts, WorkflowPorts,
 };
 use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublisher, StorageError};
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
-    EmailCore, GitHubCore, IdentityOrganizationAccess, IssuesStatusRetirement, McpCore,
+    AiCore, EmailCore, GitHubCore, IdentityOrganizationAccess, IssuesStatusRetirement, McpCore,
     NotificationsCore, PlanningSprints, ProjectsIssueAccess, ProjectsPlanningAccess,
     ProjectsWorkflowAccess, WorkflowInitialStatus, WorkflowStatuses,
 };
@@ -204,6 +205,21 @@ fn mcp_core<E: Engine>(storage: &E, asking: &E, events: DeliveryWaker) -> Engine
     }
 }
 
+/// What the AI plugin asks of the modules, for one engine.
+pub type EngineAiCore<E> = AiCore<
+    <E as Engine>::Accounts,
+    <E as Engine>::Organizations,
+    <E as Engine>::Projects,
+    IdentityOrganizationAccess<<E as Engine>::Accounts, <E as Engine>::Organizations>,
+    <E as Engine>::Workflows,
+    <E as Engine>::Sprints,
+    <E as Engine>::Issues,
+    <E as Engine>::PluginChoices,
+    DeliveryWaker,
+    SystemClock,
+    UuidV7Generator<SystemClock>,
+>;
+
 /// What the GitHub plugin asks of the modules, for one engine.
 pub type EngineGitHubCore<E> = GitHubCore<
     <E as Engine>::Projects,
@@ -278,6 +294,9 @@ pub struct Ports<E: Engine> {
     notifications: E::Notifications,
     notifications_core: EngineNotificationsCore<E>,
     mcp_core: EngineMcpCore<E>,
+    ai_connections: E::AiConnections,
+    ai_core: EngineAiCore<E>,
+    ai: ClaudeApi,
     repositories: E::GitHub,
     github_core: EngineGitHubCore<E>,
     github: GitHubSettings,
@@ -358,6 +377,12 @@ impl<E: Engine> Ports<E> {
             notifications: storage.notifications(),
             notifications_core: notifications_core(storage, waker.clone()),
             mcp_core: mcp_core(storage, &asking, waker.clone()),
+            ai_connections: storage.ai_connections(),
+            ai_core: AiCore {
+                organizations: storage.organizations(),
+                projects: mcp_core(storage, &asking, waker.clone()),
+            },
+            ai: ClaudeApi::default(),
             repositories: storage.github(),
             github_core: github_core(storage),
             github,
@@ -377,6 +402,14 @@ impl<E: Engine> Ports<E> {
             write_budget: storage.write_budget(),
             health: storage.health(),
         }
+    }
+
+    /// Where the AI plugin asks Claude. Unless told, at Anthropic. The keys
+    /// of the organizations are sealed with the vault of [`GitHubSettings`].
+    #[must_use]
+    pub fn asking_ai_at(mut self, api: ClaudeApi) -> Self {
+        self.ai = api;
+        self
     }
 
     /// Whether the installation has a mail server ([`crate::spawn_email`]),
@@ -572,6 +605,26 @@ impl<E: Engine> McpPorts for Ports<E> {
 
     fn mcp_core(&self) -> &Self::McpCore {
         &self.mcp_core
+    }
+}
+
+impl<E: Engine> AiPorts for Ports<E> {
+    type AiConnections = E::AiConnections;
+    type AiCore = EngineAiCore<E>;
+    type AiProvider = ClaudeApi;
+    type KeyVault = SecretVault;
+
+    fn ai_connections(&self) -> &Self::AiConnections {
+        &self.ai_connections
+    }
+    fn ai_core(&self) -> &Self::AiCore {
+        &self.ai_core
+    }
+    fn ai_provider(&self) -> &Self::AiProvider {
+        &self.ai
+    }
+    fn key_vault(&self) -> &Self::KeyVault {
+        &self.github.vault
     }
 }
 
