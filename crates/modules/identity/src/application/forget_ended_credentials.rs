@@ -1,6 +1,8 @@
 use ceiba_kernel::Clock;
 
-use super::ports::{PasswordResetRepository, SessionRepository, StorageError};
+use super::ports::{
+    AccessTokenRepository, PasswordResetRepository, SessionRepository, StorageError,
+};
 
 /// Use case: the server's housekeeping deletes the sessions that were closed
 /// or expired long ago (`Session::KEPT_AFTER_END`, E1-3). They stopped working at that
@@ -43,5 +45,29 @@ where
 
     pub async fn execute(&self) -> Result<(), StorageError> {
         self.resets.forget_ended(self.clock.now()).await
+    }
+}
+
+/// Use case: the same for the personal tokens that were revoked or expired
+/// long ago (`AccessToken::KEPT_AFTER_END`, E1-12).
+pub struct ForgetEndedAccessTokens<'a, R, C> {
+    access_tokens: &'a R,
+    clock: &'a C,
+}
+
+impl<'a, R, C> ForgetEndedAccessTokens<'a, R, C>
+where
+    R: AccessTokenRepository,
+    C: Clock,
+{
+    pub fn new(access_tokens: &'a R, clock: &'a C) -> Self {
+        Self {
+            access_tokens,
+            clock,
+        }
+    }
+
+    pub async fn execute(&self) -> Result<(), StorageError> {
+        self.access_tokens.forget_ended(self.clock.now()).await
     }
 }

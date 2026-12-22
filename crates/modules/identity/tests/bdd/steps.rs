@@ -44,7 +44,7 @@ async fn find_account(world: &IdentityWorld, username: &str) -> Option<Account> 
     world.accounts.find_by_username(&username).await.unwrap()
 }
 
-async fn account_named(world: &IdentityWorld, username: &str) -> Account {
+pub(crate) async fn account_named(world: &IdentityWorld, username: &str) -> Account {
     find_account(world, username)
         .await
         .unwrap_or_else(|| panic!("no account with username {username:?}"))
@@ -52,7 +52,7 @@ async fn account_named(world: &IdentityWorld, username: &str) -> Account {
 
 /// The organizations of the scenario's storage, which also holds its
 /// accounts.
-fn organizations(world: &IdentityWorld) -> InMemoryOrganizationRepository {
+pub(crate) fn organizations(world: &IdentityWorld) -> InMemoryOrganizationRepository {
     world.accounts.organizations()
 }
 
@@ -64,7 +64,7 @@ fn password_resets(world: &IdentityWorld) -> InMemoryPasswordResetRepository {
 
 /// The organization the scenario is about: the one the first account
 /// founded.
-fn organization(world: &IdentityWorld) -> OrganizationId {
+pub(crate) fn organization(world: &IdentityWorld) -> OrganizationId {
     world.organization.expect("an organization was founded")
 }
 

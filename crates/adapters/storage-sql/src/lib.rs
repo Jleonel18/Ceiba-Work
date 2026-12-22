@@ -6,6 +6,7 @@
 //! engine is behind its own cargo feature.
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod access_token_row;
 mod account_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod error;

@@ -15,9 +15,10 @@ use std::future::Future;
 use ceiba_kernel::{IdGenerator, Timestamp};
 
 use crate::domain::{
-    Account, AccountId, AttemptDecision, IdentityEvent, KnownDevice, KnownDeviceId, LoginAttempts,
-    LoginThrottlePolicy, Organization, OrganizationId, OrganizationMember, Password, PasswordHash,
-    PasswordReset, Session, SessionId, SessionToken, SessionTokenHash, TeamCode, Username,
+    AccessToken, AccessTokenId, Account, AccountId, AttemptDecision, IdentityEvent, KnownDevice,
+    KnownDeviceId, LoginAttempts, LoginThrottlePolicy, Organization, OrganizationId,
+    OrganizationMember, Password, PasswordHash, PasswordReset, Session, SessionId, SessionToken,
+    SessionTokenHash, TeamCode, Username,
 };
 
 /// Failure of the storage behind a port (database down, disk full...).
@@ -374,6 +375,48 @@ pub trait SessionRepository {
     /// Deletes every session that [`Session::is_forgettable`] at `now`, so
     /// the storage does not keep them forever. No event: they ended long
     /// before.
+    fn forget_ended(&self, now: Timestamp)
+    -> impl Future<Output = Result<(), StorageError>> + Send;
+}
+
+/// Persistence of personal tokens (E1-12).
+pub trait AccessTokenRepository {
+    fn find_by_id(
+        &self,
+        id: AccessTokenId,
+    ) -> impl Future<Output = Result<Option<AccessToken>, StorageError>> + Send;
+
+    fn find_by_token_hash(
+        &self,
+        token_hash: &SessionTokenHash,
+    ) -> impl Future<Output = Result<Option<AccessToken>, StorageError>> + Send;
+
+    /// Those of a person in an organization, whatever their status.
+    fn list(
+        &self,
+        account: AccountId,
+        organization: OrganizationId,
+    ) -> impl Future<Output = Result<Vec<AccessToken>, StorageError>> + Send;
+
+    /// Stores a new token and its event, in one transaction. Two tokens
+    /// never share a hash: trying it is an error and stores nothing.
+    fn add(
+        &self,
+        token: &AccessToken,
+        event: &IdentityEvent,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// Stores the revocation of a token and its event, in one transaction.
+    /// `false`, with nothing stored, if it was already revoked: then the
+    /// event must not be published either.
+    fn revoke(
+        &self,
+        token: &AccessToken,
+        event: &IdentityEvent,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+
+    /// Deletes every token that [`AccessToken::is_forgettable`] at `now`.
+    /// No event: they ended long before.
     fn forget_ended(&self, now: Timestamp)
     -> impl Future<Output = Result<(), StorageError>> + Send;
 }

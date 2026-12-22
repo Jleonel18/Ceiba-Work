@@ -1,5 +1,6 @@
 //! SQLite: the storage of the local mode, one database file per workspace.
 
+mod access_token;
 mod account;
 mod backup;
 mod event_inbox;
@@ -25,6 +26,7 @@ use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Row as _, SqlitePool};
 
+pub use access_token::SqliteAccessTokenRepository;
 pub use account::SqliteAccountRepository;
 pub use backup::SqliteBackupError;
 pub use event_inbox::SqliteEventInbox;
@@ -112,6 +114,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
     (
         36,
         include_str!("../../rollbacks/sqlite/0036_notification.sql"),
+    ),
+    (
+        37,
+        include_str!("../../rollbacks/sqlite/0037_access_token.sql"),
     ),
 ];
 
@@ -366,6 +372,11 @@ impl SqliteStorage {
     /// The notifications of the bell (E9-1).
     pub fn notifications(&self) -> SqliteNotificationRepository {
         SqliteNotificationRepository::new(self.pool.clone())
+    }
+
+    /// The personal tokens (E1-12).
+    pub fn access_tokens(&self) -> SqliteAccessTokenRepository {
+        SqliteAccessTokenRepository::new(self.pool.clone())
     }
 
     pub fn sessions(&self) -> SqliteSessionRepository {
