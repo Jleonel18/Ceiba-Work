@@ -1,13 +1,14 @@
 use ceiba_identity::application::ports::{
-    AccountRepository, EventPublisher, KnownDeviceRepository, LoginAttemptRepository,
-    OrganizationRepository, PasswordHasher, PasswordResetRepository, SessionRepository,
-    SessionTokens, TeamCodeGenerator,
+    AccessTokenRepository, AccountRepository, EventPublisher, KnownDeviceRepository,
+    LoginAttemptRepository, OrganizationRepository, PasswordHasher, PasswordResetRepository,
+    SessionRepository, SessionTokens, TeamCodeGenerator,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, InitialStatus, IssueRepository, PlanningSprint,
     ProjectAccess as IssueAccess, WorkflowStatus,
 };
 use ceiba_kernel::{Clock, IdGenerator, StorageHealth, WriteBudget};
+use ceiba_mcp::application::ports::Core as McpCore;
 use ceiba_notifications::application::ports::{Core as NotificationsCore, NotificationRepository};
 use ceiba_planning::application::ports::{
     EventPublisher as PlanningEventPublisher, ProjectAccess as PlanningAccess, SprintRepository,
@@ -39,6 +40,7 @@ pub trait IdentityPorts: Send + Sync + 'static {
     type PasswordResets: PasswordResetRepository + Send + Sync;
     type LoginAttempts: LoginAttemptRepository + Send + Sync;
     type KnownDevices: KnownDeviceRepository + Send + Sync;
+    type AccessTokens: AccessTokenRepository + Send + Sync;
     type Hasher: PasswordHasher + Send + Sync;
     type Tokens: SessionTokens + Send + Sync;
     type TeamCodes: TeamCodeGenerator + Send + Sync;
@@ -56,6 +58,7 @@ pub trait IdentityPorts: Send + Sync + 'static {
     fn password_resets(&self) -> &Self::PasswordResets;
     fn login_attempts(&self) -> &Self::LoginAttempts;
     fn known_devices(&self) -> &Self::KnownDevices;
+    fn access_tokens(&self) -> &Self::AccessTokens;
     fn hasher(&self) -> &Self::Hasher;
     fn tokens(&self) -> &Self::Tokens;
     fn team_codes(&self) -> &Self::TeamCodes;
@@ -169,4 +172,11 @@ pub trait NotificationPorts: PluginPorts {
 
     fn notifications(&self) -> &Self::Notifications;
     fn notifications_core(&self) -> &Self::NotificationsCore;
+}
+
+/// The port the MCP plugin's endpoint calls it with (E14-7).
+pub trait McpPorts: NotificationPorts {
+    type McpCore: McpCore + Send + Sync;
+
+    fn mcp_core(&self) -> &Self::McpCore;
 }

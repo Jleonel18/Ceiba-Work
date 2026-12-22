@@ -95,7 +95,45 @@ pub struct PluginTexts {
     pub notifications: Notice,
     pub email: Notice,
     pub github: Notice,
+    pub mcp: Notice,
     pub ai: Notice,
+}
+
+/// Connecting an AI assistant, in «Mi cuenta» (E1-12, E14-7, D73).
+#[derive(Debug)]
+pub struct AssistantTexts {
+    pub title: &'static str,
+    pub help: &'static str,
+    pub token: &'static str,
+    pub name: &'static str,
+    pub name_help: &'static str,
+    pub name_missing: &'static str,
+    pub name_invalid: &'static str,
+    pub access: &'static str,
+    pub can: &'static str,
+    /// Each answer, with what it means.
+    pub read: Notice,
+    pub write: Notice,
+    /// The same two, short, in the table.
+    pub reads: &'static str,
+    pub writes: &'static str,
+    pub create: &'static str,
+    pub creating: &'static str,
+    pub created: Notice,
+    pub command_help: &'static str,
+    pub copy_command: &'static str,
+    pub others: &'static str,
+    pub address: &'static str,
+    pub token_text: &'static str,
+    pub active: &'static str,
+    pub expired: &'static str,
+    pub password_changed: &'static str,
+    pub revoked: &'static str,
+    pub revoke: &'static str,
+    pub revoked_title: &'static str,
+    /// Around the name of the token.
+    pub revoked_detail: Around,
+    pub load_failed: Notice,
 }
 
 impl PluginTexts {
@@ -106,6 +144,7 @@ impl PluginTexts {
             "notifications" => Some(self.notifications),
             "email" => Some(self.email),
             "github" => Some(self.github),
+            "mcp" => Some(self.mcp),
             "ai" => Some(self.ai),
             _ => None,
         }
@@ -150,6 +189,7 @@ pub struct Texts {
     pub failures: FailureTexts,
     pub bell: BellTexts,
     pub plugins: PluginTexts,
+    pub assistant: AssistantTexts,
 
     /// Expelled from the only organization: around its name, and the rest.
     pub expelled: Around,
@@ -980,9 +1020,56 @@ static SPANISH: Texts = Texts {
             title: "GitHub",
             detail: "Las ramas, commits y pull requests de cada tarea, a la vista en ella.",
         },
+        mcp: Notice {
+            title: "Conectar con IA",
+            detail: "Tu asistente, como Claude Code, lee y mueve tus tareas con tus mismos permisos.",
+        },
         ai: Notice {
             title: "Asistente de IA",
             detail: "Resume tareas y sprints, y responde preguntas sobre tus proyectos.",
+        },
+    },
+    assistant: AssistantTexts {
+        title: "Conectar con IA",
+        help: "Crea un token para que un asistente, como Claude Code, trabaje con tus tareas. Puede ver y hacer lo mismo que tú, nunca más, y no puede borrar nada.",
+        token: "Token",
+        name: "Nombre",
+        name_help: "Para reconocerlo después; por ejemplo, «Claude Code en la portátil».",
+        name_missing: "Ponle un nombre.",
+        name_invalid: "Usa un nombre de hasta 60 caracteres, en una sola línea.",
+        access: "Qué podrá hacer",
+        can: "Puede",
+        read: Notice {
+            title: "Solo ver",
+            detail: "Leer los proyectos y las tareas que tú ves.",
+        },
+        write: Notice {
+            title: "Ver y cambiar",
+            detail: "También crear, editar, mover y comentar tareas, en tu nombre.",
+        },
+        reads: "Solo ver",
+        writes: "Ver y cambiar",
+        create: "Crear token",
+        creating: "Creando…",
+        created: Notice {
+            title: "Token creado.",
+            detail: "Cópialo ahora: no se volverá a mostrar. Quien lo tenga entra como tú; no lo compartas.",
+        },
+        command_help: "En Claude Code, ejecuta esto en la terminal:",
+        copy_command: "Copiar comando",
+        others: "En otro asistente, añade un servidor MCP por HTTP con estos datos:",
+        address: "Dirección",
+        token_text: "Token (cabecera «Authorization: Bearer»)",
+        active: "Activo",
+        expired: "Vencido",
+        password_changed: "Cambió tu contraseña",
+        revoked: "Revocado",
+        revoke: "Revocar",
+        revoked_title: "Token revocado.",
+        revoked_detail: ("«", "» ya no puede entrar."),
+        load_failed: Notice {
+            title: "No pudimos cargar tus tokens.",
+            detail: "Revisa tu conexión y vuelve a intentarlo.",
         },
     },
     failures: FailureTexts {
@@ -1839,9 +1926,56 @@ static ENGLISH: Texts = Texts {
             title: "GitHub",
             detail: "The branches, commits and pull requests of each issue, shown on it.",
         },
+        mcp: Notice {
+            title: "Connect to AI",
+            detail: "Your assistant, such as Claude Code, reads and moves your issues with your same permissions.",
+        },
         ai: Notice {
             title: "AI assistant",
             detail: "Sums up issues and sprints, and answers questions about your projects.",
+        },
+    },
+    assistant: AssistantTexts {
+        title: "Connect to AI",
+        help: "Create a token so an assistant, such as Claude Code, can work with your issues. It can see and do what you can, never more, and it can't delete anything.",
+        token: "Token",
+        name: "Name",
+        name_help: "To recognize it later; for example, “Claude Code on my laptop”.",
+        name_missing: "Give it a name.",
+        name_invalid: "Use a name of up to 60 characters, on one line.",
+        access: "What it can do",
+        can: "Can",
+        read: Notice {
+            title: "View only",
+            detail: "Read the projects and issues you can see.",
+        },
+        write: Notice {
+            title: "View and change",
+            detail: "Also create, edit, move and comment on issues, in your name.",
+        },
+        reads: "View only",
+        writes: "View and change",
+        create: "Create token",
+        creating: "Creating…",
+        created: Notice {
+            title: "Token created.",
+            detail: "Copy it now: it won't be shown again. Whoever has it gets in as you, so don't share it.",
+        },
+        command_help: "In Claude Code, run this in the terminal:",
+        copy_command: "Copy command",
+        others: "In another assistant, add an MCP server over HTTP with these details:",
+        address: "Address",
+        token_text: "Token (“Authorization: Bearer” header)",
+        active: "Active",
+        expired: "Expired",
+        password_changed: "Your password changed",
+        revoked: "Revoked",
+        revoke: "Revoke",
+        revoked_title: "Token revoked.",
+        revoked_detail: ("“", "” can't get in anymore."),
+        load_failed: Notice {
+            title: "We couldn't load your tokens.",
+            detail: "Check your connection and try again.",
         },
     },
     failures: FailureTexts {

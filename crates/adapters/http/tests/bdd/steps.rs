@@ -87,6 +87,11 @@ impl<'a> Call<'a> {
         self.authorization = authorization;
         self
     }
+
+    pub(crate) fn with_body(mut self, body: Value) -> Self {
+        self.body = Some(body);
+        self
+    }
 }
 
 pub(crate) async fn send(app: &Router, call: Call<'_>) -> Answer {

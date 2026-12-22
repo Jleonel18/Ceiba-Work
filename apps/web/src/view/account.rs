@@ -7,6 +7,7 @@ use ceiba_ui::screens::account::{Loadable, PasswordField, PasswordNotice, Sessio
 use leptos::ev;
 use leptos::prelude::*;
 
+use super::assistant::Assistant;
 use super::{FailureNotice, NoticeBox, Spinner, TextNotice, TopBar, store};
 use crate::time;
 
@@ -43,6 +44,7 @@ pub fn AccountScreen() -> impl IntoView {
                 </div>
             </div>
             <Sessions/>
+            <Assistant/>
             <Password/>
         </main>
     }

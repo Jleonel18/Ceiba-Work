@@ -1,6 +1,7 @@
 //! The whole interface as one state machine.
 
 mod account;
+mod assistant;
 mod bell;
 mod board;
 mod details;
@@ -12,12 +13,13 @@ mod plugins;
 mod sprints;
 
 use crate::gateway::{
-    AccountId, BoardIssue, Failure, GatewayError, IssueComment, IssueEdit, IssueHistoryPage,
-    IssueId, IssueType, IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccount,
-    NewIssue, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
-    OrganizationId, OrganizationMember, Placement, PluginChoice, PluginInfo, Priority, ProjectEdit,
-    ProjectId, ProjectMembership, ProjectRole, ProjectSummary, RequestId, ServerInfo, SessionId,
-    SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId, Workflow, WorkflowChange, WorkspaceUse,
+    AccessLevel, AccessTokens, AccountId, BoardIssue, Failure, GatewayError, IssueComment,
+    IssueEdit, IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode, Me, Mode,
+    MyOrganization, NewAccessToken, NewAccount, NewIssue, NewOrganization, NewProject, NewSprint,
+    NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember, Placement,
+    PluginChoice, PluginInfo, Priority, ProjectEdit, ProjectId, ProjectMembership, ProjectRole,
+    ProjectSummary, RequestId, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup,
+    StatusId, Workflow, WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -104,7 +106,7 @@ pub enum Screen {
     Entry(EntryForm),
     Projects(ProjectList),
     Project(ProjectView),
-    Account(AccountPage),
+    Account(Box<AccountPage>),
     Organization(Box<OrganizationPage>),
     Plugins(Box<PluginsPage>),
     /// Signed in, but expelled from the only organization (E1-7, D32).
@@ -145,6 +147,12 @@ pub enum Msg {
     CloseSessionPressed(SessionId),
     PasswordTyped(PasswordField, String),
     ChangePasswordPressed,
+
+    // Connecting an assistant, in «Mi cuenta» (E1-12, E14-7).
+    TokenNameTyped(String),
+    TokenAccessChosen(AccessLevel),
+    CreateTokenPressed,
+    RevokeTokenPressed(String),
 
     // «Organización» (E1-5 to E1-8).
     MemberFilterChosen(MemberFilter),
@@ -322,6 +330,9 @@ pub enum Msg {
     SessionsLoaded(Ticket, Result<Vec<SessionInfo>, GatewayError>),
     SessionClosed(Ticket, Result<(), GatewayError>),
     PasswordSaved(Ticket, Result<(), GatewayError>),
+    AccessTokensLoaded(Ticket, Result<AccessTokens, GatewayError>),
+    AccessTokenCreated(Ticket, Result<NewAccessToken, GatewayError>),
+    AccessTokenRevoked(Ticket, Result<(), GatewayError>),
     MembersLoaded(Ticket, Result<Vec<OrganizationMember>, GatewayError>),
     TeamCodeLoaded(Ticket, Result<String, GatewayError>),
     TeamCodeRegenerated(Ticket, Result<String, GatewayError>),
@@ -431,6 +442,14 @@ pub enum Command {
     LogOut(Ticket),
     LoadSessions(Ticket),
     CloseSession(Ticket, SessionId),
+    LoadAccessTokens(Ticket, OrganizationId),
+    CreateAccessToken {
+        ticket: Ticket,
+        organization: OrganizationId,
+        name: String,
+        access: AccessLevel,
+    },
+    RevokeAccessToken(Ticket, OrganizationId, String),
     ChangePassword {
         ticket: Ticket,
         current: String,
@@ -809,6 +828,18 @@ impl App {
             Msg::SessionsLoaded(ticket, answer) => self.sessions_loaded(ticket, answer),
             Msg::CloseSessionPressed(session) => self.close_session(session),
             Msg::SessionClosed(ticket, answer) => self.session_closed(ticket, answer),
+            Msg::TokenNameTyped(name) => self.token_name_typed(name),
+            Msg::TokenAccessChosen(access) => {
+                if let Screen::Account(page) = &mut self.screen {
+                    page.assistant.access = access;
+                }
+                Vec::new()
+            }
+            Msg::CreateTokenPressed => self.create_access_token(),
+            Msg::RevokeTokenPressed(id) => self.revoke_access_token(&id),
+            Msg::AccessTokensLoaded(ticket, answer) => self.access_tokens_loaded(ticket, answer),
+            Msg::AccessTokenCreated(ticket, answer) => self.access_token_created(ticket, answer),
+            Msg::AccessTokenRevoked(ticket, answer) => self.access_token_revoked(ticket, answer),
             Msg::PasswordTyped(field, value) => self.password_typed(field, value),
             Msg::ChangePasswordPressed => self.change_password(),
             Msg::PasswordSaved(ticket, answer) => self.password_saved(ticket, answer),
@@ -838,6 +869,9 @@ impl App {
                     }
                     match &mut self.screen {
                         Screen::Organization(page) => page.copied = Some(target),
+                        Screen::Account(page) if target == CopyTarget::AssistantCommand => {
+                            page.assistant.copied = true;
+                        }
                         Screen::Project(ProjectView::Loaded(page)) => page.copied = Some(target),
                         _ => {}
                     }
@@ -1272,11 +1306,13 @@ impl App {
             }
             Route::Account => {
                 let ticket = self.ticket();
-                self.screen = Screen::Account(AccountPage {
+                self.screen = Screen::Account(Box::new(AccountPage {
                     loading: Some(ticket),
                     ..AccountPage::default()
-                });
-                vec![Command::LoadSessions(ticket)]
+                }));
+                let mut commands = vec![Command::LoadSessions(ticket)];
+                commands.extend(self.reload_access_tokens());
+                commands
             }
             Route::Organization => {
                 let me = session.username.clone();

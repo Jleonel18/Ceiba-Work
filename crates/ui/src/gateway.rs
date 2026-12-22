@@ -284,6 +284,55 @@ pub struct SessionInfo {
     pub current: bool,
 }
 
+/// What a personal token lets do (E1-12).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AccessLevel {
+    /// Only seeing.
+    #[default]
+    Read,
+    /// Also changing things.
+    Write,
+}
+
+/// Whether a personal token still lets in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessTokenStatus {
+    Active,
+    /// The person changed their password after creating it.
+    PasswordChanged,
+    Revoked,
+    Expired,
+}
+
+/// A personal token, without its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessTokenInfo {
+    pub id: String,
+    pub name: String,
+    pub access: AccessLevel,
+    pub status: AccessTokenStatus,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+    pub expires_at: String,
+}
+
+/// The personal tokens of the person in the organization.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessTokens {
+    /// Whether an assistant can connect: the organization uses the plugin.
+    pub on: bool,
+    /// The full address an assistant connects to.
+    pub address: String,
+    pub tokens: Vec<AccessTokenInfo>,
+}
+
+/// A personal token just created: the only time its text is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAccessToken {
+    pub token: String,
+    pub info: AccessTokenInfo,
+}
+
 /// A person of the organization (E1-5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrganizationMember {
@@ -837,6 +886,27 @@ pub trait Gateway {
 
     /// `DELETE /sessions/{id}` (E1-3).
     async fn close_session(&self, session: &SessionId) -> Result<(), GatewayError>;
+
+    /// `GET /organizations/{org}/access-tokens` (E1-12).
+    async fn access_tokens(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<AccessTokens, GatewayError>;
+
+    /// `POST /organizations/{org}/access-tokens` (E1-12).
+    async fn create_access_token(
+        &self,
+        organization: &OrganizationId,
+        name: &str,
+        access: AccessLevel,
+    ) -> Result<NewAccessToken, GatewayError>;
+
+    /// `DELETE /organizations/{org}/access-tokens/{id}` (E1-12).
+    async fn revoke_access_token(
+        &self,
+        organization: &OrganizationId,
+        token: &str,
+    ) -> Result<(), GatewayError>;
 
     /// `PUT /account/password` (E1-4): this session stays open.
     async fn change_password(&self, current: &str, new: &str) -> Result<(), GatewayError>;

@@ -33,8 +33,10 @@
 //!   modules, and [`IssueNotificationsReaction`] the subscriber
 //!   [`ISSUE_NOTIFICATIONS`]: it tells the plugin what happens to the
 //!   issues (D72).
+//! - [`McpCore`] is all that the MCP plugin asks of the modules (D73).
 
 mod issues;
+mod mcp;
 mod notifications;
 mod planning;
 mod plugins;
@@ -44,6 +46,7 @@ pub use issues::{
     IssuesStatusRetirement, PROJECT_WRITERS, ProjectWritersReaction, ProjectsIssueAccess,
     WorkflowInitialStatus, WorkflowStatuses,
 };
+pub use mcp::McpCore;
 pub use notifications::{ISSUE_NOTIFICATIONS, IssueNotificationsReaction, NotificationsCore};
 pub use planning::{
     PlanningSprints, ProjectsPlanningAccess, SPRINT_CLOSED, SprintClosedReaction,

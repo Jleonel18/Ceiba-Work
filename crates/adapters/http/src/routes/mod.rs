@@ -7,12 +7,14 @@
 //! becomes an `ApiError` with `?` (see `error_mapping`). It never decides a
 //! permission: the use case does.
 
+mod access_tokens;
 mod account;
 mod accounts;
 mod comments;
 mod health;
 mod history;
 mod issues;
+mod mcp;
 mod me;
 mod members;
 mod metrics;
@@ -44,7 +46,7 @@ use crate::json::MAX_BODY_BYTES;
 use crate::metrics::HttpMetrics;
 use crate::observe;
 use crate::origin;
-use crate::ports::{IdentityPorts, IssuePorts, NotificationPorts, PlanningPorts};
+use crate::ports::{IdentityPorts, IssuePorts, McpPorts, NotificationPorts};
 use crate::state::AppState;
 use crate::throttle::{self, ClientAddresses, PasswordChecks};
 
@@ -75,7 +77,7 @@ pub const API_PREFIX: &str = "/api/v1";
 /// session and those only of the server are left out, so they answer 404
 /// like any unknown path, and `POST /workspace` is added. With nobody to
 /// sign in, there is no budget per client address either.
-pub fn router<P: NotificationPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
+pub fn router<P: McpPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
     let config = Arc::new(config);
     let metrics = Arc::new(HttpMetrics::new());
     let state = AppState {
@@ -130,7 +132,7 @@ pub fn router<P: NotificationPorts>(ports: Arc<P>, config: HttpConfig) -> Router
 fn open<P: IdentityPorts>() -> Router<AppState<P>> {
     Router::new()
         .route("/server", get(server::show::<P>))
-        .route("/plugins", get(plugins::catalogue))
+        .route("/plugins", get(plugins::catalogue::<P>))
         .route("/health/live", get(health::live))
         .route("/health/ready", get(health::ready::<P>))
 }
@@ -166,9 +168,20 @@ fn local_only<P: IdentityPorts>() -> Router<AppState<P>> {
 
 /// The routes of the server that act as the account of the session and
 /// make no sense with a single person (D63): sessions, the password, the
-/// team code, expelling, and the project's code and members.
-fn server_only<P: PlanningPorts>() -> Router<AppState<P>> {
+/// team code, expelling, and the project's code and members. Also what is
+/// reached from outside: `/mcp`, with a personal token, and those tokens
+/// (D73).
+fn server_only<P: McpPorts>() -> Router<AppState<P>> {
     Router::new()
+        .route("/mcp", post(mcp::receive::<P>))
+        .route(
+            "/organizations/{org}/access-tokens",
+            get(access_tokens::list::<P>).post(access_tokens::create::<P>),
+        )
+        .route(
+            "/organizations/{org}/access-tokens/{id}",
+            delete(access_tokens::revoke::<P>),
+        )
         .route("/sessions", get(sessions::list::<P>))
         .route("/sessions/current", delete(sessions::log_out_current::<P>))
         .route("/sessions/{id}", delete(sessions::log_out::<P>))

@@ -58,6 +58,13 @@ pub fn host() -> String {
         .unwrap_or_default()
 }
 
+/// The origin the page is served from, such as `https://ceiba.example.com`.
+pub fn origin() -> String {
+    web_sys::window()
+        .and_then(|window| window.location().origin().ok())
+        .unwrap_or_default()
+}
+
 /// How a new address reaches the history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry {

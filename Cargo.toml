@@ -10,6 +10,7 @@ members = [
     "crates/modules/planning",
     "crates/modules/plugins",
     "crates/modules/workflow",
+    "crates/plugins/mcp",
     "crates/plugins/notifications",
     "crates/adapters/http",
     "crates/adapters/security",
@@ -57,6 +58,7 @@ ceiba-integration = { path = "crates/integration" }
 ceiba-identity = { path = "crates/modules/identity" }
 ceiba-issues = { path = "crates/modules/issues" }
 ceiba-kernel = { path = "crates/kernel" }
+ceiba-mcp = { path = "crates/plugins/mcp" }
 ceiba-notifications = { path = "crates/plugins/notifications" }
 ceiba-projects = { path = "crates/modules/projects" }
 ceiba-planning = { path = "crates/modules/planning" }

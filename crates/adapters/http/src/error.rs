@@ -81,6 +81,15 @@ impl ApiError {
         }
     }
 
+    /// No personal token, or one that does not work (E1-12): revoked,
+    /// expired, of someone who left. Which one is not said.
+    pub(crate) fn invalid_access_token() -> Self {
+        Self {
+            bearer_challenge: true,
+            ..Self::new(StatusCode::UNAUTHORIZED, "invalid_access_token")
+        }
+    }
+
     pub(crate) fn not_allowed() -> Self {
         Self::new(StatusCode::FORBIDDEN, "not_allowed")
     }

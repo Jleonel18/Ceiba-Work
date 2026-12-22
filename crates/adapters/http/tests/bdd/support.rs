@@ -8,8 +8,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use ceiba_http::{
-    IdentityPorts, IssuePorts, NotificationPorts, PlanningPorts, PluginPorts, ProjectPorts,
-    WorkflowPorts,
+    IdentityPorts, IssuePorts, McpPorts, NotificationPorts, PlanningPorts, PluginPorts,
+    ProjectPorts, WorkflowPorts,
 };
 use ceiba_identity::application::ports::{
     AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SecurityError, StorageError,
@@ -19,12 +19,12 @@ use ceiba_identity::domain::{
     Account, AccountId, IdentityEvent, Password, PasswordHash, TeamCode, Username,
 };
 use ceiba_identity::testing::{
-    FakePasswordHasher, FakeSessionTokens, InMemoryAccountRepository,
-    InMemoryKnownDeviceRepository, InMemoryLoginAttemptRepository, InMemoryOrganizationRepository,
-    InMemoryPasswordResetRepository, InMemorySessionRepository,
+    FakePasswordHasher, FakeSessionTokens, InMemoryAccessTokenRepository,
+    InMemoryAccountRepository, InMemoryKnownDeviceRepository, InMemoryLoginAttemptRepository,
+    InMemoryOrganizationRepository, InMemoryPasswordResetRepository, InMemorySessionRepository,
 };
 use ceiba_integration::{
-    IdentityOrganizationAccess, IssueNotificationsReaction, IssuesStatusRetirement,
+    IdentityOrganizationAccess, IssueNotificationsReaction, IssuesStatusRetirement, McpCore,
     NotificationsCore, PlanningSprints, ProjectsIssueAccess, ProjectsPlanningAccess,
     ProjectsWorkflowAccess, SprintClosedReaction, WorkflowDoneStatuses, WorkflowInitialStatus,
     WorkflowStatuses,
@@ -207,6 +207,20 @@ pub type TestCore = NotificationsCore<
     InMemoryOrganizationRepository,
     InMemoryProjectRepository,
     TestAccess,
+    InMemoryIssueRepository,
+    InMemoryPluginChoiceRepository,
+    TellsNobody,
+    FixedClock,
+    NewIds,
+>;
+
+/// What the MCP plugin asks of the modules, over the same repositories.
+pub type TestMcpCore = McpCore<
+    InMemoryAccountRepository,
+    InMemoryProjectRepository,
+    TestAccess,
+    InMemoryWorkflowRepository,
+    InMemorySprintRepository,
     InMemoryIssueRepository,
     InMemoryPluginChoiceRepository,
     TellsNobody,
@@ -463,6 +477,7 @@ pub struct TestPorts {
     pub password_resets: InMemoryPasswordResetRepository,
     pub login_attempts: InMemoryLoginAttemptRepository,
     pub known_devices: InMemoryKnownDeviceRepository,
+    pub access_tokens: InMemoryAccessTokenRepository,
     pub hasher: GatedHasher,
     pub tokens: FakeSessionTokens,
     pub team_codes: QueuedTeamCodeGenerator,
@@ -486,6 +501,7 @@ pub struct TestPorts {
     pub issue_events: NotifyAtOnce,
     pub notifications: InMemoryNotificationRepository,
     pub notifications_core: TestCore,
+    pub mcp_core: TestMcpCore,
     pub sprints: InMemorySprintRepository,
     pub planning_access: TestPlanningAccess,
     pub plugin_choices: InMemoryPluginChoiceRepository,
@@ -535,6 +551,24 @@ impl Default for TestPorts {
             reaction: IssueNotificationsReaction::new(notifications.clone(), core(), NewIds),
         };
         let notifications_core = core();
+        let mcp_core = TestMcpCore {
+            accounts: accounts.inner.clone(),
+            projects: projects.clone(),
+            organizations: access.clone(),
+            workflows: workflows.clone(),
+            workflow_access: ProjectsWorkflowAccess::new(projects.clone(), access.clone()),
+            sprints: sprints.clone(),
+            planning_access: ProjectsPlanningAccess::new(projects.clone(), access.clone()),
+            issues: issues.clone(),
+            issue_access: issue_access.clone(),
+            initial_status: WorkflowInitialStatus::new(workflows.clone()),
+            statuses: WorkflowStatuses::new(workflows.clone()),
+            issue_sprints: PlanningSprints::new(sprints.clone()),
+            choices: plugin_choices.clone(),
+            events: TellsNobody,
+            clock: clock.clone(),
+            ids: NewIds,
+        };
         Self {
             accounts,
             organizations,
@@ -542,6 +576,7 @@ impl Default for TestPorts {
             password_resets,
             login_attempts: InMemoryLoginAttemptRepository::default(),
             known_devices: InMemoryKnownDeviceRepository::default(),
+            access_tokens: InMemoryAccessTokenRepository::default(),
             hasher: GatedHasher::default(),
             tokens: FakeSessionTokens::default(),
             team_codes: QueuedTeamCodeGenerator::default(),
@@ -564,6 +599,7 @@ impl Default for TestPorts {
             planning_events,
             issue_events,
             notifications_core,
+            mcp_core,
             notifications,
             sprints,
             planning_access,
@@ -582,6 +618,7 @@ impl IdentityPorts for TestPorts {
     type PasswordResets = InMemoryPasswordResetRepository;
     type LoginAttempts = InMemoryLoginAttemptRepository;
     type KnownDevices = InMemoryKnownDeviceRepository;
+    type AccessTokens = InMemoryAccessTokenRepository;
     type Hasher = GatedHasher;
     type Tokens = FakeSessionTokens;
     type TeamCodes = QueuedTeamCodeGenerator;
@@ -610,6 +647,9 @@ impl IdentityPorts for TestPorts {
     }
     fn known_devices(&self) -> &Self::KnownDevices {
         &self.known_devices
+    }
+    fn access_tokens(&self) -> &Self::AccessTokens {
+        &self.access_tokens
     }
     fn hasher(&self) -> &Self::Hasher {
         &self.hasher
@@ -739,5 +779,13 @@ impl NotificationPorts for TestPorts {
     }
     fn notifications_core(&self) -> &Self::NotificationsCore {
         &self.notifications_core
+    }
+}
+
+impl McpPorts for TestPorts {
+    type McpCore = TestMcpCore;
+
+    fn mcp_core(&self) -> &Self::McpCore {
+        &self.mcp_core
     }
 }

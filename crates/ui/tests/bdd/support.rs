@@ -6,8 +6,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ceiba_ui::gateway::{
-    AccountId, Gateway, GatewayError, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
-    IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccount, NewOrganization,
+    AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, Gateway,
+    GatewayError, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueWatcher,
+    IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewOrganization,
     NewProject, NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId,
     OrganizationMember, OrganizationRole, PluginChoice, PluginInfo, ProjectEdit, ProjectId,
     ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate, ServerInfo, SessionId,
@@ -43,6 +44,9 @@ pub enum Call {
     Me,
     ListSessions,
     CloseSession,
+    AccessTokens,
+    CreateAccessToken,
+    RevokeAccessToken,
     ChangePassword,
     ListMembers,
     TeamCode,
@@ -182,6 +186,8 @@ pub struct FakeServer {
     pub plugins: RefCell<ceiba_ui::gateway::PluginChoice>,
     /// The notifications of the person of this browser (E9-1), newest first.
     pub notifications: RefCell<Vec<Notification>>,
+    /// The personal tokens of the person of this browser (E1-12).
+    pub access_tokens: RefCell<Vec<AccessTokenInfo>>,
     pub organizations: RefCell<BTreeMap<String, OrganizationId>>,
     pub team_codes: RefCell<BTreeMap<String, String>>,
     pub accounts: RefCell<BTreeMap<String, FakeAccount>>,
@@ -631,17 +637,22 @@ impl Gateway for FakeServer {
         self.enter(Call::PluginCatalogue)?;
         let plugin = |id: &str, for_teams, suggested_to_teams, needs: Option<&str>| PluginInfo {
             id: id.to_owned(),
-            ready: id == "notifications",
+            ready: matches!(id, "notifications" | "mcp"),
             for_teams,
             suggested_to_teams,
             needs: needs.map(str::to_owned),
         };
-        Ok(vec![
+        let mut plugins = vec![
             plugin("notifications", true, true, None),
             plugin("email", true, false, Some("notifications")),
             plugin("github", false, false, None),
-            plugin("ai", false, false, None),
-        ])
+        ];
+        // Nobody reaches the desktop from outside (D73).
+        if !self.local.get() {
+            plugins.push(plugin("mcp", false, false, None));
+        }
+        plugins.push(plugin("ai", false, false, None));
+        Ok(plugins)
     }
 
     async fn plugin_choice(
@@ -842,6 +853,60 @@ impl Gateway for FakeServer {
         Ok(())
     }
 
+    async fn access_tokens(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<AccessTokens, GatewayError> {
+        self.enter(Call::AccessTokens)?;
+        self.acting(organization)?;
+        Ok(AccessTokens {
+            on: self.plugins.borrow().chosen.iter().any(|id| id == "mcp"),
+            address: "https://ceiba.example/api/v1/mcp".to_owned(),
+            tokens: self.access_tokens.borrow().clone(),
+        })
+    }
+
+    async fn create_access_token(
+        &self,
+        organization: &OrganizationId,
+        name: &str,
+        access: AccessLevel,
+    ) -> Result<NewAccessToken, GatewayError> {
+        self.enter(Call::CreateAccessToken)?;
+        self.acting(organization)?;
+        if name.chars().count() > 60 {
+            return Err(Self::code("access_token_name_invalid"));
+        }
+        let info = AccessTokenInfo {
+            id: self.new_id(),
+            name: name.to_owned(),
+            access,
+            status: AccessTokenStatus::Active,
+            created_at: "2026-12-22T15:00:00Z".to_owned(),
+            expires_at: "2027-12-22T15:00:00Z".to_owned(),
+        };
+        self.access_tokens.borrow_mut().insert(0, info.clone());
+        Ok(NewAccessToken {
+            token: format!("ceiba_{}", info.id),
+            info,
+        })
+    }
+
+    async fn revoke_access_token(
+        &self,
+        organization: &OrganizationId,
+        token: &str,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::RevokeAccessToken)?;
+        self.acting(organization)?;
+        let mut tokens = self.access_tokens.borrow_mut();
+        let found = tokens.iter_mut().find(|kept| kept.id == token);
+        found
+            .ok_or_else(|| Self::code("access_token_not_found"))?
+            .status = AccessTokenStatus::Revoked;
+        Ok(())
+    }
+
     async fn change_password(&self, current: &str, new: &str) -> Result<(), GatewayError> {
         self.enter(Call::ChangePassword)?;
         if self.local.get() {
@@ -853,6 +918,9 @@ impl Gateway for FakeServer {
             return Err(Self::code("wrong_current_password"));
         }
         self.with_account(&username, |account| account.password = new.to_owned());
+        for token in self.access_tokens.borrow_mut().iter_mut() {
+            token.status = AccessTokenStatus::PasswordChanged;
+        }
         let mine = self.browser_session.borrow().clone();
         for session in self.sessions.borrow_mut().iter_mut() {
             if session.username == username

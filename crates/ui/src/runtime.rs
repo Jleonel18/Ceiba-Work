@@ -72,6 +72,24 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::CloseSession(ticket, session) => {
             Msg::SessionClosed(ticket, gateway.close_session(&session).await)
         }
+        Command::LoadAccessTokens(ticket, organization) => {
+            Msg::AccessTokensLoaded(ticket, gateway.access_tokens(&organization).await)
+        }
+        Command::CreateAccessToken {
+            ticket,
+            organization,
+            name,
+            access,
+        } => Msg::AccessTokenCreated(
+            ticket,
+            gateway
+                .create_access_token(&organization, &name, access)
+                .await,
+        ),
+        Command::RevokeAccessToken(ticket, organization, token) => Msg::AccessTokenRevoked(
+            ticket,
+            gateway.revoke_access_token(&organization, &token).await,
+        ),
         Command::ChangePassword {
             ticket,
             current,

@@ -21,6 +21,8 @@ pub enum CopyTarget {
     TeamCode,
     ProjectCode,
     ResetCode,
+    /// How to connect an assistant with the token just created (E14-7).
+    AssistantCommand,
     /// The code of a failure of the system (E19-3): the identifier of the
     /// request the notice that shows it carries.
     FailureCode(RequestId),
