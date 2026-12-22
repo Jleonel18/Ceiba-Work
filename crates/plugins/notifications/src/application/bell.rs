@@ -37,6 +37,34 @@ pub enum Bell {
     On(Vec<BellItem>),
 }
 
+/// Those of the projects `account` may see now, with the key of each issue.
+pub(super) async fn with_keys<C: Core>(
+    core: &C,
+    account: AccountId,
+    organization: OrganizationId,
+    notifications: Vec<Notification>,
+) -> Result<Vec<BellItem>, StorageError> {
+    let mut keys = HashMap::new();
+    let mut items = Vec::with_capacity(notifications.len());
+    for notification in notifications {
+        let project = notification.project_id;
+        let key = match keys.get(&project) {
+            Some(key) => key,
+            None => {
+                let key = core.project_key(account, organization, project).await?;
+                keys.entry(project).or_insert(key)
+            }
+        };
+        if let Some(key) = key {
+            items.push(BellItem {
+                issue_key: format!("{key}-{}", notification.issue_number),
+                notification,
+            });
+        }
+    }
+    Ok(items)
+}
+
 /// Use case: each person sees their own notifications (E9-2), those of the
 /// projects they may see now.
 pub struct ViewBell<'a, R, C> {
@@ -67,24 +95,7 @@ impl<'a, R: NotificationRepository, C: Core> ViewBell<'a, R, C> {
             .notifications
             .latest(actor, organization, BELL_SIZE)
             .await?;
-        let mut keys = HashMap::new();
-        let mut items = Vec::with_capacity(latest.len());
-        for notification in latest {
-            let project = notification.project_id;
-            let key = match keys.get(&project) {
-                Some(key) => key,
-                None => {
-                    let key = self.core.project_key(actor, organization, project).await?;
-                    keys.entry(project).or_insert(key)
-                }
-            };
-            if let Some(key) = key {
-                items.push(BellItem {
-                    issue_key: format!("{key}-{}", notification.issue_number),
-                    notification,
-                });
-            }
-        }
+        let items = with_keys(self.core, actor, organization, latest).await?;
         Ok(Bell::On(items))
     }
 }

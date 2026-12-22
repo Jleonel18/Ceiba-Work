@@ -516,6 +516,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ceiba-email"
+version = "0.1.0"
+dependencies = [
+ "ceiba-email",
+ "ceiba-kernel",
+ "cucumber",
+ "futures",
+]
+
+[[package]]
 name = "ceiba-github"
 version = "0.1.0"
 dependencies = [
@@ -542,6 +552,7 @@ name = "ceiba-http"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "ceiba-email",
  "ceiba-github",
  "ceiba-identity",
  "ceiba-integration",
@@ -577,6 +588,7 @@ dependencies = [
 name = "ceiba-integration"
 version = "0.1.0"
 dependencies = [
+ "ceiba-email",
  "ceiba-github",
  "ceiba-identity",
  "ceiba-issues",
@@ -682,6 +694,7 @@ name = "ceiba-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "ceiba-email",
  "ceiba-github",
  "ceiba-github-api",
  "ceiba-http",
@@ -692,6 +705,7 @@ dependencies = [
  "ceiba-planning",
  "ceiba-projects",
  "ceiba-security",
+ "ceiba-smtp",
  "ceiba-storage-sql",
  "ceiba-wiring",
  "ceiba-workflow",
@@ -707,9 +721,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ceiba-smtp"
+version = "0.1.0"
+dependencies = [
+ "ceiba-email",
+ "ceiba-kernel",
+ "lettre",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "ceiba-storage-sql"
 version = "0.1.0"
 dependencies = [
+ "ceiba-email",
  "ceiba-github",
  "ceiba-identity",
  "ceiba-issues",
@@ -757,6 +783,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "ceiba-email",
  "ceiba-github",
  "ceiba-github-api",
  "ceiba-http",
@@ -1548,6 +1575,22 @@ dependencies = [
  "paste",
  "pin-project-lite",
 ]
+
+[[package]]
+name = "email-encoding"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a39e1f97267413d1585683852a5abb1dd99046e53ad175512f193565a1edc2b"
+dependencies = [
+ "base64 0.23.1",
+ "memchr",
+]
+
+[[package]]
+name = "email_address"
+version = "0.2.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ab6bbd053d3cdc62ba3de82aae11530a97bbd5b3a572fbdbcd0f0e545e3ff21"
 
 [[package]]
 name = "embed-resource"
@@ -3053,6 +3096,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "lettre"
+version = "0.11.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35263186e88019728d6587ceb8f70b0ce8fd1b9eb53de5b0707fbf9aecff237e"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "email-encoding",
+ "email_address",
+ "fastrand",
+ "futures-io",
+ "futures-util",
+ "httpdate",
+ "idna",
+ "mime",
+ "nom",
+ "percent-encoding",
+ "quoted_printable",
+ "rustls",
+ "socket2",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "webpki-roots",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3967,6 +4037,12 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "quoted_printable"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "478e0585659a122aa407eb7e3c0e1fa51b1d8a870038bd29f0cf4a8551eea972"
 
 [[package]]
 name = "r-efi"
@@ -5687,6 +5763,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "tokio-rustls"
+version = "0.26.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
+dependencies = [
+ "rustls",
+ "tokio",
 ]
 
 [[package]]

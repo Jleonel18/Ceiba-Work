@@ -7,15 +7,15 @@ use std::time::Duration;
 
 use ceiba_github_api::GitHubApi;
 use ceiba_http::{
-    GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts, PlanningPorts,
+    EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts, PlanningPorts,
     PluginPorts, ProjectPorts, WorkflowPorts,
 };
 use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublisher, StorageError};
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
-    GitHubCore, IdentityOrganizationAccess, IssuesStatusRetirement, McpCore, NotificationsCore,
-    PlanningSprints, ProjectsIssueAccess, ProjectsPlanningAccess, ProjectsWorkflowAccess,
-    WorkflowInitialStatus, WorkflowStatuses,
+    EmailCore, GitHubCore, IdentityOrganizationAccess, IssuesStatusRetirement, McpCore,
+    NotificationsCore, PlanningSprints, ProjectsIssueAccess, ProjectsPlanningAccess,
+    ProjectsWorkflowAccess, WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssuesEventPublisher, StorageError as IssuesStorageError,
@@ -224,6 +224,30 @@ pub(crate) fn github_core<E: Engine>(storage: &E) -> EngineGitHubCore<E> {
     }
 }
 
+/// What the email plugin asks of the modules, for one engine.
+pub type EngineEmailCore<E> = EmailCore<
+    <E as Engine>::Accounts,
+    <E as Engine>::Organizations,
+    <E as Engine>::PluginChoices,
+    <E as Engine>::Notifications,
+    EngineNotificationsCore<E>,
+    SystemClock,
+>;
+
+pub(crate) fn email_core<E: Engine>(
+    storage: &E,
+    bell: EngineNotificationsCore<E>,
+) -> EngineEmailCore<E> {
+    EmailCore {
+        accounts: storage.accounts(),
+        organizations: storage.organizations(),
+        choices: storage.plugin_choices(),
+        notifications: storage.notifications(),
+        bell,
+        clock: SystemClock,
+    }
+}
+
 /// The implementations of the ports for one storage engine, together with
 /// Argon2id, the random source of the system and its clock.
 pub struct Ports<E: Engine> {
@@ -257,6 +281,9 @@ pub struct Ports<E: Engine> {
     repositories: E::GitHub,
     github_core: EngineGitHubCore<E>,
     github: GitHubSettings,
+    email_preferences: E::EmailPreferences,
+    email_core: EngineEmailCore<E>,
+    can_send_email: bool,
     initial_status: WorkflowInitialStatus<E::Workflows>,
     workflow_status: WorkflowStatuses<E::Workflows>,
     issue_sprints: PlanningSprints<E::Sprints>,
@@ -334,6 +361,9 @@ impl<E: Engine> Ports<E> {
             repositories: storage.github(),
             github_core: github_core(storage),
             github,
+            email_preferences: storage.email_preferences(),
+            email_core: email_core(storage, notifications_core(storage, waker.clone())),
+            can_send_email: false,
             initial_status: WorkflowInitialStatus::new(storage.workflows()),
             workflow_status: WorkflowStatuses::new(storage.workflows()),
             issue_sprints: PlanningSprints::new(storage.sprints()),
@@ -347,6 +377,14 @@ impl<E: Engine> Ports<E> {
             write_budget: storage.write_budget(),
             health: storage.health(),
         }
+    }
+
+    /// Whether the installation has a mail server ([`crate::spawn_email`]),
+    /// for people to know. Unless told, it has none.
+    #[must_use]
+    pub fn sending_email(mut self, can_send: bool) -> Self {
+        self.can_send_email = can_send;
+        self
     }
 }
 
@@ -557,5 +595,20 @@ impl<E: Engine> GitHubPorts for Ports<E> {
     }
     fn github_every(&self) -> Duration {
         self.github.every
+    }
+}
+
+impl<E: Engine> EmailPorts for Ports<E> {
+    type EmailPreferences = E::EmailPreferences;
+    type EmailCore = EngineEmailCore<E>;
+
+    fn email_preferences(&self) -> &Self::EmailPreferences {
+        &self.email_preferences
+    }
+    fn email_core(&self) -> &Self::EmailCore {
+        &self.email_core
+    }
+    fn can_send_email(&self) -> bool {
+        self.can_send_email
     }
 }

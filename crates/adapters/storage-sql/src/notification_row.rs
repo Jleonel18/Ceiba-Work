@@ -8,6 +8,12 @@ use ceiba_notifications::domain::{
 
 use crate::error::notification_storage_error;
 
+/// What a statement returns has no order.
+pub(crate) fn oldest_first(mut notifications: Vec<Notification>) -> Vec<Notification> {
+    notifications.sort_by_key(|one| (one.occurred_at, one.id));
+    notifications
+}
+
 /// The columns of a row, as read; the identifiers as text.
 pub(crate) struct NotificationColumns {
     pub id: String,

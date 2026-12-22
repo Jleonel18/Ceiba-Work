@@ -53,7 +53,7 @@ Característica: Elegir los plugins por la API
   Escenario: En modo local también se eligen
     Dado una API en modo local recién instalada
     Cuando "ana" pide el catálogo de plugins
-    Entonces el catálogo ofrece "notifications, email, github, ai" en ese orden
+    Entonces el catálogo ofrece "notifications, github, ai" en ese orden
     Dado que la aplicación abrió el espacio de trabajo local como "ana" con la organización "Mi trabajo"
     Cuando la aplicación elige el uso "personal" con los plugins "ai" sobre la revisión 0
     Entonces el servidor responde 200

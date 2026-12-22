@@ -69,9 +69,11 @@ pub trait Core {
 pub trait NotificationRepository {
     /// Stores them in one transaction. One of a person and an event already
     /// stored is left as it is, so a repeated delivery tells nothing twice.
+    /// Those still unread at `relay_at` are for another channel.
     fn add(
         &self,
         notifications: &[Notification],
+        relay_at: Timestamp,
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
 
     /// The latest of a person in an organization, the newest first.
@@ -91,6 +93,21 @@ pub trait NotificationRepository {
         organization: OrganizationId,
         ids: &[NotificationId],
         at: Timestamp,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// Everything unread that waits for another channel, the oldest first,
+    /// of one person in one organization with something due at `now`. Nobody
+    /// else gets any of it until `until`.
+    fn take_due(
+        &self,
+        now: Timestamp,
+        until: Timestamp,
+    ) -> impl Future<Output = Result<Vec<Notification>, StorageError>> + Send;
+
+    /// Those of `ids` wait for no other channel any more.
+    fn relayed(
+        &self,
+        ids: &[NotificationId],
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
 
     /// Removes those of an issue.

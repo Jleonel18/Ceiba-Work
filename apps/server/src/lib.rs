@@ -28,6 +28,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use ceiba_email::application::ports::{MailError, Mailer as _};
+use ceiba_email::domain::trial;
 use ceiba_http::HttpConfig;
 use ceiba_identity::application::ports::StorageError;
 use ceiba_identity::application::{
@@ -39,8 +41,8 @@ use ceiba_kernel::{Clock as _, SystemClock};
 use ceiba_storage_sql::UndoMigrationError;
 use ceiba_storage_sql::postgres::{BackupError, PostgresStorage};
 use ceiba_wiring::{
-    BackupWriter as _, backup_name, prepare_backup_dir, spawn_daily_backups, spawn_github_sync,
-    take_backup,
+    BackupWriter as _, backup_name, prepare_backup_dir, spawn_daily_backups, spawn_email,
+    spawn_github_sync, take_backup,
 };
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -56,7 +58,8 @@ pub use ceiba_wiring::{
 pub use config::{
     ALLOWED_ORIGINS, BACKUP_DIR, BACKUP_KEEP, CLIENT_IP_HEADER, ConfigError, DATABASE_URL,
     DEFAULT_LISTEN, DatabaseUrl, GITHUB_API_URL, GITHUB_SYNC_MINUTES, INSECURE_COOKIES, LISTEN,
-    MAX_PASSWORD_CHECKS, METRICS_TOKEN, SECRET_KEY, ServerConfig, WEB_DIR, config_from,
+    MAIL_FROM, MAX_PASSWORD_CHECKS, METRICS_TOKEN, MailConfig, PUBLIC_URL, SECRET_KEY, SMTP_URL,
+    ServerConfig, WEB_DIR, config_from,
 };
 
 /// The server's ports use PostgreSQL, the server's only storage engine (D5).
@@ -109,11 +112,10 @@ pub fn app(
     interface: Option<WebInterface>,
 ) -> Router {
     let api = ceiba_http::router(
-        Arc::new(ServerPorts::with_github(
-            storage,
-            waker,
-            config.github.clone(),
-        )),
+        Arc::new(
+            ServerPorts::with_github(storage, waker, config.github.clone())
+                .sending_email(config.mail.is_some()),
+        ),
         http_config(config),
     );
     match interface {
@@ -192,7 +194,9 @@ pub fn spawn_housekeeping(storage: &PostgresStorage) -> JoinHandle<()> {
 }
 
 /// Serves the API on `listener`, with the housekeeping and the delivery of
-/// events (D29) and what asks GitHub (E12-3) running beside it, until `shutdown` completes; then lets the requests in flight finish.
+/// events (D29), what asks GitHub (E12-3) and what sends the emails (E15-2)
+/// running beside it, until `shutdown` completes; then lets the requests in
+/// flight finish.
 ///
 /// Fails at once if `CEIBA_WEB_DIR` holds no built interface, or if the
 /// daily backups (E13-4) cannot be written to `CEIBA_BACKUP_DIR`.
@@ -226,6 +230,10 @@ pub async fn serve(
     let waker = DeliveryWaker::new();
     let delivery = spawn_event_delivery(storage, waker.clone());
     let github = spawn_github_sync(storage, config.github.clone());
+    let email = config
+        .mail
+        .clone()
+        .map(|mail| spawn_email(storage, waker.clone(), mail.mailer, mail.public_url));
     let served = axum::serve(
         listener,
         app(storage, config, waker, interface).into_make_service_with_connect_info::<SocketAddr>(),
@@ -238,6 +246,9 @@ pub async fn serve(
     housekeeping.abort();
     delivery.abort();
     github.abort();
+    if let Some(email) = email {
+        email.abort();
+    }
     served
 }
 
@@ -262,6 +273,10 @@ pub enum ServerError {
     Backup(BackupError),
     /// `restore` did not restore it.
     Restore(BackupError),
+    /// `test-email` without `CEIBA_SMTP_URL`.
+    NoMail,
+    /// `test-email` sent nothing.
+    Mail(MailError),
 }
 
 impl fmt::Display for ServerError {
@@ -288,6 +303,13 @@ impl fmt::Display for ServerError {
             ),
             Self::Backup(error) => write!(formatter, "no backup was made: {error}"),
             Self::Restore(error) => write!(formatter, "the backup was not restored: {error}"),
+            Self::NoMail => write!(formatter, "no email was sent: {SMTP_URL} is not set"),
+            Self::Mail(MailError::Refused(why)) => {
+                write!(formatter, "the mail server refused the email: {why}")
+            }
+            Self::Mail(MailError::Unavailable(why)) => {
+                write!(formatter, "the mail server did not take the email: {why}")
+            }
         }
     }
 }
@@ -308,6 +330,9 @@ pub enum Command {
     Backup(Option<PathBuf>),
     /// `restore <file>`: restore a backup into an empty database.
     Restore(PathBuf),
+    /// `test-email <address>`: send an email there, to see that it can
+    /// (E15-1).
+    TestEmail(String),
 }
 
 /// The command of the arguments after the program name.
@@ -323,8 +348,10 @@ pub fn command_from(args: &[String]) -> Result<Command, String> {
         [name] if name == "backup" => Ok(Command::Backup(None)),
         [name, file] if name == "backup" => Ok(Command::Backup(Some(file.into()))),
         [name, file] if name == "restore" => Ok(Command::Restore(file.into())),
+        [name, address] if name == "test-email" => Ok(Command::TestEmail(address.clone())),
         _ => Err(
-            "usage: ceiba-server [undo-migration <number> | backup [file] | restore <file>]"
+            "usage: ceiba-server [undo-migration <number> | backup [file] | \
+             restore <file> | test-email <address>]"
                 .to_owned(),
         ),
     }
@@ -385,6 +412,17 @@ pub async fn restore(config: &ServerConfig, file: &Path) -> Result<(), ServerErr
         restored.rows,
         file.display()
     );
+    Ok(())
+}
+
+/// Sends an email to `address` with the mail server of the configuration.
+pub async fn test_email(config: &ServerConfig, address: &str) -> Result<(), ServerError> {
+    let mail = config.mail.as_ref().ok_or(ServerError::NoMail)?;
+    mail.mailer
+        .send(&trial(address, &mail.public_url))
+        .await
+        .map_err(ServerError::Mail)?;
+    println!("ceiba-server: the mail server took the email");
     Ok(())
 }
 
@@ -493,6 +531,15 @@ mod command_tests {
             command_from(&args(&["restore", "a.gz"])),
             Ok(Command::Restore("a.gz".into()))
         );
+    }
+
+    #[test]
+    fn test_email_takes_an_address() {
+        assert_eq!(
+            command_from(&args(&["test-email", "ana@example.com"])),
+            Ok(Command::TestEmail("ana@example.com".to_owned()))
+        );
+        assert!(command_from(&args(&["test-email"])).is_err());
     }
 
     #[test]

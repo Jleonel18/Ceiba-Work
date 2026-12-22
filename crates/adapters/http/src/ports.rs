@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use ceiba_email::application::ports::{Core as EmailCore, PreferenceRepository};
 use ceiba_github::application::ports::{Core as GitHubCore, GitHub, RepositoryStore, TokenVault};
 use ceiba_identity::application::ports::{
     AccessTokenRepository, AccountRepository, EventPublisher, KnownDeviceRepository,
@@ -197,4 +198,15 @@ pub trait GitHubPorts: McpPorts {
     fn vault(&self) -> &Self::Vault;
     /// How often GitHub is asked for each repository.
     fn github_every(&self) -> Duration;
+}
+
+/// The ports of the email plugin (E15).
+pub trait EmailPorts: GitHubPorts {
+    type EmailPreferences: PreferenceRepository + Send + Sync;
+    type EmailCore: EmailCore + Send + Sync;
+
+    fn email_preferences(&self) -> &Self::EmailPreferences;
+    fn email_core(&self) -> &Self::EmailCore;
+    /// Whether the installation has a mail server to send with.
+    fn can_send_email(&self) -> bool;
 }

@@ -9,6 +9,7 @@
 
 mod backlog;
 mod comments;
+mod email;
 mod github;
 mod health;
 mod local;

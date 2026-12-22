@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use ceiba_kernel::{Id, IdGenerator, SystemClock, Timestamp, UuidV7Generator};
-use ceiba_notifications::application::ports::{Core, StorageError};
+use ceiba_kernel::{Clock, Id, IdGenerator, SystemClock, Timestamp, UuidV7Generator};
+use ceiba_notifications::application::ports::{Core, NotificationRepository, StorageError};
 use ceiba_notifications::application::{
-    Bell, BellError, BellItem, MarkNotificationsRead, NotifyActivity, ViewBell,
+    Bell, BellError, BellItem, MarkNotificationsRead, NotifyActivity, Relay, TakeForRelay, ViewBell,
 };
 use ceiba_notifications::domain::{
     AccountId, Activity, CommentId, IssueId, IssueNow, NotificationId, OrganizationId, ProjectId,
@@ -30,6 +30,15 @@ struct StoredIssue {
     description: Option<String>,
     comments: BTreeMap<CommentId, String>,
     deleted: bool,
+}
+
+/// The time of the scenario.
+struct Now(Timestamp);
+
+impl Clock for Now {
+    fn now(&self) -> Timestamp {
+        self.0
+    }
 }
 
 /// What the modules would answer.
@@ -150,7 +159,7 @@ impl NotificationsWorld {
 
     async fn deliver(&mut self, activity: Activity) {
         let ids = UuidV7Generator::new(SystemClock);
-        NotifyActivity::new(&self.notifications, &self.core, &ids)
+        NotifyActivity::new(&self.notifications, &self.core, &Now(self.now), &ids)
             .execute(&activity)
             .await
             .unwrap();
@@ -194,6 +203,13 @@ impl NotificationsWorld {
             Bell::On(items) => items,
             Bell::Off => Vec::new(),
         }
+    }
+
+    async fn relay(&mut self) -> Option<Relay> {
+        TakeForRelay::new(&self.notifications, &self.core, &Now(self.now))
+            .execute()
+            .await
+            .unwrap()
     }
 
     async fn mark(&mut self, name: &str, ids: &[NotificationId]) {
@@ -372,6 +388,33 @@ async fn marks_those_of(world: &mut NotificationsWorld, name: String, owner: Str
     let ids: Vec<_> = items.iter().map(|item| item.notification.id).collect();
     assert!(!ids.is_empty());
     world.mark(&name, &ids).await;
+}
+
+#[when(expr = "pasan {int} minutos")]
+async fn minutes_pass(world: &mut NotificationsWorld, minutes: u64) {
+    let minutes = Duration::from_secs(minutes * 60);
+    world.now = world.now.saturating_add(minutes);
+}
+
+#[when("el otro canal cuenta lo pendiente")]
+async fn relayed(world: &mut NotificationsWorld) {
+    let relay = world.relay().await.unwrap();
+    world.notifications.relayed(&relay.taken).await.unwrap();
+}
+
+#[then(expr = "a {string} le pasan {string}")]
+async fn relays(world: &mut NotificationsWorld, name: String, expected: String) {
+    let relay = world.relay().await.expect("something unread");
+    assert_eq!(relay.recipient, world.account(&name));
+    assert_eq!(relay.organization, world.organization);
+    assert!(!relay.taken.is_empty());
+    let told: Vec<_> = relay.items.iter().map(told).collect();
+    assert_eq!(told.join(", "), expected);
+}
+
+#[then("nada pasa a otro canal")]
+async fn relays_nothing(world: &mut NotificationsWorld) {
+    assert_eq!(world.relay().await, None);
 }
 
 #[then(expr = "{string} tiene el aviso {string}")]

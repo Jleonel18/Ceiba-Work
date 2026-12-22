@@ -216,17 +216,19 @@ pub const ISSUE_NOTIFICATIONS: Subscription = Subscription {
 /// The subscriber [`ISSUE_NOTIFICATIONS`]: tells the plugin what happened to
 /// each issue ([`NotifyActivity`]). Repeating it changes nothing (D29).
 #[derive(Debug)]
-pub struct IssueNotificationsReaction<R, K, G> {
+pub struct IssueNotificationsReaction<R, K, C, G> {
     notifications: R,
     core: K,
+    clock: C,
     ids: G,
 }
 
-impl<R, K, G> IssueNotificationsReaction<R, K, G> {
-    pub fn new(notifications: R, core: K, ids: G) -> Self {
+impl<R, K, C, G> IssueNotificationsReaction<R, K, C, G> {
+    pub fn new(notifications: R, core: K, clock: C, ids: G) -> Self {
         Self {
             notifications,
             core,
+            clock,
             ids,
         }
     }
@@ -257,10 +259,11 @@ fn what_happened(event: &IssueEvent) -> Option<What> {
     }
 }
 
-impl<R, K, G> EventHandler<IssueEvent> for IssueNotificationsReaction<R, K, G>
+impl<R, K, C, G> EventHandler<IssueEvent> for IssueNotificationsReaction<R, K, C, G>
 where
     R: NotificationRepository + Sync,
     K: Core + Sync,
+    C: Clock + Sync,
     G: IdGenerator + Sync,
 {
     fn subscription(&self) -> Subscription {
@@ -280,7 +283,7 @@ where
             occurred_at: event.occurred_at(),
             what,
         };
-        NotifyActivity::new(&self.notifications, &self.core, &self.ids)
+        NotifyActivity::new(&self.notifications, &self.core, &self.clock, &self.ids)
             .execute(&activity)
             .await
             .map_err(|error| HandlerError {

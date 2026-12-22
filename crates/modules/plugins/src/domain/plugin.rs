@@ -73,8 +73,8 @@ impl Plugin {
     /// chosen all the same: the choice waits for it.
     pub fn is_ready(self) -> bool {
         match self {
-            Self::Notifications | Self::GitHub | Self::Mcp => true,
-            Self::Email | Self::Ai => false,
+            Self::Notifications | Self::Email | Self::GitHub | Self::Mcp => true,
+            Self::Ai => false,
         }
     }
 
@@ -104,11 +104,12 @@ impl Plugin {
     }
 
     /// Whether it works only on a server: the desktop alone does not offer
-    /// it, because nobody can reach it from outside.
+    /// it, because nobody can reach it from outside, nor has it a mail
+    /// server.
     pub fn needs_server(self) -> bool {
         match self {
-            Self::Mcp => true,
-            Self::Notifications | Self::Email | Self::GitHub | Self::Ai => false,
+            Self::Email | Self::Mcp => true,
+            Self::Notifications | Self::GitHub | Self::Ai => false,
         }
     }
 }

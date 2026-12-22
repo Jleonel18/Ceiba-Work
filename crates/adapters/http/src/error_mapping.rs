@@ -13,6 +13,7 @@
 //! limits (D28), 500 internal.
 
 use axum::http::StatusCode;
+use ceiba_email::application::PreferenceError;
 use ceiba_github::application::ports::{GitHubError, StorageError as GitHubStorageError};
 use ceiba_github::application::{
     ConnectError, DisconnectError, IssueGitHubError, ListError as ListRepositoriesError, SyncError,
@@ -1057,6 +1058,18 @@ impl From<BellError> for ApiError {
         match error {
             BellError::NotAllowed => Self::not_allowed(),
             BellError::Storage(error) => Self::internal(format!("storage: {}", error.message)),
+        }
+    }
+}
+
+impl From<PreferenceError> for ApiError {
+    fn from(error: PreferenceError) -> Self {
+        match error {
+            PreferenceError::NotAllowed => Self::not_allowed(),
+            PreferenceError::Off => plugin_not_chosen(),
+            PreferenceError::Storage(error) => {
+                Self::internal(format!("storage: {}", error.message))
+            }
         }
     }
 }

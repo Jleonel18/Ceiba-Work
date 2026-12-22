@@ -18,6 +18,7 @@ sqlite = ["ceiba-storage-sql/sqlite"]
 axum.workspace = true
 base64.workspace = true
 ceiba-http.workspace = true
+ceiba-email.workspace = true
 ceiba-github.workspace = true
 ceiba-github-api.workspace = true
 ceiba-identity.workspace = true

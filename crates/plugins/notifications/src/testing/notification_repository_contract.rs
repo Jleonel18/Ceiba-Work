@@ -41,10 +41,10 @@ pub async fn notifications_are_kept_once_read_and_forgotten<R: NotificationRepos
     let second = new(events[1], second_issue, moved, 2_000);
     let third = new(events[2], first_issue, Reason::Mentioned, 3_000);
     let all = [first.clone(), second.clone(), third.clone()];
-    notifications.add(&all).await.unwrap();
+    notifications.add(&all, at(9_000)).await.unwrap();
     // The same event again, with another identifier: nothing changes.
     let again = new(events[0], first_issue, Reason::Commented, 9_000);
-    notifications.add(&[again]).await.unwrap();
+    notifications.add(&[again], at(1)).await.unwrap();
 
     let latest = |limit| notifications.latest(recipient, organization, limit);
     assert_eq!(
@@ -81,4 +81,65 @@ pub async fn notifications_are_kept_once_read_and_forgotten<R: NotificationRepos
 
     notifications.forget_issue(first_issue).await.unwrap();
     assert_eq!(latest(10).await.unwrap(), [second]);
+}
+
+/// `recipients` and `organization` exist, and `events` are three stored
+/// events.
+pub async fn what_is_not_read_in_time_is_taken_once<R: NotificationRepository>(
+    notifications: &R,
+    recipients: [AccountId; 2],
+    organization: OrganizationId,
+    events: [Id; 3],
+) {
+    let at = |millis| Timestamp::from_unix_millis(millis).unwrap();
+    let id = || Id::new_v7(Timestamp::UNIX_EPOCH);
+    let [ana, luis] = recipients;
+    let new = |recipient_id, event_id, millis| Notification {
+        id: NotificationId::new(id()),
+        recipient_id,
+        event_id,
+        organization_id: organization,
+        project_id: ProjectId::new(id()),
+        issue_id: IssueId::new(id()),
+        issue_number: 7,
+        issue_title: "Pagar con tarjeta".to_owned(),
+        actor_name: "sara".to_owned(),
+        reason: Reason::Commented,
+        occurred_at: at(millis),
+        read_at: None,
+    };
+    let first = new(ana, events[0], 1_000);
+    let read = new(ana, events[1], 2_000);
+    let last = new(ana, events[2], 3_000);
+    let other = new(luis, events[0], 1_000);
+    let add = async |one: &Notification, due| {
+        let one = std::slice::from_ref(one);
+        notifications.add(one, at(due)).await.unwrap();
+    };
+    add(&last, 40_000).await;
+    add(&read, 10_000).await;
+    add(&first, 20_000).await;
+    add(&other, 30_000).await;
+    notifications
+        .mark_read(ana, organization, &[read.id], at(5_000))
+        .await
+        .unwrap();
+
+    let take = async |now, until| notifications.take_due(at(now), at(until)).await.unwrap();
+    // What was read is not due, and what is not due yet goes along.
+    assert_eq!(take(19_999, 50_000).await, []);
+    let taken = take(30_000, 50_000).await;
+    assert_eq!(taken, [first.clone(), last.clone()]);
+    // Taken, nobody else gets it; the other person's is another thing.
+    assert_eq!(take(30_000, 50_000).await, std::slice::from_ref(&other));
+    assert_eq!(take(49_999, 60_000).await, []);
+    // One is told and the other could not be: only that comes back.
+    notifications.relayed(&[other.id, first.id]).await.unwrap();
+    assert_eq!(take(50_000, 60_000).await, std::slice::from_ref(&last));
+    notifications.relayed(&[last.id]).await.unwrap();
+    assert_eq!(take(90_000, 99_000).await, []);
+    // The bell has them all the same.
+    let shown = notifications.latest(ana, organization, 10).await.unwrap();
+    assert_eq!(shown.len(), 3);
+    assert_eq!(shown[0], last);
 }
