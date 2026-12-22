@@ -2005,6 +2005,7 @@ fn organization_action_from_text(text: &str) -> OrganizationAction {
         "expulsar y readmitir miembros" => OrganizationAction::ExpelMembers,
         "crear proyectos" => OrganizationAction::CreateProjects,
         "trabajar en sus proyectos" => OrganizationAction::UseProjects,
+        "elegir los plugins" => OrganizationAction::ManagePlugins,
         other => panic!("unknown action {other:?}"),
     }
 }

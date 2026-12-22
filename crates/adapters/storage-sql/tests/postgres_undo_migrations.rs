@@ -1,5 +1,5 @@
 //! Undoing migrations on PostgreSQL: each one with a script
-//! (`0034_project_keys`,
+//! (`0035_plugin_choice`, `0034_project_keys`,
 //! `0033_ordered_dates`, `0032_local_account`, `0031_issue_closed_sprint`,
 //! `0030_issue_sprint`,
 //! `0029_issue_rank`, `0028_one_active_sprint`, `0027_sprints`,
@@ -36,8 +36,10 @@ const ISSUE_CLOSED_SPRINT: i64 = 31;
 const LOCAL_ACCOUNT: i64 = 32;
 const ORDERED_DATES: i64 = 33;
 const PROJECT_KEYS: i64 = 34;
+const PLUGIN_CHOICE: i64 = 35;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 14] = [
+const UNDOABLE: [i64; 15] = [
+    PLUGIN_CHOICE,
     PROJECT_KEYS,
     ORDERED_DATES,
     LOCAL_ACCOUNT,
@@ -276,7 +278,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
 
     // The current release migrates it again: the fields come back empty.
     PostgresStorage::connect(&url).await.unwrap().close().await;
-    assert_eq!(latest(&pool).await, PROJECT_KEYS);
+    assert_eq!(latest(&pool).await, PLUGIN_CHOICE);
     let priority: Option<String> =
         sqlx::query_scalar("SELECT priority FROM issue WHERE id = $1::uuid")
             .bind(ISSUE)
@@ -306,9 +308,12 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         PostgresStorage::undo_migration(&url, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: PROJECT_KEYS
+            latest: PLUGIN_CHOICE
         })
     );
+    PostgresStorage::undo_migration(&url, PLUGIN_CHOICE)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, PROJECT_KEYS)
         .await
         .unwrap();
@@ -354,18 +359,21 @@ async fn nothing_is_undone_while_anything_uses_the_database() {
     // Any other connection, not only a server: here, a plain pool, as an
     // older server or a console would have.
     sqlx::query("SELECT 1").execute(&other).await.unwrap();
-    match PostgresStorage::undo_migration(&url, PROJECT_KEYS).await {
+    match PostgresStorage::undo_migration(&url, PLUGIN_CHOICE).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     other.close().await;
     // A server connected to the database, as `ceiba-server` connects.
     let server = PostgresStorage::connect(&url).await.unwrap();
-    match PostgresStorage::undo_migration(&url, PROJECT_KEYS).await {
+    match PostgresStorage::undo_migration(&url, PLUGIN_CHOICE).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     server.close().await;
+    PostgresStorage::undo_migration(&url, PLUGIN_CHOICE)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, PROJECT_KEYS)
         .await
         .unwrap();
@@ -435,6 +443,9 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, PLUGIN_CHOICE)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, PROJECT_KEYS)
         .await
         .unwrap();
@@ -538,6 +549,9 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, PLUGIN_CHOICE)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, PROJECT_KEYS)
         .await
         .unwrap();

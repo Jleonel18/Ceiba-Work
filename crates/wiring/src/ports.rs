@@ -4,7 +4,9 @@
 use std::fmt;
 use std::sync::Arc;
 
-use ceiba_http::{IdentityPorts, IssuePorts, PlanningPorts, ProjectPorts, WorkflowPorts};
+use ceiba_http::{
+    IdentityPorts, IssuePorts, PlanningPorts, PluginPorts, ProjectPorts, WorkflowPorts,
+};
 use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublisher, StorageError};
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
@@ -152,6 +154,7 @@ pub struct Ports<E: Engine> {
         E::Projects,
         IdentityOrganizationAccess<E::Accounts, E::Organizations>,
     >,
+    plugin_choices: E::PluginChoices,
     initial_status: WorkflowInitialStatus<E::Workflows>,
     workflow_status: WorkflowStatuses<E::Workflows>,
     issue_sprints: PlanningSprints<E::Sprints>,
@@ -213,6 +216,7 @@ impl<E: Engine> Ports<E> {
                 storage.projects(),
                 IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
             ),
+            plugin_choices: storage.plugin_choices(),
             initial_status: WorkflowInitialStatus::new(storage.workflows()),
             workflow_status: WorkflowStatuses::new(storage.workflows()),
             issue_sprints: PlanningSprints::new(storage.sprints()),
@@ -377,5 +381,17 @@ impl<E: Engine> PlanningPorts for Ports<E> {
     }
     fn planning_events(&self) -> &Self::PlanningEvents {
         &self.events
+    }
+}
+
+impl<E: Engine> PluginPorts for Ports<E> {
+    type PluginChoices = E::PluginChoices;
+    type PluginAccess = IdentityOrganizationAccess<E::Accounts, E::Organizations>;
+
+    fn plugin_choices(&self) -> &Self::PluginChoices {
+        &self.plugin_choices
+    }
+    fn plugin_access(&self) -> &Self::PluginAccess {
+        &self.access
     }
 }

@@ -9,6 +9,7 @@ mod known_device;
 mod login_attempt;
 mod organization;
 mod password_reset;
+mod plugins;
 mod project;
 mod session;
 mod sprint;
@@ -32,6 +33,7 @@ pub use known_device::SqliteKnownDeviceRepository;
 pub use login_attempt::SqliteLoginAttemptRepository;
 pub use organization::SqliteOrganizationRepository;
 pub use password_reset::SqlitePasswordResetRepository;
+pub use plugins::SqlitePluginChoiceRepository;
 pub use project::SqliteProjectRepository;
 pub use session::SqliteSessionRepository;
 pub use sprint::SqliteSprintRepository;
@@ -100,6 +102,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
     (
         34,
         include_str!("../../rollbacks/sqlite/0034_project_keys.sql"),
+    ),
+    (
+        35,
+        include_str!("../../rollbacks/sqlite/0035_plugin_choice.sql"),
     ),
 ];
 
@@ -344,6 +350,11 @@ impl SqliteStorage {
     /// to.
     pub fn projects(&self) -> SqliteProjectRepository {
         SqliteProjectRepository::new(self.pool.clone())
+    }
+
+    /// What each organization uses Ceiba for and its plugins (E11-4).
+    pub fn plugin_choices(&self) -> SqlitePluginChoiceRepository {
+        SqlitePluginChoiceRepository::new(self.pool.clone())
     }
 
     pub fn sessions(&self) -> SqliteSessionRepository {

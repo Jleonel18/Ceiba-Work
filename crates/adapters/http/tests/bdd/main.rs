@@ -14,6 +14,7 @@ mod local;
 mod logs;
 mod metrics;
 mod mvp;
+mod plugins;
 mod request_id;
 mod steps;
 mod support;

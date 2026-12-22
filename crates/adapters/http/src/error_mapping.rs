@@ -38,6 +38,9 @@ use ceiba_planning::application::{
     CloseSprintError, CreateSprintError, EditSprintError, ListSprintsError, StartSprintError,
 };
 use ceiba_planning::domain::SprintViolation;
+use ceiba_plugins::application::ports::StorageError as PluginsStorageError;
+use ceiba_plugins::application::{ChoosePluginsError, ViewPluginsError};
+use ceiba_plugins::domain::SelectionViolation;
 use ceiba_projects::application::ports::{
     CodeGenerationError, StorageError as ProjectsStorageError,
 };
@@ -940,6 +943,48 @@ impl From<ListIssuesError> for ApiError {
             ListIssuesError::NotAllowed => Self::not_allowed(),
             ListIssuesError::NotFound => project_not_found(),
             ListIssuesError::Storage(error) => error.into(),
+        }
+    }
+}
+
+pub(crate) fn unknown_use() -> ApiError {
+    unprocessable("workspace_use_unknown")
+}
+
+pub(crate) fn unknown_plugin() -> ApiError {
+    unprocessable("plugin_unknown")
+}
+
+impl From<SelectionViolation> for ApiError {
+    fn from(violation: SelectionViolation) -> Self {
+        unprocessable(match violation {
+            SelectionViolation::Needs { .. } => "plugin_needs_another",
+            SelectionViolation::OnlyForTeams(_) => "plugin_only_for_teams",
+        })
+    }
+}
+
+impl From<PluginsStorageError> for ApiError {
+    fn from(error: PluginsStorageError) -> Self {
+        Self::internal(format!("storage: {}", error.message))
+    }
+}
+
+impl From<ViewPluginsError> for ApiError {
+    fn from(error: ViewPluginsError) -> Self {
+        match error {
+            ViewPluginsError::NotAllowed => Self::not_allowed(),
+            ViewPluginsError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ChoosePluginsError> for ApiError {
+    fn from(error: ChoosePluginsError) -> Self {
+        match error {
+            ChoosePluginsError::NotAllowed => Self::not_allowed(),
+            ChoosePluginsError::ChangedMeanwhile => changed_meanwhile(),
+            ChoosePluginsError::Storage(error) => error.into(),
         }
     }
 }

@@ -1,0 +1,90 @@
+//! Steps of the plugins of an organization (E11-4).
+
+use axum::http::Method;
+use cucumber::{then, when};
+use serde_json::{Value, json};
+
+use crate::HttpWorld;
+use crate::steps::{last_json, send_json, send_without_body};
+
+fn path(world: &HttpWorld) -> String {
+    let organization = world.organization.as_ref().expect("an organization");
+    format!("/organizations/{organization}/plugins")
+}
+
+fn ids(list: &str) -> Vec<&str> {
+    list.split(", ").collect()
+}
+
+async fn choose(
+    world: &mut HttpWorld,
+    browser: &str,
+    workspace_use: &str,
+    plugins: &str,
+    revision: u32,
+) {
+    let body = json!({ "use": workspace_use, "chosen": ids(plugins), "revision": revision });
+    let path = path(world);
+    world.last = Some(send_json(world, browser, Method::PUT, path, body).await);
+}
+
+#[when(expr = "{string} pide el catálogo de plugins")]
+async fn asks_catalogue(world: &mut HttpWorld, browser: String) {
+    world.last = Some(send_without_body(world, &browser, Method::GET, "/plugins".to_owned()).await);
+}
+
+#[when(expr = "{string} pide los plugins de la organización")]
+async fn asks_plugins(world: &mut HttpWorld, browser: String) {
+    let path = path(world);
+    world.last = Some(send_without_body(world, &browser, Method::GET, path).await);
+}
+
+#[when(expr = "{string} elige el uso {string} con los plugins {string} sobre la revisión {int}")]
+async fn chooses(
+    world: &mut HttpWorld,
+    browser: String,
+    workspace_use: String,
+    plugins: String,
+    revision: u32,
+) {
+    choose(world, &browser, &workspace_use, &plugins, revision).await;
+}
+
+#[when(
+    expr = "la aplicación elige el uso {string} con los plugins {string} sobre la revisión {int}"
+)]
+async fn app_chooses(world: &mut HttpWorld, workspace_use: String, plugins: String, revision: u32) {
+    choose(world, "aplicación", &workspace_use, &plugins, revision).await;
+}
+
+fn plugins(world: &HttpWorld) -> Vec<Value> {
+    last_json(world)["plugins"].as_array().unwrap().clone()
+}
+
+#[then(expr = "el catálogo ofrece {string} en ese orden")]
+async fn catalogue_offers(world: &mut HttpWorld, expected: String) {
+    let offered: Vec<_> = plugins(world)
+        .iter()
+        .map(|plugin| plugin["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(offered, ids(&expected));
+}
+
+#[then(expr = "en el catálogo {string} necesita {string}")]
+async fn catalogue_needs(world: &mut HttpWorld, id: String, needed: String) {
+    let plugins = plugins(world);
+    let plugin = plugins.iter().find(|plugin| plugin["id"] == json!(id));
+    assert_eq!(plugin.unwrap()["needs"], json!(needed));
+}
+
+#[then("la respuesta dice que no se ha elegido nada")]
+async fn nothing_chosen(world: &mut HttpWorld) {
+    let expected = json!({ "use": null, "chosen": [], "revision": 0 });
+    assert_eq!(*last_json(world), expected);
+}
+
+#[then(expr = "la respuesta trae el uso {string}, los plugins {string} y la revisión {int}")]
+async fn answers_choice(world: &mut HttpWorld, workspace_use: String, list: String, revision: u32) {
+    let expected = json!({ "use": workspace_use, "chosen": ids(&list), "revision": revision });
+    assert_eq!(*last_json(world), expected);
+}

@@ -525,6 +525,7 @@ dependencies = [
  "ceiba-issues",
  "ceiba-kernel",
  "ceiba-planning",
+ "ceiba-plugins",
  "ceiba-projects",
  "ceiba-workflow",
  "cucumber",
@@ -555,6 +556,7 @@ dependencies = [
  "ceiba-issues",
  "ceiba-kernel",
  "ceiba-planning",
+ "ceiba-plugins",
  "ceiba-projects",
  "ceiba-workflow",
  "futures",
@@ -590,6 +592,16 @@ dependencies = [
  "cucumber",
  "futures",
  "time",
+]
+
+[[package]]
+name = "ceiba-plugins"
+version = "0.1.0"
+dependencies = [
+ "ceiba-kernel",
+ "ceiba-plugins",
+ "cucumber",
+ "futures",
 ]
 
 [[package]]
@@ -648,6 +660,7 @@ dependencies = [
  "ceiba-issues",
  "ceiba-kernel",
  "ceiba-planning",
+ "ceiba-plugins",
  "ceiba-projects",
  "ceiba-storage-sql",
  "ceiba-workflow",
@@ -694,6 +707,7 @@ dependencies = [
  "ceiba-issues",
  "ceiba-kernel",
  "ceiba-planning",
+ "ceiba-plugins",
  "ceiba-projects",
  "ceiba-security",
  "ceiba-storage-sql",

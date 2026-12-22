@@ -23,9 +23,10 @@ mod login_attempt_row;
 mod organization_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod password_reset_row;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod plugin_row;
 #[cfg(feature = "postgres")]
 pub mod postgres;
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod project_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod rollback;

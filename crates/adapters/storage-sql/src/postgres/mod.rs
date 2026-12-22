@@ -9,6 +9,7 @@ mod known_device;
 mod login_attempt;
 mod organization;
 mod password_reset;
+mod plugins;
 mod project;
 mod session;
 mod sprint;
@@ -33,6 +34,7 @@ pub use known_device::PostgresKnownDeviceRepository;
 pub use login_attempt::PostgresLoginAttemptRepository;
 pub use organization::PostgresOrganizationRepository;
 pub use password_reset::PostgresPasswordResetRepository;
+pub use plugins::PostgresPluginChoiceRepository;
 pub use project::PostgresProjectRepository;
 pub use session::PostgresSessionRepository;
 pub use sprint::PostgresSprintRepository;
@@ -130,6 +132,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
     (
         34,
         include_str!("../../rollbacks/postgres/0034_project_keys.sql"),
+    ),
+    (
+        35,
+        include_str!("../../rollbacks/postgres/0035_plugin_choice.sql"),
     ),
 ];
 
@@ -325,6 +331,11 @@ impl PostgresStorage {
     /// to.
     pub fn projects(&self) -> PostgresProjectRepository {
         PostgresProjectRepository::new(self.pool.clone())
+    }
+
+    /// What each organization uses Ceiba for and its plugins (E11-4).
+    pub fn plugin_choices(&self) -> PostgresPluginChoiceRepository {
+        PostgresPluginChoiceRepository::new(self.pool.clone())
     }
 
     pub fn sessions(&self) -> PostgresSessionRepository {

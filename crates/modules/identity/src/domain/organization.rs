@@ -90,6 +90,9 @@ pub enum OrganizationAction {
     /// member of, and work in them as its project role allows (E2-2). The
     /// projects module asks through `CheckOrganizationPermission` (D24).
     UseProjects,
+    /// See and choose the plugins of the organization (E11-4). The plugins
+    /// module asks through `CheckOrganizationPermission` (D71).
+    ManagePlugins,
 }
 
 impl OrganizationRole {
@@ -98,8 +101,8 @@ impl OrganizationRole {
     /// every role but the Owner until its row says otherwise.
     pub fn allows(self, action: OrganizationAction) -> bool {
         use OrganizationAction::{
-            CreateProjects, ExpelMembers, IssuePasswordReset, RegenerateTeamCode, UseProjects,
-            ViewMemberEmails, ViewMembers, ViewTeamCode,
+            CreateProjects, ExpelMembers, IssuePasswordReset, ManagePlugins, RegenerateTeamCode,
+            UseProjects, ViewMemberEmails, ViewMembers, ViewTeamCode,
         };
         match self {
             Self::Owner => true,
@@ -113,6 +116,7 @@ impl OrganizationRole {
                     | ExpelMembers
                     | CreateProjects
                     | UseProjects
+                    | ManagePlugins
             ),
             Self::Member => matches!(action, ViewMembers | CreateProjects | UseProjects),
         }
