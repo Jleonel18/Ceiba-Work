@@ -16,7 +16,7 @@ fn ids(list: &str) -> Vec<&str> {
     list.split(", ").collect()
 }
 
-async fn choose(
+pub(crate) async fn choose(
     world: &mut HttpWorld,
     browser: &str,
     workspace_use: &str,

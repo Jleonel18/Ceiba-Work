@@ -2976,3 +2976,117 @@ dialog.issue-panel .dlg-body {
     transition: none;
   }
 }
+
+/* ---------- the bell (E9-2) ---------- */
+.bell-wrap {
+  position: relative;
+}
+.bell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+.bell:hover {
+  background: var(--panel);
+}
+.bell .count {
+  position: absolute;
+  top: 4px;
+  right: 2px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--signal);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+.menu.bell-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 380px;
+  max-height: min(560px, calc(100dvh - 96px));
+  overflow-y: auto;
+}
+.bell-menu .menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 4px 4px 6px 12px;
+}
+.bell-menu .menu-head [role="menuitem"] {
+  width: auto;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.bell-menu .help {
+  padding: 12px;
+}
+.bell-menu .notice-item[role="menuitem"] {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  height: auto;
+  padding: 10px 12px 10px 26px;
+  font-weight: 400;
+  line-height: 1.35;
+}
+.bell-menu .notice-item b {
+  font-weight: 600;
+}
+.bell-menu .notice-item.unread::before {
+  content: "";
+  position: absolute;
+  top: 16px;
+  left: 11px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--signal);
+}
+.bell-menu .issue {
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bell-menu .when {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+@media (max-width: 900px) {
+  .bell-wrap {
+    position: static;
+  }
+  .menu.bell-menu {
+    position: fixed;
+    top: 72px;
+    right: 12px;
+    left: 12px;
+    width: auto;
+  }
+  /* the three tabs of who manages the plugins still fit beside the bell */
+  .bar .user {
+    gap: 0;
+  }
+  .bar .tabs a {
+    padding: 8px 6px;
+  }
+  .bar .chev {
+    display: none;
+  }
+}

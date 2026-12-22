@@ -47,6 +47,7 @@ mod wire;
 
 pub use config::{HttpConfig, InvalidMetricsToken, MIN_METRICS_TOKEN_LENGTH, MetricsToken};
 pub use ports::{
-    IdentityPorts, IssuePorts, PlanningPorts, PluginPorts, ProjectPorts, WorkflowPorts,
+    IdentityPorts, IssuePorts, NotificationPorts, PlanningPorts, PluginPorts, ProjectPorts,
+    WorkflowPorts,
 };
 pub use routes::{API_PREFIX, router};

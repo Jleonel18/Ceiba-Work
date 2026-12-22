@@ -7,10 +7,11 @@
 
 use ceiba_ui::gateway::{
     AccountId, Gateway, GatewayError, IssuedResetCode, Me, Mode, MyOrganization, NewAccount,
-    NewOrganization, NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId,
-    OrganizationMember, OrganizationRole, PluginChoice, PluginInfo, ProjectEdit, ProjectId,
-    ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate, RequestId, ServerInfo,
-    SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState, WorkspaceUse,
+    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, NotificationReason,
+    OpenedProject, OrganizationId, OrganizationMember, OrganizationRole, PluginChoice, PluginInfo,
+    ProjectEdit, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
+    RequestId, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
+    WorkspaceUse,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueHistoryEntry, IssueHistoryKind,
@@ -147,6 +148,55 @@ fn plugin_choice(text: String) -> Result<PluginChoice, GatewayError> {
         chosen: body.chosen,
         revision: body.revision,
     })
+}
+
+#[derive(Deserialize)]
+struct BellBody {
+    on: bool,
+    notifications: Vec<NotificationBody>,
+}
+
+#[derive(Deserialize)]
+struct NotificationBody {
+    id: String,
+    reason: String,
+    status: Option<String>,
+    actor: String,
+    project_id: String,
+    issue_id: String,
+    issue_key: String,
+    issue_title: String,
+    occurred_at: String,
+    read: bool,
+}
+
+impl NotificationBody {
+    /// `None` for a reason of a newer server, which has no words here.
+    fn notification(self) -> Option<Notification> {
+        let reason = match self.reason.as_str() {
+            "assigned" => NotificationReason::Assigned,
+            "mentioned" => NotificationReason::Mentioned,
+            "commented" => NotificationReason::Commented,
+            "status_changed" => NotificationReason::StatusChanged(self.status?),
+            _ => return None,
+        };
+        Some(Notification {
+            id: self.id,
+            reason,
+            actor: self.actor,
+            project: ProjectId(self.project_id),
+            issue: IssueId(self.issue_id),
+            issue_key: self.issue_key,
+            issue_title: self.issue_title,
+            occurred_at: self.occurred_at,
+            read: self.read,
+        })
+    }
+}
+
+#[derive(Serialize)]
+struct ReadBody<'a> {
+    ids: &'a [String],
 }
 
 #[derive(Serialize)]
@@ -673,6 +723,31 @@ impl Gateway for HttpGateway {
             revision: choice.revision,
         })?;
         fetch("PUT", &path, Some(body), plugin_choice).await
+    }
+
+    async fn notifications(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Option<Vec<Notification>>, GatewayError> {
+        let path = organization_path(organization, "/notifications");
+        fetch("GET", &path, None, |text| {
+            let body: BellBody = read(&text)?;
+            let told = body.notifications.into_iter();
+            Ok(body
+                .on
+                .then(|| told.filter_map(NotificationBody::notification).collect()))
+        })
+        .await
+    }
+
+    async fn mark_notifications_read(
+        &self,
+        organization: &OrganizationId,
+        notifications: &[String],
+    ) -> Result<(), GatewayError> {
+        let path = organization_path(organization, "/notifications/read");
+        let body = write(&ReadBody { ids: notifications })?;
+        fetch("POST", &path, Some(body), |_| Ok(())).await
     }
 
     async fn found_organization(&self, organization: &NewOrganization) -> Result<(), GatewayError> {

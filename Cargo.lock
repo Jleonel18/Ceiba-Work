@@ -524,6 +524,7 @@ dependencies = [
  "ceiba-integration",
  "ceiba-issues",
  "ceiba-kernel",
+ "ceiba-notifications",
  "ceiba-planning",
  "ceiba-plugins",
  "ceiba-projects",
@@ -555,6 +556,7 @@ dependencies = [
  "ceiba-identity",
  "ceiba-issues",
  "ceiba-kernel",
+ "ceiba-notifications",
  "ceiba-planning",
  "ceiba-plugins",
  "ceiba-projects",
@@ -581,6 +583,16 @@ dependencies = [
  "futures",
  "time",
  "uuid",
+]
+
+[[package]]
+name = "ceiba-notifications"
+version = "0.1.0"
+dependencies = [
+ "ceiba-kernel",
+ "ceiba-notifications",
+ "cucumber",
+ "futures",
 ]
 
 [[package]]
@@ -659,6 +671,7 @@ dependencies = [
  "ceiba-identity",
  "ceiba-issues",
  "ceiba-kernel",
+ "ceiba-notifications",
  "ceiba-planning",
  "ceiba-plugins",
  "ceiba-projects",
@@ -706,6 +719,7 @@ dependencies = [
  "ceiba-integration",
  "ceiba-issues",
  "ceiba-kernel",
+ "ceiba-notifications",
  "ceiba-planning",
  "ceiba-plugins",
  "ceiba-projects",

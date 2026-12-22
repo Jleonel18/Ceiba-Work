@@ -23,6 +23,7 @@ postgres = ["sqlx/postgres", "sqlx/tls-rustls-ring-webpki", "sqlx/time", "dep:ti
 ceiba-identity.workspace = true
 ceiba-issues.workspace = true
 ceiba-kernel.workspace = true
+ceiba-notifications.workspace = true
 ceiba-planning.workspace = true
 ceiba-plugins.workspace = true
 ceiba-projects.workspace = true
@@ -42,6 +43,7 @@ ceiba-storage-sql = { path = ".", features = ["sqlite", "postgres", "testing"] }
 ceiba-identity = { workspace = true, features = ["testing"] }
 ceiba-kernel = { workspace = true, features = ["testing"] }
 ceiba-issues = { workspace = true, features = ["testing"] }
+ceiba-notifications = { workspace = true, features = ["testing"] }
 ceiba-planning = { workspace = true, features = ["testing"] }
 ceiba-plugins = { workspace = true, features = ["testing"] }
 ceiba-projects = { workspace = true, features = ["testing"] }

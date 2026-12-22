@@ -8,10 +8,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use ceiba_ui::gateway::{
     AccountId, Gateway, GatewayError, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
     IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccount, NewOrganization,
-    NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId, OrganizationMember,
-    OrganizationRole, PluginChoice, PluginInfo, ProjectEdit, ProjectId, ProjectMembership,
-    ProjectRole, ProjectSummary, ProjectTemplate, ServerInfo, SessionId, SessionInfo,
-    SessionStatus, Sprint, SprintEdit, SprintState,
+    NewProject, NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId,
+    OrganizationMember, OrganizationRole, PluginChoice, PluginInfo, ProjectEdit, ProjectId,
+    ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate, ServerInfo, SessionId,
+    SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement,
@@ -35,6 +35,8 @@ pub enum Call {
     PluginCatalogue,
     PluginChoice,
     ChoosePlugins,
+    Notifications,
+    MarkNotificationsRead,
     CompleteReset,
     LogIn,
     LogOut,
@@ -178,6 +180,8 @@ pub struct FakeServer {
     pub local_account: RefCell<Option<String>>,
     /// What the organization chose (E11-4).
     pub plugins: RefCell<ceiba_ui::gateway::PluginChoice>,
+    /// The notifications of the person of this browser (E9-1), newest first.
+    pub notifications: RefCell<Vec<Notification>>,
     pub organizations: RefCell<BTreeMap<String, OrganizationId>>,
     pub team_codes: RefCell<BTreeMap<String, String>>,
     pub accounts: RefCell<BTreeMap<String, FakeAccount>>,
@@ -627,7 +631,7 @@ impl Gateway for FakeServer {
         self.enter(Call::PluginCatalogue)?;
         let plugin = |id: &str, for_teams, suggested_to_teams, needs: Option<&str>| PluginInfo {
             id: id.to_owned(),
-            ready: false,
+            ready: id == "notifications",
             for_teams,
             suggested_to_teams,
             needs: needs.map(str::to_owned),
@@ -665,6 +669,30 @@ impl Gateway for FakeServer {
             ..choice.clone()
         };
         Ok(stored.clone())
+    }
+
+    async fn notifications(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Option<Vec<Notification>>, GatewayError> {
+        self.enter(Call::Notifications)?;
+        self.acting(organization)?;
+        let chosen = &self.plugins.borrow().chosen;
+        let on = chosen.iter().any(|chosen| chosen == "notifications");
+        Ok(on.then(|| self.notifications.borrow().clone()))
+    }
+
+    async fn mark_notifications_read(
+        &self,
+        organization: &OrganizationId,
+        notifications: &[String],
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::MarkNotificationsRead)?;
+        self.acting(organization)?;
+        for kept in self.notifications.borrow_mut().iter_mut() {
+            kept.read |= notifications.contains(&kept.id);
+        }
+        Ok(())
     }
 
     async fn register(&self, account: &NewAccount) -> Result<(), GatewayError> {

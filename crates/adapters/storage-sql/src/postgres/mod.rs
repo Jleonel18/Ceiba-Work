@@ -7,6 +7,7 @@ mod health;
 mod issue;
 mod known_device;
 mod login_attempt;
+mod notifications;
 mod organization;
 mod password_reset;
 mod plugins;
@@ -32,6 +33,7 @@ pub use health::PostgresStorageHealth;
 pub use issue::PostgresIssueRepository;
 pub use known_device::PostgresKnownDeviceRepository;
 pub use login_attempt::PostgresLoginAttemptRepository;
+pub use notifications::PostgresNotificationRepository;
 pub use organization::PostgresOrganizationRepository;
 pub use password_reset::PostgresPasswordResetRepository;
 pub use plugins::PostgresPluginChoiceRepository;
@@ -136,6 +138,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
     (
         35,
         include_str!("../../rollbacks/postgres/0035_plugin_choice.sql"),
+    ),
+    (
+        36,
+        include_str!("../../rollbacks/postgres/0036_notification.sql"),
     ),
 ];
 
@@ -336,6 +342,11 @@ impl PostgresStorage {
     /// What each organization uses Ceiba for and its plugins (E11-4).
     pub fn plugin_choices(&self) -> PostgresPluginChoiceRepository {
         PostgresPluginChoiceRepository::new(self.pool.clone())
+    }
+
+    /// The notifications of the bell (E9-1).
+    pub fn notifications(&self) -> PostgresNotificationRepository {
+        PostgresNotificationRepository::new(self.pool.clone())
     }
 
     pub fn sessions(&self) -> PostgresSessionRepository {

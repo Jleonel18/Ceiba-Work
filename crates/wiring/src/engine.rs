@@ -4,7 +4,9 @@ use ceiba_identity::application::ports::{
 };
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_issues::application::ports::IssueRepository;
+use ceiba_issues::domain::IssueEvent;
 use ceiba_kernel::EventInbox as EventInboxPort;
+use ceiba_notifications::application::ports::NotificationRepository;
 use ceiba_planning::application::ports::SprintRepository;
 use ceiba_planning::domain::SprintEvent;
 use ceiba_plugins::application::ports::PluginChoiceRepository;
@@ -30,12 +32,14 @@ pub trait Engine: Send + Sync + 'static {
     type Issues: IssueRepository + Send + Sync + 'static;
     type Sprints: SprintRepository + Send + Sync + 'static;
     type PluginChoices: PluginChoiceRepository + Send + Sync + 'static;
+    type Notifications: NotificationRepository + Send + Sync + 'static;
     type WriteBudget: ceiba_kernel::WriteBudget + Send + Sync + 'static;
     type Health: ceiba_kernel::StorageHealth + Send + Sync + 'static;
     type Inbox: EventInboxPort<IdentityEvent>
         + EventInboxPort<ProjectEvent>
         + EventInboxPort<WorkflowEvent>
         + EventInboxPort<SprintEvent>
+        + EventInboxPort<IssueEvent>
         + Send
         + Sync
         + 'static;
@@ -51,6 +55,7 @@ pub trait Engine: Send + Sync + 'static {
     fn issues(&self) -> Self::Issues;
     fn sprints(&self) -> Self::Sprints;
     fn plugin_choices(&self) -> Self::PluginChoices;
+    fn notifications(&self) -> Self::Notifications;
     fn write_budget(&self) -> Self::WriteBudget;
     fn health(&self) -> Self::Health;
     fn event_inbox(&self) -> Self::Inbox;
@@ -73,6 +78,7 @@ impl Engine for ceiba_storage_sql::postgres::PostgresStorage {
     type Issues = ceiba_storage_sql::postgres::PostgresIssueRepository;
     type Sprints = ceiba_storage_sql::postgres::PostgresSprintRepository;
     type PluginChoices = ceiba_storage_sql::postgres::PostgresPluginChoiceRepository;
+    type Notifications = ceiba_storage_sql::postgres::PostgresNotificationRepository;
     type WriteBudget = ceiba_storage_sql::postgres::PostgresWriteBudget;
     type Health = ceiba_storage_sql::postgres::PostgresStorageHealth;
     type Inbox = ceiba_storage_sql::postgres::PostgresEventInbox;
@@ -121,6 +127,10 @@ impl Engine for ceiba_storage_sql::postgres::PostgresStorage {
         ceiba_storage_sql::postgres::PostgresStorage::plugin_choices(self)
     }
 
+    fn notifications(&self) -> Self::Notifications {
+        ceiba_storage_sql::postgres::PostgresStorage::notifications(self)
+    }
+
     fn write_budget(&self) -> Self::WriteBudget {
         ceiba_storage_sql::postgres::PostgresStorage::write_budget(self)
     }
@@ -151,6 +161,7 @@ impl Engine for ceiba_storage_sql::sqlite::SqliteStorage {
     type Issues = ceiba_storage_sql::sqlite::SqliteIssueRepository;
     type Sprints = ceiba_storage_sql::sqlite::SqliteSprintRepository;
     type PluginChoices = ceiba_storage_sql::sqlite::SqlitePluginChoiceRepository;
+    type Notifications = ceiba_storage_sql::sqlite::SqliteNotificationRepository;
     type WriteBudget = ceiba_storage_sql::sqlite::SqliteWriteBudget;
     type Health = ceiba_storage_sql::sqlite::SqliteStorageHealth;
     type Inbox = ceiba_storage_sql::sqlite::SqliteEventInbox;
@@ -197,6 +208,10 @@ impl Engine for ceiba_storage_sql::sqlite::SqliteStorage {
 
     fn plugin_choices(&self) -> Self::PluginChoices {
         ceiba_storage_sql::sqlite::SqliteStorage::plugin_choices(self)
+    }
+
+    fn notifications(&self) -> Self::Notifications {
+        ceiba_storage_sql::sqlite::SqliteStorage::notifications(self)
     }
 
     fn write_budget(&self) -> Self::WriteBudget {

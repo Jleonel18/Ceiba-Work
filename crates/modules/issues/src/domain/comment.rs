@@ -84,8 +84,8 @@ pub struct CommentCreation {
 }
 
 /// A comment of an issue (E4-4, D49): Markdown written by a member of the
-/// project who could write in it. In the MVP it is neither edited nor
-/// deleted, and mentioning someone is plain text (they arrive with E9).
+/// project who could write in it. It is neither edited nor deleted, and
+/// mentioning someone is plain text: the notifications plugin reads it (D72).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comment {
     id: CommentId,

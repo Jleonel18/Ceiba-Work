@@ -8,6 +8,7 @@ use ceiba_issues::application::ports::{
     ProjectAccess as IssueAccess, WorkflowStatus,
 };
 use ceiba_kernel::{Clock, IdGenerator, StorageHealth, WriteBudget};
+use ceiba_notifications::application::ports::{Core as NotificationsCore, NotificationRepository};
 use ceiba_planning::application::ports::{
     EventPublisher as PlanningEventPublisher, ProjectAccess as PlanningAccess, SprintRepository,
 };
@@ -158,4 +159,14 @@ pub trait PluginPorts: PlanningPorts {
 
     fn plugin_choices(&self) -> &Self::PluginChoices;
     fn plugin_access(&self) -> &Self::PluginAccess;
+}
+
+/// The implementations of the ports of the notifications plugin (E9-2), on
+/// top of [`PluginPorts`]. Its core is where it meets the modules.
+pub trait NotificationPorts: PluginPorts {
+    type Notifications: NotificationRepository + Send + Sync;
+    type NotificationsCore: NotificationsCore + Send + Sync;
+
+    fn notifications(&self) -> &Self::Notifications;
+    fn notifications_core(&self) -> &Self::NotificationsCore;
 }

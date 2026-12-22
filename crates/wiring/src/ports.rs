@@ -5,13 +5,15 @@ use std::fmt;
 use std::sync::Arc;
 
 use ceiba_http::{
-    IdentityPorts, IssuePorts, PlanningPorts, PluginPorts, ProjectPorts, WorkflowPorts,
+    IdentityPorts, IssuePorts, NotificationPorts, PlanningPorts, PluginPorts, ProjectPorts,
+    WorkflowPorts,
 };
 use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublisher, StorageError};
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
-    IdentityOrganizationAccess, IssuesStatusRetirement, PlanningSprints, ProjectsIssueAccess,
-    ProjectsPlanningAccess, ProjectsWorkflowAccess, WorkflowInitialStatus, WorkflowStatuses,
+    IdentityOrganizationAccess, IssuesStatusRetirement, NotificationsCore, PlanningSprints,
+    ProjectsIssueAccess, ProjectsPlanningAccess, ProjectsWorkflowAccess, WorkflowInitialStatus,
+    WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssuesEventPublisher, StorageError as IssuesStorageError,
@@ -129,6 +131,38 @@ impl IssuesEventPublisher for DeliveryWaker {
     }
 }
 
+/// What the notifications plugin asks of the modules, for one engine.
+pub type EngineNotificationsCore<E> = NotificationsCore<
+    <E as Engine>::Accounts,
+    <E as Engine>::Organizations,
+    <E as Engine>::Projects,
+    IdentityOrganizationAccess<<E as Engine>::Accounts, <E as Engine>::Organizations>,
+    <E as Engine>::Issues,
+    <E as Engine>::PluginChoices,
+    DeliveryWaker,
+    SystemClock,
+    UuidV7Generator<SystemClock>,
+>;
+
+pub(crate) fn notifications_core<E: Engine>(
+    storage: &E,
+    events: DeliveryWaker,
+) -> EngineNotificationsCore<E> {
+    NotificationsCore {
+        accounts: storage.accounts(),
+        organizations: storage.organizations(),
+        access: ProjectsIssueAccess::new(
+            storage.projects(),
+            IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
+        ),
+        issues: storage.issues(),
+        choices: storage.plugin_choices(),
+        events,
+        clock: SystemClock,
+        ids: UuidV7Generator::new(SystemClock),
+    }
+}
+
 /// The implementations of the ports for one storage engine, together with
 /// Argon2id, the random source of the system and its clock.
 pub struct Ports<E: Engine> {
@@ -155,6 +189,8 @@ pub struct Ports<E: Engine> {
         IdentityOrganizationAccess<E::Accounts, E::Organizations>,
     >,
     plugin_choices: E::PluginChoices,
+    notifications: E::Notifications,
+    notifications_core: EngineNotificationsCore<E>,
     initial_status: WorkflowInitialStatus<E::Workflows>,
     workflow_status: WorkflowStatuses<E::Workflows>,
     issue_sprints: PlanningSprints<E::Sprints>,
@@ -217,6 +253,8 @@ impl<E: Engine> Ports<E> {
                 IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
             ),
             plugin_choices: storage.plugin_choices(),
+            notifications: storage.notifications(),
+            notifications_core: notifications_core(storage, waker.clone()),
             initial_status: WorkflowInitialStatus::new(storage.workflows()),
             workflow_status: WorkflowStatuses::new(storage.workflows()),
             issue_sprints: PlanningSprints::new(storage.sprints()),
@@ -393,5 +431,17 @@ impl<E: Engine> PluginPorts for Ports<E> {
     }
     fn plugin_access(&self) -> &Self::PluginAccess {
         &self.access
+    }
+}
+
+impl<E: Engine> NotificationPorts for Ports<E> {
+    type Notifications = E::Notifications;
+    type NotificationsCore = EngineNotificationsCore<E>;
+
+    fn notifications(&self) -> &Self::Notifications {
+        &self.notifications
+    }
+    fn notifications_core(&self) -> &Self::NotificationsCore {
+        &self.notifications_core
     }
 }

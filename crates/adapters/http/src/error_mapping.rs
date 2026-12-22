@@ -33,6 +33,7 @@ use ceiba_issues::domain::{
     CommentViolation, DateViolation, IssueViolation, LabelViolation, TitleViolation,
 };
 use ceiba_kernel::Timestamp;
+use ceiba_notifications::application::BellError;
 use ceiba_planning::application::ports::StorageError as PlanningStorageError;
 use ceiba_planning::application::{
     CloseSprintError, CreateSprintError, EditSprintError, ListSprintsError, StartSprintError,
@@ -953,6 +954,20 @@ pub(crate) fn unknown_use() -> ApiError {
 
 pub(crate) fn unknown_plugin() -> ApiError {
     unprocessable("plugin_unknown")
+}
+
+/// More notifications than a bell shows (E9-2).
+pub(crate) fn too_many_notifications() -> ApiError {
+    unprocessable("notifications_too_many")
+}
+
+impl From<BellError> for ApiError {
+    fn from(error: BellError) -> Self {
+        match error {
+            BellError::NotAllowed => Self::not_allowed(),
+            BellError::Storage(error) => Self::internal(format!("storage: {}", error.message)),
+        }
+    }
 }
 
 impl From<SelectionViolation> for ApiError {

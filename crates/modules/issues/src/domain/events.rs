@@ -164,6 +164,35 @@ impl IssueEvent {
         }
     }
 
+    pub fn organization_id(&self) -> OrganizationId {
+        match self {
+            Self::IssueCreated {
+                organization_id, ..
+            }
+            | Self::IssueFieldChanged {
+                organization_id, ..
+            }
+            | Self::IssueTransitioned {
+                organization_id, ..
+            }
+            | Self::IssueRanked {
+                organization_id, ..
+            }
+            | Self::CommentAdded {
+                organization_id, ..
+            }
+            | Self::IssueWatched {
+                organization_id, ..
+            }
+            | Self::IssueUnwatched {
+                organization_id, ..
+            }
+            | Self::IssueDeleted {
+                organization_id, ..
+            } => *organization_id,
+        }
+    }
+
     pub fn project_id(&self) -> ProjectId {
         match self {
             Self::IssueCreated { project_id, .. }

@@ -45,6 +45,22 @@ pub struct FailureTexts {
 
 /// The questions of the first launch and the page «Plugins» (E11-4, D71).
 #[derive(Debug)]
+pub struct BellTexts {
+    pub title: &'static str,
+    /// After how many are unread, for screen readers.
+    pub unread: &'static str,
+    pub all_read: &'static str,
+    pub empty: &'static str,
+    // After who did it.
+    pub assigned: &'static str,
+    pub mentioned: &'static str,
+    pub commented: &'static str,
+    /// Around the name of the status.
+    pub status_changed: Around,
+}
+
+/// The questions of the first launch and the page «Plugins» (E11-4, D71).
+#[derive(Debug)]
 pub struct PluginTexts {
     pub title: &'static str,
     pub lead: &'static str,
@@ -132,6 +148,7 @@ pub struct Texts {
     /// What went wrong, by its kind, where the screen has no words of its
     /// own for the error (E19-3).
     pub failures: FailureTexts,
+    pub bell: BellTexts,
     pub plugins: PluginTexts,
 
     /// Expelled from the only organization: around its name, and the rest.
@@ -897,6 +914,16 @@ static SPANISH: Texts = Texts {
         title: "No pudimos hablar con el servidor.",
         detail: "Vuelve a intentarlo en unos segundos.",
     },
+    bell: BellTexts {
+        title: "Avisos",
+        unread: "sin leer",
+        all_read: "Marcar todos como leídos",
+        empty: "Aquí verás cuando te asignen o te mencionen, y lo que pase en las tareas que sigues.",
+        assigned: "te asignó una tarea",
+        mentioned: "te mencionó",
+        commented: "comentó",
+        status_changed: ("la pasó a «", "»"),
+    },
     plugins: PluginTexts {
         title: "Plugins",
         lead: "Ceiba funciona completa sin ninguno. Añade solo lo que vayas a usar.",
@@ -923,7 +950,7 @@ static SPANISH: Texts = Texts {
         saving: "Guardando…",
         saved: Notice {
             title: "Guardado.",
-            detail: "Los plugins marcados funcionarán en cuanto estén disponibles.",
+            detail: "Los que ya están hechos funcionan desde ahora; los que dicen «En camino», en cuanto lleguen.",
         },
         changed_meanwhile: Notice {
             title: "Alguien cambió los plugins mientras tanto.",
@@ -1746,6 +1773,16 @@ static ENGLISH: Texts = Texts {
         title: "We couldn't reach the server.",
         detail: "Try again in a few seconds.",
     },
+    bell: BellTexts {
+        title: "Notifications",
+        unread: "unread",
+        all_read: "Mark all as read",
+        empty: "You will see here when you are assigned or mentioned, and what happens in the issues you watch.",
+        assigned: "assigned you an issue",
+        mentioned: "mentioned you",
+        commented: "commented",
+        status_changed: ("moved it to “", "”"),
+    },
     plugins: PluginTexts {
         title: "Plugins",
         lead: "Ceiba works in full without any of them. Add only what you will use.",
@@ -1772,7 +1809,7 @@ static ENGLISH: Texts = Texts {
         saving: "Saving…",
         saved: Notice {
             title: "Saved.",
-            detail: "The plugins you ticked will work as soon as they are available.",
+            detail: "The ones already built work from now on; the ones “On its way”, as soon as they arrive.",
         },
         changed_meanwhile: Notice {
             title: "Someone changed the plugins meanwhile.",

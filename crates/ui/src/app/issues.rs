@@ -113,6 +113,8 @@ impl App {
                 if unlisted {
                     commands.extend(self.read_sprints_after(ticket));
                 }
+                commands.extend(self.open_told_issue().unwrap_or_default());
+                self.issue_to_open = None;
                 return commands;
             }
             // Issues already shown stay; only a board without them says it.
