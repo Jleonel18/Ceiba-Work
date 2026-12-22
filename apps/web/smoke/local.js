@@ -71,6 +71,7 @@ const TEXTS = {
     team: "En equipo",
     back: "← Atrás",
     goOn: "Continuar",
+    assistant: "Asistente",
     plugins: "Plugins",
     workspaceTitle: "Empieza a trabajar en esta computadora",
     orgName: "Nombre de la organización",
@@ -107,6 +108,7 @@ const TEXTS = {
     team: "With a team",
     back: "← Back",
     goOn: "Continue",
+    assistant: "Assistant",
     plugins: "Plugins",
     workspaceTitle: "Start working on this computer",
     orgName: "Organization name",
@@ -605,8 +607,8 @@ async function walk(browser, pass) {
       text.trim(),
     );
     check(
-      same(tabs, [T.board, T.backlog, T.sprints]),
-      `${tag}: Scrum tabs are board, backlog and sprints only (${tabs})`,
+      same(tabs, [T.board, T.backlog, T.sprints, T.assistant]),
+      `${tag}: Scrum tabs are board, backlog, sprints and the plugin chosen (${tabs})`,
     );
     check(!tabs.includes(T.members), `${tag}: project has no members tab`);
     await noSideways(page, `${tag} project board`);
