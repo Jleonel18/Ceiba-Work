@@ -42,9 +42,10 @@ La API queda en `http://127.0.0.1:8080/api/v1` (decisión D27). Variables de ent
 | `CEIBA_LOG`                 | Nivel de los registros, general y por módulo, como en `RUST_LOG`: `warn,ceiba_http=debug` (D64). Los módulos que no se nombran siguen el nivel general, `info` si no se da. El escritorio también la lee. | `info`            |
 | `CEIBA_LOG_FORMAT`          | Formato de los registros: `text`, una línea por evento, o `json`, un objeto JSON por línea para un recolector de registros (D65). El escritorio también la lee. | `text`            |
 | `CEIBA_METRICS_TOKEN`       | Token, de al menos 32 caracteres ASCII visibles sin espacios, que tu herramienta de monitoreo envía como `Authorization: Bearer <token>` para leer `/api/v1/metrics` (D65). Un secreto en la nube. | sin métricas      |
-| `CEIBA_SECRET_KEY`          | Clave, de al menos 32 caracteres (`openssl rand -base64 32`), que cifra los tokens de GitHub en la base (D74). Guárdala aparte de las copias y no la cambies. Un secreto en la nube. | GitHub no se puede conectar |
+| `CEIBA_SECRET_KEY`          | Clave, de al menos 32 caracteres (`openssl rand -base64 32`), que cifra los tokens de GitHub y la clave de la IA en la base (D74, D76). Guárdala aparte de las copias y no la cambies. Un secreto en la nube. | ni GitHub ni la IA se pueden conectar |
 | `CEIBA_GITHUB_SYNC_MINUTES` | Cada cuánto se pregunta a GitHub por cada repositorio, de 1 a 1440 minutos. | `5` |
 | `CEIBA_GITHUB_API_URL`      | API de GitHub; para un GitHub Enterprise Server, `https://<host>/api`. | `https://api.github.com` |
+| `CEIBA_AI_API_URL`          | API de Claude, para el plugin de IA (D76); solo para una pasarela propia que hable la misma API. | `https://api.anthropic.com` |
 | `CEIBA_SMTP_URL`            | Servidor de correo para los correos (D75): `smtps://usuario:contraseña@host`, o `smtp://…` para `STARTTLS`. Los caracteres especiales de la contraseña van codificados con `%`. Un secreto en la nube. | sin correos |
 | `CEIBA_MAIL_FROM`           | De quién vienen los correos: `Ceiba <avisos@example.com>`. Obligatoria con `CEIBA_SMTP_URL`. | ninguno |
 | `CEIBA_PUBLIC_URL`          | Dónde abre la gente Ceiba, para los enlaces de los correos: `https://ceiba.example.com`. Obligatoria con `CEIBA_SMTP_URL`. | ninguna |
@@ -230,6 +231,16 @@ Con el plugin «Correo», lo que alguien no ha leído en la campana en 5 minutos
 3. Marca «Correo» en «Plugins»; trae consigo «Avisos».
 
 Cada persona decide en «Mi cuenta» si recibe correos y en qué idioma.
+
+## Preguntar a la IA
+
+Con el plugin «Asistente de IA», cada proyecto tiene una pestaña «Asistente» para preguntar sobre él, resumirlo y buscar ideas (E14-1 a E14-4, D76). En el servidor y en el escritorio.
+
+1. En el servidor, define `CEIBA_SECRET_KEY` si aún no lo está: la clave de la IA se guarda cifrada con ella.
+2. Marca «Asistente de IA» en «Plugins».
+3. Abre la pestaña en cualquier proyecto, pega una clave de API de [Claude Platform](https://platform.claude.com/settings/keys) y elige el modelo. Vale para toda la organización.
+
+Al preguntar, los textos de ese proyecto se envían a Anthropic, y el gasto va a la cuenta de la clave: ponle allí un límite.
 
 ## Copias del escritorio
 
