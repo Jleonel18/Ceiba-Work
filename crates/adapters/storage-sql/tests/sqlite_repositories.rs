@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use ceiba_identity::application::ports::LoginAttemptRepository;
 use ceiba_identity::domain::{Account, AttemptDecision, LoginThrottlePolicy, Username};
+use ceiba_identity::testing::access_token_repository_contract as token_contract;
 use ceiba_identity::testing::account_repository_contract as contract;
 use ceiba_identity::testing::event_inbox_contract as inbox_contract;
 use ceiba_identity::testing::login_attempt_repository_contract as login_contract;
@@ -2956,6 +2957,58 @@ async fn notifications_are_kept_once_read_and_forgotten() {
         ceiba_notifications::domain::AccountId::new(account.as_id()),
         ceiba_notifications::domain::OrganizationId::new(organization.as_id()),
         events,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_is_found_by_its_hash_and_by_its_id() {
+    let database = TestDatabase::create().await;
+    token_contract::a_token_is_found_by_its_hash_and_by_its_id(
+        &database.storage.access_tokens(),
+        &database.storage.organizations(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_tokens_of_the_person_there_are_listed() {
+    let database = TestDatabase::create().await;
+    token_contract::only_the_tokens_of_the_person_there_are_listed(
+        &database.storage.access_tokens(),
+        &database.storage.organizations(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_is_stored_with_its_event_or_not_at_all() {
+    let database = TestDatabase::create().await;
+    token_contract::a_token_is_stored_with_its_event_or_not_at_all(
+        &database.storage.access_tokens(),
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_is_revoked_once() {
+    let database = TestDatabase::create().await;
+    token_contract::a_token_is_revoked_once(
+        &database.storage.access_tokens(),
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_tokens_ended_long_ago_are_forgotten() {
+    let database = TestDatabase::create().await;
+    token_contract::only_tokens_ended_long_ago_are_forgotten(
+        &database.storage.access_tokens(),
+        &database.storage.organizations(),
     )
     .await;
 }

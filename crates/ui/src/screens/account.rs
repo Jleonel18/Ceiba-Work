@@ -3,6 +3,7 @@
 
 use crate::app::Ticket;
 use crate::gateway::{Failure, SessionId, SessionInfo};
+use crate::screens::assistant::Assistant;
 
 /// Something that loads from the system and can fail.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -52,6 +53,7 @@ pub struct AccountPage {
     pub(crate) missing: Option<PasswordField>,
     pub(crate) error: Option<(PasswordField, String)>,
     pub(crate) password_notice: Option<PasswordNotice>,
+    pub(crate) assistant: Assistant,
 }
 
 /// A notice of the change of password.
@@ -67,6 +69,10 @@ pub enum PasswordNotice {
 }
 
 impl AccountPage {
+    pub fn assistant(&self) -> &Assistant {
+        &self.assistant
+    }
+
     pub fn sessions(&self) -> &Loadable<Vec<SessionInfo>> {
         &self.sessions
     }

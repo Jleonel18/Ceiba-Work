@@ -1413,7 +1413,25 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Escenarios y pruebas:** `E9-1-recibir-avisos.feature` y `E9-2-campana.feature` (plugin), `E9-2-api-de-avisos.feature`, `E9-2-campana.feature` (interfaz), el contrato del repositorio en memoria y en los dos motores, y el recorrido en navegador `avisos.js`.
 - **Descartado:** una campana siempre presente, que quien trabaja solo no necesita (D69); avisar a todos los miembros del proyecto, que acaba en que nadie los lee; elegir motivo por motivo, hasta que alguien lo eche en falta.
 
+## D73 · Conectar un asistente de IA por MCP (E1-12, E14-7)
+
+- **Decisión (2026-12-22):** el segundo plugin, «Conectar con IA», permite a cada persona conectar su propio asistente (Claude Code u otro que hable MCP) a Ceiba. Sirve a un equipo y a una sola persona, y nadie lo tiene marcado al empezar. No es el plugin `ai` (E14-1 a E14-4), donde será Ceiba quien pregunte a un modelo.
+- **El asistente es su persona:** ve y hace lo que ella puede en la organización, nunca más, y lo que hace queda a su nombre. Tiene ocho herramientas: `list_projects`, `view_project`, `search_issues`, `view_issue`, `create_issue`, `edit_issue`, `move_issue` y `comment_on_issue`. Ninguna borra nada.
+- **Tokens personales (E1-12):** cada quien crea los suyos en «Mi cuenta», con un nombre y lo que permiten: solo ver, que es la respuesta inicial, o también cambiar. Un token de solo ver ni siquiera ofrece las herramientas que cambian algo. El texto (`ceiba_` y 64 dígitos hexadecimales) se muestra una vez; solo se guarda su hash.
+- **Cuándo deja de valer un token:** al año, al revocarlo, al cambiar o restablecer la persona su contraseña, y mientras esté expulsada de la organización. Se olvida 90 días después de terminar, como una sesión. Revocar es un clic, sin preguntar, porque crear otro no cuesta nada.
+- **Los tokens son del núcleo; la puerta, del plugin:** los tokens son autenticación, así que viven en `identity`. Sin el plugin un token no abre nada: `403 plugin_not_chosen`.
+- **Una dirección:** `POST /api/v1/mcp`, solo con `Authorization: Bearer`. Nunca mira la cookie de sesión, así que otra página no puede usarla desde el navegador de quien tiene la sesión abierta; además rechaza los orígenes que el servidor no conoce. Sin un token válido, `401 invalid_access_token`. Cuerpos de hasta 64 KiB, y solo las herramientas que cambian algo gastan el presupuesto de escritura (D51).
+- **Dos generaciones del protocolo:** la que saluda (`2025-03-26`, `2025-06-18`, `2025-11-25`) y `2026-07-28`, que no lo hace. Siempre sin sesiones y contestando JSON, así que funciona igual con varias instancias. Se probó con los dos SDK oficiales y con Claude Code.
+- **Los errores se explican para poder corregirlos:** un estado que no existe contesta con los que hay. Un campo que la herramienta no conoce se rechaza, no se ignora.
+- **Cómo está hecho:** `crates/plugins/mcp` solo conoce el kernel. Lo pide todo por su puerto `Core`, cuyo adaptador en `ceiba-integration` llama a los mismos casos de uso que la interfaz. Sin biblioteca de MCP: la parte que se usa es pequeña y el binario sigue ligero.
+- **El contrato común `Plugin` sigue esperando:** este plugin no tiene datos, ni eventos, ni `install`; con los avisos solo comparte el interruptor de D71. Llegará cuando dos plugins repitan algo de verdad.
+- **Solo en un servidor:** el escritorio ni lo ofrece ni contesta en esa dirección, y su página «Plugins» no lo muestra.
+- **API de los tokens:** `GET` y `POST …/organizations/{organización}/access-tokens` y `DELETE …/access-tokens/{id}`, con la cookie de sesión. Códigos: `access_token_name_invalid`, `access_level_unknown`, `access_token_not_found`. `on` dice si un asistente puede conectarse.
+- **Migración `0037_access_token`:** crea `access_token`. Deshacerla pierde los tokens.
+- **Escenarios y pruebas:** `E1-12-tokens-personales.feature` (identidad), `E14-7-herramientas.feature` y `E14-7-protocolo.feature` (plugin), `E14-7-api-de-mcp.feature`, `E14-7-conectar-asistente.feature` (interfaz), el contrato del repositorio en memoria y en los dos motores, y el recorrido en navegador `mcp.js`.
+- **Queda fuera:** entrar con OAuth, que pide claude.ai en la web; el escritorio; mostrar cuándo se usó un token por última vez; las cuentas de servicio (E1-9, E14-5), que reutilizarán estos tokens.
+
 ## Sin decidir
 
 - Gramática del JQL y sus palabras clave en español.
-- Alcances de los tokens de API y contrato de la API pública.
+- Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.

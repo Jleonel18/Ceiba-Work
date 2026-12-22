@@ -188,6 +188,22 @@ Render termina HTTPS y reinicia el servicio si se detiene. Una instancia gratuit
 
 Para dos servicios (D59), pon la variable de repositorio `CEIBA_API_URL` con el origen de la API: `cd.yml` construye entonces `ceiba-server` y `ceiba-web`, y Render necesita un segundo servicio, su id en `RENDER_WEB_SERVICE_ID`, y subdominios de un mismo dominio propio.
 
+## Conectar un asistente de IA
+
+Con el plugin «Conectar con IA», tu asistente lee, crea, edita, mueve y comenta tareas con tus mismos permisos; no puede borrar nada (E14-7, D73). Necesita el servidor, no el escritorio.
+
+1. El owner o un admin marca «Conectar con IA» en «Plugins».
+2. En «Mi cuenta» → «Conectar con IA», crea un token y elige si solo puede ver o también cambiar.
+3. Ejecuta en tu terminal el comando que aparece, para Claude Code:
+
+   ```bash
+   claude mcp add --transport http ceiba https://ceiba.example.com/api/v1/mcp --header "Authorization: Bearer ceiba_…"
+   ```
+
+Cualquier otro asistente que permita añadir un servidor MCP por HTTP con una cabecera funciona con la misma dirección y el mismo token. claude.ai en la web todavía no, porque pide OAuth.
+
+El token actúa como tú: no lo compartas. Dura un año y deja de valer si lo revocas o cambias tu contraseña.
+
 ## Copias del escritorio
 
 El escritorio hace una copia cada día que está abierto y conserva las 7 más nuevas, y otra antes de que una actualización cambie tus datos (D70). Están en el mismo disco, así que de vez en cuando guarda una en otro lugar, como una memoria USB: menú **Copias de seguridad → Guardar una copia…**. El mismo menú las restaura, y la aplicación lo ofrece sola si no puede abrir tus datos.

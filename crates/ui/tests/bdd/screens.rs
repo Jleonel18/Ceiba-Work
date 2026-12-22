@@ -28,7 +28,7 @@ fn entry(world: &UiWorld) -> &EntryForm {
     }
 }
 
-fn account(world: &UiWorld) -> &AccountPage {
+pub(crate) fn account(world: &UiWorld) -> &AccountPage {
     match world.app().screen() {
         Screen::Account(page) => page,
         other => panic!("expected «Mi cuenta», got {other:?}"),

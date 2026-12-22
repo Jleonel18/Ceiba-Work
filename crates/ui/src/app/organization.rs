@@ -426,6 +426,7 @@ impl App {
             (Screen::Project(ProjectView::Loaded(page)), CopyTarget::ProjectCode) => {
                 page.code.clone()
             }
+            (Screen::Account(page), CopyTarget::AssistantCommand) => page.assistant.command(),
             (_, CopyTarget::FailureCode(id)) => Some(id.to_string()),
             _ => None,
         }
@@ -459,11 +460,23 @@ impl App {
     /// «Reintentar» on a page that failed to load.
     pub(super) fn retry_page(&mut self) -> Vec<Command> {
         match &self.screen {
-            Screen::Account(page) if page.sessions == Loadable::Failed => {
-                if let Some(page) = self.account_page_mut() {
-                    page.sessions = Loadable::Loading;
+            Screen::Account(page) => {
+                let sessions = page.sessions == Loadable::Failed;
+                let tokens = page.assistant.tokens == Loadable::Failed;
+                let mut commands = Vec::new();
+                if sessions {
+                    if let Some(page) = self.account_page_mut() {
+                        page.sessions = Loadable::Loading;
+                    }
+                    commands.extend(self.reload_sessions());
                 }
-                self.reload_sessions()
+                if tokens {
+                    if let Some(page) = self.account_page_mut() {
+                        page.assistant.tokens = Loadable::Loading;
+                    }
+                    commands.extend(self.reload_access_tokens());
+                }
+                commands
             }
             Screen::Organization(page) if page.members == Loadable::Failed => {
                 if let Some(page) = self.organization_page_mut() {

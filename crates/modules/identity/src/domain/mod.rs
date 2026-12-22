@@ -3,6 +3,7 @@
 //!
 //! No I/O in this layer: no database, HTTP, filesystem or async runtime.
 
+mod access_token;
 mod account;
 mod events;
 mod known_device;
@@ -13,6 +14,10 @@ mod password_reset;
 mod session;
 mod team_code;
 
+pub use access_token::{
+    AccessLevel, AccessToken, AccessTokenId, AccessTokenName, AccessTokenStatus,
+    InvalidAccessTokenName,
+};
 pub use account::{Account, AccountId, Email, EmailViolation, Username, UsernameViolation};
 pub use events::IdentityEvent;
 pub use known_device::{KnownDevice, KnownDeviceId};

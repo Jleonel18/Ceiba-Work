@@ -92,7 +92,8 @@ This table lives in a single place, `Role::allows(ProjectAction)`, with one row 
 - **`LoginAttempts`** — consecutive failed sign-ins for a username, whether or not it has an account (E1-11). Each attempt is counted before checking the password; after 5 you have to wait 1 minute, doubling with each further failure, up to 15 minutes; a successful sign-in or an hour without attempts resets it to zero. It is never permanent and emits no events (D28).
 - **`KnownDevice`** — device from which an account signed in successfully (E1-11). It receives a secret mark of which only the hash is stored. Attempts that bring it, if it belongs to that same account and has not expired, are counted in the device's own counter with the same rules as `LoginAttempts`, so anonymous failures do not make it wait. The mark never lets anyone in without a password. It expires after a year without use; each account keeps at most 20, and the least recently used one is dropped. Changing the password forgets the account's devices except the one it was changed from, and choosing one with a one-time code forgets them all (D28).
 - **`TeamCode`** — an organization's sign-up code, which its team shares so that only those who have it can join. It is generated when founding the organization; whoever joins with it does so as `Member`. It is unique on the server and only valid on the server that generated it. It is 12 characters in three groups (`K7QM-2XRD-9TFA`), with no letters or digits that can be confused. The owner and admins can always see it to copy and share it; that is why it is stored readable, not as a hash. Regenerating it invalidates the previous one.
-- **`ApiToken`** — belongs to an account (usually a service account) and inherits at most its permissions.
+- **`AccessToken`** — personal token with which an application acts as a person in one organization (E1-12, D73). It has a name (1 to 60 characters, on one line) and an `AccessLevel`: `Read` or `Write`; it never allows more than the person. It lasts a year and stops working when revoked, when the password changes and while the person is expelled. Only its hash is kept.
+- **`ApiToken`** — token of a service account (E1-9, planned); it inherits at most its permissions.
 
 ### projects
 
@@ -154,7 +155,7 @@ This table lives in a single place, `Role::allows(ProjectAction)`, with one row 
 
 - **`PluginChoice`** — one per organization: what it uses Ceiba for (`WorkspaceUse`: `Personal` or `Team`) and the plugins it chose (`Selection`), with its revision (E11-4, D71). An organization that never answered has none.
 - **`Selection`** — a plugin that needs another is only chosen with it (email needs notifications), and those for teams are not chosen for personal use.
-- **`Plugin`** — the catalogue: `Notifications`, `Email`, `GitHub` and `Ai`. Whether it is ready depends on the version, not on the choice.
+- **`Plugin`** — the catalogue: `Notifications`, `Email`, `GitHub`, `Mcp` and `Ai`. Whether it is ready depends on the version, not on the choice.
 
 ### notifications
 
@@ -165,6 +166,13 @@ The first plugin, in `crates/plugins/notifications`, not a module of the core (D
 - **Watching by itself** — the creator, the assignee and whoever comments start watching the issue (E4-7); a mention does not.
 - Notifications and marking them as read emit no domain event: they come from one, and reading is private to each person.
 - The bell is the built-in channel. Email is a channel provided by a plugin and is only used if the account has an email address.
+
+### mcp
+
+The second plugin, in `crates/plugins/mcp` (E14-7, D73): the door through which a person's assistant enters with an `AccessToken`. It keeps nothing.
+
+- **Tool** — something the assistant can ask for, with its permission: reading or changing. Each one is a use case of Ceiba with the permissions of the person; none deletes.
+- With a `Read` token only the reading tools exist.
 
 ### insights
 
@@ -417,12 +425,12 @@ classDiagram
 
 ## Main domain events
 
-`AccountRegistered`, `OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordChanged`, `PasswordResetIssued`, `PasswordResetCompleted`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `KnownDeviceAdded`, `KnownDeviceForgotten`, `ProjectCreated`, `ProjectEdited`, `ProjectDeleted`, `PluginsChosen`, `MemberAdded`, `MemberRoleChanged`, `MemberRemoved`, `ProjectCodeRegenerated`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `IssueWatched`, `IssueUnwatched`, `WorklogAdded`, `AttachmentAdded`, `SprintCreated`, `SprintEdited`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
+`AccountRegistered`, `OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordChanged`, `PasswordResetIssued`, `PasswordResetCompleted`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `AccessTokenCreated`, `AccessTokenRevoked`, `KnownDeviceAdded`, `KnownDeviceForgotten`, `ProjectCreated`, `ProjectEdited`, `ProjectDeleted`, `PluginsChosen`, `MemberAdded`, `MemberRoleChanged`, `MemberRemoved`, `ProjectCodeRegenerated`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `IssueWatched`, `IssueUnwatched`, `WorklogAdded`, `AttachmentAdded`, `SprintCreated`, `SprintEdited`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
 
 Project events carry actor, project, timestamp and, where applicable, the issue. `IssueCreated` also carries the organization, the issue's number and key, its type, its title, the initial status and the parent if it has one, but not the description (D40); its actor (`account_id`) is whoever created it and becomes the reporter. `ProjectCreated` also carries the organization, the key, the name, the template and the language it was created in (D37); its actor (`account_id`) is whoever created it and becomes admin. `ProjectEdited` carries the previous key and the new key, name and description, with the actor in `edited_by`; `ProjectDeleted`, the organization, the key and the name it had, with the actor in `deleted_by` (D68). In `MemberAdded`, `MemberRoleChanged` and `MemberRemoved`, `account_id` is the affected account and the actor goes in `added_by`, `changed_by` or `removed_by`, as in `MemberExpelled`; the first two also carry the role. `MemberRoleChanged` is emitted by an admin who changes a member's role (E3-2), or by the owner succession. When they are caused by an expulsion from the organization, their actor is whoever expelled (D25). Identity events refer to an account: they carry `account_id` and timestamp, and carry no project; those that happen within an organization (`OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordResetIssued`) also carry `organization_id`. None carries the team code, neither the previous nor the new one. In `TeamCodeRegenerated`, `account_id` is whoever regenerated it. `CommentAdded` also carries the comment's identifier, but not its body (D49). `IssueWatched` and `IssueUnwatched` carry the organization, the project, the issue and the account changing its preference; this does not belong to the issue's change history (D50). `SprintCreated` and `SprintEdited` carry `event_id`, `organization_id`, `project_id`, `sprint_id`, `name`, `start_date`, `end_date`, `account_id` and `occurred_at`; `SprintEdited` also carries `revision`. `SprintStarted` carries those fields and the resulting revision. `SprintClosed` also carries the revision, the name and `move_to` (D56). None includes the goal (E6-1, E6-2, E6-3, D52, D53, D56). They are consumed by notifications, activity and reports, automation, real time and plugins.
 
 ## To be defined
 
 - Details of the JQL grammar and its Spanish keywords.
-- Specific scopes of API tokens.
+- Specific scopes of the tokens of service accounts.
 - Contract of the public API and of outgoing webhooks for the Ceiba suite and third parties (E16-2, E16-3).

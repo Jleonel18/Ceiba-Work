@@ -31,8 +31,8 @@ use axum::Router;
 use ceiba_http::HttpConfig;
 use ceiba_identity::application::ports::StorageError;
 use ceiba_identity::application::{
-    ForgetEndedPasswordResets, ForgetEndedSessions, ForgetIdleLoginAttempts,
-    ForgetUnusedKnownDevices,
+    ForgetEndedAccessTokens, ForgetEndedPasswordResets, ForgetEndedSessions,
+    ForgetIdleLoginAttempts, ForgetUnusedKnownDevices,
 };
 use ceiba_identity::domain::LoginThrottlePolicy;
 use ceiba_kernel::{Clock as _, SystemClock};
@@ -129,6 +129,7 @@ pub fn spawn_housekeeping(storage: &PostgresStorage) -> JoinHandle<()> {
     let devices = storage.known_devices();
     let sessions = storage.sessions();
     let resets = storage.password_resets();
+    let access_tokens = storage.access_tokens();
     tokio::spawn(async move {
         let mut every = tokio::time::interval(HOUSEKEEPING_INTERVAL);
         // After a pause (a suspended machine), one run is enough.
@@ -170,6 +171,15 @@ pub fn spawn_housekeeping(storage: &PostgresStorage) -> JoinHandle<()> {
                 tracing::error!(
                     error.message = %error.message,
                     "forgetting ended password resets failed"
+                );
+            }
+            if let Err(error) = ForgetEndedAccessTokens::new(&access_tokens, &SystemClock)
+                .execute()
+                .await
+            {
+                tracing::error!(
+                    error.message = %error.message,
+                    "forgetting ended access tokens failed"
                 );
             }
         }

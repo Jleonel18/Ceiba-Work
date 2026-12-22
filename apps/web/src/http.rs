@@ -6,7 +6,8 @@
 //! browser sends on its own; the page never sees it.
 
 use ceiba_ui::gateway::{
-    AccountId, Gateway, GatewayError, IssuedResetCode, Me, Mode, MyOrganization, NewAccount,
+    AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, Gateway,
+    GatewayError, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount,
     NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, NotificationReason,
     OpenedProject, OrganizationId, OrganizationMember, OrganizationRole, PluginChoice, PluginInfo,
     ProjectEdit, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
@@ -23,6 +24,8 @@ use serde::{Deserialize, Serialize};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Request, RequestCredentials, RequestInit, Response};
+
+use crate::address;
 
 const API: &str = "/api/v1";
 
@@ -262,6 +265,35 @@ struct SessionBody {
     started_at: String,
     expires_at: String,
     current: bool,
+}
+
+#[derive(Deserialize)]
+struct AccessTokensBody {
+    on: bool,
+    tokens: Vec<AccessTokenBody>,
+}
+
+#[derive(Deserialize)]
+struct AccessTokenBody {
+    id: String,
+    name: String,
+    access: String,
+    status: String,
+    created_at: String,
+    expires_at: String,
+}
+
+#[derive(Deserialize)]
+struct NewAccessTokenBody {
+    token: String,
+    #[serde(flatten)]
+    info: AccessTokenBody,
+}
+
+#[derive(Serialize)]
+struct CreateAccessTokenBody<'a> {
+    name: &'a str,
+    access: &'static str,
 }
 
 #[derive(Deserialize)]
@@ -643,6 +675,37 @@ fn group(group: StatusGroup) -> &'static str {
     }
 }
 
+fn access_token(body: AccessTokenBody) -> Result<AccessTokenInfo, GatewayError> {
+    Ok(AccessTokenInfo {
+        access: match body.access.as_str() {
+            "read" => AccessLevel::Read,
+            "write" => AccessLevel::Write,
+            _ => return Err(unreadable()),
+        },
+        status: match body.status.as_str() {
+            "active" => AccessTokenStatus::Active,
+            "password_changed" => AccessTokenStatus::PasswordChanged,
+            "revoked" => AccessTokenStatus::Revoked,
+            "expired" => AccessTokenStatus::Expired,
+            _ => return Err(unreadable()),
+        },
+        id: body.id,
+        name: body.name,
+        created_at: body.created_at,
+        expires_at: body.expires_at,
+    })
+}
+
+/// Where an assistant connects (E14-7): the server of the API, which may not
+/// be the one of the page.
+fn assistant_address() -> String {
+    if API_ORIGIN.is_empty() {
+        api_url(&address::origin(), "/mcp")
+    } else {
+        api_url(API_ORIGIN, "/mcp")
+    }
+}
+
 fn organization_path(organization: &OrganizationId, rest: &str) -> String {
     format!("/organizations/{}{rest}", organization.0)
 }
@@ -848,6 +911,59 @@ impl Gateway for HttpGateway {
 
     async fn close_session(&self, session: &SessionId) -> Result<(), GatewayError> {
         let path = format!("/sessions/{}", session.0);
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn access_tokens(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<AccessTokens, GatewayError> {
+        let path = organization_path(organization, "/access-tokens");
+        fetch("GET", &path, None, |text| {
+            let body: AccessTokensBody = read(&text)?;
+            Ok(AccessTokens {
+                on: body.on,
+                address: assistant_address(),
+                tokens: body
+                    .tokens
+                    .into_iter()
+                    .map(access_token)
+                    .collect::<Result<_, _>>()?,
+            })
+        })
+        .await
+    }
+
+    async fn create_access_token(
+        &self,
+        organization: &OrganizationId,
+        name: &str,
+        access: AccessLevel,
+    ) -> Result<NewAccessToken, GatewayError> {
+        let body = write(&CreateAccessTokenBody {
+            name,
+            access: match access {
+                AccessLevel::Read => "read",
+                AccessLevel::Write => "write",
+            },
+        })?;
+        let path = organization_path(organization, "/access-tokens");
+        fetch("POST", &path, Some(body), |text| {
+            let body: NewAccessTokenBody = read(&text)?;
+            Ok(NewAccessToken {
+                token: body.token,
+                info: access_token(body.info)?,
+            })
+        })
+        .await
+    }
+
+    async fn revoke_access_token(
+        &self,
+        organization: &OrganizationId,
+        token: &str,
+    ) -> Result<(), GatewayError> {
+        let path = organization_path(organization, &format!("/access-tokens/{token}"));
         send("DELETE", &path, None).await.map(|_| ())
     }
 

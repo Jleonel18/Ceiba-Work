@@ -37,13 +37,22 @@ pub enum Plugin {
     Email,
     /// Branches, commits and pull requests on each issue (E12).
     GitHub,
+    /// The assistant of each person, such as Claude Code, works in their
+    /// projects (E14-7).
+    Mcp,
     /// Summaries and a chat over the projects (E14).
     Ai,
 }
 
 impl Plugin {
     /// Every plugin, in the order they are offered.
-    pub const ALL: [Self; 4] = [Self::Notifications, Self::Email, Self::GitHub, Self::Ai];
+    pub const ALL: [Self; 5] = [
+        Self::Notifications,
+        Self::Email,
+        Self::GitHub,
+        Self::Mcp,
+        Self::Ai,
+    ];
 
     /// The name it is stored and sent with. It never changes.
     pub fn id(self) -> &'static str {
@@ -51,6 +60,7 @@ impl Plugin {
             Self::Notifications => "notifications",
             Self::Email => "email",
             Self::GitHub => "github",
+            Self::Mcp => "mcp",
             Self::Ai => "ai",
         }
     }
@@ -63,7 +73,7 @@ impl Plugin {
     /// chosen all the same: the choice waits for it.
     pub fn is_ready(self) -> bool {
         match self {
-            Self::Notifications => true,
+            Self::Notifications | Self::Mcp => true,
             Self::Email | Self::GitHub | Self::Ai => false,
         }
     }
@@ -72,7 +82,7 @@ impl Plugin {
     pub fn is_for_teams(self) -> bool {
         match self {
             Self::Notifications | Self::Email => true,
-            Self::GitHub | Self::Ai => false,
+            Self::GitHub | Self::Mcp | Self::Ai => false,
         }
     }
 
@@ -81,7 +91,7 @@ impl Plugin {
     pub fn is_suggested_to_teams(self) -> bool {
         match self {
             Self::Notifications => true,
-            Self::Email | Self::GitHub | Self::Ai => false,
+            Self::Email | Self::GitHub | Self::Mcp | Self::Ai => false,
         }
     }
 
@@ -89,7 +99,16 @@ impl Plugin {
     pub fn needs(self) -> Option<Self> {
         match self {
             Self::Email => Some(Self::Notifications),
-            Self::Notifications | Self::GitHub | Self::Ai => None,
+            Self::Notifications | Self::GitHub | Self::Mcp | Self::Ai => None,
+        }
+    }
+
+    /// Whether it works only on a server: the desktop alone does not offer
+    /// it, because nobody can reach it from outside.
+    pub fn needs_server(self) -> bool {
+        match self {
+            Self::Mcp => true,
+            Self::Notifications | Self::Email | Self::GitHub | Self::Ai => false,
         }
     }
 }

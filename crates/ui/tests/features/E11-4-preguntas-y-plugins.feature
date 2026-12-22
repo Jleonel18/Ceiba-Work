@@ -15,7 +15,7 @@ Característica: Las preguntas para empezar y la página «Plugins»
     Cuando abre Mis proyectos
     Entonces ve la pregunta de cómo usará Ceiba
     Cuando responde «En equipo»
-    Entonces ve los plugins "notifications, email, github, ai" con "notifications" marcado
+    Entonces ve los plugins "notifications, email, github, mcp, ai" con "notifications" marcado
     Cuando marca el plugin "github"
     Y sigue con los datos
     Entonces ve la pantalla para fundar la organización
@@ -28,7 +28,7 @@ Característica: Las preguntas para empezar y la página «Plugins»
     Dado un servidor sin organización
     Cuando abre Mis proyectos
     Y responde «Solo para mí»
-    Entonces ve los plugins "github, ai" sin ninguno marcado
+    Entonces ve los plugins "github, mcp, ai" sin ninguno marcado
     Cuando sigue con los datos
     Y escribe la organización "Mi taller", el nombre de usuario "ana", el correo "ana@ejemplo.mx" y la contraseña "Ceiba-2026!"
     Y pulsa «Crear la organización»
@@ -40,9 +40,9 @@ Característica: Las preguntas para empezar y la página «Plugins»
     Y responde «En equipo»
     Y quita el plugin "notifications"
     Y marca el plugin "email"
-    Entonces ve los plugins "notifications, email, github, ai" con "notifications, email" marcado
+    Entonces ve los plugins "notifications, email, github, mcp, ai" con "notifications, email" marcado
     Cuando quita el plugin "notifications"
-    Entonces ve los plugins "notifications, email, github, ai" sin ninguno marcado
+    Entonces ve los plugins "notifications, email, github, mcp, ai" sin ninguno marcado
 
   Escenario: Se puede volver atrás sin perder lo respondido ni lo escrito
     Dado un servidor sin organización
@@ -52,7 +52,7 @@ Característica: Las preguntas para empezar y la página «Plugins»
     Y sigue con los datos
     Y escribe la organización "Taller Norte", el nombre de usuario "lucia.m", el correo "lucia@tallernorte.mx" y la contraseña "Ceiba-2026!"
     Y vuelve atrás
-    Entonces ve los plugins "notifications, email, github, ai" con "notifications, ai" marcado
+    Entonces ve los plugins "notifications, email, github, mcp, ai" con "notifications, ai" marcado
     Cuando sigue con los datos
     Entonces lo escrito sigue en el formulario
     Cuando vuelve atrás
@@ -66,7 +66,7 @@ Característica: Las preguntas para empezar y la página «Plugins»
     Y responde «En equipo»
     Entonces ve que no se pudo leer la lista de plugins
     Cuando reintenta leer los plugins
-    Entonces ve los plugins "notifications, email, github, ai" con "notifications" marcado
+    Entonces ve los plugins "notifications, email, github, mcp, ai" con "notifications" marcado
 
   Escenario: Si la elección no se guarda, se entra igual y se dice
     Dado un servidor sin organización
@@ -126,7 +126,7 @@ Característica: Las preguntas para empezar y la página «Plugins»
     Y que "lucia.m" es owner y ya inició sesión en el navegador
     Y que la organización eligió el uso "team" con los plugins "notifications"
     Cuando abre la página Plugins
-    Entonces ve los plugins "notifications, email, github, ai" con "notifications" marcado
+    Entonces ve los plugins "notifications, email, github, mcp, ai" con "notifications" marcado
     Y no hay cambios que guardar
     Cuando marca el plugin "email"
     Y guarda los plugins
@@ -151,7 +151,7 @@ Característica: Las preguntas para empezar y la página «Plugins»
     Y que la organización eligió el uso "team" con los plugins "notifications, github"
     Cuando abre la página Plugins
     Y responde «Solo para mí»
-    Entonces ve los plugins "github, ai" con "github" marcado
+    Entonces ve los plugins "github, mcp, ai" con "github" marcado
 
   Escenario: Si alguien la cambió mientras tanto, se ve lo que hay ahora
     Dado la organización "Taller Norte"
@@ -162,7 +162,7 @@ Característica: Las preguntas para empezar y la página «Plugins»
     Y otra persona elige el uso "team" con los plugins "github"
     Y guarda los plugins
     Entonces ve el aviso de que los plugins cambiaron mientras tanto
-    Y ve los plugins "notifications, email, github, ai" con "github" marcado
+    Y ve los plugins "notifications, email, github, mcp, ai" con "github" marcado
 
   Escenario: Un miembro no tiene página Plugins
     Dado la organización "Taller Norte"

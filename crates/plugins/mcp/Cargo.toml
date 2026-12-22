@@ -1,0 +1,25 @@
+[package]
+name = "ceiba-mcp"
+description = "MCP plugin: lets a person's AI assistant work with their projects."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+ceiba-kernel.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+ceiba-kernel = { workspace = true, features = ["testing"] }
+cucumber.workspace = true
+futures.workspace = true
+
+[[test]]
+name = "bdd"
+path = "tests/bdd/main.rs"
+harness = false

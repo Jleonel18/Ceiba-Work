@@ -1,5 +1,6 @@
 //! PostgreSQL: the storage of the server, self-hosted or in the cloud.
 
+mod access_token;
 mod account;
 mod backup;
 mod event_inbox;
@@ -26,6 +27,7 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgPool, Row as _};
 use time::OffsetDateTime;
 
+pub use access_token::PostgresAccessTokenRepository;
 pub use account::PostgresAccountRepository;
 pub use backup::{BackupError, BackupSummary, check_backup};
 pub use event_inbox::PostgresEventInbox;
@@ -142,6 +144,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
     (
         36,
         include_str!("../../rollbacks/postgres/0036_notification.sql"),
+    ),
+    (
+        37,
+        include_str!("../../rollbacks/postgres/0037_access_token.sql"),
     ),
 ];
 
@@ -347,6 +353,11 @@ impl PostgresStorage {
     /// The notifications of the bell (E9-1).
     pub fn notifications(&self) -> PostgresNotificationRepository {
         PostgresNotificationRepository::new(self.pool.clone())
+    }
+
+    /// The personal tokens (E1-12).
+    pub fn access_tokens(&self) -> PostgresAccessTokenRepository {
+        PostgresAccessTokenRepository::new(self.pool.clone())
     }
 
     pub fn sessions(&self) -> PostgresSessionRepository {

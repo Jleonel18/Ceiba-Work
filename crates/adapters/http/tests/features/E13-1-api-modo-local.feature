@@ -69,6 +69,9 @@ Característica: La API dentro del escritorio, en modo local
       | POST /organizations/{org}/projects/join                           |
       | GET /organizations/{org}/projects/{LOC}/members                   |
       | GET /organizations/{org}/projects/{LOC}/code                      |
+      | POST /mcp                                                         |
+      | GET /organizations/{org}/access-tokens                            |
+      | POST /organizations/{org}/access-tokens                           |
 
   Escenario: El recorrido del MVP funciona en modo local
     Dado que la aplicación abrió el espacio de trabajo local como "ana" con la organización "Mi trabajo"

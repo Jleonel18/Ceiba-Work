@@ -1431,6 +1431,40 @@ dialog .field .help {
   gap: 8px;
   flex-wrap: wrap;
 }
+/* how to connect an assistant with a new token (E14-7) */
+.codebox.connect {
+  max-width: 720px;
+  margin-bottom: 24px;
+}
+.connect code {
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.connect .command {
+  display: block;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--panel);
+}
+.connect .command:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.connect dl {
+  display: grid;
+  gap: 4px;
+}
+.connect dd {
+  margin: 0 0 8px;
+}
+.table.tokens {
+  margin-bottom: 24px;
+}
+.table.tokens tbody th {
+  padding-block: 12px;
+}
 .btn.small {
   padding: 7px 10px;
   font-size: 14px;
@@ -1500,6 +1534,16 @@ dialog .field .help {
 .formcard .field .err,
 .formcard .field .help {
   margin-top: 0;
+}
+.formcard fieldset.field {
+  border: 0;
+  padding: 0;
+  margin-inline: 0;
+  min-width: 0;
+}
+.formcard legend {
+  padding: 0;
+  margin-bottom: 8px;
 }
 .formcard .foot {
   display: flex;

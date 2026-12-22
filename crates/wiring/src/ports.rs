@@ -5,15 +5,15 @@ use std::fmt;
 use std::sync::Arc;
 
 use ceiba_http::{
-    IdentityPorts, IssuePorts, NotificationPorts, PlanningPorts, PluginPorts, ProjectPorts,
-    WorkflowPorts,
+    IdentityPorts, IssuePorts, McpPorts, NotificationPorts, PlanningPorts, PluginPorts,
+    ProjectPorts, WorkflowPorts,
 };
 use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublisher, StorageError};
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
-    IdentityOrganizationAccess, IssuesStatusRetirement, NotificationsCore, PlanningSprints,
-    ProjectsIssueAccess, ProjectsPlanningAccess, ProjectsWorkflowAccess, WorkflowInitialStatus,
-    WorkflowStatuses,
+    IdentityOrganizationAccess, IssuesStatusRetirement, McpCore, NotificationsCore,
+    PlanningSprints, ProjectsIssueAccess, ProjectsPlanningAccess, ProjectsWorkflowAccess,
+    WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssuesEventPublisher, StorageError as IssuesStorageError,
@@ -163,6 +163,44 @@ pub(crate) fn notifications_core<E: Engine>(
     }
 }
 
+/// What the MCP plugin asks of the modules, for one engine.
+pub type EngineMcpCore<E> = McpCore<
+    <E as Engine>::Accounts,
+    <E as Engine>::Projects,
+    IdentityOrganizationAccess<<E as Engine>::Accounts, <E as Engine>::Organizations>,
+    <E as Engine>::Workflows,
+    <E as Engine>::Sprints,
+    <E as Engine>::Issues,
+    <E as Engine>::PluginChoices,
+    DeliveryWaker,
+    SystemClock,
+    UuidV7Generator<SystemClock>,
+>;
+
+/// `asking` answers the questions about who may write, as in [`Ports::new`].
+fn mcp_core<E: Engine>(storage: &E, asking: &E, events: DeliveryWaker) -> EngineMcpCore<E> {
+    let organizations =
+        |engine: &E| IdentityOrganizationAccess::new(engine.accounts(), engine.organizations());
+    McpCore {
+        accounts: storage.accounts(),
+        projects: storage.projects(),
+        organizations: organizations(storage),
+        workflows: storage.workflows(),
+        workflow_access: ProjectsWorkflowAccess::new(storage.projects(), organizations(storage)),
+        sprints: storage.sprints(),
+        planning_access: ProjectsPlanningAccess::new(storage.projects(), organizations(storage)),
+        issues: storage.issues(),
+        issue_access: ProjectsIssueAccess::new(asking.projects(), organizations(asking)),
+        initial_status: WorkflowInitialStatus::new(storage.workflows()),
+        statuses: WorkflowStatuses::new(storage.workflows()),
+        issue_sprints: PlanningSprints::new(storage.sprints()),
+        choices: storage.plugin_choices(),
+        events,
+        clock: SystemClock,
+        ids: UuidV7Generator::new(SystemClock),
+    }
+}
+
 /// The implementations of the ports for one storage engine, together with
 /// Argon2id, the random source of the system and its clock.
 pub struct Ports<E: Engine> {
@@ -172,6 +210,7 @@ pub struct Ports<E: Engine> {
     password_resets: E::PasswordResets,
     login_attempts: E::LoginAttempts,
     known_devices: E::KnownDevices,
+    access_tokens: E::AccessTokens,
     projects: E::Projects,
     access: IdentityOrganizationAccess<E::Accounts, E::Organizations>,
     workflows: E::Workflows,
@@ -191,6 +230,7 @@ pub struct Ports<E: Engine> {
     plugin_choices: E::PluginChoices,
     notifications: E::Notifications,
     notifications_core: EngineNotificationsCore<E>,
+    mcp_core: EngineMcpCore<E>,
     initial_status: WorkflowInitialStatus<E::Workflows>,
     workflow_status: WorkflowStatuses<E::Workflows>,
     issue_sprints: PlanningSprints<E::Sprints>,
@@ -230,6 +270,7 @@ impl<E: Engine> Ports<E> {
             password_resets: storage.password_resets(),
             login_attempts: storage.login_attempts(),
             known_devices: storage.known_devices(),
+            access_tokens: storage.access_tokens(),
             projects: storage.projects(),
             access: IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
             workflows: storage.workflows(),
@@ -255,6 +296,7 @@ impl<E: Engine> Ports<E> {
             plugin_choices: storage.plugin_choices(),
             notifications: storage.notifications(),
             notifications_core: notifications_core(storage, waker.clone()),
+            mcp_core: mcp_core(storage, &asking, waker.clone()),
             initial_status: WorkflowInitialStatus::new(storage.workflows()),
             workflow_status: WorkflowStatuses::new(storage.workflows()),
             issue_sprints: PlanningSprints::new(storage.sprints()),
@@ -279,6 +321,7 @@ impl<E: Engine> IdentityPorts for Ports<E> {
     type PasswordResets = E::PasswordResets;
     type LoginAttempts = E::LoginAttempts;
     type KnownDevices = E::KnownDevices;
+    type AccessTokens = E::AccessTokens;
     type Hasher = YieldingPasswordHasher<Argon2idPasswordHasher>;
     type Tokens = RandomSessionTokens;
     type TeamCodes = RandomTeamCodeGenerator;
@@ -307,6 +350,9 @@ impl<E: Engine> IdentityPorts for Ports<E> {
     }
     fn known_devices(&self) -> &Self::KnownDevices {
         &self.known_devices
+    }
+    fn access_tokens(&self) -> &Self::AccessTokens {
+        &self.access_tokens
     }
     fn hasher(&self) -> &Self::Hasher {
         &self.hasher
@@ -443,5 +489,13 @@ impl<E: Engine> NotificationPorts for Ports<E> {
     }
     fn notifications_core(&self) -> &Self::NotificationsCore {
         &self.notifications_core
+    }
+}
+
+impl<E: Engine> McpPorts for Ports<E> {
+    type McpCore = EngineMcpCore<E>;
+
+    fn mcp_core(&self) -> &Self::McpCore {
+        &self.mcp_core
     }
 }

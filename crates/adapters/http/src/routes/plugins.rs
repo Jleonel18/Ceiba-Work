@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::ApiError;
 use crate::error_mapping;
 use crate::json::{JsonBody, PathParams};
-use crate::ports::PluginPorts;
+use crate::ports::{IdentityPorts, PluginPorts};
 use crate::session::{self, Actor};
 use crate::state::AppState;
 use crate::wire;
@@ -31,11 +31,15 @@ struct PluginResponse {
     needs: Option<&'static str>,
 }
 
-/// `GET /plugins`: every plugin of Ceiba, in the order they are offered. No
-/// session: the first person chooses before having an account.
-pub(crate) async fn catalogue() -> Json<CatalogueResponse> {
+/// `GET /plugins`: every plugin of Ceiba, in the order they are offered; in
+/// local mode, without those that need a server. No session: the first
+/// person chooses before having an account.
+pub(crate) async fn catalogue<P: IdentityPorts>(
+    State(state): State<AppState<P>>,
+) -> Json<CatalogueResponse> {
     let plugins = Plugin::ALL
         .into_iter()
+        .filter(|plugin| !(state.config.local_mode && plugin.needs_server()))
         .map(|plugin| PluginResponse {
             id: plugin.id(),
             ready: plugin.is_ready(),

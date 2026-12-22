@@ -33,7 +33,7 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S9 · What daily use needs** (D68): E2-3, E2-4 and E13-4 (done): change and delete a project, daily backups that can be restored, and HTTPS with a server that starts again by itself. The desktop has its own backups (D70).
 
-**S10 · Plugins, little by little** (D71): E11-4 (done): the questions to begin and the page «Plugins». E9-1 and E9-2 (done): the notifications plugin (D72); telling about attachments comes with them (E4-6). Then the rest of the plugins, one by one.
+**S10 · Plugins, little by little** (D71): E11-4 (done): the questions to begin and the page «Plugins». E9-1 and E9-2 (done): the notifications plugin (D72); telling about attachments comes with them (E4-6). E1-12 and E14-7 (done): connecting an AI assistant over MCP, with personal tokens (D73). Then the rest of the plugins, one by one.
 
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
@@ -54,6 +54,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | E1-9  | —      | (Last of E1, once the public API exists) As the **organization's owner or an admin**, I want to create service accounts with API tokens so that agents and external applications can enter my organization with limited permissions. It belongs to the core because it is authentication; the agents and applications that use the token are plug-ins (E14-5, E16).                                        |      |
 | E1-10 | —      | As a **user**, I want to deactivate my own account across the whole server and be able to reactivate it with my username and password; if I am the owner of an organization, I first have to transfer ownership.                                                                                                                                                                                           |      |
 | E1-11 | S3     | As the **system**, I want to limit sign-in attempts —per account, with waits that grow after 5 failures in a row, and per source address— and how many passwords are checked at once, so that nobody guesses passwords by brute force or brings the server down; and so that someone who already signed in from a device can keep signing in from it even if someone fails on purpose with their username. | ✅   |
+| E1-12 | S10    | As a **member**, I want to create personal tokens that only let see or also change, and to revoke them, so that an application acts as me without my password.                                                                                                                                                                                                                                             | ✅  |
 
 ### E2 · Projects
 
@@ -214,6 +215,7 @@ They will be the first plugin, together with the least of E11 (D69).
 | E14-4 | —      | As a **member**, I want a chat built into the application, connected to the AI model, to ask questions about the project.                                                |      |
 | E14-5 | —      | As an **external AI agent**, I want to sign in with a service account's token (E1-9) to have observability only of the assigned projects.                                |      |
 | E14-6 | —      | (Future) As the **organization's owner or an admin**, I want to subscribe to Ceiba's AI service instead of bringing our own API key.                                     |      |
+| E14-7 | S10    | As a **member**, I want to connect my AI assistant (such as Claude Code) over MCP so that it reads, creates, edits, moves and comments on issues with my permissions.    | ✅   |
 
 ### E15 · Email
 

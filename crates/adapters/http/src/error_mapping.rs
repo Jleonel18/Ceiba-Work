@@ -15,13 +15,15 @@
 use axum::http::StatusCode;
 use ceiba_identity::application::ports::{SecurityError, StorageError};
 use ceiba_identity::application::{
-    AuthenticateError, ChangePasswordError, CompletePasswordResetError, ExpelMemberError,
-    FoundOrganizationError, IssuePasswordResetError, ListMembersError, LogInError, LogOutError,
-    OpenLocalWorkspaceError, ReadmitMemberError, RegenerateTeamCodeError,
-    RegisterWithTeamCodeError, ViewTeamCodeError,
+    AuthenticateAccessTokenError, AuthenticateError, ChangePasswordError,
+    CompletePasswordResetError, CreateAccessTokenError, ExpelMemberError, FoundOrganizationError,
+    IssuePasswordResetError, ListMembersError, LogInError, LogOutError, OpenLocalWorkspaceError,
+    ReadmitMemberError, RegenerateTeamCodeError, RegisterWithTeamCodeError, RevokeAccessTokenError,
+    ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
-    EmailViolation, OrganizationNameViolation, PasswordPolicyViolation, UsernameViolation,
+    EmailViolation, InvalidAccessTokenName, OrganizationNameViolation, PasswordPolicyViolation,
+    UsernameViolation,
 };
 use ceiba_issues::application::ports::StorageError as IssueStorageError;
 use ceiba_issues::application::{
@@ -33,6 +35,7 @@ use ceiba_issues::domain::{
     CommentViolation, DateViolation, IssueViolation, LabelViolation, TitleViolation,
 };
 use ceiba_kernel::Timestamp;
+use ceiba_mcp::application::ServeError;
 use ceiba_notifications::application::BellError;
 use ceiba_planning::application::ports::StorageError as PlanningStorageError;
 use ceiba_planning::application::{
@@ -1000,6 +1003,55 @@ impl From<ChoosePluginsError> for ApiError {
             ChoosePluginsError::NotAllowed => Self::not_allowed(),
             ChoosePluginsError::ChangedMeanwhile => changed_meanwhile(),
             ChoosePluginsError::Storage(error) => error.into(),
+        }
+    }
+}
+
+pub(crate) fn unknown_access_level() -> ApiError {
+    unprocessable("access_level_unknown")
+}
+
+pub(crate) fn access_token_not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "access_token_not_found")
+}
+
+impl From<CreateAccessTokenError> for ApiError {
+    fn from(error: CreateAccessTokenError) -> Self {
+        match error {
+            CreateAccessTokenError::NotAllowed => Self::not_allowed(),
+            CreateAccessTokenError::Name(InvalidAccessTokenName) => {
+                unprocessable("access_token_name_invalid")
+            }
+            CreateAccessTokenError::Security(error) => error.into(),
+            CreateAccessTokenError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<RevokeAccessTokenError> for ApiError {
+    fn from(error: RevokeAccessTokenError) -> Self {
+        match error {
+            RevokeAccessTokenError::NotYourToken => access_token_not_found(),
+            RevokeAccessTokenError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<AuthenticateAccessTokenError> for ApiError {
+    fn from(error: AuthenticateAccessTokenError) -> Self {
+        match error {
+            AuthenticateAccessTokenError::InvalidToken => Self::invalid_access_token(),
+            AuthenticateAccessTokenError::Storage(error) => error.into(),
+        }
+    }
+}
+
+/// The organization does not use the MCP plugin (E14-7).
+impl From<ServeError> for ApiError {
+    fn from(error: ServeError) -> Self {
+        match error {
+            ServeError::NotChosen => Self::new(StatusCode::FORBIDDEN, "plugin_not_chosen"),
+            ServeError::Storage(error) => Self::internal(format!("storage: {}", error.message)),
         }
     }
 }

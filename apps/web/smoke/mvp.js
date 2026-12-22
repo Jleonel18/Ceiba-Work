@@ -239,7 +239,7 @@ async function walk(browser, pass) {
     const boxes = page.locator('.plugin input');
     await boxes.first().waitFor();
     check(same(await boxes.evaluateAll((all) => all.map((box) => [box.name, box.checked])),
-      [['notifications', true], ['email', false], ['github', false], ['ai', false]]), `${tag}: a team gets notifications ticked`);
+      [['notifications', true], ['email', false], ['github', false], ['mcp', false], ['ai', false]]), `${tag}: a team gets notifications ticked`);
     await page.locator('.plugin input[name=github]').check();
     await noSideways(page, `${tag} plugins`);
     await shot(page, '00-questions-plugins');

@@ -9,7 +9,7 @@ Característica: Elegir los plugins por la API
     Dado un servidor recién instalado
     Cuando "ana" pide el catálogo de plugins
     Entonces el servidor responde 200
-    Y el catálogo ofrece "notifications, email, github, ai" en ese orden
+    Y el catálogo ofrece "notifications, email, github, mcp, ai" en ese orden
     Y en el catálogo "email" necesita "notifications"
 
   Escenario: Quien funda elige los plugins y los vuelve a ver
@@ -52,7 +52,9 @@ Característica: Elegir los plugins por la API
   @E13-1
   Escenario: En modo local también se eligen
     Dado una API en modo local recién instalada
-    Y que la aplicación abrió el espacio de trabajo local como "ana" con la organización "Mi trabajo"
+    Cuando "ana" pide el catálogo de plugins
+    Entonces el catálogo ofrece "notifications, email, github, ai" en ese orden
+    Dado que la aplicación abrió el espacio de trabajo local como "ana" con la organización "Mi trabajo"
     Cuando la aplicación elige el uso "personal" con los plugins "ai" sobre la revisión 0
     Entonces el servidor responde 200
     Y la respuesta trae el uso "personal", los plugins "ai" y la revisión 1

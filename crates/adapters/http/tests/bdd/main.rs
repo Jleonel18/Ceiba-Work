@@ -12,6 +12,7 @@ mod comments;
 mod health;
 mod local;
 mod logs;
+mod mcp;
 mod metrics;
 mod mvp;
 mod notifications;
@@ -78,6 +79,13 @@ impl Browser {
     }
 }
 
+/// A personal token (E1-12), as the API gave it.
+#[derive(Debug)]
+pub struct AccessToken {
+    pub id: String,
+    pub token: String,
+}
+
 /// What the server answered to one request.
 #[derive(Debug, Clone)]
 pub struct Answer {
@@ -127,6 +135,8 @@ pub struct HttpWorld {
     /// The identifier the API gave each sprint the scenario created, by
     /// name (E6-1).
     pub sprint_ids: HashMap<String, String>,
+    /// The personal tokens the scenario created, by name (E1-12).
+    pub access_tokens: HashMap<String, AccessToken>,
     /// The identifiers of the history entries of the pages read so far
     /// (E4-7, D50).
     pub history_seen: Vec<String>,
@@ -173,6 +183,7 @@ impl HttpWorld {
             issue_ids: HashMap::new(),
             ranks: HashMap::new(),
             sprint_ids: HashMap::new(),
+            access_tokens: HashMap::new(),
             history_seen: Vec::new(),
         }
     }

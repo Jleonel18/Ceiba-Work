@@ -155,6 +155,31 @@ pub(crate) fn event_row(event: &IdentityEvent) -> EventRow {
             "session_id": session_id.as_id().to_string(),
             "account_id": account_id.as_id().to_string(),
         }),
+        // Never the token nor its hash.
+        IdentityEvent::AccessTokenCreated {
+            token_id,
+            account_id,
+            organization_id,
+            access,
+            expires_at,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "token_id": token_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+            "organization_id": organization_id.as_id().to_string(),
+            "access": access.id(),
+            "expires_at": expires_at.to_string(),
+        }),
+        IdentityEvent::AccessTokenRevoked {
+            token_id,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "token_id": token_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+        }),
         // Never the device's mark nor its hash.
         IdentityEvent::KnownDeviceAdded {
             device_id,

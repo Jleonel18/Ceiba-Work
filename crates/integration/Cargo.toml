@@ -13,6 +13,7 @@ workspace = true
 ceiba-identity.workspace = true
 ceiba-issues.workspace = true
 ceiba-kernel.workspace = true
+ceiba-mcp.workspace = true
 ceiba-notifications.workspace = true
 ceiba-planning.workspace = true
 ceiba-plugins.workspace = true

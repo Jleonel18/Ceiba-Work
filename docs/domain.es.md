@@ -92,7 +92,8 @@ Esta tabla está en un único sitio, `Role::allows(ProjectAction)`, con una fila
 - **`LoginAttempts`** — fallos seguidos de inicio de sesión de un nombre de usuario, tenga o no cuenta (E1-11). Cada intento se cuenta antes de comprobar la contraseña; tras 5 hay que esperar 1 minuto, el doble con cada fallo más, hasta 15 minutos; entrar bien o una hora sin intentos lo pone a cero. Nunca es permanente y no emite eventos (D28).
 - **`KnownDevice`** — dispositivo desde el que una cuenta entró bien (E1-11). Recibe una marca secreta de la que solo se guarda el hash. Los intentos que la traen, si es de esa misma cuenta y no ha vencido, se cuentan en el contador propio del dispositivo con las mismas reglas que `LoginAttempts`, así que los fallos anónimos no lo hacen esperar. La marca nunca sirve para entrar sin contraseña. Vence tras un año sin usarse; cada cuenta guarda como mucho 20 y sale el usado hace más tiempo. Cambiar la contraseña olvida los de la cuenta menos aquel desde el que se cambia, y elegir una con un código de un solo uso los olvida todos (D28).
 - **`TeamCode`** — código de registro de una organización, que su equipo comparte para que solo entre quien lo tiene. Se genera al fundar la organización; quien entra con él lo hace como `Member`. Es único en el servidor y solo vale en el servidor que lo generó. Son 12 caracteres en tres grupos (`K7QM-2XRD-9TFA`), sin letras ni cifras que se confundan. El owner y los admins pueden verlo siempre para copiarlo y compartirlo; por eso se guarda legible, no como hash. Regenerarlo invalida el anterior.
-- **`ApiToken`** — pertenece a una cuenta (normalmente de servicio) y hereda como máximo sus permisos.
+- **`AccessToken`** — token personal con el que una aplicación actúa como una persona en una organización (E1-12, D73). Tiene un nombre (de 1 a 60 caracteres, en una línea) y un `AccessLevel`: `Read` o `Write`; nunca permite más que la persona. Dura un año y deja de valer al revocarlo, al cambiar la contraseña y mientras la persona esté expulsada. Solo se guarda su hash.
+- **`ApiToken`** — token de una cuenta de servicio (E1-9, previsto); hereda como máximo sus permisos.
 
 ### projects
 
@@ -154,7 +155,7 @@ Esta tabla está en un único sitio, `Role::allows(ProjectAction)`, con una fila
 
 - **`PluginChoice`** — una por organización: para qué usa Ceiba (`WorkspaceUse`: `Personal` o `Team`) y los plugins que eligió (`Selection`), con su revisión (E11-4, D71). Una organización que nunca respondió no tiene ninguna.
 - **`Selection`** — un plugin que necesita otro solo se elige con él (el correo necesita los avisos), y los de equipo no se eligen para uso personal.
-- **`Plugin`** — el catálogo: `Notifications`, `Email`, `GitHub` y `Ai`. Si está listo depende de la versión, no de la elección.
+- **`Plugin`** — el catálogo: `Notifications`, `Email`, `GitHub`, `Mcp` y `Ai`. Si está listo depende de la versión, no de la elección.
 
 ### notifications
 
@@ -165,6 +166,13 @@ El primer plugin, en `crates/plugins/notifications`, no un módulo del núcleo (
 - **Observar solo** — quien crea la tarea, el asignado y quien comenta pasan a observarla (E4-7); una mención no.
 - Los avisos y marcarlos como leídos no emiten eventos de dominio: salen de uno, y leerlos es privado de cada persona.
 - La campana es el canal propio. El correo es un canal que aporta un plugin y solo se usa si la cuenta tiene correo.
+
+### mcp
+
+El segundo plugin, en `crates/plugins/mcp` (E14-7, D73): la puerta por la que entra el asistente de una persona con un `AccessToken`. No guarda nada.
+
+- **Herramienta** — algo que el asistente puede pedir, con su permiso: leer o cambiar. Cada una es un caso de uso de Ceiba con los permisos de la persona; ninguna borra.
+- Con un token `Read` solo existen las herramientas de lectura.
 
 ### insights
 
@@ -417,12 +425,12 @@ classDiagram
 
 ## Eventos de dominio principales
 
-`AccountRegistered`, `OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordChanged`, `PasswordResetIssued`, `PasswordResetCompleted`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `KnownDeviceAdded`, `KnownDeviceForgotten`, `ProjectCreated`, `ProjectEdited`, `ProjectDeleted`, `PluginsChosen`, `MemberAdded`, `MemberRoleChanged`, `MemberRemoved`, `ProjectCodeRegenerated`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `IssueWatched`, `IssueUnwatched`, `WorklogAdded`, `AttachmentAdded`, `SprintCreated`, `SprintEdited`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
+`AccountRegistered`, `OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordChanged`, `PasswordResetIssued`, `PasswordResetCompleted`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `AccessTokenCreated`, `AccessTokenRevoked`, `KnownDeviceAdded`, `KnownDeviceForgotten`, `ProjectCreated`, `ProjectEdited`, `ProjectDeleted`, `PluginsChosen`, `MemberAdded`, `MemberRoleChanged`, `MemberRemoved`, `ProjectCodeRegenerated`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `IssueWatched`, `IssueUnwatched`, `WorklogAdded`, `AttachmentAdded`, `SprintCreated`, `SprintEdited`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
 
 Los eventos de proyecto llevan actor, proyecto, momento y, si aplica, la tarea. `IssueCreated` lleva además la organización, el número y la clave de la tarea, su tipo, su título, el estado inicial y el padre si tiene, pero no la descripción (D40); su actor (`account_id`) es quien la creó y queda como informante. `ProjectCreated` lleva además la organización, la clave, el nombre, la plantilla y el idioma en que se creó (D37); su actor (`account_id`) es quien lo creó y queda como admin. `ProjectEdited` lleva la clave anterior y la clave, el nombre y la descripción nuevos, con el actor en `edited_by`; `ProjectDeleted`, la organización, la clave y el nombre que tenía, con el actor en `deleted_by` (D68). En `MemberAdded`, `MemberRoleChanged` y `MemberRemoved`, `account_id` es la cuenta afectada y el actor va en `added_by`, `changed_by` o `removed_by`, como en `MemberExpelled`; los dos primeros llevan además el papel. `MemberRoleChanged` lo emite un admin que cambia el papel de un miembro (E3-2), o la sucesión del owner. Cuando los provoca una expulsión de la organización, su actor es quien expulsó (D25). Los eventos de identidad se refieren a una cuenta: llevan `account_id` y momento, y no llevan proyecto; los que ocurren dentro de una organización (`OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordResetIssued`) llevan además `organization_id`. Ninguno lleva el código del equipo, ni el anterior ni el nuevo. En `TeamCodeRegenerated`, `account_id` es quien lo regeneró. `CommentAdded` lleva además el identificador del comentario, pero no su cuerpo (D49). `IssueWatched` y `IssueUnwatched` llevan la organización, el proyecto, la tarea y la cuenta que cambia su preferencia; esta no pertenece al historial de cambios de la tarea (D50). `SprintCreated` y `SprintEdited` llevan `event_id`, `organization_id`, `project_id`, `sprint_id`, `name`, `start_date`, `end_date`, `account_id` y `occurred_at`; `SprintEdited` lleva también `revision`. `SprintStarted` lleva esos campos y la revisión resultante. `SprintClosed` lleva además la revisión, el nombre y `move_to` (D56). Ninguno incluye el objetivo (E6-1, E6-2, E6-3, D52, D53, D56). Los consumen notificaciones, actividad e informes, automatización, tiempo real y los plugins.
 
 ## Pendiente de definir
 
 - Detalle de la gramática JQL y sus palabras clave en español.
-- Alcances concretos de los tokens de API.
+- Alcances concretos de los tokens de las cuentas de servicio.
 - Contrato de la API pública y de los webhooks salientes para la suite Ceiba y terceros (E16-2, E16-3).

@@ -33,7 +33,7 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S9 · Lo que pide el uso diario** (D68): E2-3, E2-4 y E13-4 (hechas): cambiar y borrar un proyecto, copias diarias que se pueden restaurar, y HTTPS con un servidor que vuelve a arrancar solo. El escritorio tiene sus propias copias (D70).
 
-**S10 · Plugins, poco a poco** (D71): E11-4 (hecha): las preguntas al empezar y la página «Plugins». E9-1 y E9-2 (hechas): el plugin de avisos (D72); avisar de adjuntos llega con ellos (E4-6). Después, los demás plugins, uno a uno.
+**S10 · Plugins, poco a poco** (D71): E11-4 (hecha): las preguntas al empezar y la página «Plugins». E9-1 y E9-2 (hechas): el plugin de avisos (D72); avisar de adjuntos llega con ellos (E4-6). E1-12 y E14-7 (hechas): conectar un asistente de IA por MCP, con tokens personales (D73). Después, los demás plugins, uno a uno.
 
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
@@ -54,6 +54,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E1-9  | —      | (Última de E1, cuando exista la API pública) Como **owner o admin de la organización**, quiero crear cuentas de servicio con tokens de API para que agentes y aplicaciones externas entren en mi organización con permisos limitados. Es del núcleo porque es autenticación; los agentes y aplicaciones que usan el token son plug-ins (E14-5, E16).                                                       |       |
 | E1-10 | —      | Como **usuario**, quiero desactivar mi propia cuenta en todo el servidor y poder reactivarla con mi nombre de usuario y mi contraseña; si soy owner de una organización, antes tengo que transferir la propiedad.                                                                                                                                                                                          |       |
 | E1-11 | S3     | Como **sistema**, quiero limitar los intentos de inicio de sesión —por cuenta, con esperas que crecen tras 5 fallos seguidos, y por dirección de origen— y cuántas contraseñas se comprueban a la vez, para que nadie adivine contraseñas a fuerza de probar ni tumbe el servidor; y que quien ya entró desde un dispositivo siga pudiendo entrar desde él aunque alguien falle a propósito con su nombre. | ✅    |
+| E1-12 | S10    | Como **miembro**, quiero crear tokens personales que solo dejen ver o también cambiar, y revocarlos, para que una aplicación actúe como yo sin darle mi contraseña.                                                                                                                                                                                                                                        | ✅   |
 
 ### E2 · Proyectos
 
@@ -214,6 +215,7 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 | E14-4 | —      | Como **miembro**, quiero un chat integrado en la aplicación, conectado al modelo de IA, para preguntar cosas referentes al proyecto.                                              |       |
 | E14-5 | —      | Como **agente de IA externo**, quiero entrar con el token de una cuenta de servicio (E1-9) para tener observabilidad solo de los proyectos asignados.                             |       |
 | E14-6 | —      | (Futuro) Como **owner o admin de la organización**, quiero contratar el servicio de IA de Ceiba en lugar de traer nuestra propia API Key.                                         |       |
+| E14-7 | S10    | Como **miembro**, quiero conectar mi asistente de IA (como Claude Code) por MCP para que lea, cree, edite, mueva y comente tareas con mis permisos.                               | ✅    |
 
 ### E15 · Correo
 
