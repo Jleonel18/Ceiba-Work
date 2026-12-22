@@ -24,6 +24,8 @@ ceiba-workflow.workspace = true
 # never enable SQLite here (D5).
 ceiba-storage-sql = { workspace = true, features = ["postgres"] }
 ceiba-wiring = { workspace = true, features = ["postgres"] }
+# Compresses the backups (E13-4); `ceiba-wiring` already links it.
+flate2.workspace = true
 # `net`: the listener; `time`: the housekeeping and delivery intervals;
 # `signal`: graceful shutdown on Ctrl-C and SIGTERM; `sync`: the wake-up of
 # the delivery of events.

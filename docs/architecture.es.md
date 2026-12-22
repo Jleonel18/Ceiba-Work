@@ -186,13 +186,13 @@ Propias del servidor (PostgreSQL):
 
 - Conexión con usuario de mínimos privilegios y TLS cuando la base está en otra máquina (D60).
 - Secretos de plugins cifrados en reposo con una clave que vive fuera de la base.
-- Copias diarias automáticas y copia manual (E13-4) mediante volcado de la base más el almacén de adjuntos.
+- Copias diarias automáticas (`CEIBA_BACKUP_DIR`) y copia manual (`ceiba-server backup`) de la base, que hace el propio servidor y se restauran con `ceiba-server restore` (E13-4, D68). El almacén de adjuntos se les unirá cuando exista (E4-6).
 
 ### Actualizar y volver atrás
 
 Las migraciones se aplican al arrancar y la app no abre una base con un esquema más nuevo que el que conoce, así que **arrancar el binario anterior no deshace una actualización**. Por eso, al actualizar un servidor:
 
-1. Se toma una copia de la base (y del almacén de adjuntos) justo antes, y se comprueba que se puede restaurar.
+1. Se toma una copia de la base (y del almacén de adjuntos) justo antes con `ceiba-server backup`, y se comprueba que se puede restaurar, en otra base vacía, con `ceiba-server restore`.
 2. Se detienen todas las instancias de la versión anterior antes de arrancar la nueva; nunca conviven dos versiones sobre la misma base.
 3. Se arranca la versión nueva, que migra, y se comprueba que atiende.
 
@@ -203,7 +203,7 @@ Si la versión nueva falla después de migrar, hay dos salidas antes que restaur
 
   La orden solo deshace una migración que tenga su script inverso en `crates/adapters/storage-sql/rollbacks/<motor>/`, que sea la última aplicada y cuyo contenido sea el que conoce esta versión. El script y el borrado de su fila de `_sqlx_migrations` van en una transacción: o se deshace entera o no cambia nada. En PostgreSQL toma el mismo bloqueo que la migración al arrancar, así que nunca coincide con un servidor que está migrando, y se niega si hay **cualquier otra conexión de cliente** abierta en la base: un servidor de cualquier versión, una consola o una herramienta (también una de otro usuario de la base cuyo tipo no puede ver). Hay que cerrarlas todas antes. Esa comprobación solo ve las conexiones abiertas al empezar: nada impide que se abra una nueva durante la reversión, así que **todas las instancias siguen detenidas hasta que la orden termine**, y solo entonces se arranca la versión anterior. En SQLite se niega si la app tiene el archivo abierto: para deshacer saca la base del modo WAL, cosa que SQLite no permite con otra conexión abierta, y al terminar intenta dejarla otra vez en WAL. La respuesta es siempre la de la reversión: si se deshizo, lo dice aunque no pudiera volver a WAL (la app vuelve a ponerlo al abrir la base); si responde un error, no cambiaron ni las migraciones aplicadas ni sus datos, aunque en SQLite la base puede quedar fuera de WAL hasta que la app la abra.
 
-Restaurar la copia es el último recurso: si la base quedó dañada, si una migración no tiene script inverso o si la orden se niega a deshacerla (por ejemplo, porque lo aplicado no es lo que conoce esta versión) y no hay una corrección hacia delante a tiempo. Pierde todo lo escrito después de tomarla, incluidos cambios de seguridad. Tras restaurar se revisan las sesiones abiertas, se cierran las que no deban seguir y se pide un cambio de contraseña a las cuentas que la cambiaron después de la copia (D21). Cada decisión que añade una migración dice en su apartado de despliegue si tiene algún cuidado propio y si se puede deshacer (por ejemplo D21 con `0005_credential_version` y D45 con `0021_issue_fields`). Una migración nueva lleva su script inverso, con una prueba que compara el esquema deshecho con el de la versión anterior en los dos motores, salvo que su decisión explique por qué no puede tenerlo.
+Restaurar la copia (`ceiba-server restore <archivo>` en una base vacía, con la versión que la hizo o una más nueva, D68) es el último recurso: si la base quedó dañada, si una migración no tiene script inverso o si la orden se niega a deshacerla (por ejemplo, porque lo aplicado no es lo que conoce esta versión) y no hay una corrección hacia delante a tiempo. Pierde todo lo escrito después de tomarla, incluidos cambios de seguridad. Tras restaurar se revisan las sesiones abiertas, se cierran las que no deban seguir y se pide un cambio de contraseña a las cuentas que la cambiaron después de la copia (D21). Cada decisión que añade una migración dice en su apartado de despliegue si tiene algún cuidado propio y si se puede deshacer (por ejemplo D21 con `0005_credential_version` y D45 con `0021_issue_fields`). Una migración nueva lleva su script inverso, con una prueba que compara el esquema deshecho con el de la versión anterior en los dos motores, salvo que su decisión explique por qué no puede tenerlo.
 
 En el modo local la copia se hace con el mecanismo de copia en caliente de SQLite, no copiando el archivo mientras está abierto.
 
@@ -246,7 +246,7 @@ El chat integrado (E14-4) consulta el proyecto con los permisos del usuario que 
 - Tokens de API guardados como hash, con alcance limitado.
 - Autorización en la capa de aplicación: cada caso de uso recibe el actor y la organización, y comprueba el rol del actor en ella (`OrganizationRole::allows`) antes de tocar el dominio.
 - Webhooks de GitHub verificados por firma HMAC y deduplicados por identificador de entrega.
-- El servidor termina HTTPS o se coloca detrás de un proxy que lo haga (E13-4).
+- El servidor se coloca detrás de un proxy que termina HTTPS: el de la plataforma, o Caddy en `deploy/docker-compose.yml` (E13-4, D68).
 
 ## Decisiones tomadas
 

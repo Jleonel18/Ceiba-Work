@@ -29,13 +29,17 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     (cd apps/web && trunk build --release) \
     && cargo build --release --locked -p ceiba-server \
-    && cp target/release/ceiba-server /ceiba-server
+    && cp target/release/ceiba-server /ceiba-server \
+    && mkdir /backups
 
 # Only the C runtime the binary links against, without a shell, as a user
 # without privileges.
 FROM gcr.io/distroless/cc-debian13:nonroot
 COPY --from=build /ceiba-server /usr/local/bin/ceiba-server
 COPY --from=build /src/apps/web/dist /usr/share/ceiba/web
+# For a volume with the daily backups (E13-4): it takes this owner. They are
+# only made with CEIBA_BACKUP_DIR=/var/lib/ceiba/backups.
+COPY --from=build --chown=nonroot:nonroot /backups /var/lib/ceiba/backups
 ENV CEIBA_LISTEN=0.0.0.0:8080
 ENV CEIBA_WEB_DIR=/usr/share/ceiba/web
 EXPOSE 8080

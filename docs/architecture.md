@@ -186,13 +186,13 @@ Specific to the server (PostgreSQL):
 
 - Connection with a least-privilege user and TLS when the database is on another machine (D60).
 - Plugin secrets encrypted at rest with a key that lives outside the database.
-- Automatic daily backups and manual backup (E13-4) by dumping the database plus the attachment store.
+- Automatic daily backups (`CEIBA_BACKUP_DIR`) and manual backup (`ceiba-server backup`) of the database, made by the server itself and restored with `ceiba-server restore` (E13-4, D68). The attachment store will join them when it exists (E4-6).
 
 ### Upgrading and rolling back
 
 Migrations are applied at startup and the app does not open a database with a newer schema than the one it knows, so **starting the previous binary does not undo an upgrade**. That is why, when upgrading a server:
 
-1. A backup of the database (and of the attachment store) is taken right before, and it is checked that it can be restored.
+1. A backup of the database (and of the attachment store) is taken right before with `ceiba-server backup`, and it is checked that it can be restored, into another empty database, with `ceiba-server restore`.
 2. All instances of the previous version are stopped before starting the new one; two versions never run against the same database.
 3. The new version is started, it migrates, and it is checked that it serves requests.
 
@@ -203,7 +203,7 @@ If the new version fails after migrating, there are two ways out before restorin
 
   The command only undoes a migration that has its reverse script in `crates/adapters/storage-sql/rollbacks/<engine>/`, that is the last one applied and whose content is the one this version knows. The script and the deletion of its row from `_sqlx_migrations` run in one transaction: either it is undone entirely or nothing changes. In PostgreSQL it takes the same lock as the migration at startup, so it never overlaps with a server that is migrating, and it refuses if there is **any other client connection** open on the database: a server of any version, a console or a tool (including one from another database user whose type it cannot see). All of them must be closed first. That check only sees the connections open when it starts: nothing prevents a new one from opening during the rollback, so **all instances stay stopped until the command finishes**, and only then is the previous version started. In SQLite it refuses if the app has the file open: to undo, it takes the database out of WAL mode, which SQLite does not allow with another connection open, and when it finishes it tries to put it back in WAL. The answer is always the rollback's: if it was undone, it says so even if it could not return to WAL (the app sets it again when it opens the database); if it answers with an error, neither the applied migrations nor their data changed, although in SQLite the database may stay out of WAL until the app opens it.
 
-Restoring the backup is the last resort: if the database was damaged, if a migration has no reverse script, or if the command refuses to undo it (for example, because what was applied is not what this version knows) and there is no fix forward in time. It loses everything written after the backup was taken, including security changes. After restoring, review the open sessions, close those that should not continue, and ask for a password change from the accounts that changed it after the backup (D21). Each decision that adds a migration states in its deployment section whether it needs any special care and whether it can be undone (for example D21 with `0005_credential_version` and D45 with `0021_issue_fields`). A new migration comes with its reverse script, with a test that compares the undone schema with the previous version's on both engines, unless its decision explains why it cannot have one.
+Restoring the backup (`ceiba-server restore <file>` into an empty database, with the version that made it or a newer one, D68) is the last resort: if the database was damaged, if a migration has no reverse script, or if the command refuses to undo it (for example, because what was applied is not what this version knows) and there is no fix forward in time. It loses everything written after the backup was taken, including security changes. After restoring, review the open sessions, close those that should not continue, and ask for a password change from the accounts that changed it after the backup (D21). Each decision that adds a migration states in its deployment section whether it needs any special care and whether it can be undone (for example D21 with `0005_credential_version` and D45 with `0021_issue_fields`). A new migration comes with its reverse script, with a test that compares the undone schema with the previous version's on both engines, unless its decision explains why it cannot have one.
 
 In local mode the backup is made with SQLite's online backup mechanism, not by copying the file while it is open.
 
@@ -246,7 +246,7 @@ The built-in chat (E14-4) queries the project with the permissions of the user w
 - API tokens stored as a hash, with limited scope.
 - Authorization in the application layer: each use case receives the actor and the organization, and checks the actor's role in it (`OrganizationRole::allows`) before touching the domain.
 - GitHub webhooks verified by HMAC signature and deduplicated by delivery identifier.
-- The server terminates HTTPS or sits behind a proxy that does (E13-4).
+- The server sits behind a proxy that terminates HTTPS: the platform's, or Caddy in `deploy/docker-compose.yml` (E13-4, D68).
 
 ## Decisions made
 

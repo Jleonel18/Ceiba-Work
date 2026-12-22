@@ -1,6 +1,7 @@
 //! `ceiba-server`: reads the configuration from the environment, builds the
 //! runtime and runs the server, or, with `undo-migration <number>`, undoes
-//! the latest migration of its database. Everything else lives in the
+//! the latest migration of its database, or, with `backup` and `restore`,
+//! keeps and brings back its data. Everything else lives in the
 //! library.
 
 use std::process::ExitCode;
@@ -64,6 +65,12 @@ fn main() -> ExitCode {
         ceiba_server::Command::Serve => runtime.block_on(ceiba_server::run(config)),
         ceiba_server::Command::UndoMigration(version) => {
             runtime.block_on(ceiba_server::undo_migration(&config, version))
+        }
+        ceiba_server::Command::Backup(file) => {
+            runtime.block_on(ceiba_server::back_up(&config, file))
+        }
+        ceiba_server::Command::Restore(file) => {
+            runtime.block_on(ceiba_server::restore(&config, &file))
         }
     };
     match done {

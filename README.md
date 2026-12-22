@@ -42,6 +42,8 @@ The API is served at `http://127.0.0.1:8080/api/v1` (decision D27). Environment 
 | `CEIBA_LOG`                 | Level of the logs, overall and per module, as in `RUST_LOG`: `warn,ceiba_http=debug` (D64). Modules not named stay at the overall level, `info` if none is given. The desktop reads it too. | `info`           |
 | `CEIBA_LOG_FORMAT`          | Format of the logs: `text`, one line per event, or `json`, one JSON object per line for a log collector (D65). The desktop reads it too. | `text`           |
 | `CEIBA_METRICS_TOKEN`       | Token, at least 32 visible ASCII characters without spaces, that your monitoring tool sends as `Authorization: Bearer <token>` to read `/api/v1/metrics` (D65). A secret in the cloud. | no metrics       |
+| `CEIBA_BACKUP_DIR`          | Folder where the server leaves a backup of its database every day (D68).                                           | no backups       |
+| `CEIBA_BACKUP_KEEP`         | How many daily backups are kept.                                                                                   | `7`              |
 
 An invalid value stops the server at startup with a message saying which variable is wrong.
 
@@ -49,6 +51,13 @@ The server reads these variables from the environment; it does not load a `.env`
 
 ```bash
 set -a && . apps/server/.env && set +a && cargo run -p ceiba-server
+```
+
+To back up the database by hand, with the server running or not, and to restore a backup into a new, empty database (D68):
+
+```bash
+CEIBA_DATABASE_URL=postgres://… cargo run -p ceiba-server -- backup ceiba.backup.gz
+CEIBA_DATABASE_URL=postgres://…/new cargo run -p ceiba-server -- restore ceiba.backup.gz
 ```
 
 To go back to the previous release after an upgrade without restoring a backup, stop every instance and, with the same `CEIBA_DATABASE_URL`, undo every migration the previous release does not know, from the newest to the oldest. Undoing a migration deletes what was written in what it added (procedure in [docs/architecture.md](docs/architecture.md#upgrading-and-rolling-back)). For example, to go back to the release before E4-2:
@@ -124,6 +133,40 @@ docker compose --profile split up -d --build
 
 The interface is at `http://localhost:8081` and the API at `http://localhost:8080`. Serving the interface from the server itself, on one origin (`CEIBA_WEB_DIR`, D31), still works.
 
+### Your own server
+
+[`deploy/docker-compose.yml`](deploy/docker-compose.yml) puts everything on one machine with Docker (D68): the application, its PostgreSQL, HTTPS with a certificate that Caddy gets and renews, and a backup every day. If something stops or the machine restarts, it starts again by itself. It needs a domain that points to the machine and the ports 80 and 443 open.
+
+```bash
+cd deploy
+cp .env.example .env    # the domain and the password of the database
+docker compose up -d --build
+```
+
+The daily backups are in the volume `backups`, and the newest 7 are kept. They are on the same machine as the database and are not encrypted, so copy them regularly to another safe place:
+
+```bash
+docker compose cp app:/var/lib/ceiba/backups ./backups
+```
+
+To make one now, for example before upgrading (it is not deleted by itself):
+
+```bash
+docker compose exec app ceiba-server backup
+```
+
+To restore one, on this machine or on a new one. **It replaces the whole database**, so make a backup of what is there first, if it still works:
+
+```bash
+docker compose stop app
+docker compose exec postgres dropdb -U ceiba ceiba
+docker compose exec postgres createdb -U ceiba ceiba
+docker compose run --rm app restore /var/lib/ceiba/backups/<file>
+docker compose up -d
+```
+
+On a new machine, start only `postgres` first (`docker compose up -d postgres`, whose database is born empty) and give the file to the command with `-v "$PWD/backups:/restore:ro"` after `--rm`; only its owner can read it, so allow the container's user (`chmod a+r`) while you restore it.
+
 ### Continuous deployment
 
 Every push to `main` runs [`.github/workflows/cd.yml`](.github/workflows/cd.yml) (D62): the checks of CI, the image tagged with the commit's SHA and pushed to `ghcr.io`, and its deployment on the platform named in `DEPLOY_TARGET`, through a script of [`.github/deploy/`](.github/deploy/).
@@ -140,6 +183,8 @@ With Render, on a free instance ([`render.sh`](.github/deploy/render.sh)):
 
 1. A web service of the kind “existing image”, `ghcr.io/<owner>/ceiba:<SHA>`, with the variables `CEIBA_DATABASE_URL` (secret; with Neon, its direct connection with `sslmode=verify-full`) and `PORT=8080`. If the package of `ghcr.io` is private, give Render a registry credential with a classic GitHub token that only has `read:packages`; when that token expires, Render cannot pull new versions until you replace it.
 2. In GitHub, in the repository (Settings → Secrets and variables → Actions), the variables `DEPLOY_TARGET=render`, `CEIBA_APP_URL` (the service's address) and `RENDER_SERVICE_ID`, and the secret `RENDER_API_KEY`. They can also go in the environment `production`, if your GitHub plan offers environments for the repository.
+
+Render ends HTTPS and restarts the service if it stops. A free instance has no disk that lasts, so do not count on `CEIBA_BACKUP_DIR` there: it needs a paid disk, or use the backups of the database's provider, or run `ceiba-server backup` from another machine.
 
 For two services (D59), set the repository variable `CEIBA_API_URL` to the API's origin: `cd.yml` then builds `ceiba-server` and `ceiba-web`, and Render needs a second service, its id in `RENDER_WEB_SERVICE_ID`, and subdomains of one domain of your own.
 

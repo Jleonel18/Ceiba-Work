@@ -8,6 +8,7 @@
 //!
 //! Layout:
 //!
+//! - `backup`: the files of the backups and the daily ones (E13-4).
 //! - `config`: the environment variables, parsed by one pure function.
 //! - `ceiba-wiring`: the shared, engine-generic implementations of the
 //!   ports, password hasher and event delivery.
@@ -15,12 +16,14 @@
 //! The bridges between modules live in `ceiba-integration` (D30) and are
 //! re-exported from here.
 
+mod backup;
 mod config;
 
 use std::fmt;
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -32,9 +35,9 @@ use ceiba_identity::application::{
     ForgetUnusedKnownDevices,
 };
 use ceiba_identity::domain::LoginThrottlePolicy;
-use ceiba_kernel::SystemClock;
+use ceiba_kernel::{Clock as _, SystemClock};
 use ceiba_storage_sql::UndoMigrationError;
-use ceiba_storage_sql::postgres::PostgresStorage;
+use ceiba_storage_sql::postgres::{BackupError, PostgresStorage};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
@@ -46,9 +49,9 @@ pub use ceiba_wiring::{
     DELIVERY_INTERVAL, DeliveryWaker, ReportingHandler, WebInterface, YieldingPasswordHasher,
 };
 pub use config::{
-    ALLOWED_ORIGINS, CLIENT_IP_HEADER, ConfigError, DATABASE_URL, DEFAULT_LISTEN, DatabaseUrl,
-    INSECURE_COOKIES, LISTEN, MAX_PASSWORD_CHECKS, METRICS_TOKEN, ServerConfig, WEB_DIR,
-    config_from,
+    ALLOWED_ORIGINS, BACKUP_DIR, BACKUP_KEEP, CLIENT_IP_HEADER, ConfigError, DATABASE_URL,
+    DEFAULT_LISTEN, DatabaseUrl, INSECURE_COOKIES, LISTEN, MAX_PASSWORD_CHECKS, METRICS_TOKEN,
+    ServerConfig, WEB_DIR, config_from,
 };
 
 /// The server's ports use PostgreSQL, the server's only storage engine (D5).
@@ -172,7 +175,8 @@ pub fn spawn_housekeeping(storage: &PostgresStorage) -> JoinHandle<()> {
 /// Serves the API on `listener`, with the housekeeping and the delivery of
 /// events (D29) running beside it, until `shutdown` completes; then lets the requests in flight finish.
 ///
-/// Fails at once if `CEIBA_WEB_DIR` holds no built interface.
+/// Fails at once if `CEIBA_WEB_DIR` holds no built interface, or if the
+/// daily backups (E13-4) cannot be written to `CEIBA_BACKUP_DIR`.
 pub async fn serve(
     listener: TcpListener,
     storage: &PostgresStorage,
@@ -184,6 +188,20 @@ pub async fn serve(
         .as_deref()
         .map(WebInterface::open)
         .transpose()?;
+    let backups = match &config.backup_dir {
+        Some(dir) => {
+            backup::prepare(dir)?;
+            Some(backup::spawn_daily(
+                config.database_url.clone(),
+                dir.clone(),
+                config.backup_keep,
+            ))
+        }
+        None => {
+            tracing::warn!("no daily backups: {BACKUP_DIR} is not set");
+            None
+        }
+    };
     let housekeeping = spawn_housekeeping(storage);
     let waker = DeliveryWaker::new();
     let delivery = spawn_event_delivery(storage, waker.clone());
@@ -193,6 +211,9 @@ pub async fn serve(
     )
     .with_graceful_shutdown(shutdown)
     .await;
+    if let Some(backups) = backups {
+        backups.abort();
+    }
     housekeeping.abort();
     delivery.abort();
     served
@@ -213,6 +234,12 @@ pub enum ServerError {
     Serve(io::Error),
     /// `undo-migration` changed nothing.
     UndoMigration(UndoMigrationError),
+    /// `CEIBA_BACKUP_DIR` cannot be written to.
+    BackupDir(io::Error),
+    /// `backup` left no backup.
+    Backup(BackupError),
+    /// `restore` did not restore it.
+    Restore(BackupError),
 }
 
 impl fmt::Display for ServerError {
@@ -233,6 +260,12 @@ impl fmt::Display for ServerError {
             ),
             Self::Serve(error) => write!(formatter, "the server stopped: {error}"),
             Self::UndoMigration(error) => write!(formatter, "nothing was undone: {error}"),
+            Self::BackupDir(error) => write!(
+                formatter,
+                "{BACKUP_DIR} must be a directory the server can write to: {error}"
+            ),
+            Self::Backup(error) => write!(formatter, "no backup was made: {error}"),
+            Self::Restore(error) => write!(formatter, "the backup was not restored: {error}"),
         }
     }
 }
@@ -240,7 +273,7 @@ impl fmt::Display for ServerError {
 impl std::error::Error for ServerError {}
 
 /// What `ceiba-server` was asked to do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// No arguments: migrate the database and serve.
     Serve,
@@ -248,6 +281,11 @@ pub enum Command {
     /// applied, so that the release before it opens the database again
     /// (see “Upgrading and rolling back” in `docs/architecture.md`).
     UndoMigration(i64),
+    /// `backup [file]`: back up the database now, while the server works
+    /// (E13-4), to a new file; without one, to `CEIBA_BACKUP_DIR`.
+    Backup(Option<PathBuf>),
+    /// `restore <file>`: restore a backup into an empty database.
+    Restore(PathBuf),
 }
 
 /// The command of the arguments after the program name.
@@ -260,7 +298,13 @@ pub fn command_from(args: &[String]) -> Result<Command, String> {
             .filter(|version| *version > 0)
             .map(Command::UndoMigration)
             .ok_or_else(|| format!("{version:?} is not the number of a migration")),
-        _ => Err("usage: ceiba-server [undo-migration <number>]".to_owned()),
+        [name] if name == "backup" => Ok(Command::Backup(None)),
+        [name, file] if name == "backup" => Ok(Command::Backup(Some(file.into()))),
+        [name, file] if name == "restore" => Ok(Command::Restore(file.into())),
+        _ => Err(
+            "usage: ceiba-server [undo-migration <number> | backup [file] | restore <file>]"
+                .to_owned(),
+        ),
     }
 }
 
@@ -277,6 +321,47 @@ pub async fn undo_migration(config: &ServerConfig, version: i64) -> Result<(), S
     Ok(())
 }
 
+/// Backs up the database of the configuration to `file`, which must not
+/// exist, or to a new file of `CEIBA_BACKUP_DIR` that the daily backups
+/// never delete.
+pub async fn back_up(config: &ServerConfig, file: Option<PathBuf>) -> Result<(), ServerError> {
+    let file = match (file, &config.backup_dir) {
+        (Some(file), _) => file,
+        (None, Some(dir)) => {
+            backup::prepare(dir).map_err(ServerError::BackupDir)?;
+            dir.join(backup::manual_name(SystemClock.now()))
+        }
+        (None, None) => {
+            return Err(ServerError::Backup(BackupError::Io(io::Error::other(
+                format!("name a file, or set {BACKUP_DIR}"),
+            ))));
+        }
+    };
+    let taken = backup::take(&config.database_url, &file)
+        .await
+        .map_err(ServerError::Backup)?;
+    println!(
+        "ceiba-server: backup of {} rows in {}",
+        taken.rows,
+        file.display()
+    );
+    Ok(())
+}
+
+/// Restores the backup of `file` into the database of the configuration,
+/// which must be empty.
+pub async fn restore(config: &ServerConfig, file: &Path) -> Result<(), ServerError> {
+    let restored = backup::restore(&config.database_url, file)
+        .await
+        .map_err(ServerError::Restore)?;
+    println!(
+        "ceiba-server: {} rows restored from {}",
+        restored.rows,
+        file.display()
+    );
+    Ok(())
+}
+
 /// Connects to the database (applying its pending migrations), listens and
 /// serves until Ctrl-C or, on Unix, SIGTERM.
 ///
@@ -285,6 +370,9 @@ pub async fn run(config: ServerConfig) -> Result<(), ServerError> {
     // Before anything else: a wrong directory is a mistake to fix now.
     if let Some(dir) = &config.web_dir {
         WebInterface::open(dir).map_err(ServerError::WebDir)?;
+    }
+    if let Some(dir) = &config.backup_dir {
+        backup::prepare(dir).map_err(ServerError::BackupDir)?;
     }
     let storage = PostgresStorage::connect(config.database_url.expose())
         .await
@@ -369,7 +457,21 @@ mod command_tests {
     }
 
     #[test]
+    fn backup_and_restore_take_their_file() {
+        assert_eq!(command_from(&args(&["backup"])), Ok(Command::Backup(None)));
+        assert_eq!(
+            command_from(&args(&["backup", "a.gz"])),
+            Ok(Command::Backup(Some("a.gz".into())))
+        );
+        assert_eq!(
+            command_from(&args(&["restore", "a.gz"])),
+            Ok(Command::Restore("a.gz".into()))
+        );
+    }
+
+    #[test]
     fn anything_else_is_refused() {
+        assert!(command_from(&args(&["restore"])).is_err());
         assert!(command_from(&args(&["undo-migration"])).is_err());
         assert!(command_from(&args(&["undo-migration", "x"])).is_err());
         assert!(command_from(&args(&["undo-migration", "0"])).is_err());

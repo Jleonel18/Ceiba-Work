@@ -19,6 +19,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ceiba_identity::application::ExpelMember;
@@ -39,8 +40,8 @@ use ceiba_projects::domain::{
 };
 use ceiba_security::RandomProjectCodeGenerator;
 use ceiba_server::{
-    DATABASE_URL, DeliveryWaker, INSECURE_COOKIES, IdentityOrganizationAccess, ServerConfig,
-    config_from,
+    BACKUP_DIR, DATABASE_URL, DeliveryWaker, INSECURE_COOKIES, IdentityOrganizationAccess,
+    ServerConfig, config_from,
 };
 use ceiba_storage_sql::postgres::PostgresStorage;
 use ceiba_workflow::application::ports::WorkflowRepository;
@@ -101,7 +102,12 @@ struct RunningServer {
 
 impl RunningServer {
     async fn start(database: &TestDatabase) -> Self {
+        Self::start_with_backups(database, None).await
+    }
+
+    async fn start_with_backups(database: &TestDatabase, dir: Option<&Path>) -> Self {
         let config: ServerConfig = config_from(|name| match name {
+            BACKUP_DIR => dir.map(|dir| dir.to_str().unwrap().to_owned()),
             DATABASE_URL => Some(database.url.clone()),
             // Plain HTTP in the test, as in development.
             INSECURE_COOKIES => Some("1".to_owned()),
@@ -1150,4 +1156,63 @@ async fn issues_are_created_and_listed_through_the_api() {
 
     server.stop().await;
     database.drop().await;
+}
+
+/// The daily backup is made as soon as the server starts without one, and
+/// restored into an empty database it gives a server where people log in
+/// with what they had (E13-4). Restarting the server makes no more.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_daily_backup_gives_the_server_back() {
+    let (Some(database), Some(fresh)) =
+        (TestDatabase::create().await, TestDatabase::create().await)
+    else {
+        return;
+    };
+    let server = RunningServer::start(&database).await;
+    assert_eq!(found(&server).await.status, 201);
+    server.stop().await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let backups = || -> Vec<PathBuf> {
+        std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "gz"))
+            .collect()
+    };
+    let server = RunningServer::start_with_backups(&database, Some(dir.path())).await;
+    eventually("the daily backup", || async { backups().len() == 1 }).await;
+    server.stop().await;
+    let server = RunningServer::start_with_backups(&database, Some(dir.path())).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    server.stop().await;
+    let backup = backups();
+    assert_eq!(backup.len(), 1, "{backup:?}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&backup[0]).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    let config =
+        |url: &str| config_from(|name| (name == DATABASE_URL).then(|| url.to_owned())).unwrap();
+    // By hand: to a new file, never over one that exists.
+    let file = dir.path().join("by-hand.gz");
+    let by_hand = config(&database.url);
+    ceiba_server::back_up(&by_hand, Some(file.clone()))
+        .await
+        .unwrap();
+    assert!(ceiba_server::back_up(&by_hand, Some(file)).await.is_err());
+    assert!(ceiba_server::back_up(&by_hand, None).await.is_err());
+
+    let restored = config(&fresh.url);
+    ceiba_server::restore(&restored, &backup[0]).await.unwrap();
+    assert!(ceiba_server::restore(&restored, &backup[0]).await.is_err());
+    let server = RunningServer::start(&fresh).await;
+    let logged_in = log_in(&server, PASSWORD).await;
+    assert_eq!(logged_in.status, 201, "{logged_in:?}");
+    server.stop().await;
+    database.drop().await;
+    fresh.drop().await;
 }
