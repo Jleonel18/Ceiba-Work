@@ -1455,6 +1455,23 @@ Date of this round: November 10, 2026.
 - **Weight (Linux x86-64, release, 2026-12-22):** `ceiba-server` goes from 16,467,304 to 18,512,312 bytes (+2,045,008; stripped, from 12,001,304 to 13,462,160, +1,460,856), within the 25 MB of D4. It brings the HTTPS client, `ureq`, over the `rustls` the workspace already had.
 - **Left out:** webhooks (E12-4), smart commits (E12-5), rules (E12-6), creating branches and issues (E12-7) and linking GitHub users (E12-8). Nothing is written on GitHub.
 
+## D75 · The email plugin (E15-1, E15-2, E15-3)
+
+- **Decision (2026-12-22):** the fourth plugin, «Email». What a person has not read in the bell after 5 minutes reaches them by email, everything of the organization in one. It is for teams, needs notifications (D71) and only exists on the server: the desktop has one person and no mail server.
+- **Why wait:** whoever is working sees the bell and does not need an email; reading it cancels the email. Something older than 24 hours is no longer sent, so that a mail server that comes back does not flood anyone.
+- **Connecting the mail server (E15-1)** belongs to whoever runs the server, with variables: `CEIBA_SMTP_URL` (a secret), `CEIBA_MAIL_FROM` and `CEIBA_PUBLIC_URL`, the last two required with the first. The connection is over TLS, from the start (`smtps://`) or with required `STARTTLS` (`smtp://`); without encryption it is only accepted without a password (`?tls=none`). `ceiba-server test-email <address>` sends one to try it. Without the variables the server works the same, and «My account» says that it cannot send yet.
+- **The email:** plain text, with at most 20 notifications told one by one and the rest counted, each with the link to its issue. Titles go on one line, so nobody can add headers or lines by writing them. It is marked `Auto-Submitted: auto-generated` so that automatic replies do not answer it.
+- **Each person chooses (E15-3)** in «My account» whether they get them and in which language, per organization. At first they do, in Spanish. It is saved at once. Like marking as read, it is private to the person and emits no domain event.
+- **The link** `/projects/{project}/issues/{issue}` opens the issue on its board, also after signing in.
+- **When it fails:** a mail server that does not answer, or asks to try later, leaves the emails for 10 minutes later; one that refuses an email for good is not asked again about it. The logs carry the code of the answer, never an address.
+- **Several instances:** each email is taken by one, for 10 minutes. If it dies between sending and noting it down, that email can arrive twice: repeating one is better than losing it.
+- **How it is built:** `crates/plugins/email` knows only the kernel and asks Ceiba through its `Core` port. `notifications` offers what is due (`TakeForRelay`) without knowing who tells it, so another channel can use it. `crates/adapters/smtp` sends with `lettre`, over the `rustls` the workspace already had, with the public certificate authorities.
+- **API:** `GET` and `PUT /organizations/{organization}/email`. Codes: `plugin_not_chosen` and `unknown_language`.
+- **Migration `0039_email`:** adds `notification.relay_at` and creates `email_preference`. What was in the bell before is not sent. Undoing it loses what each person chose.
+- **Scenarios and tests:** `E15-1-conectar-correo.feature`, `E15-2-avisos-por-correo.feature` and `E15-3-elegir-correos.feature` (plugin), `E15-2-pasar-lo-no-leido.feature` (notifications), `E15-3-api-de-correo.feature`, `E15-2-enlace-a-la-tarea.feature` and `E15-3-elegir-correos.feature` (interface), the contracts of the storage in memory and on both engines, the delivery against a simulated mail server, and the browser walk `correo.js`. It has not been tried with a real mail provider.
+- **Weight (Linux x86-64, release, 2026-12-22):** `ceiba-server` goes from 18,512,312 to 19,519,624 bytes (+1,007,312; stripped, from 13,462,160 to 14,172,896, +710,736), within the 25 MB of D4.
+- **Left out:** recovering the password by email (D33) and verifying addresses, which need their own story; choosing by reason; HTML emails; and a certificate authority of one's own.
+
 ## Undecided
 
 - JQL grammar and its keywords in Spanish.
