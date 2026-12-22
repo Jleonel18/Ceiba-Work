@@ -100,3 +100,12 @@ fn a_revoked_session_is_never_overwritten_by_an_older_copy() {
         ),
     );
 }
+
+#[test]
+fn sessions_that_ended_long_ago_are_forgotten() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::sessions_that_ended_long_ago_are_forgotten(
+        &InMemorySessionRepository::default(),
+        &accounts.organizations(),
+    ));
+}

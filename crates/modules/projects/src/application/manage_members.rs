@@ -169,7 +169,7 @@ where
                 &standing,
                 role,
                 actor,
-                self.ids.generate(),
+                || self.ids.generate(),
                 self.clock.now(),
             )
             .map_err(|violation| match violation {

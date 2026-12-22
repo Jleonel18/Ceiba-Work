@@ -1,7 +1,9 @@
 //! SQLite: the storage of the local mode, one database file per workspace.
 
 mod account;
+mod backup;
 mod event_inbox;
+mod health;
 mod issue;
 mod known_device;
 mod login_attempt;
@@ -22,7 +24,9 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Row as _, SqlitePool};
 
 pub use account::SqliteAccountRepository;
+pub use backup::SqliteBackupError;
 pub use event_inbox::SqliteEventInbox;
+pub use health::SqliteStorageHealth;
 pub use issue::SqliteIssueRepository;
 pub use known_device::SqliteKnownDeviceRepository;
 pub use login_attempt::SqliteLoginAttemptRepository;
@@ -88,6 +92,14 @@ const ROLLBACKS: &[(i64, &str)] = &[
     (
         32,
         include_str!("../../rollbacks/sqlite/0032_local_account.sql"),
+    ),
+    (
+        33,
+        include_str!("../../rollbacks/sqlite/0033_ordered_dates.sql"),
+    ),
+    (
+        34,
+        include_str!("../../rollbacks/sqlite/0034_project_keys.sql"),
     ),
 ];
 
@@ -257,6 +269,32 @@ impl SqliteStorage {
         undone
     }
 
+    /// Writes a copy of the database file `database` to `file`, which is
+    /// empty or does not exist, while the application works (E13-4, D70).
+    /// It is not migrated, and only a whole copy counts.
+    pub async fn back_up(database: &Path, file: &Path) -> Result<(), SqliteBackupError> {
+        backup::back_up(database, file).await
+    }
+
+    /// Whether [`Self::open`] would migrate the data `database` already
+    /// holds: the moment to back it up.
+    pub async fn needs_migration(database: &Path) -> Result<bool, SqliteBackupError> {
+        backup::needs_migration(database).await
+    }
+
+    /// Checks `backup` and leaves it ready to take the place of `database`,
+    /// which does not change until [`Self::finish_restore`].
+    pub async fn prepare_restore(database: &Path, backup: &Path) -> Result<(), SqliteBackupError> {
+        backup::prepare_restore(database, backup).await
+    }
+
+    /// Puts the backup of [`Self::prepare_restore`] in the place of
+    /// `database`, which nothing may have open, after copying what was there
+    /// to `keep`. Answers whether there was one to put.
+    pub async fn finish_restore(database: &Path, keep: &Path) -> Result<bool, SqliteBackupError> {
+        backup::finish_restore(database, keep).await
+    }
+
     pub fn accounts(&self) -> SqliteAccountRepository {
         SqliteAccountRepository::new(self.pool.clone())
     }
@@ -265,6 +303,11 @@ impl SqliteStorage {
     /// using this database.
     pub fn write_budget(&self) -> SqliteWriteBudget {
         SqliteWriteBudget::new(self.pool.clone())
+    }
+
+    /// Checks the main database pool without reading or writing application data (D65).
+    pub fn health(&self) -> SqliteStorageHealth {
+        SqliteStorageHealth::new(self.pool.clone())
     }
 
     /// The stored identity events and what each subscriber has handled of

@@ -6,7 +6,7 @@
 //! answers (D30).
 
 use crate::app::Ticket;
-use crate::gateway::ProjectTemplate;
+use crate::gateway::{Failure, ProjectTemplate};
 
 /// The longest name the domain accepts, for the counter of the field.
 pub const NAME_MAX_LENGTH: usize = 80;
@@ -38,10 +38,26 @@ pub enum KeyError {
     Taken(String),
 }
 
+impl KeyError {
+    /// The error of the field for a code of the API about the key, with the
+    /// key as it was sent.
+    pub(crate) fn of(code: &str, key: &str) -> Option<Self> {
+        match code {
+            "project_key_too_short" => Some(Self::TooShort),
+            "project_key_too_long" => Some(Self::TooLong),
+            "project_key_invalid_character" => Some(Self::InvalidCharacter),
+            "project_key_starts_with_digit" => Some(Self::StartsWithDigit),
+            "project_key_taken" => Some(Self::Taken(key.trim().to_owned())),
+            _ => None,
+        }
+    }
+}
+
 /// An answer that belongs to no field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CreateNotice {
-    Unexpected,
+    /// A code the dialog has no words for, explained by its kind (E19-3).
+    Failed(Failure),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

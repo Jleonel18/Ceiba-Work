@@ -236,6 +236,22 @@ a {
   font-weight: 600;
   display: block;
 }
+/* the code of a failure of the system (E19-3), under its sentence */
+.notice .failure-code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.notice .failure-code code {
+  color: var(--ink);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
 .err {
   font-size: 13px;
   color: var(--signal);
@@ -894,6 +910,7 @@ dialog form.join {
   width: 480px;
   max-width: 100%;
 }
+dialog form.edit-project,
 dialog form.create {
   width: 560px;
   max-width: 100%;
@@ -1613,6 +1630,20 @@ dialog .field .help {
 /* the project's own header (E3-1) */
 .proj-head {
   margin-bottom: 32px;
+}
+/* its description, and changing and deleting it (E2-3, E2-4) */
+.proj-head .about {
+  margin-top: 12px;
+  max-width: 68ch;
+  color: var(--ink-2);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.proj-head .proj-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-top: 8px;
 }
 .proj-head .back {
   display: inline-block;

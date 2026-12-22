@@ -4,14 +4,14 @@
 
 use ceiba_ui::Msg;
 use ceiba_ui::gateway::ProjectTemplate;
-use ceiba_ui::screens::create::{KeyError, NAME_MAX_LENGTH, NameError};
+use ceiba_ui::screens::create::{CreateNotice, KeyError, NAME_MAX_LENGTH, NameError};
 use ceiba_ui::screens::join::JoinNotice;
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
-use super::{NoticeBox, PlusIcon, Spinner, store};
+use super::{FailureNotice, NoticeBox, PlusIcon, Spinner, store};
 
 /// The mark of the element that opened the dialog.
 const OPENER: &str = "data-dialog-opener";
@@ -111,11 +111,14 @@ pub fn JoinDialog() -> impl IntoView {
     };
     let notice = move || {
         store.join(|dialog| dialog.notice()).map(|notice| {
+            if let JoinNotice::Failed(failure) = notice {
+                return view! { <FailureNotice failure=failure/> }.into_any();
+            }
             let dot = match notice {
                 JoinNotice::AlreadyMember => "dot member",
                 _ => "dot signal",
             };
-            view! { <NoticeBox notice=move || t().join_notice(notice) dot=dot/> }
+            view! { <NoticeBox notice=move || t().join_notice(notice) dot=dot/> }.into_any()
         })
     };
     view! {
@@ -274,8 +277,8 @@ pub fn CreateProjectDialog() -> impl IntoView {
                             <span><b>"Scrum"</b>{move || t().scrum}</span>
                         </label>
                     </fieldset>
-                    {move || store.create(|dialog| dialog.notice()).map(|_| view! {
-                        <NoticeBox notice=move || t().unexpected dot="dot signal"/>
+                    {move || store.create(|dialog| dialog.notice()).map(|notice| match notice {
+                        CreateNotice::Failed(failure) => view! { <FailureNotice failure=failure/> },
                     })}
                 </div>
                 <div class="dlg-foot">

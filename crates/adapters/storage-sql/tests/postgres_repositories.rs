@@ -28,7 +28,7 @@ use ceiba_issues::domain::{
 };
 use ceiba_issues::testing::issue_repository_contract as issue_contract;
 use ceiba_kernel::testing::write_budget_contract;
-use ceiba_kernel::{Id, Timestamp};
+use ceiba_kernel::{Id, StorageHealth, Timestamp};
 use ceiba_planning::testing::sprint_repository_contract as sprint_contract;
 use ceiba_projects::domain as projects;
 use ceiba_projects::testing::project_repository_contract as project_contract;
@@ -2628,6 +2628,81 @@ async fn project_a_taken_key_is_reported_before_a_taken_code() {
     database.drop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn project_new_details_are_read_back_and_the_old_key_stays() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::new_details_are_read_back_and_the_old_key_stays(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_stale_details_are_not_saved() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::stale_details_are_not_saved(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_of_two_projects_that_want_one_key_at_once_only_one_gets_it() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::of_two_projects_that_want_one_key_at_once_only_one_gets_it(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_deleted_project_is_gone_and_its_keys_are_free() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_deleted_project_is_gone_and_its_keys_are_free(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_deletion_by_an_actor_whose_membership_no_longer_counts_changes_nothing() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::a_deletion_by_an_actor_whose_membership_no_longer_counts_changes_nothing(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
 // The workflow repository (E5-1, D37).
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3899,6 +3974,15 @@ async fn write_budget_writes_at_the_same_time_spend_exactly_the_budget() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn health_answers_while_the_storage_is_open() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    assert_eq!(database.storage.health().check().await, Ok(()));
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn issue_closing_a_sprint_moves_its_unfinished_issues() {
     let Some(database) = TestDatabase::create().await else {
         return;
@@ -4041,6 +4125,32 @@ async fn issue_a_backlog_reordering_with_an_exhausted_rank_is_refused() {
         &database.storage.issues(),
         database.store_issue_alone(),
         database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_sessions_that_ended_long_ago_are_forgotten() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    session_contract::sessions_that_ended_long_ago_are_forgotten(
+        &database.storage.sessions(),
+        &database.storage.organizations(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reset_codes_that_ended_long_ago_are_forgotten() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    reset_contract::codes_that_ended_long_ago_are_forgotten(
+        &database.storage.password_resets(),
+        &database.storage.organizations(),
     )
     .await;
     database.drop().await;

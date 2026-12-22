@@ -2,7 +2,7 @@
 //! password, as approved in `docs/mockups/mi-cuenta.html` (D36).
 
 use crate::app::Ticket;
-use crate::gateway::{SessionId, SessionInfo};
+use crate::gateway::{Failure, SessionId, SessionInfo};
 
 /// Something that loads from the system and can fail.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -35,7 +35,9 @@ pub enum PasswordField {
 pub enum SessionNotice {
     /// The session of another device was closed; its name, if it had one.
     Closed(Option<String>),
-    Unexpected,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -56,7 +58,12 @@ pub struct AccountPage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasswordNotice {
     Changed,
-    Unexpected,
+    /// Too many wrong current passwords in a row (E1-11, D28): it has to
+    /// wait, so a few seconds later would not do.
+    TooManyAttempts,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
 }
 
 impl AccountPage {

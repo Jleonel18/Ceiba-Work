@@ -27,16 +27,26 @@ ceiba-projects.workspace = true
 ceiba-security.workspace = true
 ceiba-storage-sql.workspace = true
 ceiba-workflow.workspace = true
+flate2.workspace = true
 sha2.workspace = true
-tokio = { workspace = true, features = ["fs", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "rt", "sync", "time"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
+cucumber.workspace = true
 ceiba-wiring = { path = ".", features = ["sqlite", "postgres"] }
 serde_json.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["net", "signal"] }
+tokio = { workspace = true, features = ["net", "signal", "rt", "test-util"] }
 tower.workspace = true
+
+# Acceptance tests (BDD): the level and the shape of the logs (E19-1).
+[[test]]
+name = "bdd"
+path = "tests/bdd/main.rs"
+harness = false
 
 # The dev-dependency on this crate above turns both engines on for every
 # test build, so this test always runs, `cargo test --workspace` included;

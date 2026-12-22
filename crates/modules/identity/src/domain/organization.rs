@@ -24,6 +24,8 @@ pub enum OrganizationNameViolation {
     /// Nothing but spaces.
     Missing,
     TooLong,
+    /// The NUL character, which not every storage engine can keep.
+    InvalidCharacter,
 }
 
 /// Name of an organization, as people read it. Stored without the spaces
@@ -42,6 +44,9 @@ impl OrganizationName {
         }
         if value.chars().count() > Self::MAX_LENGTH {
             return Err(OrganizationNameViolation::TooLong);
+        }
+        if !ceiba_kernel::is_storable(value) {
+            return Err(OrganizationNameViolation::InvalidCharacter);
         }
         Ok(Self(value.to_owned()))
     }
@@ -554,6 +559,10 @@ mod tests {
         assert_eq!(
             OrganizationName::new(&"a".repeat(81)),
             Err(OrganizationNameViolation::TooLong)
+        );
+        assert_eq!(
+            OrganizationName::new("Taller\0Norte"),
+            Err(OrganizationNameViolation::InvalidCharacter)
         );
         // The spaces around do not count.
         assert!(OrganizationName::new(&format!("  {}  ", "a".repeat(80))).is_ok());

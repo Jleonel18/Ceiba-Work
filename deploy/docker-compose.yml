@@ -1,0 +1,61 @@
+# Ceiba on a machine of your own (E13-4, D68): the application behind HTTPS,
+# its PostgreSQL and a backup every day. Everything starts again by itself
+# if it stops or the machine restarts. Steps in README.md, “Your own server”.
+#
+#   cd deploy
+#   cp .env.example .env      # and fill it in
+#   docker compose up -d --build
+name: ceiba-production
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ceiba
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in deploy/.env}
+      POSTGRES_DB: ceiba
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      # Over TCP: while it initializes, PostgreSQL only answers on its socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ceiba"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    build:
+      context: ..
+    restart: unless-stopped
+    environment:
+      # Both are on the private network of this file: no TLS between them.
+      CEIBA_DATABASE_URL: postgres://ceiba:${POSTGRES_PASSWORD}@postgres:5432/ceiba
+      # Caddy writes it, and nobody else reaches the server.
+      CEIBA_CLIENT_IP_HEADER: X-Forwarded-For
+      CEIBA_BACKUP_DIR: /var/lib/ceiba/backups
+      CEIBA_BACKUP_KEEP: ${CEIBA_BACKUP_KEEP:-7}
+    volumes:
+      - backups:/var/lib/ceiba/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Gets and renews the certificate of the domain by itself (Let's Encrypt),
+  # and sends plain HTTP to HTTPS.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${CEIBA_DOMAIN:?set it in deploy/.env} --to app:8080
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy:/data
+    depends_on:
+      - app
+
+volumes:
+  postgres:
+  backups:
+  caddy:

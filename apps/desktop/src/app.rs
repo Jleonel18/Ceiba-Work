@@ -1,5 +1,4 @@
 use axum::Router;
-use ceiba_http::InternalErrorHook;
 use ceiba_storage_sql::sqlite::SqliteStorage;
 use ceiba_wiring::{DeliveryWaker, WebInterface, local_router};
 
@@ -10,13 +9,6 @@ pub fn desktop_router(
     storage: &SqliteStorage,
     waker: DeliveryWaker,
     interface: WebInterface,
-    hook: InternalErrorHook,
 ) -> Router {
-    local_router(
-        storage,
-        waker,
-        interface,
-        hook,
-        vec![DESKTOP_ORIGIN.to_owned()],
-    )
+    local_router(storage, waker, interface, vec![DESKTOP_ORIGIN.to_owned()])
 }

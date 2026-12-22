@@ -1,12 +1,13 @@
 //! The members of a project and its code (E3-1, E3-2, E3-5; D36).
 
+use super::details::send_form;
 use super::{App, Command, Msg, Route, Screen, Ticket};
 use crate::gateway::{
     AccountId, GatewayError, OpenedProject, OrganizationMember, ProjectMembership, ProjectRole,
 };
 use crate::screens::account::Loadable;
 use crate::screens::project::{
-    Candidate, ProjectDialog, ProjectMember, ProjectNotice, ProjectPage, ProjectView,
+    Candidate, ProjectDialog, ProjectForm, ProjectMember, ProjectNotice, ProjectPage, ProjectView,
 };
 
 impl App {
@@ -138,7 +139,7 @@ impl App {
         Vec::new()
     }
 
-    fn open_project_dialog(&mut self, dialog: ProjectDialog) -> Vec<Command> {
+    pub(super) fn open_project_dialog(&mut self, dialog: ProjectDialog) -> Vec<Command> {
         if let Some(page) = self.project_page_mut()
             && page.dialog.is_none()
             && page.manages()
@@ -194,6 +195,7 @@ impl App {
             return Vec::new();
         };
         let project = page.project.id.clone();
+        let key = page.project.key.clone();
         let Some(dialog) = &mut page.dialog else {
             return Vec::new();
         };
@@ -236,6 +238,24 @@ impl App {
                     account_id.clone(),
                 )]
             }
+            ProjectDialog::Edit(form) => send_form(form, ticket, organization, project)
+                .into_iter()
+                .collect(),
+            ProjectDialog::Delete {
+                typed,
+                mismatch,
+                failure,
+                pending,
+            } => {
+                *failure = None;
+                // As the domain keeps the keys: in upper case.
+                *mismatch = typed.trim().to_uppercase() != key;
+                if *mismatch {
+                    return Vec::new();
+                }
+                *pending = Some(ticket);
+                vec![Command::DeleteProject(ticket, organization, project)]
+            }
             ProjectDialog::RegenerateCode { pending } => {
                 *pending = Some(ticket);
                 vec![Command::RegenerateProjectCode(
@@ -248,13 +268,15 @@ impl App {
     }
 
     /// The dialog that sent the request of `ticket`, if it is still open.
-    fn sent_project_dialog(&mut self, ticket: Ticket) -> Option<ProjectDialog> {
+    pub(super) fn sent_project_dialog(&mut self, ticket: Ticket) -> Option<ProjectDialog> {
         let page = self.project_page_mut()?;
         let sent = match &page.dialog {
             Some(
                 ProjectDialog::Add { pending, .. }
                 | ProjectDialog::Remove { pending, .. }
-                | ProjectDialog::RegenerateCode { pending },
+                | ProjectDialog::RegenerateCode { pending }
+                | ProjectDialog::Edit(ProjectForm { pending, .. })
+                | ProjectDialog::Delete { pending, .. },
             ) => *pending == Some(ticket),
             None => false,
         };
@@ -269,7 +291,7 @@ impl App {
             Some("changed_meanwhile" | "already_project_member" | "project_member_not_found") => {
                 ProjectNotice::ChangedMeanwhile
             }
-            _ => ProjectNotice::Unexpected,
+            _ => ProjectNotice::Failed(error.failure()),
         };
         if let Some(page) = self.project_page_mut() {
             page.dialog = None;
@@ -424,7 +446,7 @@ impl App {
                 page.notice = Some(match error.code() {
                     Some("last_project_admin") => ProjectNotice::LastAdmin,
                     Some("changed_meanwhile") => ProjectNotice::ChangedMeanwhile,
-                    _ => ProjectNotice::Unexpected,
+                    _ => ProjectNotice::Failed(error.failure()),
                 });
                 // Unless the server refused it, the list may differ from
                 // the row: someone else changed it, or the change went
@@ -461,7 +483,7 @@ impl App {
     }
 
     /// The project asked for again by [`Self::refresh_project`]: with
-    /// another role, the page is built again for it, notice included.
+    /// another role or key, the page is built again for it, notice included.
     pub(super) fn project_refreshed(
         &mut self,
         ticket: Ticket,
@@ -478,30 +500,16 @@ impl App {
         {
             return Vec::new();
         }
-        let Some(page) = self.project_page_mut() else {
-            return Vec::new();
-        };
-        page.refreshing = None;
+        if let Some(page) = self.project_page_mut() {
+            page.refreshing = None;
+        }
         let Ok(opened) = answer else {
             // One's own role cannot be told: the project is opened again,
             // which shows the failure and lets it be retried, rather than
             // keep offering what the old role allowed.
             return self.reopen_project();
         };
-        if opened.role == page.project.role {
-            return Vec::new();
-        }
-        let notice = page.notice.take();
-        let board_notice = page.board.notice.take();
-        // A card refused because the role changed says so on the new page
-        // too (E5-4, D54).
-        let card_notice = page.board.card_move_notice.take();
-        let tab = page.tab;
-        *page = ProjectPage::new(opened, tab);
-        page.notice = notice;
-        page.board.notice = board_notice;
-        page.board.card_move_notice = card_notice;
-        self.load_tab()
+        self.show_project(opened)
     }
 
     pub(super) fn project_code_regenerated(

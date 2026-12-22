@@ -11,11 +11,12 @@ use ceiba_identity::application::ports::{
 use ceiba_identity::application::{
     Authenticate, AuthenticateError, Authenticated, ChangePassword, ChangePasswordCommand,
     ChangePasswordError, CompletePasswordReset, CompletePasswordResetCommand,
-    CompletePasswordResetError, FoundOrganization, FoundOrganizationCommand,
-    FoundOrganizationError, IssuePasswordReset, IssuePasswordResetError, IssuedPasswordReset,
-    ListMembers, ListMembersError, ListSessions, LogIn, LogInCommand, LogInError, LogOut,
-    LogOutError, MemberSummary, OpenLocalWorkspace, OpenLocalWorkspaceCommand, PasswordChanged,
-    RegisterWithTeamCode, RegisterWithTeamCodeCommand, ViewTeamCode, ViewTeamCodeError,
+    CompletePasswordResetError, ForgetEndedPasswordResets, ForgetEndedSessions, FoundOrganization,
+    FoundOrganizationCommand, FoundOrganizationError, IssuePasswordReset, IssuePasswordResetError,
+    IssuedPasswordReset, ListMembers, ListMembersError, ListSessions, LogIn, LogInCommand,
+    LogInError, LogOut, LogOutError, MemberSummary, OpenLocalWorkspace, OpenLocalWorkspaceCommand,
+    PasswordChanged, RegisterWithTeamCode, RegisterWithTeamCodeCommand, ViewTeamCode,
+    ViewTeamCodeError,
 };
 use ceiba_identity::application::{
     CheckOrganizationPermission, ExpelMember, ExpelMemberError, FindMemberStanding,
@@ -819,7 +820,33 @@ async fn stored_session_hides_token(world: &mut IdentityWorld, device: String) {
 
 #[then("el inicio de sesión se rechaza porque el usuario o la contraseña no son correctos")]
 async fn login_is_rejected(world: &mut IdentityWorld) {
-    assert_eq!(world.login, Some(Err(LogInError::InvalidCredentials)));
+    assert!(
+        matches!(
+            world.login,
+            Some(Err(LogInError::InvalidCredentials { .. }))
+        ),
+        "{:?}",
+        world.login
+    );
+}
+
+#[then(expr = "el rechazo dice que la cuenta era la de {string}")]
+async fn rejection_names_account(world: &mut IdentityWorld, username: String) {
+    let account = account_named(world, &username).await.id();
+    assert_eq!(
+        world.login,
+        Some(Err(LogInError::InvalidCredentials {
+            account: Some(account)
+        }))
+    );
+}
+
+#[then("el rechazo no dice ninguna cuenta")]
+async fn rejection_names_no_account(world: &mut IdentityWorld) {
+    assert_eq!(
+        world.login,
+        Some(Err(LogInError::InvalidCredentials { account: None }))
+    );
 }
 
 #[then(expr = "{string} no tiene ninguna sesión")]
@@ -927,12 +954,14 @@ async fn change_password_as(
     ChangePassword::new(
         &world.accounts,
         &world.sessions,
+        &world.login_attempts,
         &world.known_devices,
         &world.hasher,
         &world.tokens,
         &world.events,
         &world.clock,
         &world.ids,
+        world.throttle_policy,
     )
     .execute(
         authenticated.account_id,
@@ -978,7 +1007,124 @@ async fn can_log_in(world: &mut IdentityWorld, username: String, password: Strin
 #[then(expr = "{string} no puede iniciar sesión con la contraseña {string}")]
 async fn cannot_log_in(world: &mut IdentityWorld, username: String, password: String) {
     let result = log_in(world, &username, "otro dispositivo", &password).await;
-    assert_eq!(result.err(), Some(LogInError::InvalidCredentials));
+    let error = result.err();
+    assert!(
+        matches!(error, Some(LogInError::InvalidCredentials { .. })),
+        "{error:?}"
+    );
+}
+
+/// Fails `times` times to give the current password, from the session of
+/// `device`, with the mark `mark` if there is one.
+async fn fail_the_current_password(
+    world: &IdentityWorld,
+    username: &str,
+    device: &str,
+    mark: Option<String>,
+    times: usize,
+) {
+    for _ in 0..times {
+        let authenticated = authenticated_from(world, username, device).await;
+        let result = change_password_as(
+            world,
+            authenticated,
+            mark.clone(),
+            WRONG_PASSWORD,
+            "Otra-Clave-Nueva",
+        )
+        .await;
+        assert_eq!(result, Err(ChangePasswordError::WrongCurrentPassword));
+    }
+}
+
+#[given(
+    expr = "que {string} falló {int} veces seguidas la contraseña actual desde {string} al cambiarla"
+)]
+async fn failed_the_current_password(
+    world: &mut IdentityWorld,
+    username: String,
+    times: usize,
+    device: String,
+) {
+    let mark = world.device_marks.get(&device).cloned();
+    fail_the_current_password(world, &username, &device, mark, times).await;
+}
+
+#[given(
+    expr = "que {string} falló {int} veces seguidas la contraseña actual sin dispositivo conocido al cambiarla"
+)]
+async fn failed_the_current_password_without_mark(
+    world: &mut IdentityWorld,
+    username: String,
+    times: usize,
+) {
+    fail_the_current_password(world, &username, "portátil", None, times).await;
+}
+
+#[given(
+    expr = "que {string} acierta la contraseña actual desde {string} con una nueva que no cumple las reglas"
+)]
+async fn gives_the_current_password(world: &mut IdentityWorld, username: String, device: String) {
+    let result = change_password(world, &username, &device, PASSWORD, "corta").await;
+    assert!(
+        matches!(result, Err(ChangePasswordError::Password(_))),
+        "{result:?}"
+    );
+}
+
+#[then(expr = "el cambio se rechaza porque hay demasiados intentos hasta el {string}")]
+async fn change_has_too_many_attempts(world: &mut IdentityWorld, retry_at: String) {
+    assert_eq!(
+        world.password_change,
+        Some(Err(ChangePasswordError::TooManyAttempts {
+            retry_at: instant(&retry_at)
+        }))
+    );
+}
+
+#[when("el sistema olvida las sesiones terminadas")]
+async fn forgets_ended_sessions(world: &mut IdentityWorld) {
+    ForgetEndedSessions::new(&world.sessions, &world.clock)
+        .execute()
+        .await
+        .unwrap();
+}
+
+#[then(expr = "{string} tiene guardada solo la sesión del {string}")]
+async fn only_that_session_is_stored(world: &mut IdentityWorld, username: String, device: String) {
+    let account = account_named(world, &username).await.id();
+    let stored = world.sessions.list_by_account(account).await.unwrap();
+    let devices: Vec<_> = stored
+        .iter()
+        .map(|session| session.device().map(|device| device.as_str()))
+        .collect();
+    assert_eq!(devices, [Some(device.as_str())]);
+}
+
+#[then(expr = "{string} no tiene guardada ninguna sesión")]
+async fn no_session_is_stored(world: &mut IdentityWorld, username: String) {
+    let account = account_named(world, &username).await.id();
+    assert!(
+        world
+            .sessions
+            .list_by_account(account)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[when("el sistema olvida los códigos terminados para restablecer la contraseña")]
+async fn forgets_ended_codes(world: &mut IdentityWorld) {
+    ForgetEndedPasswordResets::new(&password_resets(world), &world.clock)
+        .execute()
+        .await
+        .unwrap();
+}
+
+#[then(expr = "quedan guardados {int} códigos para restablecer la contraseña")]
+async fn codes_are_stored(world: &mut IdentityWorld, count: usize) {
+    assert_eq!(password_resets(world).stored_resets().len(), count);
 }
 
 #[then("el cambio se rechaza porque la contraseña actual no es correcta")]
@@ -2205,7 +2351,7 @@ async fn failed_waiting_each_time(world: &mut IdentityWorld, username: String, t
     let mut failed = 0;
     while failed < times {
         match log_in_anonymously(world, &username, WRONG_PASSWORD).await {
-            Err(LogInError::InvalidCredentials) => failed += 1,
+            Err(LogInError::InvalidCredentials { .. }) => failed += 1,
             // An attempt during the wait does not count: wait, and try again.
             Err(LogInError::TooManyAttempts { retry_at }) => world.clock.set(retry_at),
             other => panic!("unexpected result {:?}", other.map(|l| l.expires_at)),
@@ -2215,8 +2361,15 @@ async fn failed_waiting_each_time(world: &mut IdentityWorld, username: String, t
 
 #[then(expr = "los {int} intentos se rechazan porque el usuario o la contraseña no son correctos")]
 async fn attempts_have_wrong_credentials(world: &mut IdentityWorld, times: usize) {
-    let expected = vec![Err(LogInError::InvalidCredentials); times];
-    assert_eq!(world.attempt_results, expected);
+    assert_eq!(world.attempt_results.len(), times);
+    assert!(
+        world
+            .attempt_results
+            .iter()
+            .all(|result| matches!(result, Err(LogInError::InvalidCredentials { .. }))),
+        "{:?}",
+        world.attempt_results
+    );
 }
 
 #[then(expr = "el inicio de sesión se rechaza porque hay demasiados intentos hasta el {string}")]
@@ -2275,7 +2428,7 @@ async fn some_attempts_have_wrong_credentials(world: &mut IdentityWorld, expecte
     let rejected = world
         .attempt_results
         .iter()
-        .filter(|result| **result == Err(LogInError::InvalidCredentials))
+        .filter(|result| matches!(result, Err(LogInError::InvalidCredentials { .. })))
         .count();
     assert_eq!(rejected, expected, "results: {:?}", world.attempt_results);
 }
@@ -2304,7 +2457,7 @@ async fn logs_in_while_someone_fails(world: &mut IdentityWorld, username: String
         log_in_anonymously(world, &username, WRONG_PASSWORD),
     );
     assert!(
-        matches!(bad, Err(LogInError::InvalidCredentials)),
+        matches!(bad, Err(LogInError::InvalidCredentials { .. })),
         "the failed attempt: {:?}",
         bad.map(|logged_in| logged_in.expires_at)
     );
@@ -2394,7 +2547,7 @@ async fn someone_failed_from_an_unknown_device(
         world
             .attempt_results
             .iter()
-            .all(|result| *result == Err(LogInError::InvalidCredentials)),
+            .all(|result| matches!(result, Err(LogInError::InvalidCredentials { .. }))),
         "{:?}",
         world.attempt_results
     );

@@ -216,6 +216,15 @@ Característica: Usar las cuentas desde el navegador
     Cuando el navegador "portátil" cambia la contraseña de "Clave-Equivocada" a "Otra-Clave-Nueva"
     Entonces el servidor responde 422 con el error "wrong_current_password"
 
+  @E1-4 @E1-11
+  Escenario: Tras cinco contraseñas actuales equivocadas hay que esperar
+    Dado que "ana" ya fundó la organización "Ceiba"
+    Y que "ana" inició sesión desde el navegador "portátil"
+    Y que el navegador "portátil" falló 5 veces la contraseña actual al cambiar la contraseña
+    Cuando el navegador "portátil" cambia la contraseña de "Clave-de-Prueba" a "Otra-Clave-Nueva"
+    Entonces el servidor responde 429 con el error "too_many_attempts"
+    Y la respuesta pide reintentar en 60 segundos
+
   # --- Miembros y código del equipo (E1-5, E1-2, E1-8) ---
 
   @E1-5

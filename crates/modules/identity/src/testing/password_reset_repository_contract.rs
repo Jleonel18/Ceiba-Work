@@ -392,3 +392,48 @@ pub async fn a_code_issued_by_a_deactivated_account_is_not_stored<R, O, A>(
     assert!(!is_stored(resets, "hash-1").await);
     assert_eq!(stored_event_ids().await, before);
 }
+
+pub async fn codes_that_ended_long_ago_are_forgotten<R, O>(resets: &R, organizations: &O)
+where
+    R: PasswordResetRepository,
+    O: OrganizationRepository,
+{
+    let (expiring, _) = issue(organizations, "hash-1").await;
+    let mut used = PasswordReset::issue(
+        PasswordResetId::new(Id::new_v7(now())),
+        Id::new_v7(now()),
+        expiring.account_id(),
+        SessionTokenHash::new("hash-2"),
+        expiring.issued_by(),
+        OrganizationId::new(Id::new_v7(now())),
+        3,
+        now(),
+    )
+    .0;
+    used.mark_used(now());
+    for reset in [&expiring, &used] {
+        resets.save(reset, &[]).await.unwrap();
+    }
+    let is_kept = async |hash: &str| {
+        resets
+            .find_by_token_hash(&SessionTokenHash::new(hash))
+            .await
+            .unwrap()
+            .is_some()
+    };
+
+    let kept_for = PasswordReset::KEPT_AFTER_END;
+    let instant = std::time::Duration::from_millis(1);
+    let almost = now().saturating_add(kept_for - instant);
+    resets.forget_ended(almost).await.unwrap();
+    assert!(is_kept("hash-2").await, "not yet");
+
+    let after_use = now().saturating_add(kept_for);
+    resets.forget_ended(after_use).await.unwrap();
+    assert!(!is_kept("hash-2").await, "used {kept_for:?} ago");
+    assert!(is_kept("hash-1").await, "it expired later");
+
+    let after_expiry = expiring.expires_at().saturating_add(kept_for);
+    resets.forget_ended(after_expiry).await.unwrap();
+    assert!(!is_kept("hash-1").await);
+}

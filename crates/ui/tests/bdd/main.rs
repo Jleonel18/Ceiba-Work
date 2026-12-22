@@ -10,7 +10,9 @@
 mod backlog;
 mod board;
 mod comments;
+mod details;
 mod drag;
+mod errors;
 mod issues;
 mod local;
 mod screens;

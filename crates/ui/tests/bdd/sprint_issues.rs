@@ -2,7 +2,6 @@
 
 use ceiba_ui::Msg;
 use ceiba_ui::Screen;
-use ceiba_ui::gateway::GatewayError;
 use ceiba_ui::gateway::{BoardIssue, SprintState};
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::board::{Board, BoardScope, IssueEditError, IssueEditForm};
@@ -241,7 +240,7 @@ fn close_requests(world: &UiWorld) -> Vec<(String, u64, Option<String>)> {
 fn refuses_next_close(world: &mut UiWorld, code: String) {
     world
         .server
-        .fail_next(Call::CloseSprint, GatewayError::Code(code));
+        .fail_next(Call::CloseSprint, crate::support::refusal(code));
 }
 
 #[given("que el servidor no responde al siguiente cierre de sprint")]

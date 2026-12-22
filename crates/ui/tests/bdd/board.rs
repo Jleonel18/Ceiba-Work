@@ -173,7 +173,7 @@ async fn a_moment(world: &mut UiWorld) {
 fn refuses_next_change(world: &mut UiWorld, code: String) {
     world
         .server
-        .fail_next(Call::ChangeWorkflow, GatewayError::Code(code));
+        .fail_next(Call::ChangeWorkflow, crate::support::refusal(code));
 }
 
 #[given("que el servidor tarda en responder los cambios del flujo")]

@@ -4,8 +4,8 @@
 
 use crate::app::Ticket;
 use crate::gateway::{
-    AccountId, BoardIssue, BoardStatus, IssueComment, IssueHistoryEntry, IssueId, IssueType,
-    IssueWatcher, Placement, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
+    AccountId, BoardIssue, BoardStatus, Failure, IssueComment, IssueHistoryEntry, IssueId,
+    IssueType, IssueWatcher, Placement, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use crate::screens::account::Loadable;
 
@@ -48,9 +48,7 @@ impl StatusNameError {
 pub enum BoardNotice {
     /// `workflow_not_prepared`: asked again by itself; once it gives up,
     /// «Volver a intentar».
-    Preparing {
-        gave_up: bool,
-    },
+    Preparing { gave_up: bool },
     /// `status_group_left_empty`: the group that would be left empty.
     GroupLeftEmpty(StatusGroup),
     /// The status is now the default done one.
@@ -69,7 +67,9 @@ pub enum BoardNotice {
     UnknownColumn,
     /// No answer.
     Unreachable,
-    Unexpected,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
 }
 
 /// What is wrong with the title of a new issue, shown under its field.
@@ -100,7 +100,8 @@ pub enum IssueFormNotice {
     /// No answer: it may have been created; it is never sent again by
     /// itself, and the issues are read again.
     Unreachable,
-    Unexpected,
+    /// A code the modal has no words for, explained by its kind (E19-3).
+    Failed(Failure),
 }
 
 /// The modal of a new issue (E4-1, D44).
@@ -1135,8 +1136,9 @@ pub enum CardMoveNotice {
     /// `issue_not_found`: the issue was deleted meanwhile; the issues were
     /// read again.
     IssueGone,
-    /// Any other refusal: the card went back.
-    Unexpected,
+    /// Any other refusal, explained by its kind (E19-3): the card went
+    /// back.
+    Failed(Failure),
 }
 
 /// The field of an edited issue that an error is about (E4-2).
@@ -1241,7 +1243,9 @@ pub enum IssueEditNotice {
     NotAllowed,
     /// No answer: it may have been saved.
     Unreachable,
-    Unexpected,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
 }
 
 /// The edit form of an issue (E4-2): the values as they are typed.
@@ -1471,7 +1475,9 @@ pub enum IssuePanelTab {
 pub enum IssueWatchNotice {
     /// The outcome is unknown; the list was read again, never re-sent.
     Unreachable,
-    Unexpected,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
     /// The account sent too many writes this minute (D51); not saved.
     TooFast,
 }
@@ -1483,7 +1489,9 @@ pub enum IssueDeleteNotice {
     HasChildren,
     /// No answer: it may have been deleted; the issues were read again.
     Unreachable,
-    Unexpected,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
 }
 
 /// What is wrong with the text of a comment, under its box (E4-4, D49).
@@ -1500,7 +1508,9 @@ pub enum IssueCommentError {
 pub enum IssueCommentNotice {
     /// No answer: it may have been saved; the comments were read again.
     Unreachable,
-    Unexpected,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
     /// The account sent too many writes this minute (D51); not saved.
     TooFast,
 }
@@ -1519,7 +1529,9 @@ pub enum IssueMoveNotice {
     /// `rank_exhausted`: no room left in that gap (D54); the issues were
     /// read again.
     RankExhausted,
-    Unexpected,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
 }
 
 impl IssuePanel {

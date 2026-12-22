@@ -23,8 +23,9 @@ pub(crate) fn login_attempts_from_columns(
     last_attempt_at: Timestamp,
     locked_until: Option<Timestamp>,
 ) -> Result<LoginAttempts, StorageError> {
+    // The username is never written: it would reach the logs (D64).
     let username = Username::new(username)
-        .map_err(|_| storage_error(format!("stored username {username:?} is not valid")))?;
+        .map_err(|_| storage_error("a stored username of the login attempts is not valid"))?;
     let failures = u32::try_from(failures).map_err(|_| {
         storage_error(format!(
             "stored count of attempts {failures} is out of range"

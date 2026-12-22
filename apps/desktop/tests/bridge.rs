@@ -6,13 +6,13 @@ use axum::Router;
 use axum::body::Body;
 use axum::routing::get;
 use ceiba_desktop::{app::desktop_router, bridge};
-use ceiba_http::InternalErrorHook;
 use ceiba_storage_sql::sqlite::SqliteStorage;
-use ceiba_wiring::{DeliveryWaker, WebInterface};
+use ceiba_wiring::{DeliveryWaker, LogFilter, LogFormat, WebInterface, log_subscriber};
 use http::header::{CONTENT_TYPE, HOST, ORIGIN};
 use http::{Method, Request, Response, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tracing::instrument::WithSubscriber;
 
 struct TestApp {
     _directory: TempDir,
@@ -35,7 +35,7 @@ impl TestApp {
             .await
             .unwrap();
         let interface = WebInterface::open(&web_dir).unwrap();
-        let router = desktop_router(&storage, DeliveryWaker::new(), interface, Arc::new(|_| {}));
+        let router = desktop_router(&storage, DeliveryWaker::new(), interface);
         Self {
             _directory: directory,
             storage,
@@ -77,8 +77,36 @@ fn request(
 
 /// Sends a webview request the way the desktop does (`bridge::handle`).
 async fn send(app: &Router, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
-    let hook: InternalErrorHook = Arc::new(|detail| panic!("internal error: {detail}"));
-    bridge::handle(app.clone(), request, &hook).await
+    bridge::handle(app.clone(), request).await
+}
+
+/// What a test's logs wrote (D64).
+#[derive(Clone, Default)]
+struct Logged(Arc<Mutex<Vec<u8>>>);
+
+impl Logged {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
+impl std::io::Write for Logged {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'writer> tracing_subscriber::fmt::MakeWriter<'writer> for Logged {
+    type Writer = Self;
+
+    fn make_writer(&'writer self) -> Self::Writer {
+        self.clone()
+    }
 }
 
 fn workspace_request(uri: &str, origin: Option<&str>, host: Option<&str>) -> Request<Vec<u8>> {
@@ -160,7 +188,7 @@ async fn a_foreign_origin_is_rejected_as_a_cross_site_request() {
     .await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let body: Value = serde_json::from_slice(response.body()).unwrap();
-    assert_eq!(body["error"]["code"], "cross_site_request");
+    assert_eq!(body["code"], "cross_site_request");
     app.close().await;
 }
 
@@ -294,7 +322,7 @@ async fn repeated_headers_and_the_body_travel_both_ways() {
 }
 
 #[tokio::test]
-async fn a_body_that_cannot_be_read_is_a_500_reported_through_the_hook() {
+async fn a_body_that_cannot_be_read_is_a_500_logged_as_an_error() {
     let router = Router::new().route(
         "/api/v1/broken",
         get(|| async {
@@ -303,11 +331,12 @@ async fn a_body_that_cannot_be_read_is_a_500_reported_through_the_hook() {
             }))
         }),
     );
-    let reported = Arc::new(Mutex::new(Vec::<String>::new()));
-    let hook: InternalErrorHook = {
-        let reported = Arc::clone(&reported);
-        Arc::new(move |detail| reported.lock().unwrap().push(detail.to_owned()))
-    };
+    let logged = Logged::default();
+    let subscriber = log_subscriber(
+        LogFilter::from_variable(None).unwrap(),
+        LogFormat::Text,
+        logged.clone(),
+    );
     let response = bridge::handle(
         router,
         request(
@@ -317,16 +346,14 @@ async fn a_body_that_cannot_be_read_is_a_500_reported_through_the_hook() {
             None,
             "",
         ),
-        &hook,
     )
+    .with_subscriber(subscriber)
     .await;
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    let reported = reported.lock().unwrap();
-    assert_eq!(reported.len(), 1, "{reported:?}");
-    assert!(
-        reported[0].starts_with("reading response body"),
-        "{reported:?}"
-    );
+    let logged = logged.text();
+    assert_eq!(logged.lines().count(), 1, "{logged}");
+    assert!(logged.contains("ERROR"), "{logged}");
+    assert!(logged.contains("reading response body failed"), "{logged}");
 }
 
 #[test]

@@ -173,7 +173,7 @@ impl App {
                 }
                 let answered = match board.notice {
                     Some(BoardNotice::Preparing { .. }) => true,
-                    Some(BoardNotice::Unreachable | BoardNotice::Unexpected) => saved,
+                    Some(BoardNotice::Unreachable | BoardNotice::Failed(_)) => saved,
                     _ => false,
                 };
                 if answered {
@@ -782,7 +782,7 @@ impl App {
             Some("not_allowed") => BoardNotice::NotAllowed,
             Some("status_has_issues") => BoardNotice::HasIssues,
             Some("status_retiring") => BoardNotice::Retiring,
-            Some(_) => BoardNotice::Unexpected,
+            Some(_) => BoardNotice::Failed(error.failure()),
             None => BoardNotice::Unreachable,
         };
         page.board.notice = Some(notice);
@@ -801,7 +801,7 @@ impl App {
             BoardNotice::ChangedMeanwhile
             | BoardNotice::HasIssues
             | BoardNotice::Retiring
-            | BoardNotice::Unexpected
+            | BoardNotice::Failed(_)
             | BoardNotice::Unreachable => {
                 page.board.out_of_date = true;
                 self.load_board()

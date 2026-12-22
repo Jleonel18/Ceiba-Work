@@ -6,10 +6,12 @@
 
 use crate::app::Ticket;
 use crate::gateway::{
-    AccountId, BoardIssue, IssueId, OpenedProject, ProjectId, ProjectRole, Sprint, SprintState,
+    AccountId, BoardIssue, Failure, IssueId, OpenedProject, ProjectEdit, ProjectId, ProjectRole,
+    Sprint, SprintState,
 };
 use crate::screens::account::Loadable;
 use crate::screens::board::Board;
+use crate::screens::create::{KeyError, NameError};
 use crate::screens::organization::CopyTarget;
 use crate::screens::sprints::{
     SprintCloseConfirmation, SprintForm, SprintStartConfirmation, SprintStartNotice,
@@ -69,7 +71,9 @@ pub enum ProjectNotice {
     LastAdmin,
     /// `changed_meanwhile`: the members were loaded again.
     ChangedMeanwhile,
-    Unexpected,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
 }
 
 /// The dialog open on the page.
@@ -91,6 +95,101 @@ pub enum ProjectDialog {
     RegenerateCode {
         pending: Option<Ticket>,
     },
+    /// Change its name, its key and its description (E2-4).
+    Edit(ProjectForm),
+    /// Delete the project, after typing its key (E2-3).
+    Delete {
+        typed: String,
+        /// What was typed is not the key: nothing was sent.
+        mismatch: bool,
+        failure: Option<Failure>,
+        pending: Option<Ticket>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DescriptionError {
+    /// `project_description_too_long`.
+    TooLong,
+    /// `project_description_invalid_character`.
+    InvalidCharacter,
+}
+
+/// An answer to a change of the project that belongs to no field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailsNotice {
+    /// `changed_meanwhile`: the form shows the project as it is now.
+    ChangedMeanwhile,
+    Failed(Failure),
+}
+
+/// The form that changes the project (E2-4, D68). As in the dialog to
+/// create it, the rules live in the domain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectForm {
+    pub(crate) name: String,
+    pub(crate) key: String,
+    pub(crate) description: String,
+    pub(crate) revision: u32,
+    pub(crate) pending: Option<Ticket>,
+    pub(crate) name_error: Option<NameError>,
+    pub(crate) key_error: Option<KeyError>,
+    pub(crate) description_error: Option<DescriptionError>,
+    pub(crate) notice: Option<DetailsNotice>,
+}
+
+impl ProjectForm {
+    pub(crate) fn of(project: &OpenedProject) -> Self {
+        Self {
+            name: project.name.clone(),
+            key: project.key.clone(),
+            description: project.description.clone().unwrap_or_default(),
+            revision: project.revision,
+            pending: None,
+            name_error: None,
+            key_error: None,
+            description_error: None,
+            notice: None,
+        }
+    }
+
+    pub(crate) fn edit(&self) -> ProjectEdit {
+        ProjectEdit {
+            name: self.name.clone(),
+            key: self.key.clone(),
+            description: self.description.clone(),
+            revision: self.revision,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Always in upper case, as the domain keeps it.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+
+    pub fn name_error(&self) -> Option<NameError> {
+        self.name_error
+    }
+
+    pub fn key_error(&self) -> Option<&KeyError> {
+        self.key_error.as_ref()
+    }
+
+    pub fn description_error(&self) -> Option<DescriptionError> {
+        self.description_error
+    }
+
+    pub fn notice(&self) -> Option<DetailsNotice> {
+        self.notice
+    }
 }
 
 impl ProjectDialog {
@@ -98,7 +197,9 @@ impl ProjectDialog {
         match self {
             Self::Add { pending, .. }
             | Self::Remove { pending, .. }
-            | Self::RegenerateCode { pending } => pending.is_some(),
+            | Self::RegenerateCode { pending }
+            | Self::Edit(ProjectForm { pending, .. })
+            | Self::Delete { pending, .. } => pending.is_some(),
         }
     }
 }

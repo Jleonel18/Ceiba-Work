@@ -106,8 +106,15 @@ pub enum EmailViolation {
 ///
 /// It is stored trimmed and in lowercase, so the same address written with
 /// other capitals is the same email.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Email(String);
+
+/// Hides the address, so it does not end up in a log by accident (D64).
+impl std::fmt::Debug for Email {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Email(****)")
+    }
+}
 
 impl Email {
     /// Maximum length in bytes (UTF-8), the limit of an address in SMTP.
@@ -385,6 +392,12 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn email_debug_hides_the_address() {
+        let email = Email::new("ana@example.com").unwrap();
+        assert_eq!(format!("{email:?}"), "Email(****)");
+    }
 
     fn at(text: &str) -> Timestamp {
         Timestamp::parse_rfc3339(text).unwrap()

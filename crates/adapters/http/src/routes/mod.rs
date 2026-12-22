@@ -10,10 +10,12 @@
 mod account;
 mod accounts;
 mod comments;
+mod health;
 mod history;
 mod issues;
 mod me;
 mod members;
+mod metrics;
 mod organizations;
 mod password_resets;
 mod projects;
@@ -37,6 +39,8 @@ use axum::routing::{any, delete, get, post, put};
 use crate::config::HttpConfig;
 use crate::error;
 use crate::json::MAX_BODY_BYTES;
+use crate::metrics::HttpMetrics;
+use crate::observe;
 use crate::origin;
 use crate::ports::{IdentityPorts, IssuePorts, PlanningPorts};
 use crate::state::AppState;
@@ -71,6 +75,7 @@ pub const API_PREFIX: &str = "/api/v1";
 /// sign in, there is no budget per client address either.
 pub fn router<P: PlanningPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
     let config = Arc::new(config);
+    let metrics = Arc::new(HttpMetrics::new());
     let state = AppState {
         ports,
         password_checks: Arc::new(PasswordChecks::new(config.max_password_checks)),
@@ -78,6 +83,7 @@ pub fn router<P: PlanningPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
             config.requests_per_minute_without_session,
             config.client_address_header.as_deref(),
         )),
+        metrics: Arc::clone(&metrics),
         config: Arc::clone(&config),
     };
     let api = if config.local_mode {
@@ -85,10 +91,19 @@ pub fn router<P: PlanningPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
             .merge(local_only::<P>())
             .merge(with_actor::<P>())
     } else {
-        open::<P>()
+        let api = open::<P>()
             .merge(without_session(state.clone()))
             .merge(with_actor::<P>())
-            .merge(server_only::<P>())
+            .merge(server_only::<P>());
+        if config.metrics_token.is_some() {
+            api.route("/metrics", get(metrics::scrape::<P>))
+        } else {
+            api
+        }
+    };
+    let observation = observe::Observation {
+        addresses: Arc::clone(&state.client_addresses),
+        metrics,
     };
     Router::new()
         .nest(API_PREFIX, api)
@@ -96,22 +111,25 @@ pub fn router<P: PlanningPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
         .method_not_allowed_fallback(error::method_not_allowed)
         .with_state(state)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(middleware::from_fn_with_state(
-            Arc::clone(&config),
-            error::report_internal_errors,
-        ))
-        // Outermost: a write from another site is refused before anything
-        // else runs.
+        // A write from another site is refused before anything else runs.
         .layer(middleware::from_fn_with_state(
             config,
             origin::reject_cross_site,
+        ))
+        // Outermost: every request is logged, refused ones included (D64).
+        .layer(middleware::from_fn_with_state(
+            observation,
+            observe::log_requests,
         ))
 }
 
 /// The routes anyone may call that check no password and no secret: they
 /// spend no budget of the client address.
 fn open<P: IdentityPorts>() -> Router<AppState<P>> {
-    Router::new().route("/server", get(server::show::<P>))
+    Router::new()
+        .route("/server", get(server::show::<P>))
+        .route("/health/live", get(health::live))
+        .route("/health/ready", get(health::ready::<P>))
 }
 
 /// The routes that need no session. They check a password or a secret, so
@@ -194,7 +212,9 @@ fn with_actor<P: PlanningPorts>() -> Router<AppState<P>> {
         )
         .route(
             "/organizations/{org}/projects/{project}",
-            get(projects::open::<P>),
+            get(projects::open::<P>)
+                .put(projects::edit::<P>)
+                .delete(projects::delete::<P>),
         )
         .route(
             "/organizations/{org}/projects/{project}/issues",

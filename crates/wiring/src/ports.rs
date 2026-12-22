@@ -30,7 +30,7 @@ use ceiba_workflow::application::ports::{
     EventPublisher as WorkflowEventPublisher, StorageError as WorkflowStorageError,
 };
 use ceiba_workflow::domain::WorkflowEvent;
-use tokio::sync::Notify;
+use tokio::sync::watch;
 
 use crate::engine::Engine;
 use crate::hasher::YieldingPasswordHasher;
@@ -44,11 +44,29 @@ use crate::hasher::YieldingPasswordHasher;
 /// [`DELIVERY_INTERVAL`](crate::DELIVERY_INTERVAL) anyway. It is the
 /// `EventPublisher` of identity and of projects.
 ///
-/// Clones share one wake-up: a call to `publish` while delivery is busy is
-/// remembered, so the next wait ends at once.
+/// Clones share the wake-ups. Every subscriber of the delivery waits on its
+/// own ([`Self::subscribe`]): a call to `publish` while one is busy is
+/// remembered for that one, so its next wait ends at once.
 #[derive(Debug, Default, Clone)]
 pub struct DeliveryWaker {
-    notify: Arc<Notify>,
+    published: Arc<watch::Sender<()>>,
+}
+
+/// What one subscriber waits on to learn that something was published.
+#[derive(Debug)]
+pub struct DeliveryWakeUps {
+    published: watch::Receiver<()>,
+    /// Keeps the sender alive: without it, waiting would end at once.
+    _waker: DeliveryWaker,
+}
+
+impl DeliveryWakeUps {
+    /// Completes when something was published since the last time it
+    /// completed, or since it subscribed.
+    pub async fn notified(&mut self) {
+        // Never an error: `_waker` keeps the sender alive.
+        let _ = self.published.changed().await;
+    }
 }
 
 impl DeliveryWaker {
@@ -56,30 +74,38 @@ impl DeliveryWaker {
         Self::default()
     }
 
-    /// Completes when something was published since the last time it
-    /// completed.
-    pub async fn notified(&self) {
-        self.notify.notified().await;
+    /// The wake-ups from now on, for one subscriber.
+    pub fn subscribe(&self) -> DeliveryWakeUps {
+        DeliveryWakeUps {
+            published: self.published.subscribe(),
+            _waker: self.clone(),
+        }
+    }
+
+    /// Ends the current or next wait of every subscriber: what publishing an
+    /// event does.
+    pub fn wake(&self) {
+        self.published.send_replace(());
     }
 }
 
 impl IdentityEventPublisher for DeliveryWaker {
     async fn publish(&self, _event: IdentityEvent) -> Result<(), StorageError> {
-        self.notify.notify_one();
+        self.wake();
         Ok(())
     }
 }
 
 impl ProjectsEventPublisher for DeliveryWaker {
     async fn publish(&self, _event: ProjectEvent) -> Result<(), ProjectsStorageError> {
-        self.notify.notify_one();
+        self.wake();
         Ok(())
     }
 }
 
 impl WorkflowEventPublisher for DeliveryWaker {
     async fn publish(&self, _event: WorkflowEvent) -> Result<(), WorkflowStorageError> {
-        self.notify.notify_one();
+        self.wake();
         Ok(())
     }
 }
@@ -89,14 +115,14 @@ impl PlanningEventPublisher for DeliveryWaker {
         &self,
         _event: SprintEvent,
     ) -> Result<(), ceiba_planning::application::ports::StorageError> {
-        self.notify.notify_one();
+        self.wake();
         Ok(())
     }
 }
 
 impl IssuesEventPublisher for DeliveryWaker {
     async fn publish(&self, _event: IssueEvent) -> Result<(), IssuesStorageError> {
-        self.notify.notify_one();
+        self.wake();
         Ok(())
     }
 }
@@ -137,6 +163,7 @@ pub struct Ports<E: Engine> {
     clock: SystemClock,
     ids: UuidV7Generator<SystemClock>,
     write_budget: E::WriteBudget,
+    health: E::Health,
 }
 
 // By hand: `Engine` does not ask its repositories for `Debug`, so the
@@ -197,11 +224,13 @@ impl<E: Engine> Ports<E> {
             clock: SystemClock,
             ids: UuidV7Generator::new(SystemClock),
             write_budget: storage.write_budget(),
+            health: storage.health(),
         }
     }
 }
 
 impl<E: Engine> IdentityPorts for Ports<E> {
+    type Health = E::Health;
     type Accounts = E::Accounts;
     type Organizations = E::Organizations;
     type Sessions = E::Sessions;
@@ -216,6 +245,9 @@ impl<E: Engine> IdentityPorts for Ports<E> {
     type Ids = UuidV7Generator<SystemClock>;
     type WriteBudget = E::WriteBudget;
 
+    fn health(&self) -> &Self::Health {
+        &self.health
+    }
     fn accounts(&self) -> &Self::Accounts {
         &self.accounts
     }

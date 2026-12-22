@@ -173,6 +173,7 @@ impl App {
                 Err(error) => Some(error.code().unwrap_or_default().to_owned()),
             }
         };
+        let failure = answer.as_ref().err().map(GatewayError::failure);
         match code.as_deref() {
             None | Some("registration_closed") => {
                 self.workspace_open = true;
@@ -185,7 +186,9 @@ impl App {
                 };
                 match field_of(code) {
                     Some(field) => form.error = Some((field, code.to_owned())),
-                    None => form.notice = Some(EntryNotice::Unexpected),
+                    None => {
+                        form.notice = failure.map(EntryNotice::Failed);
+                    }
                 }
                 Vec::new()
             }
@@ -241,7 +244,7 @@ impl App {
                     ("registration_closed", _) => form.notice = Some(EntryNotice::AlreadyFounded),
                     ("invalid_team_code", _) => form.notice = Some(EntryNotice::WrongTeamCode),
                     (_, Some(field)) => form.error = Some((field, code.clone())),
-                    _ => form.notice = Some(EntryNotice::Unexpected),
+                    _ => form.notice = Some(EntryNotice::Failed(error.failure())),
                 }
                 if code == "registration_closed" {
                     // Someone founded it meanwhile: the notice's links lead
@@ -278,7 +281,7 @@ impl App {
                     (_, Some(EntryField::Password)) => {
                         form.error = Some((EntryField::Password, code));
                     }
-                    _ => form.notice = Some(EntryNotice::Unexpected),
+                    _ => form.notice = Some(EntryNotice::Failed(error.failure())),
                 }
             }
         }

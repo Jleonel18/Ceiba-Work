@@ -37,7 +37,7 @@ use crate::{Answer, Browser, DeviceCookie, HttpWorld};
 const PASSWORD: &str = "Clave-de-Prueba";
 
 /// The host the requests are sent to: the server's own origin.
-const SERVER_HOST: &str = "ceiba.example";
+pub(crate) const SERVER_HOST: &str = "ceiba.example";
 
 /// The address requests come from when the scenario does not name one.
 const DEFAULT_ADDRESS: &str = "192.0.2.10";
@@ -58,7 +58,7 @@ fn instant(text: &str) -> Timestamp {
 
 /// One request to the API, as a browser would send it.
 #[derive(Default)]
-struct Call<'a> {
+pub(crate) struct Call<'a> {
     method: Method,
     /// Below the API prefix: `/sessions`.
     path: String,
@@ -66,6 +66,7 @@ struct Call<'a> {
     /// The mark of known device the browser sends (E1-11).
     device: Option<&'a str>,
     origin: Option<&'a str>,
+    pub(crate) authorization: Option<&'a str>,
     body: Option<Value>,
     /// A body sent as it is, with a JSON content type.
     raw_body: Option<String>,
@@ -73,17 +74,22 @@ struct Call<'a> {
     address: Option<IpAddr>,
 }
 
-impl Call<'_> {
-    fn new(method: Method, path: impl Into<String>) -> Self {
+impl<'a> Call<'a> {
+    pub(crate) fn new(method: Method, path: impl Into<String>) -> Self {
         Self {
             method,
             path: path.into(),
             ..Self::default()
         }
     }
+
+    pub(crate) fn with_authorization(mut self, authorization: Option<&'a str>) -> Self {
+        self.authorization = authorization;
+        self
+    }
 }
 
-async fn send(app: &Router, call: Call<'_>) -> Answer {
+pub(crate) async fn send(app: &Router, call: Call<'_>) -> Answer {
     let mut request = Request::builder()
         .method(call.method)
         .uri(format!("{API_PREFIX}{}", call.path))
@@ -100,6 +106,9 @@ async fn send(app: &Router, call: Call<'_>) -> Answer {
     }
     if let Some(origin) = call.origin {
         request = request.header(ORIGIN, origin);
+    }
+    if let Some(authorization) = call.authorization {
+        request = request.header("authorization", authorization);
     }
     let body = match (call.body, call.raw_body) {
         (Some(body), _) => {
@@ -125,7 +134,7 @@ async fn send(app: &Router, call: Call<'_>) -> Answer {
 }
 
 /// Sends a request built by hand and reads the whole answer.
-async fn answer_of(app: &Router, request: Request<Body>) -> Answer {
+pub(crate) async fn answer_of(app: &Router, request: Request<Body>) -> Answer {
     let response = app.clone().oneshot(request).await.unwrap();
     let status = response.status().as_u16();
     let headers = response.headers().clone();
@@ -253,7 +262,7 @@ pub(crate) fn last_json(world: &HttpWorld) -> &Value {
 }
 
 fn error_code(answer: &Answer) -> Option<&str> {
-    answer.json.as_ref()?.pointer("/error/code")?.as_str()
+    answer.json.as_ref()?.get("code")?.as_str()
 }
 
 fn organization(world: &HttpWorld) -> String {
@@ -274,7 +283,7 @@ async fn find_account(world: &HttpWorld, username: &str) -> Option<Account> {
         .unwrap()
 }
 
-async fn account_named(world: &HttpWorld, username: &str) -> Account {
+pub(crate) async fn account_named(world: &HttpWorld, username: &str) -> Account {
     find_account(world, username)
         .await
         .unwrap_or_else(|| panic!("no account with username {username:?}"))
@@ -429,11 +438,35 @@ async fn server_answers(world: &mut HttpWorld, status: u16) {
 
 #[then(expr = "el servidor responde {int} con el error {string}")]
 async fn server_answers_error(world: &mut HttpWorld, status: u16, code: String) {
-    let answer = last(world);
+    assert_problem(last(world), status, &code);
+}
+
+/// An error in the format of RFC 9457 (D64): `about:blank`, the status's
+/// standard phrase, the status, the stable code and the identifier of the
+/// request, the same one as in `X-Request-Id`.
+pub(crate) fn assert_problem(answer: &Answer, status: u16, code: &str) {
     assert_eq!(answer.status, status, "{}", answer.text);
     assert_eq!(
+        header_of(answer, "content-type"),
+        Some("application/problem+json"),
+        "{:?}",
+        answer.headers
+    );
+    let request_id = header_of(answer, "x-request-id")
+        .unwrap_or_else(|| panic!("no X-Request-Id in {:?}", answer.headers));
+    let title = axum::http::StatusCode::from_u16(status)
+        .unwrap()
+        .canonical_reason()
+        .unwrap();
+    assert_eq!(
         answer.json,
-        Some(json!({ "error": { "code": code } })),
+        Some(json!({
+            "type": "about:blank",
+            "title": title,
+            "status": status,
+            "code": code,
+            "request_id": request_id,
+        })),
         "{}",
         answer.text
     );
@@ -892,6 +925,17 @@ async fn browser_keeps_session(world: &mut HttpWorld, name: String) {
 // Changing the password (E1-4)
 // ---------------------------------------------------------------------------
 
+#[given(
+    expr = "que el navegador {string} falló {int} veces la contraseña actual al cambiar la contraseña"
+)]
+async fn failed_to_change_password(world: &mut HttpWorld, browser: String, times: usize) {
+    for _ in 0..times {
+        let answer =
+            change_password_from(world, &browser, "Clave-Equivocada", "Otra-Clave-Nueva").await;
+        assert_eq!(answer.status, 422, "{}", answer.text);
+    }
+}
+
 #[when(expr = "el navegador {string} cambia la contraseña de {string} a {string}")]
 async fn browser_changes_password(
     world: &mut HttpWorld,
@@ -1124,7 +1168,7 @@ async fn browsers_expel_at_once(
 // ---------------------------------------------------------------------------
 
 /// Reads a request line of the scenarios: `POST /api/v1/sessions`.
-fn request_line(line: &str) -> (Method, String) {
+pub(crate) fn request_line(line: &str) -> (Method, String) {
     let (method, path) = line.split_once(' ').expect("a method and a path");
     let path = path
         .strip_prefix(API_PREFIX)
@@ -1192,7 +1236,7 @@ async fn preflight(world: &mut HttpWorld, site: String, method: String, path: St
     world.last = Some(answer_of(&world.app, request).await);
 }
 
-fn header_of<'a>(answer: &'a Answer, name: &str) -> Option<&'a str> {
+pub(crate) fn header_of<'a>(answer: &'a Answer, name: &str) -> Option<&'a str> {
     answer
         .headers
         .get(name)
@@ -1261,6 +1305,11 @@ async fn storage_fails(world: &mut HttpWorld) {
     world.ports.accounts.start_failing();
 }
 
+#[given("que guardar las cuentas falla en el servidor")]
+async fn account_saves_fail(world: &mut HttpWorld) {
+    world.ports.accounts.start_failing_saves();
+}
+
 #[then("la respuesta no contiene el mensaje del fallo del almacenamiento")]
 async fn answer_hides_storage_failure(world: &mut HttpWorld) {
     let answer = last(world);
@@ -1270,12 +1319,9 @@ async fn answer_hides_storage_failure(world: &mut HttpWorld) {
         let value = value.to_str().unwrap_or_default();
         assert!(!value.contains("secret-detail"), "{value}");
     }
-    let reported = world.internal_errors.lock().unwrap().clone();
     assert!(
-        reported
-            .iter()
-            .any(|detail| detail.contains(STORAGE_FAILURE)),
-        "the failure was not reported: {reported:?}"
+        crate::logs::any_record_contains(world, STORAGE_FAILURE),
+        "the failure was not logged"
     );
 }
 
@@ -1413,6 +1459,20 @@ async fn address_tried_to_log_in(world: &mut HttpWorld, from: String, times: usi
 #[when(expr = "la dirección {string} intenta iniciar sesión como {string}")]
 async fn address_logs_in_as(world: &mut HttpWorld, from: String, username: String) {
     let call = log_in_call(&username, PASSWORD, None);
+    let answer = send(&world.app, from_address(call, address(&from))).await;
+    world.last = Some(answer);
+}
+
+#[when(
+    expr = "la dirección {string} intenta iniciar sesión como {string} con la contraseña {string}"
+)]
+async fn address_logs_in_with(
+    world: &mut HttpWorld,
+    from: String,
+    username: String,
+    password: String,
+) {
+    let call = log_in_call(&username, &password, None);
     let answer = send(&world.app, from_address(call, address(&from))).await;
     world.last = Some(answer);
 }
@@ -1852,13 +1912,7 @@ async fn opens_project_and_is_refused(
     code: String,
 ) {
     let answer = open_project(world, &username, &key).await;
-    assert_eq!(answer.status, status, "{}", answer.text);
-    assert_eq!(
-        answer.json,
-        Some(json!({ "error": { "code": code } })),
-        "{}",
-        answer.text
-    );
+    assert_problem(&answer, status, &code);
 }
 
 #[then(
@@ -3896,4 +3950,96 @@ async fn issue_without_sprint(world: &mut HttpWorld, issue_key: String, key: Str
         read_issue(world, &key, &issue_key).await["sprint_id"],
         Value::Null
     );
+}
+
+// Changing and deleting a project (E2-3, E2-4, D68).
+
+/// The revision a project has now, as its admin read it.
+async fn project_revision(world: &mut HttpWorld, username: &str, key: &str) -> u64 {
+    let answer = open_project(world, username, key).await;
+    answer
+        .json
+        .as_ref()
+        .and_then(|json| json["revision"].as_u64())
+        // Whoever may not open it sends any.
+        .unwrap_or(1)
+}
+
+async fn edit_project(world: &mut HttpWorld, username: &str, key: &str, body: Value) -> Answer {
+    let call = Call {
+        body: Some(body),
+        ..Call::new(Method::PUT, project_path(world, key))
+    };
+    send_from(world, username, call).await
+}
+
+#[when(
+    expr = "{string} cambia el proyecto {string} al nombre {string}, la clave {string} y la descripción {string}"
+)]
+#[given(
+    expr = "que {string} ya cambió el proyecto {string} al nombre {string}, la clave {string} y la descripción {string}"
+)]
+async fn edits_project(
+    world: &mut HttpWorld,
+    username: String,
+    project: String,
+    name: String,
+    key: String,
+    description: String,
+) {
+    let revision = project_revision(world, &username, &project).await;
+    let body = json!({
+        "name": name,
+        "key": key,
+        "description": description,
+        "revision": revision,
+    });
+    world.last = Some(edit_project(world, &username, &project, body).await);
+}
+
+#[when(expr = "{string} cambia el proyecto {string} con una descripción de {int} caracteres")]
+async fn edits_with_long_description(
+    world: &mut HttpWorld,
+    username: String,
+    project: String,
+    length: usize,
+) {
+    let body = json!({
+        "name": "Tienda",
+        "key": project,
+        "description": "a".repeat(length),
+        "revision": 1,
+    });
+    world.last = Some(edit_project(world, &username, &project, body).await);
+}
+
+#[when(expr = "{string} cambia el proyecto {string} con la revisión {int}")]
+async fn edits_with_revision(
+    world: &mut HttpWorld,
+    username: String,
+    project: String,
+    revision: u32,
+) {
+    // Without a description: it may be missing.
+    let body = json!({ "name": "Otro nombre", "key": project, "revision": revision });
+    world.last = Some(edit_project(world, &username, &project, body).await);
+}
+
+#[then(expr = "la respuesta trae la descripción {string} y la revisión {int}")]
+async fn answer_has_description(world: &mut HttpWorld, description: String, revision: u32) {
+    let json = last_json(world);
+    assert_eq!(json["description"], description);
+    assert_eq!(json["revision"], revision);
+}
+
+#[when(expr = "{string} abre el proyecto por la clave {string}")]
+async fn opens_project_by_key(world: &mut HttpWorld, username: String, key: String) {
+    let call = Call::new(Method::GET, format!("{}/{key}", projects_path(world)));
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[when(expr = "{string} borra el proyecto {string}")]
+async fn deletes_project(world: &mut HttpWorld, username: String, key: String) {
+    let call = Call::new(Method::DELETE, project_path(world, &key));
+    world.last = Some(send_from(world, &username, call).await);
 }

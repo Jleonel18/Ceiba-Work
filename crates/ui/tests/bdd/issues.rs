@@ -195,7 +195,7 @@ fn issues_unreachable(world: &mut UiWorld) {
 fn refuses_next_issue(world: &mut UiWorld, code: String) {
     world
         .server
-        .fail_next(Call::CreateIssue, GatewayError::Code(code));
+        .fail_next(Call::CreateIssue, crate::support::refusal(code));
 }
 
 #[given("que el servidor no responde a la siguiente creación de una tarea")]
@@ -443,13 +443,20 @@ fn no_parent_chosen(world: &mut UiWorld) {
     regex = r"^el modal de la tarea avisa de que (el tablero cambió mientras tanto|el tablero se está preparando|no hubo respuesta|algo falló)$"
 )]
 fn form_notice(world: &mut UiWorld, words: String) {
+    let notice = form(world).notice();
+    if words == "algo falló" {
+        assert!(
+            matches!(notice, Some(IssueFormNotice::Failed(_))),
+            "expected a failure, got {notice:?}"
+        );
+        return;
+    }
     let expected = match words.as_str() {
         "el tablero cambió mientras tanto" => IssueFormNotice::ChangedMeanwhile,
         "el tablero se está preparando" => IssueFormNotice::Preparing,
-        "algo falló" => IssueFormNotice::Unexpected,
         _ => IssueFormNotice::Unreachable,
     };
-    assert_eq!(form(world).notice(), Some(expected));
+    assert_eq!(notice, Some(expected));
 }
 
 #[then("la tarea se está creando")]
@@ -494,7 +501,7 @@ fn last_edit(world: &UiWorld) -> (IssueId, IssueEdit) {
 fn refuses_next_edit(world: &mut UiWorld, code: String) {
     world
         .server
-        .fail_next(Call::EditIssue, GatewayError::Code(code));
+        .fail_next(Call::EditIssue, crate::support::refusal(code));
 }
 
 #[given("que el servidor no responde a la siguiente edición de una tarea")]
@@ -839,7 +846,7 @@ pub fn move_call(words: &str) -> Call {
 fn refuses_next_move(world: &mut UiWorld, words: String, code: String) {
     world
         .server
-        .fail_next(move_call(&words), GatewayError::Code(code));
+        .fail_next(move_call(&words), crate::support::refusal(code));
 }
 
 #[given(regex = r"^que el servidor no responde al siguiente (movimiento|orden) de una tarea$")]
@@ -929,7 +936,7 @@ fn board_has_card(world: &mut UiWorld, words: String, key: String) {
 fn refuses_next_delete(world: &mut UiWorld, code: String) {
     world
         .server
-        .fail_next(Call::DeleteIssue, GatewayError::Code(code));
+        .fail_next(Call::DeleteIssue, crate::support::refusal(code));
 }
 
 #[given("que el servidor no responde a la siguiente eliminación de una tarea")]

@@ -39,6 +39,11 @@ La API queda en `http://127.0.0.1:8080/api/v1` (decisión D27). Variables de ent
 | `CEIBA_CLIENT_IP_HEADER`    | Cabecera con la dirección del cliente que añade tu proxy (`X-Forwarded-For`). Solo si el servidor está detrás de ese proxy. | la de la conexión |
 | `CEIBA_MAX_PASSWORD_CHECKS` | Contraseñas que se comprueban a la vez (D28).                                                                               | una por núcleo    |
 | `CEIBA_WEB_DIR`             | Carpeta de la interfaz web ya compilada (`apps/web/dist`), que el servidor sirve en el mismo origen que la API (D31).       | solo la API       |
+| `CEIBA_LOG`                 | Nivel de los registros, general y por módulo, como en `RUST_LOG`: `warn,ceiba_http=debug` (D64). Los módulos que no se nombran siguen el nivel general, `info` si no se da. El escritorio también la lee. | `info`            |
+| `CEIBA_LOG_FORMAT`          | Formato de los registros: `text`, una línea por evento, o `json`, un objeto JSON por línea para un recolector de registros (D65). El escritorio también la lee. | `text`            |
+| `CEIBA_METRICS_TOKEN`       | Token, de al menos 32 caracteres ASCII visibles sin espacios, que tu herramienta de monitoreo envía como `Authorization: Bearer <token>` para leer `/api/v1/metrics` (D65). Un secreto en la nube. | sin métricas      |
+| `CEIBA_BACKUP_DIR`          | Carpeta en la que el servidor deja cada día una copia de su base (D68).                                                     | sin copias        |
+| `CEIBA_BACKUP_KEEP`         | Cuántas copias diarias se conservan.                                                                                        | `7`               |
 
 Un valor no válido detiene el servidor al arrancar con un mensaje que dice qué variable falla.
 
@@ -46,6 +51,13 @@ El servidor lee estas variables del entorno; no carga él mismo un archivo `.env
 
 ```bash
 set -a && . apps/server/.env && set +a && cargo run -p ceiba-server
+```
+
+Para copiar la base a mano, con el servidor en marcha o no, y para restaurar una copia en una base nueva y vacía (D68):
+
+```bash
+CEIBA_DATABASE_URL=postgres://… cargo run -p ceiba-server -- backup ceiba.backup.gz
+CEIBA_DATABASE_URL=postgres://…/nueva cargo run -p ceiba-server -- restore ceiba.backup.gz
 ```
 
 Para volver a la versión anterior tras una actualización sin restaurar una copia, se detienen todas las instancias y se deshacen, con la misma `CEIBA_DATABASE_URL`, todas las migraciones que la versión anterior no conoce, de la más reciente a la más antigua. Deshacer una migración borra lo escrito en lo que ella añadió (procedimiento en [docs/architecture.es.md](docs/architecture.es.md#actualizar-y-volver-atrás)). Por ejemplo, para volver a la versión anterior a E4-2:
@@ -111,6 +123,7 @@ Lo que necesita un despliegue:
   `CEIBA_DATABASE_URL` es un secreto de la plataforma. Sin `sslmode`, el servidor usa TLS solo si la base lo ofrece y sin comprobar su certificado: basta en una red privada, no por internet.
 
 - **Detrás del balanceador de la plataforma**, `CEIBA_CLIENT_IP_HEADER=X-Forwarded-For` si el balanceador pone esa cabecera, para que los límites de inicio de sesión (D28) vean la dirección de cada cliente.
+- **Salud y monitoreo** (D65). Apunta la comprobación de salud de la plataforma a `/api/v1/health/ready`, que responde 200 solo cuando la API llega a su base de datos; un orquestador que reinicia lo que no responde usa `/api/v1/health/live`, que nunca pregunta a la base de datos. Para las métricas, define `CEIBA_METRICS_TOKEN` (un secreto, `openssl rand -hex 32`) y haz que Prometheus, Grafana Agent o el OpenTelemetry Collector lean `/api/v1/metrics` con `Authorization: Bearer <token>`: peticiones, tiempos de respuesta y errores por ruta y estado (`http_server_request_duration_seconds`) y las peticiones que se están atendiendo (`http_server_active_requests`). Cada instancia publica las suyas. Para un recolector de registros, `CEIBA_LOG_FORMAT=json`.
 
 Para probarlo en tu equipo, cada aplicación en su contenedor y en su origen, con el PostgreSQL del repositorio:
 
@@ -119,6 +132,40 @@ docker compose --profile split up -d --build
 ```
 
 La interfaz queda en `http://localhost:8081` y la API en `http://localhost:8080`. Servir la interfaz desde el propio servidor, en un solo origen (`CEIBA_WEB_DIR`, D31), sigue funcionando.
+
+### Tu propio servidor
+
+[`deploy/docker-compose.yml`](deploy/docker-compose.yml) lo pone todo en una máquina con Docker (D68): la aplicación, su PostgreSQL, HTTPS con un certificado que Caddy obtiene y renueva, y una copia cada día. Si algo se detiene o la máquina se reinicia, vuelve a arrancar solo. Necesita un dominio que apunte a la máquina y los puertos 80 y 443 abiertos.
+
+```bash
+cd deploy
+cp .env.example .env    # el dominio y la contraseña de la base
+docker compose up -d --build
+```
+
+Las copias diarias están en el volumen `backups`, y se conservan las 7 más nuevas. Están en la misma máquina que la base y no van cifradas, así que cópialas con regularidad a otro lugar seguro:
+
+```bash
+docker compose cp app:/var/lib/ceiba/backups ./backups
+```
+
+Para hacer una ahora, por ejemplo antes de actualizar (no se borra sola):
+
+```bash
+docker compose exec app ceiba-server backup
+```
+
+Para restaurar una, en esta máquina o en una nueva. **Sustituye la base entera**, así que haz antes una copia de lo que hay, si todavía funciona:
+
+```bash
+docker compose stop app
+docker compose exec postgres dropdb -U ceiba ceiba
+docker compose exec postgres createdb -U ceiba ceiba
+docker compose run --rm app restore /var/lib/ceiba/backups/<archivo>
+docker compose up -d
+```
+
+En una máquina nueva, arranca primero solo `postgres` (`docker compose up -d postgres`, cuya base nace vacía) y dale el archivo a la orden con `-v "$PWD/backups:/restore:ro"` después de `--rm`; solo lo puede leer su dueño, así que permite leerlo al usuario del contenedor (`chmod a+r`) mientras lo restauras.
 
 ### Despliegue continuo
 
@@ -137,7 +184,13 @@ Con Render, en una instancia gratuita ([`render.sh`](.github/deploy/render.sh)):
 1. Un web service del tipo «existing image», `ghcr.io/<propietario>/ceiba:<SHA>`, con las variables `CEIBA_DATABASE_URL` (secreto; con Neon, su conexión directa con `sslmode=verify-full`) y `PORT=8080`. Si el paquete de `ghcr.io` es privado, da a Render una credencial de registro con un token classic de GitHub que solo tenga `read:packages`; cuando ese token caduque, Render no podrá descargar versiones nuevas hasta que lo cambies.
 2. En GitHub, en el repositorio (Settings → Secrets and variables → Actions), las variables `DEPLOY_TARGET=render`, `CEIBA_APP_URL` (la dirección del servicio) y `RENDER_SERVICE_ID`, y el secreto `RENDER_API_KEY`. También pueden ir en el entorno `production`, si tu plan de GitHub ofrece entornos para el repositorio.
 
+Render termina HTTPS y reinicia el servicio si se detiene. Una instancia gratuita no tiene un disco que dure, así que no cuentes allí con `CEIBA_BACKUP_DIR`: necesita un disco de pago, o usa las copias del proveedor de la base, o ejecuta `ceiba-server backup` desde otra máquina.
+
 Para dos servicios (D59), pon la variable de repositorio `CEIBA_API_URL` con el origen de la API: `cd.yml` construye entonces `ceiba-server` y `ceiba-web`, y Render necesita un segundo servicio, su id en `RENDER_WEB_SERVICE_ID`, y subdominios de un mismo dominio propio.
+
+## Copias del escritorio
+
+El escritorio hace una copia cada día que está abierto y conserva las 7 más nuevas, y otra antes de que una actualización cambie tus datos (D70). Están en el mismo disco, así que de vez en cuando guarda una en otro lugar, como una memoria USB: menú **Copias de seguridad → Guardar una copia…**. El mismo menú las restaura, y la aplicación lo ofrece sola si no puede abrir tus datos.
 
 ## Documentación
 

@@ -140,7 +140,7 @@ fn no_project_members_requested(world: &mut UiWorld) {
 fn listing_answers_once(world: &mut UiWorld, code: String) {
     world
         .server
-        .fail_next(Call::ListProjects, GatewayError::Code(code));
+        .fail_next(Call::ListProjects, crate::support::refusal(code));
 }
 
 #[given("que el servidor falla una vez al decir cuál es la cuenta")]
@@ -153,7 +153,11 @@ fn sees_first_launch_unexpected(world: &mut UiWorld) {
     match world.app().screen() {
         Screen::Entry(form) => {
             assert_eq!(form.kind(), EntryKind::Workspace);
-            assert_eq!(form.notice(), Some(EntryNotice::Unexpected));
+            assert!(
+                matches!(form.notice(), Some(EntryNotice::Failed(_))),
+                "expected a failure, got {:?}",
+                form.notice()
+            );
         }
         other => panic!("expected the first-launch screen, got {other:?}"),
     }

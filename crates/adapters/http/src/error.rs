@@ -1,18 +1,17 @@
-use std::sync::Arc;
-
 use axum::Json;
-use axum::extract::Request;
-use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
-use crate::config::HttpConfig;
+use crate::observe::RequestId;
 
-/// The one error response of the adapter: a status and a stable code,
-/// `{"error":{"code":"username_taken"}}`, with no human text. The user
-/// interface chooses the words in each person's language (E13-5).
+/// The one error response of the adapter: a status and a stable code, in
+/// the format of RFC 9457 (D64), with no human text. The user interface
+/// chooses the words in each person's language (E13-5).
+///
+/// The body also says the identifier of the request, which only the
+/// outermost layer knows: this response carries its code in its
+/// extensions, and that layer writes the body ([`problem_body`]).
 ///
 /// Build it from a use-case error with `?` or `ApiError::from` (see
 /// `error_mapping`), never by hand in a handler, so every route answers the
@@ -24,10 +23,14 @@ pub(crate) struct ApiError {
     /// Seconds to wait before retrying, sent as `Retry-After`: every answer
     /// of a limit of E1-11 carries it (D28).
     retry_after: Option<u64>,
-    /// What went wrong inside, for a 500 only. It never reaches the
-    /// response: [`report_internal_errors`] hands it to
-    /// [`HttpConfig::on_internal_error`].
+    /// What went wrong inside, for a 5xx only. It never reaches the
+    /// response: the log of the request writes it (`observe`, D64).
     internal_detail: Option<String>,
+    /// Sent as `Cache-Control: no-store`: an answer about the state of this
+    /// instance right now, which no cache may keep (D65).
+    no_store: bool,
+    /// Ask the caller to authenticate with a bearer token (RFC 6750).
+    bearer_challenge: bool,
 }
 
 impl ApiError {
@@ -37,6 +40,8 @@ impl ApiError {
             code,
             retry_after: None,
             internal_detail: None,
+            no_store: false,
+            bearer_challenge: false,
         }
     }
 
@@ -50,12 +55,30 @@ impl ApiError {
         }
     }
 
+    /// Storage cannot answer the readiness probe (D65); its detail is only
+    /// for the request log, never the response.
+    pub(crate) fn storage_unavailable(detail: impl Into<String>) -> Self {
+        Self {
+            internal_detail: Some(detail.into()),
+            no_store: true,
+            ..Self::new(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable")
+        }
+    }
+
     pub(crate) fn malformed_request() -> Self {
         Self::new(StatusCode::BAD_REQUEST, "malformed_request")
     }
 
     pub(crate) fn invalid_session() -> Self {
         Self::new(StatusCode::UNAUTHORIZED, "invalid_session")
+    }
+
+    /// The caller did not present the metrics bearer token (D65).
+    pub(crate) fn invalid_metrics_token() -> Self {
+        Self {
+            bearer_challenge: true,
+            ..Self::new(StatusCode::UNAUTHORIZED, "invalid_metrics_token")
+        }
     }
 
     pub(crate) fn not_allowed() -> Self {
@@ -106,31 +129,76 @@ impl ApiError {
     }
 }
 
+/// An error in the format of RFC 9457, Problem Details for HTTP APIs:
+/// `{"type":"about:blank","title":"Conflict","status":409,"code":"username_taken","request_id":"0193b8a2f1c47e3a9d2b5c6e8f0a1b2c"}`.
+/// `code` and `request_id` are extension members. With `about:blank` the
+/// title is the status's standard phrase; there is no `detail`, because
+/// the interface chooses the words and the RFC warns against
+/// implementation details.
 #[derive(Serialize)]
-struct ErrorBody {
-    error: ErrorCode,
+struct Problem<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    title: &'static str,
+    status: u16,
+    code: &'static str,
+    request_id: &'a str,
 }
 
-#[derive(Serialize)]
-struct ErrorCode {
-    code: &'static str,
+/// The media type of RFC 9457.
+const PROBLEM_JSON: &str = "application/problem+json";
+
+/// Writes the body of an error response, with the identifier of its
+/// request. Called by the outermost layer on every response that carries a
+/// [`ResponseCode`].
+pub(crate) fn problem_body(response: &mut Response, code: &'static str, request_id: &RequestId) {
+    let status = response.status();
+    let problem = Problem {
+        kind: "about:blank",
+        title: status.canonical_reason().unwrap_or(""),
+        status: status.as_u16(),
+        code,
+        request_id: request_id.as_str(),
+    };
+    let body = Json(problem).into_response().into_body();
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
+    response.headers_mut().remove(header::CONTENT_LENGTH);
+    *response.body_mut() = body;
 }
 
 /// The detail of a 500, carried in the extensions of the response (never
-/// sent) from the handler to [`report_internal_errors`].
+/// sent) from the handler to the log of the request (`observe`).
 #[derive(Clone)]
-struct InternalErrorDetail(String);
+pub(crate) struct InternalErrorDetail(pub(crate) String);
+
+/// The stable code of an error response, carried in its extensions for the
+/// log of the request (`ceiba.error.code`, D64) and for the layer that
+/// writes its body ([`problem_body`]).
+#[derive(Clone, Copy)]
+pub(crate) struct ResponseCode(pub(crate) &'static str);
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let body = ErrorBody {
-            error: ErrorCode { code: self.code },
-        };
-        let mut response = (self.status, Json(body)).into_response();
+        // The body is written by the outermost layer, which knows the
+        // identifier of the request.
+        let mut response = self.status.into_response();
+        response.extensions_mut().insert(ResponseCode(self.code));
         if let Some(seconds) = self.retry_after {
             response
                 .headers_mut()
                 .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
+        if self.no_store {
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        }
+        if self.bearer_challenge {
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         }
         if let Some(detail) = self.internal_detail {
             response
@@ -139,21 +207,6 @@ impl IntoResponse for ApiError {
         }
         response
     }
-}
-
-/// Middleware: hands the detail of every internal error to
-/// [`HttpConfig::on_internal_error`], so it reaches whoever runs the server
-/// and never the client.
-pub(crate) async fn report_internal_errors(
-    State(config): State<Arc<HttpConfig>>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let mut response = next.run(request).await;
-    if let Some(InternalErrorDetail(detail)) = response.extensions_mut().remove() {
-        (config.on_internal_error)(&detail);
-    }
-    response
 }
 
 /// Answer to a path no route has.

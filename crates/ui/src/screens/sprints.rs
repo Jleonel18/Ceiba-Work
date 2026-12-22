@@ -1,7 +1,7 @@
 //! The list of sprints and its create/edit dialog (E6-1).
 
 use crate::app::Ticket;
-use crate::gateway::Sprint;
+use crate::gateway::{Failure, Sprint};
 
 /// A validation error shown beside the sprint fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,7 +38,9 @@ pub enum SprintStartNotice {
     ChangedMeanwhile,
     Unreachable,
     Closed,
-    Unexpected,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
     /// `sprint_not_active`: only the active sprint is closed (E6-3, D56).
     NotActive,
     /// `destination_not_planned`: the sprint chosen for the unfinished
@@ -115,7 +117,9 @@ pub enum SprintFormNotice {
     /// `sprint_closed`: the sprint can no longer be edited; the list was
     /// read again.
     Closed,
-    Unexpected,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
 }
 
 /// The shared create/edit dialog for a sprint (E6-1).

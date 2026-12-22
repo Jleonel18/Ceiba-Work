@@ -17,7 +17,7 @@ sqlite = ["sqlx/sqlite-bundled"]
 # TLS to PostgreSQL with rustls, its certificate checks against the roots it
 # carries (Mozilla's) and the one in `sslrootcert`, so they do not depend on
 # the machine's store (D60). Only the server links it.
-postgres = ["sqlx/postgres", "sqlx/tls-rustls-ring-webpki", "sqlx/time", "dep:time"]
+postgres = ["sqlx/postgres", "sqlx/tls-rustls-ring-webpki", "sqlx/time", "dep:time", "dep:futures-util"]
 
 [dependencies]
 ceiba-identity.workspace = true
@@ -26,6 +26,8 @@ ceiba-kernel.workspace = true
 ceiba-planning.workspace = true
 ceiba-projects.workspace = true
 ceiba-workflow.workspace = true
+# Reads the rows of a backup as they come (E13-4); sqlx already uses it.
+futures-util = { workspace = true, optional = true }
 serde_json.workspace = true
 sqlx.workspace = true
 # `time`: the limit of the save of a workflow (D41). sqlx already runs on

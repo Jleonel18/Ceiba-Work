@@ -5,11 +5,11 @@ use ceiba_kernel::{Id, Language, Timestamp};
 use ceiba_projects::application::ports::{OrganizationAccess, ProjectRepository};
 use ceiba_projects::application::{
     AddProjectMember, ChangeProjectMemberRole, CheckProjectPermission, CreateProject,
-    CreateProjectCommand, CreateProjectError, JoinProjectWithCode, ListMyProjects,
-    ListMyProjectsError, ListProjectMembers, ListProjectMembersError, OpenProject,
-    OpenProjectError, OpenedProject, ProjectPermission, RefreshOrganizationStanding,
-    RegenerateProjectCode, RemoveFromOrganizationProjects, RemoveProjectMember, ViewProjectCode,
-    ViewProjectCodeError,
+    CreateProjectCommand, CreateProjectError, DeleteProject, EditProject, EditProjectCommand,
+    JoinProjectWithCode, ListMyProjects, ListMyProjectsError, ListProjectMembers,
+    ListProjectMembersError, OpenProject, OpenProjectError, OpenedProject, ProjectPermission,
+    RefreshOrganizationStanding, RegenerateProjectCode, RemoveFromOrganizationProjects,
+    RemoveProjectMember, ViewProjectCode, ViewProjectCodeError,
 };
 use ceiba_projects::domain::{
     AccountId, OrganizationId, Project, ProjectAction, ProjectCode, ProjectEvent, ProjectId,
@@ -909,7 +909,9 @@ async fn no_event_for(world: &mut ProjectsWorld, name: String, username: String)
             | ProjectEvent::MemberRoleChanged { account_id, .. }
             | ProjectEvent::MemberRemoved { account_id, .. }
             | ProjectEvent::ProjectCreated { account_id, .. } => *account_id == account,
-            ProjectEvent::ProjectCodeRegenerated { .. } => false,
+            ProjectEvent::ProjectCodeRegenerated { .. }
+            | ProjectEvent::ProjectEdited { .. }
+            | ProjectEvent::ProjectDeleted { .. } => false,
         })
         .collect();
     assert_eq!(about, vec![]);
@@ -927,6 +929,10 @@ fn member_rejection(reason: &str) -> MemberRejection {
         "el proyecto cambió mientras tanto" => MemberRejection::Changed,
         "el código del proyecto no es correcto" => MemberRejection::WrongCode,
         "lo quitaron del proyecto" => MemberRejection::Removed,
+        "el nombre no es válido" => MemberRejection::InvalidName,
+        "la clave no es válida" => MemberRejection::InvalidKey,
+        "la descripción no es válida" => MemberRejection::InvalidDescription,
+        "la clave ya existe en la organización" => MemberRejection::KeyTaken,
         other => panic!("unknown reason {other:?}"),
     }
 }
@@ -1816,4 +1822,195 @@ async fn both_operations_accepted(world: &mut ProjectsWorld) {
         "{:?}",
         world.simultaneous_member_operations
     );
+}
+
+// E2-4: changing the name, the key and the description.
+
+async fn edit_as(
+    world: &ProjectsWorld,
+    actor: AccountId,
+    project: &Project,
+    command: EditProjectCommand,
+) -> Result<(), MemberRejection> {
+    EditProject::new(
+        &world.projects,
+        &world.organization_access,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(actor, project.organization_id(), project.id(), command)
+    .await
+    .map(|_| ())
+    .map_err(MemberRejection::from)
+}
+
+async fn edit(
+    world: &mut ProjectsWorld,
+    username: &str,
+    current: &str,
+    name: &str,
+    key: &str,
+    description: &str,
+) -> Result<(), MemberRejection> {
+    let actor = account(world, username);
+    let project = project_with_key(world, current).await;
+    let command = EditProjectCommand {
+        name: name.to_owned(),
+        key: key.to_owned(),
+        description: description.to_owned(),
+        revision: project.revision(),
+    };
+    edit_as(world, actor, &project, command).await
+}
+
+#[given(
+    expr = "que {string} cambió el proyecto {string} a {string} con la clave {string} y la descripción {string}"
+)]
+async fn edited(
+    world: &mut ProjectsWorld,
+    username: String,
+    current: String,
+    name: String,
+    key: String,
+    description: String,
+) {
+    edit(world, &username, &current, &name, &key, &description)
+        .await
+        .unwrap();
+}
+
+#[when(
+    expr = "{string} cambia el proyecto {string} a {string} con la clave {string} y la descripción {string}"
+)]
+async fn edits(
+    world: &mut ProjectsWorld,
+    username: String,
+    current: String,
+    name: String,
+    key: String,
+    description: String,
+) {
+    let result = edit(world, &username, &current, &name, &key, &description).await;
+    world.member_operation = Some(result);
+}
+
+#[when(expr = "{string} cambia el proyecto {string} con una descripción de {int} caracteres")]
+async fn edits_long_description(
+    world: &mut ProjectsWorld,
+    username: String,
+    key: String,
+    length: usize,
+) {
+    let result = edit(world, &username, &key, "Tienda", &key, &"ñ".repeat(length)).await;
+    world.member_operation = Some(result);
+}
+
+#[when(expr = "{string} cambia el proyecto {string} con la revisión {int}")]
+async fn edits_from_revision(
+    world: &mut ProjectsWorld,
+    username: String,
+    key: String,
+    revision: u32,
+) {
+    let actor = account(world, &username);
+    let project = project_with_key(world, &key).await;
+    let command = EditProjectCommand {
+        name: "Otro nombre".to_owned(),
+        key,
+        description: String::new(),
+        revision,
+    };
+    let result = edit_as(world, actor, &project, command).await;
+    world.member_operation = Some(result);
+}
+
+#[when(expr = "{string} y {string} cambian a la vez el proyecto {string}")]
+async fn edit_at_once(world: &mut ProjectsWorld, one: String, other: String, key: String) {
+    let one = account(world, &one);
+    let other = account(world, &other);
+    let project = project_with_key(world, &key).await;
+    let command = |name: &str| EditProjectCommand {
+        name: name.to_owned(),
+        key: key.clone(),
+        description: String::new(),
+        revision: project.revision(),
+    };
+    // Both read the project before either saves.
+    let (first, second) = futures::join!(
+        edit_as(world, one, &project, command("Uno")),
+        edit_as(world, other, &project, command("Dos")),
+    );
+    world.simultaneous_member_operations = vec![first, second];
+}
+
+#[then("la operación se acepta")]
+async fn operation_accepted(world: &mut ProjectsWorld) {
+    let result = world.member_operation.clone();
+    assert_eq!(result.expect("an operation was attempted"), Ok(()));
+}
+
+#[then(expr = "el proyecto {string} se llama {string} y su descripción es {string}")]
+async fn has_details(world: &mut ProjectsWorld, key: String, name: String, description: String) {
+    let project = project_with_key(world, &key).await;
+    assert_eq!(project.key().as_str(), key);
+    assert_eq!(project.name().as_str(), name);
+    assert_eq!(
+        project.description().map(|text| text.as_str()),
+        Some(description.as_str())
+    );
+}
+
+#[then(expr = "el proyecto {string} se llama {string} y no tiene descripción")]
+async fn has_no_description(world: &mut ProjectsWorld, key: String, name: String) {
+    let project = project_with_key(world, &key).await;
+    assert_eq!(project.key().as_str(), key);
+    assert_eq!(project.name().as_str(), name);
+    assert_eq!(project.description(), None);
+}
+
+#[then(expr = "el proyecto {string} tiene la clave {string}")]
+async fn has_key(world: &mut ProjectsWorld, found_by: String, key: String) {
+    let project = project_with_key(world, &found_by).await;
+    assert_eq!(project.key().as_str(), key);
+}
+
+// E2-3: deleting a project.
+
+async fn delete_as(
+    world: &ProjectsWorld,
+    actor: AccountId,
+    project: &Project,
+) -> Result<(), MemberRejection> {
+    DeleteProject::new(
+        &world.projects,
+        &world.organization_access,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(actor, project.organization_id(), project.id())
+    .await
+    .map_err(MemberRejection::from)
+}
+
+#[when(expr = "{string} borra el proyecto {string}")]
+async fn deletes(world: &mut ProjectsWorld, username: String, key: String) {
+    let actor = account(world, &username);
+    let project = project_with_key(world, &key).await;
+    let result = delete_as(world, actor, &project).await;
+    world.member_operation = Some(result);
+}
+
+#[when(expr = "{string} y {string} borran a la vez el proyecto {string}")]
+async fn delete_at_once(world: &mut ProjectsWorld, one: String, other: String, key: String) {
+    let one = account(world, &one);
+    let other = account(world, &other);
+    let project = project_with_key(world, &key).await;
+    // Both read the project before either deletes it.
+    let (first, second) = futures::join!(
+        delete_as(world, one, &project),
+        delete_as(world, other, &project),
+    );
+    world.simultaneous_member_operations = vec![first, second];
 }

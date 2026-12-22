@@ -1,7 +1,7 @@
 //! The ports the scenarios plug into the router: the in-memory adapters of
 //! `ceiba_identity::testing` and the test doubles the scenarios control.
 
-use ceiba_kernel::testing::InMemoryWriteBudget;
+use ceiba_kernel::testing::{InMemoryStorageHealth, InMemoryWriteBudget};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -266,11 +266,18 @@ pub type TestAccess =
 pub struct FailingAccounts {
     pub inner: InMemoryAccountRepository,
     failing: AtomicBool,
+    /// Only saves fail: reads still work, so a request authenticates and
+    /// then fails (E19-1).
+    failing_saves: AtomicBool,
 }
 
 impl FailingAccounts {
     pub fn start_failing(&self) {
         self.failing.store(true, Ordering::SeqCst);
+    }
+
+    pub fn start_failing_saves(&self) {
+        self.failing_saves.store(true, Ordering::SeqCst);
     }
 
     fn check(&self) -> Result<(), StorageError> {
@@ -300,6 +307,11 @@ impl AccountRepository for FailingAccounts {
         events: &[IdentityEvent],
     ) -> Result<SaveOutcome, StorageError> {
         self.check()?;
+        if self.failing_saves.load(Ordering::SeqCst) {
+            return Err(StorageError {
+                message: STORAGE_FAILURE.to_owned(),
+            });
+        }
         self.inner.save(account, events).await
     }
 
@@ -449,6 +461,7 @@ pub struct TestPorts {
     pub sprints: InMemorySprintRepository,
     pub planning_access: TestPlanningAccess,
     pub write_budget: InMemoryWriteBudget,
+    pub health: InMemoryStorageHealth,
 }
 
 impl Default for TestPorts {
@@ -508,11 +521,13 @@ impl Default for TestPorts {
             sprints,
             planning_access,
             write_budget: InMemoryWriteBudget::new(),
+            health: InMemoryStorageHealth::default(),
         }
     }
 }
 
 impl IdentityPorts for TestPorts {
+    type Health = InMemoryStorageHealth;
     type Accounts = FailingAccounts;
     type Organizations = InMemoryOrganizationRepository;
     type Sessions = InMemorySessionRepository;
@@ -527,6 +542,9 @@ impl IdentityPorts for TestPorts {
     type Ids = NewIds;
     type WriteBudget = InMemoryWriteBudget;
 
+    fn health(&self) -> &Self::Health {
+        &self.health
+    }
     fn accounts(&self) -> &Self::Accounts {
         &self.accounts
     }

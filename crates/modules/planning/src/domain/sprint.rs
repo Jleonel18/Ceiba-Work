@@ -1,6 +1,6 @@
 use std::fmt;
 
-use ceiba_kernel::{Id, Timestamp};
+use ceiba_kernel::{Id, Timestamp, is_storable};
 use time::{Date, Month};
 
 use super::{AccountId, OrganizationId, ProjectId, SprintEvent};
@@ -11,6 +11,9 @@ pub enum SprintViolation {
     NameMissing,
     NameTooLong,
     GoalTooLong,
+    /// The NUL character, which not every storage engine can keep.
+    NameInvalidCharacter,
+    GoalInvalidCharacter,
     DateMalformed,
     DatesReversed,
     SprintClosed,
@@ -34,6 +37,9 @@ impl SprintName {
         }
         if text.chars().count() > Self::MAX_CHARS {
             return Err(SprintViolation::NameTooLong);
+        }
+        if !is_storable(text) {
+            return Err(SprintViolation::NameInvalidCharacter);
         }
         Ok(Self(text.to_owned()))
     }
@@ -71,6 +77,9 @@ impl SprintGoal {
         if text.chars().count() > Self::MAX_CHARS {
             return Err(SprintViolation::GoalTooLong);
         }
+        if !is_storable(text) {
+            return Err(SprintViolation::GoalInvalidCharacter);
+        }
         Ok(Some(Self(text.to_owned())))
     }
 
@@ -91,7 +100,14 @@ impl SprintDate {
         else {
             return Err(SprintViolation::DateMalformed);
         };
-        if year.len() != 4 || month.len() != 2 || day.len() != 2 {
+        // Only digits: parsing a number alone would also take a sign, and
+        // «+026-+1-+5» would be a date.
+        let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+        if year.len() != 4
+            || month.len() != 2
+            || day.len() != 2
+            || !(digits(year) && digits(month) && digits(day))
+        {
             return Err(SprintViolation::DateMalformed);
         }
         let year: i32 = year.parse().map_err(|_| SprintViolation::DateMalformed)?;
@@ -480,6 +496,18 @@ mod tests {
             "é".repeat(64)
         );
         assert_eq!(SprintName::new(" Sprint ").unwrap().as_str(), "Sprint");
+    }
+
+    #[test]
+    fn neither_a_name_nor_a_goal_holds_the_nul_character() {
+        assert_eq!(
+            SprintName::new("Sprint\0uno"),
+            Err(SprintViolation::NameInvalidCharacter)
+        );
+        assert_eq!(
+            SprintGoal::new("a\0b"),
+            Err(SprintViolation::GoalInvalidCharacter)
+        );
     }
 
     #[test]

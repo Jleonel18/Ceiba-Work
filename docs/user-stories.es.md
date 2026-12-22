@@ -4,7 +4,7 @@
 
 Copia de trabajo de las historias de usuario. **La fuente de verdad es Notion**: página [Historias de Usuario](https://app.notion.com/p/4104345fddd98036971fda297db1437b), dentro de «Jira Open Source». Si las dos difieren, manda Notion: actualiza este archivo en el mismo cambio que lo note.
 
-Última sincronización con Notion: 15 de diciembre de 2026.
+Última sincronización con Notion: 16 de diciembre de 2026.
 
 - Cita siempre el ID de la historia (`E4-3`) en ramas, commits, pull requests y escenarios.
 - La columna «Hecha» marca las historias fusionadas en `develop` con todos sus escenarios en verde.
@@ -25,7 +25,13 @@ El MVP incluye el recorrido completo de un equipo en el servidor desde el navega
 | S6     | Tablero y backlog      | E5-4, E6-4, E13-3 (cierre) (hechas)                                                | En E6-4 entra ordenar el backlog. El panel de épicas llega después del MVP. Al cerrar este sprint, el MVP del servidor está completo. E13-3 se cierra con el recorrido del MVP probado de punta a punta, en la API y en el navegador (D58).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | S7     | Modo local             | E13-1 (hecha)                                                                        | Escritorio con Tauri 2 sobre SQLite, con las mismas pantallas. El escritorio ejecuta dentro la API del servidor, alcanzada por un protocolo propio de Tauri, con una cuenta local que no inicia sesión (D63). Seis partes: la cuenta local, el modo local del adaptador HTTP, el cableado compartido, `apps/desktop`, la interfaz en modo local y el cierre con el recorrido y las mediciones. Se cierra con el recorrido a mano en macOS; los de Linux y Windows quedan pendientes antes de distribuir, junto con medir el arranque en frío después de reiniciar el sistema (D63). La página de diagnóstico del protocolo (`apps/desktop/probe`) se quitó al cerrar E13-1. El escritorio conectado (E13-2) y subir un proyecto local (E2-5) quedan fuera del MVP.                          |
 
+El MVP completo (S1–S7) se publicó como la versión [v0.1.0](https://github.com/Jleonel18/Ceiba-Work/releases/tag/v0.1.0) el 15 de diciembre de 2026, desplegada en el servidor desde `main`. El escritorio todavía no tiene instaladores: antes de distribuirlo faltan los recorridos a mano en Linux y Windows, firmar y notarizar la aplicación de macOS, el empaquetado en CI, el icono definitivo y medir el arranque en frío después de reiniciar (D63).
+
 Después del MVP: las historias marcadas «—», las partes que quedan fuera y la épica E19 (registros y errores).
+
+**S8 · Registros y errores**, el primer sprint después del MVP (D64): E19-1, E19-2, E19-3 y E19-4 (hechas), con los errores en el formato de la RFC 9457 y los registros con `tracing`; E19-4 entró porque sobró tiempo (D65): registros en JSON, métricas y salud.
+
+**S9 · Lo que pide el uso diario** (D68): E2-3, E2-4 y E13-4 (hechas): cambiar y borrar un proyecto, copias diarias que se pueden restaurar, y HTTPS con un servidor que vuelve a arrancar solo. El escritorio tiene sus propias copias (D70).
 
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
@@ -53,8 +59,8 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | ---- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- |
 | E2-1 | S2 · parcial | Como **miembro de la organización**, quiero crear en ella un proyecto desde una plantilla (Scrum, Kanban o seguimiento de errores) y quedar como su admin.                                       | ✅    |
 | E2-2 | S2           | Como **usuario**, quiero ver mis proyectos y cambiar de uno a otro.                                                                                                                              | ✅    |
-| E2-3 | —            | Como **admin del proyecto**, quiero borrar un proyecto.                                                                                                                                          |       |
-| E2-4 | —            | Como **admin del proyecto**, quiero cambiar el nombre, la clave y la descripción del proyecto, y que las claves antiguas sigan funcionando como alias.                                           |       |
+| E2-3 | S9           | Como **admin del proyecto**, quiero borrar un proyecto.                                                                                                                                          | ✅    |
+| E2-4 | S9           | Como **admin del proyecto**, quiero cambiar el nombre, la clave y la descripción del proyecto, y que las claves antiguas sigan funcionando como alias.                                           | ✅    |
 | E2-5 | —            | Como **miembro de la organización**, quiero subir a ella un proyecto que tenía en modo local y quedar como su admin.                                                                             |       |
 | E2-6 | —            | Como **admin del proyecto**, quiero decidir las reglas del proyecto: sprints en paralelo, qué pasa con las subtareas al borrar una tarea y si se puede publicar una versión con tareas abiertas. |       |
 
@@ -120,6 +126,8 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 
 ### E9 · Avisos
 
+Serán el primer plugin, junto con lo mínimo de E11 (D69).
+
 | ID   | Sprint | Historia                                                                                                                        | Hecha |
 | ---- | ------ | ------------------------------------------------------------------------------------------------------------------------------- | ----- |
 | E9-1 | —      | Como **miembro**, quiero un aviso cuando me asignan, me mencionan o comentan, cambian el estado o adjuntan algo en lo que sigo. |       |
@@ -139,7 +147,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E13-1 | S7     | Como **usuario sin servidor**, quiero trabajar en modo local, con los datos guardados en una base SQLite en mi equipo.                                       | ✅    |
 | E13-2 | —      | Como **usuario del escritorio**, quiero conectarme al servidor del equipo y ver los cambios al instante, también los míos antes de que el servidor confirme. |       |
 | E13-3 | S3–S6  | Como **usuario**, quiero usar el sistema desde el navegador, conectado al servidor.                                                                          | ✅    |
-| E13-4 | —      | Como **quien opera el servidor**, quiero HTTPS, copias diarias automáticas y poder lanzar una copia manual.                                                  |       |
+| E13-4 | S9     | Como **quien opera el servidor**, quiero HTTPS, copias diarias automáticas y poder lanzar una copia manual.                                                  | ✅    |
 | E13-5 | S3     | Como **usuario**, quiero la interfaz en español o en inglés.                                                                                                 | ✅    |
 
 ### E17 · Automatización
@@ -165,10 +173,10 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 
 | ID    | Sprint | Historia                                                                                                                                                                                                                                                                                       | Hecha |
 | ----- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| E19-1 | —      | Como **quien opera el servidor**, quiero registros (logs) estructurados con niveles (error, warn, info, debug, trace), y poder cambiar el nivel general y el de cada módulo sin recompilar, para diagnosticar problemas. Los registros nunca incluyen contraseñas, tokens, códigos ni correos. |       |
-| E19-2 | —      | Como **quien opera el servidor**, quiero que cada petición lleve un identificador que aparezca en todos sus registros y en la respuesta de error, para seguir un fallo de principio a fin.                                                                                                     |       |
-| E19-3 | —      | Como **usuario**, quiero que un error me diga en mi idioma si puedo corregirlo yo (dato inválido, sin permiso, no existe, alguien lo cambió antes) o si es un fallo del sistema. Un fallo del sistema se muestra sin detalles internos y con un código para reportarlo.                        |       |
-| E19-4 | —      | Como **quien opera el servidor**, quiero registros en JSON, métricas básicas (peticiones, tiempos de respuesta, errores) y un punto de salud, para conectarlos a mi herramienta de monitoreo y saber cuándo escalar.                                                                           |       |
+| E19-1 | S8     | Como **quien opera el servidor**, quiero registros (logs) estructurados con niveles (error, warn, info, debug, trace), y poder cambiar el nivel general y el de cada módulo sin recompilar, para diagnosticar problemas. Los registros nunca incluyen contraseñas, tokens, códigos ni correos. | ✅    |
+| E19-2 | S8     | Como **quien opera el servidor**, quiero que cada petición lleve un identificador que aparezca en todos sus registros y en la respuesta de error, para seguir un fallo de principio a fin.                                                                                                     | ✅    |
+| E19-3 | S8     | Como **usuario**, quiero que un error me diga en mi idioma si puedo corregirlo yo (dato inválido, sin permiso, no existe, alguien lo cambió antes) o si es un fallo del sistema. Un fallo del sistema se muestra sin detalles internos y con un código para reportarlo.                        | ✅    |
+| E19-4 | S8     | Como **quien opera el servidor**, quiero registros en JSON, métricas básicas (peticiones, tiempos de respuesta, errores) y un punto de salud, para conectarlos a mi herramienta de monitoreo y saber cuándo escalar.                                                                           | ✅    |
 
 ## Integraciones (plug-ins)
 

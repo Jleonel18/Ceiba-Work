@@ -1,6 +1,6 @@
 use std::fmt;
 
-use ceiba_kernel::{Id, Timestamp};
+use ceiba_kernel::{Id, Timestamp, is_storable};
 
 use super::events::IssueEvent;
 use super::fields::{
@@ -118,6 +118,9 @@ impl fmt::Display for IssueKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IssueViolation {
     Title(TitleViolation),
+    /// The description has the NUL character, which not every storage
+    /// engine can keep.
+    DescriptionInvalidCharacter,
     /// A subtask always hangs from a parent issue.
     SubtaskWithoutParent,
     /// The parent of a subtask can be neither an epic nor another subtask.
@@ -342,6 +345,7 @@ impl Issue {
     /// stores it.
     pub fn create(new: NewIssue<'_>, creation: Creation) -> Result<IssueDraft, IssueViolation> {
         let title = IssueTitle::new(new.title)?;
+        Self::check_description(new.description)?;
         let parent_id = Self::check_parent(new.issue_type, new.parent, new.project_id)?;
         Ok(IssueDraft {
             id: new.id,
@@ -363,6 +367,7 @@ impl Issue {
     /// so it emits no event.
     pub fn edit(&self, edit: IssueEdit<'_>, now: Timestamp) -> Result<EditOutcome, IssueViolation> {
         let title = IssueTitle::new(edit.title)?;
+        Self::check_description(edit.description)?;
         let parent_id = Self::check_parent(self.issue_type, edit.parent, self.project_id)?;
         let labels = Labels::new(edit.labels)?;
         let start_date = edit.start_date.map(IssueDate::parse).transpose()?;
@@ -463,11 +468,21 @@ impl Issue {
             start_date,
             due_date,
             sprint_id: edit.sprint,
-            updated_at: now,
+            // Never back in time, even if the clock was set back.
+            updated_at: now.max(self.updated_at),
             revision: self.revision + 1,
             ..self.clone()
         };
         Ok(EditOutcome { issue, changes })
+    }
+
+    /// Any Markdown is a description, as long as both engines can keep it.
+    fn check_description(description: Option<&str>) -> Result<(), IssueViolation> {
+        if description.is_none_or(is_storable) {
+            Ok(())
+        } else {
+            Err(IssueViolation::DescriptionInvalidCharacter)
+        }
     }
 
     /// The hierarchy: epic → story, task or bug → subtask.
@@ -829,6 +844,25 @@ mod tests {
             due_date: None,
             sprint: issue.sprint_id(),
         }
+    }
+
+    /// Two servers may have clocks apart: the instant of the last change
+    /// never goes back.
+    #[test]
+    fn an_edit_with_a_clock_behind_keeps_the_last_instant() {
+        let project = Project::new();
+        let issue = project.issue(IssueType::Task, None);
+        let titled = |title, issue: &Issue, now| {
+            let edit = IssueEdit {
+                title,
+                ..edit_of(issue, &[])
+            };
+            issue.edit(edit, now).unwrap().issue
+        };
+        let edited = titled("Primer título", &issue, later());
+        let again = titled("Segundo título", &edited, Timestamp::UNIX_EPOCH);
+        assert_eq!(again.title().as_str(), "Segundo título");
+        assert_eq!(again.updated_at(), later());
     }
 
     #[test]

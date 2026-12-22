@@ -6,7 +6,8 @@ use std::task::Poll;
 use ceiba_kernel::Id;
 
 use crate::application::ports::{
-    CreateProjectOutcome, ProjectRepository, SaveCodeOutcome, SaveMembersOutcome, StorageError,
+    CreateProjectOutcome, DeleteProjectOutcome, ProjectRepository, SaveCodeOutcome,
+    SaveDetailsOutcome, SaveMembersOutcome, StorageError,
 };
 use crate::domain::{
     AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
@@ -32,6 +33,8 @@ async fn yield_now() {
 #[derive(Debug, Default)]
 struct State {
     projects: Vec<Project>,
+    /// Every key each project has or had (E2-4), in its organization.
+    keys: HashMap<(OrganizationId, ProjectKey), ProjectId>,
     memberships: Vec<Membership>,
     events: Vec<ProjectEvent>,
     /// This module's copy of who may work in each organization (D25).
@@ -128,10 +131,8 @@ impl ProjectRepository for InMemoryProjectRepository {
         yield_now().await;
         // Check and save under one lock: atomic, as the port requires.
         let mut state = self.state();
-        let taken = state.projects.iter().any(|stored| {
-            stored.organization_id() == project.organization_id() && stored.key() == project.key()
-        });
-        if taken {
+        let key = (project.organization_id(), project.key().clone());
+        if state.keys.contains_key(&key) {
             return Ok(CreateProjectOutcome::KeyTaken);
         }
         if state.code_taken(project) {
@@ -153,6 +154,7 @@ impl ProjectRepository for InMemoryProjectRepository {
         if !counts {
             return Ok(CreateProjectOutcome::NotInOrganization);
         }
+        state.keys.insert(key, project.id());
         state.projects.push(project.clone());
         state.memberships.push(admin.clone());
         state.events.extend_from_slice(events);
@@ -176,10 +178,11 @@ impl ProjectRepository for InMemoryProjectRepository {
     ) -> Result<Option<Project>, StorageError> {
         yield_now().await;
         let state = self.state();
+        let found = state.keys.get(&(organization, key.clone()));
         Ok(state
             .projects
             .iter()
-            .find(|project| project.organization_id() == organization && project.key() == key)
+            .find(|project| Some(&project.id()) == found)
             .cloned())
     }
 
@@ -346,6 +349,7 @@ impl ProjectRepository for InMemoryProjectRepository {
             stored.organization_id(),
             stored.key().clone(),
             stored.name().clone(),
+            stored.description().cloned(),
             stored.template(),
             stored.code().clone(),
             stored.revision(),
@@ -419,6 +423,7 @@ impl ProjectRepository for InMemoryProjectRepository {
             stored.organization_id(),
             stored.key().clone(),
             stored.name().clone(),
+            stored.description().cloned(),
             stored.template(),
             project.code().clone(),
             stored.revision(),
@@ -428,6 +433,93 @@ impl ProjectRepository for InMemoryProjectRepository {
         );
         state.events.extend_from_slice(events);
         Ok(SaveCodeOutcome::Saved)
+    }
+
+    async fn save_details(
+        &self,
+        project: &Project,
+        events: &[ProjectEvent],
+        authority: &Membership,
+    ) -> Result<SaveDetailsOutcome, StorageError> {
+        if authority.project_id() != project.id() {
+            return Err(StorageError {
+                message: "the membership belongs to another project".to_owned(),
+            });
+        }
+        yield_now().await;
+        // Check and save under one lock: atomic, as the port requires.
+        let mut state = self.state();
+        let Some(index) = state.projects.iter().position(|stored| {
+            stored.id() == project.id()
+                && stored.revision().checked_add(1) == Some(project.revision())
+                && stored.members_revision() == project.members_revision()
+        }) else {
+            return Ok(SaveDetailsOutcome::Stale);
+        };
+        if !state.counts(project.organization_id(), authority) {
+            return Ok(SaveDetailsOutcome::AuthorityLost);
+        }
+        let key = (project.organization_id(), project.key().clone());
+        if state
+            .keys
+            .get(&key)
+            .is_some_and(|owner| *owner != project.id())
+        {
+            return Ok(SaveDetailsOutcome::KeyTaken);
+        }
+        state.keys.insert(key, project.id());
+        let stored = &state.projects[index];
+        // Only the details, the revision and the update instant.
+        state.projects[index] = Project::restore(
+            stored.id(),
+            stored.organization_id(),
+            project.key().clone(),
+            project.name().clone(),
+            project.description().cloned(),
+            stored.template(),
+            stored.code().clone(),
+            project.revision(),
+            stored.members_revision(),
+            stored.created_at(),
+            project.updated_at(),
+        );
+        state.events.extend_from_slice(events);
+        Ok(SaveDetailsOutcome::Saved)
+    }
+
+    async fn delete(
+        &self,
+        project: &Project,
+        event: &ProjectEvent,
+        authority: &Membership,
+    ) -> Result<DeleteProjectOutcome, StorageError> {
+        if authority.project_id() != project.id() {
+            return Err(StorageError {
+                message: "the membership belongs to another project".to_owned(),
+            });
+        }
+        yield_now().await;
+        // Check and delete under one lock: atomic, as the port requires.
+        let mut state = self.state();
+        let Some(index) = state.projects.iter().position(|stored| {
+            stored.id() == project.id()
+                && stored.revision() == project.revision()
+                && stored.members_revision() == project.members_revision()
+        }) else {
+            return Ok(DeleteProjectOutcome::Stale);
+        };
+        if !state.counts(project.organization_id(), authority) {
+            return Ok(DeleteProjectOutcome::AuthorityLost);
+        }
+        let id = project.id();
+        state.projects.remove(index);
+        state.keys.retain(|_, owner| *owner != id);
+        state
+            .memberships
+            .retain(|membership| membership.project_id() != id);
+        state.removed_by_admin.retain(|(owner, _)| *owner != id);
+        state.events.push(event.clone());
+        Ok(DeleteProjectOutcome::Deleted)
     }
 
     async fn save_standing(&self, standing: &OrganizationStanding) -> Result<(), StorageError> {

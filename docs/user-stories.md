@@ -4,7 +4,7 @@ English · [Español](user-stories.es.md)
 
 Working copy of the user stories. This English file is a translation of the Spanish working copy, [user-stories.es.md](user-stories.es.md). **The source of truth is Notion** (in Spanish): the [Historias de Usuario](https://app.notion.com/p/4104345fddd98036971fda297db1437b) page, inside “Jira Open Source”. If the two differ, Notion wins: update this file in the same change in which you notice it.
 
-Last synced with Notion: December 15, 2026.
+Last synced with Notion: December 16, 2026.
 
 - Always cite the story ID (`E4-3`) in branches, commits, pull requests and scenarios.
 - The “Done” column marks the stories merged into `develop` with all their scenarios green.
@@ -25,7 +25,13 @@ The MVP includes the team's full journey on the server from the browser (S1–S6
 | S6     | Board and backlog         | E5-4, E6-4, E13-3 (closing) (done)                                            | E6-4 includes ordering the backlog. The epics panel comes after the MVP. When this sprint closes, the server MVP is complete. E13-3 closes with the MVP journey tested end to end, in the API and in the browser (D58).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | S7     | Local mode                | E13-1 (done)                                                                        | Desktop with Tauri 2 on SQLite, with the same screens. The desktop runs the server's API inside, reached through a Tauri custom protocol, with a local account that does not sign in (D63). Six parts: the local account, the local mode of the HTTP adapter, the shared wiring, `apps/desktop`, the interface in local mode, and the closing journey and measurements. It closes with the walk-through by hand on macOS; those on Linux and Windows are pending before distribution, together with measuring the cold start after restarting the system (D63). The protocol diagnostic page (`apps/desktop/probe`) was removed when E13-1 closed. The connected desktop (E13-2) and uploading a local project (E2-5) stay out of the MVP.                              |
 
+The complete MVP (S1–S7) was released as version [v0.1.0](https://github.com/Jleonel18/Ceiba-Work/releases/tag/v0.1.0) on December 15, 2026, deployed on the server from `main`. The desktop has no installers yet: before distributing it, the walk-throughs by hand on Linux and Windows, signing and notarizing the macOS app, packaging in CI, the final icon and measuring the cold start after a restart are still pending (D63).
+
 After the MVP: the stories marked “—”, the parts left out, and epic E19 (logs and errors).
+
+**S8 · Logs and errors**, the first sprint after the MVP (D64): E19-1, E19-2, E19-3 and E19-4 (done), with errors in the RFC 9457 format and logs with `tracing`; E19-4 entered because time was left (D65): JSON logs, metrics and health.
+
+**S9 · What daily use needs** (D68): E2-3, E2-4 and E13-4 (done): change and delete a project, daily backups that can be restored, and HTTPS with a server that starts again by itself. The desktop has its own backups (D70).
 
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
@@ -53,8 +59,8 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | ---- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---- |
 | E2-1 | S2 · partial | As an **organization member**, I want to create a project in it from a template (Scrum, Kanban or bug tracking) and become its admin.                                                      | ✅   |
 | E2-2 | S2           | As a **user**, I want to see my projects and switch from one to another.                                                                                                                   | ✅   |
-| E2-3 | —            | As a **project admin**, I want to delete a project.                                                                                                                                        |      |
-| E2-4 | —            | As a **project admin**, I want to change the project's name, key and description, and have the old keys keep working as aliases.                                                           |      |
+| E2-3 | S9           | As a **project admin**, I want to delete a project.                                                                                                                                        | ✅   |
+| E2-4 | S9           | As a **project admin**, I want to change the project's name, key and description, and have the old keys keep working as aliases.                                                           | ✅   |
 | E2-5 | —            | As an **organization member**, I want to upload to it a project I had in local mode and become its admin.                                                                                  |      |
 | E2-6 | —            | As a **project admin**, I want to decide the project's rules: parallel sprints, what happens to subtasks when an issue is deleted, and whether a version can be released with open issues. |      |
 
@@ -120,6 +126,8 @@ Roles: the **server** only hosts the system and has no roles in the application;
 
 ### E9 · Notifications
 
+They will be the first plugin, together with the least of E11 (D69).
+
 | ID   | Sprint | Story                                                                                                                                                       | Done |
 | ---- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
 | E9-1 | —      | As a **member**, I want a notification when I am assigned, mentioned or commented on, or when the status changes or something is attached on what I follow. |      |
@@ -139,7 +147,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | E13-1 | S7     | As a **user without a server**, I want to work in local mode, with the data stored in a SQLite database on my computer.                    | ✅   |
 | E13-2 | —      | As a **desktop user**, I want to connect to the team's server and see changes instantly, including my own before the server confirms them. |      |
 | E13-3 | S3–S6  | As a **user**, I want to use the system from the browser, connected to the server.                                                         | ✅   |
-| E13-4 | —      | As **whoever runs the server**, I want HTTPS, automatic daily backups and the ability to trigger a manual backup.                          |      |
+| E13-4 | S9     | As **whoever runs the server**, I want HTTPS, automatic daily backups and the ability to trigger a manual backup.                          | ✅   |
 | E13-5 | S3     | As a **user**, I want the interface in Spanish or English.                                                                                 | ✅   |
 
 ### E17 · Automation
@@ -165,10 +173,10 @@ Roles: the **server** only hosts the system and has no roles in the application;
 
 | ID    | Sprint | Story                                                                                                                                                                                                                                                                            | Done |
 | ----- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| E19-1 | —      | As **whoever runs the server**, I want structured logs with levels (error, warn, info, debug, trace), and to be able to change the overall level and each module's level without recompiling, to diagnose problems. Logs never include passwords, tokens, codes or emails.       |      |
-| E19-2 | —      | As **whoever runs the server**, I want each request to carry an identifier that appears in all its logs and in the error response, to follow a failure from start to finish.                                                                                                     |      |
-| E19-3 | —      | As a **user**, I want an error to tell me in my language whether I can fix it myself (invalid data, no permission, does not exist, someone changed it first) or whether it is a system failure. A system failure is shown without internal details and with a code to report it. |      |
-| E19-4 | —      | As **whoever runs the server**, I want JSON logs, basic metrics (requests, response times, errors) and a health endpoint, to connect them to my monitoring tool and know when to scale.                                                                                          |      |
+| E19-1 | S8     | As **whoever runs the server**, I want structured logs with levels (error, warn, info, debug, trace), and to be able to change the overall level and each module's level without recompiling, to diagnose problems. Logs never include passwords, tokens, codes or emails.       | ✅   |
+| E19-2 | S8     | As **whoever runs the server**, I want each request to carry an identifier that appears in all its logs and in the error response, to follow a failure from start to finish.                                                                                                     | ✅   |
+| E19-3 | S8     | As a **user**, I want an error to tell me in my language whether I can fix it myself (invalid data, no permission, does not exist, someone changed it first) or whether it is a system failure. A system failure is shown without internal details and with a code to report it. | ✅   |
+| E19-4 | S8     | As **whoever runs the server**, I want JSON logs, basic metrics (requests, response times, errors) and a health endpoint, to connect them to my monitoring tool and know when to scale.                                                                                          | ✅   |
 
 ## Integrations (plug-ins)
 

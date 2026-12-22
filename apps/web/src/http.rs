@@ -8,9 +8,9 @@
 use ceiba_ui::gateway::{
     AccountId, Gateway, GatewayError, IssuedResetCode, Me, Mode, MyOrganization, NewAccount,
     NewOrganization, NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId,
-    OrganizationMember, OrganizationRole, ProjectId, ProjectMembership, ProjectRole,
-    ProjectSummary, ProjectTemplate, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint,
-    SprintEdit, SprintState,
+    OrganizationMember, OrganizationRole, ProjectEdit, ProjectId, ProjectMembership, ProjectRole,
+    ProjectSummary, ProjectTemplate, RequestId, ServerInfo, SessionId, SessionInfo, SessionStatus,
+    Sprint, SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueHistoryEntry, IssueHistoryKind,
@@ -78,14 +78,22 @@ fn credentials(origin: &str) -> RequestCredentials {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HttpGateway;
 
+/// An error of the API, in the format of RFC 9457 (D64). The interface
+/// reads only its stable code; the other members are ignored.
 #[derive(Deserialize)]
 struct ErrorBody {
-    error: ErrorCode,
+    code: String,
 }
 
-#[derive(Deserialize)]
-struct ErrorCode {
-    code: String,
+/// The error an answer that is not a success says, with its HTTP status
+/// and the identifier of its request (E19-3): the status of the answer, not
+/// the advisory `status` member of the body (RFC 9457).
+fn error_of(text: &str, status: u16, request_id: Option<RequestId>) -> GatewayError {
+    let code = match serde_json::from_str::<ErrorBody>(text) {
+        Ok(body) => body.code,
+        Err(_) => GatewayError::UNREADABLE.to_owned(),
+    };
+    GatewayError::refused(status, code).with_request_id(request_id)
 }
 
 #[derive(Serialize)]
@@ -282,6 +290,19 @@ struct ProjectBody {
     role: String,
     #[serde(default)]
     template: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    /// Missing in the list of projects, which does not use it.
+    #[serde(default)]
+    revision: u32,
+}
+
+#[derive(Serialize)]
+struct EditProjectBody<'a> {
+    name: &'a str,
+    key: &'a str,
+    description: &'a str,
+    revision: u32,
 }
 
 #[derive(Serialize)]
@@ -304,7 +325,7 @@ struct JoinBody<'a> {
 
 /// An answer the interface cannot read: as if the server had failed.
 fn unreadable() -> GatewayError {
-    GatewayError::Code("unreadable_response".to_owned())
+    GatewayError::refused(200, GatewayError::UNREADABLE)
 }
 
 fn role(role: &str) -> Result<ProjectRole, GatewayError> {
@@ -387,6 +408,8 @@ impl ProjectBody {
             id: ProjectId(self.project_id),
             key: self.key,
             name: self.name,
+            description: self.description,
+            revision: self.revision,
         })
     }
 }
@@ -394,6 +417,42 @@ impl ProjectBody {
 /// Sends one request and answers the body of a successful response, or the
 /// error code of a failed one.
 async fn send(method: &str, path: &str, body: Option<String>) -> Result<String, GatewayError> {
+    send_identified(method, path, body)
+        .await
+        .map(|(text, _)| text)
+}
+
+/// Sends one request and reads its answer with `decode`. An answer that
+/// cannot be read, even one that succeeded, carries the identifier of its
+/// request, so its failure of the system has a code to report (E19-3).
+async fn fetch<T>(
+    method: &str,
+    path: &str,
+    body: Option<String>,
+    decode: impl FnOnce(String) -> Result<T, GatewayError>,
+) -> Result<T, GatewayError> {
+    let (text, request_id) = send_identified(method, path, body).await?;
+    decode_answer(text, request_id, decode)
+}
+
+/// Reads a successful answer; if it cannot, the error carries the
+/// identifier of the request (E19-3).
+fn decode_answer<T>(
+    text: String,
+    request_id: Option<RequestId>,
+    decode: impl FnOnce(String) -> Result<T, GatewayError>,
+) -> Result<T, GatewayError> {
+    decode(text).map_err(|error| error.with_request_id(request_id))
+}
+
+/// Sends one request and answers the body of a successful response with the
+/// identifier of its request (`X-Request-Id`, E19-2), or the error of a
+/// failed one.
+async fn send_identified(
+    method: &str,
+    path: &str,
+    body: Option<String>,
+) -> Result<(String, Option<RequestId>), GatewayError> {
     let window = web_sys::window().ok_or(GatewayError::Unreachable)?;
     let init = RequestInit::new();
     init.set_method(method);
@@ -421,13 +480,16 @@ async fn send(method: &str, path: &str, body: Option<String>) -> Result<String, 
             .unwrap_or_default(),
         Err(_) => String::new(),
     };
+    let request_id = response
+        .headers()
+        .get("x-request-id")
+        .ok()
+        .flatten()
+        .and_then(|id| RequestId::parse(&id));
     if response.ok() {
-        return Ok(text);
+        return Ok((text, request_id));
     }
-    match serde_json::from_str::<ErrorBody>(&text) {
-        Ok(body) => Err(GatewayError::Code(body.error.code)),
-        Err(_) => Err(unreadable()),
-    }
+    Err(error_of(&text, response.status(), request_id))
 }
 
 fn read<T: DeserializeOwned>(text: &str) -> Result<T, GatewayError> {
@@ -508,16 +570,19 @@ fn project_path(organization: &OrganizationId, project: &ProjectId, rest: &str) 
 
 impl Gateway for HttpGateway {
     async fn server(&self) -> Result<ServerInfo, GatewayError> {
-        let body: ServerBody = read(&send("GET", "/server", None).await?)?;
-        let mode = match body.mode.as_deref() {
-            Some("local") => Mode::Local,
-            _ => Mode::Server,
-        };
-        Ok(ServerInfo {
-            founded: body.founded,
-            mode,
-            open: body.open.unwrap_or(false),
+        fetch("GET", "/server", None, |text| {
+            let body: ServerBody = read(&text)?;
+            let mode = match body.mode.as_deref() {
+                Some("local") => Mode::Local,
+                _ => Mode::Server,
+            };
+            Ok(ServerInfo {
+                founded: body.founded,
+                mode,
+                open: body.open.unwrap_or(false),
+            })
         })
+        .await
     }
 
     async fn open_workspace(&self, workspace: &NewWorkspace) -> Result<(), GatewayError> {
@@ -581,41 +646,47 @@ impl Gateway for HttpGateway {
     }
 
     async fn me(&self) -> Result<Me, GatewayError> {
-        let body: MeBody = read(&send("GET", "/me", None).await?)?;
-        Ok(Me {
-            account_id: AccountId(body.account_id),
-            username: body.username,
-            email: body.email,
-            organizations: body
-                .organizations
-                .into_iter()
-                .map(|organization| {
-                    Ok(MyOrganization {
-                        role: organization_role(&organization.role)?,
-                        id: OrganizationId(organization.id),
-                        name: organization.name,
-                        expelled: organization.expelled,
+        fetch("GET", "/me", None, |text| {
+            let body: MeBody = read(&text)?;
+            Ok(Me {
+                account_id: AccountId(body.account_id),
+                username: body.username,
+                email: body.email,
+                organizations: body
+                    .organizations
+                    .into_iter()
+                    .map(|organization| {
+                        Ok(MyOrganization {
+                            role: organization_role(&organization.role)?,
+                            id: OrganizationId(organization.id),
+                            name: organization.name,
+                            expelled: organization.expelled,
+                        })
                     })
-                })
-                .collect::<Result<_, GatewayError>>()?,
+                    .collect::<Result<_, GatewayError>>()?,
+            })
         })
+        .await
     }
 
     async fn list_sessions(&self) -> Result<Vec<SessionInfo>, GatewayError> {
-        let body: SessionsBody = read(&send("GET", "/sessions", None).await?)?;
-        body.sessions
-            .into_iter()
-            .map(|session| {
-                Ok(SessionInfo {
-                    status: session_status(&session.status)?,
-                    id: SessionId(session.id),
-                    device: session.device,
-                    started_at: session.started_at,
-                    expires_at: session.expires_at,
-                    current: session.current,
+        fetch("GET", "/sessions", None, |text| {
+            let body: SessionsBody = read(&text)?;
+            body.sessions
+                .into_iter()
+                .map(|session| {
+                    Ok(SessionInfo {
+                        status: session_status(&session.status)?,
+                        id: SessionId(session.id),
+                        device: session.device,
+                        started_at: session.started_at,
+                        expires_at: session.expires_at,
+                        current: session.current,
+                    })
                 })
-            })
-            .collect()
+                .collect()
+        })
+        .await
     }
 
     async fn close_session(&self, session: &SessionId) -> Result<(), GatewayError> {
@@ -638,25 +709,31 @@ impl Gateway for HttpGateway {
         organization: &OrganizationId,
     ) -> Result<Vec<OrganizationMember>, GatewayError> {
         let path = organization_path(organization, "/members");
-        let body: MembersBody = read(&send("GET", &path, None).await?)?;
-        body.members
-            .into_iter()
-            .map(|member| {
-                Ok(OrganizationMember {
-                    role: organization_role(&member.role)?,
-                    account_id: AccountId(member.account_id),
-                    username: member.username,
-                    expelled: member.expelled,
-                    email: member.email,
+        fetch("GET", &path, None, |text| {
+            let body: MembersBody = read(&text)?;
+            body.members
+                .into_iter()
+                .map(|member| {
+                    Ok(OrganizationMember {
+                        role: organization_role(&member.role)?,
+                        account_id: AccountId(member.account_id),
+                        username: member.username,
+                        expelled: member.expelled,
+                        email: member.email,
+                    })
                 })
-            })
-            .collect()
+                .collect()
+        })
+        .await
     }
 
     async fn team_code(&self, organization: &OrganizationId) -> Result<String, GatewayError> {
         let path = organization_path(organization, "/team-code");
-        let body: TeamCodeBody = read(&send("GET", &path, None).await?)?;
-        Ok(body.team_code)
+        fetch("GET", &path, None, |text| {
+            let body: TeamCodeBody = read(&text)?;
+            Ok(body.team_code)
+        })
+        .await
     }
 
     async fn regenerate_team_code(
@@ -664,8 +741,11 @@ impl Gateway for HttpGateway {
         organization: &OrganizationId,
     ) -> Result<String, GatewayError> {
         let path = organization_path(organization, "/team-code");
-        let body: TeamCodeBody = read(&send("POST", &path, None).await?)?;
-        Ok(body.team_code)
+        fetch("POST", &path, None, |text| {
+            let body: TeamCodeBody = read(&text)?;
+            Ok(body.team_code)
+        })
+        .await
     }
 
     async fn issue_reset_code(
@@ -674,11 +754,14 @@ impl Gateway for HttpGateway {
         username: &str,
     ) -> Result<IssuedResetCode, GatewayError> {
         let path = organization_path(organization, &format!("/members/{username}/password-reset"));
-        let body: IssuedBody = read(&send("POST", &path, None).await?)?;
-        Ok(IssuedResetCode {
-            code: body.code,
-            expires_at: body.expires_at,
+        fetch("POST", &path, None, |text| {
+            let body: IssuedBody = read(&text)?;
+            Ok(IssuedResetCode {
+                code: body.code,
+                expires_at: body.expires_at,
+            })
         })
+        .await
     }
 
     async fn expel(
@@ -704,11 +787,14 @@ impl Gateway for HttpGateway {
         organization: &OrganizationId,
     ) -> Result<Vec<ProjectSummary>, GatewayError> {
         let path = format!("/organizations/{}/projects", organization.0);
-        let body: ProjectsBody = read(&send("GET", &path, None).await?)?;
-        body.projects
-            .into_iter()
-            .map(ProjectBody::summary)
-            .collect()
+        fetch("GET", &path, None, |text| {
+            let body: ProjectsBody = read(&text)?;
+            body.projects
+                .into_iter()
+                .map(ProjectBody::summary)
+                .collect()
+        })
+        .await
     }
 
     async fn open_project(
@@ -717,8 +803,39 @@ impl Gateway for HttpGateway {
         project: &ProjectId,
     ) -> Result<OpenedProject, GatewayError> {
         let path = format!("/organizations/{}/projects/{}", organization.0, project.0);
-        let body: ProjectBody = read(&send("GET", &path, None).await?)?;
-        body.opened()
+        fetch("GET", &path, None, |text| {
+            let body: ProjectBody = read(&text)?;
+            body.opened()
+        })
+        .await
+    }
+
+    async fn edit_project(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        edit: &ProjectEdit,
+    ) -> Result<OpenedProject, GatewayError> {
+        let path = project_path(organization, project, "");
+        let body = write(&EditProjectBody {
+            name: &edit.name,
+            key: &edit.key,
+            description: &edit.description,
+            revision: edit.revision,
+        })?;
+        fetch("PUT", &path, Some(body), |text| {
+            read::<ProjectBody>(&text)?.opened()
+        })
+        .await
+    }
+
+    async fn delete_project(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<(), GatewayError> {
+        let path = project_path(organization, project, "");
+        send("DELETE", &path, None).await.map(|_| ())
     }
 
     async fn create_project(
@@ -733,8 +850,11 @@ impl Gateway for HttpGateway {
             template: template(project.template),
             language: project.language.tag(),
         })?;
-        let created: CreatedBody = read(&send("POST", &path, Some(body)).await?)?;
-        Ok(ProjectId(created.project_id))
+        fetch("POST", &path, Some(body), |text| {
+            let created: CreatedBody = read(&text)?;
+            Ok(ProjectId(created.project_id))
+        })
+        .await
     }
 
     async fn join_project(
@@ -744,8 +864,11 @@ impl Gateway for HttpGateway {
     ) -> Result<OpenedProject, GatewayError> {
         let path = format!("/organizations/{}/projects/join", organization.0);
         let body = write(&JoinBody { code })?;
-        let joined: ProjectBody = read(&send("POST", &path, Some(body)).await?)?;
-        joined.opened()
+        fetch("POST", &path, Some(body), |text| {
+            let joined: ProjectBody = read(&text)?;
+            joined.opened()
+        })
+        .await
     }
 
     async fn list_project_members(
@@ -754,16 +877,19 @@ impl Gateway for HttpGateway {
         project: &ProjectId,
     ) -> Result<Vec<ProjectMembership>, GatewayError> {
         let path = project_path(organization, project, "/members");
-        let body: ProjectMembersBody = read(&send("GET", &path, None).await?)?;
-        body.members
-            .into_iter()
-            .map(|member| {
-                Ok(ProjectMembership {
-                    role: role(&member.role)?,
-                    account_id: AccountId(member.account_id),
+        fetch("GET", &path, None, |text| {
+            let body: ProjectMembersBody = read(&text)?;
+            body.members
+                .into_iter()
+                .map(|member| {
+                    Ok(ProjectMembership {
+                        role: role(&member.role)?,
+                        account_id: AccountId(member.account_id),
+                    })
                 })
-            })
-            .collect()
+                .collect()
+        })
+        .await
     }
 
     async fn list_sprints(
@@ -772,8 +898,11 @@ impl Gateway for HttpGateway {
         project: &ProjectId,
     ) -> Result<Vec<Sprint>, GatewayError> {
         let path = project_path(organization, project, "/sprints");
-        let body: SprintsBody = read(&send("GET", &path, None).await?)?;
-        body.sprints.into_iter().map(SprintBody::sprint).collect()
+        fetch("GET", &path, None, |text| {
+            let body: SprintsBody = read(&text)?;
+            body.sprints.into_iter().map(SprintBody::sprint).collect()
+        })
+        .await
     }
 
     async fn create_sprint(
@@ -789,8 +918,10 @@ impl Gateway for HttpGateway {
             start_date: sprint.start_date.as_deref(),
             end_date: sprint.end_date.as_deref(),
         })?;
-        let response = send("POST", &path, Some(body)).await?;
-        read::<SprintBody>(&response)?.sprint()
+        fetch("POST", &path, Some(body), |text| {
+            read::<SprintBody>(&text)?.sprint()
+        })
+        .await
     }
 
     async fn edit_sprint(
@@ -812,8 +943,10 @@ impl Gateway for HttpGateway {
             start_date: edit.start_date.as_deref(),
             end_date: edit.end_date.as_deref(),
         })?;
-        let response = send("PUT", &path, Some(body)).await?;
-        read::<SprintBody>(&response)?.sprint()
+        fetch("PUT", &path, Some(body), |text| {
+            read::<SprintBody>(&text)?.sprint()
+        })
+        .await
     }
 
     async fn start_sprint(
@@ -829,8 +962,10 @@ impl Gateway for HttpGateway {
             sprint
         );
         let body = write(&StartSprintBody { revision })?;
-        let response = send("POST", &path, Some(body)).await?;
-        read::<SprintBody>(&response)?.sprint()
+        fetch("POST", &path, Some(body), |text| {
+            read::<SprintBody>(&text)?.sprint()
+        })
+        .await
     }
 
     async fn close_sprint(
@@ -847,8 +982,10 @@ impl Gateway for HttpGateway {
             sprint
         );
         let body = write(&CloseSprintBody { revision, move_to })?;
-        let response = send("POST", &path, Some(body)).await?;
-        read::<SprintBody>(&response)?.sprint()
+        fetch("POST", &path, Some(body), |text| {
+            read::<SprintBody>(&text)?.sprint()
+        })
+        .await
     }
 
     async fn add_project_member(
@@ -898,8 +1035,11 @@ impl Gateway for HttpGateway {
         project: &ProjectId,
     ) -> Result<String, GatewayError> {
         let path = project_path(organization, project, "/code");
-        let body: CodeBody = read(&send("GET", &path, None).await?)?;
-        Ok(body.code)
+        fetch("GET", &path, None, |text| {
+            let body: CodeBody = read(&text)?;
+            Ok(body.code)
+        })
+        .await
     }
 
     async fn regenerate_project_code(
@@ -908,8 +1048,11 @@ impl Gateway for HttpGateway {
         project: &ProjectId,
     ) -> Result<String, GatewayError> {
         let path = project_path(organization, project, "/code");
-        let body: CodeBody = read(&send("POST", &path, None).await?)?;
-        Ok(body.code)
+        fetch("POST", &path, None, |text| {
+            let body: CodeBody = read(&text)?;
+            Ok(body.code)
+        })
+        .await
     }
 
     async fn workflow(
@@ -918,7 +1061,10 @@ impl Gateway for HttpGateway {
         project: &ProjectId,
     ) -> Result<Workflow, GatewayError> {
         let path = project_path(organization, project, "/workflow");
-        read::<WorkflowBody>(&send("GET", &path, None).await?)?.workflow()
+        fetch("GET", &path, None, |text| {
+            read::<WorkflowBody>(&text)?.workflow()
+        })
+        .await
     }
 
     async fn change_workflow(
@@ -967,7 +1113,10 @@ impl Gateway for HttpGateway {
             ),
         };
         let body = body.map(|body| body.to_string());
-        read::<WorkflowBody>(&send(method, &path, body).await?)?.workflow()
+        fetch(method, &path, body, |text| {
+            read::<WorkflowBody>(&text)?.workflow()
+        })
+        .await
     }
 
     async fn list_issues(
@@ -976,11 +1125,14 @@ impl Gateway for HttpGateway {
         project: &ProjectId,
     ) -> Result<Vec<BoardIssue>, GatewayError> {
         let path = project_path(organization, project, "/issues");
-        read::<IssuesBody>(&send("GET", &path, None).await?)?
-            .issues
-            .into_iter()
-            .map(IssueBody::issue)
-            .collect()
+        fetch("GET", &path, None, |text| {
+            read::<IssuesBody>(&text)?
+                .issues
+                .into_iter()
+                .map(IssueBody::issue)
+                .collect()
+        })
+        .await
     }
 
     async fn create_issue(
@@ -996,7 +1148,10 @@ impl Gateway for HttpGateway {
             "description": issue.description,
             "parent_id": issue.parent.as_ref().map(|parent| parent.0.as_str()),
         });
-        read::<IssueBody>(&send("POST", &path, Some(body.to_string())).await?)?.issue()
+        fetch("POST", &path, Some(body.to_string()), |text| {
+            read::<IssueBody>(&text)?.issue()
+        })
+        .await
     }
 
     async fn edit_issue(
@@ -1024,7 +1179,10 @@ impl Gateway for HttpGateway {
             "due_date": edit.due_date,
             "sprint_id": edit.sprint,
         });
-        read::<IssueBody>(&send("PUT", &path, Some(body.to_string())).await?)?.issue()
+        fetch("PUT", &path, Some(body.to_string()), |text| {
+            read::<IssueBody>(&text)?.issue()
+        })
+        .await
     }
 
     async fn move_issue(
@@ -1047,7 +1205,10 @@ impl Gateway for HttpGateway {
             Placement::After(neighbour) => body["after"] = neighbour.0.clone().into(),
             Placement::Before(neighbour) => body["before"] = neighbour.0.clone().into(),
         }
-        read::<IssueBody>(&send("PUT", &path, Some(body.to_string())).await?)?.issue()
+        fetch("PUT", &path, Some(body.to_string()), |text| {
+            read::<IssueBody>(&text)?.issue()
+        })
+        .await
     }
 
     async fn rank_issue(
@@ -1069,7 +1230,10 @@ impl Gateway for HttpGateway {
             Placement::After(neighbour) => serde_json::json!({ "after": neighbour.0 }),
             Placement::Before(neighbour) => serde_json::json!({ "before": neighbour.0 }),
         };
-        read::<IssueBody>(&send("PUT", &path, Some(body.to_string())).await?)?.issue()
+        fetch("PUT", &path, Some(body.to_string()), |text| {
+            read::<IssueBody>(&text)?.issue()
+        })
+        .await
     }
 
     async fn delete_issue(
@@ -1097,11 +1261,14 @@ impl Gateway for HttpGateway {
             project_path(organization, project, "/issues"),
             issue.0
         );
-        read::<CommentsBody>(&send("GET", &path, None).await?)?
-            .comments
-            .into_iter()
-            .map(CommentBody::comment)
-            .collect()
+        fetch("GET", &path, None, |text| {
+            read::<CommentsBody>(&text)?
+                .comments
+                .into_iter()
+                .map(CommentBody::comment)
+                .collect()
+        })
+        .await
     }
 
     async fn add_comment(
@@ -1117,7 +1284,10 @@ impl Gateway for HttpGateway {
             issue.0
         );
         let body = serde_json::json!({ "body": body });
-        read::<CommentBody>(&send("POST", &path, Some(body.to_string())).await?)?.comment()
+        fetch("POST", &path, Some(body.to_string()), |text| {
+            read::<CommentBody>(&text)?.comment()
+        })
+        .await
     }
 
     async fn list_watchers(
@@ -1131,11 +1301,14 @@ impl Gateway for HttpGateway {
             project_path(organization, project, "/issues"),
             issue.0
         );
-        read::<WatchersBody>(&send("GET", &path, None).await?)?
-            .watchers
-            .into_iter()
-            .map(WatcherBody::watcher)
-            .collect()
+        fetch("GET", &path, None, |text| {
+            read::<WatchersBody>(&text)?
+                .watchers
+                .into_iter()
+                .map(WatcherBody::watcher)
+                .collect()
+        })
+        .await
     }
 
     async fn watch_issue(
@@ -1183,15 +1356,18 @@ impl Gateway for HttpGateway {
             project_path(organization, project, "/issues"),
             issue.0
         );
-        let body = read::<HistoryBody>(&send("GET", &path, None).await?)?;
-        Ok(IssueHistoryPage {
-            entries: body
-                .entries
-                .into_iter()
-                .map(HistoryEntryBody::entry)
-                .collect::<Result<_, _>>()?,
-            next: body.next,
+        fetch("GET", &path, None, |text| {
+            let body = read::<HistoryBody>(&text)?;
+            Ok(IssueHistoryPage {
+                entries: body
+                    .entries
+                    .into_iter()
+                    .map(HistoryEntryBody::entry)
+                    .collect::<Result<_, _>>()?,
+                next: body.next,
+            })
         })
+        .await
     }
 }
 
@@ -1515,6 +1691,56 @@ mod tests {
             "https://api.example.com/api/v1/me"
         );
         assert_eq!(credentials(origin), RequestCredentials::Include);
+    }
+
+    #[test]
+    fn an_error_is_read_from_its_problem_details() {
+        let body = r#"{"type":"about:blank","title":"Conflict","status":409,"code":"username_taken","request_id":"0193b8a2f1c47e3a9d2b5c6e8f0a1b2c"}"#;
+        let id = RequestId::parse("0193b8a2f1c47e3a9d2b5c6e8f0a1b2c");
+        assert_eq!(
+            error_of(body, 409, id),
+            GatewayError::refused(409, "username_taken").with_request_id(id)
+        );
+    }
+
+    #[test]
+    fn the_status_comes_from_the_answer_not_from_the_body() {
+        let body = r#"{"type":"about:blank","title":"Conflict","status":409,"code":"internal"}"#;
+        assert_eq!(
+            error_of(body, 500, None),
+            GatewayError::refused(500, "internal")
+        );
+    }
+
+    #[test]
+    fn a_successful_answer_that_cannot_be_read_keeps_its_request_id() {
+        let id = RequestId::parse("0193b8a2f1c47e3a9d2b5c6e8f0a1b2c");
+        let decoded = decode_answer("<html>".to_owned(), id, |text| {
+            read::<ServerBody>(&text).map(|body| body.founded)
+        });
+        assert_eq!(
+            decoded,
+            Err(GatewayError::refused(200, "unreadable_response").with_request_id(id))
+        );
+        assert_eq!(
+            decode_answer(r#"{"founded":true}"#.to_owned(), id, |text| {
+                read::<ServerBody>(&text).map(|body| body.founded)
+            }),
+            Ok(true)
+        );
+    }
+
+    #[test]
+    fn an_error_without_a_code_cannot_be_read() {
+        let id = RequestId::parse("0193b8a2f1c47e3a9d2b5c6e8f0a1b2c");
+        assert_eq!(
+            error_of("", 502, id),
+            GatewayError::refused(502, "unreadable_response").with_request_id(id)
+        );
+        assert_eq!(
+            error_of(r#"{"error":{"code":"username_taken"}}"#, 409, None).code(),
+            Some("unreadable_response")
+        );
     }
 
     #[test]

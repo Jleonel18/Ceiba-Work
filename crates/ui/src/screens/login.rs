@@ -1,6 +1,7 @@
 //! Sign in (E1-3), as approved in `docs/mockups/login.html` (D32).
 
 use crate::app::Ticket;
+use crate::gateway::Failure;
 
 /// A field of the form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,8 +20,25 @@ pub enum LoginNotice {
     ServerBusy,
     /// The session ended while the interface was in use.
     SessionEnded,
-    /// No answer, or an answer the interface did not expect.
-    Unexpected,
+    /// A failure of the system, or no answer (E19-3); any other refusal is
+    /// `Generic` (D32).
+    Failed(Failure),
+}
+
+impl LoginNotice {
+    /// The notice of a refusal the screen has no words for. Only a failure
+    /// of the system and no answer are told apart from the generic notice,
+    /// so it never tells why a sign-in was refused (D32, E19-3).
+    pub(crate) fn of(failure: Failure) -> Self {
+        match failure {
+            Failure::System { .. } | Failure::Unreachable => Self::Failed(failure),
+            Failure::Busy => Self::ServerBusy,
+            Failure::Invalid
+            | Failure::NotAllowed
+            | Failure::NotFound
+            | Failure::ChangedMeanwhile => Self::Generic,
+        }
+    }
 }
 
 /// The links of the screen besides the form.

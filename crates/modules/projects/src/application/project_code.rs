@@ -307,7 +307,7 @@ where
                     &members,
                     &standing,
                     removed_by_admin,
-                    self.ids.generate(),
+                    || self.ids.generate(),
                     self.clock.now(),
                 )
                 .map_err(|violation| match violation {

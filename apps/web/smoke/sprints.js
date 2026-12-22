@@ -127,11 +127,29 @@ async function quiet(page) {
   // Closing the sprint: the unfinished PC-1 goes to «PC Sprint 2».
   await page.getByRole('link', { name: 'Sprints' }).click();
   await page.waitForSelector('.sprint-card');
+
+  // Typing key by key, as a person does: the field keeps the focus and
+  // every letter (D67).
+  await page.getByRole('button', { name: 'Crear sprint' }).click();
+  for (const [field, text] of [['#sprint-name', 'Sprint de prueba'], ['#sprint-goal', 'Que nadie pierda letras']]) {
+    await page.locator(field).click();
+    await page.keyboard.press('Control+A'); // The name comes filled in.
+    await page.keyboard.type(text);
+    check((await page.locator(field).inputValue()) === text, `${field} keeps what is typed`);
+    check(await page.locator(field).evaluate((e) => e === document.activeElement), `${field} keeps the focus`);
+  }
+  await page.locator('#sprint-start').fill('2027-01-04');
+  await page.locator('#sprint-end').fill('2027-01-17');
+  check((await page.locator('#sprint-goal').inputValue()) === 'Que nadie pierda letras', 'the dates leave the goal as it was');
+  await page.keyboard.press('Escape');
+
   const active = page.locator('.sprint-card', { hasText: 'PC Sprint 1' });
   await active.getByRole('button', { name: 'Cerrar' }).click();
   const dialog = page.getByRole('dialog');
   check((await dialog.innerText()).includes('Las tareas terminadas se quedan en este sprint.'), 'the confirmation says what stays');
   await dialog.locator('#sprint-close-to').selectOption({ label: 'PC Sprint 2' });
+  await page.waitForTimeout(200);
+  check((await dialog.locator('#sprint-close-to option:checked').innerText()) === 'PC Sprint 2', 'the chosen destination stays chosen');
   await page.screenshot({ path: `${OUT}/sprints-close.png`, fullPage: true });
   await dialog.getByRole('button', { name: 'Cerrar sprint' }).click();
   await quiet(page);
@@ -152,7 +170,7 @@ async function quiet(page) {
   // No issue goes to the closed sprint any more.
   const pc3 = moved.find((issue) => issue.key === 'PC-3');
   a = await call('PUT', `${base}/issues/${pc3.issue_id}`, { revision: pc3.revision, title: pc3.title, sprint_id: sprints['PC Sprint 1'].sprint_id });
-  check(a.status === 409 && a.body.error.code === 'sprint_closed', `the closed sprint takes no issue (${a.status} ${a.body && a.body.error.code})`);
+  check(a.status === 409 && a.body.code === 'sprint_closed', `the closed sprint takes no issue (${a.status} ${a.body && a.body.code})`);
 
   await page.getByRole('link', { name: 'Tablero' }).click();
   await page.waitForSelector('.kcol[data-status]');

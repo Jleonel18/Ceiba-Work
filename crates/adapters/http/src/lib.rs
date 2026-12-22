@@ -15,13 +15,17 @@
 //! - `ports`: the bundle of port implementations the adapter is generic
 //!   over.
 //! - `config`: what the composition root decides (cookies, origins,
-//!   policies, where a 500 is reported).
+//!   policies).
 //! - `routes`: one small module per resource, each with its handlers.
 //! - `error` and `error_mapping`: the one error response of the adapter and
 //!   the translation of every use-case error to it.
 //! - `session` and `cookie`: authentication from the session cookie, or as
 //!   the local account in local mode (D63).
 //! - `origin`: rejection of writes from other sites.
+//! - `observe`: the log line of each request and its security events
+//!   (E19-1, D64).
+//! - `metrics`: the counts and times of the requests, published in the
+//!   Prometheus format to the holder of the metrics token (E19-4, D65).
 //! - `json`: JSON bodies whose rejections use the standard error format.
 //! - `throttle`: the limits of E1-11 (D28): per client address and password
 //!   checks at the same time.
@@ -31,6 +35,8 @@ mod cookie;
 mod error;
 mod error_mapping;
 mod json;
+mod metrics;
+mod observe;
 mod origin;
 mod ports;
 mod routes;
@@ -39,6 +45,6 @@ mod state;
 mod throttle;
 mod wire;
 
-pub use config::{HttpConfig, InternalErrorHook};
+pub use config::{HttpConfig, InvalidMetricsToken, MIN_METRICS_TOKEN_LENGTH, MetricsToken};
 pub use ports::{IdentityPorts, IssuePorts, PlanningPorts, ProjectPorts, WorkflowPorts};
 pub use routes::{API_PREFIX, router};

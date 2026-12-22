@@ -1,7 +1,9 @@
 //! PostgreSQL: the storage of the server, self-hosted or in the cloud.
 
 mod account;
+mod backup;
 mod event_inbox;
+mod health;
 mod issue;
 mod known_device;
 mod login_attempt;
@@ -23,7 +25,9 @@ use sqlx::{PgPool, Row as _};
 use time::OffsetDateTime;
 
 pub use account::PostgresAccountRepository;
+pub use backup::{BackupError, BackupSummary, check_backup};
 pub use event_inbox::PostgresEventInbox;
+pub use health::PostgresStorageHealth;
 pub use issue::PostgresIssueRepository;
 pub use known_device::PostgresKnownDeviceRepository;
 pub use login_attempt::PostgresLoginAttemptRepository;
@@ -118,6 +122,14 @@ const ROLLBACKS: &[(i64, &str)] = &[
     (
         32,
         include_str!("../../rollbacks/postgres/0032_local_account.sql"),
+    ),
+    (
+        33,
+        include_str!("../../rollbacks/postgres/0033_ordered_dates.sql"),
+    ),
+    (
+        34,
+        include_str!("../../rollbacks/postgres/0034_project_keys.sql"),
     ),
 ];
 
@@ -243,6 +255,27 @@ impl PostgresStorage {
         undone
     }
 
+    /// Writes a backup of the database of a `postgres://` URL to `out`
+    /// (E13-4), on a connection of its own, without migrating it and while
+    /// the server works.
+    pub async fn back_up(
+        url: &str,
+        out: &mut (impl std::io::Write + Send),
+    ) -> Result<BackupSummary, BackupError> {
+        backup::back_up(url, out).await
+    }
+
+    /// Restores a backup into the database of a `postgres://` URL, which
+    /// must be empty, and brings its schema up to date (E13-4). `open`
+    /// opens the backup from its start; it is checked whole before anything
+    /// is written.
+    pub async fn restore<R: std::io::BufRead + Send>(
+        url: &str,
+        open: impl Fn() -> std::io::Result<R>,
+    ) -> Result<BackupSummary, BackupError> {
+        backup::restore(url, open).await
+    }
+
     pub fn accounts(&self) -> PostgresAccountRepository {
         PostgresAccountRepository::new(self.pool.clone())
     }
@@ -251,6 +284,11 @@ impl PostgresStorage {
     /// using this database.
     pub fn write_budget(&self) -> PostgresWriteBudget {
         PostgresWriteBudget::new(self.pool.clone())
+    }
+
+    /// Checks the main database pool without reading or writing application data (D65).
+    pub fn health(&self) -> PostgresStorageHealth {
+        PostgresStorageHealth::new(self.pool.clone())
     }
 
     /// The stored identity events and what each subscriber has handled of

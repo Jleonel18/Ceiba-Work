@@ -4,9 +4,11 @@
 //! server and local desktop use the same wiring without linking each other's
 //! database drivers.
 
+mod backup;
 mod delivery;
 mod engine;
 mod hasher;
+pub mod logging;
 mod ports;
 mod web;
 
@@ -16,8 +18,19 @@ pub mod local;
 #[cfg(feature = "sqlite")]
 pub use local::local_router;
 
-pub use delivery::{DELIVERY_INTERVAL, ReportingHandler, spawn_event_delivery};
+pub use backup::{
+    BackupWriter, DEFAULT_BACKUP_KEEP, backup_name, prepare_backup_dir, replace_backup,
+    spawn_daily_backups, take_backup,
+};
+pub use delivery::{
+    DELIVERY_BACKOFF, DELIVERY_INTERVAL, DeliveryLanes, ReportingHandler, StoredEvent,
+    spawn_event_delivery,
+};
 pub use engine::Engine;
 pub use hasher::YieldingPasswordHasher;
-pub use ports::{DeliveryWaker, Ports};
+pub use logging::{
+    InvalidLogFilter, InvalidLogFormat, LOG_FORMAT_VARIABLE, LOG_VARIABLE, LogFilter, LogFormat,
+    install_logs, log_subscriber,
+};
+pub use ports::{DeliveryWakeUps, DeliveryWaker, Ports};
 pub use web::{WebInterface, serve_interface};

@@ -56,6 +56,33 @@ pub enum SaveCodeOutcome {
     AuthorityLost,
 }
 
+/// What happened when trying to save new details of a project (E2-4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveDetailsOutcome {
+    Saved,
+    /// The project, or its members, changed since it was read, or it was
+    /// deleted: nothing was saved.
+    Stale,
+    /// Another project of the organization has that key, now or as an
+    /// alias: nothing was saved.
+    KeyTaken,
+    /// The membership the actor was authorized with no longer counts under
+    /// this module's copy: it was expelled, or readmitted, after the use
+    /// case checked it. Nothing was saved.
+    AuthorityLost,
+}
+
+/// What happened when trying to delete a project (E2-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteProjectOutcome {
+    Deleted,
+    /// The project, or its members, changed since it was read, or it was
+    /// already deleted: nothing changed.
+    Stale,
+    /// As in [`SaveDetailsOutcome::AuthorityLost`]: nothing changed.
+    AuthorityLost,
+}
+
 /// What happened when trying to save a change of the members of a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveMembersOutcome {
@@ -90,7 +117,7 @@ pub trait ProjectRepository {
     /// nothing is.
     ///
     /// A key belongs to one project of an organization (D24): a key that
-    /// another project of the same organization has gets
+    /// another project of the same organization has, or had (E2-4), gets
     /// [`CreateProjectOutcome::KeyTaken`] and nothing is stored, while
     /// another organization may have it. The check and the save are one
     /// atomic operation: when several projects with the same key are saved
@@ -121,7 +148,8 @@ pub trait ProjectRepository {
         id: ProjectId,
     ) -> impl Future<Output = Result<Option<Project>, StorageError>> + Send;
 
-    /// The project of the organization with this key.
+    /// The project of the organization with this key, whether it is the one
+    /// it has or one it had before (E2-4).
     fn find_by_key(
         &self,
         organization: OrganizationId,
@@ -242,6 +270,46 @@ pub trait ProjectRepository {
         events: &[ProjectEvent],
         authority: &Membership,
     ) -> impl Future<Output = Result<SaveCodeOutcome, StorageError>> + Send;
+
+    /// Saves the new key, name and description of a project that is already
+    /// stored (E2-4), with its revision, its update instant and the events,
+    /// in one transaction. Nothing else of the project is saved.
+    ///
+    /// The key it had stays its own as an alias (D10): [`Self::find_by_key`]
+    /// still finds it with it, no other project of the organization may have
+    /// it, and the project itself may take it back.
+    ///
+    /// Optimistic locking: only when the stored project is exactly one
+    /// revision behind `project` and has its same members revision, or the
+    /// answer is [`SaveDetailsOutcome::Stale`]; the second one ensures that
+    /// the actor is still what it was authorized as. `authority` is as in
+    /// [`Self::save_code`]. All of it is checked in the same atomic
+    /// operation as the save, and nothing is stored unless the answer is
+    /// [`SaveDetailsOutcome::Saved`]. A membership of another project is an
+    /// error.
+    fn save_details(
+        &self,
+        project: &Project,
+        events: &[ProjectEvent],
+        authority: &Membership,
+    ) -> impl Future<Output = Result<SaveDetailsOutcome, StorageError>> + Send;
+
+    /// Takes out `project`, as it was read, with its memberships, its keys
+    /// and its code, and stores the event, in one transaction (E2-3). From
+    /// then on no read of this port finds it, its keys and its code are
+    /// free, and nobody is a member of it. What was deleted, when and by
+    /// whom is kept apart.
+    ///
+    /// Only when the stored project has the revision and the members
+    /// revision of `project`, or the answer is
+    /// [`DeleteProjectOutcome::Stale`]. `authority` is as in
+    /// [`Self::save_details`].
+    fn delete(
+        &self,
+        project: &Project,
+        event: &ProjectEvent,
+        authority: &Membership,
+    ) -> impl Future<Output = Result<DeleteProjectOutcome, StorageError>> + Send;
 
     /// Stores this module's copy of whether an account may work in an
     /// organization (D25), only if it [supersedes](OrganizationStanding::supersedes)

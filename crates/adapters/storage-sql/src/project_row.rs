@@ -5,7 +5,7 @@ use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::application::ports::StorageError;
 use ceiba_projects::domain::{
     AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
-    ProjectCode, ProjectId, ProjectKey, ProjectName, ProjectTemplate, Role,
+    ProjectCode, ProjectDescription, ProjectId, ProjectKey, ProjectName, ProjectTemplate, Role,
 };
 
 use crate::error::project_storage_error;
@@ -62,6 +62,7 @@ pub(crate) struct ProjectColumns<'a> {
     pub organization_id: &'a str,
     pub key: &'a str,
     pub name: &'a str,
+    pub description: Option<&'a str>,
     pub template: &'a str,
     pub code: &'a str,
     pub revision: i64,
@@ -89,6 +90,12 @@ pub(crate) fn project_from_columns(columns: ProjectColumns<'_>) -> Result<Projec
             columns.name
         ))
     })?;
+    let description = columns
+        .description
+        .map(ProjectDescription::new)
+        .transpose()
+        .map_err(|_| project_storage_error("stored project description is not valid"))?
+        .flatten();
     // A valid code is stored exactly as the domain keeps it (E3-5).
     let code = ProjectCode::parse(columns.code)
         .ok()
@@ -99,6 +106,7 @@ pub(crate) fn project_from_columns(columns: ProjectColumns<'_>) -> Result<Projec
         OrganizationId::new(id_from_text(columns.organization_id, "organization")?),
         key,
         name,
+        description,
         template_from_text(columns.template)?,
         code,
         positive_from_column(columns.revision, "revision")?,

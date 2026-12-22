@@ -4,10 +4,12 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use ceiba_identity::application::{ChangePassword, ChangePasswordCommand, PasswordChanged};
+use ceiba_kernel::Clock;
 use serde::Deserialize;
 
 use crate::cookie;
 use crate::error::ApiError;
+use crate::error_mapping::change_password_error;
 use crate::json::JsonBody;
 use crate::ports::IdentityPorts;
 use crate::session::{self, CurrentSession};
@@ -37,12 +39,14 @@ pub(crate) async fn change_password<P: IdentityPorts>(
     let changed = ChangePassword::new(
         ports.accounts(),
         ports.sessions(),
+        ports.login_attempts(),
         ports.known_devices(),
         ports.hasher(),
         ports.tokens(),
         ports.events(),
         ports.clock(),
         ports.ids(),
+        state.config.login_throttle,
     )
     .execute(
         session.account_id,
@@ -53,7 +57,9 @@ pub(crate) async fn change_password<P: IdentityPorts>(
             device_token: cookie::device_token(&headers).map(str::to_owned),
         },
     )
-    .await?;
+    .await
+    // Its wait is counted from the server's clock, which `From` lacks.
+    .map_err(|error| change_password_error(error, ports.clock().now()))?;
     Ok(match changed {
         PasswordChanged::CurrentSessionKept => StatusCode::NO_CONTENT.into_response(),
         PasswordChanged::LogInAgain => (

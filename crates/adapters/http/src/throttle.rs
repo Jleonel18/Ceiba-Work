@@ -216,6 +216,13 @@ impl ClientAddresses {
     /// names an address, else the connection, else the shared unknown
     /// bucket.
     fn key_of(&self, request: &Request) -> ClientKey {
+        self.address_of(request)
+            .map_or(ClientKey::Unknown, ClientKey::of)
+    }
+
+    /// The client's address: the configured header if it names one, else
+    /// the connection's. The logs of the security events write it (D64).
+    pub(crate) fn address_of(&self, request: &Request) -> Option<IpAddr> {
         let from_header = self
             .header
             .as_ref()
@@ -226,9 +233,7 @@ impl ClientAddresses {
                 .get::<ConnectInfo<SocketAddr>>()
                 .map(|ConnectInfo(socket)| socket.ip())
         };
-        from_header
-            .or_else(from_connection)
-            .map_or(ClientKey::Unknown, ClientKey::of)
+        from_header.or_else(from_connection)
     }
 
     /// Spends one request of `key`'s budget, or refuses it with 429

@@ -6,9 +6,11 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode};
-use ceiba_http::{HttpConfig, InternalErrorHook};
+use ceiba_http::HttpConfig;
 use ceiba_storage_sql::sqlite::SqliteStorage;
-use ceiba_wiring::{DeliveryWaker, Ports, spawn_event_delivery};
+use ceiba_wiring::{
+    DeliveryWaker, LogFilter, LogFormat, Ports, log_subscriber, spawn_event_delivery,
+};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 use tower::ServiceExt;
@@ -55,22 +57,56 @@ fn field<'a>(body: &'a Value, name: &str) -> &'a str {
         .unwrap_or_else(|| panic!("expected string field {name:?} in {body}"))
 }
 
-async fn open_app(
-    path: &std::path::Path,
-    errors: Arc<Mutex<Vec<String>>>,
-) -> (SqliteStorage, Router, JoinHandle<()>) {
+/// The errors the logs write, kept for the test to read: the subscriber of
+/// the whole test process, at `error` (D64).
+#[derive(Clone, Default)]
+struct LoggedErrors(Arc<Mutex<Vec<u8>>>);
+
+impl LoggedErrors {
+    fn install() -> Self {
+        let errors = Self::default();
+        let filter = LogFilter::from_variable(Some("error")).unwrap();
+        tracing::subscriber::set_global_default(log_subscriber(
+            filter,
+            LogFormat::Text,
+            errors.clone(),
+        ))
+        .unwrap();
+        errors
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
+impl std::io::Write for LoggedErrors {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'writer> tracing_subscriber::fmt::MakeWriter<'writer> for LoggedErrors {
+    type Writer = Self;
+
+    fn make_writer(&'writer self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+async fn open_app(path: &std::path::Path) -> (SqliteStorage, Router, JoinHandle<()>) {
     let storage = SqliteStorage::open(path).await.unwrap();
     let waker = DeliveryWaker::new();
-    let reported = Arc::clone(&errors);
-    let hook: InternalErrorHook = Arc::new(move |detail: &str| {
-        reported.lock().unwrap().push(detail.to_owned());
-    });
-    let delivery = spawn_event_delivery(&storage, waker.clone(), hook.clone());
+    let delivery = spawn_event_delivery(&storage, waker.clone());
     let app = ceiba_http::router(
         Arc::new(Ports::<SqliteStorage>::new(&storage, waker)),
         HttpConfig {
             local_mode: true,
-            on_internal_error: hook,
             ..HttpConfig::default()
         },
     );
@@ -172,8 +208,8 @@ async fn wait_for_issue_in_sprint(
 async fn local_mvp_journey_runs_on_sqlite_and_survives_reopening_the_database() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("ceiba.db");
-    let errors = Arc::new(Mutex::new(Vec::<String>::new()));
-    let (storage, app, delivery) = open_app(&database, Arc::clone(&errors)).await;
+    let errors = LoggedErrors::install();
+    let (storage, app, delivery) = open_app(&database).await;
 
     let server = expect_status(&app, Method::GET, "/api/v1/server", None, StatusCode::OK).await;
     assert_eq!(server["mode"], "local");
@@ -358,7 +394,7 @@ async fn local_mvp_journey_runs_on_sqlite_and_survives_reopening_the_database() 
     assert_eq!(started["state"], "active");
     close_app(storage, delivery).await;
 
-    let (storage, app, delivery) = open_app(&database, Arc::clone(&errors)).await;
+    let (storage, app, delivery) = open_app(&database).await;
     let me = expect_status(&app, Method::GET, "/api/v1/me", None, StatusCode::OK).await;
     assert_eq!(me["username"], "ana");
     let issues = read_issues(&app, &issues_path).await;
@@ -376,10 +412,10 @@ async fn local_mvp_journey_runs_on_sqlite_and_survives_reopening_the_database() 
         .unwrap();
     assert_eq!(sprint_two["state"], "active");
 
-    let reported = errors.lock().unwrap().clone();
+    let reported = errors.text();
     assert!(
         reported.is_empty(),
-        "event delivery reported errors: {reported:?}"
+        "event delivery reported errors: {reported}"
     );
     close_app(storage, delivery).await;
 }

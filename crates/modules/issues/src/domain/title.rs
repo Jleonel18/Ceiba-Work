@@ -1,3 +1,5 @@
+use ceiba_kernel::is_storable;
+
 /// Why a text is not a valid issue title.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TitleViolation {
@@ -5,6 +7,8 @@ pub enum TitleViolation {
     Empty,
     /// More than [`IssueTitle::MAX_CHARS`] characters.
     TooLong,
+    /// The NUL character, which not every storage engine can keep.
+    InvalidCharacter,
 }
 
 /// The title of an issue: 1 to 255 characters, like the summary of Jira,
@@ -22,6 +26,9 @@ impl IssueTitle {
         }
         if trimmed.chars().count() > Self::MAX_CHARS {
             return Err(TitleViolation::TooLong);
+        }
+        if !is_storable(trimmed) {
+            return Err(TitleViolation::InvalidCharacter);
         }
         Ok(Self(trimmed.to_owned()))
     }
@@ -52,6 +59,10 @@ mod tests {
         assert_eq!(
             IssueTitle::new(&"é".repeat(256)),
             Err(TitleViolation::TooLong)
+        );
+        assert_eq!(
+            IssueTitle::new("Publi\0car"),
+            Err(TitleViolation::InvalidCharacter)
         );
         // The spaces at the sides do not count.
         assert!(IssueTitle::new(&format!("  {}  ", "a".repeat(255))).is_ok());

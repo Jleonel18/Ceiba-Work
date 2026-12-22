@@ -99,6 +99,14 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                     .await,
             )
         }
+        Command::EditProject(ticket, organization, project, edit) => Msg::ProjectEdited(
+            ticket,
+            gateway.edit_project(&organization, &project, &edit).await,
+        ),
+        Command::DeleteProject(ticket, organization, project) => Msg::ProjectDeleted(
+            ticket,
+            gateway.delete_project(&organization, &project).await,
+        ),
         Command::AddProjectMember(ticket, organization, project, member) => Msg::MemberAdded(
             ticket,
             gateway

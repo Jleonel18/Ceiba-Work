@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{AppendHeaders, IntoResponse, Response};
-use ceiba_identity::application::{ListSessions, LogIn, LogInCommand, LogOut};
+use ceiba_identity::application::{ListSessions, LogIn, LogInCommand, LogInError, LogOut};
 use ceiba_identity::domain::SessionId;
 use ceiba_kernel::{Clock, Id};
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,7 @@ use crate::cookie;
 use crate::error::ApiError;
 use crate::error_mapping::{log_in_error, session_not_found};
 use crate::json::{JsonBody, PathParams};
+use crate::observe;
 use crate::ports::IdentityPorts;
 use crate::session::{self, CurrentSession, MaybeSession};
 use crate::state::AppState;
@@ -68,8 +69,18 @@ pub(crate) async fn log_in<P: IdentityPorts>(
         device_token: cookie::device_token(&headers).map(str::to_owned),
     })
     .await
-    // Its wait is counted from the server's clock, which `From` lacks.
-    .map_err(|error| log_in_error(error, ports.clock().now()))?;
+    .map_err(|error| {
+        // The log of the failed login names the account, if there is one;
+        // the answer never does (D64).
+        if let LogInError::InvalidCredentials {
+            account: Some(account),
+        } = &error
+        {
+            observe::record_account(*account);
+        }
+        // Its wait is counted from the server's clock, which `From` lacks.
+        log_in_error(error, ports.clock().now())
+    })?;
     let session_headers = session::hand_over_session(
         &state.config,
         &logged_in.token,

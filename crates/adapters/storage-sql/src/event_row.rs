@@ -8,7 +8,7 @@ use ceiba_issues::domain::{
 };
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_planning::domain::SprintEvent;
-use ceiba_projects::domain::ProjectEvent;
+use ceiba_projects::domain::{ProjectDescription, ProjectEvent};
 use ceiba_workflow::domain::{Status, WorkflowEvent};
 use serde_json::json;
 
@@ -247,6 +247,38 @@ pub(crate) fn project_event_row(event: &ProjectEvent) -> EventRow {
         } => json!({
             "project_id": project_id.as_id().to_string(),
             "regenerated_by": regenerated_by.as_id().to_string(),
+        }),
+        ProjectEvent::ProjectEdited {
+            project_id,
+            previous_key,
+            key,
+            name,
+            description,
+            edited_by,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "project_id": project_id.as_id().to_string(),
+            "previous_key": previous_key.as_str(),
+            "key": key.as_str(),
+            "name": name.as_str(),
+            "description": description.as_ref().map(ProjectDescription::as_str),
+            "edited_by": edited_by.as_id().to_string(),
+        }),
+        ProjectEvent::ProjectDeleted {
+            project_id,
+            organization_id,
+            key,
+            name,
+            deleted_by,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "project_id": project_id.as_id().to_string(),
+            "organization_id": organization_id.as_id().to_string(),
+            "key": key.as_str(),
+            "name": name.as_str(),
+            "deleted_by": deleted_by.as_id().to_string(),
         }),
     };
     EventRow {

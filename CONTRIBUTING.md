@@ -123,7 +123,7 @@ node apps/web/smoke/local.js <folder for the screenshots>
 | Test         | What it walks through                                                                                                                                     |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `mvp.js`     | The MVP through the interface only, in Spanish and English, on desktop and phone; founding and the second person, only in Spanish and on desktop (E13-3). |
-| `local.js`   | Local desktop mode: first launch, project, issues, sprint, drag, server-only routes and persistence through process restart, in Spanish and English (E13-1). |
+| `local.js`   | Local desktop mode: first launch, project, issues, sprint, drag, server-only routes, persistence through process restart, every response's `X-Request-Id` and a forced failure followed from the screen to the logs, in Spanish and English (E13-1, D64). |
 | `cuentas.js` | Accounts, organization, members and project code (E1, E3, E13-5).                                                                                         |
 | `issues.js`  | Creating, moving, commenting on, watching and deleting issues (E4).                                                                                       |
 | `board.js`   | The board: columns, dragged cards, sprints (E5-1, E5-4, E6-1).                                                                                            |
@@ -207,6 +207,7 @@ Install the generated macOS DMG (or the installer for your platform), then check
 6. **SQLite file.** Open the app's data directory, named after its identifier `org.ceibawork.desktop`: `~/Library/Application Support/org.ceibawork.desktop` on macOS, `~/.local/share/org.ceibawork.desktop` on Linux and `%APPDATA%\org.ceibawork.desktop` on Windows. Check `ceiba.db` there (its layout is in [the data model](docs/data-model.md)). Expected: the workspace database is stored as that file, not in a server database.
 7. **Offline use.** Turn Wi-Fi off and open the project; create or move an issue. Expected: the local workspace remains usable without a network connection.
 8. **Single-person mode.** Look for account, organization, sign-in, project-member and join-code screens. Expected: none are offered; the workspace is local to its owner.
+9. **Backups.** From the menu “Backups”, save a backup, change something and restore it. Then close the app, replace the contents of `ceiba.db` with any text (in a trial workspace) and open it. Expected: after restoring, the app restarts with what the backup had, and what was there stays in `backups` as `ceiba-before-restore-…`; with the damaged file, it offers to restore a backup and recovers it. On macOS, copy and paste still work with the keyboard.
 
 ## Pending agreement
 

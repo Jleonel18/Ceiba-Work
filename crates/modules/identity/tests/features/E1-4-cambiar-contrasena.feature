@@ -47,6 +47,32 @@ Característica: Cambiar la contraseña
     Y "ana" puede iniciar sesión con la contraseña "Clave-de-Prueba"
     Pero "ana" no puede iniciar sesión con la contraseña "Otra-Clave-Nueva"
 
+  Escenario: Tras cinco contraseñas actuales equivocadas hay que esperar, aunque la siguiente sea la buena
+    Dado que "ana" falló 5 veces seguidas la contraseña actual desde "portátil" al cambiarla
+    Cuando "ana" intenta cambiar su contraseña desde "portátil" de "Clave-de-Prueba" a "Otra-Clave-Nueva"
+    Entonces el cambio se rechaza porque hay demasiados intentos hasta el "2026-11-10T15:01:00Z"
+    Y no se emite el evento "PasswordChanged"
+    Y con la sesión del "portátil" se reconoce a "ana"
+
+  Escenario: Pasada la espera se puede cambiar la contraseña
+    Dado que "ana" falló 5 veces seguidas la contraseña actual desde "portátil" al cambiarla
+    Y que pasan 60 segundos
+    Cuando "ana" cambia su contraseña desde "portátil" de "Clave-de-Prueba" a "Otra-Clave-Nueva"
+    Entonces "ana" puede iniciar sesión con la contraseña "Otra-Clave-Nueva"
+
+  Escenario: Acertar la contraseña actual pone la cuenta de fallos a cero
+    Dado que "ana" falló 4 veces seguidas la contraseña actual desde "portátil" al cambiarla
+    Y que "ana" acierta la contraseña actual desde "portátil" con una nueva que no cumple las reglas
+    Y que "ana" falló 4 veces seguidas la contraseña actual desde "portátil" al cambiarla
+    Cuando "ana" cambia su contraseña desde "portátil" de "Clave-de-Prueba" a "Otra-Clave-Nueva"
+    Entonces "ana" puede iniciar sesión con la contraseña "Otra-Clave-Nueva"
+
+  Escenario: Sin dispositivo conocido, los fallos al cambiarla cuentan con los de iniciar sesión
+    Dado que "ana" falló 3 veces seguidas la contraseña actual sin dispositivo conocido al cambiarla
+    Cuando "ana" falla 2 veces seguidas al iniciar sesión
+    Y "ana" inicia sesión desde "otro equipo" con la contraseña "Clave-de-Prueba"
+    Entonces el inicio de sesión se rechaza porque hay demasiados intentos hasta el "2026-11-10T15:01:00Z"
+
   Esquema del escenario: Se rechaza una contraseña nueva que no cumple las reglas
     Dado que "ana" inició sesión desde "teléfono"
     Cuando "ana" intenta cambiar su contraseña desde "portátil" de "Clave-de-Prueba" a "<nueva>"

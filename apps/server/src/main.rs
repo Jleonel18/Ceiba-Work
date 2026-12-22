@@ -1,6 +1,7 @@
 //! `ceiba-server`: reads the configuration from the environment, builds the
 //! runtime and runs the server, or, with `undo-migration <number>`, undoes
-//! the latest migration of its database. Everything else lives in the
+//! the latest migration of its database, or, with `backup` and `restore`,
+//! keeps and brings back its data. Everything else lives in the
 //! library.
 
 use std::process::ExitCode;
@@ -26,6 +27,27 @@ fn main() -> ExitCode {
         }
     };
 
+    // The logs first, so everything after reaches them (D64). A wrong
+    // level stops the server, like any other wrong variable.
+    let filter = match ceiba_wiring::LogFilter::from_environment() {
+        Ok(filter) => filter,
+        Err(error) => {
+            eprintln!("ceiba-server: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let format = match ceiba_wiring::LogFormat::from_environment() {
+        Ok(format) => format,
+        Err(error) => {
+            eprintln!("ceiba-server: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Err(error) = ceiba_wiring::install_logs(filter, format) {
+        eprintln!("ceiba-server: cannot install the logs: {error}");
+        return ExitCode::FAILURE;
+    }
+
     // Multi-threaded on purpose, never current-thread: password checks hand
     // their worker over with `block_in_place` (`YieldingPasswordHasher`).
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -44,11 +66,24 @@ fn main() -> ExitCode {
         ceiba_server::Command::UndoMigration(version) => {
             runtime.block_on(ceiba_server::undo_migration(&config, version))
         }
+        ceiba_server::Command::Backup(file) => {
+            runtime.block_on(ceiba_server::back_up(&config, file))
+        }
+        ceiba_server::Command::Restore(file) => {
+            runtime.block_on(ceiba_server::restore(&config, &file))
+        }
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("ceiba-server: {error}");
+            // A failure that stops the server is an `error` and ends the
+            // process (D64). If the logs leave it out (`CEIBA_LOG=off`), it
+            // still reaches the standard error: it never ends in silence.
+            if tracing::enabled!(tracing::Level::ERROR) {
+                tracing::error!(error.message = %error, "the server stopped with an error");
+            } else {
+                eprintln!("ceiba-server: {error}");
+            }
             ExitCode::FAILURE
         }
     }

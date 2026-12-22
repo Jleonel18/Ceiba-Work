@@ -2,6 +2,7 @@
 //! `docs/mockups/unirse-con-codigo.html` (D32).
 
 use crate::app::Ticket;
+use crate::gateway::Failure;
 
 /// Why the code did not let the person in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,8 +14,9 @@ pub enum JoinNotice {
     AlreadyMember,
     /// `removed_from_project`: an admin removed them.
     Removed,
-    /// No answer, or an answer the interface did not expect.
-    Unexpected,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

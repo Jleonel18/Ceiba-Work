@@ -61,6 +61,9 @@ Característica: API para crear y editar sprints
       | {"name":"Sprint","goal":"<1001 caracteres>"}                                               | sprint_goal_too_long  |
       | {"name":"Sprint","start_date":"2026-12-15","end_date":"2026-12-14"}                    | sprint_dates_reversed |
       | {"name":"Sprint","start_date":"31/12/2026"}                                                 | sprint_date_malformed |
+      | {"name":"Sprint","start_date":"+026-+1-+5"}                                                 | sprint_date_malformed |
+      | {"name":"Spr\\u0000int"}                                                                      | sprint_name_invalid_character |
+      | {"name":"Sprint","goal":"a\\u0000b"}                                                          | sprint_goal_invalid_character |
 
   Escenario: Quien solo lee puede listar, pero no crear
     Cuando "sara" crea en el proyecto "APP" un sprint con el cuerpo {"name":"Sprint"}

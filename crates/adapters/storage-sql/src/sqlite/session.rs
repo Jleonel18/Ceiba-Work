@@ -1,11 +1,13 @@
 use ceiba_identity::application::ports::{SaveSessionOutcome, SessionRepository, StorageError};
 use ceiba_identity::domain::{AccountId, IdentityEvent, Session, SessionId, SessionTokenHash};
+use ceiba_kernel::Timestamp;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
 
 use super::account::insert_events;
 use super::{timestamp_from_text, timestamp_to_text};
 use crate::error::storage_error;
+use crate::known_device_row::cutoff;
 use crate::session_row::session_from_columns;
 
 const COLUMNS: &str =
@@ -109,6 +111,20 @@ impl SessionRepository for SqliteSessionRepository {
         insert_events(&mut transaction, events).await?;
         transaction.commit().await.map_err(storage_error)?;
         Ok(SaveSessionOutcome::Saved)
+    }
+
+    async fn forget_ended(&self, now: Timestamp) -> Result<(), StorageError> {
+        let Some(cutoff) = cutoff(now, Session::KEPT_AFTER_END) else {
+            return Ok(());
+        };
+        // `Session::is_forgettable`, row by row. Instants are text of fixed
+        // width, so they compare as text.
+        sqlx::query("DELETE FROM session WHERE COALESCE(revoked_at, expires_at) <= ?1")
+            .bind(timestamp_to_text(cutoff))
+            .execute(&self.pool)
+            .await
+            .map_err(storage_error)?;
+        Ok(())
     }
 }
 

@@ -387,3 +387,62 @@ fn a_taken_key_is_reported_before_a_taken_code() {
         stored_event_ids(&repository),
     ));
 }
+
+#[test]
+fn new_details_are_read_back_and_the_old_key_stays() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(contract::new_details_are_read_back_and_the_old_key_stays(
+        &repository,
+        organization_with_member,
+        member_of,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn stale_details_are_not_saved() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(contract::stale_details_are_not_saved(
+        &repository,
+        organization_with_member,
+        member_of,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn of_two_projects_that_want_one_key_at_once_only_one_gets_it() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(
+        contract::of_two_projects_that_want_one_key_at_once_only_one_gets_it(
+            &repository,
+            organization_with_member,
+            member_of,
+            stored_event_ids(&repository),
+        ),
+    );
+}
+
+#[test]
+fn a_deleted_project_is_gone_and_its_keys_are_free() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(contract::a_deleted_project_is_gone_and_its_keys_are_free(
+        &repository,
+        organization_with_member,
+        member_of,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
+fn a_deletion_by_an_actor_whose_membership_no_longer_counts_changes_nothing() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(
+        contract::a_deletion_by_an_actor_whose_membership_no_longer_counts_changes_nothing(
+            &repository,
+            organization_with_member,
+            member_of,
+            stored_event_ids(&repository),
+        ),
+    );
+}
