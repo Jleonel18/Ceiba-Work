@@ -33,7 +33,7 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S9 · What daily use needs** (D68): E2-3, E2-4 and E13-4 (done): change and delete a project, daily backups that can be restored, and HTTPS with a server that starts again by itself. The desktop has its own backups (D70).
 
-**S10 · Plugins, little by little** (D71): E11-4 (done): the questions to begin and the page «Plugins». E9-1 and E9-2 (done): the notifications plugin (D72); telling about attachments comes with them (E4-6). E1-12 and E14-7 (done): connecting an AI assistant over MCP, with personal tokens (D73). Then the rest of the plugins, one by one.
+**S10 · Plugins, little by little** (D71): E11-4 (done): the questions to begin and the page «Plugins». E9-1 and E9-2 (done): the notifications plugin (D72); telling about attachments comes with them (E4-6). E1-12 and E14-7 (done): connecting an AI assistant over MCP, with personal tokens (D73). E12-1, E12-2 and E12-3 (done): the GitHub plugin (D74). Then the rest of the plugins, one by one.
 
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
@@ -196,9 +196,9 @@ They will be the first plugin, together with the least of E11 (D69).
 
 | ID    | Sprint | Story                                                                                                                                  | Done |
 | ----- | ------ | -------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| E12-1 | —      | As a **project admin**, I want to connect and disconnect repositories.                                                                 |      |
-| E12-2 | —      | As a **member**, I want to see the branches, commits and PRs (with CI and approvals) linked to an issue by its key (`APP-12`).         |      |
-| E12-3 | —      | As the **system**, I want to sync with GitHub every N minutes.                                                                         |      |
+| E12-1 | S10    | As a **project admin**, I want to connect and disconnect repositories.                                                                 | ✅   |
+| E12-2 | S10    | As a **member**, I want to see the branches, commits and PRs (with CI and approvals) linked to an issue by its key (`APP-12`).         | ✅   |
+| E12-3 | S10    | As the **system**, I want to sync with GitHub every N minutes.                                                                         | ✅   |
 | E12-4 | —      | As the **system**, I want to receive signed webhooks and apply them.                                                                   |      |
 | E12-5 | —      | As a **member**, I want to use smart commits (`#done #comment #time`); `#done` moves the issue to the project's default “done” status. |      |
 | E12-6 | —      | As a **project admin**, I want automation rules of the form “PR merged → move to Done”, created with the automation engine (E17).      |      |

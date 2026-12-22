@@ -42,6 +42,9 @@ The API is served at `http://127.0.0.1:8080/api/v1` (decision D27). Environment 
 | `CEIBA_LOG`                 | Level of the logs, overall and per module, as in `RUST_LOG`: `warn,ceiba_http=debug` (D64). Modules not named stay at the overall level, `info` if none is given. The desktop reads it too. | `info`           |
 | `CEIBA_LOG_FORMAT`          | Format of the logs: `text`, one line per event, or `json`, one JSON object per line for a log collector (D65). The desktop reads it too. | `text`           |
 | `CEIBA_METRICS_TOKEN`       | Token, at least 32 visible ASCII characters without spaces, that your monitoring tool sends as `Authorization: Bearer <token>` to read `/api/v1/metrics` (D65). A secret in the cloud. | no metrics       |
+| `CEIBA_SECRET_KEY`          | Key, at least 32 characters (`openssl rand -base64 32`), that encrypts the GitHub tokens in the database (D74). Keep it apart from the backups and do not change it. A secret in the cloud. | GitHub cannot be connected |
+| `CEIBA_GITHUB_SYNC_MINUTES` | How often GitHub is asked for each repository, from 1 to 1440 minutes. | `5` |
+| `CEIBA_GITHUB_API_URL`      | API of GitHub; for a GitHub Enterprise Server, `https://<host>/api`. | `https://api.github.com` |
 | `CEIBA_BACKUP_DIR`          | Folder where the server leaves a backup of its database every day (D68).                                           | no backups       |
 | `CEIBA_BACKUP_KEEP`         | How many daily backups are kept.                                                                                   | `7`              |
 
@@ -203,6 +206,17 @@ With the plugin «Connect to AI», your assistant reads, creates, edits, moves a
 Any other assistant that lets you add an MCP server over HTTP with a header works with the same address and token. claude.ai on the web does not yet, because it asks for OAuth.
 
 The token acts as you: do not share it. It lasts a year, and stops working if you revoke it or change your password.
+
+## Connecting GitHub
+
+With the plugin «GitHub», each issue shows the branches, commits and pull requests that name it by its key, such as `APP-12` (E12-1 to E12-3, D74). It only reads: it changes nothing on GitHub. It works on the server and on the desktop.
+
+1. On a server, set `CEIBA_SECRET_KEY` and restart it. The desktop needs nothing.
+2. Tick «GitHub» in «Plugins».
+3. In the project, open the tab «GitHub», follow «Create a token on GitHub» and give the token access to the repository. For the repositories of an organization, choose it as the owner of the token.
+4. Write the repository as `owner/name`, paste the token and press «Connect».
+
+Ceiba asks GitHub every 5 minutes, or at once with «Sync now». When the token expires the tab says so: connect the repository again with a new one.
 
 ## Backups of the desktop
 

@@ -42,6 +42,9 @@ La API queda en `http://127.0.0.1:8080/api/v1` (decisión D27). Variables de ent
 | `CEIBA_LOG`                 | Nivel de los registros, general y por módulo, como en `RUST_LOG`: `warn,ceiba_http=debug` (D64). Los módulos que no se nombran siguen el nivel general, `info` si no se da. El escritorio también la lee. | `info`            |
 | `CEIBA_LOG_FORMAT`          | Formato de los registros: `text`, una línea por evento, o `json`, un objeto JSON por línea para un recolector de registros (D65). El escritorio también la lee. | `text`            |
 | `CEIBA_METRICS_TOKEN`       | Token, de al menos 32 caracteres ASCII visibles sin espacios, que tu herramienta de monitoreo envía como `Authorization: Bearer <token>` para leer `/api/v1/metrics` (D65). Un secreto en la nube. | sin métricas      |
+| `CEIBA_SECRET_KEY`          | Clave, de al menos 32 caracteres (`openssl rand -base64 32`), que cifra los tokens de GitHub en la base (D74). Guárdala aparte de las copias y no la cambies. Un secreto en la nube. | GitHub no se puede conectar |
+| `CEIBA_GITHUB_SYNC_MINUTES` | Cada cuánto se pregunta a GitHub por cada repositorio, de 1 a 1440 minutos. | `5` |
+| `CEIBA_GITHUB_API_URL`      | API de GitHub; para un GitHub Enterprise Server, `https://<host>/api`. | `https://api.github.com` |
 | `CEIBA_BACKUP_DIR`          | Carpeta en la que el servidor deja cada día una copia de su base (D68).                                                     | sin copias        |
 | `CEIBA_BACKUP_KEEP`         | Cuántas copias diarias se conservan.                                                                                        | `7`               |
 
@@ -203,6 +206,17 @@ Con el plugin «Conectar con IA», tu asistente lee, crea, edita, mueve y coment
 Cualquier otro asistente que permita añadir un servidor MCP por HTTP con una cabecera funciona con la misma dirección y el mismo token. claude.ai en la web todavía no, porque pide OAuth.
 
 El token actúa como tú: no lo compartas. Dura un año y deja de valer si lo revocas o cambias tu contraseña.
+
+## Conectar GitHub
+
+Con el plugin «GitHub», cada tarea muestra las ramas, los commits y los pull requests que la nombran por su clave, como `APP-12` (E12-1 a E12-3, D74). Solo lee: no cambia nada en GitHub. Funciona en el servidor y en el escritorio.
+
+1. En un servidor, define `CEIBA_SECRET_KEY` y reinícialo. El escritorio no necesita nada.
+2. Marca «GitHub» en «Plugins».
+3. En el proyecto, abre la pestaña «GitHub», sigue «Crear un token en GitHub» y dale acceso al repositorio. Para los de una organización, elígela como dueña del token.
+4. Escribe el repositorio como `dueño/nombre`, pega el token y pulsa «Conectar».
+
+Ceiba pregunta a GitHub cada 5 minutos, o al momento con «Sincronizar ahora». Cuando el token vence, la pestaña lo dice: conecta de nuevo el repositorio con otro.
 
 ## Copias del escritorio
 

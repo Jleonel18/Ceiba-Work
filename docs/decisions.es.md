@@ -1431,6 +1431,29 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Escenarios y pruebas:** `E1-12-tokens-personales.feature` (identidad), `E14-7-herramientas.feature` y `E14-7-protocolo.feature` (plugin), `E14-7-api-de-mcp.feature`, `E14-7-conectar-asistente.feature` (interfaz), el contrato del repositorio en memoria y en los dos motores, y el recorrido en navegador `mcp.js`.
 - **Queda fuera:** entrar con OAuth, que pide claude.ai en la web; el escritorio; mostrar cuándo se usó un token por última vez; las cuentas de servicio (E1-9, E14-5), que reutilizarán estos tokens.
 
+## D74 · El plugin de GitHub (E12-1, E12-2, E12-3)
+
+- **Decisión (2026-12-22):** el tercer plugin, «GitHub». Un admin del proyecto conecta repositorios, y cada tarea muestra las ramas, los commits y los pull requests que la nombran por su clave (`APP-12`), con sus comprobaciones y su revisión. Sirve a un equipo y a una sola persona, en el servidor y en el escritorio.
+- **Preguntar, no esperar a que llamen:** Ceiba pregunta a GitHub cada 5 minutos (`CEIBA_GITHUB_SYNC_MINUTES`, de 1 a 1440). Los webhooks (E12-4) necesitan una dirección pública, que un escritorio y muchos servidores no tienen; pueden llegar después encima de esto. «Sincronizar ahora» pregunta al momento.
+- **Un token de solo lectura:** quien conecta pega un token personal de GitHub que solo puede leer el contenido, los pull requests y los estados de los commits; la página enlaza al formulario de GitHub ya relleno. Una GitHub App u OAuth obligarían a registrar cada instalación. Conectar de nuevo un repositorio cambia su token.
+- **El token se guarda cifrado** con AES-256-GCM (`ring`, que el workspace ya tenía), atado a su proyecto y su repositorio, y ninguna respuesta, evento ni registro lo lleva. La clave nunca está en la base:
+  - **Servidor:** `CEIBA_SECRET_KEY`, de al menos 32 caracteres. Sin ella todo lo demás funciona, y la pestaña dice qué falta en lugar de ofrecer el formulario.
+  - **Escritorio:** el archivo `ceiba.key`, junto a la base, que se crea solo con permisos únicamente para su usuario. Sustituye al llavero del sistema operativo que preveía `architecture.md`: no necesita más dependencias y funciona igual en los tres sistemas. Protege las copias de la base, no frente a quien ya puede leer los archivos de ese usuario. Uno dañado no se reemplaza: el espacio de trabajo abre igual y la pestaña lo explica.
+  - Con otra clave, cada repositorio pide que se conecte de nuevo.
+- **Qué nombra una tarea:** la clave en el nombre de la rama, en el título o la rama del pull request, o en el mensaje de un commit, en mayúsculas o minúsculas. También valen las claves que el proyecto tuvo antes (E2-4).
+- **Hasta cuándo mira atrás:** 90 días la primera vez; después, lo que cambió desde la última, con 14 días más para los commits, que llegan a la rama principal después de hacerse. Una tarea muestra hasta 100 cosas.
+- **Quién:** conectar, ver la lista, sincronizar y desconectar, los admins del proyecto (`ManageIntegrations`); lo que tiene una tarea, quien ve el proyecto. Como máximo 10 repositorios por proyecto.
+- **Cuando GitHub falla:** el repositorio dice por qué en la pestaña (`token_refused`, `repository_not_found`, `rate_limited`, `unreachable`, `token_unreadable`) y lo que había se queda. Se vuelve a preguntar solo, una hora después cuando hacerlo antes no sirve. Un token que no puede ver las comprobaciones trae igualmente lo demás.
+- **Varias instancias:** cada repositorio lo toma una, que adelanta su próxima vez; si muere a medias, otra lo toma a los 10 minutos.
+- **Lo que sabe es una copia** que GitHub siempre puede volver a llenar, así que sus vínculos no son eventos de dominio; conectar y desconectar sí (`GitHubRepositoryConnected`, `GitHubRepositoryDisconnected`). «PR fusionado» como evento llega con las reglas (E12-6, E17).
+- **Cómo está hecho:** `crates/plugins/github` solo conoce el kernel y pide lo de Ceiba por su puerto `Core`, como los otros dos. `crates/adapters/github-api` habla con la API GraphQL, no sigue redirecciones con el token y limita cada respuesta. Las consultas se comprobaron contra el esquema público de GitHub. `CEIBA_GITHUB_API_URL` es para un GitHub Enterprise Server.
+- **En el escritorio**, un enlace a GitHub se abre en el navegador del sistema.
+- **API:** `GET` y `POST …/projects/{proyecto}/github`, `DELETE …/github/{repositorio}`, `POST …/github/{repositorio}/sync` y `GET …/issues/{tarea}/github`. Códigos: `github_name_invalid`, `github_token_invalid`, `github_token_refused`, `github_repository_not_found`, `github_no_secret_key`, `github_too_many_repositories`, `github_rate_limited`, `github_unreachable`, `github_repository_not_connected` y `plugin_not_chosen`.
+- **Migración `0038_github`:** crea `github_repository` y `github_link`. Deshacerla pierde las conexiones, nada de GitHub.
+- **Escenarios y pruebas:** `E12-1-conectar-repositorios.feature`, `E12-2-ver-github-en-la-tarea.feature` y `E12-3-sincronizar-con-github.feature` (plugin), `E12-1-api-de-github.feature`, `E12-1-github.feature` (interfaz), el contrato del almacenamiento en memoria y en los dos motores, y el recorrido en navegador `github.js`, con un GitHub que interpreta el propio script.
+- **Peso (Linux x86-64, release, 2026-12-22):** `ceiba-server` pasa de 16.467.304 a 18.512.312 bytes (+2.045.008; sin símbolos, de 12.001.304 a 13.462.160, +1.460.856), dentro de los 25 MB del D4. Trae el cliente HTTPS, `ureq`, sobre el `rustls` que el workspace ya tenía.
+- **Queda fuera:** webhooks (E12-4), commits inteligentes (E12-5), reglas (E12-6), crear ramas e issues (E12-7) y vincular usuarios de GitHub (E12-8). En GitHub no se escribe nada.
+
 ## Sin decidir
 
 - Gramática del JQL y sus palabras clave en español.

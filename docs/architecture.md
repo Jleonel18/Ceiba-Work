@@ -132,7 +132,7 @@ Plugins act through the same use cases as the interface, with their own **actor*
 
 ### Installation
 
-- **Phase 1 (now):** first-party plugins are crates compiled into the binary. "Installing" means enabling them and running `install`; "uninstalling" means `uninstall` (data purge) and disabling them. They are installed per server (by the server operator, or by the user in local mode) and enabled per project (by the project admin). Today the organization chooses the plugins it wants, in the first launch or in the page «Plugins» (E11-4, D71); the first one, notifications, lives in `crates/plugins/notifications` and asks everything through its `Core` port, which `ceiba-integration` answers with use cases (D72). The second, `crates/plugins/mcp`, connects an AI assistant over MCP and is built the same way; it has no data or events of its own (D73). The registry, the common `Plugin` contract and `install` wait until two plugins repeat something.
+- **Phase 1 (now):** first-party plugins are crates compiled into the binary. "Installing" means enabling them and running `install`; "uninstalling" means `uninstall` (data purge) and disabling them. They are installed per server (by the server operator, or by the user in local mode) and enabled per project (by the project admin). Today the organization chooses the plugins it wants, in the first launch or in the page «Plugins» (E11-4, D71); the first one, notifications, lives in `crates/plugins/notifications` and asks everything through its `Core` port, which `ceiba-integration` answers with use cases (D72). The second, `crates/plugins/mcp`, connects an AI assistant over MCP and is built the same way; it has no data or events of its own (D73). The third, `crates/plugins/github`, asks GitHub every few minutes and keeps its own copy of what names each issue (D74). The registry, the common `Plugin` contract and `install` wait until two plugins repeat something.
 - **Phase 2 (future):** dynamic loading of third-party plugins as WASM components, with the same contract. That is why the contract is serializable from day one.
 
 ## Automation (how it works and why it lives in the core)
@@ -180,12 +180,12 @@ Specific to local mode (SQLite):
 - Foreign keys enabled and WAL mode, which survives power cuts without leaving the database half-written.
 - A single database file per workspace, with permissions for the system user only.
 - Daily backups, one before each upgrade, and the ones saved and restored from the menu, made with `VACUUM INTO`, not by copying the file while it is open (D70).
-- Tokens and API keys in the operating system's keychain, never in the database.
+- Plugin tokens encrypted in the database with the key of `ceiba.key`, a file next to it that only its user can read and that no copy includes (D74).
 
 Specific to the server (PostgreSQL):
 
 - Connection with a least-privilege user and TLS when the database is on another machine (D60).
-- Plugin secrets encrypted at rest with a key that lives outside the database.
+- Plugin secrets encrypted at rest with a key that lives outside the database: `CEIBA_SECRET_KEY` (D74).
 - Automatic daily backups (`CEIBA_BACKUP_DIR`) and manual backup (`ceiba-server backup`) of the database, made by the server itself and restored with `ceiba-server restore` (E13-4, D68). The attachment store will join them when it exists (E4-6).
 
 ### Upgrading and rolling back

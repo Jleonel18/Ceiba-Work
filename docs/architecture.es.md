@@ -132,7 +132,7 @@ Los plugins actúan a través de los mismos casos de uso que la interfaz, con un
 
 ### Instalación
 
-- **Fase 1 (ahora):** los plugins propios son crates compilados dentro del binario. «Instalar» es activarlos y ejecutar `install`; «desinstalar» es `uninstall` (purga de datos) y desactivarlos. Se instalan por servidor (quien opera el servidor, o el usuario en modo local) y se activan por proyecto (admin del proyecto). Hoy la organización elige los plugins que quiere, en el primer arranque o en la página «Plugins» (E11-4, D71); el primero, los avisos, vive en `crates/plugins/notifications` y lo pide todo por su puerto `Core`, que `ceiba-integration` contesta con casos de uso (D72). El segundo, `crates/plugins/mcp`, conecta un asistente de IA por MCP y está hecho igual; no tiene datos ni eventos propios (D73). El registro, el contrato común `Plugin` y el `install` esperan a que dos plugins repitan algo.
+- **Fase 1 (ahora):** los plugins propios son crates compilados dentro del binario. «Instalar» es activarlos y ejecutar `install`; «desinstalar» es `uninstall` (purga de datos) y desactivarlos. Se instalan por servidor (quien opera el servidor, o el usuario en modo local) y se activan por proyecto (admin del proyecto). Hoy la organización elige los plugins que quiere, en el primer arranque o en la página «Plugins» (E11-4, D71); el primero, los avisos, vive en `crates/plugins/notifications` y lo pide todo por su puerto `Core`, que `ceiba-integration` contesta con casos de uso (D72). El segundo, `crates/plugins/mcp`, conecta un asistente de IA por MCP y está hecho igual; no tiene datos ni eventos propios (D73). El tercero, `crates/plugins/github`, pregunta a GitHub cada pocos minutos y guarda su propia copia de lo que nombra cada tarea (D74). El registro, el contrato común `Plugin` y el `install` esperan a que dos plugins repitan algo.
 - **Fase 2 (futuro):** carga dinámica de plugins de terceros como componentes WASM, con el mismo contrato. Por eso el contrato es serializable desde el primer día.
 
 ## Automatización (cómo funciona y por qué va en el núcleo)
@@ -180,12 +180,12 @@ Propias del modo local (SQLite):
 - Claves foráneas activadas y modo WAL, que resiste cortes de luz sin dejar la base a medias.
 - Un solo archivo de base por espacio de trabajo, con permisos solo para el usuario del sistema.
 - Copias diarias, una antes de cada actualización, y las que se guardan y restauran desde el menú, hechas con `VACUUM INTO`, no copiando el archivo mientras está abierto (D70).
-- Tokens y API keys en el llavero del sistema operativo, nunca en la base.
+- Tokens de los plugins cifrados en la base con la clave de `ceiba.key`, un archivo junto a ella que solo puede leer su usuario y que ninguna copia incluye (D74).
 
 Propias del servidor (PostgreSQL):
 
 - Conexión con usuario de mínimos privilegios y TLS cuando la base está en otra máquina (D60).
-- Secretos de plugins cifrados en reposo con una clave que vive fuera de la base.
+- Secretos de plugins cifrados en reposo con una clave que vive fuera de la base: `CEIBA_SECRET_KEY` (D74).
 - Copias diarias automáticas (`CEIBA_BACKUP_DIR`) y copia manual (`ceiba-server backup`) de la base, que hace el propio servidor y se restauran con `ceiba-server restore` (E13-4, D68). El almacén de adjuntos se les unirá cuando exista (E4-6).
 
 ### Actualizar y volver atrás

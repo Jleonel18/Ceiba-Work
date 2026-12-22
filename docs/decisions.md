@@ -1432,6 +1432,29 @@ Date of this round: November 10, 2026.
 - **Scenarios and tests:** `E1-12-tokens-personales.feature` (identity), `E14-7-herramientas.feature` and `E14-7-protocolo.feature` (plugin), `E14-7-api-de-mcp.feature`, `E14-7-conectar-asistente.feature` (interface), the contract of the repository in memory and on both engines, and the browser walk `mcp.js`.
 - **Left out:** signing in with OAuth, which claude.ai on the web asks for; the desktop; showing when a token was last used; service accounts (E1-9, E14-5), which will reuse these tokens.
 
+## D74 · The GitHub plugin (E12-1, E12-2, E12-3)
+
+- **Decision (2026-12-22):** the third plugin, «GitHub». A project admin connects repositories, and each issue shows the branches, commits and pull requests that name it by its key (`APP-12`), with their checks and their review. It is useful for a team and for one person, on the server and on the desktop.
+- **Asking, not being called:** Ceiba asks GitHub every 5 minutes (`CEIBA_GITHUB_SYNC_MINUTES`, from 1 to 1440). Webhooks (E12-4) need a public address, which a desktop and many servers do not have; they can come later on top of this. «Sync now» asks at once.
+- **A read-only token:** whoever connects pastes a personal token of GitHub that can only read the contents, the pull requests and the commit statuses; the page links to GitHub's form already filled in. A GitHub App or OAuth would need registering each installation. Connecting a repository again changes its token.
+- **The token is kept encrypted** with AES-256-GCM (`ring`, which the workspace already had), tied to its project and repository, and no answer, event or log carries it. The key is never in the database:
+  - **Server:** `CEIBA_SECRET_KEY`, at least 32 characters. Without it everything else works, and the tab says what is missing instead of offering the form.
+  - **Desktop:** the file `ceiba.key`, next to the database, created by itself with permissions for its user only. It replaces the operating system's keychain that `architecture.md` planned: it needs no more dependencies and works the same on the three systems. It protects the copies of the database, not from whoever can already read the files of that user. A damaged one is not replaced: the workspace opens the same and the tab explains it.
+  - With another key, each repository asks to be connected again.
+- **What names an issue:** the key in the name of the branch, in the title or the branch of the pull request, or in the message of a commit, in upper or lower case. The keys the project had before (E2-4) also work.
+- **How far back:** 90 days the first time; afterwards what changed since the last time, with 14 more days for commits, which reach the main branch after they are made. Up to 100 things are shown in an issue.
+- **Who:** connecting, seeing the list, syncing and disconnecting, the project admins (`ManageIntegrations`); what an issue has, whoever sees the project. At most 10 repositories per project.
+- **When GitHub fails:** the repository says why in the tab (`token_refused`, `repository_not_found`, `rate_limited`, `unreachable`, `token_unreadable`) and what there was stays. It is asked again by itself, an hour later when asking sooner is of no use. A token that cannot see the checks still brings the rest.
+- **Several instances:** each repository is taken by one, which moves its next time forward; if it dies halfway, another takes it after 10 minutes.
+- **What it knows is a copy** that GitHub can always fill again, so its links are not domain events; connecting and disconnecting are (`GitHubRepositoryConnected`, `GitHubRepositoryDisconnected`). "PR merged" as an event arrives with the rules (E12-6, E17).
+- **How it is built:** `crates/plugins/github` knows only the kernel and asks Ceiba through its `Core` port, like the other two. `crates/adapters/github-api` speaks to the GraphQL API, follows no redirects with the token and bounds each answer. The questions were checked against GitHub's public schema. `CEIBA_GITHUB_API_URL` is for a GitHub Enterprise Server.
+- **On the desktop**, a link to GitHub opens in the system's browser.
+- **API:** `GET` and `POST …/projects/{project}/github`, `DELETE …/github/{repository}`, `POST …/github/{repository}/sync` and `GET …/issues/{issue}/github`. Codes: `github_name_invalid`, `github_token_invalid`, `github_token_refused`, `github_repository_not_found`, `github_no_secret_key`, `github_too_many_repositories`, `github_rate_limited`, `github_unreachable`, `github_repository_not_connected` and `plugin_not_chosen`.
+- **Migration `0038_github`:** creates `github_repository` and `github_link`. Undoing it loses the connections, not anything on GitHub.
+- **Scenarios and tests:** `E12-1-conectar-repositorios.feature`, `E12-2-ver-github-en-la-tarea.feature` and `E12-3-sincronizar-con-github.feature` (plugin), `E12-1-api-de-github.feature`, `E12-1-github.feature` (interface), the contract of the storage in memory and on both engines, and the browser walk `github.js` with a GitHub played by the script.
+- **Weight (Linux x86-64, release, 2026-12-22):** `ceiba-server` goes from 16,467,304 to 18,512,312 bytes (+2,045,008; stripped, from 12,001,304 to 13,462,160, +1,460,856), within the 25 MB of D4. It brings the HTTPS client, `ureq`, over the `rustls` the workspace already had.
+- **Left out:** webhooks (E12-4), smart commits (E12-5), rules (E12-6), creating branches and issues (E12-7) and linking GitHub users (E12-8). Nothing is written on GitHub.
+
 ## Undecided
 
 - JQL grammar and its keywords in Spanish.

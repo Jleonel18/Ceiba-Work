@@ -33,7 +33,7 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S9 · Lo que pide el uso diario** (D68): E2-3, E2-4 y E13-4 (hechas): cambiar y borrar un proyecto, copias diarias que se pueden restaurar, y HTTPS con un servidor que vuelve a arrancar solo. El escritorio tiene sus propias copias (D70).
 
-**S10 · Plugins, poco a poco** (D71): E11-4 (hecha): las preguntas al empezar y la página «Plugins». E9-1 y E9-2 (hechas): el plugin de avisos (D72); avisar de adjuntos llega con ellos (E4-6). E1-12 y E14-7 (hechas): conectar un asistente de IA por MCP, con tokens personales (D73). Después, los demás plugins, uno a uno.
+**S10 · Plugins, poco a poco** (D71): E11-4 (hecha): las preguntas al empezar y la página «Plugins». E9-1 y E9-2 (hechas): el plugin de avisos (D72); avisar de adjuntos llega con ellos (E4-6). E1-12 y E14-7 (hechas): conectar un asistente de IA por MCP, con tokens personales (D73). E12-1, E12-2 y E12-3 (hechas): el plugin de GitHub (D74). Después, los demás plugins, uno a uno.
 
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
@@ -196,9 +196,9 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 
 | ID    | Sprint | Historia                                                                                                                                            | Hecha |
 | ----- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| E12-1 | —      | Como **admin del proyecto**, quiero conectar y desconectar repositorios.                                                                            |       |
-| E12-2 | —      | Como **miembro**, quiero ver las ramas, commits y PR (con CI y aprobaciones) vinculados a una tarea por su clave (`APP-12`).                        |       |
-| E12-3 | —      | Como **sistema**, quiero sincronizar con GitHub cada N minutos.                                                                                     |       |
+| E12-1 | S10    | Como **admin del proyecto**, quiero conectar y desconectar repositorios.                                                                            | ✅    |
+| E12-2 | S10    | Como **miembro**, quiero ver las ramas, commits y PR (con CI y aprobaciones) vinculados a una tarea por su clave (`APP-12`).                        | ✅    |
+| E12-3 | S10    | Como **sistema**, quiero sincronizar con GitHub cada N minutos.                                                                                     | ✅    |
 | E12-4 | —      | Como **sistema**, quiero recibir webhooks firmados y aplicarlos.                                                                                    |       |
 | E12-5 | —      | Como **miembro**, quiero usar commits inteligentes (`#done #comment #time`); `#done` mueve la tarea al estado «hecho» por defecto del proyecto.     |       |
 | E12-6 | —      | Como **admin del proyecto**, quiero reglas de automatización del tipo «PR fusionado → mover a Hecho», creadas con el motor de automatización (E17). |       |
