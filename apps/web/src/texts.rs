@@ -136,6 +136,22 @@ pub struct AssistantTexts {
     pub load_failed: Notice,
 }
 
+/// What arrives by email, in «Mi cuenta» (E15-3, D75).
+#[derive(Debug)]
+pub struct EmailTexts {
+    pub title: &'static str,
+    pub help: &'static str,
+    /// Around the address.
+    pub wanted: Around,
+    pub wanted_detail: &'static str,
+    pub language: &'static str,
+    pub saving: &'static str,
+    pub saved: &'static str,
+    pub cannot_send: Notice,
+    pub no_address: Notice,
+    pub load_failed: Notice,
+}
+
 /// GitHub in a project and in an issue (E12, D74).
 #[derive(Debug)]
 pub struct GitHubTexts {
@@ -245,6 +261,7 @@ pub struct Texts {
     pub failures: FailureTexts,
     pub bell: BellTexts,
     pub plugins: PluginTexts,
+    pub emails: EmailTexts,
     pub assistant: AssistantTexts,
     pub github: GitHubTexts,
 
@@ -1162,6 +1179,27 @@ static SPANISH: Texts = Texts {
         too_many: Notice {
             title: "Ya hay 10 repositorios conectados.",
             detail: "Es el máximo por proyecto. Desconecta alguno para añadir otro.",
+        },
+    },
+    emails: EmailTexts {
+        title: "Correos",
+        help: "Lo que no leas en la campana en unos minutos te llega por correo, todo junto.",
+        wanted: ("Recibir correos en ", ""),
+        wanted_detail: "Cuando te asignen o te mencionen, o cambie algo que sigues.",
+        language: "Idioma de los correos",
+        saving: "Guardando…",
+        saved: "Guardado",
+        cannot_send: Notice {
+            title: "Este servidor aún no puede enviar correos.",
+            detail: "Falta que quien lo administra conecte un servidor de correo. Tu elección se guarda igualmente.",
+        },
+        no_address: Notice {
+            title: "Tu cuenta no tiene correo.",
+            detail: "Sin una dirección no podemos enviarte nada.",
+        },
+        load_failed: Notice {
+            title: "No pudimos cargar tus correos.",
+            detail: "Revisa tu conexión y vuelve a intentarlo.",
         },
     },
     assistant: AssistantTexts {
@@ -2146,6 +2184,27 @@ static ENGLISH: Texts = Texts {
         too_many: Notice {
             title: "There are already 10 repositories connected.",
             detail: "That is the most a project can have. Disconnect one to add another.",
+        },
+    },
+    emails: EmailTexts {
+        title: "Emails",
+        help: "What you don't read in the bell within a few minutes reaches you by email, all together.",
+        wanted: ("Get emails at ", ""),
+        wanted_detail: "When you are assigned or mentioned, or something you watch changes.",
+        language: "Language of the emails",
+        saving: "Saving…",
+        saved: "Saved",
+        cannot_send: Notice {
+            title: "This server can't send emails yet.",
+            detail: "Whoever runs it still has to connect a mail server. Your choice is saved all the same.",
+        },
+        no_address: Notice {
+            title: "Your account has no email address.",
+            detail: "Without one we can't send you anything.",
+        },
+        load_failed: Notice {
+            title: "We couldn't load your emails.",
+            detail: "Check your connection and try again.",
         },
     },
     assistant: AssistantTexts {

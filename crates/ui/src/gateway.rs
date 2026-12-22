@@ -333,6 +333,19 @@ pub struct NewAccessToken {
     pub info: AccessTokenInfo,
 }
 
+/// What the person gets by email in the organization (E15-3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmailSettings {
+    /// Whether the organization uses the plugin.
+    pub on: bool,
+    /// Whether the server has a mail server to send with.
+    pub can_send: bool,
+    /// Where they go, if the account has an address.
+    pub address: Option<String>,
+    pub wanted: bool,
+    pub language: Language,
+}
+
 /// Why GitHub did not answer the last time it was asked (E12-3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitHubProblem {
@@ -974,6 +987,20 @@ pub trait Gateway {
 
     /// `DELETE /sessions/{id}` (E1-3).
     async fn close_session(&self, session: &SessionId) -> Result<(), GatewayError>;
+
+    /// `GET /organizations/{org}/email` (E15-3).
+    async fn email_settings(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<EmailSettings, GatewayError>;
+
+    /// `PUT /organizations/{org}/email` (E15-3).
+    async fn choose_emails(
+        &self,
+        organization: &OrganizationId,
+        wanted: bool,
+        language: Language,
+    ) -> Result<(), GatewayError>;
 
     /// `GET /organizations/{org}/access-tokens` (E1-12).
     async fn access_tokens(

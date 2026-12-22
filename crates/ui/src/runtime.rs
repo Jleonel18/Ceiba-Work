@@ -72,6 +72,18 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::CloseSession(ticket, session) => {
             Msg::SessionClosed(ticket, gateway.close_session(&session).await)
         }
+        Command::LoadEmails(ticket, organization) => {
+            Msg::EmailsLoaded(ticket, gateway.email_settings(&organization).await)
+        }
+        Command::SaveEmails {
+            ticket,
+            organization,
+            wanted,
+            language,
+        } => Msg::EmailsSaved(
+            ticket,
+            gateway.choose_emails(&organization, wanted, language).await,
+        ),
         Command::LoadAccessTokens(ticket, organization) => {
             Msg::AccessTokensLoaded(ticket, gateway.access_tokens(&organization).await)
         }

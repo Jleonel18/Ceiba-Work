@@ -5,15 +5,16 @@
 //! the server (D59). The session travels in its `HttpOnly` cookie, which the
 //! browser sends on its own; the page never sees it.
 
+use ceiba_ui::Language;
 use ceiba_ui::gateway::{
-    AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, Gateway,
-    GatewayError, GitHubItem, GitHubItemKind, GitHubProblem, GitHubRepository, IssueGitHub,
-    IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewOrganization,
-    NewProject, NewSprint, NewWorkspace, Notification, NotificationReason, OpenedProject,
-    OrganizationId, OrganizationMember, OrganizationRole, PluginChoice, PluginInfo, ProjectEdit,
-    ProjectGitHub, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
-    PullChecks, PullReview, PullState, RequestId, ServerInfo, SessionId, SessionInfo,
-    SessionStatus, Sprint, SprintEdit, SprintState, WorkspaceUse,
+    AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, EmailSettings,
+    Gateway, GatewayError, GitHubItem, GitHubItemKind, GitHubProblem, GitHubRepository,
+    IssueGitHub, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount,
+    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, NotificationReason,
+    OpenedProject, OrganizationId, OrganizationMember, OrganizationRole, PluginChoice, PluginInfo,
+    ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectRole, ProjectSummary,
+    ProjectTemplate, PullChecks, PullReview, PullState, RequestId, ServerInfo, SessionId,
+    SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState, WorkspaceUse,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueHistoryEntry, IssueHistoryKind,
@@ -366,6 +367,21 @@ impl GitHubItemBody {
             author: self.author,
         })
     }
+}
+
+#[derive(Deserialize)]
+struct EmailBody {
+    on: bool,
+    can_send: bool,
+    address: Option<String>,
+    wanted: bool,
+    language: String,
+}
+
+#[derive(Serialize)]
+struct ChooseEmailsBody {
+    wanted: bool,
+    language: &'static str,
 }
 
 #[derive(Deserialize)]
@@ -1013,6 +1029,42 @@ impl Gateway for HttpGateway {
     async fn close_session(&self, session: &SessionId) -> Result<(), GatewayError> {
         let path = format!("/sessions/{}", session.0);
         send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn email_settings(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<EmailSettings, GatewayError> {
+        let path = organization_path(organization, "/email");
+        fetch("GET", &path, None, |text| {
+            let body: EmailBody = read(&text)?;
+            Ok(EmailSettings {
+                on: body.on,
+                can_send: body.can_send,
+                address: body.address,
+                wanted: body.wanted,
+                language: match body.language.as_str() {
+                    "es" => Language::Spanish,
+                    "en" => Language::English,
+                    _ => return Err(unreadable()),
+                },
+            })
+        })
+        .await
+    }
+
+    async fn choose_emails(
+        &self,
+        organization: &OrganizationId,
+        wanted: bool,
+        language: Language,
+    ) -> Result<(), GatewayError> {
+        let body = write(&ChooseEmailsBody {
+            wanted,
+            language: language.tag(),
+        })?;
+        let path = organization_path(organization, "/email");
+        send("PUT", &path, Some(body)).await.map(|_| ())
     }
 
     async fn access_tokens(

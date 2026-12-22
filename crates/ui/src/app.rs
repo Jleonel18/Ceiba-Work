@@ -5,6 +5,7 @@ mod assistant;
 mod bell;
 mod board;
 mod details;
+mod email;
 mod entry;
 mod github;
 mod issues;
@@ -14,9 +15,9 @@ mod plugins;
 mod sprints;
 
 use crate::gateway::{
-    AccessLevel, AccessTokens, AccountId, BoardIssue, Failure, GatewayError, GitHubRepository,
-    IssueComment, IssueEdit, IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher,
-    IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue,
+    AccessLevel, AccessTokens, AccountId, BoardIssue, EmailSettings, Failure, GatewayError,
+    GitHubRepository, IssueComment, IssueEdit, IssueGitHub, IssueHistoryPage, IssueId, IssueType,
+    IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue,
     NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
     OrganizationId, OrganizationMember, Placement, PluginChoice, PluginInfo, Priority, ProjectEdit,
     ProjectGitHub, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, RequestId,
@@ -58,6 +59,9 @@ pub enum Route {
     ProjectBacklog(ProjectId),
     /// A project, on its repositories of GitHub (E12-1).
     ProjectGitHub(ProjectId),
+    /// An issue, on the board of its project: where the emails lead
+    /// (E15-2). Once there, the route is that of the project.
+    Issue(ProjectId, IssueId),
     /// «Mi cuenta» (E1-3, E1-4).
     Account,
     /// The tab «Organización» (E1-5 to E1-8).
@@ -158,6 +162,10 @@ pub enum Msg {
     TokenAccessChosen(AccessLevel),
     CreateTokenPressed,
     RevokeTokenPressed(String),
+
+    // What arrives by email, in «Mi cuenta» (E15-3).
+    EmailsWanted(bool),
+    EmailLanguageChosen(Language),
 
     // «Organización» (E1-5 to E1-8).
     MemberFilterChosen(MemberFilter),
@@ -346,6 +354,8 @@ pub enum Msg {
     SessionsLoaded(Ticket, Result<Vec<SessionInfo>, GatewayError>),
     SessionClosed(Ticket, Result<(), GatewayError>),
     PasswordSaved(Ticket, Result<(), GatewayError>),
+    EmailsLoaded(Ticket, Result<EmailSettings, GatewayError>),
+    EmailsSaved(Ticket, Result<(), GatewayError>),
     AccessTokensLoaded(Ticket, Result<AccessTokens, GatewayError>),
     AccessTokenCreated(Ticket, Result<NewAccessToken, GatewayError>),
     AccessTokenRevoked(Ticket, Result<(), GatewayError>),
@@ -463,6 +473,13 @@ pub enum Command {
     LogOut(Ticket),
     LoadSessions(Ticket),
     CloseSession(Ticket, SessionId),
+    LoadEmails(Ticket, OrganizationId),
+    SaveEmails {
+        ticket: Ticket,
+        organization: OrganizationId,
+        wanted: bool,
+        language: Language,
+    },
     LoadAccessTokens(Ticket, OrganizationId),
     CreateAccessToken {
         ticket: Ticket,
@@ -867,6 +884,10 @@ impl App {
                 }
                 Vec::new()
             }
+            Msg::EmailsWanted(wanted) => self.emails_wanted(wanted),
+            Msg::EmailLanguageChosen(language) => self.email_language_chosen(language),
+            Msg::EmailsLoaded(ticket, answer) => self.emails_loaded(ticket, answer),
+            Msg::EmailsSaved(ticket, answer) => self.emails_saved(ticket, answer),
             Msg::CreateTokenPressed => self.create_access_token(),
             Msg::RevokeTokenPressed(id) => self.revoke_access_token(&id),
             Msg::AccessTokensLoaded(ticket, answer) => self.access_tokens_loaded(ticket, answer),
@@ -1359,8 +1380,14 @@ impl App {
                     ..AccountPage::default()
                 }));
                 let mut commands = vec![Command::LoadSessions(ticket)];
+                commands.extend(self.reload_emails());
                 commands.extend(self.reload_access_tokens());
                 commands
+            }
+            Route::Issue(project, issue) => {
+                self.route = Route::Project(project);
+                self.issue_to_open = Some(issue);
+                self.enter()
             }
             Route::Organization => {
                 let me = session.username.clone();
@@ -1621,6 +1648,7 @@ impl App {
         });
         let mut commands = vec![load_last];
         commands.extend(self.save_answers());
+        self.issue_to_open = None;
         commands.extend(self.enter());
         // The first question of the mode failed: asked again, so a desktop
         // does not stay with the screens of a server (D63).
@@ -1628,7 +1656,6 @@ impl App {
             commands.push(Command::LoadServer);
         }
         self.bell = Bell::default();
-        self.issue_to_open = None;
         commands.extend(self.load_bell());
         commands
     }
