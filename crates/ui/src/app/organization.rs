@@ -496,6 +496,11 @@ impl App {
             {
                 self.load_github()
             }
+            Screen::Project(ProjectView::Loaded(page))
+                if page.tab == ProjectTab::Ai && page.ai.state == Loadable::Failed =>
+            {
+                self.load_ai()
+            }
             Screen::Project(ProjectView::Loaded(page)) if page.members == Loadable::Failed => {
                 self.load_project_members()
             }

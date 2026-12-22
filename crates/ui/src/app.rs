@@ -1,6 +1,7 @@
 //! The whole interface as one state machine.
 
 mod account;
+mod ai;
 mod assistant;
 mod bell;
 mod board;
@@ -15,14 +16,14 @@ mod plugins;
 mod sprints;
 
 use crate::gateway::{
-    AccessLevel, AccessTokens, AccountId, BoardIssue, EmailSettings, Failure, GatewayError,
-    GitHubRepository, IssueComment, IssueEdit, IssueGitHub, IssueHistoryPage, IssueId, IssueType,
-    IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue,
-    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
-    OrganizationId, OrganizationMember, Placement, PluginChoice, PluginInfo, Priority, ProjectEdit,
-    ProjectGitHub, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, RequestId,
-    ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId, Workflow,
-    WorkflowChange, WorkspaceUse,
+    AccessLevel, AccessTokens, AccountId, AiReply, AiTurn, BoardIssue, EmailSettings, Failure,
+    GatewayError, GitHubRepository, IssueComment, IssueEdit, IssueGitHub, IssueHistoryPage,
+    IssueId, IssueType, IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken,
+    NewAccount, NewIssue, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification,
+    OpenedProject, OrganizationId, OrganizationMember, Placement, PluginChoice, PluginInfo,
+    Priority, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectRole,
+    ProjectSummary, RequestId, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup,
+    StatusId, Workflow, WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -59,6 +60,8 @@ pub enum Route {
     ProjectBacklog(ProjectId),
     /// A project, on its repositories of GitHub (E12-1).
     ProjectGitHub(ProjectId),
+    /// A project, on its conversation with the AI (E14-4).
+    ProjectAi(ProjectId),
     /// An issue, on the board of its project: where the emails lead
     /// (E15-2). Once there, the route is that of the project.
     Issue(ProjectId, IssueId),
@@ -86,7 +89,8 @@ impl Route {
         | Self::ProjectMembers(id)
         | Self::ProjectSprints(id)
         | Self::ProjectBacklog(id)
-        | Self::ProjectGitHub(id) = self
+        | Self::ProjectGitHub(id)
+        | Self::ProjectAi(id) = self
         {
             *id = project;
         }
@@ -288,6 +292,25 @@ pub enum Msg {
     DisconnectRepositoryCancelled,
     DisconnectRepositoryConfirmed,
     RetryIssueGitHubPressed,
+
+    // The AI (E14).
+    AiKeyTyped(String),
+    AiModelChosen(String),
+    /// «Ajustes» of its connection, or their «Cancelar».
+    ConfigureAiPressed(bool),
+    SaveAiPressed,
+    /// «Desconectar», still to be confirmed.
+    DisconnectAiPressed,
+    DisconnectAiCancelled,
+    DisconnectAiConfirmed,
+    AiQuestionTyped(String),
+    AskAiPressed,
+    /// One of the questions offered, already written, from the tab or from
+    /// the panel of an issue.
+    AskAiAbout(String),
+    ForgetConversationPressed,
+    /// «Crear» in an idea: its answer, and its place there.
+    CreateIdeaPressed(usize, usize),
     IssuePanelTabSelected(IssuePanelTab),
     RetryIssueHistoryPressed,
     /// «Cargar más» under the history: its next page (D50).
@@ -399,6 +422,11 @@ pub enum Msg {
     RepositoryDisconnected(Ticket, Result<(), GatewayError>),
     RepositorySynced(Ticket, Result<GitHubRepository, GatewayError>),
     IssueGitHubLoaded(Ticket, Result<IssueGitHub, GatewayError>),
+    AiLoaded(Ticket, Result<ProjectAi, GatewayError>),
+    AiConnected(Ticket, Result<ProjectAi, GatewayError>),
+    AiDisconnected(Ticket, Result<(), GatewayError>),
+    AiAnswered(Ticket, Result<AiReply, GatewayError>),
+    IdeaCreated(Ticket, ProjectId, Result<BoardIssue, GatewayError>),
     IssueWatchersLoaded(Ticket, Result<Vec<IssueWatcher>, GatewayError>),
     IssueWatchSaved(Ticket, Result<(), GatewayError>),
     IssueHistoryLoaded(Ticket, Result<IssueHistoryPage, GatewayError>),
@@ -572,6 +600,19 @@ pub enum Command {
     DisconnectRepository(Ticket, OrganizationId, ProjectId, String),
     SyncRepository(Ticket, OrganizationId, ProjectId, String),
     LoadIssueGitHub(Ticket, OrganizationId, ProjectId, IssueId),
+    LoadAi(Ticket, OrganizationId),
+    ConnectAi {
+        ticket: Ticket,
+        organization: OrganizationId,
+        /// Without it, the one it has stays.
+        key: Option<String>,
+        model: String,
+    },
+    DisconnectAi(Ticket, OrganizationId),
+    /// What was said, which ends with the question (E14-4).
+    AskAi(Ticket, OrganizationId, ProjectId, Vec<AiTurn>),
+    /// Creates the issue of an idea of the model (E14-1).
+    CreateIdea(Ticket, OrganizationId, ProjectId, NewIssue),
     /// Reads the watchers of the issue (E4-7, D50).
     LoadIssueWatchers(Ticket, OrganizationId, ProjectId, IssueId),
     /// Changes the current account's watch preference (E4-7, D50).
@@ -1148,6 +1189,25 @@ impl App {
             }
             Msg::RepositorySynced(ticket, answer) => self.repository_synced(ticket, answer),
             Msg::IssueGitHubLoaded(ticket, answer) => self.issue_github_loaded(ticket, answer),
+            Msg::AiKeyTyped(key) => self.ai_key_typed(key),
+            Msg::AiModelChosen(model) => self.ai_model_chosen(model),
+            Msg::ConfigureAiPressed(open) => self.configure_ai(open),
+            Msg::SaveAiPressed => self.save_ai(),
+            Msg::DisconnectAiPressed => self.ask_disconnect_ai(true),
+            Msg::DisconnectAiCancelled => self.ask_disconnect_ai(false),
+            Msg::DisconnectAiConfirmed => self.disconnect_ai(),
+            Msg::AiQuestionTyped(question) => self.ai_question_typed(question),
+            Msg::AskAiPressed => self.ask_ai_typed(),
+            Msg::AskAiAbout(question) => self.ask_ai_from(question),
+            Msg::ForgetConversationPressed => self.forget_conversation(),
+            Msg::CreateIdeaPressed(exchange, idea) => self.create_idea(exchange, idea),
+            Msg::AiLoaded(ticket, answer) => self.ai_loaded(ticket, answer),
+            Msg::AiConnected(ticket, answer) => self.ai_connected(ticket, answer),
+            Msg::AiDisconnected(ticket, answer) => self.ai_disconnected(ticket, answer),
+            Msg::AiAnswered(ticket, answer) => self.ai_answered(ticket, answer),
+            Msg::IdeaCreated(ticket, project, answer) => {
+                self.idea_created(ticket, &project, answer)
+            }
             Msg::RetryWatchersPressed => self.load_issue_watchers(),
             Msg::IssueWatchersLoaded(ticket, answer) => self.issue_watchers_loaded(ticket, answer),
             Msg::IssueWatchSaved(ticket, answer) => self.issue_watch_saved(ticket, answer),
@@ -1367,7 +1427,8 @@ impl App {
             | Route::ProjectMembers(project)
             | Route::ProjectSprints(project)
             | Route::ProjectBacklog(project)
-            | Route::ProjectGitHub(project) => {
+            | Route::ProjectGitHub(project)
+            | Route::ProjectAi(project) => {
                 let ticket = self.ticket();
                 self.opening = Some(ticket);
                 self.screen = Screen::Project(ProjectView::Loading(project.clone()));
@@ -1789,6 +1850,7 @@ impl App {
                 };
                 commands.extend(self.load_tab());
                 commands.extend(self.learn_github());
+                commands.extend(self.learn_ai());
                 commands
             }
             Err(error) => {

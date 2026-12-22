@@ -16,6 +16,7 @@ use ceiba_ui::{Msg, Route, Screen};
 use leptos::ev;
 use leptos::prelude::*;
 
+use super::ai::AiTab;
 use super::backlog::BacklogTab;
 use super::board::BoardTab;
 use super::dialogs::{CloseButton, Modal};
@@ -124,6 +125,13 @@ fn Loaded() -> impl IntoView {
             </main>
         }
         .into_any(),
+        Some(ProjectTab::Ai) => view! {
+            <main class="board-page">
+                <ProjectHead/>
+                <AiTab/>
+            </main>
+        }
+        .into_any(),
         Some(ProjectTab::Sprints) => view! {
             <main class="board-page">
                 <ProjectHead/>
@@ -166,6 +174,7 @@ fn ProjectHead() -> impl IntoView {
     };
     let tab = move || store.project(|page| Some(page.tab()));
     let github = Memo::new(move |_| store.project(|page| page.shows_github()));
+    let ai = Memo::new(move |_| store.project(|page| page.shows_ai()));
     let link = move |which: ProjectTab| {
         let id = project()
             .map(|project| project.id)
@@ -176,6 +185,7 @@ fn ProjectHead() -> impl IntoView {
             ProjectTab::Sprints => Route::ProjectSprints(id),
             ProjectTab::Members => Route::ProjectMembers(id),
             ProjectTab::GitHub => Route::ProjectGitHub(id),
+            ProjectTab::Ai => Route::ProjectAi(id),
         }
     };
     let tab_link = move |which: ProjectTab, label: fn(&texts::Texts) -> &'static str| {
@@ -217,6 +227,7 @@ fn ProjectHead() -> impl IntoView {
                 {tab_link(ProjectTab::Sprints, |t| t.sprints.tab)}
                 {move || (!local()).then(|| tab_link(ProjectTab::Members, |t| t.board.tab_members))}
                 {move || github.get().then(|| tab_link(ProjectTab::GitHub, |t| t.github.tab))}
+                {move || ai.get().then(|| tab_link(ProjectTab::Ai, |t| t.ai.tab))}
             </nav>
         </div>
         <Dialog/>

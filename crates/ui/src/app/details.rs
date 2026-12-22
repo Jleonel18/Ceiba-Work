@@ -135,7 +135,10 @@ impl App {
         // too (E5-4, D54).
         let card_notice = page.board.card_move_notice.take();
         let tab = page.tab;
+        // What was said with the AI does not depend on the role (D76).
+        let ai = std::mem::take(&mut page.ai);
         *page = ProjectPage::new(project, tab);
+        page.ai = ai;
         page.notice = notice;
         page.board.notice = board_notice;
         page.board.card_move_notice = card_notice;
@@ -144,6 +147,7 @@ impl App {
         }
         let mut commands = self.load_tab();
         commands.extend(self.learn_github());
+        commands.extend(self.learn_ai());
         commands
     }
 
