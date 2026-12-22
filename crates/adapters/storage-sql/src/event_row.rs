@@ -1,6 +1,10 @@
 //! How a domain event is written to a row of `change_event`, shared by both
 //! engines.
 
+use ceiba_github::domain::{
+    AccountId as GitHubAccountId, Repository, RepositoryConnected, RepositoryDisconnected,
+    RepositoryId,
+};
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_issues::domain::{
     AccountId, CommentId, IssueEvent, IssueField, IssueId, IssueKey, IssueNumber, IssueTitle,
@@ -566,6 +570,39 @@ pub(crate) fn issue_event_row(event: &IssueEvent) -> EventRow {
         kind: event.name(),
         payload: payload.to_string(),
         occurred_at: event.occurred_at(),
+    }
+}
+
+fn github_payload(repository: &Repository, id: RepositoryId, account: GitHubAccountId) -> String {
+    json!({
+        "organization_id": repository.organization_id.as_id().to_string(),
+        "project_id": repository.project_id.as_id().to_string(),
+        "repository_id": id.as_id().to_string(),
+        "name": repository.name.to_string(),
+        "account_id": account.as_id().to_string(),
+    })
+    .to_string()
+}
+
+/// Never the token, not even sealed. `id` is the one it is stored with.
+pub(crate) fn github_connected_event_row(
+    event: &RepositoryConnected,
+    id: RepositoryId,
+) -> EventRow {
+    EventRow {
+        id: event.event_id.to_string(),
+        kind: RepositoryConnected::NAME,
+        payload: github_payload(&event.repository, id, event.account_id),
+        occurred_at: event.occurred_at,
+    }
+}
+
+pub(crate) fn github_disconnected_event_row(event: &RepositoryDisconnected) -> EventRow {
+    EventRow {
+        id: event.event_id.to_string(),
+        kind: RepositoryDisconnected::NAME,
+        payload: github_payload(&event.repository, event.repository.id, event.account_id),
+        occurred_at: event.occurred_at,
     }
 }
 

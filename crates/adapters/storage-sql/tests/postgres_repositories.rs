@@ -13,6 +13,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use ceiba_github::testing::repository_store_contract as github_contract;
 use ceiba_identity::application::ports::LoginAttemptRepository;
 use ceiba_identity::domain::{Account, AttemptDecision, LoginThrottlePolicy, Username};
 use ceiba_identity::testing::access_token_repository_contract as token_contract;
@@ -4270,5 +4271,54 @@ async fn only_tokens_ended_long_ago_are_forgotten() {
         &database.storage.organizations(),
     )
     .await;
+    database.drop().await;
+}
+
+// The repositories of GitHub (E12-1, E12-2).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn repositories_are_connected_once_and_disconnected() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let (organization, account) = database.organization_with_member()().await;
+    let place = github_contract::Place {
+        account: ceiba_github::domain::AccountId::new(account.as_id()),
+        organization: ceiba_github::domain::OrganizationId::new(organization.as_id()),
+    };
+    github_contract::repositories_are_connected_once_and_disconnected(
+        &database.storage.github(),
+        place,
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn links_are_stored_replaced_and_removed() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let (organization, account) = database.organization_with_member()().await;
+    let place = github_contract::Place {
+        account: ceiba_github::domain::AccountId::new(account.as_id()),
+        organization: ceiba_github::domain::OrganizationId::new(organization.as_id()),
+    };
+    github_contract::links_are_stored_replaced_and_removed(&database.storage.github(), place).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repository_is_taken_once_when_it_is_due() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let (organization, account) = database.organization_with_member()().await;
+    let place = github_contract::Place {
+        account: ceiba_github::domain::AccountId::new(account.as_id()),
+        organization: ceiba_github::domain::OrganizationId::new(organization.as_id()),
+    };
+    github_contract::a_repository_is_taken_once_when_it_is_due(&database.storage.github(), place)
+        .await;
     database.drop().await;
 }

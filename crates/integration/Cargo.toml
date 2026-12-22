@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ceiba-github.workspace = true
 ceiba-identity.workspace = true
 ceiba-issues.workspace = true
 ceiba-kernel.workspace = true

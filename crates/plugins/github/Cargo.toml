@@ -1,0 +1,27 @@
+[package]
+name = "ceiba-github"
+description = "GitHub plugin: the branches, commits and pull requests of each issue."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+testing = []
+
+[dependencies]
+ceiba-kernel.workspace = true
+
+[dev-dependencies]
+ceiba-github = { path = ".", features = ["testing"] }
+ceiba-kernel = { workspace = true, features = ["testing"] }
+cucumber.workspace = true
+futures.workspace = true
+
+[[test]]
+name = "bdd"
+path = "tests/bdd/main.rs"
+harness = false

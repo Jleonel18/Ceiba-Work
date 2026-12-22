@@ -10,8 +10,10 @@ members = [
     "crates/modules/planning",
     "crates/modules/plugins",
     "crates/modules/workflow",
+    "crates/plugins/github",
     "crates/plugins/mcp",
     "crates/plugins/notifications",
+    "crates/adapters/github-api",
     "crates/adapters/http",
     "crates/adapters/security",
     "crates/adapters/storage-sql",
@@ -53,6 +55,8 @@ tauri = { version = "2.12.7", default-features = false, features = ["wry", "x11"
 tauri-build = "2.8.0"
 tauri-plugin-dialog = "2.9.0"
 sys-locale = "0.3"
+ceiba-github = { path = "crates/plugins/github" }
+ceiba-github-api = { path = "crates/adapters/github-api" }
 ceiba-http = { path = "crates/adapters/http" }
 ceiba-integration = { path = "crates/integration" }
 ceiba-identity = { path = "crates/modules/identity" }
@@ -73,12 +77,17 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # See `base64`.
 sha2 = { version = "0.11", default-features = false }
+# Seals the tokens of the plugins (D74). sqlx's TLS already links it.
+ring = "0.17"
 # No default features: only the engines, runtime and pieces actually used.
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "migrate", "macros"] }
 time = { version = "0.3", features = ["formatting", "parsing"] }
 # The server's runtime: axum and sqlx already run on it. Multi-threaded, so
 # one slow request never holds up the rest.
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+# Asks GitHub (D74). A small client that waits on its thread; its TLS is
+# the one sqlx already links. Without gzip, cookies or a pool of its own.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 uuid = { version = "1", default-features = false, features = ["std", "v7"] }
 # Logs (D64). `tracing` already comes with sqlx. The subscriber only with
 # its registry and text formatter: no `env-filter` (it brings `regex`; the

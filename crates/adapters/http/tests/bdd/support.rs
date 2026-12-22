@@ -7,9 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use ceiba_github::testing::{FakeGitHub, FakeVault, InMemoryRepositoryStore};
 use ceiba_http::{
-    IdentityPorts, IssuePorts, McpPorts, NotificationPorts, PlanningPorts, PluginPorts,
-    ProjectPorts, WorkflowPorts,
+    GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts, PlanningPorts,
+    PluginPorts, ProjectPorts, WorkflowPorts,
 };
 use ceiba_identity::application::ports::{
     AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SecurityError, StorageError,
@@ -24,8 +25,8 @@ use ceiba_identity::testing::{
     InMemoryOrganizationRepository, InMemoryPasswordResetRepository, InMemorySessionRepository,
 };
 use ceiba_integration::{
-    IdentityOrganizationAccess, IssueNotificationsReaction, IssuesStatusRetirement, McpCore,
-    NotificationsCore, PlanningSprints, ProjectsIssueAccess, ProjectsPlanningAccess,
+    GitHubCore, IdentityOrganizationAccess, IssueNotificationsReaction, IssuesStatusRetirement,
+    McpCore, NotificationsCore, PlanningSprints, ProjectsIssueAccess, ProjectsPlanningAccess,
     ProjectsWorkflowAccess, SprintClosedReaction, WorkflowDoneStatuses, WorkflowInitialStatus,
     WorkflowStatuses,
 };
@@ -226,6 +227,14 @@ pub type TestMcpCore = McpCore<
     TellsNobody,
     FixedClock,
     NewIds,
+>;
+
+/// What the GitHub plugin asks of the modules, over the same repositories.
+pub type TestGitHubCore = GitHubCore<
+    InMemoryProjectRepository,
+    TestAccess,
+    InMemoryIssueRepository,
+    InMemoryPluginChoiceRepository,
 >;
 
 impl IssueEventPublisher for NotifyAtOnce {
@@ -502,6 +511,10 @@ pub struct TestPorts {
     pub notifications: InMemoryNotificationRepository,
     pub notifications_core: TestCore,
     pub mcp_core: TestMcpCore,
+    pub github_core: TestGitHubCore,
+    pub github: FakeGitHub,
+    pub vault: FakeVault,
+    pub repositories: InMemoryRepositoryStore,
     pub sprints: InMemorySprintRepository,
     pub planning_access: TestPlanningAccess,
     pub plugin_choices: InMemoryPluginChoiceRepository,
@@ -569,6 +582,13 @@ impl Default for TestPorts {
             clock: clock.clone(),
             ids: NewIds,
         };
+        let github_core = TestGitHubCore {
+            projects: projects.clone(),
+            organizations: access.clone(),
+            issues: issues.clone(),
+            access: issue_access.clone(),
+            choices: plugin_choices.clone(),
+        };
         Self {
             accounts,
             organizations,
@@ -600,6 +620,12 @@ impl Default for TestPorts {
             issue_events,
             notifications_core,
             mcp_core,
+            github_core,
+            github: FakeGitHub::default(),
+            vault: FakeVault {
+                key: Some("key".to_owned()),
+            },
+            repositories: InMemoryRepositoryStore::default(),
             notifications,
             sprints,
             planning_access,
@@ -779,6 +805,29 @@ impl NotificationPorts for TestPorts {
     }
     fn notifications_core(&self) -> &Self::NotificationsCore {
         &self.notifications_core
+    }
+}
+
+impl GitHubPorts for TestPorts {
+    type Repositories = InMemoryRepositoryStore;
+    type GitHubCore = TestGitHubCore;
+    type GitHub = FakeGitHub;
+    type Vault = FakeVault;
+
+    fn repositories(&self) -> &Self::Repositories {
+        &self.repositories
+    }
+    fn github_core(&self) -> &Self::GitHubCore {
+        &self.github_core
+    }
+    fn github(&self) -> &Self::GitHub {
+        &self.github
+    }
+    fn vault(&self) -> &Self::Vault {
+        &self.vault
+    }
+    fn github_every(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(300)
     }
 }
 

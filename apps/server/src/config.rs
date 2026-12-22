@@ -5,14 +5,17 @@
 //! stops the server at startup with a clear message: a value the HTTP
 //! adapter would ignore or misread is never accepted silently.
 
-use ceiba_wiring::DEFAULT_BACKUP_KEEP;
 use std::fmt;
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use axum::http::HeaderName;
+use ceiba_github_api::GitHubApi;
 use ceiba_http::MetricsToken;
+use ceiba_security::SecretVault;
+use ceiba_wiring::{DEFAULT_BACKUP_KEEP, DEFAULT_GITHUB_SYNC, GitHubSettings};
 
 pub const DATABASE_URL: &str = "CEIBA_DATABASE_URL";
 pub const LISTEN: &str = "CEIBA_LISTEN";
@@ -24,6 +27,9 @@ pub const WEB_DIR: &str = "CEIBA_WEB_DIR";
 pub const METRICS_TOKEN: &str = "CEIBA_METRICS_TOKEN";
 pub const BACKUP_DIR: &str = "CEIBA_BACKUP_DIR";
 pub const BACKUP_KEEP: &str = "CEIBA_BACKUP_KEEP";
+pub const SECRET_KEY: &str = "CEIBA_SECRET_KEY";
+pub const GITHUB_API_URL: &str = "CEIBA_GITHUB_API_URL";
+pub const GITHUB_SYNC_MINUTES: &str = "CEIBA_GITHUB_SYNC_MINUTES";
 
 /// Where the server listens when `CEIBA_LISTEN` is not set: only this
 /// machine, so a fresh install is not exposed before its operator decides.
@@ -48,7 +54,7 @@ impl fmt::Debug for DatabaseUrl {
 }
 
 /// What the operator decides about the server.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ServerConfig {
     /// `CEIBA_DATABASE_URL`, required: a `postgres://` or `postgresql://` URL.
     pub database_url: DatabaseUrl,
@@ -79,6 +85,10 @@ pub struct ServerConfig {
     pub backup_dir: Option<PathBuf>,
     /// `CEIBA_BACKUP_KEEP`: how many daily backups are kept.
     pub backup_keep: NonZeroUsize,
+    /// The GitHub plugin (E12, D74): `CEIBA_SECRET_KEY`, which seals the
+    /// tokens and is never shown; `CEIBA_GITHUB_API_URL`, for an Enterprise
+    /// Server; and `CEIBA_GITHUB_SYNC_MINUTES`.
+    pub github: GitHubSettings,
 }
 
 /// A variable of the environment that stops the server at startup.
@@ -100,6 +110,10 @@ pub enum ConfigError {
     InvalidClientIpHeader(String),
     InvalidMaxPasswordChecks(String),
     InvalidBackupKeep(String),
+    /// The key is too short. The value is not kept because it is a secret.
+    WeakSecretKey,
+    InvalidGitHubApiUrl(String),
+    InvalidGitHubSyncMinutes(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -144,6 +158,21 @@ impl fmt::Display for ConfigError {
             Self::InvalidBackupKeep(value) => write!(
                 formatter,
                 "{BACKUP_KEEP} must be a positive whole number, not {value:?}"
+            ),
+            Self::WeakSecretKey => write!(
+                formatter,
+                "{SECRET_KEY} must contain at least 32 characters, from a random source \
+                 (openssl rand -base64 32)"
+            ),
+            Self::InvalidGitHubApiUrl(value) => write!(
+                formatter,
+                "{GITHUB_API_URL} must be the address of the API of GitHub, such as \
+                 https://github.example.com/api, not {value:?}"
+            ),
+            Self::InvalidGitHubSyncMinutes(value) => write!(
+                formatter,
+                "{GITHUB_SYNC_MINUTES} must be a whole number of minutes from 1 to 1440, \
+                 not {value:?}"
             ),
         }
     }
@@ -262,6 +291,26 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         .map(|value| MetricsToken::new(value).map_err(|_| ConfigError::InvalidMetricsToken))
         .transpose()?;
 
+    let github = GitHubSettings {
+        api: match var(GITHUB_API_URL) {
+            None => GitHubApi::default(),
+            Some(value) => {
+                GitHubApi::at(&value).map_err(|_| ConfigError::InvalidGitHubApiUrl(value))?
+            }
+        },
+        vault: match var(SECRET_KEY) {
+            None => SecretVault::default(),
+            Some(value) => SecretVault::with_key(&value).map_err(|_| ConfigError::WeakSecretKey)?,
+        },
+        every: match var(GITHUB_SYNC_MINUTES) {
+            None => DEFAULT_GITHUB_SYNC,
+            Some(value) => match value.parse::<u64>() {
+                Ok(minutes @ 1..=1440) => Duration::from_secs(minutes * 60),
+                _ => return Err(ConfigError::InvalidGitHubSyncMinutes(value)),
+            },
+        },
+    };
+
     Ok(ServerConfig {
         database_url: DatabaseUrl(database_url),
         listen,
@@ -274,6 +323,7 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         web_dir: var(WEB_DIR).map(PathBuf::from),
         backup_dir: var(BACKUP_DIR).map(PathBuf::from),
         backup_keep,
+        github,
     })
 }
 
@@ -282,6 +332,8 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use std::collections::HashMap;
+
+    use ceiba_github::application::ports::TokenVault as _;
 
     use super::*;
 
@@ -329,6 +381,41 @@ mod tests {
     }
 
     #[test]
+    fn github_has_a_key_never_shown_an_address_and_a_pace() {
+        let config = with_url(&[]).unwrap();
+        assert!(!config.github.vault.has_key());
+        assert_eq!(config.github.every, Duration::from_secs(300));
+
+        let key = "clave-de-prueba-0123456789abcdef";
+        let config = with_url(&[
+            (SECRET_KEY, key),
+            (GITHUB_API_URL, "https://github.example.com/api"),
+            (GITHUB_SYNC_MINUTES, "30"),
+        ])
+        .unwrap();
+        assert!(config.github.vault.has_key());
+        assert_eq!(config.github.every, Duration::from_secs(1800));
+        let shown = format!("{config:?}");
+        assert!(shown.contains("https://github.example.com/api/graphql"));
+        assert!(!shown.contains(key));
+
+        let error = with_url(&[(SECRET_KEY, &key[1..])]).unwrap_err();
+        assert_eq!(error, ConfigError::WeakSecretKey);
+        assert!(error.to_string().contains(SECRET_KEY));
+        assert!(!error.to_string().contains(&key[1..]));
+        let error = with_url(&[(GITHUB_API_URL, "github.example.com")]).unwrap_err();
+        assert!(error.to_string().contains(GITHUB_API_URL));
+        for value in ["0", "1441", "5m"] {
+            let error = with_url(&[(GITHUB_SYNC_MINUTES, value)]).unwrap_err();
+            assert_eq!(
+                error,
+                ConfigError::InvalidGitHubSyncMinutes(value.to_owned())
+            );
+            assert!(error.to_string().contains(GITHUB_SYNC_MINUTES));
+        }
+    }
+
+    #[test]
     fn the_web_interface_is_optional() {
         let config = with_url(&[(WEB_DIR, "/srv/ceiba/web")]).unwrap();
         assert_eq!(config.web_dir, Some(PathBuf::from("/srv/ceiba/web")));
@@ -337,10 +424,10 @@ mod tests {
 
     #[test]
     fn the_database_url_is_required() {
-        assert_eq!(parse(&[]), Err(ConfigError::MissingDatabaseUrl));
+        assert_eq!(parse(&[]).err(), Some(ConfigError::MissingDatabaseUrl));
         assert_eq!(
-            parse(&[(DATABASE_URL, "")]),
-            Err(ConfigError::MissingDatabaseUrl)
+            parse(&[(DATABASE_URL, "")]).err(),
+            Some(ConfigError::MissingDatabaseUrl)
         );
     }
 
@@ -393,8 +480,8 @@ mod tests {
     fn listen_refuses_what_is_not_a_socket_address() {
         for value in ["localhost:8080", "8080", "127.0.0.1", "127.0.0.1:99999"] {
             assert_eq!(
-                with_url(&[(LISTEN, value)]),
-                Err(ConfigError::InvalidListen(value.to_owned()))
+                with_url(&[(LISTEN, value)]).err(),
+                Some(ConfigError::InvalidListen(value.to_owned()))
             );
         }
     }
@@ -410,8 +497,8 @@ mod tests {
     fn insecure_cookies_refuses_anything_else() {
         for value in ["true", "yes", "2", " 1"] {
             assert_eq!(
-                with_url(&[(INSECURE_COOKIES, value)]),
-                Err(ConfigError::InvalidInsecureCookies(value.to_owned()))
+                with_url(&[(INSECURE_COOKIES, value)]).err(),
+                Some(ConfigError::InvalidInsecureCookies(value.to_owned()))
             );
         }
     }
@@ -448,8 +535,8 @@ mod tests {
             "null",
         ] {
             assert_eq!(
-                with_url(&[(ALLOWED_ORIGINS, &format!("http://localhost:3000, {value}"))]),
-                Err(ConfigError::InvalidAllowedOrigin(value.to_owned())),
+                with_url(&[(ALLOWED_ORIGINS, &format!("http://localhost:3000, {value}"))]).err(),
+                Some(ConfigError::InvalidAllowedOrigin(value.to_owned())),
                 "{value:?} is not an origin"
             );
         }
@@ -475,8 +562,8 @@ mod tests {
     fn client_ip_header_refuses_an_invalid_header_name() {
         for value in ["X Forwarded For", "X-Forwarded-For:", "Ñ"] {
             assert_eq!(
-                with_url(&[(CLIENT_IP_HEADER, value)]),
-                Err(ConfigError::InvalidClientIpHeader(value.to_owned()))
+                with_url(&[(CLIENT_IP_HEADER, value)]).err(),
+                Some(ConfigError::InvalidClientIpHeader(value.to_owned()))
             );
         }
     }
@@ -491,8 +578,8 @@ mod tests {
     fn max_password_checks_refuses_zero_and_garbage() {
         for value in ["0", "-1", "four", "1.5"] {
             assert_eq!(
-                with_url(&[(MAX_PASSWORD_CHECKS, value)]),
-                Err(ConfigError::InvalidMaxPasswordChecks(value.to_owned()))
+                with_url(&[(MAX_PASSWORD_CHECKS, value)]).err(),
+                Some(ConfigError::InvalidMaxPasswordChecks(value.to_owned()))
             );
         }
     }

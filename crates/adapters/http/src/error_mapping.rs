@@ -13,6 +13,10 @@
 //! limits (D28), 500 internal.
 
 use axum::http::StatusCode;
+use ceiba_github::application::ports::{GitHubError, StorageError as GitHubStorageError};
+use ceiba_github::application::{
+    ConnectError, DisconnectError, IssueGitHubError, ListError as ListRepositoriesError, SyncError,
+};
 use ceiba_identity::application::ports::{SecurityError, StorageError};
 use ceiba_identity::application::{
     AuthenticateAccessTokenError, AuthenticateError, ChangePasswordError,
@@ -959,6 +963,90 @@ pub(crate) fn unknown_plugin() -> ApiError {
     unprocessable("plugin_unknown")
 }
 
+/// The project is not connected with that repository (E12-1).
+pub(crate) fn repository_not_connected() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "github_repository_not_connected")
+}
+
+fn plugin_not_chosen() -> ApiError {
+    ApiError::new(StatusCode::FORBIDDEN, "plugin_not_chosen")
+}
+
+impl From<GitHubStorageError> for ApiError {
+    fn from(error: GitHubStorageError) -> Self {
+        Self::internal(format!("storage: {}", error.message))
+    }
+}
+
+impl From<ListRepositoriesError> for ApiError {
+    fn from(error: ListRepositoriesError) -> Self {
+        match error {
+            ListRepositoriesError::NotAllowed => Self::not_allowed(),
+            ListRepositoriesError::ProjectNotFound => project_not_found(),
+            ListRepositoriesError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ConnectError> for ApiError {
+    fn from(error: ConnectError) -> Self {
+        match error {
+            ConnectError::NotAllowed => Self::not_allowed(),
+            ConnectError::ProjectNotFound => project_not_found(),
+            ConnectError::PluginOff => plugin_not_chosen(),
+            ConnectError::InvalidName => unprocessable("github_name_invalid"),
+            ConnectError::InvalidToken => unprocessable("github_token_invalid"),
+            ConnectError::NoKey => conflict("github_no_secret_key"),
+            ConnectError::TooMany => conflict("github_too_many_repositories"),
+            ConnectError::GitHub(GitHubError::TokenRefused) => {
+                unprocessable("github_token_refused")
+            }
+            ConnectError::GitHub(GitHubError::RepositoryNotFound) => {
+                unprocessable("github_repository_not_found")
+            }
+            ConnectError::GitHub(GitHubError::RateLimited) => {
+                Self::new(StatusCode::BAD_GATEWAY, "github_rate_limited")
+            }
+            ConnectError::GitHub(GitHubError::Unreachable(detail)) => {
+                tracing::warn!(error.message = %detail, "GitHub did not answer");
+                Self::new(StatusCode::BAD_GATEWAY, "github_unreachable")
+            }
+            ConnectError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<DisconnectError> for ApiError {
+    fn from(error: DisconnectError) -> Self {
+        match error {
+            DisconnectError::NotAllowed => Self::not_allowed(),
+            DisconnectError::ProjectNotFound => project_not_found(),
+            DisconnectError::RepositoryNotFound => repository_not_connected(),
+            DisconnectError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<SyncError> for ApiError {
+    fn from(error: SyncError) -> Self {
+        match error {
+            SyncError::NotAllowed => Self::not_allowed(),
+            SyncError::ProjectNotFound => project_not_found(),
+            SyncError::RepositoryNotFound => repository_not_connected(),
+            SyncError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<IssueGitHubError> for ApiError {
+    fn from(error: IssueGitHubError) -> Self {
+        match error {
+            IssueGitHubError::IssueNotFound => issue_not_found(),
+            IssueGitHubError::Storage(error) => error.into(),
+        }
+    }
+}
+
 /// More notifications than a bell shows (E9-2).
 pub(crate) fn too_many_notifications() -> ApiError {
     unprocessable("notifications_too_many")
@@ -1050,7 +1138,7 @@ impl From<AuthenticateAccessTokenError> for ApiError {
 impl From<ServeError> for ApiError {
     fn from(error: ServeError) -> Self {
         match error {
-            ServeError::NotChosen => Self::new(StatusCode::FORBIDDEN, "plugin_not_chosen"),
+            ServeError::NotChosen => plugin_not_chosen(),
             ServeError::Storage(error) => Self::internal(format!("storage: {}", error.message)),
         }
     }

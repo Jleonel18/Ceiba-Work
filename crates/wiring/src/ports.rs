@@ -3,15 +3,17 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
+use ceiba_github_api::GitHubApi;
 use ceiba_http::{
-    IdentityPorts, IssuePorts, McpPorts, NotificationPorts, PlanningPorts, PluginPorts,
-    ProjectPorts, WorkflowPorts,
+    GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts, PlanningPorts,
+    PluginPorts, ProjectPorts, WorkflowPorts,
 };
 use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublisher, StorageError};
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
-    IdentityOrganizationAccess, IssuesStatusRetirement, McpCore, NotificationsCore,
+    GitHubCore, IdentityOrganizationAccess, IssuesStatusRetirement, McpCore, NotificationsCore,
     PlanningSprints, ProjectsIssueAccess, ProjectsPlanningAccess, ProjectsWorkflowAccess,
     WorkflowInitialStatus, WorkflowStatuses,
 };
@@ -28,7 +30,7 @@ use ceiba_projects::application::ports::{
 use ceiba_projects::domain::ProjectEvent;
 use ceiba_security::{
     Argon2idPasswordHasher, RandomProjectCodeGenerator, RandomSessionTokens,
-    RandomTeamCodeGenerator,
+    RandomTeamCodeGenerator, SecretVault,
 };
 use ceiba_workflow::application::ports::{
     EventPublisher as WorkflowEventPublisher, StorageError as WorkflowStorageError,
@@ -37,6 +39,7 @@ use ceiba_workflow::domain::WorkflowEvent;
 use tokio::sync::watch;
 
 use crate::engine::Engine;
+use crate::github::GitHubSettings;
 use crate::hasher::YieldingPasswordHasher;
 
 /// Wakes the delivery of events to their subscribers (D29).
@@ -201,6 +204,26 @@ fn mcp_core<E: Engine>(storage: &E, asking: &E, events: DeliveryWaker) -> Engine
     }
 }
 
+/// What the GitHub plugin asks of the modules, for one engine.
+pub type EngineGitHubCore<E> = GitHubCore<
+    <E as Engine>::Projects,
+    IdentityOrganizationAccess<<E as Engine>::Accounts, <E as Engine>::Organizations>,
+    <E as Engine>::Issues,
+    <E as Engine>::PluginChoices,
+>;
+
+pub(crate) fn github_core<E: Engine>(storage: &E) -> EngineGitHubCore<E> {
+    let organizations =
+        || IdentityOrganizationAccess::new(storage.accounts(), storage.organizations());
+    GitHubCore {
+        projects: storage.projects(),
+        organizations: organizations(),
+        issues: storage.issues(),
+        access: ProjectsIssueAccess::new(storage.projects(), organizations()),
+        choices: storage.plugin_choices(),
+    }
+}
+
 /// The implementations of the ports for one storage engine, together with
 /// Argon2id, the random source of the system and its clock.
 pub struct Ports<E: Engine> {
@@ -231,6 +254,9 @@ pub struct Ports<E: Engine> {
     notifications: E::Notifications,
     notifications_core: EngineNotificationsCore<E>,
     mcp_core: EngineMcpCore<E>,
+    repositories: E::GitHub,
+    github_core: EngineGitHubCore<E>,
+    github: GitHubSettings,
     initial_status: WorkflowInitialStatus<E::Workflows>,
     workflow_status: WorkflowStatuses<E::Workflows>,
     issue_sprints: PlanningSprints<E::Sprints>,
@@ -261,7 +287,15 @@ impl<E: Engine> Ports<E> {
     /// Every repository shares the pool of `storage`, except the questions
     /// about who may write issues ([`Engine::for_writer_questions`]);
     /// publishing an event wakes `waker`.
+    ///
+    /// GitHub is as in [`GitHubSettings::default`]: without a key, no
+    /// repository can be connected.
     pub fn new(storage: &E, waker: DeliveryWaker) -> Self {
+        Self::with_github(storage, waker, GitHubSettings::default())
+    }
+
+    /// Like [`Self::new`], with what the operator decides about GitHub.
+    pub fn with_github(storage: &E, waker: DeliveryWaker, github: GitHubSettings) -> Self {
         let asking = storage.for_writer_questions();
         Self {
             accounts: storage.accounts(),
@@ -297,6 +331,9 @@ impl<E: Engine> Ports<E> {
             notifications: storage.notifications(),
             notifications_core: notifications_core(storage, waker.clone()),
             mcp_core: mcp_core(storage, &asking, waker.clone()),
+            repositories: storage.github(),
+            github_core: github_core(storage),
+            github,
             initial_status: WorkflowInitialStatus::new(storage.workflows()),
             workflow_status: WorkflowStatuses::new(storage.workflows()),
             issue_sprints: PlanningSprints::new(storage.sprints()),
@@ -497,5 +534,28 @@ impl<E: Engine> McpPorts for Ports<E> {
 
     fn mcp_core(&self) -> &Self::McpCore {
         &self.mcp_core
+    }
+}
+
+impl<E: Engine> GitHubPorts for Ports<E> {
+    type Repositories = E::GitHub;
+    type GitHubCore = EngineGitHubCore<E>;
+    type GitHub = GitHubApi;
+    type Vault = SecretVault;
+
+    fn repositories(&self) -> &Self::Repositories {
+        &self.repositories
+    }
+    fn github_core(&self) -> &Self::GitHubCore {
+        &self.github_core
+    }
+    fn github(&self) -> &Self::GitHub {
+        &self.github.api
+    }
+    fn vault(&self) -> &Self::Vault {
+        &self.github.vault
+    }
+    fn github_every(&self) -> Duration {
+        self.github.every
     }
 }

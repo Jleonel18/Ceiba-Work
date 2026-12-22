@@ -12,8 +12,8 @@ use ceiba_projects::domain::ProjectEvent;
 use ceiba_storage_sql::postgres::PostgresStorage;
 use ceiba_storage_sql::sqlite::SqliteStorage;
 use ceiba_wiring::{
-    DeliveryWaker, Engine, LogFilter, LogFormat, Ports, WebInterface, local_router, log_subscriber,
-    spawn_event_delivery,
+    DeliveryWaker, Engine, GitHubSettings, LogFilter, LogFormat, Ports, WebInterface, local_router,
+    log_subscriber, spawn_event_delivery,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -207,6 +207,7 @@ async fn the_local_mode_sends_the_files_whole() {
     let router = local_router(
         &storage,
         DeliveryWaker::new(),
+        GitHubSettings::default(),
         WebInterface::open(folder.path()).unwrap(),
         vec!["ceiba://localhost".to_owned()],
     );

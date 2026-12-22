@@ -7,6 +7,7 @@
 mod backup;
 mod delivery;
 mod engine;
+mod github;
 mod hasher;
 pub mod logging;
 mod ports;
@@ -27,6 +28,7 @@ pub use delivery::{
     spawn_event_delivery,
 };
 pub use engine::Engine;
+pub use github::{DEFAULT_GITHUB_SYNC, GitHubSettings, spawn_github_sync, vault_with_key_file};
 pub use hasher::YieldingPasswordHasher;
 pub use logging::{
     InvalidLogFilter, InvalidLogFormat, LOG_FORMAT_VARIABLE, LOG_VARIABLE, LogFilter, LogFormat,

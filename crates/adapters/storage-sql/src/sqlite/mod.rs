@@ -4,6 +4,7 @@ mod access_token;
 mod account;
 mod backup;
 mod event_inbox;
+mod github;
 mod health;
 mod issue;
 mod known_device;
@@ -30,6 +31,7 @@ pub use access_token::SqliteAccessTokenRepository;
 pub use account::SqliteAccountRepository;
 pub use backup::SqliteBackupError;
 pub use event_inbox::SqliteEventInbox;
+pub use github::SqliteGitHubStore;
 pub use health::SqliteStorageHealth;
 pub use issue::SqliteIssueRepository;
 pub use known_device::SqliteKnownDeviceRepository;
@@ -119,6 +121,7 @@ const ROLLBACKS: &[(i64, &str)] = &[
         37,
         include_str!("../../rollbacks/sqlite/0037_access_token.sql"),
     ),
+    (38, include_str!("../../rollbacks/sqlite/0038_github.sql")),
 ];
 
 /// Undoes migration `version` if it is the latest one applied and has a
@@ -372,6 +375,11 @@ impl SqliteStorage {
     /// The notifications of the bell (E9-1).
     pub fn notifications(&self) -> SqliteNotificationRepository {
         SqliteNotificationRepository::new(self.pool.clone())
+    }
+
+    /// The repositories of GitHub and what names each issue (E12-1).
+    pub fn github(&self) -> SqliteGitHubStore {
+        SqliteGitHubStore::new(self.pool.clone())
     }
 
     /// The personal tokens (E1-12).
