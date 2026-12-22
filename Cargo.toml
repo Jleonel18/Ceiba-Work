@@ -49,6 +49,7 @@ http = "1"
 tauri = { version = "2.12.7", default-features = false, features = ["wry", "x11", "dbus"] }
 tauri-build = "2.8.0"
 tauri-plugin-dialog = "2.9.0"
+sys-locale = "0.3"
 ceiba-http = { path = "crates/adapters/http" }
 ceiba-integration = { path = "crates/integration" }
 ceiba-identity = { path = "crates/modules/identity" }

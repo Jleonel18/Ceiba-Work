@@ -38,10 +38,14 @@ use ceiba_identity::domain::LoginThrottlePolicy;
 use ceiba_kernel::{Clock as _, SystemClock};
 use ceiba_storage_sql::UndoMigrationError;
 use ceiba_storage_sql::postgres::{BackupError, PostgresStorage};
+use ceiba_wiring::{
+    BackupWriter as _, backup_name, prepare_backup_dir, spawn_daily_backups, take_backup,
+};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
+use backup::PostgresBackup;
 pub use ceiba_integration::{
     IdentityOrganizationAccess, ORGANIZATION_STANDING, OrganizationStandingReaction,
 };
@@ -190,11 +194,12 @@ pub async fn serve(
         .transpose()?;
     let backups = match &config.backup_dir {
         Some(dir) => {
-            backup::prepare(dir)?;
-            Some(backup::spawn_daily(
-                config.database_url.clone(),
+            prepare_backup_dir(dir)?;
+            Some(spawn_daily_backups(
+                PostgresBackup(config.database_url.clone()),
                 dir.clone(),
                 config.backup_keep,
+                |_| {},
             ))
         }
         None => {
@@ -328,8 +333,12 @@ pub async fn back_up(config: &ServerConfig, file: Option<PathBuf>) -> Result<(),
     let file = match (file, &config.backup_dir) {
         (Some(file), _) => file,
         (None, Some(dir)) => {
-            backup::prepare(dir).map_err(ServerError::BackupDir)?;
-            dir.join(backup::manual_name(SystemClock.now()))
+            prepare_backup_dir(dir).map_err(ServerError::BackupDir)?;
+            dir.join(backup_name(
+                "manual",
+                PostgresBackup::EXTENSION,
+                SystemClock.now(),
+            ))
         }
         (None, None) => {
             return Err(ServerError::Backup(BackupError::Io(io::Error::other(
@@ -337,7 +346,7 @@ pub async fn back_up(config: &ServerConfig, file: Option<PathBuf>) -> Result<(),
             ))));
         }
     };
-    let taken = backup::take(&config.database_url, &file)
+    let taken = take_backup(&PostgresBackup(config.database_url.clone()), &file)
         .await
         .map_err(ServerError::Backup)?;
     println!(
@@ -372,7 +381,7 @@ pub async fn run(config: ServerConfig) -> Result<(), ServerError> {
         WebInterface::open(dir).map_err(ServerError::WebDir)?;
     }
     if let Some(dir) = &config.backup_dir {
-        backup::prepare(dir).map_err(ServerError::BackupDir)?;
+        prepare_backup_dir(dir).map_err(ServerError::BackupDir)?;
     }
     let storage = PostgresStorage::connect(config.database_url.expose())
         .await

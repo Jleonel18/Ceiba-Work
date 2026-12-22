@@ -151,6 +151,8 @@ Esta tabla está en un único sitio, `Role::allows(ProjectAction)`, con una fila
 
 ### notifications
 
+Será un plugin, no un módulo del núcleo (D69).
+
 - Regla prevista para E9: se avisará al asignado, a los mencionados y a los observadores; quien hace la acción no recibe aviso de su propia acción. El creador, el asignado y quien comenta pasarán a observar la tarea automáticamente. La observación manual de E4-7 no implementa todavía esas reglas.
 - La campana es el canal propio. El correo es un canal que aporta un plugin y solo se usa si la cuenta tiene correo.
 

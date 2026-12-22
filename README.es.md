@@ -188,6 +188,10 @@ Render termina HTTPS y reinicia el servicio si se detiene. Una instancia gratuit
 
 Para dos servicios (D59), pon la variable de repositorio `CEIBA_API_URL` con el origen de la API: `cd.yml` construye entonces `ceiba-server` y `ceiba-web`, y Render necesita un segundo servicio, su id en `RENDER_WEB_SERVICE_ID`, y subdominios de un mismo dominio propio.
 
+## Copias del escritorio
+
+El escritorio hace una copia cada día que está abierto y conserva las 7 más nuevas, y otra antes de que una actualización cambie tus datos (D70). Están en el mismo disco, así que de vez en cuando guarda una en otro lugar, como una memoria USB: menú **Copias de seguridad → Guardar una copia…**. El mismo menú las restaura, y la aplicación lo ofrece sola si no puede abrir tus datos.
+
 ## Documentación
 
 Cada documento está en inglés, con su versión en español al lado (`*.es.md`). Los escenarios Gherkin (`*.feature`) están en español.

@@ -207,6 +207,7 @@ Install the generated macOS DMG (or the installer for your platform), then check
 6. **SQLite file.** Open the app's data directory, named after its identifier `org.ceibawork.desktop`: `~/Library/Application Support/org.ceibawork.desktop` on macOS, `~/.local/share/org.ceibawork.desktop` on Linux and `%APPDATA%\org.ceibawork.desktop` on Windows. Check `ceiba.db` there (its layout is in [the data model](docs/data-model.md)). Expected: the workspace database is stored as that file, not in a server database.
 7. **Offline use.** Turn Wi-Fi off and open the project; create or move an issue. Expected: the local workspace remains usable without a network connection.
 8. **Single-person mode.** Look for account, organization, sign-in, project-member and join-code screens. Expected: none are offered; the workspace is local to its owner.
+9. **Backups.** From the menu “Backups”, save a backup, change something and restore it. Then close the app, replace the contents of `ceiba.db` with any text (in a trial workspace) and open it. Expected: after restoring, the app restarts with what the backup had, and what was there stays in `backups` as `ceiba-before-restore-…`; with the damaged file, it offers to restore a backup and recovers it. On macOS, copy and paste still work with the keyboard.
 
 ## Pending agreement
 

@@ -188,6 +188,10 @@ Render ends HTTPS and restarts the service if it stops. A free instance has no d
 
 For two services (D59), set the repository variable `CEIBA_API_URL` to the API's origin: `cd.yml` then builds `ceiba-server` and `ceiba-web`, and Render needs a second service, its id in `RENDER_WEB_SERVICE_ID`, and subdomains of one domain of your own.
 
+## Backups of the desktop
+
+The desktop makes a backup every day it is open and keeps the newest 7, and another before an upgrade changes your data (D70). They are on the same disk, so from time to time save one somewhere else, such as a USB drive: menu **Backups → Save a backup…**. The same menu restores them, and the application offers it by itself if it cannot open your data.
+
 ## Documentation
 
 Every document is in English, with its Spanish version next to it (`*.es.md`). The Gherkin scenarios (`*.feature`) are written in Spanish.

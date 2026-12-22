@@ -31,7 +31,7 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S8 · Registros y errores**, el primer sprint después del MVP (D64): E19-1, E19-2, E19-3 y E19-4 (hechas), con los errores en el formato de la RFC 9457 y los registros con `tracing`; E19-4 entró porque sobró tiempo (D65): registros en JSON, métricas y salud.
 
-**S9 · Lo que pide el uso diario** (D68): E2-3, E2-4 y E13-4 (hechas): cambiar y borrar un proyecto, copias diarias que se pueden restaurar, y HTTPS con un servidor que vuelve a arrancar solo.
+**S9 · Lo que pide el uso diario** (D68): E2-3, E2-4 y E13-4 (hechas): cambiar y borrar un proyecto, copias diarias que se pueden restaurar, y HTTPS con un servidor que vuelve a arrancar solo. El escritorio tiene sus propias copias (D70).
 
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
@@ -125,6 +125,8 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E8-5 | —      | Como **miembro**, quiero exportar e importar CSV, también los de Jira; los estados que no existan solo los puede crear un admin del proyecto. |       |
 
 ### E9 · Avisos
+
+Serán el primer plugin, junto con lo mínimo de E11 (D69).
 
 | ID   | Sprint | Historia                                                                                                                        | Hecha |
 | ---- | ------ | ------------------------------------------------------------------------------------------------------------------------------- | ----- |

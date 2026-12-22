@@ -14,7 +14,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 
 ## D2 · Micro-kernel con núcleo modular hexagonal
 
-- **Decisión:** un kernel mínimo aloja plugins; el núcleo de negocio se divide en módulos (`identity`, `projects`, `issues`, `workflow`, `planning`, `search`, `notifications`, `insights`, `automation`) y cada uno sigue arquitectura hexagonal.
+- **Decisión:** un kernel mínimo aloja plugins; el núcleo de negocio se divide en módulos (`identity`, `projects`, `issues`, `workflow`, `planning`, `search`, `notifications` (un plugin desde D69), `insights`, `automation`) y cada uno sigue arquitectura hexagonal.
 - **Por qué:** las historias E16-1 a E16-3 piden añadir integraciones sin tocar el núcleo, y el sistema debe funcionar con distintas bases de datos y formas de uso. Los puertos aíslan el dominio de esos cambios.
 - **Consecuencia:** un módulo no importa el dominio de otro; se comunican por eventos o por puertos de consulta.
 
@@ -1351,11 +1351,32 @@ Fecha de esta ronda: 10 de noviembre de 2026.
   - **Restaurar:** `ceiba-server restore <archivo>`, solo en una base vacía. Lee el archivo entero antes de escribir nada, crea el esquema de la copia, carga todas las filas en una transacción y después aplica las migraciones más nuevas, así que la copia de una versión anterior sirve para una más nueva. Al revés se rechaza.
   - Cada archivo se escribe con otro nombre, se sincroniza y se renombra, y solo lo puede leer su dueño: contiene todo lo que la gente escribió y los hashes de las contraseñas. No va cifrado. Conviene copiarlo además a otra máquina, y eso le toca a quien opera el servidor.
 - **HTTPS y volver a arrancar solo:** [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) reúne la imagen con servidor e interfaz (D62), PostgreSQL 18 y Caddy, que obtiene y renueva el certificado y manda de HTTP a HTTPS. Los tres llevan `restart: unless-stopped`, y desde fuera solo se llega a Caddy. El servidor no lleva él mismo los certificados, lo que añadiría TLS y su renovación a todos los despliegues, también a aquellos cuya plataforma ya lo hace. Render termina HTTPS y reinicia el servicio por su cuenta.
-- **Límites:** la instancia gratuita de Render no tiene un disco que dure, así que allí las copias diarias necesitan un disco de pago, o las del proveedor de la base, o `ceiba-server backup` desde otra máquina. Los adjuntos (E4-6) habrá que añadirlos a la copia cuando existan. En el modo local la copia sigue pendiente: su archivo está en el equipo de la propia persona (copia en caliente de SQLite, `docs/architecture.es.md`).
+- **Límites:** la instancia gratuita de Render no tiene un disco que dure, así que allí las copias diarias necesitan un disco de pago, o las del proveedor de la base, o `ceiba-server backup` desde otra máquina. Los adjuntos (E4-6) habrá que añadirlos a la copia cuando existan. Las copias del modo local están en D70.
 - **Migración `0034_project_keys`:** crea `project_key` con la clave actual de cada proyecto, `deleted_project` y `project.description`. Deshacerla (`undo-migration 34`) pierde las descripciones y las claves antiguas, que dejan de valer; los proyectos borrados siguen borrados.
 - **Escenarios y pruebas:** `E2-3-borrar-proyecto.feature` y `E2-4-cambiar-proyecto.feature` (dominio y casos de uso), `E2-4-api-cambiar-y-borrar-proyectos.feature`, `E2-4-cambiar-y-borrar-proyecto.feature` (interfaz), el contrato del repositorio en los dos motores, `postgres_backup.rs`, `the_daily_backup_gives_the_server_back` en `postgres_server.rs` y el recorrido en el navegador `apps/web/smoke/project-details.js`.
 - **Comprobado a mano (2026-12-22):** el `deploy/docker-compose.yml` completo, con una imagen armada con el binario de release y la interfaz compilada en lugar del `Dockerfile` de la raíz: atendió por HTTPS y redirigió HTTP; al matar sus tres procesos con `kill -9`, los tres volvían a funcionar y a responder antes de ocho segundos; y los pasos del README para restaurar una copia devolvieron las mismas cuentas, tareas y eventos, y se pudo iniciar sesión.
 - **Descartado:** un `deleted_at` en el proyecto, que cada consulta tendría que recordar; borrar las tareas del todo, que las quitaría del historial; deshacer el borrado, hasta que alguien lo necesite; `pg_dump` en la imagen, por su tamaño y su versión; copias en SQL, más lentas de cargar y más difíciles de comprobar.
+
+## D69 · Los avisos son el primer plugin, más adelante (E9)
+
+- **Decisión (product owner, 2026-12-22):** los avisos de E9 salen del núcleo y pasan a ser un plugin, y no son parte de lo mínimo. Quien trabaja solo no necesita ninguno, y no tiene por qué llevarlos en la pantalla. Cuando un equipo los necesite, se construyen junto con lo mínimo del sistema de plugins (E11: ver cuáles hay, activarlos y desactivarlos), y son los primeros en usarlo.
+- **Qué cambia:** `notifications` deja de ser un módulo del núcleo (D2). En lo demás sigue como se diseñó: escucha los eventos de dominio, que ya se guardan, y quién observa cada tarea (D50). GitHub, IA y correo vienen después, sobre la misma base (D3).
+- **Por qué encaja:** nada del núcleo depende de ellos, no necesitan ningún servicio externo, y son un caso real y pequeño para saber si el contrato de plugin está bien.
+- **Descartado:** dejarlos en el núcleo y esconder la campana a quien está solo, que deja su código y sus tablas a todos; un interruptor propio sin sistema de plugins, que habría que rehacer con el segundo plugin.
+
+## D70 · Copias del escritorio (E13-4)
+
+- **Decisión (2026-12-22):** el escritorio también hace copias de sus datos, que hasta ahora solo existían en un archivo. Esta parte es del núcleo: perder los datos daña sobre todo a quien trabaja solo.
+- **Sin hacer nada:** una copia cada día que la aplicación está abierta, al arrancar si la última tiene un día, en la carpeta `backups` junto a la base; se conservan las 7 más nuevas. Y una antes de que una versión nueva cambie los datos, de las que se conserva la última; si no se puede hacer, la aplicación no toca los datos y lo dice. Los días, los nombres y lo que se conserva son los del servidor (D68), ahora compartidos en `ceiba-wiring` (`BackupWriter`).
+- **Desde el menú «Copias de seguridad»:** guardar una donde la persona quiera, como una memoria USB o una carpeta sincronizada; restaurar una; y abrir la carpeta de las automáticas.
+- **Qué es una copia:** otro archivo SQLite (`.backup.db`), entero, hecho con `VACUUM INTO` en una sola lectura mientras la aplicación trabaja. La copia se comprueba antes de darla por buena (`integrity_check`, las referencias y las migraciones), así que una base dañada nunca ocupa el lugar de una copia buena.
+- **Restaurar:** la copia se deja junto a la base, y allí se comprueba y se pone al día, de modo que un archivo que no sirve se rechaza sin tocar nada. La aplicación se reinicia y la cambia por la base antes de abrirla, después de guardar lo que había como `ceiba-before-restore-…`, que no se borra solo. Un corte de luz deja la anterior o la nueva, nunca media. No sustituye una base que otra ventana tiene abierta.
+- **Si los datos no abren,** la aplicación lo dice y ofrece restaurar una copia, en lugar de solo cerrarse. Si falla la diaria, avisa una vez cada vez que se abre.
+- **Menú y diálogos nativos, no una pantalla de la interfaz:** elegir archivos es cosa del sistema, y tiene que funcionar cuando la base no abre, que es cuando no hay interfaz. Hablan el idioma del sistema, español o inglés, que puede no ser el elegido en la interfaz. Añade `sys-locale`, un crate pequeño. En macOS el menú se añade al habitual. El título de la ventana, que decía «Tauri App», es ahora «Ceiba Work».
+- **Límites:** las copias automáticas están en el mismo disco que los datos, así que no protegen de perder el equipo: para eso se guarda una en otro lugar. No van cifradas; solo las puede leer el usuario de la persona.
+- **Pruebas:** `sqlite_backup.rs` (almacenamiento), `apps/desktop/tests/backups.rs` y las de `ceiba-wiring`.
+- **Comprobado a mano (2026-12-22):** en Linux, en una pantalla virtual: guardar, restaurar con su reinicio, y arrancar con una base dañada y recuperarla. No en macOS ni en Windows (CONTRIBUTING, «El escritorio, a mano»).
+- **Descartado:** copiar el archivo, que con la base abierta puede dejar la mitad en el WAL; comprimirla, porque un archivo que se abre solo es más fácil de recuperar; cambiar la base sin reiniciar, que obligaría a cada parte de la aplicación a soltarla.
 
 ## Sin decidir
 

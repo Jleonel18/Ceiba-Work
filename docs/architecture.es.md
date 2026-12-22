@@ -27,12 +27,12 @@ flowchart TB
     workflow
     planning
     search
-    notifications
     insights
     automation
   end
   kernel[Micro-kernel: bus de eventos, registro de plugins, puntos de extensión]
   subgraph plugins[Plugins]
+    notifications[Avisos]
     github[GitHub]
     ai[IA]
     email[Correo]
@@ -79,7 +79,6 @@ crates/
     workflow/             estados, columnas del tablero, límites
     planning/             sprints, backlog, versiones, hoja de ruta
     search/               JQL, filtros guardados, vistas de lista, cambios en bloque, CSV
-    notifications/        avisos y canales
     insights/             actividad e informes
     automation/           reglas disparador-condición-acción
   integration/            puentes entre módulos: puertos de consulta y reacciones a eventos (D30)
@@ -90,7 +89,7 @@ crates/
     blobs-fs/             adjuntos en disco
     http/                 API REST + WebSocket
   plugins/
-    github/  ai/  email/
+    notifications/  github/  ai/  email/
   ui/                     interfaz compartida (WASM)
 apps/
   server/                 binario del servidor
@@ -179,7 +178,7 @@ Propias del modo local (SQLite):
 
 - Claves foráneas activadas y modo WAL, que resiste cortes de luz sin dejar la base a medias.
 - Un solo archivo de base por espacio de trabajo, con permisos solo para el usuario del sistema.
-- Copia de seguridad con el mecanismo de copia en caliente de SQLite, no copiando el archivo mientras está abierto.
+- Copias diarias, una antes de cada actualización, y las que se guardan y restauran desde el menú, hechas con `VACUUM INTO`, no copiando el archivo mientras está abierto (D70).
 - Tokens y API keys en el llavero del sistema operativo, nunca en la base.
 
 Propias del servidor (PostgreSQL):
@@ -205,7 +204,7 @@ Si la versión nueva falla después de migrar, hay dos salidas antes que restaur
 
 Restaurar la copia (`ceiba-server restore <archivo>` en una base vacía, con la versión que la hizo o una más nueva, D68) es el último recurso: si la base quedó dañada, si una migración no tiene script inverso o si la orden se niega a deshacerla (por ejemplo, porque lo aplicado no es lo que conoce esta versión) y no hay una corrección hacia delante a tiempo. Pierde todo lo escrito después de tomarla, incluidos cambios de seguridad. Tras restaurar se revisan las sesiones abiertas, se cierran las que no deban seguir y se pide un cambio de contraseña a las cuentas que la cambiaron después de la copia (D21). Cada decisión que añade una migración dice en su apartado de despliegue si tiene algún cuidado propio y si se puede deshacer (por ejemplo D21 con `0005_credential_version` y D45 con `0021_issue_fields`). Una migración nueva lleva su script inverso, con una prueba que compara el esquema deshecho con el de la versión anterior en los dos motores, salvo que su decisión explique por qué no puede tenerlo.
 
-En el modo local la copia se hace con el mecanismo de copia en caliente de SQLite, no copiando el archivo mientras está abierto.
+En el modo local la propia aplicación hace esa copia antes de migrar, y sin ella no migra (D70).
 
 ### Búsqueda
 

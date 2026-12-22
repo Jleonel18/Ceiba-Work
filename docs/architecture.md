@@ -27,12 +27,12 @@ flowchart TB
     workflow
     planning
     search
-    notifications
     insights
     automation
   end
   kernel[Micro-kernel: event bus, plugin registry, extension points]
   subgraph plugins[Plugins]
+    notifications[Notifications]
     github[GitHub]
     ai[AI]
     email[Email]
@@ -79,7 +79,6 @@ crates/
     workflow/             statuses, board columns, limits
     planning/             sprints, backlog, versions, roadmap
     search/               JQL, saved filters, list views, bulk changes, CSV
-    notifications/        notices and channels
     insights/             activity and reports
     automation/           trigger-condition-action rules
   integration/            bridges between modules: query ports and event reactions (D30)
@@ -90,7 +89,7 @@ crates/
     blobs-fs/             attachments on disk
     http/                 REST API + WebSocket
   plugins/
-    github/  ai/  email/
+    notifications/  github/  ai/  email/
   ui/                     shared interface (WASM)
 apps/
   server/                 server binary
@@ -179,7 +178,7 @@ Specific to local mode (SQLite):
 
 - Foreign keys enabled and WAL mode, which survives power cuts without leaving the database half-written.
 - A single database file per workspace, with permissions for the system user only.
-- Backups with SQLite's online backup mechanism, not by copying the file while it is open.
+- Daily backups, one before each upgrade, and the ones saved and restored from the menu, made with `VACUUM INTO`, not by copying the file while it is open (D70).
 - Tokens and API keys in the operating system's keychain, never in the database.
 
 Specific to the server (PostgreSQL):
@@ -205,7 +204,7 @@ If the new version fails after migrating, there are two ways out before restorin
 
 Restoring the backup (`ceiba-server restore <file>` into an empty database, with the version that made it or a newer one, D68) is the last resort: if the database was damaged, if a migration has no reverse script, or if the command refuses to undo it (for example, because what was applied is not what this version knows) and there is no fix forward in time. It loses everything written after the backup was taken, including security changes. After restoring, review the open sessions, close those that should not continue, and ask for a password change from the accounts that changed it after the backup (D21). Each decision that adds a migration states in its deployment section whether it needs any special care and whether it can be undone (for example D21 with `0005_credential_version` and D45 with `0021_issue_fields`). A new migration comes with its reverse script, with a test that compares the undone schema with the previous version's on both engines, unless its decision explains why it cannot have one.
 
-In local mode the backup is made with SQLite's online backup mechanism, not by copying the file while it is open.
+In local mode the application itself makes that backup before migrating, and without it does not migrate (D70).
 
 ### Search
 

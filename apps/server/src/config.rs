@@ -5,6 +5,7 @@
 //! stops the server at startup with a clear message: a value the HTTP
 //! adapter would ignore or misread is never accepted silently.
 
+use ceiba_wiring::DEFAULT_BACKUP_KEEP;
 use std::fmt;
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
@@ -23,9 +24,6 @@ pub const WEB_DIR: &str = "CEIBA_WEB_DIR";
 pub const METRICS_TOKEN: &str = "CEIBA_METRICS_TOKEN";
 pub const BACKUP_DIR: &str = "CEIBA_BACKUP_DIR";
 pub const BACKUP_KEEP: &str = "CEIBA_BACKUP_KEEP";
-
-/// How many daily backups are kept when `CEIBA_BACKUP_KEEP` is not set.
-pub const DEFAULT_BACKUP_KEEP: NonZeroUsize = NonZeroUsize::new(7).unwrap();
 
 /// Where the server listens when `CEIBA_LISTEN` is not set: only this
 /// machine, so a fresh install is not exposed before its operator decides.

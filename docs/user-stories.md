@@ -31,7 +31,7 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S8 · Logs and errors**, the first sprint after the MVP (D64): E19-1, E19-2, E19-3 and E19-4 (done), with errors in the RFC 9457 format and logs with `tracing`; E19-4 entered because time was left (D65): JSON logs, metrics and health.
 
-**S9 · What daily use needs** (D68): E2-3, E2-4 and E13-4 (done): change and delete a project, daily backups that can be restored, and HTTPS with a server that starts again by itself.
+**S9 · What daily use needs** (D68): E2-3, E2-4 and E13-4 (done): change and delete a project, daily backups that can be restored, and HTTPS with a server that starts again by itself. The desktop has its own backups (D70).
 
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
@@ -125,6 +125,8 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | E8-5 | —      | As a **member**, I want to export and import CSV, including Jira's; statuses that don't exist can only be created by a project admin. |      |
 
 ### E9 · Notifications
+
+They will be the first plugin, together with the least of E11 (D69).
 
 | ID   | Sprint | Story                                                                                                                                                       | Done |
 | ---- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |

@@ -151,6 +151,8 @@ This table lives in a single place, `Role::allows(ProjectAction)`, with one row 
 
 ### notifications
 
+It will be a plugin, not a module of the core (D69).
+
 - Rule planned for E9: the assignee, those mentioned and the watchers will be notified; whoever performs the action is not notified of their own action. The creator, the assignee and whoever comments will automatically start watching the issue. Manual watching from E4-7 does not implement those rules yet.
 - The bell is the built-in channel. Email is a channel provided by a plugin and is only used if the account has an email address.
 

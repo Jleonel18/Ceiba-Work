@@ -14,7 +14,7 @@ Date of this round: November 10, 2026.
 
 ## D2 · Micro-kernel with a modular hexagonal core
 
-- **Decision:** a minimal kernel hosts plugins; the business core is split into modules (`identity`, `projects`, `issues`, `workflow`, `planning`, `search`, `notifications`, `insights`, `automation`) and each follows hexagonal architecture.
+- **Decision:** a minimal kernel hosts plugins; the business core is split into modules (`identity`, `projects`, `issues`, `workflow`, `planning`, `search`, `notifications` (a plugin since D69), `insights`, `automation`) and each follows hexagonal architecture.
 - **Why:** stories E16-1 to E16-3 ask for adding integrations without touching the core, and the system must work with different databases and modes of use. Ports isolate the domain from those changes.
 - **Consequence:** a module does not import another module's domain; they communicate through events or query ports.
 
@@ -1352,11 +1352,32 @@ Date of this round: November 10, 2026.
   - **Restoring:** `ceiba-server restore <file>`, only into an empty database. It reads the whole file before writing anything, creates the schema of the backup, loads every row in one transaction and then applies the newer migrations, so a backup from an older version is good for a newer one. The reverse is refused.
   - Each file is written with another name, synced and renamed, and only its owner can read it: it holds everything people wrote and the hashes of the passwords. It is not encrypted. It should also be copied to another machine, which is up to whoever runs the server.
 - **HTTPS and starting again by itself:** [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) puts together the image with server and interface (D62), PostgreSQL 18 and Caddy, which gets and renews the certificate and sends HTTP to HTTPS. All three have `restart: unless-stopped`, and only Caddy is reachable from outside. The server does not handle certificates itself, which would add TLS and its renewal to every deployment, also to those whose platform already does it. Render ends HTTPS and restarts the service on its own.
-- **Limits:** Render's free instance has no disk that lasts, so there the daily backups need a paid disk, or the ones of the database's provider, or `ceiba-server backup` run from another machine. Attachments (E4-6) will have to be added to the backup when they exist. In local mode the backup is still pending: its file is on the person's own computer (SQLite's online backup, `docs/architecture.md`).
+- **Limits:** Render's free instance has no disk that lasts, so there the daily backups need a paid disk, or the ones of the database's provider, or `ceiba-server backup` run from another machine. Attachments (E4-6) will have to be added to the backup when they exist. The backups of the local mode are in D70.
 - **Migration `0034_project_keys`:** creates `project_key` with the current key of each project, `deleted_project`, and `project.description`. Undoing it (`undo-migration 34`) loses the descriptions and the old keys, which stop working; the deleted projects stay deleted.
 - **Scenarios and tests:** `E2-3-borrar-proyecto.feature` and `E2-4-cambiar-proyecto.feature` (domain and use cases), `E2-4-api-cambiar-y-borrar-proyectos.feature`, `E2-4-cambiar-y-borrar-proyecto.feature` (interface), the contract of the repository on both engines, `postgres_backup.rs`, `the_daily_backup_gives_the_server_back` in `postgres_server.rs`, and the browser walk `apps/web/smoke/project-details.js`.
 - **Checked by hand (2026-12-22):** the whole `deploy/docker-compose.yml`, with an image put together from the release binary and the built interface instead of the root `Dockerfile`: it served HTTPS and redirected HTTP; with its three processes killed with `kill -9`, all three were running again and answering within eight seconds; and the steps of the README to restore a backup gave back the same accounts, issues and events, and the login worked.
 - **Discarded:** a `deleted_at` on the project, which every query would have to remember; deleting the issues for good, which would take them from the history; an undo for deleting, until someone needs it; `pg_dump` in the image, for its size and its version; backups in SQL, slower to load and harder to check.
+
+## D69 · Notifications are the first plugin, later (E9)
+
+- **Decision (product owner, 2026-12-22):** the notifications of E9 leave the core and become a plugin, and they are not part of the minimum. Whoever works alone needs none, and should not carry them on the screen. When a team needs them, they are built together with the least of the plugin system (E11: seeing which there are, turning them on and off), and they are its first user.
+- **What it changes:** `notifications` stops being a module of the core (D2). It stays as it was designed in everything else: it listens to the domain events, which are stored already, and to who watches each issue (D50). GitHub, AI and email come after, on the same base (D3).
+- **Why it fits:** nothing in the core depends on it, it needs no outside service, and it is a real case, small, to find out whether the plugin contract is right.
+- **Discarded:** keeping it in the core and hiding the bell from whoever is alone, which leaves its code and its tables to everyone; a switch of its own without a plugin system, which would be made again with the second plugin.
+
+## D70 · Backups of the desktop (E13-4)
+
+- **Decision (2026-12-22):** the desktop also backs up its data, which until now only existed in one file. This part belongs to the core: losing the data hurts whoever works alone the most.
+- **Without doing anything:** one backup each day the application is open, at startup if the last is a day old, in the folder `backups` next to the database; the newest 7 are kept. And one before a new version changes the data, of which the last is kept; if it cannot be made, the application does not touch the data and says so. The days, the names and what is kept are the server's (D68), now shared in `ceiba-wiring` (`BackupWriter`).
+- **From the menu «Backups»:** save one wherever the person wants, such as a USB drive or a synced folder; restore one; and open the folder of the automatic ones.
+- **What a backup is:** another SQLite file (`.backup.db`), whole, made with `VACUUM INTO` in one read while the application works. The copy is checked before it counts (`integrity_check`, the references and the migrations), so a damaged database never takes the place of a good backup.
+- **Restoring:** the backup is copied next to the database, checked and brought up to date there, so that a file that is no use is refused without touching anything. The application then restarts and changes it for the database before opening it, after keeping what was there as `ceiba-before-restore-…`, which is not deleted by itself. A power cut leaves the old one or the new one, never half. It does not replace a database that another window has open.
+- **If the data does not open,** the application says so and offers to restore a backup, instead of only closing. If the daily one fails, it warns once each time it is opened.
+- **Native menu and dialogs, not a screen of the interface:** choosing files belongs to the system, and it has to work when the database does not open, when there is no interface. They speak the language of the system, English or Spanish, which may not be the one chosen in the interface. It adds `sys-locale`, a small crate. On macOS the menu is added to the usual one. The window's title, which said «Tauri App», is now «Ceiba Work».
+- **Limits:** the automatic backups are on the same disk as the data, so they do not protect from losing the computer: for that one is saved elsewhere. They are not encrypted; only the person's user can read them.
+- **Tests:** `sqlite_backup.rs` (storage), `apps/desktop/tests/backups.rs` and those of `ceiba-wiring`.
+- **Checked by hand (2026-12-22):** on Linux, on a virtual screen: saving, restoring with its restart, and starting with a damaged database and recovering it. Not on macOS or Windows (CONTRIBUTING, “The desktop, by hand”).
+- **Discarded:** copying the file, which with the database open can leave half of it in the WAL; compressing it, since a file that opens on its own is easier to recover; changing the database without restarting, which would need every part of the application to let go of it.
 
 ## Undecided
 
