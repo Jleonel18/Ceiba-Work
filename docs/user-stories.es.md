@@ -4,7 +4,7 @@
 
 Copia de trabajo de las historias de usuario. **La fuente de verdad es Notion**: página [Historias de Usuario](https://app.notion.com/p/4104345fddd98036971fda297db1437b), dentro de «Jira Open Source». Si las dos difieren, manda Notion: actualiza este archivo en el mismo cambio que lo note.
 
-Última sincronización con Notion: 16 de diciembre de 2026.
+Última sincronización con Notion: 22 de diciembre de 2026.
 
 - Cita siempre el ID de la historia (`E4-3`) en ramas, commits, pull requests y escenarios.
 - La columna «Hecha» marca las historias fusionadas en `develop` con todos sus escenarios en verde.
@@ -32,6 +32,8 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 **S8 · Registros y errores**, el primer sprint después del MVP (D64): E19-1, E19-2, E19-3 y E19-4 (hechas), con los errores en el formato de la RFC 9457 y los registros con `tracing`; E19-4 entró porque sobró tiempo (D65): registros en JSON, métricas y salud.
 
 **S9 · Lo que pide el uso diario** (D68): E2-3, E2-4 y E13-4 (hechas): cambiar y borrar un proyecto, copias diarias que se pueden restaurar, y HTTPS con un servidor que vuelve a arrancar solo. El escritorio tiene sus propias copias (D70).
+
+**S10 · Plugins, poco a poco** (D71): E11-4 (hecha): las preguntas al empezar y la página «Plugins». Después, los plugins uno a uno, empezando por los avisos (E9).
 
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
@@ -187,6 +189,7 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 | E11-1 | —      | Como **quien opera el servidor** (o usuario en modo local), quiero administrar qué plug-ins tendré instalados en mi sistema para no instalar plug-ins que no necesito y que no usaré. |       |
 | E11-2 | —      | Como **quien opera el servidor** (o usuario en modo local), quiero ser capaz de desinstalar cualquier plug-in si ya no lo veo necesario para el alcance del uso de la aplicación.     |       |
 | E11-3 | —      | Como **admin del proyecto**, quiero activar y configurar en mi proyecto los plug-ins instalados.                                                                                      |       |
+| E11-4 | S10    | Como **quien instala o despliega Ceiba**, quiero que al empezar me pregunte si es para mí o para mi equipo y qué plug-ins quiero, y poder cambiarlo después, para llevar solo lo que voy a usar. | ✅     |
 
 ### E12 · Integración con GitHub
 

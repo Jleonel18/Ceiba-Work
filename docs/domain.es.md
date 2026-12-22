@@ -56,6 +56,7 @@ Tres niveles independientes:
 | Nombrar y quitar admins                                     | sí    | sí                 | no           |
 | Administrar cualquier proyecto de la organización           | sí    | sí                 | no           |
 | Configurar la IA de la organización                         | sí    | sí                 | no           |
+| Ver y elegir los plugins (E11-4)                            | sí    | sí                 | no           |
 | Transferir la propiedad y eliminar la organización          | sí    | no                 | no           |
 
 Cada organización tiene exactamente un `Owner`, que no se puede expulsar ni perder el rol salvo transfiriendo la propiedad (D22). Además del dominio, el guardado lo comprueba en su misma operación atómica: rechaza un segundo `Owner` y dar otro rol al que hay (D26).
@@ -148,6 +149,12 @@ Esta tabla está en un único sitio, `Role::allows(ProjectAction)`, con una fila
 - **`SavedFilter`** — privado o compartido con el proyecto; incluye las columnas elegidas para la vista de lista.
 - **Cambios en bloque** — aplican el mismo caso de uso que el cambio individual, tarea por tarea, y devuelven qué falló.
 - **Importación CSV** — los valores se mapean a estados, tipos y cuentas existentes; crear estados nuevos durante la importación exige `Admin`.
+
+### plugins
+
+- **`PluginChoice`** — una por organización: para qué usa Ceiba (`WorkspaceUse`: `Personal` o `Team`) y los plugins que eligió (`Selection`), con su revisión (E11-4, D71). Una organización que nunca respondió no tiene ninguna.
+- **`Selection`** — un plugin que necesita otro solo se elige con él (el correo necesita los avisos), y los de equipo no se eligen para uso personal.
+- **`Plugin`** — el catálogo: `Notifications`, `Email`, `GitHub` y `Ai`. Si está listo depende de la versión, no de la elección.
 
 ### notifications
 
@@ -407,7 +414,7 @@ classDiagram
 
 ## Eventos de dominio principales
 
-`AccountRegistered`, `OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordChanged`, `PasswordResetIssued`, `PasswordResetCompleted`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `KnownDeviceAdded`, `KnownDeviceForgotten`, `ProjectCreated`, `ProjectEdited`, `ProjectDeleted`, `MemberAdded`, `MemberRoleChanged`, `MemberRemoved`, `ProjectCodeRegenerated`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `IssueWatched`, `IssueUnwatched`, `WorklogAdded`, `AttachmentAdded`, `SprintCreated`, `SprintEdited`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
+`AccountRegistered`, `OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordChanged`, `PasswordResetIssued`, `PasswordResetCompleted`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `KnownDeviceAdded`, `KnownDeviceForgotten`, `ProjectCreated`, `ProjectEdited`, `ProjectDeleted`, `PluginsChosen`, `MemberAdded`, `MemberRoleChanged`, `MemberRemoved`, `ProjectCodeRegenerated`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `IssueWatched`, `IssueUnwatched`, `WorklogAdded`, `AttachmentAdded`, `SprintCreated`, `SprintEdited`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
 
 Los eventos de proyecto llevan actor, proyecto, momento y, si aplica, la tarea. `IssueCreated` lleva además la organización, el número y la clave de la tarea, su tipo, su título, el estado inicial y el padre si tiene, pero no la descripción (D40); su actor (`account_id`) es quien la creó y queda como informante. `ProjectCreated` lleva además la organización, la clave, el nombre, la plantilla y el idioma en que se creó (D37); su actor (`account_id`) es quien lo creó y queda como admin. `ProjectEdited` lleva la clave anterior y la clave, el nombre y la descripción nuevos, con el actor en `edited_by`; `ProjectDeleted`, la organización, la clave y el nombre que tenía, con el actor en `deleted_by` (D68). En `MemberAdded`, `MemberRoleChanged` y `MemberRemoved`, `account_id` es la cuenta afectada y el actor va en `added_by`, `changed_by` o `removed_by`, como en `MemberExpelled`; los dos primeros llevan además el papel. `MemberRoleChanged` lo emite un admin que cambia el papel de un miembro (E3-2), o la sucesión del owner. Cuando los provoca una expulsión de la organización, su actor es quien expulsó (D25). Los eventos de identidad se refieren a una cuenta: llevan `account_id` y momento, y no llevan proyecto; los que ocurren dentro de una organización (`OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordResetIssued`) llevan además `organization_id`. Ninguno lleva el código del equipo, ni el anterior ni el nuevo. En `TeamCodeRegenerated`, `account_id` es quien lo regeneró. `CommentAdded` lleva además el identificador del comentario, pero no su cuerpo (D49). `IssueWatched` y `IssueUnwatched` llevan la organización, el proyecto, la tarea y la cuenta que cambia su preferencia; esta no pertenece al historial de cambios de la tarea (D50). `SprintCreated` y `SprintEdited` llevan `event_id`, `organization_id`, `project_id`, `sprint_id`, `name`, `start_date`, `end_date`, `account_id` y `occurred_at`; `SprintEdited` lleva también `revision`. `SprintStarted` lleva esos campos y la revisión resultante. `SprintClosed` lleva además la revisión, el nombre y `move_to` (D56). Ninguno incluye el objetivo (E6-1, E6-2, E6-3, D52, D53, D56). Los consumen notificaciones, actividad e informes, automatización, tiempo real y los plugins.
 

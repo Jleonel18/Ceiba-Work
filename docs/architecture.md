@@ -78,6 +78,7 @@ crates/
     issues/               issues, comments, time, attachments, watchers, history
     workflow/             statuses, board columns, limits
     planning/             sprints, backlog, versions, roadmap
+    plugins/              what the organization uses Ceiba for and the plugins it chose (D71)
     search/               JQL, saved filters, list views, bulk changes, CSV
     insights/             activity and reports
     automation/           trigger-condition-action rules
@@ -131,7 +132,7 @@ Plugins act through the same use cases as the interface, with their own **actor*
 
 ### Installation
 
-- **Phase 1 (now):** first-party plugins are crates compiled into the binary. "Installing" means enabling them and running `install`; "uninstalling" means `uninstall` (data purge) and disabling them. They are installed per server (by the server operator, or by the user in local mode) and enabled per project (by the project admin).
+- **Phase 1 (now):** first-party plugins are crates compiled into the binary. "Installing" means enabling them and running `install`; "uninstalling" means `uninstall` (data purge) and disabling them. They are installed per server (by the server operator, or by the user in local mode) and enabled per project (by the project admin). Today the organization chooses the plugins it wants, in the first launch or in the page «Plugins» (E11-4, D71); the plugins themselves and `install` come with the first one, notifications (D69).
 - **Phase 2 (future):** dynamic loading of third-party plugins as WASM components, with the same contract. That is why the contract is serializable from day one.
 
 ## Automation (how it works and why it lives in the core)

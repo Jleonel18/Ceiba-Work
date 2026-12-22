@@ -122,8 +122,8 @@ node apps/web/smoke/local.js <carpeta para las capturas>
 
 | Prueba       | Qué recorre                                                                                                                                     |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mvp.js`     | El MVP solo por la interfaz, en español e inglés, en ordenador y teléfono; fundar y la segunda persona, solo en español y en ordenador (E13-3). |
-| `local.js`   | El modo local del escritorio: primer arranque, proyecto, tareas, sprint, arrastre, rutas solo del servidor, persistencia al reiniciar el proceso, el `X-Request-Id` de cada respuesta y un fallo forzado seguido desde la pantalla hasta los registros, en español e inglés (E13-1, D64). |
+| `mvp.js`     | El MVP solo por la interfaz, en español e inglés, en ordenador y teléfono; las preguntas para empezar (E11-4), fundar y la segunda persona, solo en español y en ordenador (E13-3). |
+| `local.js`   | El modo local del escritorio: las preguntas para empezar y el primer arranque, proyecto, tareas, sprint, arrastre, rutas solo del servidor, persistencia al reiniciar el proceso, el `X-Request-Id` de cada respuesta y un fallo forzado seguido desde la pantalla hasta los registros, en español e inglés (E13-1, D64). |
 | `cuentas.js` | Cuentas, organización, miembros y código del proyecto (E1, E3, E13-5).                                                                          |
 | `issues.js`  | Crear, mover, comentar, observar y eliminar tareas (E4).                                                                                        |
 | `board.js`   | El tablero: columnas, tarjetas arrastradas, sprints (E5-1, E5-4, E6-1).                                                                         |

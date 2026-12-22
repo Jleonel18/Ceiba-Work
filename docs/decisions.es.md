@@ -1378,6 +1378,22 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Comprobado a mano (2026-12-22):** en Linux, en una pantalla virtual: guardar, restaurar con su reinicio, y arrancar con una base dañada y recuperarla. No en macOS ni en Windows (CONTRIBUTING, «El escritorio, a mano»).
 - **Descartado:** copiar el archivo, que con la base abierta puede dejar la mitad en el WAL; comprimirla, porque un archivo que se abre solo es más fácil de recuperar; cambiar la base sin reiniciar, que obligaría a cada parte de la aplicación a soltarla.
 
+## D71 · Preguntas para empezar, y los plugins que uno quiere (E11-4)
+
+- **Decisión (2026-12-22):** la primera vez que se abre Ceiba, en un servidor nuevo o en el escritorio, pregunta antes del formulario que ya había. Primero, para qué es: **solo para mí** o **en equipo**. Después, qué plugins se quieren, en una lista para marcar. Las respuestas se guardan y se pueden cambiar cuando se quiera en la página «Plugins».
+- **Lo más corto posible:** responder la primera pregunta avanza por sí solo; la segunda se puede dejar vacía («Continuar sin plugins»), porque Ceiba funciona completa sin ninguno. Se puede volver atrás sin perder lo respondido ni lo escrito.
+- **Qué ve cada quien:** a un equipo se le ofrecen los cuatro plugins del catálogo, con los avisos ya marcados; a una sola persona, solo GitHub e IA, porque los avisos y el correo tratan de lo que hacen los demás (D69). El correo necesita los avisos: marcarlo los marca, y quitarlos lo quita. Las dos reglas las comprueba el dominio (`Selection`), no solo la pantalla.
+- **Ningún plugin está construido todavía.** La lista dice «En camino» junto a cada uno, y lo marcado se guarda, así que el plugin funciona para quien lo quería el día que llegue. `Plugin::is_ready` dice cuáles tiene una versión.
+- **En el escritorio, «en equipo»** explica que un equipo necesita un servidor, dice dónde está la guía y deja seguir para uno solo. El escritorio es siempre de una persona, así que su página no lo pregunta.
+- **Por organización, no por servidor:** la elección es de la organización, que hoy es la única de su servidor, y se guarda como todo lo demás, con su revisión (`changed_meanwhile`) y su evento (`PluginsChosen`). Instalar por servidor (E11-1) y activar por proyecto (E11-3) se construirán encima. La ven y la cambian el owner y los admins (`OrganizationAction::ManagePlugins`).
+- **Cuándo se guarda:** justo después de fundar, cuando ya hay organización en la que guardarla. Si eso falla, la persona entra igual, y un aviso la invita a elegir otra vez en «Plugins». A una organización fundada antes de esto no se la interrumpe: no ha elegido nada hasta que abra la página.
+- **API:** `GET /plugins` (el catálogo, sin sesión, porque se pide antes de que haya cuentas), y `GET` y `PUT …/organizations/{organization}/plugins` con `{use, chosen, revision}`. Códigos nuevos: `plugin_unknown`, `plugin_needs_another`, `plugin_only_for_teams` y `workspace_use_unknown`.
+- **Para añadir un plugin:** una variante en `Plugin` (`crates/modules/plugins`) que diga si está listo, para quién es y qué necesita, y su nombre y su descripción en los dos idiomas en `apps/web/src/texts.rs`. Sin migración.
+- **Límites:** «solo para mí» en un servidor solo decide qué plugins se ofrecen; no esconde los miembros ni el código del equipo, ni impide que alguien entre después.
+- **Migración `0035_plugin_choice`:** crea `plugin_choice` y `chosen_plugin`. Deshacerla solo pierde lo elegido.
+- **Escenarios y pruebas:** `E11-4-elegir-plugins.feature` (dominio y casos de uso), `E11-4-api-de-plugins.feature`, `E11-4-preguntas-y-plugins.feature` (interfaz), el contrato del repositorio en los dos motores, y los recorridos en el navegador `mvp.js` (servidor) y `local.js` (modo escritorio).
+- **Descartado:** una variable del servidor o una pregunta en la terminal, que quien usa el escritorio nunca ve; preguntar por los plugins después de entrar, cuando interrumpe; esconder los que no están construidos, porque saber cuáles se quieren ayuda a decidir cuál construir primero.
+
 ## Sin decidir
 
 - Gramática del JQL y sus palabras clave en español.

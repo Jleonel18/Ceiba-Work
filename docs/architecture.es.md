@@ -78,6 +78,7 @@ crates/
     issues/               tareas, comentarios, tiempo, adjuntos, observadores, historial
     workflow/             estados, columnas del tablero, límites
     planning/             sprints, backlog, versiones, hoja de ruta
+    plugins/              para qué usa Ceiba la organización y los plugins que eligió (D71)
     search/               JQL, filtros guardados, vistas de lista, cambios en bloque, CSV
     insights/             actividad e informes
     automation/           reglas disparador-condición-acción
@@ -131,7 +132,7 @@ Los plugins actúan a través de los mismos casos de uso que la interfaz, con un
 
 ### Instalación
 
-- **Fase 1 (ahora):** los plugins propios son crates compilados dentro del binario. «Instalar» es activarlos y ejecutar `install`; «desinstalar» es `uninstall` (purga de datos) y desactivarlos. Se instalan por servidor (quien opera el servidor, o el usuario en modo local) y se activan por proyecto (admin del proyecto).
+- **Fase 1 (ahora):** los plugins propios son crates compilados dentro del binario. «Instalar» es activarlos y ejecutar `install`; «desinstalar» es `uninstall` (purga de datos) y desactivarlos. Se instalan por servidor (quien opera el servidor, o el usuario en modo local) y se activan por proyecto (admin del proyecto). Hoy la organización elige los plugins que quiere, en el primer arranque o en la página «Plugins» (E11-4, D71); los plugins y su `install` llegan con el primero, los avisos (D69).
 - **Fase 2 (futuro):** carga dinámica de plugins de terceros como componentes WASM, con el mismo contrato. Por eso el contrato es serializable desde el primer día.
 
 ## Automatización (cómo funciona y por qué va en el núcleo)

@@ -234,6 +234,8 @@ erDiagram
   CHANGE_EVENT ||--o{ EVENT_DELIVERY : entregado
   CHANGE_EVENT ||--o{ EVENT_FAILURE : reintento
   ACCOUNT ||--o{ NOTIFICATION : recibe
+  ORGANIZATION ||--o| PLUGIN_CHOICE : responde
+  PLUGIN_CHOICE ||--o{ CHOSEN_PLUGIN : tiene
   PLUGIN_INSTALLATION ||--o{ PROJECT_PLUGIN : habilitado
   PROJECT ||--o{ PROJECT_PLUGIN : usa
   ISSUE ||--o{ EXTERNAL_LINK : vincula
@@ -343,6 +345,15 @@ erDiagram
     string reason
     timestamp read_at
   }
+  PLUGIN_CHOICE {
+    uuid organization_id PK, FK
+    string workspace_use "personal, team"
+    int revision
+  }
+  CHOSEN_PLUGIN {
+    uuid organization_id PK, FK
+    string plugin PK
+  }
   PLUGIN_INSTALLATION {
     string plugin_id PK
     string version
@@ -398,6 +409,7 @@ Notas:
 - La migración `0008_organizations` convierte los datos anteriores a las organizaciones (D22): crea una organización con el código de `INSTANCE_SETTINGS`, el admin activo más antiguo como Owner, los demás admins como Admin y los usuarios como Member, y después borra `ACCOUNT.server_role` e `INSTANCE_SETTINGS`.
 - `CHANGE_EVENT` solo admite inserciones. Sirve al historial de la tarea, a la actividad del proyecto y a los informes. Además de las columnas del diagrama lleva `payload` (JSON), con el contenido de los eventos que no son cambios de un campo, como `AccountRegistered`. Como una fila nunca se edita, su `updated_at` coincide siempre con `created_at`.
 - `EVENT_DELIVERY` dice qué suscriptor ya reaccionó a qué evento (D29). Lo pendiente para un suscriptor son los eventos de los tipos que pide sin fila suya aquí, en el orden en que ocurrieron; para buscarlos hay un índice `CHANGE_EVENT(kind, occurred_at)`. `EVENT_FAILURE` guarda, para cada evento cuya reacción falló, cuántas veces falló y cuándo toca el siguiente intento; hasta entonces no cuenta como pendiente. Se borra al entregarlo.
+- `PLUGIN_CHOICE` y `CHOSEN_PLUGIN` llegan con la migración `0035_plugin_choice` (E11-4, D71): para qué usa Ceiba la organización y los plugins que quiere. `CHOSEN_PLUGIN.plugin` es un nombre del catálogo del código, que crece sin migración. Una organización sin fila nunca respondió. `PLUGIN_INSTALLATION` y `PROJECT_PLUGIN` todavía no existen.
 - `EXTERNAL_LINK` y `EXTERNAL_IDENTITY` son genéricas para cualquier plugin; los secretos de un plugin (tokens de GitHub, API key de IA) se guardan cifrados aparte, no en `settings`.
 - Índices previstos: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id)` (creado por `0030_issue_sprint`), `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`, `NOTIFICATION(recipient_id, read_at)`.
 
