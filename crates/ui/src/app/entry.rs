@@ -247,6 +247,8 @@ impl App {
                     _ => form.notice = Some(EntryNotice::Failed(error.failure())),
                 }
                 if code == "registration_closed" {
+                    // The answers were for an organization of their own.
+                    self.answers = None;
                     // Someone founded it meanwhile: the notice's links lead
                     // to signing in now, without reloading.
                     self.founded = Some(true);

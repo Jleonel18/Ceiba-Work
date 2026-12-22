@@ -9,9 +9,9 @@ use ceiba_ui::gateway::{
     AccountId, Gateway, GatewayError, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
     IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccount, NewOrganization,
     NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId, OrganizationMember,
-    OrganizationRole, ProjectEdit, ProjectId, ProjectMembership, ProjectRole, ProjectSummary,
-    ProjectTemplate, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit,
-    SprintState,
+    OrganizationRole, PluginChoice, PluginInfo, ProjectEdit, ProjectId, ProjectMembership,
+    ProjectRole, ProjectSummary, ProjectTemplate, ServerInfo, SessionId, SessionInfo,
+    SessionStatus, Sprint, SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement,
@@ -32,6 +32,9 @@ pub enum Call {
     Found,
     OpenWorkspace,
     Register,
+    PluginCatalogue,
+    PluginChoice,
+    ChoosePlugins,
     CompleteReset,
     LogIn,
     LogOut,
@@ -173,6 +176,8 @@ pub struct FakeServer {
     pub local: Cell<bool>,
     /// The local account, once the workspace has been opened.
     pub local_account: RefCell<Option<String>>,
+    /// What the organization chose (E11-4).
+    pub plugins: RefCell<ceiba_ui::gateway::PluginChoice>,
     pub organizations: RefCell<BTreeMap<String, OrganizationId>>,
     pub team_codes: RefCell<BTreeMap<String, String>>,
     pub accounts: RefCell<BTreeMap<String, FakeAccount>>,
@@ -616,6 +621,50 @@ impl Gateway for FakeServer {
             account.role = OrganizationRole::Owner;
         });
         Ok(())
+    }
+
+    async fn plugin_catalogue(&self) -> Result<Vec<PluginInfo>, GatewayError> {
+        self.enter(Call::PluginCatalogue)?;
+        let plugin = |id: &str, for_teams, suggested_to_teams, needs: Option<&str>| PluginInfo {
+            id: id.to_owned(),
+            ready: false,
+            for_teams,
+            suggested_to_teams,
+            needs: needs.map(str::to_owned),
+        };
+        Ok(vec![
+            plugin("notifications", true, true, None),
+            plugin("email", true, false, Some("notifications")),
+            plugin("github", false, false, None),
+            plugin("ai", false, false, None),
+        ])
+    }
+
+    async fn plugin_choice(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<PluginChoice, GatewayError> {
+        self.enter(Call::PluginChoice)?;
+        self.managing(organization)?;
+        Ok(self.plugins.borrow().clone())
+    }
+
+    async fn choose_plugins(
+        &self,
+        organization: &OrganizationId,
+        choice: &PluginChoice,
+    ) -> Result<PluginChoice, GatewayError> {
+        self.enter(Call::ChoosePlugins)?;
+        self.managing(organization)?;
+        let mut stored = self.plugins.borrow_mut();
+        if stored.revision != choice.revision {
+            return Err(Self::code("changed_meanwhile"));
+        }
+        *stored = PluginChoice {
+            revision: choice.revision + 1,
+            ..choice.clone()
+        };
+        Ok(stored.clone())
     }
 
     async fn register(&self, account: &NewAccount) -> Result<(), GatewayError> {

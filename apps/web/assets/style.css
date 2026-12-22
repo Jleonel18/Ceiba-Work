@@ -2821,3 +2821,158 @@ dialog.issue-panel .dlg-body {
   display: grid;
   gap: 8px;
 }
+
+/* ---------- the questions of the first launch and «Plugins» (E11-4) ---------- */
+.login .top button.back {
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+.login .questions {
+  max-width: 480px;
+}
+.questions h1:focus {
+  outline: none;
+}
+.choices {
+  display: grid;
+  gap: 12px;
+}
+.choice {
+  width: 100%;
+  border: 0;
+  border-radius: 10px;
+  padding: 20px;
+  background: var(--white);
+  box-shadow: 0 0 0 1px var(--rule);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  transition: box-shadow 0.15s ease-out;
+}
+.choice:hover {
+  box-shadow: 0 0 0 1px var(--ink);
+}
+.choice[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--ink);
+}
+.choice svg {
+  flex: none;
+  color: var(--ink-2);
+}
+.choice b,
+.plugin b {
+  display: block;
+  font-weight: 600;
+}
+.choice b {
+  font-size: 16px;
+}
+.choice span span,
+.plugin .what {
+  color: var(--ink-2);
+  font-size: 14px;
+  text-wrap: pretty;
+}
+.plugins {
+  list-style: none;
+  padding: 0;
+  border-radius: 12px;
+  background: var(--white);
+  box-shadow: 0 0 0 1px var(--rule);
+}
+.plugins li + li {
+  border-top: 1px solid var(--rule-soft);
+}
+.plugin {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 4px 14px;
+  align-items: start;
+  padding: 16px 20px;
+  cursor: pointer;
+}
+.plugin input {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--ink);
+  cursor: inherit;
+}
+.plugin .coming {
+  font-size: 13px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.plugins-note {
+  font-size: 13px;
+  color: var(--ink-2);
+  margin: 12px 0 24px;
+  text-wrap: pretty;
+}
+.server-guide {
+  margin-bottom: 24px;
+  color: var(--ink-2);
+}
+.server-guide code {
+  display: block;
+  margin-top: 6px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.plugins-page section {
+  margin-top: 32px;
+}
+.plugins-page h2 {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin-bottom: 16px;
+}
+.plugins-page .choices {
+  grid-template-columns: 1fr 1fr;
+}
+.btn.go.idle {
+  cursor: default;
+}
+@media (max-width: 900px) {
+  /* three tabs fit a phone; on a narrower one they scroll by themselves */
+  .bar {
+    gap: 6px;
+  }
+  .tabs {
+    min-width: 0;
+    gap: 0;
+    padding: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tabs a {
+    padding: 8px;
+    font-size: 14px;
+  }
+  .bar .who {
+    padding-left: 4px;
+    gap: 8px;
+  }
+  .plugins-page .choices {
+    grid-template-columns: 1fr;
+  }
+  .plugin {
+    padding: 14px 16px;
+  }
+  .plugins-page .btn.go {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .choice {
+    transition: none;
+  }
+}

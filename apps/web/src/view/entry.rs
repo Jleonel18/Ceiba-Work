@@ -2,6 +2,7 @@
 //! the login: `docs/mockups/fundar-organizacion.html`, `registro.html` and
 //! `codigo-un-solo-uso.html`.
 
+use ceiba_ui::gateway::WorkspaceUse;
 use ceiba_ui::screens::entry::{EntryField, EntryKind, EntryNotice};
 use ceiba_ui::{Msg, Route};
 use leptos::ev;
@@ -189,6 +190,8 @@ pub fn EntryScreen() -> impl IntoView {
     let kind = store
         .entry(|form| Some(form.kind()))
         .unwrap_or(EntryKind::Setup);
+    // Who answered that it is only for them has no team to invite.
+    let alone = store.peek(|app| app.setup_use()) == Some(WorkspaceUse::Personal);
     let sending = move || store.entry(|form| form.is_sending());
     // Only a change of `done` rebuilds the form: a keystroke must keep
     // the focus and the shown password where they are.
@@ -198,8 +201,12 @@ pub fn EntryScreen() -> impl IntoView {
         store.send(Msg::EntrySubmitted);
     };
     let top = match kind {
-        EntryKind::Setup => ().into_any(),
-        EntryKind::Workspace => ().into_any(),
+        EntryKind::Setup | EntryKind::Workspace => (move || {
+            store
+                .with(|app| app.can_go_back())
+                .then(|| view! { <BackButton/> })
+        })
+        .into_any(),
         EntryKind::Register => view! {
             <span>{move || t().have_account}</span>
             <a href="/login" on:click=go(Route::Login)>{move || t().sign_in_title}</a>
@@ -260,20 +267,7 @@ pub fn EntryScreen() -> impl IntoView {
         })
     };
     view! {
-        <main class="login">
-            <section class="visual">
-                <Ceiba/>
-                <div class="brand light"><span class="mark"><i></i></span>"Ceiba Work"</div>
-                <div class="caption">
-                    <p class="headline">{move || t().headline}</p>
-                    <p>{move || t().tagline}</p>
-                </div>
-            </section>
-            <section class="side">
-                <div class="top">
-                    <span class="brand narrow"><span class="mark"><i></i></span>"Ceiba Work"</span>
-                    {top}
-                </div>
+        <Split top=top>
                 {move || if done.get() {
                     view! {
                         <div class="form">
@@ -292,7 +286,7 @@ pub fn EntryScreen() -> impl IntoView {
                             <h1>{heading}</h1>
                             <p class="sub">{sub.clone()}</p>
                             {kind.fields().iter().map(|field| view! { <Field kind=kind field=*field/> }).collect_view()}
-                            {(kind == EntryKind::Setup).then(|| view! {
+                            {(kind == EntryKind::Setup && !alone).then(|| view! {
                                 <p class="owner-note"><i class="dot sm admin"></i><span>{move || t().owner_note}</span></p>
                             })}
                             {notice}
@@ -304,8 +298,50 @@ pub fn EntryScreen() -> impl IntoView {
                     }
                     .into_any()
                 }}
+        </Split>
+    }
+}
+
+/// The two halves of every entry screen: the illustration, and what the
+/// person answers or fills in.
+#[component]
+pub fn Split(
+    /// What goes above, at the right.
+    top: AnyView,
+    children: Children,
+) -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let host = store.peek(|app| app.host().to_owned());
+    view! {
+        <main class="login">
+            <section class="visual">
+                <Ceiba/>
+                <div class="brand light"><span class="mark"><i></i></span>"Ceiba Work"</div>
+                <div class="caption">
+                    <p class="headline">{move || t().headline}</p>
+                    <p>{move || t().tagline}</p>
+                </div>
+            </section>
+            <section class="side">
+                <div class="top">
+                    <span class="brand narrow"><span class="mark"><i></i></span>"Ceiba Work"</span>
+                    {top}
+                </div>
+                {children()}
                 <div class="server"><span><i></i>{host}</span><LanguageSwitch/></div>
             </section>
         </main>
+    }
+}
+
+/// «Atrás», in the questions and in the form after them.
+#[component]
+pub fn BackButton() -> impl IntoView {
+    let store = store();
+    view! {
+        <button class="back" type="button" on:click=move |_| store.send(Msg::SetupBackPressed)>
+            {move || store.texts().plugins.back}
+        </button>
     }
 }

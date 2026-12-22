@@ -46,5 +46,7 @@ mod throttle;
 mod wire;
 
 pub use config::{HttpConfig, InvalidMetricsToken, MIN_METRICS_TOKEN_LENGTH, MetricsToken};
-pub use ports::{IdentityPorts, IssuePorts, PlanningPorts, ProjectPorts, WorkflowPorts};
+pub use ports::{
+    IdentityPorts, IssuePorts, PlanningPorts, PluginPorts, ProjectPorts, WorkflowPorts,
+};
 pub use routes::{API_PREFIX, router};

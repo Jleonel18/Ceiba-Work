@@ -7,15 +7,16 @@ mod entry;
 mod issues;
 mod members;
 mod organization;
+mod plugins;
 mod sprints;
 
 use crate::gateway::{
     AccountId, BoardIssue, Failure, GatewayError, IssueComment, IssueEdit, IssueHistoryPage,
     IssueId, IssueType, IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccount,
     NewIssue, NewOrganization, NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId,
-    OrganizationMember, Placement, Priority, ProjectEdit, ProjectId, ProjectMembership,
-    ProjectRole, ProjectSummary, RequestId, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit,
-    StatusGroup, StatusId, Workflow, WorkflowChange,
+    OrganizationMember, Placement, PluginChoice, PluginInfo, Priority, ProjectEdit, ProjectId,
+    ProjectMembership, ProjectRole, ProjectSummary, RequestId, ServerInfo, SessionId, SessionInfo,
+    Sprint, SprintEdit, StatusGroup, StatusId, Workflow, WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -25,6 +26,7 @@ use crate::screens::entry::{EntryField, EntryForm, EntryKind, EntryNotice};
 use crate::screens::join::{JoinDialog, JoinNotice};
 use crate::screens::login::{LoginField, LoginForm, LoginNotice};
 use crate::screens::organization::{CopyTarget, MemberFilter, OrganizationPage};
+use crate::screens::plugins::{PluginsPage, Questions};
 use crate::screens::project::{ProjectDialog, ProjectPage, ProjectView};
 use crate::screens::projects::{Dialog, ListStatus, ProjectList, RoleFilter};
 use crate::screens::sprints::SprintFormError;
@@ -52,6 +54,8 @@ pub enum Route {
     Account,
     /// The tab «Organización» (E1-5 to E1-8).
     Organization,
+    /// The tab «Plugins» (E11-4).
+    Plugins,
 }
 
 impl Route {
@@ -92,12 +96,15 @@ pub enum Screen {
     /// Finding out whether this browser has a session.
     Starting,
     Login(LoginForm),
+    /// The questions before founding or opening the workspace (E11-4).
+    Questions(Box<Questions>),
     /// Found, sign up or a one-time code (D36).
     Entry(EntryForm),
     Projects(ProjectList),
     Project(ProjectView),
     Account(AccountPage),
     Organization(Box<OrganizationPage>),
+    Plugins(Box<PluginsPage>),
     /// Signed in, but expelled from the only organization (E1-7, D32).
     NotInOrganization {
         organization: String,
@@ -119,6 +126,15 @@ pub enum Msg {
     // Found, sign up, one-time code (E1-1, E1-2, E1-6).
     EntryChanged(EntryField, String),
     EntrySubmitted,
+
+    // The questions of the first launch and the page «Plugins» (E11-4).
+    UseChosen(WorkspaceUse),
+    PluginToggled(String),
+    QuestionsAnswered,
+    /// «Atrás» in the questions and in the form after them.
+    SetupBackPressed,
+    RetryPluginsPressed,
+    SavePluginsPressed,
 
     // The person's menu (E1-3).
     LogOutPressed,
@@ -285,6 +301,12 @@ pub enum Msg {
     ServerLoaded(Result<ServerInfo, GatewayError>),
     Founded(Ticket, Result<(), GatewayError>),
     WorkspaceOpened(Ticket, Result<(), GatewayError>),
+    CatalogueLoaded(Ticket, Result<Vec<PluginInfo>, GatewayError>),
+    PluginsLoaded(
+        Ticket,
+        Result<(Vec<PluginInfo>, PluginChoice), GatewayError>,
+    ),
+    PluginsSaved(Ticket, Result<PluginChoice, GatewayError>),
     Registered(Ticket, Result<(), GatewayError>),
     PasswordReset(Ticket, Result<(), GatewayError>),
     LoggedOut(Ticket, Result<(), GatewayError>),
@@ -379,6 +401,9 @@ pub enum Command {
     LoadServer,
     Found(Ticket, NewOrganization),
     OpenWorkspace(Ticket, NewWorkspace),
+    LoadCatalogue(Ticket),
+    LoadPlugins(Ticket, OrganizationId),
+    SavePlugins(Ticket, OrganizationId, PluginChoice),
     Register(Ticket, NewAccount),
     CompletePasswordReset {
         ticket: Ticket,
@@ -493,6 +518,10 @@ pub struct App {
     mode: Option<Mode>,
     /// Local mode: whether the workspace is open.
     workspace_open: bool,
+    /// What was answered at the beginning (E11-4), until it is saved.
+    answers: Option<Questions>,
+    saving_answers: Option<Ticket>,
+    answers_not_saved: bool,
     /// The server did not confirm the sign-out: the session is still open.
     sign_out_failed: bool,
     /// The code of a failure of the system last copied (E19-3), for its
@@ -558,6 +587,9 @@ impl App {
             founded: None,
             mode: None,
             workspace_open: false,
+            answers: None,
+            saving_answers: None,
+            answers_not_saved: false,
             sign_out_failed: false,
             copied_failure: None,
             signing_out: None,
@@ -716,6 +748,7 @@ impl App {
             Msg::Navigate(route) => {
                 let route = self.allowed(route);
                 self.sign_out_failed = false;
+                self.answers_not_saved = false;
                 if let Some(commands) = self.switch_tab(&route) {
                     self.route = route;
                     return commands;
@@ -737,6 +770,15 @@ impl App {
                 self.account_created(ticket, answer)
             }
             Msg::WorkspaceOpened(ticket, answer) => self.workspace_opened(ticket, answer),
+            Msg::UseChosen(workspace_use) => self.use_chosen(workspace_use),
+            Msg::PluginToggled(id) => self.plugin_toggled(&id),
+            Msg::QuestionsAnswered => self.questions_answered(),
+            Msg::SetupBackPressed => self.setup_back(),
+            Msg::RetryPluginsPressed => self.retry_plugins(),
+            Msg::SavePluginsPressed => self.save_plugins(),
+            Msg::CatalogueLoaded(ticket, answer) => self.catalogue_loaded(ticket, answer),
+            Msg::PluginsLoaded(ticket, answer) => self.plugins_loaded(ticket, answer),
+            Msg::PluginsSaved(ticket, answer) => self.plugins_saved(ticket, answer),
             Msg::PasswordReset(ticket, answer) => self.password_reset(ticket, answer),
             Msg::LogOutPressed => self.log_out(),
             Msg::LoggedOut(ticket, answer) => self.signed_out(ticket, answer),
@@ -1141,10 +1183,7 @@ impl App {
         // Local mode without its workspace: only the first launch (D63).
         if self.is_local() && !self.workspace_open {
             self.route = Route::Setup;
-            if !matches!(&self.screen, Screen::Entry(form) if form.kind == EntryKind::Workspace) {
-                self.screen = Screen::Entry(EntryForm::new(EntryKind::Workspace));
-            }
-            return Vec::new();
+            return self.show_questions(EntryKind::Workspace);
         }
         self.route = self.allowed(self.route.clone());
         // Local mode with its workspace open: nobody signs in, the local
@@ -1162,10 +1201,7 @@ impl App {
         // A new server only has the screen to found it (D36).
         if self.founded == Some(false) {
             self.route = Route::Setup;
-            if !matches!(&self.screen, Screen::Entry(form) if form.kind == EntryKind::Setup) {
-                self.screen = Screen::Entry(EntryForm::new(EntryKind::Setup));
-            }
-            return Vec::new();
+            return self.show_questions(EntryKind::Setup);
         }
         let Some(session) = &self.session else {
             match self.screen {
@@ -1186,6 +1222,7 @@ impl App {
             return Vec::new();
         };
         let organization = session.organization.id.clone();
+        let role = session.organization.role;
         match self.route.clone() {
             // Signed in already: the entry screens lead to the projects.
             Route::Login | Route::Setup | Route::Register | Route::PasswordReset => {
@@ -1220,9 +1257,17 @@ impl App {
             }
             Route::Organization => {
                 let me = session.username.clone();
-                let role = session.organization.role;
                 self.screen = Screen::Organization(Box::new(OrganizationPage::new(me, role)));
                 self.load_organization()
+            }
+            Route::Plugins if role.manages_plugins() => {
+                self.screen = Screen::Plugins(Box::default());
+                self.load_plugins()
+            }
+            // Only for who manages the organization.
+            Route::Plugins => {
+                self.route = Route::Projects;
+                self.enter()
             }
         }
     }
@@ -1468,6 +1513,7 @@ impl App {
             organization,
         });
         let mut commands = vec![load_last];
+        commands.extend(self.save_answers());
         commands.extend(self.enter());
         // The first question of the mode failed: asked again, so a desktop
         // does not stay with the screens of a server (D63).
@@ -2349,10 +2395,13 @@ mod tests {
         }
     }
 
-    /// The first launch of a desktop, with the two fields filled in.
+    /// The first launch of a desktop, with its questions answered (E11-4) and
+    /// the two fields filled in.
     fn first_launch() -> App {
         let (mut app, _) = App::start("ceiba.localhost", Route::Projects, Language::Spanish);
         app.update(Msg::ServerLoaded(Ok(local(false))));
+        app.update(Msg::UseChosen(WorkspaceUse::Personal));
+        app.update(Msg::QuestionsAnswered);
         app.update(Msg::EntryChanged(
             EntryField::OrganizationName,
             "Mi taller".to_owned(),

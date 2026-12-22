@@ -97,13 +97,15 @@ async fn an_upgrade_backs_up_first_and_keeps_only_the_last_one() {
         .backups()
         .join("ceiba-before-upgrade-20250101T000000Z.backup.db");
     fs::write(&old, "").unwrap();
-    // As the release before 0034 left it.
+    // As the release before 0035 left it.
     run(
         &database,
-        include_str!("../../../crates/adapters/storage-sql/rollbacks/sqlite/0034_project_keys.sql"),
+        include_str!(
+            "../../../crates/adapters/storage-sql/rollbacks/sqlite/0035_plugin_choice.sql"
+        ),
     )
     .await;
-    run(&database, "DELETE FROM _sqlx_migrations WHERE version = 34").await;
+    run(&database, "DELETE FROM _sqlx_migrations WHERE version = 35").await;
 
     workspace.open().await.unwrap().close().await;
     let kept = names(&workspace);

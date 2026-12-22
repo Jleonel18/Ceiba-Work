@@ -11,6 +11,7 @@ use ceiba_kernel::{Clock, IdGenerator, StorageHealth, WriteBudget};
 use ceiba_planning::application::ports::{
     EventPublisher as PlanningEventPublisher, ProjectAccess as PlanningAccess, SprintRepository,
 };
+use ceiba_plugins::application::ports::{PluginAccess, PluginChoiceRepository};
 use ceiba_projects::application::ports::{
     EventPublisher as ProjectEventPublisher, OrganizationAccess, ProjectCodeGenerator,
     ProjectRepository,
@@ -147,4 +148,14 @@ pub trait PlanningPorts: IssuePorts {
     fn sprints(&self) -> &Self::Sprints;
     fn planning_access(&self) -> &Self::PlanningAccess;
     fn planning_events(&self) -> &Self::PlanningEvents;
+}
+
+/// The implementations of the ports of the plugins module (E11-4), on top
+/// of [`PlanningPorts`].
+pub trait PluginPorts: PlanningPorts {
+    type PluginChoices: PluginChoiceRepository + Send + Sync;
+    type PluginAccess: PluginAccess + Send + Sync;
+
+    fn plugin_choices(&self) -> &Self::PluginChoices;
+    fn plugin_access(&self) -> &Self::PluginAccess;
 }

@@ -30,6 +30,7 @@ use ceiba_issues::testing::issue_repository_contract as issue_contract;
 use ceiba_kernel::testing::write_budget_contract;
 use ceiba_kernel::{Id, StorageHealth, Timestamp};
 use ceiba_planning::testing::sprint_repository_contract as sprint_contract;
+use ceiba_plugins::testing::plugin_choice_repository_contract as plugin_contract;
 use ceiba_projects::domain as projects;
 use ceiba_projects::testing::project_repository_contract as project_contract;
 use ceiba_storage_sql::postgres::PostgresStorage;
@@ -4153,5 +4154,28 @@ async fn reset_codes_that_ended_long_ago_are_forgotten() {
         &database.storage.organizations(),
     )
     .await;
+    database.drop().await;
+}
+
+// The choice of plugins (E11-4).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plugin_choices_are_saved_one_after_the_other() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let (organization, _) = database.organization_with_member()().await;
+    let expected = plugin_contract::choices_are_saved_one_after_the_other(
+        &database.storage.plugin_choices(),
+        ceiba_plugins::domain::OrganizationId::new(organization.as_id()),
+        || ceiba_kernel::Id::new_v7(ceiba_kernel::Timestamp::UNIX_EPOCH),
+        ceiba_kernel::Timestamp::UNIX_EPOCH,
+    )
+    .await;
+    let mut stored = database.stored_event_ids()().await;
+    stored.sort();
+    let mut expected = expected;
+    expected.sort();
+    assert_eq!(stored, expected);
     database.drop().await;
 }

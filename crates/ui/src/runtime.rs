@@ -21,6 +21,22 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::OpenWorkspace(ticket, workspace) => {
             Msg::WorkspaceOpened(ticket, gateway.open_workspace(&workspace).await)
         }
+        Command::LoadCatalogue(ticket) => {
+            Msg::CatalogueLoaded(ticket, gateway.plugin_catalogue().await)
+        }
+        Command::LoadPlugins(ticket, organization) => {
+            let answer = match gateway.plugin_catalogue().await {
+                Ok(catalogue) => gateway
+                    .plugin_choice(&organization)
+                    .await
+                    .map(|choice| (catalogue, choice)),
+                Err(error) => Err(error),
+            };
+            Msg::PluginsLoaded(ticket, answer)
+        }
+        Command::SavePlugins(ticket, organization, choice) => {
+            Msg::PluginsSaved(ticket, gateway.choose_plugins(&organization, &choice).await)
+        }
         Command::Register(ticket, account) => {
             Msg::Registered(ticket, gateway.register(&account).await)
         }

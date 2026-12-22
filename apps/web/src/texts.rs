@@ -43,6 +43,59 @@ pub struct FailureTexts {
     pub code: &'static str,
 }
 
+/// The questions of the first launch and the page «Plugins» (E11-4, D71).
+#[derive(Debug)]
+pub struct PluginTexts {
+    pub title: &'static str,
+    pub lead: &'static str,
+    pub back: &'static str,
+    /// The first question, and the same one asked later in the page.
+    pub use_title: &'static str,
+    pub use_sub: &'static str,
+    pub use_now: &'static str,
+    /// Each answer, with what it means.
+    pub personal: Notice,
+    pub team: Notice,
+    pub choose_title: &'static str,
+    pub choose_sub: &'static str,
+    pub choose: &'static str,
+    /// Of a plugin this version does not have yet.
+    pub coming: &'static str,
+    pub coming_note: &'static str,
+    pub go_on: &'static str,
+    pub go_on_without: &'static str,
+    pub save: &'static str,
+    pub saving: &'static str,
+    pub saved: Notice,
+    pub changed_meanwhile: Notice,
+    pub load_failed: Notice,
+    pub answers_not_saved: Notice,
+    /// On the desktop: a team needs a server.
+    pub server_title: &'static str,
+    pub server_sub: &'static str,
+    pub server_guide: &'static str,
+    pub stay_personal: &'static str,
+    // The name of each plugin and what it does.
+    pub notifications: Notice,
+    pub email: Notice,
+    pub github: Notice,
+    pub ai: Notice,
+}
+
+impl PluginTexts {
+    /// The words of a plugin; one the interface does not know goes by its
+    /// identifier.
+    pub fn plugin(&self, id: &str) -> Option<Notice> {
+        match id {
+            "notifications" => Some(self.notifications),
+            "email" => Some(self.email),
+            "github" => Some(self.github),
+            "ai" => Some(self.ai),
+            _ => None,
+        }
+    }
+}
+
 /// Every word of the interface, in one language.
 #[derive(Debug)]
 pub struct Texts {
@@ -79,6 +132,7 @@ pub struct Texts {
     /// What went wrong, by its kind, where the screen has no words of its
     /// own for the error (E19-3).
     pub failures: FailureTexts,
+    pub plugins: PluginTexts,
 
     /// Expelled from the only organization: around its name, and the rest.
     pub expelled: Around,
@@ -843,6 +897,67 @@ static SPANISH: Texts = Texts {
         title: "No pudimos hablar con el servidor.",
         detail: "Vuelve a intentarlo en unos segundos.",
     },
+    plugins: PluginTexts {
+        title: "Plugins",
+        lead: "Ceiba funciona completa sin ninguno. Añade solo lo que vayas a usar.",
+        back: "← Atrás",
+        use_title: "¿Cómo vas a usar Ceiba?",
+        use_sub: "Dos preguntas y listo. Podrás cambiarlo cuando quieras.",
+        use_now: "¿Cómo usas Ceiba?",
+        personal: Notice {
+            title: "Solo para mí",
+            detail: "Tus proyectos y tareas, sin nada de más.",
+        },
+        team: Notice {
+            title: "En equipo",
+            detail: "Varias personas en un servidor tuyo.",
+        },
+        choose_title: "¿Qué quieres añadir?",
+        choose_sub: "Los proyectos, el tablero y los sprints ya vienen incluidos. Marca solo lo que te haga falta.",
+        choose: "Qué quieres añadir",
+        coming: "En camino",
+        coming_note: "Los que dicen «En camino» todavía no están hechos. Si los marcas, se activarán solos cuando lleguen.",
+        go_on: "Continuar",
+        go_on_without: "Continuar sin plugins",
+        save: "Guardar",
+        saving: "Guardando…",
+        saved: Notice {
+            title: "Guardado.",
+            detail: "Los plugins marcados funcionarán en cuanto estén disponibles.",
+        },
+        changed_meanwhile: Notice {
+            title: "Alguien cambió los plugins mientras tanto.",
+            detail: "Volvimos a cargarlos; revisa tu elección y guárdala otra vez.",
+        },
+        load_failed: Notice {
+            title: "No pudimos leer la lista de plugins.",
+            detail: "Inténtalo otra vez; también puedes elegirlos más tarde.",
+        },
+        answers_not_saved: Notice {
+            title: "No pudimos guardar los plugins que elegiste.",
+            detail: "Todo lo demás está listo. Elígelos otra vez en la pestaña «Plugins».",
+        },
+        server_title: "Un equipo necesita un servidor",
+        server_sub: "Esta aplicación guarda todo en tu computadora y es para una sola persona. Para trabajar con más gente, instala Ceiba en un servidor tuyo: cada quien entrará desde su navegador.",
+        server_guide: "La guía de despliegue está en:",
+        stay_personal: "Seguir solo para mí",
+        notifications: Notice {
+            title: "Avisos",
+            detail: "Una campana que te dice cuando te asignan, te mencionan o cambia algo que sigues.",
+        },
+        email: Notice {
+            title: "Correo",
+            detail: "Los mismos avisos, también por correo. Necesita los avisos.",
+        },
+        github: Notice {
+            title: "GitHub",
+            detail: "Las ramas, commits y pull requests de cada tarea, a la vista en ella.",
+        },
+        ai: Notice {
+            title: "Asistente de IA",
+            detail: "Resume tareas y sprints, y responde preguntas sobre tus proyectos.",
+        },
+    },
     failures: FailureTexts {
         invalid: Notice {
             title: "Hay un dato que no es válido.",
@@ -967,11 +1082,11 @@ static SPANISH: Texts = Texts {
         detail: "Puede que no exista o que ya no seas miembro.",
     },
     setup_title: "Poner en marcha Ceiba",
-    workspace_title: "Empieza a trabajar en este equipo",
-    workspace_sub: "Tus proyectos se guardan solo en este equipo. No hace falta cuenta ni contraseña.",
+    workspace_title: "Empieza a trabajar en esta computadora",
+    workspace_sub: "Tus proyectos se guardan solo en esta computadora. No hace falta cuenta ni contraseña.",
     setup_sub: (
         "Este servidor, ",
-        ", todavía no tiene organización. Crea la de tu equipo y tu cuenta.",
+        ", todavía no tiene organización. Ponle nombre a la tuya y crea tu cuenta.",
     ),
     organization_name: "Nombre de la organización",
     organization_placeholder: "por ejemplo, Taller Norte",
@@ -1630,6 +1745,67 @@ static ENGLISH: Texts = Texts {
     unexpected: Notice {
         title: "We couldn't reach the server.",
         detail: "Try again in a few seconds.",
+    },
+    plugins: PluginTexts {
+        title: "Plugins",
+        lead: "Ceiba works in full without any of them. Add only what you will use.",
+        back: "← Back",
+        use_title: "How will you use Ceiba?",
+        use_sub: "Two questions and you are set. You can change this whenever you want.",
+        use_now: "How do you use Ceiba?",
+        personal: Notice {
+            title: "Just me",
+            detail: "Your projects and issues, with nothing extra.",
+        },
+        team: Notice {
+            title: "With a team",
+            detail: "Several people on a server of yours.",
+        },
+        choose_title: "What do you want to add?",
+        choose_sub: "Projects, the board and sprints are already included. Tick only what you need.",
+        choose: "What you want to add",
+        coming: "On its way",
+        coming_note: "The ones marked “On its way” are not built yet. If you tick them, they will turn on by themselves when they arrive.",
+        go_on: "Continue",
+        go_on_without: "Continue without plugins",
+        save: "Save",
+        saving: "Saving…",
+        saved: Notice {
+            title: "Saved.",
+            detail: "The plugins you ticked will work as soon as they are available.",
+        },
+        changed_meanwhile: Notice {
+            title: "Someone changed the plugins meanwhile.",
+            detail: "We loaded them again; check your choice and save it once more.",
+        },
+        load_failed: Notice {
+            title: "We could not read the list of plugins.",
+            detail: "Try again; you can also choose them later.",
+        },
+        answers_not_saved: Notice {
+            title: "We could not save the plugins you chose.",
+            detail: "Everything else is ready. Choose them again in the “Plugins” tab.",
+        },
+        server_title: "A team needs a server",
+        server_sub: "This app keeps everything on this computer and is for one person. To work with more people, install Ceiba on a server of yours and everyone signs in from the browser.",
+        server_guide: "The deployment guide is at:",
+        stay_personal: "Continue just for me",
+        notifications: Notice {
+            title: "Notifications",
+            detail: "A bell that tells you when you are assigned, mentioned, or something you watch changes.",
+        },
+        email: Notice {
+            title: "Email",
+            detail: "The same notifications, also by email. Needs notifications.",
+        },
+        github: Notice {
+            title: "GitHub",
+            detail: "The branches, commits and pull requests of each issue, shown on it.",
+        },
+        ai: Notice {
+            title: "AI assistant",
+            detail: "Sums up issues and sprints, and answers questions about your projects.",
+        },
     },
     failures: FailureTexts {
         invalid: Notice {

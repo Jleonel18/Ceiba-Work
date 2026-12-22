@@ -11,11 +11,12 @@ Característica: La interfaz en modo local
   Escenario: En modo local sin abrir, cualquier dirección lleva al primer arranque
     Dado un escritorio en modo local sin abrir
     Cuando abre Mis proyectos
-    Entonces ve la pantalla del primer arranque
+    Entonces ve la pregunta de cómo usará Ceiba
 
   Escenario: Abrir el espacio lleva a Mis proyectos sin iniciar sesión
     Dado un escritorio en modo local sin abrir
     Cuando abre Mis proyectos
+    Y responde que usará Ceiba solo para sí, sin plugins
     Y escribe la organización "Mi taller" y el usuario "ana" en el primer arranque
     Y pulsa «Empezar»
     Entonces ve Mis proyectos
@@ -24,6 +25,7 @@ Característica: La interfaz en modo local
   Escenario: Un nombre de usuario no válido se marca en su campo
     Dado un escritorio en modo local sin abrir
     Cuando abre Mis proyectos
+    Y responde que usará Ceiba solo para sí, sin plugins
     Y escribe la organización "Mi taller" y el usuario "a" en el primer arranque
     Y pulsa «Empezar»
     Entonces el campo «Nombre de usuario» muestra el error "username_too_short"
@@ -32,6 +34,7 @@ Característica: La interfaz en modo local
     Dado un escritorio en modo local sin abrir
     Y que otra ventana abre el espacio como "ana" mientras tanto
     Cuando abre Mis proyectos
+    Y responde que usará Ceiba solo para sí, sin plugins
     Y escribe la organización "Mi taller" y el usuario "ana" en el primer arranque
     Y pulsa «Empezar»
     Entonces ve Mis proyectos

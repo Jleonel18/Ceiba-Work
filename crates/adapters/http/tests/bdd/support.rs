@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use ceiba_http::{IdentityPorts, IssuePorts, PlanningPorts, ProjectPorts, WorkflowPorts};
+use ceiba_http::{
+    IdentityPorts, IssuePorts, PlanningPorts, PluginPorts, ProjectPorts, WorkflowPorts,
+};
 use ceiba_identity::application::ports::{
     AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SecurityError, StorageError,
     TeamCodeGenerator,
@@ -32,6 +34,7 @@ use ceiba_issues::domain::IssueEvent;
 use ceiba_issues::testing::InMemoryIssueRepository;
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
 use ceiba_planning::testing::InMemorySprintRepository;
+use ceiba_plugins::testing::InMemoryPluginChoiceRepository;
 use ceiba_projects::application::ports::{
     CodeGenerationError, EventPublisher as ProjectEventPublisher, ProjectCodeGenerator,
     StorageError as ProjectStorageError,
@@ -460,6 +463,7 @@ pub struct TestPorts {
     pub issue_events: RecordingIssueEvents,
     pub sprints: InMemorySprintRepository,
     pub planning_access: TestPlanningAccess,
+    pub plugin_choices: InMemoryPluginChoiceRepository,
     pub write_budget: InMemoryWriteBudget,
     pub health: InMemoryStorageHealth,
 }
@@ -520,6 +524,7 @@ impl Default for TestPorts {
             issue_events: RecordingIssueEvents::default(),
             sprints,
             planning_access,
+            plugin_choices: InMemoryPluginChoiceRepository::new(),
             write_budget: InMemoryWriteBudget::new(),
             health: InMemoryStorageHealth::default(),
         }
@@ -667,5 +672,17 @@ impl PlanningPorts for TestPorts {
     }
     fn planning_events(&self) -> &Self::PlanningEvents {
         &self.planning_events
+    }
+}
+
+impl PluginPorts for TestPorts {
+    type PluginChoices = InMemoryPluginChoiceRepository;
+    type PluginAccess = TestAccess;
+
+    fn plugin_choices(&self) -> &Self::PluginChoices {
+        &self.plugin_choices
+    }
+    fn plugin_access(&self) -> &Self::PluginAccess {
+        &self.access
     }
 }

@@ -234,6 +234,8 @@ erDiagram
   CHANGE_EVENT ||--o{ EVENT_DELIVERY : delivered
   CHANGE_EVENT ||--o{ EVENT_FAILURE : retry
   ACCOUNT ||--o{ NOTIFICATION : receives
+  ORGANIZATION ||--o| PLUGIN_CHOICE : answers
+  PLUGIN_CHOICE ||--o{ CHOSEN_PLUGIN : has
   PLUGIN_INSTALLATION ||--o{ PROJECT_PLUGIN : enabled
   PROJECT ||--o{ PROJECT_PLUGIN : uses
   ISSUE ||--o{ EXTERNAL_LINK : links
@@ -343,6 +345,15 @@ erDiagram
     string reason
     timestamp read_at
   }
+  PLUGIN_CHOICE {
+    uuid organization_id PK, FK
+    string workspace_use "personal, team"
+    int revision
+  }
+  CHOSEN_PLUGIN {
+    uuid organization_id PK, FK
+    string plugin PK
+  }
   PLUGIN_INSTALLATION {
     string plugin_id PK
     string version
@@ -398,6 +409,7 @@ Notes:
 - The `0008_organizations` migration converts the data from before organizations (D22): it creates an organization with the code from `INSTANCE_SETTINGS`, the oldest active admin as Owner, the other admins as Admin and the users as Member, and then drops `ACCOUNT.server_role` and `INSTANCE_SETTINGS`.
 - `CHANGE_EVENT` only accepts inserts. It serves the issue history, the project activity and the reports. Besides the columns in the diagram it has `payload` (JSON), with the content of events that are not changes to a field, such as `AccountRegistered`. Since a row is never edited, its `updated_at` always matches `created_at`.
 - `EVENT_DELIVERY` says which subscriber has already reacted to which event (D29). What is pending for a subscriber is the events of the types it asks for that have no row of its own here, in the order they occurred; to find them there is an index `CHANGE_EVENT(kind, occurred_at)`. `EVENT_FAILURE` stores, for each event whose reaction failed, how many times it failed and when the next attempt is due; until then it does not count as pending. It is deleted once delivered.
+- `PLUGIN_CHOICE` and `CHOSEN_PLUGIN` arrive with the migration `0035_plugin_choice` (E11-4, D71): what the organization uses Ceiba for and the plugins it wants. `CHOSEN_PLUGIN.plugin` is a name of the catalogue in the code, which grows without a migration. An organization without a row never answered. `PLUGIN_INSTALLATION` and `PROJECT_PLUGIN` do not exist yet.
 - `EXTERNAL_LINK` and `EXTERNAL_IDENTITY` are generic for any plugin; a plugin's secrets (GitHub tokens, AI API key) are stored encrypted separately, not in `settings`.
 - Planned indexes: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id)` (created by `0030_issue_sprint`), `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`, `NOTIFICATION(recipient_id, read_at)`.
 

@@ -32,6 +32,7 @@
 
 mod issues;
 mod planning;
+mod plugins;
 mod workflow;
 
 pub use issues::{

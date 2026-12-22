@@ -1379,6 +1379,23 @@ Date of this round: November 10, 2026.
 - **Checked by hand (2026-12-22):** on Linux, on a virtual screen: saving, restoring with its restart, and starting with a damaged database and recovering it. Not on macOS or Windows (CONTRIBUTING, “The desktop, by hand”).
 - **Discarded:** copying the file, which with the database open can leave half of it in the WAL; compressing it, since a file that opens on its own is easier to recover; changing the database without restarting, which would need every part of the application to let go of it.
 
+## D71 · Questions to begin, and the plugins one wants (E11-4)
+
+- **Decision (2026-12-22):** the first time Ceiba is opened, on a new server or on the desktop, it asks before the form that was already there. First, what it is for: **just me** or **with a team**. Then, which plugins one wants, in a list to tick. The answers are kept and can be changed at any time in the page «Plugins».
+- **As short as possible:** answering the first question goes on by itself; the second can be left empty («Continue without plugins»), because Ceiba works in full without any. One can go back without losing what was answered or typed.
+- **What each one sees:** a team is offered the four plugins of the catalogue, with notifications already ticked; one person is offered only GitHub and AI, since notifications and email are about what other people do (D69). Email needs notifications: ticking it ticks them, and unticking them unticks it. The domain checks both rules (`Selection`), not only the screen.
+- **None of the plugins is built yet.** The list says «On its way» next to each one, and what is ticked is kept, so the plugin works for whoever wanted it the day it arrives. `Plugin::is_ready` says which ones a version has.
+- **On the desktop, «with a team»** explains that a team needs a server, says where the guide is, and lets one go on alone. The desktop is always for one person, so its page does not ask it.
+- **By organization, not by server:** the choice belongs to the organization, which today is the only one of its server, and is saved like everything else, with its revision (`changed_meanwhile`) and its event (`PluginsChosen`). Installing by server (E11-1) and enabling by project (E11-3) will build on it. The owner and the admins see it and change it (`OrganizationAction::ManagePlugins`).
+- **When it is saved:** right after founding, when there is an organization to save it to. If that fails, the person is in anyway, and a notice invites them to choose again in «Plugins». An organization founded before this is not interrupted: it has chosen nothing until it opens the page.
+- **API:** `GET /plugins` (the catalogue, without a session, because it is asked before there are accounts), and `GET` and `PUT …/organizations/{organization}/plugins` with `{use, chosen, revision}`. New codes: `plugin_unknown`, `plugin_needs_another`, `plugin_only_for_teams` and `workspace_use_unknown`.
+- **To add a plugin:** a variant in `Plugin` (`crates/modules/plugins`) that says whether it is ready, whom it is for and what it needs, and its name and description in both languages in `apps/web/src/texts.rs`. No migration.
+- **Limits:** «just me» on a server only decides which plugins are offered; it does not hide the members or the team code, and does not keep anyone from joining later.
+- **Migration `0035_plugin_choice`:** creates `plugin_choice` and `chosen_plugin`. Undoing it loses only what was chosen.
+- **Scenarios and tests:** `E11-4-elegir-plugins.feature` (domain and use cases), `E11-4-api-de-plugins.feature`, `E11-4-preguntas-y-plugins.feature` (interface), the contract of the repository on both engines, and the browser walks `mvp.js` (server) and `local.js` (desktop mode).
+- **Checked by hand (2026-12-22):** the window of the desktop on Linux, on a virtual screen: the questions, the first launch, and the choice still there after opening it again. Not on macOS or Windows.
+- **Discarded:** a variable of the server or a question in the terminal, which whoever uses the desktop never sees; asking for the plugins after signing in, when it interrupts; hiding those that are not built, since knowing which ones are wanted helps decide which to build first.
+
 ## Undecided
 
 - JQL grammar and its keywords in Spanish.

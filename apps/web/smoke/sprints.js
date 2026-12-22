@@ -108,7 +108,7 @@ async function quiet(page) {
 
   // Planning PC-1 in the active sprint from its panel.
   await page.locator('.card[aria-label^="PC-1 "]').click();
-  await page.getByRole('button', { name: 'Editar' }).click();
+  await page.getByRole('button', { name: 'Editar', exact: true }).click();
   const select = page.locator('#edit-sprint');
   check(await select.count() === 1, 'the edit form offers the sprint');
   const options = await select.locator('option').allInnerTexts();

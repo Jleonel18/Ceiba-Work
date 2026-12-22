@@ -8,6 +8,7 @@ use ceiba_issues::domain::{
 };
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_planning::domain::SprintEvent;
+use ceiba_plugins::domain::PluginsChosen;
 use ceiba_projects::domain::{ProjectDescription, ProjectEvent};
 use ceiba_workflow::domain::{Status, WorkflowEvent};
 use serde_json::json;
@@ -544,6 +545,26 @@ pub(crate) fn issue_event_row(event: &IssueEvent) -> EventRow {
 }
 
 /// A sprint's goal stays in its row, not in the event history (E6-1).
+pub(crate) fn plugins_event_row(event: &PluginsChosen) -> EventRow {
+    let plugins: Vec<_> = event
+        .selection
+        .plugins()
+        .map(|plugin| plugin.id())
+        .collect();
+    let payload = json!({
+        "organization_id": event.organization_id.as_id().to_string(),
+        "use": event.selection.workspace_use().id(),
+        "plugins": plugins,
+        "account_id": event.account_id.as_id().to_string(),
+    });
+    EventRow {
+        id: event.event_id.to_string(),
+        kind: PluginsChosen::NAME,
+        payload: payload.to_string(),
+        occurred_at: event.occurred_at,
+    }
+}
+
 pub(crate) fn sprint_event_row(event: &SprintEvent) -> EventRow {
     let payload = match event {
         SprintEvent::SprintCreated {

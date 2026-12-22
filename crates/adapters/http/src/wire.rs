@@ -77,6 +77,22 @@ pub(crate) fn project_actor(account: ceiba_identity::domain::AccountId) -> Proje
     ProjectsAccountId::new(account.as_id())
 }
 
+/// The same organization as [`organization_id`], for the use cases of
+/// plugins.
+pub(crate) fn plugins_organization_id(
+    text: &str,
+) -> Result<ceiba_plugins::domain::OrganizationId, ApiError> {
+    organization_id(text)
+        .map(|organization| ceiba_plugins::domain::OrganizationId::new(organization.as_id()))
+}
+
+/// The account behind a session, for the use cases of plugins.
+pub(crate) fn plugins_actor(
+    account: ceiba_identity::domain::AccountId,
+) -> ceiba_plugins::domain::AccountId {
+    ceiba_plugins::domain::AccountId::new(account.as_id())
+}
+
 /// The project of a path such as `/organizations/{org}/projects/{project}`.
 /// Text that is not a UUID is answered like a project that does not exist
 /// (D30).
