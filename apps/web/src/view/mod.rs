@@ -9,6 +9,7 @@ mod dialogs;
 mod entry;
 mod login;
 mod organization;
+mod plugins;
 mod project;
 mod projects;
 mod sprints;
@@ -33,6 +34,8 @@ enum Kind {
     Entry(ceiba_ui::screens::entry::EntryKind),
     Account,
     Organization,
+    Questions,
+    Plugins,
     Projects,
     Project,
     NotInOrganization,
@@ -61,6 +64,8 @@ pub fn Root() -> impl IntoView {
             Screen::Entry(form) => Kind::Entry(form.kind()),
             Screen::Account(_) => Kind::Account,
             Screen::Organization(_) => Kind::Organization,
+            Screen::Questions(_) => Kind::Questions,
+            Screen::Plugins(_) => Kind::Plugins,
             Screen::Projects(_) => Kind::Projects,
             Screen::Project(_) => Kind::Project,
             Screen::NotInOrganization { .. } => Kind::NotInOrganization,
@@ -72,6 +77,8 @@ pub fn Root() -> impl IntoView {
         Kind::Entry(_) => view! { <entry::EntryScreen/> }.into_any(),
         Kind::Account => view! { <account::AccountScreen/> }.into_any(),
         Kind::Organization => view! { <organization::OrganizationScreen/> }.into_any(),
+        Kind::Questions => view! { <plugins::QuestionsScreen/> }.into_any(),
+        Kind::Plugins => view! { <plugins::PluginsScreen/> }.into_any(),
         Kind::Projects => view! { <projects::ProjectsScreen/> }.into_any(),
         Kind::Project => view! { <project::ProjectScreen/> }.into_any(),
         Kind::NotInOrganization => view! { <NotInOrganization/> }.into_any(),
@@ -127,6 +134,13 @@ pub fn TopBar() -> impl IntoView {
             .to_uppercase()
     };
     let on_organization = move || store.with(|app| matches!(app.screen(), Screen::Organization(_)));
+    let on_plugins = move || store.with(|app| matches!(app.screen(), Screen::Plugins(_)));
+    let manages = move || {
+        store.with(|app| {
+            app.session()
+                .is_some_and(|session| session.organization.role.manages_plugins())
+        })
+    };
     let on_projects =
         move || store.with(|app| matches!(app.screen(), Screen::Projects(_) | Screen::Project(_)));
     let tab = move |route: Route| {
@@ -160,6 +174,11 @@ pub fn TopBar() -> impl IntoView {
                 {move || (!local()).then(|| view! {
                     <a href="/organization" aria-current=move || on_organization().then_some("page") on:click=tab(Route::Organization)>
                         {move || t().organization}
+                    </a>
+                })}
+                {move || manages().then(|| view! {
+                    <a href="/plugins" aria-current=move || on_plugins().then_some("page") on:click=tab(Route::Plugins)>
+                        {move || t().plugins.title}
                     </a>
                 })}
             </nav>
@@ -218,6 +237,11 @@ pub fn TopBar() -> impl IntoView {
                 </div>
             })}
         </header>
+        {move || store.with(|app| app.answers_not_saved()).then(|| view! {
+            <div class="signout-failed">
+                <NoticeBox notice=move || t().plugins.answers_not_saved dot="dot signal"/>
+            </div>
+        })}
         {move || store.with(|app| app.sign_out_failed()).then(|| view! {
             <div class="signout-failed">
                 <NoticeBox notice=move || t().sign_out_failed dot="dot signal"/>

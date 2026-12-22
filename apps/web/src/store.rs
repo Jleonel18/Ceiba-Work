@@ -7,6 +7,7 @@ use ceiba_ui::screens::entry::EntryForm;
 use ceiba_ui::screens::join::JoinDialog;
 use ceiba_ui::screens::login::LoginForm;
 use ceiba_ui::screens::organization::OrganizationPage;
+use ceiba_ui::screens::plugins::{PluginPicker, PluginsPage, Questions};
 use ceiba_ui::screens::project::{ProjectPage, ProjectView};
 use ceiba_ui::screens::projects::ProjectList;
 use ceiba_ui::{App, Command, Language, Msg, Screen, Storage, perform};
@@ -125,6 +126,29 @@ impl Store {
     pub fn entry<R: Default>(self, read: impl FnOnce(&EntryForm) -> R) -> R {
         self.with(|app| match app.screen() {
             Screen::Entry(form) => read(form),
+            _ => R::default(),
+        })
+    }
+
+    pub fn questions<R: Default>(self, read: impl FnOnce(&Questions) -> R) -> R {
+        self.with(|app| match app.screen() {
+            Screen::Questions(questions) => read(questions),
+            _ => R::default(),
+        })
+    }
+
+    pub fn plugins<R: Default>(self, read: impl FnOnce(&PluginsPage) -> R) -> R {
+        self.with(|app| match app.screen() {
+            Screen::Plugins(page) => read(page),
+            _ => R::default(),
+        })
+    }
+
+    /// The plugins being chosen, in the questions or in their page.
+    pub fn picker<R: Default>(self, read: impl FnOnce(&PluginPicker) -> R) -> R {
+        self.with(|app| match app.screen() {
+            Screen::Questions(questions) => read(questions.picker()),
+            Screen::Plugins(page) => read(page.picker()),
             _ => R::default(),
         })
     }

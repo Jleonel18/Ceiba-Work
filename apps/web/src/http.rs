@@ -8,9 +8,9 @@
 use ceiba_ui::gateway::{
     AccountId, Gateway, GatewayError, IssuedResetCode, Me, Mode, MyOrganization, NewAccount,
     NewOrganization, NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId,
-    OrganizationMember, OrganizationRole, ProjectEdit, ProjectId, ProjectMembership, ProjectRole,
-    ProjectSummary, ProjectTemplate, RequestId, ServerInfo, SessionId, SessionInfo, SessionStatus,
-    Sprint, SprintEdit, SprintState,
+    OrganizationMember, OrganizationRole, PluginChoice, PluginInfo, ProjectEdit, ProjectId,
+    ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate, RequestId, ServerInfo,
+    SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState, WorkspaceUse,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueHistoryEntry, IssueHistoryKind,
@@ -111,6 +111,42 @@ struct ServerBody {
     mode: Option<String>,
     #[serde(default)]
     open: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct CatalogueBody {
+    plugins: Vec<PluginBody>,
+}
+
+#[derive(Deserialize)]
+struct PluginBody {
+    id: String,
+    ready: bool,
+    for_teams: bool,
+    suggested_to_teams: bool,
+    needs: Option<String>,
+}
+
+/// What an organization chose, sent and received (E11-4).
+#[derive(Serialize, Deserialize)]
+struct PluginChoiceBody {
+    r#use: Option<String>,
+    chosen: Vec<String>,
+    revision: u32,
+}
+
+fn plugin_choice(text: String) -> Result<PluginChoice, GatewayError> {
+    let body: PluginChoiceBody = read(&text)?;
+    let workspace_use = match body.r#use.as_deref() {
+        Some("personal") => Some(WorkspaceUse::Personal),
+        Some("team") => Some(WorkspaceUse::Team),
+        _ => None,
+    };
+    Ok(PluginChoice {
+        workspace_use,
+        chosen: body.chosen,
+        revision: body.revision,
+    })
 }
 
 #[derive(Serialize)]
@@ -591,6 +627,52 @@ impl Gateway for HttpGateway {
             organization_name: &workspace.organization_name,
         })?;
         send("POST", "/workspace", Some(body)).await.map(|_| ())
+    }
+
+    async fn plugin_catalogue(&self) -> Result<Vec<PluginInfo>, GatewayError> {
+        fetch("GET", "/plugins", None, |text| {
+            let body: CatalogueBody = read(&text)?;
+            Ok(body
+                .plugins
+                .into_iter()
+                .map(|plugin| PluginInfo {
+                    id: plugin.id,
+                    ready: plugin.ready,
+                    for_teams: plugin.for_teams,
+                    suggested_to_teams: plugin.suggested_to_teams,
+                    needs: plugin.needs,
+                })
+                .collect())
+        })
+        .await
+    }
+
+    async fn plugin_choice(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<PluginChoice, GatewayError> {
+        let path = organization_path(organization, "/plugins");
+        fetch("GET", &path, None, plugin_choice).await
+    }
+
+    async fn choose_plugins(
+        &self,
+        organization: &OrganizationId,
+        choice: &PluginChoice,
+    ) -> Result<PluginChoice, GatewayError> {
+        let path = organization_path(organization, "/plugins");
+        let body = write(&PluginChoiceBody {
+            r#use: choice.workspace_use.map(|workspace_use| {
+                match workspace_use {
+                    WorkspaceUse::Personal => "personal",
+                    WorkspaceUse::Team => "team",
+                }
+                .to_owned()
+            }),
+            chosen: choice.chosen.clone(),
+            revision: choice.revision,
+        })?;
+        fetch("PUT", &path, Some(body), plugin_choice).await
     }
 
     async fn found_organization(&self, organization: &NewOrganization) -> Result<(), GatewayError> {

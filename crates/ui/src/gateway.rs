@@ -38,6 +38,11 @@ impl OrganizationRole {
     pub fn manages_members(self) -> bool {
         matches!(self, Self::Owner | Self::Admin)
     }
+
+    /// The same people choose the plugins (E11-4).
+    pub fn manages_plugins(self) -> bool {
+        self.manages_members()
+    }
 }
 
 /// Identifier of an account, as the API gives it. Opaque here.
@@ -192,6 +197,34 @@ pub enum Mode {
 pub struct NewWorkspace {
     pub username: String,
     pub organization_name: String,
+}
+
+/// What Ceiba is used for (E11-4, D71).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceUse {
+    Personal,
+    Team,
+}
+
+/// A plugin of the catalogue (E11-4). Its words are the interface's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginInfo {
+    pub id: String,
+    /// Whether this version has it.
+    pub ready: bool,
+    pub for_teams: bool,
+    pub suggested_to_teams: bool,
+    /// The plugin it does nothing without.
+    pub needs: Option<String>,
+}
+
+/// What the organization chose; revision 0 and no use if it never did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PluginChoice {
+    pub workspace_use: Option<WorkspaceUse>,
+    /// In the order of the catalogue.
+    pub chosen: Vec<String>,
+    pub revision: u32,
 }
 
 /// An account that joins with the team code (E1-2).
@@ -724,6 +757,22 @@ pub trait Gateway {
 
     /// `POST /organizations` (E1-1). It creates no session.
     async fn found_organization(&self, organization: &NewOrganization) -> Result<(), GatewayError>;
+
+    /// `GET /plugins` (E11-4): the catalogue. No session needed.
+    async fn plugin_catalogue(&self) -> Result<Vec<PluginInfo>, GatewayError>;
+
+    /// `GET /organizations/{org}/plugins` (E11-4).
+    async fn plugin_choice(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<PluginChoice, GatewayError>;
+
+    /// `PUT /organizations/{org}/plugins` (E11-4), over the revision seen.
+    async fn choose_plugins(
+        &self,
+        organization: &OrganizationId,
+        choice: &PluginChoice,
+    ) -> Result<PluginChoice, GatewayError>;
 
     /// `POST /accounts` (E1-2). It creates no session.
     async fn register(&self, account: &NewAccount) -> Result<(), GatewayError>;

@@ -20,7 +20,7 @@
 //   cargo build -p ceiba-wiring --example local_desktop
 //   node apps/web/smoke/local.js <folder for the screenshots>
 //
-// Covers: E13-1
+// Covers: E11-4, E13-1
 const { chromium } = require("playwright");
 const { until } = require("./until");
 const { DatabaseSync } = require("node:sqlite");
@@ -66,6 +66,12 @@ process.once("exit", () => {
 
 const TEXTS = {
   es: {
+    useTitle: "¿Cómo vas a usar Ceiba?",
+    personal: "Solo para mí",
+    team: "En equipo",
+    back: "← Atrás",
+    goOn: "Continuar",
+    plugins: "Plugins",
     workspaceTitle: "Empieza a trabajar en este equipo",
     orgName: "Nombre de la organización",
     username: "Nombre de usuario",
@@ -96,6 +102,12 @@ const TEXTS = {
     doing: "En curso",
   },
   en: {
+    useTitle: "How will you use Ceiba?",
+    personal: "Just me",
+    team: "With a team",
+    back: "← Back",
+    goOn: "Continue",
+    plugins: "Plugins",
     workspaceTitle: "Start working on this computer",
     orgName: "Organization name",
     username: "Username",
@@ -503,6 +515,36 @@ async function walk(browser, pass) {
     const address = await server.ready;
     check(address === BASE, `${tag}: the process listens on ${BASE} (${address})`);
     await page.goto(`${BASE}/`);
+    // The questions first (E11-4): a team needs a server, one person goes on.
+    await page
+      .getByText(T.useTitle, { exact: true })
+      .waitFor({ timeout: 15000 });
+    await noSideways(page, `${tag} questions`);
+    await shot(page, "00-questions-use");
+    await page.getByRole("button", { name: T.team }).click();
+    await page.locator(".server-guide").waitFor();
+    await noSideways(page, `${tag} a team needs a server`);
+    await shot(page, "00-questions-server");
+    await page.getByRole("button", { name: T.back, exact: true }).click();
+    await page.getByRole("button", { name: T.personal }).click();
+    const boxes = page.locator(".plugin input");
+    await boxes.first().waitFor();
+    check(
+      same(
+        await boxes.evaluateAll((all) =>
+          all.map((box) => [box.name, box.checked]),
+        ),
+        [
+          ["github", false],
+          ["ai", false],
+        ],
+      ),
+      `${tag}: one person is not offered the plugins of a team`,
+    );
+    await page.locator(".plugin input[name=ai]").check();
+    await noSideways(page, `${tag} plugins`);
+    await shot(page, "00-questions-plugins");
+    await page.getByRole("button", { name: T.goOn, exact: true }).click();
     await page
       .getByText(T.workspaceTitle, { exact: true })
       .waitFor({ timeout: 15000 });
@@ -705,6 +747,19 @@ async function walk(browser, pass) {
         .count()) === 0,
       `${tag}: restart does not ask for email or password`,
     );
+    await page.goto(`${BASE}/plugins`);
+    await page.locator(".plugin input").first().waitFor();
+    check(
+      same(
+        await page
+          .locator(".plugin input:checked")
+          .evaluateAll((all) => all.map((box) => box.name)),
+        ["ai"],
+      ),
+      `${tag}: the plugins answered at the beginning remain after the restart`,
+    );
+    await noSideways(page, `${tag} plugins page`);
+    await shot(page, "06-plugins");
     await page.goto(`${BASE}/projects`);
     await quiet(page);
     check(

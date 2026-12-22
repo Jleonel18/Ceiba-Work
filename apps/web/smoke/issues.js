@@ -199,7 +199,7 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
 
     // Deleting from the panel (E4-8): the epic has a child, the subtask not.
     await page.locator(`.card[aria-label^="${key}-1 "]`).click();
-    await page.getByRole('button', { name: 'Eliminar' }).click();
+    await page.getByRole('button', { name: 'Eliminar', exact: true }).click();
     await page.getByRole('button', { name: 'Sí, eliminar' }).click();
     // The confirmation is a notice too: wait for the refusal itself.
     const refused = await page.locator('dialog[open] .notice', { hasText: 'Esta tarea tiene hijas' })
@@ -208,7 +208,7 @@ const cards = (page, column) => page.locator(`.kcol[aria-label^="${column}"] .ca
     await page.keyboard.press('Escape');
     await page.waitForSelector('dialog[open]', { state: 'detached' });
     await page.locator(`.card[aria-label^="${key}-3 "]`).click();
-    await page.getByRole('button', { name: 'Eliminar' }).click();
+    await page.getByRole('button', { name: 'Eliminar', exact: true }).click();
     check((await page.locator('dialog[open]').innerText()).includes('¿Eliminar esta tarea?'), `${tag}: deleting asks first`);
     check(await page.locator('#issue-status').isDisabled(), `${tag}: no move while a deletion is confirmed`);
     await page.screenshot({ path: `${OUT}/issues-delete-${tag}.png` });

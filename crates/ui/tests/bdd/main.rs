@@ -15,6 +15,7 @@ mod drag;
 mod errors;
 mod issues;
 mod local;
+mod plugins;
 mod screens;
 mod sprint_issues;
 mod sprints;

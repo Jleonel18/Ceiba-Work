@@ -7,6 +7,7 @@ pub mod entry;
 pub mod join;
 pub mod login;
 pub mod organization;
+pub mod plugins;
 pub mod project;
 pub mod projects;
 pub mod sprints;

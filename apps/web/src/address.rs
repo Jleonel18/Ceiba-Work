@@ -12,6 +12,7 @@ pub fn route(path: &str) -> Route {
         "/password-reset" => return Route::PasswordReset,
         "/account" => return Route::Account,
         "/organization" => return Route::Organization,
+        "/plugins" => return Route::Plugins,
         _ => {}
     }
     let Some(rest) = path.strip_prefix("/projects/") else {
@@ -34,6 +35,7 @@ pub fn path(route: &Route) -> String {
         Route::PasswordReset => "/password-reset".to_owned(),
         Route::Account => "/account".to_owned(),
         Route::Organization => "/organization".to_owned(),
+        Route::Plugins => "/plugins".to_owned(),
         Route::Projects => "/projects".to_owned(),
         Route::Project(project) => format!("/projects/{}", project.0),
         Route::ProjectMembers(project) => format!("/projects/{}/members", project.0),
@@ -128,6 +130,7 @@ mod tests {
             project,
             Route::Account,
             Route::Organization,
+            Route::Plugins,
             Route::ProjectMembers(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
             Route::ProjectSprints(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
             Route::ProjectBacklog(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
