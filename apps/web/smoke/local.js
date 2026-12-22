@@ -72,7 +72,7 @@ const TEXTS = {
     back: "← Atrás",
     goOn: "Continuar",
     plugins: "Plugins",
-    workspaceTitle: "Empieza a trabajar en este equipo",
+    workspaceTitle: "Empieza a trabajar en esta computadora",
     orgName: "Nombre de la organización",
     username: "Nombre de usuario",
     email: "Correo",

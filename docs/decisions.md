@@ -1393,6 +1393,7 @@ Date of this round: November 10, 2026.
 - **Limits:** «just me» on a server only decides which plugins are offered; it does not hide the members or the team code, and does not keep anyone from joining later.
 - **Migration `0035_plugin_choice`:** creates `plugin_choice` and `chosen_plugin`. Undoing it loses only what was chosen.
 - **Scenarios and tests:** `E11-4-elegir-plugins.feature` (domain and use cases), `E11-4-api-de-plugins.feature`, `E11-4-preguntas-y-plugins.feature` (interface), the contract of the repository on both engines, and the browser walks `mvp.js` (server) and `local.js` (desktop mode).
+- **Checked by hand (2026-12-22):** the window of the desktop on Linux, on a virtual screen: the questions, the first launch, and the choice still there after opening it again. Not on macOS or Windows.
 - **Discarded:** a variable of the server or a question in the terminal, which whoever uses the desktop never sees; asking for the plugins after signing in, when it interrupts; hiding those that are not built, since knowing which ones are wanted helps decide which to build first.
 
 ## Undecided

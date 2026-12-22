@@ -1392,6 +1392,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Límites:** «solo para mí» en un servidor solo decide qué plugins se ofrecen; no esconde los miembros ni el código del equipo, ni impide que alguien entre después.
 - **Migración `0035_plugin_choice`:** crea `plugin_choice` y `chosen_plugin`. Deshacerla solo pierde lo elegido.
 - **Escenarios y pruebas:** `E11-4-elegir-plugins.feature` (dominio y casos de uso), `E11-4-api-de-plugins.feature`, `E11-4-preguntas-y-plugins.feature` (interfaz), el contrato del repositorio en los dos motores, y los recorridos en el navegador `mvp.js` (servidor) y `local.js` (modo escritorio).
+- **Comprobado a mano (2026-12-22):** la ventana del escritorio en Linux, en una pantalla virtual: las preguntas, el primer arranque, y la elección en su sitio al abrirlo otra vez. No en macOS ni en Windows.
 - **Descartado:** una variable del servidor o una pregunta en la terminal, que quien usa el escritorio nunca ve; preguntar por los plugins después de entrar, cuando interrumpe; esconder los que no están construidos, porque saber cuáles se quieren ayuda a decidir cuál construir primero.
 
 ## Sin decidir

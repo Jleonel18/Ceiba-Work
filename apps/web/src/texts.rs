@@ -1082,8 +1082,8 @@ static SPANISH: Texts = Texts {
         detail: "Puede que no exista o que ya no seas miembro.",
     },
     setup_title: "Poner en marcha Ceiba",
-    workspace_title: "Empieza a trabajar en este equipo",
-    workspace_sub: "Tus proyectos se guardan solo en este equipo. No hace falta cuenta ni contraseña.",
+    workspace_title: "Empieza a trabajar en esta computadora",
+    workspace_sub: "Tus proyectos se guardan solo en esta computadora. No hace falta cuenta ni contraseña.",
     setup_sub: (
         "Este servidor, ",
         ", todavía no tiene organización. Ponle nombre a la tuya y crea tu cuenta.",
