@@ -1,9 +1,11 @@
 use ceiba_projects::application::ports::{
-    CreateProjectOutcome, ProjectRepository, SaveCodeOutcome, SaveMembersOutcome, StorageError,
+    CreateProjectOutcome, DeleteProjectOutcome, ProjectRepository, SaveCodeOutcome,
+    SaveDetailsOutcome, SaveMembersOutcome, StorageError,
 };
 use ceiba_projects::domain::{
     AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
-    ProjectCode, ProjectEvent, ProjectId, ProjectKey, Role, members_after, removes_an_admin,
+    ProjectCode, ProjectDescription, ProjectEvent, ProjectId, ProjectKey, Role, members_after,
+    removes_an_admin,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
@@ -31,7 +33,7 @@ impl SqliteProjectRepository {
     }
 }
 
-const PROJECT_COLUMNS: &str = "id, organization_id, key, name, template, code, revision, \
+const PROJECT_COLUMNS: &str = "id, organization_id, key, name, description, template, code, revision, \
                                members_revision, created_at, updated_at";
 
 const MEMBERSHIP_COLUMNS: &str =
@@ -161,6 +163,29 @@ async fn stored_standing(
     }
 }
 
+/// Records the key of `project` as its own, or answers `false` when it is
+/// or was the key of another project of the organization (E2-4). The
+/// `project` row already holds the key: every writer takes its two unique
+/// indexes in the same order, so two of them never wait for each other.
+async fn claim_key(
+    transaction: &mut Transaction<'_, Sqlite>,
+    project: &Project,
+) -> Result<bool, StorageError> {
+    let claimed = sqlx::query(
+        "INSERT INTO project_key (organization_id, key, project_id)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT (organization_id, key) DO UPDATE SET project_id = excluded.project_id
+         WHERE project_key.project_id = excluded.project_id",
+    )
+    .bind(project.organization_id().as_id().to_string())
+    .bind(project.key().as_str())
+    .bind(project.id().as_id().to_string())
+    .execute(&mut **transaction)
+    .await
+    .map_err(project_storage_error)?;
+    Ok(claimed.rows_affected() == 1)
+}
+
 impl ProjectRepository for SqliteProjectRepository {
     async fn save_new(
         &self,
@@ -217,6 +242,11 @@ impl ProjectRepository for SqliteProjectRepository {
             Err(error) => return Err(project_storage_error(error)),
         }
 
+        // The key may be one another project had (E2-4).
+        if !claim_key(&mut transaction, project).await? {
+            return Ok(CreateProjectOutcome::KeyTaken);
+        }
+
         // The creator's membership must count under this module's copy of
         // the organization, in the same transaction (D25).
         let standing = stored_standing(
@@ -255,7 +285,9 @@ impl ProjectRepository for SqliteProjectRepository {
         key: &ProjectKey,
     ) -> Result<Option<Project>, StorageError> {
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {PROJECT_COLUMNS} FROM project WHERE organization_id = ?1 AND key = ?2"
+            "SELECT {PROJECT_COLUMNS} FROM project
+             WHERE id = (SELECT project_id FROM project_key
+                         WHERE organization_id = ?1 AND key = ?2)"
         )))
         .bind(organization.as_id().to_string())
         .bind(key.as_str())
@@ -325,7 +357,7 @@ impl ProjectRepository for SqliteProjectRepository {
         account: AccountId,
     ) -> Result<Vec<(Project, Membership)>, StorageError> {
         let rows = sqlx::query(
-            "SELECT project.id, project.organization_id, project.key, project.name, project.template, project.code, project.revision, project.members_revision, project.created_at, project.updated_at, membership.project_id, membership.account_id, membership.role, membership.admission AS membership_admission, membership.revision AS membership_revision, membership.created_at AS membership_created_at, membership.updated_at AS membership_updated_at
+            "SELECT project.id, project.organization_id, project.key, project.name, project.description, project.template, project.code, project.revision, project.members_revision, project.created_at, project.updated_at, membership.project_id, membership.account_id, membership.role, membership.admission AS membership_admission, membership.revision AS membership_revision, membership.created_at AS membership_created_at, membership.updated_at AS membership_updated_at
              FROM project
              JOIN membership ON membership.project_id = project.id
              WHERE project.organization_id = ?1 AND membership.account_id = ?2",
@@ -554,6 +586,133 @@ impl ProjectRepository for SqliteProjectRepository {
         Ok(SaveCodeOutcome::Saved)
     }
 
+    async fn save_details(
+        &self,
+        project: &Project,
+        events: &[ProjectEvent],
+        authority: &Membership,
+    ) -> Result<SaveDetailsOutcome, StorageError> {
+        check_membership_of(project, authority)?;
+        // Leaving this function before `commit` rolls everything back.
+        let mut transaction = self.pool.begin().await.map_err(project_storage_error)?;
+
+        // One statement, so check and save are atomic: the second of two
+        // saves of one revision finds no row one revision behind.
+        let moved = sqlx::query(
+            "UPDATE project SET name = ?2, description = ?3, revision = ?4, updated_at = ?5
+             WHERE id = ?1 AND revision = ?4 - 1 AND members_revision = ?6",
+        )
+        .bind(project.id().as_id().to_string())
+        .bind(project.name().as_str())
+        .bind(project.description().map(ProjectDescription::as_str))
+        .bind(i64::from(project.revision()))
+        .bind(timestamp_to_text(project.updated_at()))
+        .bind(i64::from(project.members_revision()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(project_storage_error)?;
+        if moved.rows_affected() == 0 {
+            return Ok(SaveDetailsOutcome::Stale);
+        }
+
+        // As in `save_code`: whoever lost access gets nothing more, not even
+        // whether a key is taken.
+        let standing = stored_standing(
+            &mut transaction,
+            project.organization_id(),
+            authority.account_id(),
+        )
+        .await?;
+        if !authority.is_valid_under(&standing) {
+            return Ok(SaveDetailsOutcome::AuthorityLost);
+        }
+
+        let updated = sqlx::query("UPDATE project SET key = ?2 WHERE id = ?1")
+            .bind(project.id().as_id().to_string())
+            .bind(project.key().as_str())
+            .execute(&mut *transaction)
+            .await;
+        match updated {
+            Ok(_) => {}
+            Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+                return Ok(SaveDetailsOutcome::KeyTaken);
+            }
+            Err(error) => return Err(project_storage_error(error)),
+        }
+        if !claim_key(&mut transaction, project).await? {
+            return Ok(SaveDetailsOutcome::KeyTaken);
+        }
+        for event in events {
+            insert_event_row(&mut transaction, project_event_row(event))
+                .await
+                .map_err(project_storage_error)?;
+        }
+        transaction.commit().await.map_err(project_storage_error)?;
+        Ok(SaveDetailsOutcome::Saved)
+    }
+
+    async fn delete(
+        &self,
+        project: &Project,
+        event: &ProjectEvent,
+        authority: &Membership,
+    ) -> Result<DeleteProjectOutcome, StorageError> {
+        check_membership_of(project, authority)?;
+        // Leaving this function before `commit` rolls everything back.
+        let mut transaction = self.pool.begin().await.map_err(project_storage_error)?;
+
+        // The row is locked to the end: no other change of the project or
+        // of its members runs meanwhile.
+        let found = sqlx::query(
+            "INSERT INTO deleted_project
+                 (id, organization_id, key, name, description, template, created_at,
+                  deleted_at, deleted_by)
+             SELECT id, organization_id, key, name, description, template, created_at,
+                    ?4, ?5
+             FROM project
+             WHERE id = ?1 AND revision = ?2 AND members_revision = ?3",
+        )
+        .bind(project.id().as_id().to_string())
+        .bind(i64::from(project.revision()))
+        .bind(i64::from(project.members_revision()))
+        .bind(timestamp_to_text(event.occurred_at()))
+        .bind(event.actor().as_id().to_string())
+        .execute(&mut *transaction)
+        .await
+        .map_err(project_storage_error)?;
+        if found.rows_affected() == 0 {
+            return Ok(DeleteProjectOutcome::Stale);
+        }
+        let standing = stored_standing(
+            &mut transaction,
+            project.organization_id(),
+            authority.account_id(),
+        )
+        .await?;
+        if !authority.is_valid_under(&standing) {
+            return Ok(DeleteProjectOutcome::AuthorityLost);
+        }
+
+        // What refers to the project first, then the project.
+        for statement in [
+            "DELETE FROM project_key WHERE project_id = ?1",
+            "DELETE FROM project_removal WHERE project_id = ?1",
+            "DELETE FROM membership WHERE project_id = ?1",
+            "DELETE FROM project WHERE id = ?1",
+        ] {
+            sqlx::query(statement)
+                .bind(project.id().as_id().to_string())
+                .execute(&mut *transaction)
+                .await
+                .map_err(project_storage_error)?;
+        }
+        insert_event_row(&mut transaction, project_event_row(event))
+            .await
+            .map_err(project_storage_error)?;
+        transaction.commit().await.map_err(project_storage_error)?;
+        Ok(DeleteProjectOutcome::Deleted)
+    }
+
     async fn save_standing(&self, standing: &OrganizationStanding) -> Result<(), StorageError> {
         // One statement, so check and save are atomic: a stored standing is
         // only replaced by a greater version.
@@ -614,6 +773,7 @@ fn project_from_row(row: &SqliteRow) -> Result<Project, StorageError> {
         organization_id: &text(row, "organization_id")?,
         key: &text(row, "key")?,
         name: &text(row, "name")?,
+        description: row.try_get("description").map_err(project_storage_error)?,
         template: &text(row, "template")?,
         code: &text(row, "code")?,
         revision: integer(row, "revision")?,

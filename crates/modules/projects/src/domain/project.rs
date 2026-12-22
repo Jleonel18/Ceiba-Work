@@ -109,6 +109,52 @@ impl ProjectName {
     }
 }
 
+/// Reason why a text is not a valid [`ProjectDescription`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectDescriptionViolation {
+    TooLong,
+    /// The NUL character, which not every storage engine can keep.
+    InvalidCharacter,
+}
+
+/// What a project is about, in plain text (E2-4). Optional: a project
+/// without one has none, never an empty one. Stored without the spaces
+/// around it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectDescription(String);
+
+impl ProjectDescription {
+    /// Maximum number of characters, counted after trimming.
+    pub const MAX_LENGTH: usize = 2000;
+
+    /// `None` when there is nothing but spaces.
+    pub fn new(text: &str) -> Result<Option<Self>, ProjectDescriptionViolation> {
+        let value = text.trim();
+        if value.is_empty() {
+            return Ok(None);
+        }
+        if value.chars().count() > Self::MAX_LENGTH {
+            return Err(ProjectDescriptionViolation::TooLong);
+        }
+        if !ceiba_kernel::is_storable(value) {
+            return Err(ProjectDescriptionViolation::InvalidCharacter);
+        }
+        Ok(Some(Self(value.to_owned())))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// What an admin of a project may change of it (E2-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectDetails {
+    pub key: ProjectKey,
+    pub name: ProjectName,
+    pub description: Option<ProjectDescription>,
+}
+
 /// A project: the container of issues, inside an organization.
 ///
 /// It is created with [`Self::create`], which also makes its creator its
@@ -120,6 +166,7 @@ pub struct Project {
     organization_id: OrganizationId,
     key: ProjectKey,
     name: ProjectName,
+    description: Option<ProjectDescription>,
     template: ProjectTemplate,
     /// Members of the organization who have it join the project (E3-5).
     code: ProjectCode,
@@ -157,6 +204,7 @@ impl Project {
             organization_id,
             key: key.clone(),
             name: name.clone(),
+            description: None,
             template,
             code,
             revision: 1,
@@ -186,6 +234,7 @@ impl Project {
         organization_id: OrganizationId,
         key: ProjectKey,
         name: ProjectName,
+        description: Option<ProjectDescription>,
         template: ProjectTemplate,
         code: ProjectCode,
         revision: u32,
@@ -198,6 +247,7 @@ impl Project {
             organization_id,
             key,
             name,
+            description,
             template,
             code,
             revision,
@@ -221,6 +271,65 @@ impl Project {
 
     pub fn name(&self) -> &ProjectName {
         &self.name
+    }
+
+    /// What it is about, if an admin wrote it (E2-4).
+    pub fn description(&self) -> Option<&ProjectDescription> {
+        self.description.as_ref()
+    }
+
+    /// An admin of the project changes its name, its key and its
+    /// description (E2-4). `None`, and nothing changes, when `details` are
+    /// the ones it has. The key it had stays its own as an alias (D10):
+    /// whether the new one is free in the organization, and whether the
+    /// admin may, is checked by the use case and the storage.
+    pub fn edit(
+        &mut self,
+        details: ProjectDetails,
+        edited_by: AccountId,
+        event_id: impl FnOnce() -> Id,
+        now: Timestamp,
+    ) -> Option<ProjectEvent> {
+        let ProjectDetails {
+            key,
+            name,
+            description,
+        } = details;
+        if self.key == key && self.name == name && self.description == description {
+            return None;
+        }
+        // A server whose clock is behind never takes the project back.
+        let now = now.max(self.updated_at);
+        let previous_key = std::mem::replace(&mut self.key, key);
+        self.name = name;
+        self.description = description;
+        self.revision = self.revision.saturating_add(1);
+        self.updated_at = now;
+        Some(ProjectEvent::ProjectEdited {
+            event_id: event_id(),
+            project_id: self.id,
+            previous_key,
+            key: self.key.clone(),
+            name: self.name.clone(),
+            description: self.description.clone(),
+            edited_by,
+            occurred_at: now,
+        })
+    }
+
+    /// An admin deletes the project (E2-3): the storage takes it out with
+    /// this event. Whether the admin may is checked by the use case and
+    /// the storage.
+    pub fn delete(self, deleted_by: AccountId, event_id: Id, now: Timestamp) -> ProjectEvent {
+        ProjectEvent::ProjectDeleted {
+            event_id,
+            project_id: self.id,
+            organization_id: self.organization_id,
+            key: self.key,
+            name: self.name,
+            deleted_by,
+            occurred_at: now.max(self.updated_at),
+        }
     }
 
     /// The template it was created from.

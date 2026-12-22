@@ -9,8 +9,9 @@ use ceiba_ui::gateway::{
     AccountId, Gateway, GatewayError, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
     IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccount, NewOrganization,
     NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId, OrganizationMember,
-    OrganizationRole, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
-    ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
+    OrganizationRole, ProjectEdit, ProjectId, ProjectMembership, ProjectRole, ProjectSummary,
+    ProjectTemplate, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit,
+    SprintState,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement,
@@ -46,6 +47,8 @@ pub enum Call {
     Readmit,
     ListProjects,
     OpenProject,
+    EditProject,
+    DeleteProject,
     CreateProject,
     JoinProject,
     ListProjectMembers,
@@ -112,6 +115,10 @@ pub struct FakeProject {
     pub organization: String,
     pub key: String,
     pub name: String,
+    /// The keys it had (E2-4).
+    pub aliases: Vec<String>,
+    pub description: Option<String>,
+    pub revision: u32,
     pub code: Option<String>,
     pub members: HashMap<String, ProjectRole>,
     /// Removed by an admin: the code does not let them back in (D33).
@@ -296,6 +303,9 @@ impl FakeServer {
             organization: organization.to_owned(),
             key: key.to_owned(),
             name: name.to_owned(),
+            aliases: Vec::new(),
+            description: None,
+            revision: 1,
             code: None,
             members: HashMap::new(),
             removed: HashSet::new(),
@@ -461,6 +471,8 @@ impl FakeServer {
             name: project.name.clone(),
             template: template.then_some(ProjectTemplate::Scrum),
             role,
+            description: project.description.clone(),
+            revision: project.revision,
         }
     }
 
@@ -908,6 +920,12 @@ impl Gateway for FakeServer {
         project: &ProjectId,
     ) -> Result<OpenedProject, GatewayError> {
         self.enter(Call::OpenProject)?;
+        // By its key too, the current one or one it had.
+        let by_key = self.projects.borrow().iter().find_map(|found| {
+            let known = found.key == project.0 || found.aliases.contains(&project.0);
+            known.then(|| found.id.clone())
+        });
+        let project = by_key.as_ref().unwrap_or(project);
         let (_, role) = self.project_role(organization, project)?;
         let projects = self.projects.borrow();
         let found = projects
@@ -915,6 +933,53 @@ impl Gateway for FakeServer {
             .find(|candidate| candidate.id == *project)
             .ok_or_else(|| Self::code("project_not_found"))?;
         Ok(Self::opened(found, role, true))
+    }
+
+    async fn edit_project(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        edit: &ProjectEdit,
+    ) -> Result<OpenedProject, GatewayError> {
+        self.enter(Call::EditProject)?;
+        self.administering(organization, project)?;
+        let key = edit.key.trim().to_uppercase();
+        let mut projects = self.projects.borrow_mut();
+        if projects
+            .iter()
+            .any(|other| other.id != *project && (other.key == key || other.aliases.contains(&key)))
+        {
+            return Err(Self::code("project_key_taken"));
+        }
+        let found = projects
+            .iter_mut()
+            .find(|candidate| candidate.id == *project)
+            .ok_or_else(|| Self::code("project_not_found"))?;
+        if found.revision != edit.revision {
+            return Err(Self::code("changed_meanwhile"));
+        }
+        if found.key != key {
+            let old = std::mem::replace(&mut found.key, key);
+            found.aliases.push(old);
+        }
+        found.name = edit.name.trim().to_owned();
+        let description = edit.description.trim();
+        found.description = (!description.is_empty()).then(|| description.to_owned());
+        found.revision += 1;
+        Ok(Self::opened(found, ProjectRole::Admin, true))
+    }
+
+    async fn delete_project(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::DeleteProject)?;
+        self.administering(organization, project)?;
+        self.projects
+            .borrow_mut()
+            .retain(|found| found.id != *project);
+        self.answer(Call::DeleteProject)
     }
 
     async fn create_project(

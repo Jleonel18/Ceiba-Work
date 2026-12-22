@@ -8,7 +8,7 @@
 use ceiba_ui::gateway::{
     AccountId, Gateway, GatewayError, IssuedResetCode, Me, Mode, MyOrganization, NewAccount,
     NewOrganization, NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId,
-    OrganizationMember, OrganizationRole, ProjectId, ProjectMembership, ProjectRole,
+    OrganizationMember, OrganizationRole, ProjectEdit, ProjectId, ProjectMembership, ProjectRole,
     ProjectSummary, ProjectTemplate, RequestId, ServerInfo, SessionId, SessionInfo, SessionStatus,
     Sprint, SprintEdit, SprintState,
 };
@@ -290,6 +290,19 @@ struct ProjectBody {
     role: String,
     #[serde(default)]
     template: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    /// Missing in the list of projects, which does not use it.
+    #[serde(default)]
+    revision: u32,
+}
+
+#[derive(Serialize)]
+struct EditProjectBody<'a> {
+    name: &'a str,
+    key: &'a str,
+    description: &'a str,
+    revision: u32,
 }
 
 #[derive(Serialize)]
@@ -395,6 +408,8 @@ impl ProjectBody {
             id: ProjectId(self.project_id),
             key: self.key,
             name: self.name,
+            description: self.description,
+            revision: self.revision,
         })
     }
 }
@@ -793,6 +808,34 @@ impl Gateway for HttpGateway {
             body.opened()
         })
         .await
+    }
+
+    async fn edit_project(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        edit: &ProjectEdit,
+    ) -> Result<OpenedProject, GatewayError> {
+        let path = project_path(organization, project, "");
+        let body = write(&EditProjectBody {
+            name: &edit.name,
+            key: &edit.key,
+            description: &edit.description,
+            revision: edit.revision,
+        })?;
+        fetch("PUT", &path, Some(body), |text| {
+            read::<ProjectBody>(&text)?.opened()
+        })
+        .await
+    }
+
+    async fn delete_project(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<(), GatewayError> {
+        let path = project_path(organization, project, "");
+        send("DELETE", &path, None).await.map(|_| ())
     }
 
     async fn create_project(

@@ -180,7 +180,9 @@ where
                 ..
             } => (*project_id, *account_id),
             // Not an event this subscriber asked for.
-            ProjectEvent::ProjectCodeRegenerated { .. } => return Ok(()),
+            ProjectEvent::ProjectCodeRegenerated { .. }
+            | ProjectEvent::ProjectEdited { .. }
+            | ProjectEvent::ProjectDeleted { .. } => return Ok(()),
         };
         RecordWriter::new(&self.issues, &self.writers)
             .execute(

@@ -93,6 +93,21 @@ pub struct OpenedProject {
     /// `None` when the answer did not say it (joining a project).
     pub template: Option<ProjectTemplate>,
     pub role: ProjectRole,
+    /// Plain text, if it has one (E2-4).
+    pub description: Option<String>,
+    /// The one a change of the project is made on (E2-4).
+    pub revision: u32,
+}
+
+/// What an admin changes of a project (E2-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectEdit {
+    pub name: String,
+    pub key: String,
+    /// Empty: without a description.
+    pub description: String,
+    /// The revision the form was filled from.
+    pub revision: u32,
 }
 
 /// A sprint as the API gives it (E6-1, E6-2). The interface keeps its identifiers
@@ -789,6 +804,22 @@ pub trait Gateway {
         organization: &OrganizationId,
         project: &ProjectId,
     ) -> Result<OpenedProject, GatewayError>;
+
+    /// `PUT /organizations/{org}/projects/{project}` (E2-4): answers the
+    /// project as it is now.
+    async fn edit_project(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        edit: &ProjectEdit,
+    ) -> Result<OpenedProject, GatewayError>;
+
+    /// `DELETE /organizations/{org}/projects/{project}` (E2-3).
+    async fn delete_project(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<(), GatewayError>;
 
     /// `POST /organizations/{org}/projects` (E2-1). Answers the identifier
     /// of the new project.

@@ -3951,3 +3951,95 @@ async fn issue_without_sprint(world: &mut HttpWorld, issue_key: String, key: Str
         Value::Null
     );
 }
+
+// Changing and deleting a project (E2-3, E2-4, D68).
+
+/// The revision a project has now, as its admin read it.
+async fn project_revision(world: &mut HttpWorld, username: &str, key: &str) -> u64 {
+    let answer = open_project(world, username, key).await;
+    answer
+        .json
+        .as_ref()
+        .and_then(|json| json["revision"].as_u64())
+        // Whoever may not open it sends any.
+        .unwrap_or(1)
+}
+
+async fn edit_project(world: &mut HttpWorld, username: &str, key: &str, body: Value) -> Answer {
+    let call = Call {
+        body: Some(body),
+        ..Call::new(Method::PUT, project_path(world, key))
+    };
+    send_from(world, username, call).await
+}
+
+#[when(
+    expr = "{string} cambia el proyecto {string} al nombre {string}, la clave {string} y la descripción {string}"
+)]
+#[given(
+    expr = "que {string} ya cambió el proyecto {string} al nombre {string}, la clave {string} y la descripción {string}"
+)]
+async fn edits_project(
+    world: &mut HttpWorld,
+    username: String,
+    project: String,
+    name: String,
+    key: String,
+    description: String,
+) {
+    let revision = project_revision(world, &username, &project).await;
+    let body = json!({
+        "name": name,
+        "key": key,
+        "description": description,
+        "revision": revision,
+    });
+    world.last = Some(edit_project(world, &username, &project, body).await);
+}
+
+#[when(expr = "{string} cambia el proyecto {string} con una descripción de {int} caracteres")]
+async fn edits_with_long_description(
+    world: &mut HttpWorld,
+    username: String,
+    project: String,
+    length: usize,
+) {
+    let body = json!({
+        "name": "Tienda",
+        "key": project,
+        "description": "a".repeat(length),
+        "revision": 1,
+    });
+    world.last = Some(edit_project(world, &username, &project, body).await);
+}
+
+#[when(expr = "{string} cambia el proyecto {string} con la revisión {int}")]
+async fn edits_with_revision(
+    world: &mut HttpWorld,
+    username: String,
+    project: String,
+    revision: u32,
+) {
+    // Without a description: it may be missing.
+    let body = json!({ "name": "Otro nombre", "key": project, "revision": revision });
+    world.last = Some(edit_project(world, &username, &project, body).await);
+}
+
+#[then(expr = "la respuesta trae la descripción {string} y la revisión {int}")]
+async fn answer_has_description(world: &mut HttpWorld, description: String, revision: u32) {
+    let json = last_json(world);
+    assert_eq!(json["description"], description);
+    assert_eq!(json["revision"], revision);
+}
+
+#[when(expr = "{string} abre el proyecto por la clave {string}")]
+async fn opens_project_by_key(world: &mut HttpWorld, username: String, key: String) {
+    let call = Call::new(Method::GET, format!("{}/{key}", projects_path(world)));
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[when(expr = "{string} borra el proyecto {string}")]
+async fn deletes_project(world: &mut HttpWorld, username: String, key: String) {
+    let call = Call::new(Method::DELETE, project_path(world, &key));
+    world.last = Some(send_from(world, &username, call).await);
+}

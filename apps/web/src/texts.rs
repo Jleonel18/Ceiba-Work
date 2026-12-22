@@ -340,6 +340,23 @@ pub struct Texts {
     pub regenerate_project_lead: &'static str,
     pub project_members_failed: Notice,
 
+    // Changing and deleting a project (E2-3, E2-4).
+    pub edit_project: &'static str,
+    pub edit_project_help: &'static str,
+    pub project_description: &'static str,
+    pub project_description_too_long: &'static str,
+    pub project_description_invalid_character: &'static str,
+    pub save_project: &'static str,
+    pub project_changed_meanwhile: Notice,
+    pub delete_project: &'static str,
+    /// Before the name of the project.
+    pub delete_project_title: Around,
+    pub delete_project_help: &'static str,
+    pub delete_project_lead: &'static str,
+    /// Around the key of the project.
+    pub delete_project_type: Around,
+    pub delete_project_mismatch: &'static str,
+
     // The board of a project (E5-1, D39).
     pub board: BoardTexts,
     // Sprints of a project (E6-1).
@@ -1173,6 +1190,23 @@ static SPANISH: Texts = Texts {
         title: "No pudimos cargar los miembros.",
         detail: "Revisa tu conexión y vuelve a intentarlo.",
     },
+
+    edit_project: "Editar proyecto",
+    edit_project_help: "Si cambias la clave, las tareas toman la nueva. Los enlaces con la anterior siguen abriendo el proyecto.",
+    project_description: "Descripción (opcional)",
+    project_description_too_long: "La descripción tiene como máximo 2000 caracteres.",
+    project_description_invalid_character: "La descripción tiene un carácter que no se puede guardar.",
+    save_project: "Guardar",
+    project_changed_meanwhile: Notice {
+        title: "Alguien cambió el proyecto mientras tanto.",
+        detail: "Estos son sus datos de ahora. Haz tu cambio otra vez y guarda.",
+    },
+    delete_project: "Eliminar proyecto",
+    delete_project_title: ("Eliminar ", ""),
+    delete_project_help: "No se puede deshacer.",
+    delete_project_lead: "Nadie podrá volver a abrir el proyecto, sus tareas ni sus sprints.",
+    delete_project_type: ("Escribe ", " para confirmarlo"),
+    delete_project_mismatch: "Esa no es la clave del proyecto.",
     board: BoardTexts {
         tab_board: "Tablero",
         tab_members: "Miembros",
@@ -1944,6 +1978,23 @@ static ENGLISH: Texts = Texts {
         title: "We couldn't load the members.",
         detail: "Check your connection and try again.",
     },
+
+    edit_project: "Edit project",
+    edit_project_help: "If you change the key, the issues take the new one. Links with the old one still open the project.",
+    project_description: "Description (optional)",
+    project_description_too_long: "The description has 2000 characters at most.",
+    project_description_invalid_character: "The description has a character that can't be stored.",
+    save_project: "Save",
+    project_changed_meanwhile: Notice {
+        title: "Someone changed the project meanwhile.",
+        detail: "This is what it has now. Make your change again and save.",
+    },
+    delete_project: "Delete project",
+    delete_project_title: ("Delete ", ""),
+    delete_project_help: "This can't be undone.",
+    delete_project_lead: "Nobody will be able to open the project, its issues or its sprints again.",
+    delete_project_type: ("Type ", " to confirm"),
+    delete_project_mismatch: "That isn't the key of the project.",
     board: BoardTexts {
         tab_board: "Board",
         tab_members: "Members",

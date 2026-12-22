@@ -42,11 +42,13 @@ use ceiba_projects::application::ports::{
     CodeGenerationError, StorageError as ProjectsStorageError,
 };
 use ceiba_projects::application::{
-    AddProjectMemberError, ChangeProjectMemberRoleError, CreateProjectError,
-    JoinProjectWithCodeError, ListMyProjectsError, ListProjectMembersError, OpenProjectError,
-    RegenerateProjectCodeError, RemoveProjectMemberError, ViewProjectCodeError,
+    AddProjectMemberError, ChangeProjectMemberRoleError, CreateProjectError, DeleteProjectError,
+    EditProjectError, JoinProjectWithCodeError, ListMyProjectsError, ListProjectMembersError,
+    OpenProjectError, RegenerateProjectCodeError, RemoveProjectMemberError, ViewProjectCodeError,
 };
-use ceiba_projects::domain::{ProjectKeyViolation, ProjectNameViolation};
+use ceiba_projects::domain::{
+    ProjectDescriptionViolation, ProjectKeyViolation, ProjectNameViolation,
+};
 use ceiba_workflow::application::ports::StorageError as WorkflowStorageError;
 use ceiba_workflow::application::{ConfigureWorkflowError, ViewWorkflowError};
 use ceiba_workflow::domain::{StatusNameViolation, WorkflowViolation};
@@ -387,6 +389,43 @@ impl From<CreateProjectError> for ApiError {
             CreateProjectError::KeyTaken => conflict("project_key_taken"),
             CreateProjectError::CodeGeneration(error) => error.into(),
             CreateProjectError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ProjectDescriptionViolation> for ApiError {
+    fn from(violation: ProjectDescriptionViolation) -> Self {
+        unprocessable(match violation {
+            ProjectDescriptionViolation::TooLong => "project_description_too_long",
+            ProjectDescriptionViolation::InvalidCharacter => {
+                "project_description_invalid_character"
+            }
+        })
+    }
+}
+
+impl From<EditProjectError> for ApiError {
+    fn from(error: EditProjectError) -> Self {
+        match error {
+            EditProjectError::NotAllowed => Self::not_allowed(),
+            EditProjectError::NotFound => project_not_found(),
+            EditProjectError::Name(violation) => violation.into(),
+            EditProjectError::Key(violation) => violation.into(),
+            EditProjectError::Description(violation) => violation.into(),
+            EditProjectError::KeyTaken => conflict("project_key_taken"),
+            EditProjectError::Changed => changed_meanwhile(),
+            EditProjectError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<DeleteProjectError> for ApiError {
+    fn from(error: DeleteProjectError) -> Self {
+        match error {
+            DeleteProjectError::NotAllowed => Self::not_allowed(),
+            DeleteProjectError::NotFound => project_not_found(),
+            DeleteProjectError::Changed => changed_meanwhile(),
+            DeleteProjectError::Storage(error) => error.into(),
         }
     }
 }
