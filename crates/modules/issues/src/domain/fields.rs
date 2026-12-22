@@ -6,6 +6,7 @@
 
 use std::fmt;
 
+use ceiba_kernel::is_storable;
 use time::{Date, Month};
 
 /// The priority of an issue, from the lowest to the highest (E4-2).
@@ -92,7 +93,14 @@ impl IssueDate {
         else {
             return Err(DateViolation::Malformed);
         };
-        if year.len() != 4 || month.len() != 2 || day.len() != 2 {
+        // Only digits: parsing a number alone would also take a sign, and
+        // «+026-+1-+5» would be a date.
+        let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+        if year.len() != 4
+            || month.len() != 2
+            || day.len() != 2
+            || !(digits(year) && digits(month) && digits(day))
+        {
             return Err(DateViolation::Malformed);
         }
         let year: i32 = year.parse().map_err(|_| DateViolation::Malformed)?;
@@ -150,7 +158,7 @@ impl Label {
         }
         // A comma separates labels in the interface; a label that carried
         // one could not be written back without splitting it (E4-2).
-        if text.contains(',') {
+        if text.contains(',') || !is_storable(text) {
             return Err(LabelViolation::InvalidCharacter);
         }
         Ok(Self(text.to_owned()))
@@ -181,7 +189,8 @@ pub enum LabelViolation {
     TooMany,
     /// The same label twice, ignoring case.
     Repeated,
-    /// A comma: the interface separates labels with them (E4-2).
+    /// A comma, since the interface separates labels with them (E4-2), or
+    /// the NUL character, which not every storage engine can keep.
     InvalidCharacter,
 }
 

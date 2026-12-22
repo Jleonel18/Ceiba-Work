@@ -1,15 +1,21 @@
+mod backup_menu;
+
 use std::error::Error;
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use axum::Router;
+use ceiba_desktop::backups::{OpenError, Workspace};
 use ceiba_desktop::navigation::{Navigation, navigation};
+use ceiba_desktop::texts::{Texts, language_of};
 use ceiba_desktop::{app::desktop_router, bridge};
 use ceiba_storage_sql::sqlite::SqliteStorage;
 use ceiba_wiring::{
-    DeliveryWaker, LogFilter, LogFormat, WebInterface, install_logs, spawn_event_delivery,
+    DEFAULT_BACKUP_KEEP, DeliveryWaker, LogFilter, LogFormat, WebInterface, install_logs,
+    spawn_daily_backups, spawn_event_delivery,
 };
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -18,10 +24,9 @@ use tokio::task::JoinHandle;
 struct DesktopState {
     router: Router,
     storage: Mutex<Option<SqliteStorage>>,
-    delivery: Mutex<Option<DeliveryTask>>,
+    /// The delivery of the events and the daily backups.
+    tasks: Mutex<Vec<JoinHandle<()>>>,
 }
-
-struct DeliveryTask(JoinHandle<()>);
 
 /// The name the desktop gives itself in its logs (D64).
 const SERVICE_NAME: &str = "ceiba-desktop";
@@ -55,8 +60,9 @@ fn run() -> Result<(), Box<dyn Error>> {
             }));
         })
         .setup(|app| {
-            if let Err(error) = initialize(app) {
-                show_startup_error(app, error);
+            let texts = Texts::of(language_of(sys_locale::get_locale().as_deref()));
+            if let Err(error) = initialize(app, texts) {
+                show_startup_error(app, texts, error);
             }
             Ok(())
         })
@@ -73,27 +79,38 @@ fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn initialize(app: &mut tauri::App) -> Result<(), Box<dyn Error>> {
+fn initialize(app: &mut tauri::App, texts: &'static Texts) -> Result<(), Box<dyn Error>> {
     let interface = WebInterface::open(&web_dir(app)?)?;
     let data_dir = app.path().app_data_dir()?;
     create_private_directory(&data_dir)?;
-    let storage = tauri::async_runtime::block_on(SqliteStorage::open(&data_dir.join("ceiba.db")))
-        .map_err(|error| io::Error::other(error.message))?;
+    let workspace = Workspace::new(data_dir);
+    let storage = tauri::async_runtime::block_on(workspace.open())?;
+    backup_menu::install(app.handle(), workspace.clone(), texts)?;
     let waker = DeliveryWaker::new();
-    let delivery = tauri::async_runtime::block_on(async {
-        DeliveryTask(spawn_event_delivery(&storage, waker.clone()))
+    let warn = backup_menu::warn_once(app.handle().clone(), texts);
+    let tasks = tauri::async_runtime::block_on(async {
+        vec![
+            spawn_event_delivery(&storage, waker.clone()),
+            spawn_daily_backups(
+                workspace.writer(),
+                workspace.backups(),
+                DEFAULT_BACKUP_KEEP,
+                move |error| warn(texts.reason(error)),
+            ),
+        ]
     });
     let router = desktop_router(&storage, waker, interface);
     if !app.manage(DesktopState {
         router,
         storage: Mutex::new(Some(storage)),
-        delivery: Mutex::new(Some(delivery)),
+        tasks: Mutex::new(tasks),
     }) {
         return Err(io::Error::other("desktop state was already registered").into());
     }
 
     let url = format!("{}/", ceiba_desktop::DESKTOP_ORIGIN).parse()?;
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::CustomProtocol(url))
+        .title("Ceiba Work")
         .inner_size(1280.0, 800.0)
         .min_inner_size(960.0, 640.0)
         .on_navigation(move |url| match navigation(url) {
@@ -169,9 +186,15 @@ fn create_private_directory(path: &Path) -> Result<(), io::Error> {
     Ok(())
 }
 
-fn show_startup_error(app: &tauri::App, error: Box<dyn Error>) {
+fn show_startup_error(app: &tauri::App, texts: &'static Texts, error: Box<dyn Error>) {
     let message = error.to_string();
     tracing::error!(error.message = %message, "the desktop could not start");
+    if let (Some(error), Ok(data_dir)) =
+        (error.downcast_ref::<OpenError>(), app.path().app_data_dir())
+    {
+        backup_menu::offer_restore(app.handle(), Workspace::new(data_dir), texts, error);
+        return;
+    }
     let app_handle = app.handle().clone();
     app.dialog()
         .message(message)
@@ -182,48 +205,50 @@ fn show_startup_error(app: &tauri::App, error: Box<dyn Error>) {
 /// Opens a web or mail address with the system's browser or mail app,
 /// without a shell: the address is one argument of the program.
 fn open_outside(url: &Url) {
+    open_with_system(OsStr::new(url.as_str()));
+}
+
+/// Opens an address or a folder as the system does.
+fn open_with_system(what: &OsStr) {
     #[cfg(target_os = "macos")]
     let mut command = {
         let mut command = std::process::Command::new("open");
-        command.arg(url.as_str());
+        command.arg(what);
         command
     };
     #[cfg(windows)]
     let mut command = {
         let mut command = std::process::Command::new("rundll32");
-        command.arg("url.dll,FileProtocolHandler").arg(url.as_str());
+        command.arg("url.dll,FileProtocolHandler").arg(what);
         command
     };
     #[cfg(not(any(target_os = "macos", windows)))]
     let mut command = {
         let mut command = std::process::Command::new("xdg-open");
-        command.arg(url.as_str());
+        command.arg(what);
         command
     };
     match command.spawn() {
         // Waited for apart, so it leaves no zombie process behind.
         Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
         Err(error) => tracing::error!(
-            url.scheme = url.scheme(),
             error.message = %error,
-            "opening an address outside failed"
+            "opening something outside failed"
         ),
     }
 }
 
 fn close_state(state: &DesktopState) {
-    if let Some(delivery) = take(&state.delivery) {
-        delivery.0.abort();
-        let _ = tauri::async_runtime::block_on(delivery.0);
+    for task in std::mem::take(&mut *locked(&state.tasks)) {
+        task.abort();
+        let _ = tauri::async_runtime::block_on(task);
     }
-    if let Some(storage) = take(&state.storage) {
+    let storage = locked(&state.storage).take();
+    if let Some(storage) = storage {
         tauri::async_runtime::block_on(storage.close());
     }
 }
 
-fn take<T>(value: &Mutex<Option<T>>) -> Option<T> {
-    match value.lock() {
-        Ok(mut value) => value.take(),
-        Err(poisoned) => poisoned.into_inner().take(),
-    }
+fn locked<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
 }

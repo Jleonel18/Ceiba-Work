@@ -1,17 +1,19 @@
 //! `/organizations/{org}/projects`: creating and opening projects,
 //! managing their members and joining them with their code (E2-1, E2-2,
-//! E3-1, E3-2, E3-5; D30, D33).
+//! E3-1, E3-2, E3-5; D30, D33), and changing and deleting them (E2-3, E2-4;
+//! D68).
 //!
 //! The project and the account go by identifier in the path, which is what
-//! the use cases receive; the adapter never resolves a key or a username.
+//! the use cases receive. Only opening a project takes its key too, the
+//! current one or one it had (E2-4, D68), so an old link still works.
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderName, StatusCode};
 use ceiba_projects::application::{
-    AddProjectMember, ChangeProjectMemberRole, CreateProject, CreateProjectCommand,
-    JoinProjectWithCode, ListMyProjects, ListProjectMembers, OpenProject, RegenerateProjectCode,
-    RemoveProjectMember, ViewProjectCode,
+    AddProjectMember, ChangeProjectMemberRole, CreateProject, CreateProjectCommand, DeleteProject,
+    EditProject, EditProjectCommand, JoinProjectWithCode, ListMyProjects, ListProjectMembers,
+    OpenProject, OpenedProject, RegenerateProjectCode, RemoveProjectMember, ViewProjectCode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -128,30 +130,115 @@ pub(crate) struct ProjectResponse {
     project_id: String,
     key: String,
     name: String,
+    /// `null` when it has none.
+    description: Option<String>,
     template: &'static str,
     role: &'static str,
+    /// To send back when changing the project (E2-4).
+    revision: u32,
 }
 
-/// `GET /organizations/{org}/projects/{project}`.
+impl From<OpenedProject> for ProjectResponse {
+    fn from(opened: OpenedProject) -> Self {
+        let project = opened.project;
+        Self {
+            project_id: wire::id(project.id().as_id()),
+            key: project.key().as_str().to_owned(),
+            name: project.name().as_str().to_owned(),
+            description: project
+                .description()
+                .map(|description| description.as_str().to_owned()),
+            template: wire::project_template(project.template()),
+            role: wire::project_role(opened.role),
+            revision: project.revision(),
+        }
+    }
+}
+
+/// `GET /organizations/{org}/projects/{project}`: by its identifier, or by
+/// its key or one it had (E2-4).
 pub(crate) async fn open<P: ProjectPorts>(
     State(state): State<AppState<P>>,
     actor: Actor,
     PathParams((organization, project)): PathParams<(String, String)>,
 ) -> Result<([(HeaderName, String); 1], Json<ProjectResponse>), ApiError> {
     let organization = wire::project_organization_id(&organization)?;
+    let ports = &*state.ports;
+    let actor = wire::project_actor(actor.account_id);
+    let open = OpenProject::new(ports.projects(), ports.organization_access());
+    // A key has ten characters at most, so none reads as an identifier.
+    let opened = match wire::project_id(&project) {
+        Ok(project) => open.execute_by_id(actor, organization, project).await?,
+        Err(_) => open.execute(actor, organization, &project).await?,
+    };
+    Ok(([session::no_store()], Json(opened.into())))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct EditRequest {
+    name: String,
+    key: String,
+    /// `null`, missing or empty: without a description.
+    #[serde(default)]
+    description: Option<String>,
+    /// The one of the project as it was read.
+    revision: u32,
+}
+
+/// `PUT /organizations/{org}/projects/{project}`: an admin of the project
+/// changes its name, its key and its description (E2-4). Answers the
+/// project as it is now.
+pub(crate) async fn edit<P: ProjectPorts>(
+    State(state): State<AppState<P>>,
+    actor: Actor,
+    PathParams((organization, project)): PathParams<(String, String)>,
+    JsonBody(request): JsonBody<EditRequest>,
+) -> Result<([(HeaderName, String); 1], Json<ProjectResponse>), ApiError> {
+    let organization = wire::project_organization_id(&organization)?;
     let project = wire::project_id(&project)?;
     let ports = &*state.ports;
-    let opened = OpenProject::new(ports.projects(), ports.organization_access())
-        .execute_by_id(wire::project_actor(actor.account_id), organization, project)
-        .await?;
-    let body = ProjectResponse {
-        project_id: wire::id(opened.project.id().as_id()),
-        key: opened.project.key().as_str().to_owned(),
-        name: opened.project.name().as_str().to_owned(),
-        template: wire::project_template(opened.project.template()),
-        role: wire::project_role(opened.role),
-    };
-    Ok(([session::no_store()], Json(body)))
+    let edited = EditProject::new(
+        ports.projects(),
+        ports.organization_access(),
+        ports.project_events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(
+        wire::project_actor(actor.account_id),
+        organization,
+        project,
+        EditProjectCommand {
+            name: request.name,
+            key: request.key,
+            description: request.description.unwrap_or_default(),
+            revision: request.revision,
+        },
+    )
+    .await?;
+    Ok(([session::no_store()], Json(edited.into())))
+}
+
+/// `DELETE /organizations/{org}/projects/{project}`: an admin of the
+/// project deletes it (E2-3).
+pub(crate) async fn delete<P: ProjectPorts>(
+    State(state): State<AppState<P>>,
+    actor: Actor,
+    PathParams((organization, project)): PathParams<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let organization = wire::project_organization_id(&organization)?;
+    let project = wire::project_id(&project)?;
+    let ports = &*state.ports;
+    DeleteProject::new(
+        ports.projects(),
+        ports.organization_access(),
+        ports.project_events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(wire::project_actor(actor.account_id), organization, project)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Serialize)]
@@ -379,12 +466,9 @@ pub(crate) async fn join<P: ProjectPorts>(
         &request.code,
     )
     .await?;
-    let body = ProjectResponse {
-        project_id: wire::id(joined.project.id().as_id()),
-        key: joined.project.key().as_str().to_owned(),
-        name: joined.project.name().as_str().to_owned(),
-        template: wire::project_template(joined.project.template()),
-        role: wire::project_role(joined.role),
-    };
-    Ok((StatusCode::CREATED, [session::no_store()], Json(body)))
+    Ok((
+        StatusCode::CREATED,
+        [session::no_store()],
+        Json(joined.into()),
+    ))
 }

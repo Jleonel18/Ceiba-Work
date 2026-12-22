@@ -910,6 +910,7 @@ dialog form.join {
   width: 480px;
   max-width: 100%;
 }
+dialog form.edit-project,
 dialog form.create {
   width: 560px;
   max-width: 100%;
@@ -1629,6 +1630,20 @@ dialog .field .help {
 /* the project's own header (E3-1) */
 .proj-head {
   margin-bottom: 32px;
+}
+/* its description, and changing and deleting it (E2-3, E2-4) */
+.proj-head .about {
+  margin-top: 12px;
+  max-width: 68ch;
+  color: var(--ink-2);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.proj-head .proj-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-top: 8px;
 }
 .proj-head .back {
   display: inline-block;

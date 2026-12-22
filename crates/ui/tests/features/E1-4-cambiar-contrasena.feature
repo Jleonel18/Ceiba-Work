@@ -32,6 +32,14 @@ Característica: Cambiar la contraseña desde la interfaz web
     Entonces el campo «Contraseña actual» muestra el error "wrong_current_password"
     Y la sesión "Safari · iPhone" aparece activa
 
+  @E1-11
+  Escenario: Tras demasiados intentos se dice que hay que esperar
+    Dado que el servidor responde a cambiar la contraseña con el error "too_many_attempts"
+    Cuando abre Mi cuenta
+    Y escribe la contraseña actual "Ceiba-2026!" y la nueva "Otra-Clave-7!"
+    Y pulsa «Cambiar la contraseña»
+    Entonces ve el aviso de que hay demasiados intentos y tiene que esperar
+
   Esquema del escenario: Una contraseña nueva que no vale se señala en su campo
     Dado que el servidor responde a cambiar la contraseña con el error "<error>"
     Cuando abre Mi cuenta

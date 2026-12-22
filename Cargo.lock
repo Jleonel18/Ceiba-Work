@@ -497,11 +497,14 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "ceiba-http",
+ "ceiba-kernel",
  "ceiba-storage-sql",
  "ceiba-wiring",
  "futures",
  "http",
  "serde_json",
+ "sqlx",
+ "sys-locale",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -627,6 +630,7 @@ dependencies = [
  "ceiba-wiring",
  "ceiba-workflow",
  "cucumber",
+ "flate2",
  "futures",
  "serde_json",
  "sqlx",
@@ -647,6 +651,7 @@ dependencies = [
  "ceiba-projects",
  "ceiba-storage-sql",
  "ceiba-workflow",
+ "futures-util",
  "serde_json",
  "sqlx",
  "tempfile",
@@ -695,6 +700,7 @@ dependencies = [
  "ceiba-wiring",
  "ceiba-workflow",
  "cucumber",
+ "flate2",
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
@@ -5044,6 +5050,15 @@ dependencies = [
  "quote",
  "sealed",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "sys-locale"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

@@ -42,11 +42,13 @@ use ceiba_projects::application::ports::{
     CodeGenerationError, StorageError as ProjectsStorageError,
 };
 use ceiba_projects::application::{
-    AddProjectMemberError, ChangeProjectMemberRoleError, CreateProjectError,
-    JoinProjectWithCodeError, ListMyProjectsError, ListProjectMembersError, OpenProjectError,
-    RegenerateProjectCodeError, RemoveProjectMemberError, ViewProjectCodeError,
+    AddProjectMemberError, ChangeProjectMemberRoleError, CreateProjectError, DeleteProjectError,
+    EditProjectError, JoinProjectWithCodeError, ListMyProjectsError, ListProjectMembersError,
+    OpenProjectError, RegenerateProjectCodeError, RemoveProjectMemberError, ViewProjectCodeError,
 };
-use ceiba_projects::domain::{ProjectKeyViolation, ProjectNameViolation};
+use ceiba_projects::domain::{
+    ProjectDescriptionViolation, ProjectKeyViolation, ProjectNameViolation,
+};
 use ceiba_workflow::application::ports::StorageError as WorkflowStorageError;
 use ceiba_workflow::application::{ConfigureWorkflowError, ViewWorkflowError};
 use ceiba_workflow::domain::{StatusNameViolation, WorkflowViolation};
@@ -133,6 +135,7 @@ impl From<OrganizationNameViolation> for ApiError {
         unprocessable(match violation {
             OrganizationNameViolation::Missing => "organization_name_missing",
             OrganizationNameViolation::TooLong => "organization_name_too_long",
+            OrganizationNameViolation::InvalidCharacter => "organization_name_invalid_character",
         })
     }
 }
@@ -227,17 +230,19 @@ pub(crate) fn session_not_found() -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "session_not_found")
 }
 
-impl From<ChangePasswordError> for ApiError {
-    fn from(error: ChangePasswordError) -> Self {
-        match error {
-            ChangePasswordError::InvalidSession => Self::invalid_session(),
-            ChangePasswordError::WrongCurrentPassword => unprocessable("wrong_current_password"),
-            ChangePasswordError::SameAsCurrent => unprocessable("same_as_current_password"),
-            ChangePasswordError::ChangedMeanwhile => changed_meanwhile(),
-            ChangePasswordError::Password(violation) => violation.into(),
-            ChangePasswordError::Storage(error) => error.into(),
-            ChangePasswordError::Security(error) => error.into(),
-        }
+/// Without a `From`, as [`log_in_error`]: its wait is counted from `now`.
+pub(crate) fn change_password_error(error: ChangePasswordError, now: Timestamp) -> ApiError {
+    match error {
+        ChangePasswordError::InvalidSession => ApiError::invalid_session(),
+        ChangePasswordError::WrongCurrentPassword => unprocessable("wrong_current_password"),
+        ChangePasswordError::TooManyAttempts { retry_at } => ApiError::too_many_attempts(
+            retry_after_seconds(now.as_unix_millis(), retry_at.as_unix_millis()),
+        ),
+        ChangePasswordError::SameAsCurrent => unprocessable("same_as_current_password"),
+        ChangePasswordError::ChangedMeanwhile => changed_meanwhile(),
+        ChangePasswordError::Password(violation) => violation.into(),
+        ChangePasswordError::Storage(error) => error.into(),
+        ChangePasswordError::Security(error) => error.into(),
     }
 }
 
@@ -359,6 +364,7 @@ impl From<ProjectNameViolation> for ApiError {
         unprocessable(match violation {
             ProjectNameViolation::Missing => "project_name_missing",
             ProjectNameViolation::TooLong => "project_name_too_long",
+            ProjectNameViolation::InvalidCharacter => "project_name_invalid_character",
         })
     }
 }
@@ -383,6 +389,43 @@ impl From<CreateProjectError> for ApiError {
             CreateProjectError::KeyTaken => conflict("project_key_taken"),
             CreateProjectError::CodeGeneration(error) => error.into(),
             CreateProjectError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ProjectDescriptionViolation> for ApiError {
+    fn from(violation: ProjectDescriptionViolation) -> Self {
+        unprocessable(match violation {
+            ProjectDescriptionViolation::TooLong => "project_description_too_long",
+            ProjectDescriptionViolation::InvalidCharacter => {
+                "project_description_invalid_character"
+            }
+        })
+    }
+}
+
+impl From<EditProjectError> for ApiError {
+    fn from(error: EditProjectError) -> Self {
+        match error {
+            EditProjectError::NotAllowed => Self::not_allowed(),
+            EditProjectError::NotFound => project_not_found(),
+            EditProjectError::Name(violation) => violation.into(),
+            EditProjectError::Key(violation) => violation.into(),
+            EditProjectError::Description(violation) => violation.into(),
+            EditProjectError::KeyTaken => conflict("project_key_taken"),
+            EditProjectError::Changed => changed_meanwhile(),
+            EditProjectError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<DeleteProjectError> for ApiError {
+    fn from(error: DeleteProjectError) -> Self {
+        match error {
+            DeleteProjectError::NotAllowed => Self::not_allowed(),
+            DeleteProjectError::NotFound => project_not_found(),
+            DeleteProjectError::Changed => changed_meanwhile(),
+            DeleteProjectError::Storage(error) => error.into(),
         }
     }
 }
@@ -530,6 +573,9 @@ impl From<WorkflowViolation> for ApiError {
             WorkflowViolation::Name(StatusNameViolation::TooLong) => {
                 unprocessable("status_name_too_long")
             }
+            WorkflowViolation::Name(StatusNameViolation::InvalidCharacter) => {
+                unprocessable("status_name_invalid_character")
+            }
             WorkflowViolation::NameTaken => conflict("status_name_taken"),
             WorkflowViolation::StatusNotFound => status_not_found(),
             WorkflowViolation::CategoryLeftEmpty(_) => unprocessable("status_group_left_empty"),
@@ -589,6 +635,8 @@ impl From<SprintViolation> for ApiError {
             SprintViolation::NameMissing => unprocessable("sprint_name_missing"),
             SprintViolation::NameTooLong => unprocessable("sprint_name_too_long"),
             SprintViolation::GoalTooLong => unprocessable("sprint_goal_too_long"),
+            SprintViolation::NameInvalidCharacter => unprocessable("sprint_name_invalid_character"),
+            SprintViolation::GoalInvalidCharacter => unprocessable("sprint_goal_invalid_character"),
             SprintViolation::DateMalformed => unprocessable("sprint_date_malformed"),
             SprintViolation::DatesReversed => unprocessable("sprint_dates_reversed"),
             SprintViolation::SprintClosed => conflict("sprint_closed"),
@@ -691,6 +739,12 @@ impl From<IssueViolation> for ApiError {
         match violation {
             IssueViolation::Title(TitleViolation::Empty) => unprocessable("issue_title_missing"),
             IssueViolation::Title(TitleViolation::TooLong) => unprocessable("issue_title_too_long"),
+            IssueViolation::Title(TitleViolation::InvalidCharacter) => {
+                unprocessable("issue_title_invalid_character")
+            }
+            IssueViolation::DescriptionInvalidCharacter => {
+                unprocessable("issue_description_invalid_character")
+            }
             IssueViolation::SubtaskWithoutParent => unprocessable("subtask_without_parent"),
             IssueViolation::SubtaskParentNotAllowed => unprocessable("subtask_parent_not_allowed"),
             IssueViolation::EpicWithParent => unprocessable("epic_with_parent"),
@@ -731,6 +785,9 @@ impl From<AddCommentError> for ApiError {
             }
             AddCommentError::Violation(CommentViolation::TooLong) => {
                 unprocessable("comment_body_too_long")
+            }
+            AddCommentError::Violation(CommentViolation::InvalidCharacter) => {
+                unprocessable("comment_body_invalid_character")
             }
             AddCommentError::Storage(error) => error.into(),
         }

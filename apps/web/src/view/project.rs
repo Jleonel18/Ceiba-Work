@@ -9,7 +9,8 @@ use ceiba_ui::gateway::{AccountId, ProjectRole, ProjectTemplate};
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::organization::CopyTarget;
 use ceiba_ui::screens::project::{
-    ProjectDialog, ProjectMember, ProjectNotice, ProjectTab, ProjectView,
+    DescriptionError, DetailsNotice, ProjectDialog, ProjectForm, ProjectMember, ProjectNotice,
+    ProjectTab, ProjectView,
 };
 use ceiba_ui::{Msg, Route, Screen};
 use leptos::ev;
@@ -193,6 +194,13 @@ fn ProjectHead() -> impl IntoView {
                 {move || template().map(|template| view! { <span>{template}</span> })}
                 <span><i class=move || texts::role_dot(my_role())></i>{move || t().role(my_role())}</span>
             </p>
+            {move || project().and_then(|project| project.description).map(|text| view! { <p class="about">{text}</p> })}
+            {move || store.project(|page| page.manages()).then(|| view! {
+                <p class="proj-acts">
+                    <button class="link-act" type="button" on:click=move |_| store.send(Msg::EditProjectPressed)>{t().edit_project}</button>
+                    <button class="link-act" type="button" on:click=move |_| store.send(Msg::DeleteProjectPressed)>{t().delete_project}</button>
+                </p>
+            })}
             <nav class="ptabs" aria-label=move || t().board.tabs_label>
                 {tab_link(ProjectTab::Board, |t| t.board.tab_board)}
                 {tab_link(ProjectTab::Backlog, |t| t.backlog.tab)}
@@ -200,6 +208,7 @@ fn ProjectHead() -> impl IntoView {
                 {move || (!local()).then(|| tab_link(ProjectTab::Members, |t| t.board.tab_members))}
             </nav>
         </div>
+        <Dialog/>
     }
 }
 
@@ -297,7 +306,6 @@ fn MembersTab() -> impl IntoView {
                 </section>
             </main>
         </div>
-        <Dialog/>
     }
 }
 
@@ -380,6 +388,8 @@ enum Open {
     Add,
     Remove(String),
     Regenerate,
+    Edit,
+    Delete,
 }
 
 #[component]
@@ -390,6 +400,8 @@ fn Dialog() -> impl IntoView {
             Some(ProjectDialog::Add { .. }) => Open::Add,
             Some(ProjectDialog::Remove { username, .. }) => Open::Remove(username.clone()),
             Some(ProjectDialog::RegenerateCode { .. }) => Open::Regenerate,
+            Some(ProjectDialog::Edit(_)) => Open::Edit,
+            Some(ProjectDialog::Delete { .. }) => Open::Delete,
             None => Open::None,
         })
     });
@@ -398,6 +410,8 @@ fn Dialog() -> impl IntoView {
         Open::Add => view! { <AddDialog/> }.into_any(),
         Open::Remove(username) => view! { <RemoveDialog username=username/> }.into_any(),
         Open::Regenerate => view! { <RegenerateDialog/> }.into_any(),
+        Open::Edit => view! { <EditDialog/> }.into_any(),
+        Open::Delete => view! { <DeleteDialog/> }.into_any(),
     }
 }
 
@@ -554,6 +568,168 @@ fn RegenerateDialog() -> impl IntoView {
                 </div>
                 <div class="dlg-body"><p class="lead">{move || t().regenerate_project_lead}</p></div>
                 <ConfirmFoot label=move || t().regenerate sending=dialog_sending/>
+            </form>
+        </Modal>
+    }
+}
+
+/// Change the name, the key and the description of the project (E2-4, D68).
+#[component]
+fn EditDialog() -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let form = move || {
+        store.project(|page| match page.dialog() {
+            Some(ProjectDialog::Edit(form)) => Some(form.clone()),
+            _ => None,
+        })
+    };
+    let text = move |read: fn(&ProjectForm) -> &str| {
+        form()
+            .map(|form| read(&form).to_owned())
+            .unwrap_or_default()
+    };
+    let name_error = move || form().and_then(|form| form.name_error());
+    let key_error = move || form().and_then(|form| form.key_error().cloned());
+    let description_error = move || form().and_then(|form| form.description_error());
+    let notice = move || {
+        form()
+            .and_then(|form| form.notice())
+            .map(|notice| match notice {
+                DetailsNotice::ChangedMeanwhile => view! {
+                    <NoticeBox notice=move || t().project_changed_meanwhile dot="dot signal"/>
+                }
+                .into_any(),
+                DetailsNotice::Failed(failure) => {
+                    view! { <FailureNotice failure=failure/> }.into_any()
+                }
+            })
+    };
+    view! {
+        <Modal title_id="project-title" help_id="project-help">
+            <form class="edit-project" novalidate on:submit=confirm>
+                <div class="dlg-head">
+                    <div>
+                        <h2 id="project-title">{move || t().edit_project}</h2>
+                        <p id="project-help">{move || t().edit_project_help}</p>
+                    </div>
+                    <CloseButton/>
+                </div>
+                <div class="dlg-body">
+                    <div class="field">
+                        <label class="label" for="project-name">{move || t().name}</label>
+                        <input id="project-name" class="input" autocomplete="off" autofocus
+                            aria-invalid=move || name_error().is_some().to_string()
+                            aria-describedby="project-name-msg"
+                            readonly=dialog_sending
+                            prop:value=move || text(ProjectForm::name)
+                            on:input=move |ev| store.send(Msg::ProjectNameTyped(event_target_value(&ev)))/>
+                        <div id="project-name-msg">
+                            {move || name_error().map(|error| view! {
+                                <p class="err"><i class="dot sm signal"></i>{t().name_error(error)}</p>
+                            })}
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label class="label" for="project-key">{move || t().key}</label>
+                        <input id="project-key" class="input keyin" autocomplete="off"
+                            autocapitalize="characters" spellcheck="false"
+                            aria-invalid=move || key_error().is_some().to_string()
+                            aria-describedby="project-key-msg"
+                            readonly=dialog_sending
+                            prop:value=move || text(ProjectForm::key)
+                            on:input=move |ev| store.send(Msg::ProjectKeyTyped(event_target_value(&ev)))/>
+                        <div id="project-key-msg">
+                            {move || key_error().map(|error| view! {
+                                <p class="err"><i class="dot sm signal"></i>
+                                    {t().key_error(&error, &store.organization_name())}
+                                </p>
+                            })}
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label class="label" for="project-description">{move || t().project_description}</label>
+                        <textarea id="project-description" class="input area" rows="4"
+                            aria-invalid=move || description_error().is_some().to_string()
+                            aria-describedby="project-description-msg"
+                            readonly=dialog_sending
+                            prop:value=move || text(ProjectForm::description)
+                            on:input=move |ev| store.send(Msg::ProjectDescriptionTyped(event_target_value(&ev)))></textarea>
+                        <div id="project-description-msg">
+                            {move || description_error().map(|error| view! {
+                                <p class="err"><i class="dot sm signal"></i>{match error {
+                                    DescriptionError::TooLong => t().project_description_too_long,
+                                    DescriptionError::InvalidCharacter => t().project_description_invalid_character,
+                                }}</p>
+                            })}
+                        </div>
+                    </div>
+                    <div role="status">{notice}</div>
+                </div>
+                <ConfirmFoot label=move || t().save_project sending=dialog_sending/>
+            </form>
+        </Modal>
+    }
+}
+
+/// Delete the project, after typing its key (E2-3, D68).
+#[component]
+fn DeleteDialog() -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let state = move || {
+        store.project(|page| match page.dialog() {
+            Some(ProjectDialog::Delete {
+                typed,
+                mismatch,
+                failure,
+                ..
+            }) => Some((typed.clone(), *mismatch, *failure)),
+            _ => None,
+        })
+    };
+    let mismatch = move || state().is_some_and(|(_, mismatch, _)| mismatch);
+    view! {
+        <Modal title_id="project-title" help_id="project-help">
+            <form class="confirm" novalidate on:submit=confirm>
+                <div class="dlg-head">
+                    <div>
+                        <h2 id="project-title">{move || {
+                            let (before, after) = t().delete_project_title;
+                            format!("{before}{}{after}", project_name())
+                        }}</h2>
+                        <p id="project-help">{move || t().delete_project_help}</p>
+                    </div>
+                    <CloseButton/>
+                </div>
+                <div class="dlg-body">
+                    <p class="lead">{move || t().delete_project_lead}</p>
+                    <div class="field">
+                        <label class="label" for="deleted-key">{move || {
+                            let (before, after) = t().delete_project_type;
+                            let key = store.project(|page| page.project().key.clone());
+                            format!("{before}{key}{after}")
+                        }}</label>
+                        <input id="deleted-key" class="input keyin" autocomplete="off"
+                            autocapitalize="characters" spellcheck="false" autofocus
+                            aria-invalid=move || mismatch().to_string()
+                            aria-describedby="deleted-key-msg"
+                            readonly=dialog_sending
+                            prop:value=move || state().map(|(typed, _, _)| typed).unwrap_or_default()
+                            on:input=move |ev| store.send(Msg::DeletedKeyTyped(event_target_value(&ev)))/>
+                        <div id="deleted-key-msg">
+                            {move || mismatch().then(|| view! {
+                                <p class="err"><i class="dot sm signal"></i>{t().delete_project_mismatch}</p>
+                            })}
+                        </div>
+                    </div>
+                    <div role="status">
+                        {move || state().and_then(|(_, _, failure)| failure).map(|failure| view! {
+                            <FailureNotice failure=failure/>
+                        })}
+                    </div>
+                </div>
+                <ConfirmFoot label=move || t().delete_project sending=dialog_sending/>
             </form>
         </Modal>
     }

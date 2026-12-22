@@ -2,12 +2,14 @@ use ceiba_identity::application::ports::{
     PasswordResetRepository, SaveIssuedResetOutcome, StorageError,
 };
 use ceiba_identity::domain::{IdentityEvent, OrganizationMember, PasswordReset, SessionTokenHash};
+use ceiba_kernel::Timestamp;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
 
 use super::account::insert_events;
 use super::{timestamp_from_text, timestamp_to_text};
 use crate::error::storage_error;
+use crate::known_device_row::cutoff;
 use crate::password_reset_row::password_reset_from_columns;
 
 /// Codes to reset a password in the `password_reset` table of a SQLite
@@ -136,6 +138,20 @@ impl PasswordResetRepository for SqlitePasswordResetRepository {
 
         insert_events(&mut transaction, events).await?;
         transaction.commit().await.map_err(storage_error)
+    }
+
+    async fn forget_ended(&self, now: Timestamp) -> Result<(), StorageError> {
+        let Some(cutoff) = cutoff(now, PasswordReset::KEPT_AFTER_END) else {
+            return Ok(());
+        };
+        // `PasswordReset::is_forgettable`, row by row. Instants are text of fixed
+        // width, so they compare as text.
+        sqlx::query("DELETE FROM password_reset WHERE COALESCE(used_at, expires_at) <= ?1")
+            .bind(timestamp_to_text(cutoff))
+            .execute(&self.pool)
+            .await
+            .map_err(storage_error)?;
+        Ok(())
     }
 }
 

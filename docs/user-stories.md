@@ -31,6 +31,8 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S8 · Logs and errors**, the first sprint after the MVP (D64): E19-1, E19-2, E19-3 and E19-4 (done), with errors in the RFC 9457 format and logs with `tracing`; E19-4 entered because time was left (D65): JSON logs, metrics and health.
 
+**S9 · What daily use needs** (D68): E2-3, E2-4 and E13-4 (done): change and delete a project, daily backups that can be restored, and HTTPS with a server that starts again by itself. The desktop has its own backups (D70).
+
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
 ## Core
@@ -57,8 +59,8 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | ---- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---- |
 | E2-1 | S2 · partial | As an **organization member**, I want to create a project in it from a template (Scrum, Kanban or bug tracking) and become its admin.                                                      | ✅   |
 | E2-2 | S2           | As a **user**, I want to see my projects and switch from one to another.                                                                                                                   | ✅   |
-| E2-3 | —            | As a **project admin**, I want to delete a project.                                                                                                                                        |      |
-| E2-4 | —            | As a **project admin**, I want to change the project's name, key and description, and have the old keys keep working as aliases.                                                           |      |
+| E2-3 | S9           | As a **project admin**, I want to delete a project.                                                                                                                                        | ✅   |
+| E2-4 | S9           | As a **project admin**, I want to change the project's name, key and description, and have the old keys keep working as aliases.                                                           | ✅   |
 | E2-5 | —            | As an **organization member**, I want to upload to it a project I had in local mode and become its admin.                                                                                  |      |
 | E2-6 | —            | As a **project admin**, I want to decide the project's rules: parallel sprints, what happens to subtasks when an issue is deleted, and whether a version can be released with open issues. |      |
 
@@ -124,6 +126,8 @@ Roles: the **server** only hosts the system and has no roles in the application;
 
 ### E9 · Notifications
 
+They will be the first plugin, together with the least of E11 (D69).
+
 | ID   | Sprint | Story                                                                                                                                                       | Done |
 | ---- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
 | E9-1 | —      | As a **member**, I want a notification when I am assigned, mentioned or commented on, or when the status changes or something is attached on what I follow. |      |
@@ -143,7 +147,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | E13-1 | S7     | As a **user without a server**, I want to work in local mode, with the data stored in a SQLite database on my computer.                    | ✅   |
 | E13-2 | —      | As a **desktop user**, I want to connect to the team's server and see changes instantly, including my own before the server confirms them. |      |
 | E13-3 | S3–S6  | As a **user**, I want to use the system from the browser, connected to the server.                                                         | ✅   |
-| E13-4 | —      | As **whoever runs the server**, I want HTTPS, automatic daily backups and the ability to trigger a manual backup.                          |      |
+| E13-4 | S9     | As **whoever runs the server**, I want HTTPS, automatic daily backups and the ability to trigger a manual backup.                          | ✅   |
 | E13-5 | S3     | As a **user**, I want the interface in Spanish or English.                                                                                 | ✅   |
 
 ### E17 · Automation

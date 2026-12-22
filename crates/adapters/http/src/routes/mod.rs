@@ -212,7 +212,9 @@ fn with_actor<P: PlanningPorts>() -> Router<AppState<P>> {
         )
         .route(
             "/organizations/{org}/projects/{project}",
-            get(projects::open::<P>),
+            get(projects::open::<P>)
+                .put(projects::edit::<P>)
+                .delete(projects::delete::<P>),
         )
         .route(
             "/organizations/{org}/projects/{project}/issues",

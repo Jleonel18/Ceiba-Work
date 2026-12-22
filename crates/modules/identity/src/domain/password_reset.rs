@@ -47,6 +47,10 @@ impl PasswordReset {
     /// How long a code works after it is issued.
     pub const VALIDITY: Duration = Duration::from_secs(24 * 60 * 60);
 
+    /// How long a code is kept after it was used or expired. It does nothing
+    /// any more; its events stay in the history.
+    pub const KEPT_AFTER_END: Duration = Duration::from_secs(90 * 24 * 60 * 60);
+
     /// Issues a code for `account_id`, whose credential version is now
     /// `credential_version`, and the event that announces it. `issued_by`
     /// does it as an owner or an admin of `organization_id`.
@@ -118,6 +122,15 @@ impl PasswordReset {
         self.used_at.is_none()
             && now < self.expires_at
             && self.credential_version == credential_version
+    }
+
+    /// Whether the code ended [`Self::KEPT_AFTER_END`] ago or more: it can be
+    /// deleted.
+    pub fn is_forgettable(&self, now: Timestamp) -> bool {
+        self.used_at
+            .unwrap_or(self.expires_at)
+            .saturating_add(Self::KEPT_AFTER_END)
+            <= now
     }
 
     /// Spends the code. It emits no event of its own: the account emits

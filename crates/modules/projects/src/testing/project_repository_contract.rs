@@ -20,11 +20,13 @@
 use ceiba_kernel::{Id, Language, Timestamp};
 
 use crate::application::ports::{
-    CreateProjectOutcome, ProjectRepository, SaveCodeOutcome, SaveMembersOutcome,
+    CreateProjectOutcome, DeleteProjectOutcome, ProjectRepository, SaveCodeOutcome,
+    SaveDetailsOutcome, SaveMembersOutcome,
 };
 use crate::domain::{
     AccountId, MembersUpdate, Membership, OrganizationId, OrganizationStanding, Project,
-    ProjectCode, ProjectEvent, ProjectId, ProjectKey, ProjectName, ProjectTemplate, Role,
+    ProjectCode, ProjectDescription, ProjectDetails, ProjectEvent, ProjectId, ProjectKey,
+    ProjectName, ProjectTemplate, Role,
 };
 
 /// An instant with milliseconds, to catch a storage that drops them.
@@ -422,7 +424,7 @@ fn adding(
     let mut changed = project.clone();
     let admin = members[0].account_id();
     let update = changed
-        .add_member(members, standing, role, admin, new_id(), later())
+        .add_member(members, standing, role, admin, new_id, later())
         .unwrap();
     (changed, update)
 }
@@ -1094,7 +1096,7 @@ pub async fn taking_away_the_last_admin_that_counts_stores_nothing<R: ProjectRep
             &readmitted,
             Role::Admin,
             marta.account_id(),
-            new_id(),
+            new_id,
             later(),
         )
         .unwrap();
@@ -1123,7 +1125,9 @@ pub async fn taking_away_the_last_admin_that_counts_stores_nothing<R: ProjectRep
         sorted_ids(vec![
             created.event.id(),
             update.events[0].id(),
+            // Replacing what luis had before writes both changes.
             regrant.events[0].id(),
+            regrant.events[1].id(),
             removal.events[0].id(),
         ])
     );
@@ -1726,4 +1730,284 @@ pub async fn a_taken_key_is_reported_before_a_taken_code<R: ProjectRepository>(
         None
     );
     assert_eq!(sorted(&stored_event_ids).await, events);
+}
+
+/// `project` changed by its admin (E2-4).
+fn editing(
+    project: &Project,
+    admin: &Membership,
+    key: &str,
+    name: &str,
+    description: &str,
+) -> (Project, ProjectEvent) {
+    let mut edited = project.clone();
+    let details = ProjectDetails {
+        key: ProjectKey::new(key).unwrap(),
+        name: ProjectName::new(name).unwrap(),
+        description: ProjectDescription::new(description).unwrap(),
+    };
+    let event = edited
+        .edit(details, admin.account_id(), new_id, later())
+        .unwrap();
+    (edited, event)
+}
+
+async fn found_by<R: ProjectRepository>(
+    repository: &R,
+    organization: OrganizationId,
+    key: &str,
+) -> Option<Project> {
+    let key = ProjectKey::new(key).unwrap();
+    repository.find_by_key(organization, &key).await.unwrap()
+}
+
+/// The new details are read back, with every way of finding the project,
+/// and the key it had still finds it and is still its own.
+pub async fn new_details_are_read_back_and_the_old_key_stays<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    _member_of: impl AsyncFn(OrganizationId) -> AccountId,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (organization, creator) = organization_with_member().await;
+    let created = creation(organization, creator, "APP", "Aplicación móvil");
+    save(repository, &created).await;
+    let admin = &created.admin;
+    let mut events = sorted(&stored_event_ids).await;
+
+    let (shop, event) = editing(&created.project, admin, "SHOP", "Tienda", "Venta\nen línea");
+    let saved = repository
+        .save_details(&shop, std::slice::from_ref(&event), admin)
+        .await
+        .unwrap();
+    assert_eq!(saved, SaveDetailsOutcome::Saved);
+    events.push(event.id());
+    assert_eq!(sorted(&stored_event_ids).await, sorted_ids(events));
+
+    let stored = repository.find_by_id(shop.id()).await.unwrap();
+    assert_eq!(stored, Some(shop.clone()));
+    assert_eq!(shop.revision(), 2);
+    assert_eq!(shop.members_revision(), 1);
+    for key in ["SHOP", "APP"] {
+        let found = found_by(repository, organization, key).await;
+        assert_eq!(found, Some(shop.clone()), "{key}");
+    }
+    let mine = repository
+        .find_projects_of_member(organization, creator)
+        .await
+        .unwrap();
+    assert_eq!(mine, vec![(shop.clone(), admin.clone())]);
+
+    // Neither key is free, for a new project or for another one.
+    for key in ["SHOP", "APP"] {
+        let other = creation(organization, creator, key, "Otra");
+        assert_eq!(
+            save(repository, &other).await,
+            CreateProjectOutcome::KeyTaken
+        );
+    }
+    let web = creation(organization, creator, "WEB", "Web");
+    assert_eq!(save(repository, &web).await, CreateProjectOutcome::Saved);
+    let before = sorted(&stored_event_ids).await;
+    for key in ["SHOP", "APP"] {
+        let (taken, event) = editing(&web.project, &web.admin, key, "Web nueva", "");
+        let refused = repository
+            .save_details(&taken, std::slice::from_ref(&event), &web.admin)
+            .await
+            .unwrap();
+        assert_eq!(refused, SaveDetailsOutcome::KeyTaken);
+        let stored = repository.find_by_id(web.project.id()).await.unwrap();
+        assert_eq!(stored, Some(web.project.clone()));
+    }
+    assert_eq!(sorted(&stored_event_ids).await, before);
+
+    // The project takes its old key back, without a description.
+    let (back, event) = editing(&shop, admin, "APP", "Tienda", "");
+    let saved = repository
+        .save_details(&back, std::slice::from_ref(&event), admin)
+        .await
+        .unwrap();
+    assert_eq!(saved, SaveDetailsOutcome::Saved);
+    let found = found_by(repository, organization, "SHOP").await;
+    assert_eq!(found, Some(back));
+}
+
+/// Of two changes of one revision only one is saved, and one read before a
+/// change of the members, or by someone who lost access, is not.
+pub async fn stale_details_are_not_saved<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    _member_of: impl AsyncFn(OrganizationId) -> AccountId,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (organization, creator) = organization_with_member().await;
+    let created = creation(organization, creator, "APP", "Aplicación móvil");
+    save(repository, &created).await;
+    let admin = &created.admin;
+    let before = sorted(&stored_event_ids).await;
+
+    let (one, one_event) = editing(&created.project, admin, "ONE", "Uno", "");
+    let (two, two_event) = editing(&created.project, admin, "TWO", "Dos", "");
+    // Both start before either is awaited.
+    let (first, second) = futures::join!(
+        repository.save_details(&one, std::slice::from_ref(&one_event), admin),
+        repository.save_details(&two, std::slice::from_ref(&two_event), admin),
+    );
+    let (winner, loser, winner_event) = match [first.unwrap(), second.unwrap()] {
+        [SaveDetailsOutcome::Saved, SaveDetailsOutcome::Stale] => (&one, "TWO", &one_event),
+        [SaveDetailsOutcome::Stale, SaveDetailsOutcome::Saved] => (&two, "ONE", &two_event),
+        other => panic!("expected one save and one stale: {other:?}"),
+    };
+    let stored = repository.find_by_id(winner.id()).await.unwrap();
+    assert_eq!(stored.as_ref(), Some(winner));
+    // The loser took no key.
+    assert_eq!(found_by(repository, organization, loser).await, None);
+    let mut expected = before;
+    expected.push(winner_event.id());
+    let expected = sorted_ids(expected);
+    assert_eq!(sorted(&stored_event_ids).await, expected);
+
+    // The members changed after it was read.
+    let (renamed, event) = editing(winner, admin, "NEW", "Nuevo", "");
+    let (recoded, code_event) = regenerating(winner, admin);
+    let saved = repository
+        .save_code(&recoded, std::slice::from_ref(&code_event), admin)
+        .await
+        .unwrap();
+    assert_eq!(saved, SaveCodeOutcome::Saved);
+    let refused = repository
+        .save_details(&renamed, std::slice::from_ref(&event), admin)
+        .await
+        .unwrap();
+    assert_eq!(refused, SaveDetailsOutcome::Stale);
+
+    // Expelled after the use case checked it.
+    standing(repository, organization, creator, false, 2, FIRST).await;
+    let (renamed, event) = editing(&recoded, admin, "NEW", "Nuevo", "");
+    let refused = repository
+        .save_details(&renamed, std::slice::from_ref(&event), admin)
+        .await
+        .unwrap();
+    assert_eq!(refused, SaveDetailsOutcome::AuthorityLost);
+    let stored = repository.find_by_id(winner.id()).await.unwrap();
+    assert_eq!(stored, Some(recoded));
+}
+
+/// Of two changes at once that want one free key, one gets it.
+pub async fn of_two_projects_that_want_one_key_at_once_only_one_gets_it<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    _member_of: impl AsyncFn(OrganizationId) -> AccountId,
+    _stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (organization, creator) = organization_with_member().await;
+    let app = creation(organization, creator, "APP", "Aplicación móvil");
+    let web = creation(organization, creator, "WEB", "Web");
+    save(repository, &app).await;
+    save(repository, &web).await;
+    let new = creation(organization, creator, "SHOP", "Nueva");
+
+    let (one, one_event) = editing(&app.project, &app.admin, "SHOP", "Uno", "");
+    let (two, two_event) = editing(&web.project, &web.admin, "SHOP", "Dos", "");
+    let (first, second, third) = futures::join!(
+        repository.save_details(&one, std::slice::from_ref(&one_event), &app.admin),
+        repository.save_details(&two, std::slice::from_ref(&two_event), &web.admin),
+        repository.save_new(&new.project, &new.admin, std::slice::from_ref(&new.event)),
+    );
+    let got = [
+        first.unwrap() == SaveDetailsOutcome::Saved,
+        second.unwrap() == SaveDetailsOutcome::Saved,
+        third.unwrap() == CreateProjectOutcome::Saved,
+    ];
+    assert_eq!(got.iter().filter(|got| **got).count(), 1, "{got:?}");
+    let owner = found_by(repository, organization, "SHOP").await.unwrap();
+    assert_eq!(owner.key().as_str(), "SHOP");
+}
+
+/// A deleted project is not found in any way, its keys and its code are
+/// free, and the other projects stay.
+pub async fn a_deleted_project_is_gone_and_its_keys_are_free<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    _member_of: impl AsyncFn(OrganizationId) -> AccountId,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (organization, creator) = organization_with_member().await;
+    let created = creation(organization, creator, "APP", "Aplicación móvil");
+    save(repository, &created).await;
+    let web = creation(organization, creator, "WEB", "Web");
+    save(repository, &web).await;
+    let admin = &created.admin;
+    let (shop, event) = editing(&created.project, admin, "SHOP", "Tienda", "Venta");
+    repository
+        .save_details(&shop, std::slice::from_ref(&event), admin)
+        .await
+        .unwrap();
+    let mut events = sorted(&stored_event_ids).await;
+
+    // Read before the last change: nothing is deleted.
+    let stale = created.project.clone().delete(creator, new_id(), later());
+    let refused = repository
+        .delete(&created.project, &stale, admin)
+        .await
+        .unwrap();
+    assert_eq!(refused, DeleteProjectOutcome::Stale);
+    assert_eq!(sorted(&stored_event_ids).await, events);
+
+    let one = shop.clone().delete(creator, new_id(), later());
+    let two = shop.clone().delete(creator, new_id(), later());
+    let (first, second) = futures::join!(
+        repository.delete(&shop, &one, admin),
+        repository.delete(&shop, &two, admin),
+    );
+    let winner = match [first.unwrap(), second.unwrap()] {
+        [DeleteProjectOutcome::Deleted, DeleteProjectOutcome::Stale] => &one,
+        [DeleteProjectOutcome::Stale, DeleteProjectOutcome::Deleted] => &two,
+        other => panic!("expected one deletion and one stale: {other:?}"),
+    };
+    events.push(winner.id());
+    assert_eq!(sorted(&stored_event_ids).await, sorted_ids(events));
+
+    assert_eq!(repository.find_by_id(shop.id()).await.unwrap(), None);
+    assert_eq!(repository.find_by_code(shop.code()).await.unwrap(), None);
+    assert_eq!(members_of(repository, shop.id()).await, vec![]);
+    let mine = repository
+        .find_projects_of_member(organization, creator)
+        .await
+        .unwrap();
+    assert_eq!(mine, vec![(web.project.clone(), web.admin.clone())]);
+    for key in ["SHOP", "APP"] {
+        assert_eq!(found_by(repository, organization, key).await, None);
+        let new = creation(organization, creator, key, "Nueva");
+        assert_eq!(save(repository, &new).await, CreateProjectOutcome::Saved);
+    }
+}
+
+/// Whoever lost access after the use case checked it deletes nothing.
+pub async fn a_deletion_by_an_actor_whose_membership_no_longer_counts_changes_nothing<
+    R: ProjectRepository,
+>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    _member_of: impl AsyncFn(OrganizationId) -> AccountId,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (organization, creator) = organization_with_member().await;
+    let created = creation(organization, creator, "APP", "Aplicación móvil");
+    save(repository, &created).await;
+    let before = sorted(&stored_event_ids).await;
+    standing(repository, organization, creator, false, 2, FIRST).await;
+    let event = created.project.clone().delete(creator, new_id(), later());
+    let refused = repository
+        .delete(&created.project, &event, &created.admin)
+        .await
+        .unwrap();
+    assert_eq!(refused, DeleteProjectOutcome::AuthorityLost);
+    let stored = repository.find_by_id(created.project.id()).await.unwrap();
+    assert_eq!(stored, Some(created.project.clone()));
+    assert_eq!(
+        members_of(repository, created.project.id()).await,
+        vec![created.admin]
+    );
+    assert_eq!(sorted(&stored_event_ids).await, before);
 }

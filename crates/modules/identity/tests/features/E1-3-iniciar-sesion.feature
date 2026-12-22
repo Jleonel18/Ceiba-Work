@@ -112,3 +112,14 @@ Característica: Iniciar y cerrar sesión
     Cuando "ana" cierra la sesión del "portátil" dos veces a la vez
     Entonces la sesión del "portátil" ya no sirve
     Y se emite un solo evento "SessionRevoked" para la cuenta "ana"
+
+  Escenario: Las sesiones que terminaron hace 90 días se olvidan del almacenamiento
+    Dado que "ana" inició sesión desde "portátil"
+    Y que "ana" inició sesión desde "teléfono"
+    Y que "ana" cerró la sesión del "teléfono"
+    Y que pasan 90 días
+    Cuando el sistema olvida las sesiones terminadas
+    Entonces "ana" tiene guardada solo la sesión del "portátil"
+    Dado que pasan 30 días
+    Cuando el sistema olvida las sesiones terminadas
+    Entonces "ana" no tiene guardada ninguna sesión

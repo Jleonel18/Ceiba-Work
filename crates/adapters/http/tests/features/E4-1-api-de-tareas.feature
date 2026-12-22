@@ -46,6 +46,8 @@ Característica: Crear y ver las tareas de un proyecto desde el navegador
       | {"type": "chore", "title": "Algo"}                          | 422    | unknown_issue_type         |
       | {"type": "task", "title": "   "}                            | 422    | issue_title_missing        |
       | {"type": "task", "title": "<256 letras>"}                   | 422    | issue_title_too_long       |
+      | {"type": "task", "title": "Al\\u0000go"}                      | 422    | issue_title_invalid_character |
+      | {"type": "task", "title": "Algo", "description": "a\\u0000b"} | 422    | issue_description_invalid_character |
       | {"type": "subtask", "title": "Algo"}                        | 422    | subtask_without_parent     |
       | {"type": "task", "title": "Algo", "parent_id": "no-es-uuid"} | 404    | parent_not_found           |
       | {"type": "task", "title": "Algo", "parent_id": "<otro uuid>"} | 404    | parent_not_found           |

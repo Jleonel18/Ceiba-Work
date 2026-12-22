@@ -21,6 +21,7 @@ mod expel_member;
 mod find_local_account;
 mod find_member_standing;
 mod find_organization_owner;
+mod forget_ended_credentials;
 mod forget_idle_login_attempts;
 mod forget_unused_known_devices;
 mod found_organization;
@@ -47,6 +48,7 @@ pub use expel_member::{ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemb
 pub use find_local_account::FindLocalAccount;
 pub use find_member_standing::{FindMemberStanding, MemberStanding};
 pub use find_organization_owner::FindOrganizationOwner;
+pub use forget_ended_credentials::{ForgetEndedPasswordResets, ForgetEndedSessions};
 pub use forget_idle_login_attempts::ForgetIdleLoginAttempts;
 pub use forget_unused_known_devices::ForgetUnusedKnownDevices;
 pub use found_organization::{

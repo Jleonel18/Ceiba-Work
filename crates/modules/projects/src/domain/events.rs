@@ -1,7 +1,7 @@
 use ceiba_kernel::{Id, Language, Timestamp};
 
 use super::membership::Role;
-use super::project::{ProjectId, ProjectKey, ProjectName};
+use super::project::{ProjectDescription, ProjectId, ProjectKey, ProjectName};
 use super::references::{AccountId, OrganizationId};
 use super::template::ProjectTemplate;
 
@@ -78,6 +78,33 @@ pub enum ProjectEvent {
         regenerated_by: AccountId,
         occurred_at: Timestamp,
     },
+    /// An admin of the project changed its name, its key or its description
+    /// (E2-4). It carries all three as they are now, and the key it had.
+    ProjectEdited {
+        event_id: Id,
+        project_id: ProjectId,
+        /// The key it had: the same as `key` when it did not change.
+        previous_key: ProjectKey,
+        key: ProjectKey,
+        name: ProjectName,
+        description: Option<ProjectDescription>,
+        /// The admin who changed it.
+        edited_by: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// An admin deleted the project (E2-3): nobody is a member of it any
+    /// more, and its keys and its code are free.
+    ProjectDeleted {
+        event_id: Id,
+        project_id: ProjectId,
+        organization_id: OrganizationId,
+        /// The key and the name it had.
+        key: ProjectKey,
+        name: ProjectName,
+        /// The admin who deleted it.
+        deleted_by: AccountId,
+        occurred_at: Timestamp,
+    },
 }
 
 impl ProjectEvent {
@@ -87,7 +114,9 @@ impl ProjectEvent {
             | Self::MemberAdded { event_id, .. }
             | Self::MemberRoleChanged { event_id, .. }
             | Self::MemberRemoved { event_id, .. }
-            | Self::ProjectCodeRegenerated { event_id, .. } => *event_id,
+            | Self::ProjectCodeRegenerated { event_id, .. }
+            | Self::ProjectEdited { event_id, .. }
+            | Self::ProjectDeleted { event_id, .. } => *event_id,
         }
     }
 
@@ -99,6 +128,8 @@ impl ProjectEvent {
             Self::MemberRoleChanged { .. } => "MemberRoleChanged",
             Self::MemberRemoved { .. } => "MemberRemoved",
             Self::ProjectCodeRegenerated { .. } => "ProjectCodeRegenerated",
+            Self::ProjectEdited { .. } => "ProjectEdited",
+            Self::ProjectDeleted { .. } => "ProjectDeleted",
         }
     }
 
@@ -108,7 +139,9 @@ impl ProjectEvent {
             | Self::MemberAdded { occurred_at, .. }
             | Self::MemberRoleChanged { occurred_at, .. }
             | Self::MemberRemoved { occurred_at, .. }
-            | Self::ProjectCodeRegenerated { occurred_at, .. } => *occurred_at,
+            | Self::ProjectCodeRegenerated { occurred_at, .. }
+            | Self::ProjectEdited { occurred_at, .. }
+            | Self::ProjectDeleted { occurred_at, .. } => *occurred_at,
         }
     }
 
@@ -119,7 +152,9 @@ impl ProjectEvent {
             | Self::MemberAdded { project_id, .. }
             | Self::MemberRoleChanged { project_id, .. }
             | Self::MemberRemoved { project_id, .. }
-            | Self::ProjectCodeRegenerated { project_id, .. } => *project_id,
+            | Self::ProjectCodeRegenerated { project_id, .. }
+            | Self::ProjectEdited { project_id, .. }
+            | Self::ProjectDeleted { project_id, .. } => *project_id,
         }
     }
 
@@ -131,6 +166,8 @@ impl ProjectEvent {
             Self::MemberRoleChanged { changed_by, .. } => *changed_by,
             Self::MemberRemoved { removed_by, .. } => *removed_by,
             Self::ProjectCodeRegenerated { regenerated_by, .. } => *regenerated_by,
+            Self::ProjectEdited { edited_by, .. } => *edited_by,
+            Self::ProjectDeleted { deleted_by, .. } => *deleted_by,
         }
     }
 }

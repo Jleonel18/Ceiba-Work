@@ -220,6 +220,10 @@ fn Password() -> impl IntoView {
                     view! { <NoticeBox notice=move || t().password_changed dot="dot member"/> }
                         .into_any()
                 }
+                PasswordNotice::TooManyAttempts => {
+                    view! { <NoticeBox notice=move || t().password_too_many_attempts dot="dot ro"/> }
+                        .into_any()
+                }
                 PasswordNotice::Failed(failure) => {
                     view! { <FailureNotice failure=failure/> }.into_any()
                 }

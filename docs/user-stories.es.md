@@ -31,6 +31,8 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S8 · Registros y errores**, el primer sprint después del MVP (D64): E19-1, E19-2, E19-3 y E19-4 (hechas), con los errores en el formato de la RFC 9457 y los registros con `tracing`; E19-4 entró porque sobró tiempo (D65): registros en JSON, métricas y salud.
 
+**S9 · Lo que pide el uso diario** (D68): E2-3, E2-4 y E13-4 (hechas): cambiar y borrar un proyecto, copias diarias que se pueden restaurar, y HTTPS con un servidor que vuelve a arrancar solo. El escritorio tiene sus propias copias (D70).
+
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
 ## Núcleo
@@ -57,8 +59,8 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | ---- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- |
 | E2-1 | S2 · parcial | Como **miembro de la organización**, quiero crear en ella un proyecto desde una plantilla (Scrum, Kanban o seguimiento de errores) y quedar como su admin.                                       | ✅    |
 | E2-2 | S2           | Como **usuario**, quiero ver mis proyectos y cambiar de uno a otro.                                                                                                                              | ✅    |
-| E2-3 | —            | Como **admin del proyecto**, quiero borrar un proyecto.                                                                                                                                          |       |
-| E2-4 | —            | Como **admin del proyecto**, quiero cambiar el nombre, la clave y la descripción del proyecto, y que las claves antiguas sigan funcionando como alias.                                           |       |
+| E2-3 | S9           | Como **admin del proyecto**, quiero borrar un proyecto.                                                                                                                                          | ✅    |
+| E2-4 | S9           | Como **admin del proyecto**, quiero cambiar el nombre, la clave y la descripción del proyecto, y que las claves antiguas sigan funcionando como alias.                                           | ✅    |
 | E2-5 | —            | Como **miembro de la organización**, quiero subir a ella un proyecto que tenía en modo local y quedar como su admin.                                                                             |       |
 | E2-6 | —            | Como **admin del proyecto**, quiero decidir las reglas del proyecto: sprints en paralelo, qué pasa con las subtareas al borrar una tarea y si se puede publicar una versión con tareas abiertas. |       |
 
@@ -124,6 +126,8 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 
 ### E9 · Avisos
 
+Serán el primer plugin, junto con lo mínimo de E11 (D69).
+
 | ID   | Sprint | Historia                                                                                                                        | Hecha |
 | ---- | ------ | ------------------------------------------------------------------------------------------------------------------------------- | ----- |
 | E9-1 | —      | Como **miembro**, quiero un aviso cuando me asignan, me mencionan o comentan, cambian el estado o adjuntan algo en lo que sigo. |       |
@@ -143,7 +147,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E13-1 | S7     | Como **usuario sin servidor**, quiero trabajar en modo local, con los datos guardados en una base SQLite en mi equipo.                                       | ✅    |
 | E13-2 | —      | Como **usuario del escritorio**, quiero conectarme al servidor del equipo y ver los cambios al instante, también los míos antes de que el servidor confirme. |       |
 | E13-3 | S3–S6  | Como **usuario**, quiero usar el sistema desde el navegador, conectado al servidor.                                                                          | ✅    |
-| E13-4 | —      | Como **quien opera el servidor**, quiero HTTPS, copias diarias automáticas y poder lanzar una copia manual.                                                  |       |
+| E13-4 | S9     | Como **quien opera el servidor**, quiero HTTPS, copias diarias automáticas y poder lanzar una copia manual.                                                  | ✅    |
 | E13-5 | S3     | Como **usuario**, quiero la interfaz en español o en inglés.                                                                                                 | ✅    |
 
 ### E17 · Automatización

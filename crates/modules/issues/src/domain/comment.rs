@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use ceiba_kernel::{Id, Timestamp};
+use ceiba_kernel::{Id, Timestamp, is_storable};
 
 use super::events::IssueEvent;
 use super::issue::IssueId;
@@ -40,6 +40,8 @@ pub enum CommentViolation {
     Empty,
     /// More than [`MAX_COMMENT_CHARS`] characters.
     TooLong,
+    /// The NUL character, which not every storage engine can keep.
+    InvalidCharacter,
 }
 
 /// The Markdown of a comment, kept as it was written and without trimming.
@@ -54,6 +56,9 @@ impl CommentBody {
         }
         if text.chars().count() > MAX_COMMENT_CHARS {
             return Err(CommentViolation::TooLong);
+        }
+        if !is_storable(text) {
+            return Err(CommentViolation::InvalidCharacter);
         }
         Ok(Self(text.to_owned()))
     }
@@ -205,6 +210,11 @@ mod tests {
     fn a_blank_comment_is_refused() {
         assert_eq!(write("   \n\t "), Err(CommentViolation::Empty));
         assert_eq!(write(""), Err(CommentViolation::Empty));
+    }
+
+    #[test]
+    fn a_comment_with_the_nul_character_is_refused() {
+        assert_eq!(write("a\0b"), Err(CommentViolation::InvalidCharacter));
     }
 
     #[test]

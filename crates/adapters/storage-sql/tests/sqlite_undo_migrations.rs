@@ -1,4 +1,5 @@
-//! Undoing migrations on SQLite: each one with a script (`0032_local_account`,
+//! Undoing migrations on SQLite: each one with a script (`0034_project_keys`,
+//! `0033_ordered_dates`, `0032_local_account`,
 //! `0031_issue_closed_sprint`,
 //! `0030_issue_sprint`,
 //! `0029_issue_rank`,
@@ -31,8 +32,12 @@ const ISSUE_RANK: i64 = 29;
 const ISSUE_SPRINT: i64 = 30;
 const ISSUE_CLOSED_SPRINT: i64 = 31;
 const LOCAL_ACCOUNT: i64 = 32;
+const ORDERED_DATES: i64 = 33;
+const PROJECT_KEYS: i64 = 34;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 12] = [
+const UNDOABLE: [i64; 14] = [
+    PROJECT_KEYS,
+    ORDERED_DATES,
     LOCAL_ACCOUNT,
     ISSUE_CLOSED_SPRINT,
     ISSUE_SPRINT,
@@ -239,7 +244,7 @@ async fn upgrading_to_the_ranks_keeps_the_order_by_number() {
         .await
         .unwrap();
     assert_eq!(ranks, ["0000000001i", "0000000002i", "0000000003i"]);
-    assert_eq!(latest(&pool).await, LOCAL_ACCOUNT);
+    assert_eq!(latest(&pool).await, PROJECT_KEYS);
     pool.close().await;
 }
 
@@ -269,7 +274,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
     // The current release migrates it again: the fields come back empty.
     SqliteStorage::open(&path).await.unwrap().close().await;
     let pool = self::pool(&path).await;
-    assert_eq!(latest(&pool).await, LOCAL_ACCOUNT);
+    assert_eq!(latest(&pool).await, PROJECT_KEYS);
     let priority: Option<String> = sqlx::query_scalar("SELECT priority FROM issue WHERE id = ?1")
         .bind(ISSUE)
         .fetch_one(&pool)
@@ -294,9 +299,15 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         SqliteStorage::undo_migration(&path, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: LOCAL_ACCOUNT
+            latest: PROJECT_KEYS
         })
     );
+    SqliteStorage::undo_migration(&path, PROJECT_KEYS)
+        .await
+        .unwrap();
+    SqliteStorage::undo_migration(&path, ORDERED_DATES)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, LOCAL_ACCOUNT)
         .await
         .unwrap();
@@ -329,6 +340,12 @@ async fn a_migration_applied_with_another_content_is_not_undone() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
     SqliteStorage::open(&path).await.unwrap().close().await;
+    SqliteStorage::undo_migration(&path, PROJECT_KEYS)
+        .await
+        .unwrap();
+    SqliteStorage::undo_migration(&path, ORDERED_DATES)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, LOCAL_ACCOUNT)
         .await
         .unwrap();
@@ -384,9 +401,15 @@ async fn nothing_is_undone_while_the_app_has_the_file_open() {
         other => panic!("expected the database in use, got {other:?}"),
     }
     let check = pool(&path).await;
-    assert_eq!(latest(&check).await, LOCAL_ACCOUNT);
+    assert_eq!(latest(&check).await, PROJECT_KEYS);
     check.close().await;
     app.close().await;
+    SqliteStorage::undo_migration(&path, PROJECT_KEYS)
+        .await
+        .unwrap();
+    SqliteStorage::undo_migration(&path, ORDERED_DATES)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, LOCAL_ACCOUNT)
         .await
         .unwrap();
@@ -444,6 +467,12 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
         .unwrap();
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, PROJECT_KEYS)
+        .await
+        .unwrap();
+    SqliteStorage::undo_migration(&path, ORDERED_DATES)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, LOCAL_ACCOUNT)
         .await
         .unwrap();
@@ -567,6 +596,12 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     .await;
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, PROJECT_KEYS)
+        .await
+        .unwrap();
+    SqliteStorage::undo_migration(&path, ORDERED_DATES)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, LOCAL_ACCOUNT)
         .await
         .unwrap();
@@ -661,7 +696,7 @@ async fn upgrading_to_the_local_account_keeps_the_accounts_and_their_references(
     SqliteStorage::open(&path).await.unwrap().close().await;
 
     let pool = self::pool(&path).await;
-    assert_eq!(latest(&pool).await, LOCAL_ACCOUNT);
+    assert_eq!(latest(&pool).await, PROJECT_KEYS);
     let owner: String = sqlx::query_scalar(
         "SELECT a.username FROM organization_member m JOIN account a ON a.id = m.account_id
          WHERE m.organization_id = ?1",
@@ -716,6 +751,12 @@ async fn the_local_account_cannot_be_undone() {
         .unwrap();
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, PROJECT_KEYS)
+        .await
+        .unwrap();
+    SqliteStorage::undo_migration(&path, ORDERED_DATES)
+        .await
+        .unwrap();
     match SqliteStorage::undo_migration(&path, LOCAL_ACCOUNT).await {
         Err(UndoMigrationError::Storage(_)) => {}
         other => panic!("expected the undo refused, got {other:?}"),
@@ -733,5 +774,58 @@ async fn the_local_account_cannot_be_undone() {
         .await
         .unwrap();
     assert_eq!(hash, None);
+    pool.close().await;
+}
+
+/// A start after its end is refused by the storage itself, in an issue and
+/// in a sprint, when it is inserted and when it is changed
+/// (`0033_ordered_dates`, D67).
+#[tokio::test(flavor = "multi_thread")]
+async fn dates_in_reverse_order_are_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    SqliteStorage::open(&path).await.unwrap().close().await;
+    let pool = self::pool(&path).await;
+    let issue = "INSERT INTO issue
+             (id, project_id, organization_id, number, type, title, status_id, reporter_id,
+              revision, created_at, updated_at, start_date, due_date, rank)
+         VALUES (?1, ?1, ?1, 1, 'task', 'Tarea', ?1, ?1, 1, ?2, ?2, ?3, ?4,
+                 '0000000001i')";
+    let sprint = "INSERT INTO sprint
+             (id, organization_id, project_id, name, start_date, end_date, state, revision,
+              created_at, updated_at)
+         VALUES (?1, ?1, ?1, 'Sprint 1', ?3, ?4, 'planned', 1, ?2, ?2)";
+    let early = "2026-12-01";
+    let late = "2026-12-31";
+    for (insert, change, constraint) in [
+        (
+            issue,
+            "UPDATE issue SET start_date = '2027-01-01'",
+            "issue_dates_ordered",
+        ),
+        (
+            sprint,
+            "UPDATE sprint SET end_date = '2026-11-30'",
+            "sprint_dates_ordered",
+        ),
+    ] {
+        let row = |start: &'static str, end: &'static str| {
+            sqlx::query(insert)
+                .bind(ISSUE)
+                .bind(AT)
+                .bind(start)
+                .bind(end)
+                .execute(&pool)
+        };
+        let reversed = row(late, early).await.unwrap_err().to_string();
+        assert!(reversed.contains(constraint), "{reversed}");
+        row(early, late).await.unwrap();
+        let reversed = sqlx::query(change)
+            .execute(&pool)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(reversed.contains(constraint), "{reversed}");
+    }
     pool.close().await;
 }

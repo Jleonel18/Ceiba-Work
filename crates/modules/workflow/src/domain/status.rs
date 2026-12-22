@@ -35,6 +35,8 @@ pub enum StatusNameViolation {
     Empty,
     /// More than [`StatusName::MAX_CHARS`] characters.
     TooLong,
+    /// The NUL character, which not every storage engine can keep.
+    InvalidCharacter,
 }
 
 /// The name of a status: 1 to 40 characters, without spaces at the sides
@@ -52,6 +54,9 @@ impl StatusName {
         }
         if trimmed.chars().count() > Self::MAX_CHARS {
             return Err(StatusNameViolation::TooLong);
+        }
+        if !ceiba_kernel::is_storable(trimmed) {
+            return Err(StatusNameViolation::InvalidCharacter);
         }
         Ok(Self(trimmed.to_owned()))
     }
@@ -182,6 +187,14 @@ mod tests {
         assert_eq!(
             StatusName::new(&"é".repeat(41)),
             Err(StatusNameViolation::TooLong)
+        );
+    }
+
+    #[test]
+    fn a_name_never_holds_the_nul_character() {
+        assert_eq!(
+            StatusName::new("En\0curso"),
+            Err(StatusNameViolation::InvalidCharacter)
         );
     }
 

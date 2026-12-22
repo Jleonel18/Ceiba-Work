@@ -12,7 +12,8 @@ use ceiba_projects::domain::ProjectEvent;
 use ceiba_storage_sql::postgres::PostgresStorage;
 use ceiba_storage_sql::sqlite::SqliteStorage;
 use ceiba_wiring::{
-    DeliveryWaker, Engine, LogFilter, LogFormat, Ports, log_subscriber, spawn_event_delivery,
+    DeliveryWaker, Engine, LogFilter, LogFormat, Ports, WebInterface, local_router, log_subscriber,
+    spawn_event_delivery,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -190,5 +191,38 @@ async fn local_mode_composes_sqlite_http_and_event_delivery() {
     assert!(me["email"].is_null(), "{me}");
 
     delivery.abort();
+    storage.close().await;
+}
+
+/// The webview asks through the app's own protocol: whatever it says it
+/// takes, a file goes whole and uncompressed (D67).
+#[tokio::test]
+async fn the_local_mode_sends_the_files_whole() {
+    let folder = tempfile::tempdir().unwrap();
+    let page = "<!DOCTYPE html><html><body>Ceiba</body></html>".repeat(100);
+    std::fs::write(folder.path().join("index.html"), &page).unwrap();
+    let storage = SqliteStorage::open(&folder.path().join("ceiba.db"))
+        .await
+        .unwrap();
+    let router = local_router(
+        &storage,
+        DeliveryWaker::new(),
+        WebInterface::open(folder.path()).unwrap(),
+        vec!["ceiba://localhost".to_owned()],
+    );
+    let mut etag = "*".to_owned();
+    for _ in 0..2 {
+        let request = Request::get("/")
+            .header("accept-encoding", "gzip")
+            .header("if-none-match", &etag)
+            .body(Body::empty())
+            .unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!response.headers().contains_key("content-encoding"));
+        etag = response.headers()["etag"].to_str().unwrap().to_owned();
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(body, page.as_bytes());
+    }
     storage.close().await;
 }

@@ -12,9 +12,12 @@ workspace = true
 [dependencies]
 axum.workspace = true
 ceiba-http.workspace = true
+ceiba-kernel.workspace = true
 ceiba-storage-sql = { workspace = true, features = ["sqlite"] }
 ceiba-wiring = { workspace = true, features = ["sqlite"] }
 http.workspace = true
+# The language of the menu and the dialogs (D70).
+sys-locale.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
 tokio.workspace = true
@@ -26,6 +29,7 @@ tracing.workspace = true
 tauri-build.workspace = true
 
 [dev-dependencies]
+sqlx = { workspace = true, features = ["sqlite"] }
 futures.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

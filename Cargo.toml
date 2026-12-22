@@ -41,10 +41,15 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 # (D61); sqlx's PostgreSQL driver already links both.
 base64 = "0.22"
 blake2 = "0.11"
+# Gzip of the interface's files (D31): pure Rust, and the desktop build
+# already compiles it for its icons.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+futures-util = { version = "0.3", default-features = false }
 http = "1"
 tauri = { version = "2.12.7", default-features = false, features = ["wry", "x11", "dbus"] }
 tauri-build = "2.8.0"
 tauri-plugin-dialog = "2.9.0"
+sys-locale = "0.3"
 ceiba-http = { path = "crates/adapters/http" }
 ceiba-integration = { path = "crates/integration" }
 ceiba-identity = { path = "crates/modules/identity" }

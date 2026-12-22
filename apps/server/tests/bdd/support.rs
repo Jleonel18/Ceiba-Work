@@ -11,8 +11,8 @@ use ceiba_identity::domain::{AccountId as IdentityAccountId, IdentityEvent, Team
 use ceiba_identity::testing::{InMemoryAccountRepository, InMemoryOrganizationRepository};
 use ceiba_kernel::{Clock, EventHandler, HandlerError, Id, IdGenerator, Subscription, Timestamp};
 use ceiba_projects::application::ports::{
-    self as projects_ports, CreateProjectOutcome, ProjectRepository, SaveCodeOutcome,
-    SaveMembersOutcome, StorageError,
+    self as projects_ports, CreateProjectOutcome, DeleteProjectOutcome, ProjectRepository,
+    SaveCodeOutcome, SaveDetailsOutcome, SaveMembersOutcome, StorageError,
 };
 use ceiba_projects::domain::{
     AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
@@ -251,6 +251,26 @@ impl ProjectRepository for SwitchableProjects {
     ) -> Result<SaveCodeOutcome, StorageError> {
         self.check()?;
         self.inner.save_code(project, events, authority).await
+    }
+
+    async fn save_details(
+        &self,
+        project: &Project,
+        events: &[ProjectEvent],
+        authority: &Membership,
+    ) -> Result<SaveDetailsOutcome, StorageError> {
+        self.check()?;
+        self.inner.save_details(project, events, authority).await
+    }
+
+    async fn delete(
+        &self,
+        project: &Project,
+        event: &ProjectEvent,
+        authority: &Membership,
+    ) -> Result<DeleteProjectOutcome, StorageError> {
+        self.check()?;
+        self.inner.delete(project, event, authority).await
     }
 
     async fn save_standing(&self, standing: &OrganizationStanding) -> Result<(), StorageError> {

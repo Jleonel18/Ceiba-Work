@@ -38,6 +38,21 @@ pub enum KeyError {
     Taken(String),
 }
 
+impl KeyError {
+    /// The error of the field for a code of the API about the key, with the
+    /// key as it was sent.
+    pub(crate) fn of(code: &str, key: &str) -> Option<Self> {
+        match code {
+            "project_key_too_short" => Some(Self::TooShort),
+            "project_key_too_long" => Some(Self::TooLong),
+            "project_key_invalid_character" => Some(Self::InvalidCharacter),
+            "project_key_starts_with_digit" => Some(Self::StartsWithDigit),
+            "project_key_taken" => Some(Self::Taken(key.trim().to_owned())),
+            _ => None,
+        }
+    }
+}
+
 /// An answer that belongs to no field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CreateNotice {

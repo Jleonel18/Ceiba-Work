@@ -2,6 +2,7 @@
 
 mod account;
 mod board;
+mod details;
 mod entry;
 mod issues;
 mod members;
@@ -12,9 +13,9 @@ use crate::gateway::{
     AccountId, BoardIssue, Failure, GatewayError, IssueComment, IssueEdit, IssueHistoryPage,
     IssueId, IssueType, IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccount,
     NewIssue, NewOrganization, NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId,
-    OrganizationMember, Placement, Priority, ProjectId, ProjectMembership, ProjectRole,
-    ProjectSummary, RequestId, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup,
-    StatusId, Workflow, WorkflowChange,
+    OrganizationMember, Placement, Priority, ProjectEdit, ProjectId, ProjectMembership,
+    ProjectRole, ProjectSummary, RequestId, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit,
+    StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -61,6 +62,17 @@ impl Route {
             self,
             Self::Login | Self::Setup | Self::Register | Self::PasswordReset
         )
+    }
+
+    /// The same page, for `project`; a page of no project stays as it is.
+    fn set_project(&mut self, project: ProjectId) {
+        if let Self::Project(id)
+        | Self::ProjectMembers(id)
+        | Self::ProjectSprints(id)
+        | Self::ProjectBacklog(id) = self
+        {
+            *id = project;
+        }
     }
 }
 
@@ -131,6 +143,15 @@ pub enum Msg {
     RoleChosen(AccountId, ProjectRole),
     RemoveMemberPressed(AccountId),
     RegenerateProjectCodePressed,
+
+    // Changing and deleting a project (E2-3, E2-4).
+    EditProjectPressed,
+    ProjectNameTyped(String),
+    ProjectKeyTyped(String),
+    ProjectDescriptionTyped(String),
+    DeleteProjectPressed,
+    /// The key typed to confirm that the project is deleted.
+    DeletedKeyTyped(String),
 
     // The board of a project, where its admin configures the workflow
     // (E5-1, D39).
@@ -284,6 +305,8 @@ pub enum Msg {
     ),
     ProjectCodeLoaded(Ticket, Result<String, GatewayError>),
     ProjectCodeRegenerated(Ticket, Result<String, GatewayError>),
+    ProjectEdited(Ticket, Result<OpenedProject, GatewayError>),
+    ProjectDeleted(Ticket, Result<(), GatewayError>),
     MemberAdded(Ticket, Result<(), GatewayError>),
     RoleSaved(Ticket, Result<(), GatewayError>),
     MemberRemoved(Ticket, Result<(), GatewayError>),
@@ -386,6 +409,8 @@ pub enum Command {
     LoadProjectMembers(Ticket, OrganizationId, ProjectId),
     LoadProjectCode(Ticket, OrganizationId, ProjectId),
     RegenerateProjectCode(Ticket, OrganizationId, ProjectId),
+    EditProject(Ticket, OrganizationId, ProjectId, ProjectEdit),
+    DeleteProject(Ticket, OrganizationId, ProjectId),
     AddProjectMember(Ticket, OrganizationId, ProjectId, ProjectMembership),
     ChangeProjectRole(Ticket, OrganizationId, ProjectId, ProjectMembership),
     RemoveProjectMember(Ticket, OrganizationId, ProjectId, AccountId),
@@ -777,6 +802,35 @@ impl App {
             Msg::RoleChosen(account, role) => self.choose_role(account, role),
             Msg::RemoveMemberPressed(account) => self.open_remove_member(account),
             Msg::RegenerateProjectCodePressed => self.open_regenerate_project_code(),
+            Msg::EditProjectPressed => self.open_edit_project(),
+            Msg::ProjectNameTyped(name) => {
+                if let Some(form) = self.project_form_mut() {
+                    form.name = name;
+                    form.name_error = None;
+                }
+                Vec::new()
+            }
+            Msg::ProjectKeyTyped(key) => {
+                if let Some(form) = self.project_form_mut() {
+                    form.key = key.to_uppercase();
+                    form.key_error = None;
+                }
+                Vec::new()
+            }
+            Msg::ProjectDescriptionTyped(description) => {
+                if let Some(form) = self.project_form_mut() {
+                    form.description = description;
+                    form.description_error = None;
+                }
+                Vec::new()
+            }
+            Msg::DeleteProjectPressed => self.open_delete_project(),
+            Msg::DeletedKeyTyped(key) => {
+                self.type_deleted_key(key);
+                Vec::new()
+            }
+            Msg::ProjectEdited(ticket, answer) => self.project_edited(ticket, answer),
+            Msg::ProjectDeleted(ticket, answer) => self.project_deleted(ticket, answer),
             Msg::MemberAdded(ticket, answer) => self.member_added(ticket, answer),
             Msg::RoleSaved(ticket, answer) => self.role_saved(ticket, answer),
             Msg::MemberRemoved(ticket, answer) => self.member_removed(ticket, answer),
@@ -1534,6 +1588,10 @@ impl App {
         self.opening = None;
         match answer {
             Ok(opened) => {
+                // A link with the key of the project, or one it had, opens
+                // it (E2-4); from here on it goes by its identifier.
+                let project = opened.id.clone();
+                self.route.set_project(project.clone());
                 let tab = self.route_tab();
                 self.screen =
                     Screen::Project(ProjectView::Loaded(Box::new(ProjectPage::new(opened, tab))));
@@ -1723,16 +1781,8 @@ impl App {
                     Some("project_name_too_long") => {
                         dialog.name_error = Some(NameError::TooLong);
                     }
-                    Some("project_key_too_short") => dialog.key_error = Some(KeyError::TooShort),
-                    Some("project_key_too_long") => dialog.key_error = Some(KeyError::TooLong),
-                    Some("project_key_invalid_character") => {
-                        dialog.key_error = Some(KeyError::InvalidCharacter);
-                    }
-                    Some("project_key_starts_with_digit") => {
-                        dialog.key_error = Some(KeyError::StartsWithDigit);
-                    }
-                    Some("project_key_taken") => {
-                        dialog.key_error = Some(KeyError::Taken(dialog.key.trim().to_owned()));
+                    Some(code) if KeyError::of(code, &dialog.key).is_some() => {
+                        dialog.key_error = KeyError::of(code, &dialog.key);
                     }
                     _ => dialog.notice = Some(CreateNotice::Failed(error.failure())),
                 }
@@ -1791,6 +1841,8 @@ mod tests {
             name: id.to_owned(),
             template: None,
             role: ProjectRole::Member,
+            description: None,
+            revision: 1,
         }
     }
 

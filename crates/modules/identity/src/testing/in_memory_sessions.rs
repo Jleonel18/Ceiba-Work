@@ -3,6 +3,7 @@ use std::sync::Mutex;
 use super::in_memory::yield_now;
 use crate::application::ports::{SaveSessionOutcome, SessionRepository, StorageError};
 use crate::domain::{AccountId, IdentityEvent, Session, SessionId, SessionTokenHash};
+use ceiba_kernel::Timestamp;
 
 #[derive(Debug, Default)]
 struct State {
@@ -109,5 +110,13 @@ impl SessionRepository for InMemorySessionRepository {
         state.sessions.retain(|s| s.id() != session.id());
         state.sessions.push(saved);
         Ok(SaveSessionOutcome::Saved)
+    }
+
+    async fn forget_ended(&self, now: Timestamp) -> Result<(), StorageError> {
+        let mut state = self.state.lock().unwrap();
+        state
+            .sessions
+            .retain(|session| !session.is_forgettable(now));
+        Ok(())
     }
 }

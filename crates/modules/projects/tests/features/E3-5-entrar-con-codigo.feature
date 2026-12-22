@@ -191,6 +191,7 @@ Característica: Entrar en un proyecto con su código
     Cuando "luis" entra en "Acme" con el código del proyecto "H4NP-7WQC-3MXE"
     Entonces "luis" es miembro del proyecto "APP"
     Y el proyecto "APP" tiene 2 miembros
+    Y se emite el evento "MemberRemoved" del proyecto "APP" por "luis" para "luis"
 
   # Regenerar el código
 

@@ -2028,6 +2028,66 @@ async fn project_a_taken_key_is_reported_before_a_taken_code() {
     .await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn project_new_details_are_read_back_and_the_old_key_stays() {
+    let database = TestDatabase::create().await;
+    project_contract::new_details_are_read_back_and_the_old_key_stays(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_stale_details_are_not_saved() {
+    let database = TestDatabase::create().await;
+    project_contract::stale_details_are_not_saved(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_of_two_projects_that_want_one_key_at_once_only_one_gets_it() {
+    let database = TestDatabase::create().await;
+    project_contract::of_two_projects_that_want_one_key_at_once_only_one_gets_it(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_deleted_project_is_gone_and_its_keys_are_free() {
+    let database = TestDatabase::create().await;
+    project_contract::a_deleted_project_is_gone_and_its_keys_are_free(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_a_deletion_by_an_actor_whose_membership_no_longer_counts_changes_nothing() {
+    let database = TestDatabase::create().await;
+    project_contract::a_deletion_by_an_actor_whose_membership_no_longer_counts_changes_nothing(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
 // The workflow repository (E5-1, D37).
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2833,6 +2893,26 @@ async fn issue_a_backlog_reordering_with_an_exhausted_rank_is_refused() {
         &database.storage.issues(),
         database.store_issue_alone(),
         database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_sessions_that_ended_long_ago_are_forgotten() {
+    let database = TestDatabase::create().await;
+    session_contract::sessions_that_ended_long_ago_are_forgotten(
+        &database.storage.sessions(),
+        &database.storage.organizations(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reset_codes_that_ended_long_ago_are_forgotten() {
+    let database = TestDatabase::create().await;
+    reset_contract::codes_that_ended_long_ago_are_forgotten(
+        &database.storage.password_resets(),
+        &database.storage.organizations(),
     )
     .await;
 }

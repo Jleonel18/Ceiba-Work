@@ -93,7 +93,9 @@ pub(crate) fn unused_cutoff(now: Timestamp) -> Option<Timestamp> {
     cutoff(now, KnownDevice::UNUSED_LIFETIME)
 }
 
-fn cutoff(now: Timestamp, lifetime: Duration) -> Option<Timestamp> {
+/// The instant `lifetime` before `now`: what ended or was last used then, or
+/// before, is old enough to be deleted. `None` when nothing can be.
+pub(crate) fn cutoff(now: Timestamp, lifetime: Duration) -> Option<Timestamp> {
     if now.saturating_add(Duration::from_millis(1)) == now {
         // The latest instant: every device is old enough.
         return Some(now);

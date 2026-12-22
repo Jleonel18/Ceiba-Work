@@ -1,11 +1,14 @@
-//! The delivery of stored events to their subscribers (D29): a task that
-//! reads what each subscriber has not handled from the log and hands it to
-//! them.
+//! The delivery of stored events to their subscribers (D29): a task per
+//! subscriber that reads what it has not handled from the log and hands it
+//! to it.
 
+use std::any::Any;
 use std::fmt;
-use std::future::Future;
+use std::future::{Future, poll_fn};
 use std::marker::PhantomData;
-use std::pin::Pin;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::{Pin, pin};
+use std::task::Poll;
 use std::time::Duration;
 
 use ceiba_identity::domain::IdentityEvent;
@@ -21,8 +24,8 @@ use ceiba_kernel::{
 use ceiba_planning::domain::SprintEvent;
 use ceiba_projects::domain::ProjectEvent;
 use ceiba_workflow::domain::WorkflowEvent;
-use tokio::task::JoinHandle;
-use tokio::time::Instant;
+use tokio::task::{JoinHandle, JoinSet};
+use tracing::instrument::WithSubscriber;
 
 use crate::engine::Engine;
 use crate::ports::DeliveryWaker;
@@ -72,9 +75,34 @@ impl StoredEvent for SprintEvent {
     }
 }
 
+/// Runs `future` and turns a panic inside it into its message, so a bug in
+/// one subscriber does not end its deliveries for good.
+async fn catch_panic<T>(future: impl Future<Output = T>) -> Result<T, String> {
+    let mut future = pin!(future);
+    poll_fn(move |context| {
+        // Unwind safe: after a panic the future is never polled again.
+        match catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(context))) {
+            Ok(Poll::Pending) => Poll::Pending,
+            Ok(Poll::Ready(value)) => Poll::Ready(Ok(value)),
+            Err(panic) => Poll::Ready(Err(panic_message(panic.as_ref()))),
+        }
+    })
+    .await
+}
+
+fn panic_message(panic: &(dyn Any + Send)) -> String {
+    let text = panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("no message");
+    format!("panicked: {text}")
+}
+
 /// Logs every failure of the handler it wraps before returning it, with
 /// the subscriber and the event's id: the kernel's pass only counts the
-/// failures.
+/// failures. A handler that panics fails with that event, which is tried
+/// again later like any other failure; the rest go on.
 #[derive(Debug)]
 pub struct ReportingHandler<H> {
     inner: H,
@@ -96,7 +124,9 @@ where
     }
 
     async fn handle(&self, event: &E) -> Result<(), HandlerError> {
-        let result = self.inner.handle(event).await;
+        let result = catch_panic(self.inner.handle(event))
+            .await
+            .unwrap_or_else(|message| Err(HandlerError { message }));
         if let Err(error) = &result {
             tracing::error!(
                 subscriber = self.inner.subscription().name,
@@ -109,14 +139,12 @@ where
     }
 }
 
-/// One subscriber of the delivery: its inbox, its handler and when its
-/// next pass is due.
+/// One subscriber of the delivery: its inbox, its handler and its failures.
 struct Lane<E, I, H> {
     inbox: I,
     handler: H,
     /// The passes in a row that could not read the inbox.
     failures: u32,
-    due: Instant,
     event: PhantomData<fn() -> E>,
 }
 
@@ -126,19 +154,20 @@ where
     I: EventInbox<E> + Sync,
     H: EventHandler<E> + Sync,
 {
-    /// One pass, which sets when the next one is due: at once only when
+    /// One pass, which answers how long to wait for the next one: at once only when
     /// this one delivered a whole batch, so there may be more; after
     /// [`DELIVERY_INTERVAL`] when it delivered less, so events that keep
     /// failing never make it spin. A pass that cannot read the inbox waits
     /// as [`DELIVERY_BACKOFF`] says and writes one line; the first pass that
     /// works again says so (D66).
-    async fn pass(&mut self) {
+    async fn pass(&mut self) -> Duration {
         let batch = ceiba_kernel::DEFAULT_DELIVERY_BATCH;
-        let delivered = DeliverPendingEvents::new(&self.inbox, &self.handler, &SystemClock, batch)
-            .execute::<E>()
-            .await;
+        let pass = DeliverPendingEvents::new(&self.inbox, &self.handler, &SystemClock, batch);
+        let delivered = catch_panic(pass.execute::<E>())
+            .await
+            .unwrap_or_else(|message| Err(DeliveryError { message }));
         let subscriber = self.handler.subscription().name;
-        let wait = match delivered {
+        match delivered {
             Ok(report) => {
                 if self.failures > 0 {
                     tracing::info!(
@@ -166,34 +195,43 @@ where
                 );
                 wait
             }
-        };
-        self.due = Instant::now() + wait;
+        }
+    }
+
+    /// A pass now, then, forever, another whenever the wait of the last one
+    /// is over or something is published.
+    async fn serve(mut self, waker: DeliveryWaker) {
+        let mut wake_ups = waker.subscribe();
+        // Only the subscription stays, which keeps the waker by itself.
+        drop(waker);
+        loop {
+            let wait = self.pass().await;
+            tokio::select! {
+                () = wake_ups.notified() => {}
+                () = tokio::time::sleep(wait) => {}
+            }
+        }
     }
 }
 
 /// A [`Lane`] of any event type, so the lanes of all of them go in one
 /// list.
 trait AnyLane: Send {
-    fn due(&self) -> Instant;
-    fn pass(&mut self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
+    fn serve(self: Box<Self>, waker: DeliveryWaker) -> Pin<Box<dyn Future<Output = ()> + Send>>;
 }
 
 impl<E, I, H> AnyLane for Lane<E, I, H>
 where
     E: Send + Sync + 'static,
-    I: EventInbox<E> + Send + Sync,
-    H: EventHandler<E> + Send + Sync,
+    I: EventInbox<E> + Send + Sync + 'static,
+    H: EventHandler<E> + Send + Sync + 'static,
 {
-    fn due(&self) -> Instant {
-        self.due
-    }
-
-    fn pass(&mut self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        Box::pin(Lane::pass(self))
+    fn serve(self: Box<Self>, waker: DeliveryWaker) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(Lane::serve(*self, waker))
     }
 }
 
-/// The subscribers one delivery task serves, each with its own pace.
+/// The subscribers of the delivery, each with its own pace.
 #[derive(Default)]
 pub struct DeliveryLanes {
     lanes: Vec<Box<dyn AnyLane>>,
@@ -226,34 +264,26 @@ impl DeliveryLanes {
             inbox,
             handler,
             failures: 0,
-            due: Instant::now(),
             event: PhantomData,
         }));
         self
     }
 
     /// Runs a pass of every subscriber now, then, forever, the pass of each
-    /// one whenever it is due, and of all of them whenever `waker` is woken.
-    /// One subscriber's backlog or failures never delay the others.
-    pub async fn run(mut self, waker: DeliveryWaker) {
-        let mut woken = true;
-        loop {
-            let now = Instant::now();
-            for lane in &mut self.lanes {
-                if woken || lane.due() <= now {
-                    lane.pass().await;
-                }
+    /// one whenever its wait is over, and of all of them whenever `waker` is
+    /// woken. Each one has a task of its own, so one's backlog, failures or
+    /// slowness never delay the others. Dropping this future ends them all.
+    pub async fn run(self, waker: DeliveryWaker) {
+        let mut tasks = JoinSet::new();
+        for lane in self.lanes {
+            // Its logs go where the ones of whoever runs the delivery go.
+            tasks.spawn(lane.serve(waker.clone()).with_current_subscriber());
+        }
+        // Not one ends by itself: a pass catches its own panics.
+        while let Some(ended) = tasks.join_next().await {
+            if let Err(error) = ended {
+                tracing::error!(error.message = %error, "a subscriber stopped");
             }
-            let next = self
-                .lanes
-                .iter()
-                .map(|lane| lane.due())
-                .min()
-                .unwrap_or_else(|| Instant::now() + DELIVERY_INTERVAL);
-            woken = tokio::select! {
-                () = waker.notified() => true,
-                () = tokio::time::sleep_until(next) => false,
-            };
         }
     }
 }
@@ -266,8 +296,9 @@ impl DeliveryLanes {
 /// that delivered less waits [`DELIVERY_INTERVAL`], and one that could not
 /// read the storage waits as [`DELIVERY_BACKOFF`] says (D66).
 ///
-/// A failure is logged and never stops the task: the event stays pending
-/// and a later pass tries again.
+/// A failure, or a panic, is logged and never stops the delivery: the event
+/// stays pending and a later pass tries again. Aborting the task ends the
+/// delivery to every subscriber.
 pub fn spawn_event_delivery<E: Engine>(storage: &E, waker: DeliveryWaker) -> JoinHandle<()> {
     let access = IdentityOrganizationAccess::new(storage.accounts(), storage.organizations());
     let standing = ReportingHandler::new(OrganizationStandingReaction::new(

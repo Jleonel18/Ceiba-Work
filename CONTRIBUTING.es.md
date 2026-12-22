@@ -207,6 +207,7 @@ Instala el DMG de macOS generado (o el instalador de tu sistema) y comprueba lo 
 6. **Archivo SQLite.** Abre la carpeta de datos de la aplicación, con el nombre de su identificador `org.ceibawork.desktop`: `~/Library/Application Support/org.ceibawork.desktop` en macOS, `~/.local/share/org.ceibawork.desktop` en Linux y `%APPDATA%\org.ceibawork.desktop` en Windows. Comprueba que allí está `ceiba.db` (su estructura está en [el modelo de datos](docs/data-model.es.md)). Resultado esperado: la base del espacio local está en ese archivo, no en una base de datos de servidor.
 7. **Uso sin conexión.** Apaga el wifi y abre el proyecto; crea o mueve una tarea. Resultado esperado: el espacio local sigue funcionando sin conexión de red.
 8. **Modo de una persona.** Busca pantallas de cuenta, organización, inicio de sesión, miembros del proyecto y códigos para unirse. Resultado esperado: no se ofrecen; el espacio de trabajo es local a su propietario.
+9. **Copias.** Desde el menú «Copias de seguridad», guarda una copia, cambia algo y restáurala. Después cierra la aplicación, sustituye el contenido de `ceiba.db` por cualquier texto (en un espacio de prueba) y ábrela. Resultado esperado: al restaurar, la aplicación se reinicia con lo que tenía la copia, y lo que había queda en `backups` como `ceiba-before-restore-…`; con el archivo dañado, ofrece restaurar una copia y lo recupera. En macOS, copiar y pegar con el teclado siguen funcionando.
 
 ## Pendiente de acordar
 

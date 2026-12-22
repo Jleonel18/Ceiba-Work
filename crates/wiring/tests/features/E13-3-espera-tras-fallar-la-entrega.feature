@@ -15,6 +15,10 @@ Característica: La entrega de eventos espera más cuando falla el almacenamient
   dice en una línea. Un aviso de que se publicó un evento termina cualquier
   espera, también la de un suscriptor que falla.
 
+  Los suscriptores no se esperan entre sí: uno lento, o que no termina, no
+  retrasa a los demás (D67). Un pánico en el código de uno es un fallo más:
+  se escribe, el evento se reintenta y la entrega sigue.
+
   Escenario: Sin fallos, la entrega espera el intervalo normal
     Dado un suscriptor con 3 eventos pendientes
     Cuando la entrega corre durante 10 segundos
@@ -57,3 +61,20 @@ Característica: La entrega de eventos espera más cuando falla el almacenamient
     Cuando la entrega corre durante 10 segundos
     Entonces el suscriptor recibe 1 evento en el segundo 0
     Y el suscriptor recibe 1 evento en el segundo 5
+
+  Escenario: Un suscriptor que no termina no retrasa a los demás
+    Dado otro suscriptor que no termina nunca con su evento
+    Y un suscriptor con 1 eventos pendientes
+    Y que al primero le llega otro evento a los 4500 milisegundos
+    Cuando la entrega corre durante 10 segundos
+    Entonces el suscriptor recibe 1 evento en el segundo 0
+    Y el suscriptor recibe 1 evento en el segundo 5
+
+  Escenario: Un pánico en un suscriptor no detiene su entrega
+    Dado un suscriptor con 3 eventos pendientes
+    Y que el suscriptor entra en pánico con el primero
+    Y que al primero le llega otro evento a los 4500 milisegundos
+    Cuando la entrega corre durante 10 segundos
+    Entonces el suscriptor recibe los 2 eventos en el segundo 0
+    Y el suscriptor recibe 1 evento en el segundo 5
+    Y se escribe una línea de error que dice "a bug in the subscriber"

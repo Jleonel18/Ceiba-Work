@@ -11,10 +11,10 @@ mod support;
 use std::collections::HashMap;
 
 use ceiba_projects::application::{
-    AddProjectMemberError, ChangeProjectMemberRoleError, CreateProjectError,
-    JoinProjectWithCodeError, ListMyProjectsError, ListProjectMembersError, OpenProjectError,
-    OpenedProject, ProjectMember, ProjectPermission, ProjectSummary, RegenerateProjectCodeError,
-    RemoveProjectMemberError, ViewProjectCodeError,
+    AddProjectMemberError, ChangeProjectMemberRoleError, CreateProjectError, DeleteProjectError,
+    EditProjectError, JoinProjectWithCodeError, ListMyProjectsError, ListProjectMembersError,
+    OpenProjectError, OpenedProject, ProjectMember, ProjectPermission, ProjectSummary,
+    RegenerateProjectCodeError, RemoveProjectMemberError, ViewProjectCodeError,
 };
 use ceiba_projects::domain::{AccountId, OrganizationId, ProjectCode};
 use ceiba_projects::testing::InMemoryProjectRepository;
@@ -80,6 +80,37 @@ pub enum MemberRejection {
     WrongCode,
     /// E3-5: an admin removed the person from the project.
     Removed,
+    /// E2-4: the new details of the project.
+    InvalidName,
+    InvalidKey,
+    InvalidDescription,
+    KeyTaken,
+}
+
+impl From<EditProjectError> for MemberRejection {
+    fn from(error: EditProjectError) -> Self {
+        match error {
+            EditProjectError::NotAllowed => Self::NotAllowed,
+            EditProjectError::NotFound => Self::NotFound,
+            EditProjectError::Name(_) => Self::InvalidName,
+            EditProjectError::Key(_) => Self::InvalidKey,
+            EditProjectError::Description(_) => Self::InvalidDescription,
+            EditProjectError::KeyTaken => Self::KeyTaken,
+            EditProjectError::Changed => Self::Changed,
+            EditProjectError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<DeleteProjectError> for MemberRejection {
+    fn from(error: DeleteProjectError) -> Self {
+        match error {
+            DeleteProjectError::NotAllowed => Self::NotAllowed,
+            DeleteProjectError::NotFound => Self::NotFound,
+            DeleteProjectError::Changed => Self::Changed,
+            DeleteProjectError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
 }
 
 impl From<AddProjectMemberError> for MemberRejection {
