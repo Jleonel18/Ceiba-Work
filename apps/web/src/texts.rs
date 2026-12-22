@@ -247,6 +247,7 @@ pub struct Texts {
     pub current_missing: &'static str,
     pub new_missing: &'static str,
     pub password_changed: Notice,
+    pub password_too_many_attempts: Notice,
 
     // «Organización» (E1-5 to E1-8).
     pub organization: &'static str,
@@ -1057,6 +1058,10 @@ static SPANISH: Texts = Texts {
         title: "Contraseña cambiada.",
         detail: "Cerramos tus sesiones en los demás dispositivos.",
     },
+    password_too_many_attempts: Notice {
+        title: "Demasiados intentos seguidos.",
+        detail: "Espera unos minutos antes de volver a intentarlo. Tu contraseña no cambió.",
+    },
 
     organization: "Organización",
     organization_lead: "Las personas de la organización y su papel en ella.",
@@ -1823,6 +1828,10 @@ static ENGLISH: Texts = Texts {
     password_changed: Notice {
         title: "Password changed.",
         detail: "We closed your sessions on other devices.",
+    },
+    password_too_many_attempts: Notice {
+        title: "Too many attempts in a row.",
+        detail: "Wait a few minutes before trying again. Your password didn't change.",
     },
 
     organization: "Organization",

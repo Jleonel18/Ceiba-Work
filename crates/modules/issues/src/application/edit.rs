@@ -252,7 +252,7 @@ where
                 old_value: change.old.clone(),
                 new_value: change.new.clone(),
                 account_id: actor,
-                occurred_at: now,
+                occurred_at: edited.issue.updated_at(),
             })
             .collect();
         // A refusal of a copy out of date is corrected by asking projects

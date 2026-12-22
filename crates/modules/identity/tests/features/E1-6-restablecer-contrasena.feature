@@ -195,3 +195,16 @@ Característica: Restablecer la contraseña de un miembro
     Entonces la generación del código se rechaza porque algo cambió mientras tanto
     Y no se guarda ningún código para restablecer la contraseña de "luis"
     Y no se emite el evento "PasswordResetIssued"
+
+  # Limpieza (D67)
+
+  Escenario: Los códigos usados o vencidos hace 90 días se olvidan del almacenamiento
+    Dado que "ana" generó un código para restablecer la contraseña de "luis"
+    Y que "luis" usó el código para elegir la contraseña "Otra-Clave-Nueva"
+    Y que "ana" generó un código para restablecer la contraseña de "luis"
+    Y que pasan 90 días
+    Cuando el sistema olvida los códigos terminados para restablecer la contraseña
+    Entonces quedan guardados 1 códigos para restablecer la contraseña
+    Dado que pasan 1 días
+    Cuando el sistema olvida los códigos terminados para restablecer la contraseña
+    Entonces quedan guardados 0 códigos para restablecer la contraseña

@@ -10,19 +10,28 @@
 //! Every file goes with the interface's Content-Security-Policy (D61): only
 //! this origin's scripts, styles, images, fonts and connections, plus the
 //! scripts Trunk writes inside `index.html`, allowed by their hash.
+//!
+//! The browser keeps each file and asks whether it changed (`ETag`,
+//! `If-None-Match`): an unchanged one is not sent again. Texts and the
+//! WebAssembly module travel compressed (gzip) to whoever accepts it.
 
-use std::io;
+use std::collections::HashMap;
+use std::io::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
 
 use axum::body::Body;
+use axum::body::Bytes;
 use axum::extract::{Request, State};
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ceiba_http::API_PREFIX;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use sha2::{Digest as _, Sha256};
 
 const INDEX: &str = "index.html";
@@ -34,6 +43,51 @@ pub struct WebInterface {
     /// The Content-Security-Policy of its files (D61), read from its
     /// `index.html` once, at startup.
     policy: HeaderValue,
+    /// What was prepared of each file served, by its real path: as many
+    /// entries as files the directory has, at most.
+    prepared: Arc<Mutex<HashMap<PathBuf, Prepared>>>,
+}
+
+/// What tells one content of a file from the next without reading it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    size: u64,
+    modified: Option<SystemTime>,
+}
+
+/// What is worked out once from the content of a file, until it changes.
+#[derive(Debug, Clone)]
+struct Prepared {
+    stamp: Stamp,
+    /// The SHA-256 of the content, for its `ETag`.
+    hash: Arc<str>,
+    /// The content compressed, if its type is worth it and it got smaller.
+    gzip: Option<Bytes>,
+}
+
+impl Prepared {
+    fn of(content: &[u8], stamp: Stamp, compress: bool) -> io::Result<Self> {
+        let gzip = if compress {
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+            encoder.write_all(content)?;
+            Some(encoder.finish()?).filter(|gzip| gzip.len() < content.len())
+        } else {
+            None
+        };
+        Ok(Self {
+            stamp,
+            hash: BASE64.encode(Sha256::digest(content)).into(),
+            gzip: gzip.map(Bytes::from),
+        })
+    }
+}
+
+/// A file ready to be answered, in one of its two forms.
+struct Served {
+    /// Of this form: the compressed one has its own.
+    etag: String,
+    length: u64,
+    gzip: Option<Bytes>,
 }
 
 impl WebInterface {
@@ -59,6 +113,7 @@ impl WebInterface {
         Ok(Self {
             dir: Arc::new(dir.canonicalize()?),
             policy,
+            prepared: Arc::default(),
         })
     }
 
@@ -74,6 +129,55 @@ impl WebInterface {
             .await
             .is_ok_and(|metadata| metadata.is_file());
         (inside && file).then_some(real)
+    }
+
+    /// The form of `file` to answer: compressed if `accepts_gzip` and it
+    /// has that form. The file is read, hashed and compressed only the
+    /// first time, and again when it changes.
+    async fn served(&self, file: &Path, accepts_gzip: bool) -> io::Result<Served> {
+        let metadata = tokio::fs::metadata(file).await?;
+        let stamp = Stamp {
+            size: metadata.len(),
+            modified: metadata.modified().ok(),
+        };
+        let known = self
+            .prepared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(file)
+            .filter(|prepared| prepared.stamp == stamp)
+            .cloned();
+        let prepared = match known {
+            Some(prepared) => prepared,
+            None => {
+                let content = tokio::fs::read(file).await?;
+                let compress = is_compressible(file);
+                // Compressing the module takes a moment of a whole
+                // processor: not on the threads that answer requests.
+                let prepared =
+                    tokio::task::spawn_blocking(move || Prepared::of(&content, stamp, compress))
+                        .await
+                        .map_err(io::Error::other)??;
+                self.prepared
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(file.to_owned(), prepared.clone());
+                prepared
+            }
+        };
+        let hash = &prepared.hash;
+        Ok(match prepared.gzip.filter(|_| accepts_gzip) {
+            Some(gzip) => Served {
+                etag: format!("\"{hash}-gzip\""),
+                length: u64::try_from(gzip.len()).unwrap_or(u64::MAX),
+                gzip: Some(gzip),
+            },
+            None => Served {
+                etag: format!("\"{hash}\""),
+                length: stamp.size,
+                gzip: None,
+            },
+        })
     }
 }
 
@@ -168,6 +272,51 @@ fn content_type(file: &Path) -> &'static str {
     }
 }
 
+/// Whether compressing the file makes it smaller: texts and WebAssembly.
+/// Fonts and images already are compressed.
+fn is_compressible(file: &Path) -> bool {
+    matches!(
+        file.extension().and_then(|extension| extension.to_str()),
+        Some("html" | "js" | "wasm" | "css" | "svg" | "json")
+    )
+}
+
+/// Whether the client takes gzip: `Accept-Encoding` names it, or `*`,
+/// without `q=0`. What it says of gzip itself counts over the `*`.
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    let mut any = false;
+    for value in headers.get_all(header::ACCEPT_ENCODING) {
+        for coding in value.to_str().unwrap_or_default().split(',') {
+            let mut parts = coding.split(';').map(str::trim);
+            let name = parts.next().unwrap_or_default();
+            let refused = parts.any(|parameter| {
+                parameter
+                    .strip_prefix("q=")
+                    .or_else(|| parameter.strip_prefix("Q="))
+                    .and_then(|weight| weight.trim().parse::<f32>().ok())
+                    .is_some_and(|weight| weight <= 0.0)
+            });
+            if name.eq_ignore_ascii_case("gzip") {
+                return !refused;
+            }
+            any |= name == "*" && !refused;
+        }
+    }
+    any
+}
+
+/// Whether the client already has the form with this `etag`: one of those
+/// `If-None-Match` lists, weak or not, or `*`.
+fn already_has(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+        .any(|known| known == "*" || known.strip_prefix("W/").unwrap_or(known) == etag)
+}
+
 fn is_api(path: &str) -> bool {
     path == API_PREFIX || path.starts_with(&format!("{API_PREFIX}/"))
 }
@@ -196,24 +345,54 @@ pub async fn serve_interface(
         },
         None => return StatusCode::NOT_FOUND.into_response(),
     };
-    let body = match tokio::fs::read(&file).await {
-        Ok(body) => body,
-        Err(_) => return StatusCode::NOT_FOUND.into_response(),
+    let Ok(served) = interface
+        .served(&file, accepts_gzip(request.headers()))
+        .await
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let unchanged = already_has(request.headers(), &served.etag);
+    let compressed = served.gzip.is_some();
+    let body = if unchanged || request.method() == Method::HEAD {
+        Body::empty()
+    } else if let Some(gzip) = served.gzip {
+        Body::from(gzip)
+    } else {
+        match tokio::fs::read(&file).await {
+            Ok(content) => Body::from(content),
+            Err(_) => return StatusCode::NOT_FOUND.into_response(),
+        }
     };
     let head = request.method() == Method::HEAD;
-    let mut response = if head {
-        Response::new(Body::empty())
-    } else {
-        Response::new(Body::from(body))
-    };
+    let mut response = Response::new(body);
+    if unchanged {
+        *response.status_mut() = StatusCode::NOT_MODIFIED;
+    }
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static(content_type(&file)),
     );
     // The files keep their names from one build to the next, so the
-    // browser asks again each time; an unchanged file is cheap.
+    // browser asks again each time; an unchanged file is not sent again.
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    if let Ok(etag) = HeaderValue::from_str(&served.etag) {
+        headers.insert(header::ETAG, etag);
+    }
+    // A cache in between keeps the two forms apart.
+    if is_compressible(&file) {
+        headers.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    }
+    if !unchanged {
+        if compressed {
+            headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        }
+        // Without a body there is nothing to count it from. The body of a
+        // `GET` says its own length.
+        if head {
+            headers.insert(header::CONTENT_LENGTH, HeaderValue::from(served.length));
+        }
+    }
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -302,6 +481,111 @@ mod tests {
 
         let (status, body, _) = get_text(router, "/api/v1/me").await;
         assert_eq!((status, body.as_str()), (StatusCode::OK, "api"));
+    }
+
+    async fn ask(router: &Router, method: Method, headers: &[(&str, &str)]) -> Response {
+        let mut request = Request::builder().method(method).uri("/app.js");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        router
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+    }
+
+    fn said(response: &Response, name: header::HeaderName) -> Option<&str> {
+        response.headers().get(name).map(|v| v.to_str().unwrap())
+    }
+
+    async fn content(response: Response) -> Vec<u8> {
+        axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec()
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_file_is_not_sent_again() {
+        let (dir, router) = interface();
+        std::fs::write(dir.path().join("app.js"), "one()").unwrap();
+        let first = ask(&router, Method::GET, &[]).await;
+        assert_eq!(first.status(), StatusCode::OK);
+        let etag = said(&first, header::ETAG).unwrap().to_owned();
+        assert_eq!(content(first).await, b"one()");
+
+        for known in [etag.clone(), format!("W/{etag}"), format!("\"x\", {etag}")] {
+            let again = ask(&router, Method::GET, &[("if-none-match", &known)]).await;
+            assert_eq!(again.status(), StatusCode::NOT_MODIFIED, "{known}");
+            assert_eq!(said(&again, header::ETAG), Some(etag.as_str()));
+            assert!(said(&again, header::CONTENT_SECURITY_POLICY).is_some());
+            assert!(content(again).await.is_empty());
+        }
+
+        // A new build of the file is sent whole.
+        std::fs::write(dir.path().join("app.js"), "two(2)").unwrap();
+        let changed = ask(&router, Method::GET, &[("if-none-match", &etag)]).await;
+        assert_eq!(changed.status(), StatusCode::OK);
+        assert_ne!(said(&changed, header::ETAG), Some(etag.as_str()));
+        assert_eq!(content(changed).await, b"two(2)");
+    }
+
+    #[tokio::test]
+    async fn a_text_is_compressed_for_whoever_accepts_it() {
+        let (dir, router) = interface();
+        let text = "function repeated() {}\n".repeat(200);
+        std::fs::write(dir.path().join("app.js"), &text).unwrap();
+
+        let plain = ask(&router, Method::GET, &[]).await;
+        assert_eq!(said(&plain, header::CONTENT_ENCODING), None);
+        assert_eq!(said(&plain, header::VARY), Some("Accept-Encoding"));
+        let plain_etag = said(&plain, header::ETAG).unwrap().to_owned();
+        assert_eq!(content(plain).await, text.as_bytes());
+
+        let accepts = ("accept-encoding", "gzip, deflate, br");
+        let gzip = ask(&router, Method::GET, &[accepts]).await;
+        assert_eq!(said(&gzip, header::CONTENT_ENCODING), Some("gzip"));
+        let etag = said(&gzip, header::ETAG).unwrap().to_owned();
+        assert_ne!(etag, plain_etag, "each form has its own");
+        let sent = content(gzip).await;
+        assert!(sent.len() < text.len());
+        let mut read = String::new();
+        io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&sent[..]), &mut read).unwrap();
+        assert_eq!(read, text);
+
+        let again = ask(&router, Method::GET, &[accepts, ("if-none-match", &etag)]).await;
+        assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+
+        // `HEAD` says the same without the body.
+        let head = ask(&router, Method::HEAD, &[accepts]).await;
+        assert_eq!(
+            said(&head, header::CONTENT_LENGTH),
+            Some(sent.len().to_string().as_str())
+        );
+        assert!(content(head).await.is_empty());
+        let head = ask(&router, Method::HEAD, &[]).await;
+        assert_eq!(
+            said(&head, header::CONTENT_LENGTH),
+            Some(text.len().to_string().as_str())
+        );
+    }
+
+    #[test]
+    fn gzip_goes_only_to_whoever_takes_it() {
+        let takes = |value: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::ACCEPT_ENCODING, value.parse().unwrap());
+            accepts_gzip(&headers)
+        };
+        assert!(takes("gzip"));
+        assert!(takes("br;q=1.0, GZIP;q=0.5"));
+        assert!(takes("*"));
+        assert!(!takes("br"));
+        assert!(!takes("gzip;q=0"));
+        assert!(!takes("*, gzip;q=0"));
+        assert!(!takes("*;q=0"));
+        assert!(!accepts_gzip(&HeaderMap::new()));
     }
 
     #[cfg(unix)]

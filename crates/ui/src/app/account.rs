@@ -193,6 +193,8 @@ impl App {
                     page.error = Some((PasswordField::Current, code));
                 } else if code.starts_with("password_") || code == "same_as_current_password" {
                     page.error = Some((PasswordField::New, code));
+                } else if code == "too_many_attempts" {
+                    page.password_notice = Some(PasswordNotice::TooManyAttempts);
                 } else {
                     page.password_notice = Some(PasswordNotice::Failed(error.failure()));
                 }

@@ -11,7 +11,10 @@ use ceiba_kernel::{
     DeliveryError, EventHandler, EventInbox, HandlerError, Id, PendingEvent, Subscription,
     Timestamp,
 };
-use ceiba_wiring::{DeliveryLanes, DeliveryWaker, LogFilter, LogFormat, log_subscriber};
+use ceiba_wiring::{
+    DeliveryLanes, DeliveryWaker, LogFilter, LogFormat, ReportingHandler, StoredEvent,
+    log_subscriber,
+};
 use cucumber::{given, then, when};
 use tokio::time::Instant;
 use tracing::instrument::WithSubscriber;
@@ -20,11 +23,28 @@ use super::{SharedBuffer, WiringWorld};
 
 /// The subscriber the steps call «el suscriptor».
 const FIRST: &str = "prueba.primero";
-/// The one whose storage never answers.
+/// The other one of a scenario with two.
 const OTHER: &str = "prueba.otro";
 
 #[derive(Debug, Clone, Copy)]
-struct TestEvent;
+struct TestEvent(Id);
+
+impl StoredEvent for TestEvent {
+    fn event_id(&self) -> Id {
+        self.0
+    }
+}
+
+/// What a handler does with its events.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Behaviour {
+    #[default]
+    Works,
+    /// Its first event never ends.
+    Hangs,
+    /// Panics with this event, every time.
+    PanicsWith(Id),
+}
 
 /// Everything that happened, in seconds since delivery started.
 #[derive(Debug, Default)]
@@ -41,6 +61,7 @@ struct TestInbox {
     name: &'static str,
     pending: Arc<Mutex<Vec<Id>>>,
     available: Arc<AtomicBool>,
+    behaviour: Arc<Mutex<Behaviour>>,
     record: Arc<Mutex<Record>>,
     started: Arc<Mutex<Option<Instant>>>,
 }
@@ -79,7 +100,7 @@ impl EventInbox<TestEvent> for TestInbox {
             .take(limit)
             .map(|&id| PendingEvent {
                 id,
-                event: TestEvent,
+                event: TestEvent(id),
                 attempts: 0,
             })
             .collect())
@@ -106,10 +127,11 @@ impl EventInbox<TestEvent> for TestInbox {
     }
 }
 
-/// Notes when it is handed each event; never fails.
+/// Notes when it is handed each event, and does what its [`Behaviour`] says.
 #[derive(Debug, Clone)]
 struct TestHandler {
     name: &'static str,
+    behaviour: Behaviour,
     record: Arc<Mutex<Record>>,
     started: Arc<Mutex<Option<Instant>>>,
 }
@@ -122,7 +144,12 @@ impl EventHandler<TestEvent> for TestHandler {
         }
     }
 
-    async fn handle(&self, _event: &TestEvent) -> Result<(), HandlerError> {
+    async fn handle(&self, event: &TestEvent) -> Result<(), HandlerError> {
+        match self.behaviour {
+            Behaviour::Hangs => std::future::pending::<()>().await,
+            Behaviour::PanicsWith(id) if id == event.0 => panic!("a bug in the subscriber"),
+            Behaviour::PanicsWith(_) | Behaviour::Works => {}
+        }
         let at = second(&self.started);
         self.record.lock().unwrap().received.push((self.name, at));
         Ok(())
@@ -153,6 +180,7 @@ impl DeliveryScene {
             name,
             pending: Arc::default(),
             available: Arc::new(AtomicBool::new(true)),
+            behaviour: Arc::default(),
             record: Arc::clone(&self.record),
             started: Arc::clone(&self.started),
         };
@@ -167,9 +195,10 @@ impl DeliveryScene {
             .expect("the scenario has no subscriber")
     }
 
-    fn handler(&self, name: &'static str) -> TestHandler {
+    fn handler(&self, inbox: &TestInbox) -> TestHandler {
         TestHandler {
-            name,
+            name: inbox.name,
+            behaviour: *inbox.behaviour.lock().unwrap(),
             record: Arc::clone(&self.record),
             started: Arc::clone(&self.started),
         }
@@ -190,6 +219,30 @@ fn another_failing(world: &mut WiringWorld) {
     let inbox = world.delivery.subscriber(OTHER);
     inbox.add(1);
     inbox.available.store(false, Ordering::SeqCst);
+}
+
+#[given("otro suscriptor que no termina nunca con su evento")]
+fn another_hanging(world: &mut WiringWorld) {
+    let inbox = world.delivery.subscriber(OTHER);
+    inbox.add(1);
+    *inbox.behaviour.lock().unwrap() = Behaviour::Hangs;
+}
+
+#[given("que el suscriptor entra en pánico con el primero")]
+fn panics_with_the_first(world: &mut WiringWorld) {
+    let inbox = world.delivery.first();
+    let id = inbox.pending.lock().unwrap()[0];
+    *inbox.behaviour.lock().unwrap() = Behaviour::PanicsWith(id);
+}
+
+#[then(expr = "se escribe una línea de error que dice {string}")]
+fn an_error_says(world: &mut WiringWorld, text: String) {
+    let lines = lines_with(world, &text);
+    assert!(!lines.is_empty(), "{:#?}", world.delivery.lines());
+    assert!(
+        lines.iter().all(|line| line.contains("ERROR")),
+        "{lines:#?}"
+    );
 }
 
 #[given("que el almacenamiento no responde")]
@@ -230,7 +283,7 @@ fn delivery_runs(world: &mut WiringWorld, seconds: u64) {
     let scene = &world.delivery;
     let mut lanes = DeliveryLanes::new();
     for inbox in &scene.inboxes {
-        lanes = lanes.with(inbox.clone(), scene.handler(inbox.name));
+        lanes = lanes.with(inbox.clone(), ReportingHandler::new(scene.handler(inbox)));
     }
     let waker = DeliveryWaker::new();
     let first = scene.first().clone();

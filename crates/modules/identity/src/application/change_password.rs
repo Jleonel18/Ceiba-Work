@@ -2,10 +2,14 @@ use ceiba_kernel::{Clock, IdGenerator, Timestamp};
 
 use super::log_in::applicable;
 use super::ports::{
-    AccountRepository, EventPublisher, KnownDeviceRepository, PasswordHasher, SaveOutcome,
-    SaveSessionOutcome, SecurityError, SessionRepository, SessionTokens, StorageError,
+    AccountRepository, EventPublisher, KnownDeviceRepository, LoginAttemptRepository,
+    PasswordHasher, SaveOutcome, SaveSessionOutcome, SecurityError, SessionRepository,
+    SessionTokens, StorageError,
 };
-use crate::domain::{Account, AccountId, Password, PasswordPolicyViolation, Session, SessionId};
+use crate::domain::{
+    Account, AccountId, AttemptDecision, KnownDevice, LoginThrottlePolicy, Password,
+    PasswordPolicyViolation, Session, SessionId,
+};
 
 /// Input of [`ChangePassword`]: raw data as typed by the person.
 pub struct ChangePasswordCommand {
@@ -38,6 +42,11 @@ pub enum ChangePasswordError {
     /// one of that account: the client must log in again.
     InvalidSession,
     WrongCurrentPassword,
+    /// Too many attempts in a row to give the current password (E1-11): none
+    /// is checked until `retry_at`, not even the right one.
+    TooManyAttempts {
+        retry_at: Timestamp,
+    },
     /// The new password is the current one.
     SameAsCurrent,
     /// Another request changed the password while this one was running: this
@@ -82,22 +91,29 @@ impl From<SecurityError> for ChangePasswordError {
 /// one the change is made from: whoever logged in with the old password
 /// loses the count apart their device had.
 ///
-/// Limiting failed attempts is up to the HTTP adapter.
-pub struct ChangePassword<'a, A, S, K, H, T, E, C, G> {
+/// The current password is asked a limited number of times in a row, with
+/// the same rule and the same counts as logging in (E1-11, D28): the count
+/// of the known device the change is made from, or the one of the username.
+/// Without it, whoever found a session open could guess the password by
+/// trying.
+pub struct ChangePassword<'a, A, S, L, K, H, T, E, C, G> {
     accounts: &'a A,
     sessions: &'a S,
+    attempts: &'a L,
     devices: &'a K,
     hasher: &'a H,
     tokens: &'a T,
     events: &'a E,
     clock: &'a C,
     ids: &'a G,
+    throttle: LoginThrottlePolicy,
 }
 
-impl<'a, A, S, K, H, T, E, C, G> ChangePassword<'a, A, S, K, H, T, E, C, G>
+impl<'a, A, S, L, K, H, T, E, C, G> ChangePassword<'a, A, S, L, K, H, T, E, C, G>
 where
     A: AccountRepository,
     S: SessionRepository,
+    L: LoginAttemptRepository,
     K: KnownDeviceRepository,
     H: PasswordHasher,
     T: SessionTokens,
@@ -109,22 +125,26 @@ where
     pub fn new(
         accounts: &'a A,
         sessions: &'a S,
+        attempts: &'a L,
         devices: &'a K,
         hasher: &'a H,
         tokens: &'a T,
         events: &'a E,
         clock: &'a C,
         ids: &'a G,
+        throttle: LoginThrottlePolicy,
     ) -> Self {
         Self {
             accounts,
             sessions,
+            attempts,
             devices,
             hasher,
             tokens,
             events,
             clock,
             ids,
+            throttle,
         }
     }
 
@@ -156,11 +176,25 @@ where
         let Some(current_hash) = account.password_hash() else {
             return Err(ChangePasswordError::InvalidSession);
         };
+        // Counted before the password is checked, as in a login.
+        let device = self
+            .count_attempt(&account, command.device_token.as_deref(), now)
+            .await?;
         if !self
             .hasher
             .verify(&command.current_password, current_hash)?
         {
             return Err(ChangePasswordError::WrongCurrentPassword);
+        }
+        // The right password starts again the count it was made under, and
+        // only that one, as in a login.
+        match &device {
+            Some(device) => {
+                // Best effort: a count left behind only makes the person's
+                // own wrong passwords wait a little more.
+                let _ = self.devices.mark_used(device.id(), now).await;
+            }
+            None => self.attempts.clear(account.username()).await?,
         }
         // The current password was just verified, so comparing the two texts
         // is the same as comparing the new one with the stored hash.
@@ -217,6 +251,51 @@ where
         // Last, the session the change was made from follows the account.
         kept.keep_after_password_change(account.credential_version(), now);
         Ok(self.keep(&kept, account.credential_version()).await)
+    }
+
+    /// Counts an attempt to give the current password, or refuses it while
+    /// it has to wait. Answers the known device it was counted under, if its
+    /// mark counts for this account; otherwise it was counted under the
+    /// username (D28).
+    async fn count_attempt(
+        &self,
+        account: &Account,
+        mark: Option<&str>,
+        now: Timestamp,
+    ) -> Result<Option<KnownDevice>, ChangePasswordError> {
+        let mut device = match mark {
+            Some(mark) => applicable(
+                self.devices
+                    .find_by_token_hash(&self.tokens.hash(mark))
+                    .await?,
+                Some(account.id()),
+                now,
+            ),
+            None => None,
+        };
+        let mut decision = None;
+        if let Some(known) = &device {
+            decision = self
+                .devices
+                .register_attempt(known.id(), now, self.throttle)
+                .await?;
+        }
+        let decision = match decision {
+            Some(decision) => decision,
+            None => {
+                // No device, or it was forgotten meanwhile.
+                device = None;
+                self.attempts
+                    .register_attempt(account.username(), now, self.throttle)
+                    .await?
+            }
+        };
+        match decision {
+            AttemptDecision::Allowed => Ok(device),
+            AttemptDecision::Locked { until } => {
+                Err(ChangePasswordError::TooManyAttempts { retry_at: until })
+            }
+        }
     }
 
     /// Forgets the known devices of the account but the one the change is

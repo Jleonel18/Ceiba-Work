@@ -925,6 +925,17 @@ async fn browser_keeps_session(world: &mut HttpWorld, name: String) {
 // Changing the password (E1-4)
 // ---------------------------------------------------------------------------
 
+#[given(
+    expr = "que el navegador {string} falló {int} veces la contraseña actual al cambiar la contraseña"
+)]
+async fn failed_to_change_password(world: &mut HttpWorld, browser: String, times: usize) {
+    for _ in 0..times {
+        let answer =
+            change_password_from(world, &browser, "Clave-Equivocada", "Otra-Clave-Nueva").await;
+        assert_eq!(answer.status, 422, "{}", answer.text);
+    }
+}
+
 #[when(expr = "el navegador {string} cambia la contraseña de {string} a {string}")]
 async fn browser_changes_password(
     world: &mut HttpWorld,

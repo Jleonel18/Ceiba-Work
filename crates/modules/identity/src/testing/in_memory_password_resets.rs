@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use super::in_memory::{State, yield_now};
 use crate::application::ports::{PasswordResetRepository, SaveIssuedResetOutcome, StorageError};
 use crate::domain::{IdentityEvent, OrganizationMember, PasswordReset, SessionTokenHash};
+use ceiba_kernel::Timestamp;
 
 /// Keeps the codes to reset a password in memory instead of a database, in
 /// the same state as the accounts and organizations of
@@ -111,5 +112,12 @@ impl PasswordResetRepository for InMemoryPasswordResetRepository {
         events: &[IdentityEvent],
     ) -> Result<(), StorageError> {
         store(&mut self.state(), reset, events)
+    }
+
+    async fn forget_ended(&self, now: Timestamp) -> Result<(), StorageError> {
+        self.state()
+            .resets
+            .retain(|reset| !reset.is_forgettable(now));
+        Ok(())
     }
 }

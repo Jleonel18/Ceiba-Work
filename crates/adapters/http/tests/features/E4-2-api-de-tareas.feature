@@ -56,6 +56,9 @@ Característica: Editar los campos de una tarea desde el navegador
       | {"revision": 1, "title": "Algo", "labels": ["a,b"]}                    | 422    | label_invalid_character |
       | {"revision": 1, "title": "Algo", "labels": ["<33 letras>"]}            | 422    | label_too_long      |
       | {"revision": 1, "title": "Algo", "start_date": "31/12/2026"}           | 422    | invalid_date        |
+      | {"revision": 1, "title": "Algo", "due_date": "+026-+1-+5"}             | 422    | invalid_date        |
+      | {"revision": 1, "title": "Algo", "labels": ["a\\u0000b"]}               | 422    | label_invalid_character |
+      | {"revision": 1, "title": "Algo", "description": "a\\u0000b"}            | 422    | issue_description_invalid_character |
       | {"revision": 1, "title": "Algo", "start_date": "2026-12-31", "due_date": "2026-12-01"} | 422 | start_after_due |
       | {"revision": 1, "title": "Algo", "assignee_id": "<ana>"}               | 422    | assignee_not_allowed |
       | {"revision": 9, "title": "Algo"}                                       | 409    | changed_meanwhile   |

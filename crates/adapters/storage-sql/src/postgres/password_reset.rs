@@ -2,6 +2,7 @@ use ceiba_identity::application::ports::{
     PasswordResetRepository, SaveIssuedResetOutcome, StorageError,
 };
 use ceiba_identity::domain::{IdentityEvent, OrganizationMember, PasswordReset, SessionTokenHash};
+use ceiba_kernel::Timestamp;
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 use time::OffsetDateTime;
@@ -10,6 +11,7 @@ use super::account::insert_events;
 use super::organization::actor_unchanged;
 use super::{timestamp_from_sql, timestamp_to_sql};
 use crate::error::storage_error;
+use crate::known_device_row::cutoff;
 use crate::password_reset_row::password_reset_from_columns;
 
 /// Codes to reset a password in the `password_reset` table of a PostgreSQL
@@ -130,6 +132,29 @@ impl PasswordResetRepository for PostgresPasswordResetRepository {
 
         insert_events(&mut transaction, events).await?;
         transaction.commit().await.map_err(storage_error)
+    }
+
+    async fn forget_ended(&self, now: Timestamp) -> Result<(), StorageError> {
+        let Some(cutoff) = cutoff(now, PasswordReset::KEPT_AFTER_END) else {
+            return Ok(());
+        };
+        // `PasswordReset::is_forgettable`, row by row. The rows are locked in the
+        // order of their identifiers, so two servers cleaning at the same
+        // time never wait for each other in a circle.
+        sqlx::query(
+            "WITH ended AS (
+                 SELECT id FROM password_reset
+                 WHERE COALESCE(used_at, expires_at) <= $1
+                 ORDER BY id
+                 FOR UPDATE
+             )
+             DELETE FROM password_reset WHERE id IN (SELECT id FROM ended)",
+        )
+        .bind(timestamp_to_sql(cutoff))
+        .execute(&self.pool)
+        .await
+        .map_err(storage_error)?;
+        Ok(())
     }
 }
 

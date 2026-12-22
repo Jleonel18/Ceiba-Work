@@ -213,8 +213,11 @@ fn SprintDialog() -> impl IntoView {
             store.send(Msg::SprintSubmitted);
         }
     };
+    // Only whether it is open: the dialog is drawn once, not again with each
+    // letter, which would close it and take the focus to its first field.
+    let open = Memo::new(move |_| store.project(|page| page.sprint_form().is_some()));
     move || {
-        form().map(|_| view! {
+        open.get().then(|| view! {
             <Modal title_id="sprint-title" help_id="sprint-help" close=Msg::SprintDialogClosed>
                 <form class="create" novalidate on:submit=submit>
                     <div class="dlg-head">
@@ -306,9 +309,12 @@ fn SprintStartDialog() -> impl IntoView {
     let t = move || store.texts();
     let confirmation = move || store.project(|page| page.sprint_start().cloned());
     let sending = move || confirmation().is_some_and(|confirmation| confirmation.is_sending());
+    // Drawn once per sprint, not again with each message.
+    let starting = Memo::new(move |_| {
+        store.project(|page| page.sprint_start().map(|start| start.sprint().clone()))
+    });
     move || {
-        confirmation().map(|confirmation| {
-            let sprint = confirmation.sprint().clone();
+        starting.get().map(|sprint| {
             let name = sprint.name.clone();
             let dates = move || {
                 let language = store.with(|app| app.language());
@@ -369,10 +375,17 @@ fn SprintCloseDialog() -> impl IntoView {
                 .collect::<Vec<_>>()
         })
     };
+    let chosen = move || {
+        confirmation()
+            .and_then(|confirmation| confirmation.move_to().map(str::to_owned))
+            .unwrap_or_default()
+    };
+    // Drawn once per sprint: choosing where its issues go never redraws it.
+    let closing = Memo::new(move |_| {
+        store.project(|page| page.sprint_close().map(|close| close.sprint().name.clone()))
+    });
     move || {
-        confirmation().map(|confirmation| {
-            let name = confirmation.sprint().name.clone();
-            let chosen = confirmation.move_to().map(str::to_owned);
+        closing.get().map(|name| {
             view! {
                 <Modal title_id="sprint-close-title" help_id="sprint-close-help" close=Msg::SprintCloseCancelled>
                     <div class="create">
@@ -389,7 +402,7 @@ fn SprintCloseDialog() -> impl IntoView {
                             <div class="field">
                                 <label class="label" for="sprint-close-to">{move || t().sprints.move_to}</label>
                                 <select id="sprint-close-to" class="input" disabled=sending
-                                    prop:value=move || chosen.clone().unwrap_or_default()
+                                    prop:value=chosen
                                     on:change=move |ev| {
                                         let value = event_target_value(&ev);
                                         store.send(Msg::SprintCloseDestinationChosen((!value.is_empty()).then_some(value)));

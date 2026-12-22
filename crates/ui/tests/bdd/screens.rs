@@ -657,6 +657,14 @@ fn password_changed(world: &mut UiWorld) {
     );
 }
 
+#[then(expr = "ve el aviso de que hay demasiados intentos y tiene que esperar")]
+fn too_many_password_attempts(world: &mut UiWorld) {
+    assert_eq!(
+        account(world).password_notice(),
+        Some(PasswordNotice::TooManyAttempts)
+    );
+}
+
 #[then(expr = "los campos de contraseña quedan vacíos")]
 fn passwords_empty(world: &mut UiWorld) {
     let page = account(world);

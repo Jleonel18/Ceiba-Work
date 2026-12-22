@@ -85,3 +85,12 @@ fn a_code_issued_by_a_deactivated_account_is_not_stored() {
         ),
     );
 }
+
+#[test]
+fn codes_that_ended_long_ago_are_forgotten() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::codes_that_ended_long_ago_are_forgotten(
+        &accounts.password_resets(),
+        &accounts.organizations(),
+    ));
+}

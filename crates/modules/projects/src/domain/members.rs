@@ -136,8 +136,10 @@ impl Project {
     /// An admin of the project adds the account of `standing` with `role`
     /// (E3-1), within its current admission in the organization. A
     /// membership of the account that no longer counts (granted before a
-    /// readmission) is replaced. Whether the admin may is checked by the
-    /// use case. `members` are the current memberships of the project.
+    /// readmission) is replaced, with an event for each of the two changes;
+    /// `next_event_id` gives the identifier of each. Whether the admin may
+    /// is checked by the use case. `members` are the current memberships of
+    /// the project.
     #[allow(clippy::too_many_arguments)]
     pub fn add_member(
         &mut self,
@@ -145,7 +147,7 @@ impl Project {
         standing: &OrganizationStanding,
         role: Role,
         added_by: AccountId,
-        event_id: Id,
+        mut next_event_id: impl FnMut() -> Id,
         now: Timestamp,
     ) -> Result<MembersUpdate, MembersViolation> {
         if !standing.may_work() {
@@ -153,11 +155,15 @@ impl Project {
         }
         let account = standing.account_id();
         let mut changes = Vec::new();
+        let mut events = Vec::new();
         if let Some(current) = self.membership_in(members, account) {
             if current.is_valid_under(standing) {
                 return Err(MembersViolation::AlreadyMember);
             }
+            // The one that leaves says so too: without its event, the history
+            // would show the account added twice.
             changes.push(MembershipChange::Removed(current.clone()));
+            events.push(Self::removal_event(current, added_by, next_event_id(), now));
         }
         self.touch_members(now);
         changes.push(MembershipChange::Added(Membership::new(
@@ -167,18 +173,15 @@ impl Project {
             standing.admission(),
             now,
         )));
-        let event = ProjectEvent::MemberAdded {
-            event_id,
+        events.push(ProjectEvent::MemberAdded {
+            event_id: next_event_id(),
             project_id: self.id(),
             account_id: account,
             role,
             added_by,
             occurred_at: now,
-        };
-        Ok(MembersUpdate {
-            changes,
-            events: vec![event],
-        })
+        });
+        Ok(MembersUpdate { changes, events })
     }
 
     /// The account of `standing` joins the project with its code, as
@@ -194,7 +197,7 @@ impl Project {
         members: &[Membership],
         standing: &OrganizationStanding,
         removed_by_admin: bool,
-        event_id: Id,
+        next_event_id: impl FnMut() -> Id,
         now: Timestamp,
     ) -> Result<MembersUpdate, MembersViolation> {
         if !standing.may_work() {
@@ -214,7 +217,7 @@ impl Project {
             standing,
             Role::Member,
             standing.account_id(),
-            event_id,
+            next_event_id,
             now,
         )
     }
@@ -535,7 +538,7 @@ mod tests {
     ) -> MembersUpdate {
         let admin = members[0].account_id();
         let update = project
-            .add_member(members, standing, role, admin, new_id(), later())
+            .add_member(members, standing, role, admin, new_id, later())
             .unwrap();
         members.push(update.changes[0].membership().clone());
         update
@@ -633,7 +636,7 @@ mod tests {
             &marta,
             Role::Member,
             marta.account_id(),
-            new_id(),
+            new_id,
             later(),
         );
 
@@ -653,7 +656,7 @@ mod tests {
             &luis,
             Role::Member,
             marta.account_id(),
-            new_id(),
+            new_id,
             later(),
         );
 
@@ -677,7 +680,7 @@ mod tests {
                 &again,
                 Role::Member,
                 marta.account_id(),
-                new_id(),
+                new_id,
                 later(),
             )
             .unwrap();
@@ -689,10 +692,20 @@ mod tests {
         else {
             panic!("expected a removal and an addition: {update:?}");
         };
+        assert!(matches!(
+            update.events[..],
+            [
+                ProjectEvent::MemberRemoved { account_id: left, removed_by, .. },
+                ProjectEvent::MemberAdded { account_id: joined, added_by, .. },
+            ] if left == luis.account_id()
+                && joined == luis.account_id()
+                && removed_by == marta.account_id()
+                && added_by == marta.account_id()
+        ));
         assert_eq!(removed, &before);
         assert_eq!(added.role(), Role::Member);
         assert_eq!(added.admission(), again.admission());
-        assert_eq!(update.events.len(), 1);
+        assert_eq!(update.events.len(), 2);
     }
 
     #[test]
@@ -770,7 +783,7 @@ mod tests {
         let (mut project, members) = project_of(&acme, &marta);
 
         let update = project
-            .join_with_code(&members, &luis, false, new_id(), later())
+            .join_with_code(&members, &luis, false, new_id, later())
             .unwrap();
 
         assert_eq!(project.members_revision(), 2);
@@ -794,17 +807,17 @@ mod tests {
         let (mut project, mut members) = project_of(&acme, &marta);
 
         assert_eq!(
-            project.join_with_code(&members, &expelled(&luis), false, new_id(), later()),
+            project.join_with_code(&members, &expelled(&luis), false, new_id, later()),
             Err(MembersViolation::NotInOrganization)
         );
         assert_eq!(
-            project.join_with_code(&members, &luis, true, new_id(), later()),
+            project.join_with_code(&members, &luis, true, new_id, later()),
             Err(MembersViolation::RemovedByAdmin)
         );
         add(&mut project, &mut members, &luis, Role::ReadOnly);
         // Already a member: that answer first, whatever happened before.
         assert_eq!(
-            project.join_with_code(&members, &luis, true, new_id(), later()),
+            project.join_with_code(&members, &luis, true, new_id, later()),
             Err(MembersViolation::AlreadyMember)
         );
         assert_eq!(project.members_revision(), 2);
@@ -821,7 +834,7 @@ mod tests {
 
         let again = readmitted(&luis);
         let update = project
-            .join_with_code(&members, &again, false, new_id(), later())
+            .join_with_code(&members, &again, false, new_id, later())
             .unwrap();
 
         let [
@@ -831,6 +844,16 @@ mod tests {
         else {
             panic!("expected a removal and an addition: {update:?}");
         };
+        assert!(matches!(
+            update.events[..],
+            [
+                ProjectEvent::MemberRemoved { account_id: left, removed_by, .. },
+                ProjectEvent::MemberAdded { account_id: joined, added_by, .. },
+            ] if left == luis.account_id()
+                && joined == luis.account_id()
+                && removed_by == luis.account_id()
+                && added_by == luis.account_id()
+        ));
         assert_eq!(removed, &before);
         assert_eq!(added.role(), Role::Member);
         assert_eq!(added.admission(), again.admission());
@@ -1218,7 +1241,7 @@ mod tests {
                 &sara,
                 Role::Member,
                 marta.account_id(),
-                new_id(),
+                new_id,
                 later(),
             )
             .unwrap();

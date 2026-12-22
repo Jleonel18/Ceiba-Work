@@ -239,7 +239,7 @@ impl Workflow {
         let name = StatusName::new(name)?;
         self.check_name_free(&name, None)?;
         self.statuses.push(Status::new(id, name.clone(), category));
-        self.touch(change.now);
+        let now = self.touch(change.now);
         Ok(WorkflowEvent::StatusAdded {
             event_id: change.event_id,
             project_id: self.project_id,
@@ -247,7 +247,7 @@ impl Workflow {
             name,
             category,
             account_id: change.actor,
-            occurred_at: change.now,
+            occurred_at: now,
         })
     }
 
@@ -267,7 +267,7 @@ impl Workflow {
         }
         self.check_name_free(&name, Some(id))?;
         self.statuses[index].rename(name.clone());
-        self.touch(change.now);
+        let now = self.touch(change.now);
         Ok(WorkflowEvent::StatusRenamed {
             event_id: change.event_id,
             project_id: self.project_id,
@@ -275,7 +275,7 @@ impl Workflow {
             from,
             to: name,
             account_id: change.actor,
-            occurred_at: change.now,
+            occurred_at: now,
         })
     }
 
@@ -297,7 +297,7 @@ impl Workflow {
         }
         self.check_not_last_of(current, id)?;
         self.statuses[index].move_to(category);
-        self.touch(change.now);
+        let now = self.touch(change.now);
         Ok(WorkflowEvent::StatusCategoryChanged {
             event_id: change.event_id,
             project_id: self.project_id,
@@ -305,7 +305,7 @@ impl Workflow {
             name: self.statuses[index].name().clone(),
             category,
             account_id: change.actor,
-            occurred_at: change.now,
+            occurred_at: now,
         })
     }
 
@@ -341,13 +341,13 @@ impl Workflow {
             reordered.push(self.statuses[index].clone());
         }
         self.statuses = reordered;
-        self.touch(change.now);
+        let now = self.touch(change.now);
         Ok(WorkflowEvent::StatusesReordered {
             event_id: change.event_id,
             project_id: self.project_id,
             order: order.to_vec(),
             account_id: change.actor,
-            occurred_at: change.now,
+            occurred_at: now,
         })
     }
 
@@ -367,7 +367,7 @@ impl Workflow {
             return Err(WorkflowViolation::IsDefaultDone);
         }
         self.check_not_last_of(self.statuses[index].category(), id)?;
-        self.touch(change.now);
+        let now = self.touch(change.now);
         let mark = RetirementMark::new(self.revision);
         self.statuses[index].mark_retiring(Some(mark));
         Ok(WorkflowEvent::StatusRetiring {
@@ -377,7 +377,7 @@ impl Workflow {
             name: self.statuses[index].name().clone(),
             mark,
             account_id: change.actor,
-            occurred_at: change.now,
+            occurred_at: now,
         })
     }
 
@@ -393,14 +393,14 @@ impl Workflow {
     ) -> Result<WorkflowEvent, WorkflowViolation> {
         let index = self.index_retiring(id, mark)?;
         let removed = self.statuses.remove(index);
-        self.touch(change.now);
+        let now = self.touch(change.now);
         Ok(WorkflowEvent::StatusRemoved {
             event_id: change.event_id,
             project_id: self.project_id,
             status_id: id,
             name: removed.name().clone(),
             account_id: change.actor,
-            occurred_at: change.now,
+            occurred_at: now,
         })
     }
 
@@ -413,14 +413,14 @@ impl Workflow {
     ) -> Result<WorkflowEvent, WorkflowViolation> {
         let index = self.index_retiring(id, mark)?;
         self.statuses[index].mark_retiring(None);
-        self.touch(change.now);
+        let now = self.touch(change.now);
         Ok(WorkflowEvent::StatusRetirementCancelled {
             event_id: change.event_id,
             project_id: self.project_id,
             status_id: id,
             name: self.statuses[index].name().clone(),
             account_id: change.actor,
-            occurred_at: change.now,
+            occurred_at: now,
         })
     }
 
@@ -439,14 +439,14 @@ impl Workflow {
             return Err(WorkflowViolation::NotDone);
         }
         self.default_done = id;
-        self.touch(change.now);
+        let now = self.touch(change.now);
         Ok(WorkflowEvent::DefaultDoneStatusChanged {
             event_id: change.event_id,
             project_id: self.project_id,
             status_id: id,
             name: self.statuses[index].name().clone(),
             account_id: change.actor,
-            occurred_at: change.now,
+            occurred_at: now,
         })
     }
 
@@ -511,9 +511,12 @@ impl Workflow {
         }
     }
 
-    fn touch(&mut self, now: Timestamp) {
+    /// One revision later, and the instant of the change: never before the
+    /// previous one, even if the clock was set back.
+    fn touch(&mut self, now: Timestamp) -> Timestamp {
         self.revision += 1;
-        self.updated_at = now;
+        self.updated_at = now.max(self.updated_at);
+        self.updated_at
     }
 }
 
@@ -560,6 +563,21 @@ mod tests {
             .find(|status| status.name().as_str() == name)
             .unwrap()
             .id()
+    }
+
+    /// Two servers may have clocks apart: neither the last change nor its
+    /// event go back.
+    #[test]
+    fn a_change_with_a_clock_behind_keeps_the_last_instant() {
+        let mut workflow = scrum(Language::Spanish);
+        let to_do = id_of(&workflow, "Por hacer");
+        let behind = Change {
+            now: Timestamp::UNIX_EPOCH,
+            ..change()
+        };
+        let event = workflow.rename_status(to_do, "Pendiente", behind).unwrap();
+        assert_eq!(workflow.updated_at(), now());
+        assert_eq!(event.occurred_at(), now());
     }
 
     #[test]

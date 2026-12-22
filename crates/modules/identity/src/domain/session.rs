@@ -69,9 +69,12 @@ impl DeviceName {
     /// that describes itself at length.
     pub const MAX_LENGTH: usize = 100;
 
-    /// `None` when there is nothing but spaces.
+    /// `None` when there is nothing but spaces. The NUL character, which
+    /// not every storage engine can keep, is dropped: a name nobody typed
+    /// never refuses a login.
     pub fn new(text: &str) -> Option<Self> {
-        let trimmed = text.trim();
+        let storable = text.replace('\0', "");
+        let trimmed = storable.trim();
         if trimmed.is_empty() {
             return None;
         }
@@ -153,6 +156,11 @@ pub struct Session {
 }
 
 impl Session {
+    /// How long a session is kept after it was closed or expired, so the
+    /// person still sees it in their account for a while. Its events stay in
+    /// the history.
+    pub const KEPT_AFTER_END: Duration = Duration::from_secs(90 * 24 * 60 * 60);
+
     /// Starts a session and the event that announces it.
     ///
     /// `credential_version` is the one of the account as it was read to check
@@ -228,6 +236,15 @@ impl Session {
 
     pub fn is_active(&self, now: Timestamp) -> bool {
         self.status(now) == SessionStatus::Active
+    }
+
+    /// Whether the session ended [`Self::KEPT_AFTER_END`] ago or more: it can
+    /// be deleted.
+    pub fn is_forgettable(&self, now: Timestamp) -> bool {
+        self.revoked_at
+            .unwrap_or(self.expires_at)
+            .saturating_add(Self::KEPT_AFTER_END)
+            <= now
     }
 
     /// Closes the session. Closing one that no longer works changes nothing
@@ -328,6 +345,16 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn the_name_of_a_device_loses_the_nul_character() {
+        let name = DeviceName::new("Firefox\0 · Linux");
+        assert_eq!(
+            name.as_ref().map(DeviceName::as_str),
+            Some("Firefox · Linux")
+        );
+        assert!(DeviceName::new("\0 \0").is_none());
+    }
 
     #[test]
     fn token_hash_debug_hides_the_hash() {

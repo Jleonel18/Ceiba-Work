@@ -337,3 +337,55 @@ pub async fn a_revoked_session_is_never_overwritten_by_an_older_copy<S, O>(
         "the second revocation was recorded"
     );
 }
+
+pub async fn sessions_that_ended_long_ago_are_forgotten<S, O>(sessions: &S, organizations: &O)
+where
+    S: SessionRepository,
+    O: OrganizationRepository,
+{
+    let ana = account(organizations, "ana").await;
+    // Closed on day 0, and one that expires by itself on day 30.
+    let (mut closed, _) = start(ana, "hash-1", None);
+    assert!(closed.revoke(Id::new_v7(now()), now()).is_some());
+    let (expiring, _) = start(ana, "hash-2", None);
+    for session in [&closed, &expiring] {
+        sessions.save(session, &[]).await.unwrap();
+    }
+    let kept = async || {
+        let mut ids: Vec<SessionId> = sessions
+            .list_by_account(ana)
+            .await
+            .unwrap()
+            .iter()
+            .map(Session::id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    let mut both = vec![closed.id(), expiring.id()];
+    both.sort_unstable();
+
+    let kept_for = Session::KEPT_AFTER_END;
+    let instant = std::time::Duration::from_millis(1);
+    let almost = now().saturating_add(kept_for - instant);
+    sessions.forget_ended(almost).await.unwrap();
+    assert_eq!(kept().await, both, "not yet");
+
+    sessions
+        .forget_ended(now().saturating_add(kept_for))
+        .await
+        .unwrap();
+    assert_eq!(kept().await, [expiring.id()], "only the closed one");
+
+    let end = expiring.expires_at();
+    sessions
+        .forget_ended(end.saturating_add(kept_for - instant))
+        .await
+        .unwrap();
+    assert_eq!(kept().await, [expiring.id()], "not yet");
+    sessions
+        .forget_ended(end.saturating_add(kept_for))
+        .await
+        .unwrap();
+    assert!(kept().await.is_empty());
+}

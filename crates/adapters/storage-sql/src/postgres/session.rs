@@ -1,5 +1,6 @@
 use ceiba_identity::application::ports::{SaveSessionOutcome, SessionRepository, StorageError};
 use ceiba_identity::domain::{AccountId, IdentityEvent, Session, SessionId, SessionTokenHash};
+use ceiba_kernel::Timestamp;
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 use time::OffsetDateTime;
@@ -7,6 +8,7 @@ use time::OffsetDateTime;
 use super::account::insert_events;
 use super::{timestamp_from_sql, timestamp_to_sql};
 use crate::error::storage_error;
+use crate::known_device_row::cutoff;
 use crate::session_row::session_from_columns;
 
 const COLUMNS: &str = "id::text AS id, account_id::text AS account_id, token_hash, device,
@@ -112,6 +114,29 @@ impl SessionRepository for PostgresSessionRepository {
         insert_events(&mut transaction, events).await?;
         transaction.commit().await.map_err(storage_error)?;
         Ok(SaveSessionOutcome::Saved)
+    }
+
+    async fn forget_ended(&self, now: Timestamp) -> Result<(), StorageError> {
+        let Some(cutoff) = cutoff(now, Session::KEPT_AFTER_END) else {
+            return Ok(());
+        };
+        // `Session::is_forgettable`, row by row. The rows are locked in the
+        // order of their identifiers, so two servers cleaning at the same
+        // time never wait for each other in a circle.
+        sqlx::query(
+            "WITH ended AS (
+                 SELECT id FROM session
+                 WHERE COALESCE(revoked_at, expires_at) <= $1
+                 ORDER BY id
+                 FOR UPDATE
+             )
+             DELETE FROM session WHERE id IN (SELECT id FROM ended)",
+        )
+        .bind(timestamp_to_sql(cutoff))
+        .execute(&self.pool)
+        .await
+        .map_err(storage_error)?;
+        Ok(())
     }
 }
 

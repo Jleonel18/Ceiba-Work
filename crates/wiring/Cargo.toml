@@ -27,8 +27,9 @@ ceiba-projects.workspace = true
 ceiba-security.workspace = true
 ceiba-storage-sql.workspace = true
 ceiba-workflow.workspace = true
+flate2.workspace = true
 sha2.workspace = true
-tokio = { workspace = true, features = ["fs", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "rt", "sync", "time"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

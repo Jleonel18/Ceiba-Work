@@ -370,6 +370,12 @@ pub trait SessionRepository {
         session: &Session,
         events: &[IdentityEvent],
     ) -> impl Future<Output = Result<SaveSessionOutcome, StorageError>> + Send;
+
+    /// Deletes every session that [`Session::is_forgettable`] at `now`, so
+    /// the storage does not keep them forever. No event: they ended long
+    /// before.
+    fn forget_ended(&self, now: Timestamp)
+    -> impl Future<Output = Result<(), StorageError>> + Send;
 }
 
 /// What happened when trying to store a code that was just issued.
@@ -424,6 +430,12 @@ pub trait PasswordResetRepository {
         reset: &PasswordReset,
         events: &[IdentityEvent],
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// Deletes every code that [`PasswordReset::is_forgettable`] at `now`, so
+    /// the storage does not keep them forever. No event: they ended long
+    /// before.
+    fn forget_ended(&self, now: Timestamp)
+    -> impl Future<Output = Result<(), StorageError>> + Send;
 }
 
 /// Storage of the consecutive login attempts of each username (E1-11).

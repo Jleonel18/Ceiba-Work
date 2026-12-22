@@ -27,7 +27,10 @@ use std::time::Duration;
 use axum::Router;
 use ceiba_http::HttpConfig;
 use ceiba_identity::application::ports::StorageError;
-use ceiba_identity::application::{ForgetIdleLoginAttempts, ForgetUnusedKnownDevices};
+use ceiba_identity::application::{
+    ForgetEndedPasswordResets, ForgetEndedSessions, ForgetIdleLoginAttempts,
+    ForgetUnusedKnownDevices,
+};
 use ceiba_identity::domain::LoginThrottlePolicy;
 use ceiba_kernel::SystemClock;
 use ceiba_storage_sql::UndoMigrationError;
@@ -110,12 +113,15 @@ pub fn app(
     }
 }
 
-/// Forgets the idle login attempts and the known devices unused for a year,
+/// Forgets the idle login attempts, the known devices unused for a year, and
+/// the sessions and codes to reset a password that ended 90 days ago (D67),
 /// now and every [`HOUSEKEEPING_INTERVAL`] after (D28). A failure is reported and the
 /// next run tries again: it never stops the server.
 pub fn spawn_housekeeping(storage: &PostgresStorage) -> JoinHandle<()> {
     let attempts = storage.login_attempts();
     let devices = storage.known_devices();
+    let sessions = storage.sessions();
+    let resets = storage.password_resets();
     tokio::spawn(async move {
         let mut every = tokio::time::interval(HOUSEKEEPING_INTERVAL);
         // After a pause (a suspended machine), one run is enough.
@@ -139,6 +145,24 @@ pub fn spawn_housekeeping(storage: &PostgresStorage) -> JoinHandle<()> {
                 tracing::error!(
                     error.message = %error.message,
                     "forgetting unused known devices failed"
+                );
+            }
+            if let Err(error) = ForgetEndedSessions::new(&sessions, &SystemClock)
+                .execute()
+                .await
+            {
+                tracing::error!(
+                    error.message = %error.message,
+                    "forgetting ended sessions failed"
+                );
+            }
+            if let Err(error) = ForgetEndedPasswordResets::new(&resets, &SystemClock)
+                .execute()
+                .await
+            {
+                tracing::error!(
+                    error.message = %error.message,
+                    "forgetting ended password resets failed"
                 );
             }
         }

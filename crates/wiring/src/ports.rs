@@ -30,7 +30,7 @@ use ceiba_workflow::application::ports::{
     EventPublisher as WorkflowEventPublisher, StorageError as WorkflowStorageError,
 };
 use ceiba_workflow::domain::WorkflowEvent;
-use tokio::sync::Notify;
+use tokio::sync::watch;
 
 use crate::engine::Engine;
 use crate::hasher::YieldingPasswordHasher;
@@ -44,11 +44,29 @@ use crate::hasher::YieldingPasswordHasher;
 /// [`DELIVERY_INTERVAL`](crate::DELIVERY_INTERVAL) anyway. It is the
 /// `EventPublisher` of identity and of projects.
 ///
-/// Clones share one wake-up: a call to `publish` while delivery is busy is
-/// remembered, so the next wait ends at once.
+/// Clones share the wake-ups. Every subscriber of the delivery waits on its
+/// own ([`Self::subscribe`]): a call to `publish` while one is busy is
+/// remembered for that one, so its next wait ends at once.
 #[derive(Debug, Default, Clone)]
 pub struct DeliveryWaker {
-    notify: Arc<Notify>,
+    published: Arc<watch::Sender<()>>,
+}
+
+/// What one subscriber waits on to learn that something was published.
+#[derive(Debug)]
+pub struct DeliveryWakeUps {
+    published: watch::Receiver<()>,
+    /// Keeps the sender alive: without it, waiting would end at once.
+    _waker: DeliveryWaker,
+}
+
+impl DeliveryWakeUps {
+    /// Completes when something was published since the last time it
+    /// completed, or since it subscribed.
+    pub async fn notified(&mut self) {
+        // Never an error: `_waker` keeps the sender alive.
+        let _ = self.published.changed().await;
+    }
 }
 
 impl DeliveryWaker {
@@ -56,16 +74,18 @@ impl DeliveryWaker {
         Self::default()
     }
 
-    /// Completes when something was published since the last time it
-    /// completed.
-    pub async fn notified(&self) {
-        self.notify.notified().await;
+    /// The wake-ups from now on, for one subscriber.
+    pub fn subscribe(&self) -> DeliveryWakeUps {
+        DeliveryWakeUps {
+            published: self.published.subscribe(),
+            _waker: self.clone(),
+        }
     }
 
-    /// Ends the current or next wait of delivery: what publishing an event
-    /// does.
+    /// Ends the current or next wait of every subscriber: what publishing an
+    /// event does.
     pub fn wake(&self) {
-        self.notify.notify_one();
+        self.published.send_replace(());
     }
 }
 

@@ -4054,3 +4054,29 @@ async fn issue_a_backlog_reordering_with_an_exhausted_rank_is_refused() {
     .await;
     database.drop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_sessions_that_ended_long_ago_are_forgotten() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    session_contract::sessions_that_ended_long_ago_are_forgotten(
+        &database.storage.sessions(),
+        &database.storage.organizations(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reset_codes_that_ended_long_ago_are_forgotten() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    reset_contract::codes_that_ended_long_ago_are_forgotten(
+        &database.storage.password_resets(),
+        &database.storage.organizations(),
+    )
+    .await;
+    database.drop().await;
+}

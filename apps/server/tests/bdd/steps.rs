@@ -545,12 +545,14 @@ async fn changes_password(world: &mut ServerWorld, username: String) {
     ChangePassword::new(
         &world.accounts,
         &world.sessions,
+        &world.login_attempts,
         &world.known_devices,
         &world.hasher,
         &world.tokens,
         &DiscardedEvents,
         &world.clock,
         &ids(world),
+        LoginThrottlePolicy::default(),
     )
     .execute(
         identity_account(world, &username).await,

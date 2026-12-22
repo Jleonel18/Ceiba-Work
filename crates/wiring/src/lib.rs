@@ -27,5 +27,5 @@ pub use logging::{
     InvalidLogFilter, InvalidLogFormat, LOG_FORMAT_VARIABLE, LOG_VARIABLE, LogFilter, LogFormat,
     install_logs, log_subscriber,
 };
-pub use ports::{DeliveryWaker, Ports};
+pub use ports::{DeliveryWakeUps, DeliveryWaker, Ports};
 pub use web::{WebInterface, serve_interface};

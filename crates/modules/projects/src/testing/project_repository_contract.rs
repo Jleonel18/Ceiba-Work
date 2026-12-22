@@ -422,7 +422,7 @@ fn adding(
     let mut changed = project.clone();
     let admin = members[0].account_id();
     let update = changed
-        .add_member(members, standing, role, admin, new_id(), later())
+        .add_member(members, standing, role, admin, new_id, later())
         .unwrap();
     (changed, update)
 }
@@ -1094,7 +1094,7 @@ pub async fn taking_away_the_last_admin_that_counts_stores_nothing<R: ProjectRep
             &readmitted,
             Role::Admin,
             marta.account_id(),
-            new_id(),
+            new_id,
             later(),
         )
         .unwrap();
@@ -1123,7 +1123,9 @@ pub async fn taking_away_the_last_admin_that_counts_stores_nothing<R: ProjectRep
         sorted_ids(vec![
             created.event.id(),
             update.events[0].id(),
+            // Replacing what luis had before writes both changes.
             regrant.events[0].id(),
+            regrant.events[1].id(),
             removal.events[0].id(),
         ])
     );

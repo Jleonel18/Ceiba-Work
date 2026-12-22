@@ -58,6 +58,9 @@ pub struct AccountPage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasswordNotice {
     Changed,
+    /// Too many wrong current passwords in a row (E1-11, D28): it has to
+    /// wait, so a few seconds later would not do.
+    TooManyAttempts,
     /// Anything the screen has no words of its own for, explained by its
     /// kind (E19-3).
     Failed(Failure),

@@ -77,6 +77,8 @@ pub enum ProjectNameViolation {
     /// Nothing but spaces.
     Missing,
     TooLong,
+    /// The NUL character, which not every storage engine can keep.
+    InvalidCharacter,
 }
 
 /// Name of a project, as people read it. Stored without the spaces around
@@ -95,6 +97,9 @@ impl ProjectName {
         }
         if value.chars().count() > Self::MAX_LENGTH {
             return Err(ProjectNameViolation::TooLong);
+        }
+        if !ceiba_kernel::is_storable(value) {
+            return Err(ProjectNameViolation::InvalidCharacter);
         }
         Ok(Self(value.to_owned()))
     }
@@ -338,6 +343,10 @@ mod tests {
         assert_eq!(
             ProjectName::new(&"ñ".repeat(81)),
             Err(ProjectNameViolation::TooLong)
+        );
+        assert_eq!(
+            ProjectName::new("Apli\0cación"),
+            Err(ProjectNameViolation::InvalidCharacter)
         );
     }
 
