@@ -9,6 +9,7 @@ mod board;
 mod ceiba;
 mod dialogs;
 mod entry;
+mod github;
 mod login;
 mod organization;
 mod plugins;

@@ -142,7 +142,9 @@ impl App {
         if page.manages() {
             page.dialog = dialog.filter(|dialog| matches!(dialog, ProjectDialog::Edit(_)));
         }
-        self.load_tab()
+        let mut commands = self.load_tab();
+        commands.extend(self.learn_github());
+        commands
     }
 
     pub(super) fn project_deleted(

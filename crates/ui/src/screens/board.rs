@@ -4,8 +4,9 @@
 
 use crate::app::Ticket;
 use crate::gateway::{
-    AccountId, BoardIssue, BoardStatus, Failure, IssueComment, IssueHistoryEntry, IssueId,
-    IssueType, IssueWatcher, Placement, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
+    AccountId, BoardIssue, BoardStatus, Failure, IssueComment, IssueGitHub, IssueHistoryEntry,
+    IssueId, IssueType, IssueWatcher, Placement, Priority, StatusGroup, StatusId, Workflow,
+    WorkflowChange,
 };
 use crate::screens::account::Loadable;
 
@@ -1447,6 +1448,9 @@ pub struct IssuePanel {
     /// The people watching the issue (E4-7, D50).
     pub(crate) watchers: Loadable<Vec<IssueWatcher>>,
     pub(crate) watchers_loading: Option<Ticket>,
+    /// What GitHub has of the issue (E12-2).
+    pub(crate) github: Loadable<IssueGitHub>,
+    pub(crate) github_loading: Option<Ticket>,
     /// A preference change waiting for the server.
     pub(crate) saving_watch: Option<Ticket>,
     pub(crate) watch_notice: Option<IssueWatchNotice>,
@@ -1553,6 +1557,8 @@ impl IssuePanel {
             comment_error: None,
             watchers: Loadable::Loading,
             watchers_loading: None,
+            github: Loadable::Loading,
+            github_loading: None,
             saving_watch: None,
             watch_notice: None,
             tab: IssuePanelTab::Comments,
@@ -1591,6 +1597,10 @@ impl IssuePanel {
     /// The comments of the issue, as the panel reads them (E4-4, D49).
     pub fn comments(&self) -> &Loadable<Vec<IssueComment>> {
         &self.comments
+    }
+
+    pub fn github(&self) -> &Loadable<IssueGitHub> {
+        &self.github
     }
 
     pub fn watchers(&self) -> &Loadable<Vec<IssueWatcher>> {

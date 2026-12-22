@@ -7,12 +7,13 @@
 
 use ceiba_ui::gateway::{
     AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, Gateway,
-    GatewayError, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount,
-    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, NotificationReason,
-    OpenedProject, OrganizationId, OrganizationMember, OrganizationRole, PluginChoice, PluginInfo,
-    ProjectEdit, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
-    RequestId, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
-    WorkspaceUse,
+    GatewayError, GitHubItem, GitHubItemKind, GitHubProblem, GitHubRepository, IssueGitHub,
+    IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewOrganization,
+    NewProject, NewSprint, NewWorkspace, Notification, NotificationReason, OpenedProject,
+    OrganizationId, OrganizationMember, OrganizationRole, PluginChoice, PluginInfo, ProjectEdit,
+    ProjectGitHub, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate,
+    PullChecks, PullReview, PullState, RequestId, ServerInfo, SessionId, SessionInfo,
+    SessionStatus, Sprint, SprintEdit, SprintState, WorkspaceUse,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueHistoryEntry, IssueHistoryKind,
@@ -265,6 +266,106 @@ struct SessionBody {
     started_at: String,
     expires_at: String,
     current: bool,
+}
+
+#[derive(Deserialize)]
+struct ProjectGitHubBody {
+    on: bool,
+    can_connect: bool,
+    repositories: Vec<RepositoryBody>,
+}
+
+#[derive(Deserialize)]
+struct RepositoryBody {
+    id: String,
+    name: String,
+    synced_at: Option<String>,
+    problem: Option<String>,
+}
+
+impl RepositoryBody {
+    fn repository(self) -> Result<GitHubRepository, GatewayError> {
+        Ok(GitHubRepository {
+            id: self.id,
+            name: self.name,
+            synced_at: self.synced_at,
+            problem: match self.problem.as_deref() {
+                None => None,
+                Some("token_refused") => Some(GitHubProblem::TokenRefused),
+                Some("repository_not_found") => Some(GitHubProblem::RepositoryNotFound),
+                Some("rate_limited") => Some(GitHubProblem::RateLimited),
+                Some("unreachable") => Some(GitHubProblem::Unreachable),
+                Some("token_unreadable") => Some(GitHubProblem::TokenUnreadable),
+                Some(_) => return Err(unreadable()),
+            },
+        })
+    }
+}
+
+#[derive(Serialize)]
+struct ConnectRepositoryBody<'a> {
+    name: &'a str,
+    token: &'a str,
+}
+
+#[derive(Deserialize)]
+struct IssueGitHubBody {
+    on: bool,
+    items: Vec<GitHubItemBody>,
+}
+
+#[derive(Deserialize)]
+struct GitHubItemBody {
+    kind: String,
+    repository: String,
+    id: String,
+    title: String,
+    url: String,
+    author: Option<String>,
+    state: Option<String>,
+    checks: Option<String>,
+    review: Option<String>,
+}
+
+impl GitHubItemBody {
+    fn item(self) -> Result<GitHubItem, GatewayError> {
+        let kind = match (self.kind.as_str(), self.state.as_deref()) {
+            ("branch", _) => GitHubItemKind::Branch,
+            ("commit", _) => GitHubItemKind::Commit,
+            ("pull", Some(state)) => GitHubItemKind::Pull {
+                state: match state {
+                    "draft" => PullState::Draft,
+                    "open" => PullState::Open,
+                    "merged" => PullState::Merged,
+                    "closed" => PullState::Closed,
+                    _ => return Err(unreadable()),
+                },
+                checks: match self.checks.as_deref() {
+                    None => None,
+                    Some("pending") => Some(PullChecks::Pending),
+                    Some("success") => Some(PullChecks::Success),
+                    Some("failure") => Some(PullChecks::Failure),
+                    Some(_) => return Err(unreadable()),
+                },
+                review: match self.review.as_deref() {
+                    None => None,
+                    Some("required") => Some(PullReview::Required),
+                    Some("approved") => Some(PullReview::Approved),
+                    Some("changes_requested") => Some(PullReview::ChangesRequested),
+                    Some(_) => return Err(unreadable()),
+                },
+            },
+            _ => return Err(unreadable()),
+        };
+        Ok(GitHubItem {
+            kind,
+            repository: self.repository,
+            id: self.id,
+            title: self.title,
+            url: self.url,
+            author: self.author,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -1559,6 +1660,90 @@ impl Gateway for HttpGateway {
         let body = serde_json::json!({ "body": body });
         fetch("POST", &path, Some(body.to_string()), |text| {
             read::<CommentBody>(&text)?.comment()
+        })
+        .await
+    }
+
+    async fn project_github(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<ProjectGitHub, GatewayError> {
+        let path = project_path(organization, project, "/github");
+        fetch("GET", &path, None, |text| {
+            let body: ProjectGitHubBody = read(&text)?;
+            Ok(ProjectGitHub {
+                on: body.on,
+                can_connect: body.can_connect,
+                repositories: body
+                    .repositories
+                    .into_iter()
+                    .map(RepositoryBody::repository)
+                    .collect::<Result<_, _>>()?,
+            })
+        })
+        .await
+    }
+
+    async fn connect_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        name: &str,
+        token: &str,
+    ) -> Result<GitHubRepository, GatewayError> {
+        let body = write(&ConnectRepositoryBody { name, token })?;
+        let path = project_path(organization, project, "/github");
+        fetch("POST", &path, Some(body), |text| {
+            read::<RepositoryBody>(&text)?.repository()
+        })
+        .await
+    }
+
+    async fn disconnect_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        repository: &str,
+    ) -> Result<(), GatewayError> {
+        let path = project_path(organization, project, &format!("/github/{repository}"));
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn sync_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        repository: &str,
+    ) -> Result<GitHubRepository, GatewayError> {
+        let path = project_path(organization, project, &format!("/github/{repository}/sync"));
+        fetch("POST", &path, None, |text| {
+            read::<RepositoryBody>(&text)?.repository()
+        })
+        .await
+    }
+
+    async fn issue_github(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<IssueGitHub, GatewayError> {
+        let path = project_path(
+            organization,
+            project,
+            &format!("/issues/{}/github", issue.0),
+        );
+        fetch("GET", &path, None, |text| {
+            let body: IssueGitHubBody = read(&text)?;
+            Ok(IssueGitHub {
+                on: body.on,
+                items: body
+                    .items
+                    .into_iter()
+                    .map(GitHubItemBody::item)
+                    .collect::<Result<_, _>>()?,
+            })
         })
         .await
     }

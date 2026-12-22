@@ -21,6 +21,7 @@ impl App {
             Route::ProjectMembers(_) => ProjectTab::Members,
             Route::ProjectSprints(_) => ProjectTab::Sprints,
             Route::ProjectBacklog(_) => ProjectTab::Backlog,
+            Route::ProjectGitHub(_) => ProjectTab::GitHub,
             _ => ProjectTab::Board,
         }
     }
@@ -33,6 +34,7 @@ impl App {
             Route::ProjectMembers(project) => (project, ProjectTab::Members),
             Route::ProjectSprints(project) => (project, ProjectTab::Sprints),
             Route::ProjectBacklog(project) => (project, ProjectTab::Backlog),
+            Route::ProjectGitHub(project) => (project, ProjectTab::GitHub),
             _ => return None,
         };
         let page = self.project_page_mut()?;
@@ -70,6 +72,8 @@ impl App {
                 matches!(page.members, Loadable::Loading | Loadable::Failed)
                     && page.loading.is_none()
             }
+            // What the task that asks GitHub did meanwhile, too.
+            ProjectTab::GitHub => page.github.loading.is_none(),
         };
         let never_loaded = match tab {
             ProjectTab::Board | ProjectTab::Backlog => {
@@ -80,7 +84,7 @@ impl App {
             ProjectTab::Sprints => {
                 page.sprints_loading.is_none() && matches!(page.sprints, Loadable::Loading)
             }
-            ProjectTab::Members => false,
+            ProjectTab::Members | ProjectTab::GitHub => false,
         };
         Some(if needs || never_loaded {
             self.load_tab()
@@ -101,6 +105,7 @@ impl App {
             Some(ProjectTab::Board | ProjectTab::Backlog) => self.load_board(),
             Some(ProjectTab::Sprints) => self.load_sprints(),
             Some(ProjectTab::Members) => self.load_project_members(),
+            Some(ProjectTab::GitHub) => self.load_github(),
             None => Vec::new(),
         }
     }

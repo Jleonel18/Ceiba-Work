@@ -333,6 +333,94 @@ pub struct NewAccessToken {
     pub info: AccessTokenInfo,
 }
 
+/// Why GitHub did not answer the last time it was asked (E12-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitHubProblem {
+    TokenRefused,
+    RepositoryNotFound,
+    RateLimited,
+    Unreachable,
+    /// Its token was sealed with another key: it has to be given again.
+    TokenUnreadable,
+}
+
+/// A repository of GitHub the project is connected with (E12-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubRepository {
+    pub id: String,
+    /// `owner/name`.
+    pub name: String,
+    /// RFC 3339, in UTC; none until GitHub answers for the first time.
+    pub synced_at: Option<String>,
+    pub problem: Option<GitHubProblem>,
+}
+
+/// GitHub in a project, for its admins (E12-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectGitHub {
+    /// Whether the organization uses the plugin.
+    pub on: bool,
+    /// Whether the installation has a key to seal the tokens with.
+    pub can_connect: bool,
+    pub repositories: Vec<GitHubRepository>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullState {
+    Draft,
+    Open,
+    Merged,
+    Closed,
+}
+
+/// The checks of a pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullChecks {
+    Pending,
+    Success,
+    Failure,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullReview {
+    Required,
+    Approved,
+    ChangesRequested,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitHubItemKind {
+    Pull {
+        state: PullState,
+        checks: Option<PullChecks>,
+        review: Option<PullReview>,
+    },
+    Branch,
+    Commit,
+}
+
+/// Something of GitHub that names the issue (E12-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubItem {
+    pub kind: GitHubItemKind,
+    /// `owner/name`.
+    pub repository: String,
+    /// The number of a pull request, the name of a branch, the hash of a
+    /// commit.
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub author: Option<String>,
+}
+
+/// What GitHub has of an issue (E12-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueGitHub {
+    /// Whether the project is connected with some repository.
+    pub on: bool,
+    pub items: Vec<GitHubItem>,
+}
+
 /// A person of the organization (E1-5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrganizationMember {
@@ -1182,6 +1270,48 @@ pub trait Gateway {
         issue: &IssueId,
         body: &str,
     ) -> Result<IssueComment, GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/github` (E12-1).
+    async fn project_github(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<ProjectGitHub, GatewayError>;
+
+    /// `POST /organizations/{org}/projects/{project}/github` (E12-1).
+    async fn connect_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        name: &str,
+        token: &str,
+    ) -> Result<GitHubRepository, GatewayError>;
+
+    /// `DELETE /organizations/{org}/projects/{project}/github/{id}` (E12-1).
+    async fn disconnect_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        repository: &str,
+    ) -> Result<(), GatewayError>;
+
+    /// `POST /organizations/{org}/projects/{project}/github/{id}/sync`
+    /// (E12-3).
+    async fn sync_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        repository: &str,
+    ) -> Result<GitHubRepository, GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/issues/{issue}/github`
+    /// (E12-2).
+    async fn issue_github(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<IssueGitHub, GatewayError>;
 
     /// `GET /organizations/{org}/projects/{project}/issues/{issue}/watchers`
     /// (E4-7, D50).

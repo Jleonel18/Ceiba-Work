@@ -19,6 +19,7 @@ use leptos::prelude::*;
 use super::backlog::BacklogTab;
 use super::board::BoardTab;
 use super::dialogs::{CloseButton, Modal};
+use super::github::GitHubTab;
 use super::organization::{CodeBox, ConfirmFoot};
 use super::sprints::SprintsTab;
 use super::{FailureNotice, NoticeBox, PlusIcon, TextNotice, TopBar, store};
@@ -116,6 +117,13 @@ fn Loaded() -> impl IntoView {
             </main>
         }
         .into_any(),
+        Some(ProjectTab::GitHub) => view! {
+            <main class="board-page">
+                <ProjectHead/>
+                <GitHubTab/>
+            </main>
+        }
+        .into_any(),
         Some(ProjectTab::Sprints) => view! {
             <main class="board-page">
                 <ProjectHead/>
@@ -157,6 +165,7 @@ fn ProjectHead() -> impl IntoView {
             })
     };
     let tab = move || store.project(|page| Some(page.tab()));
+    let github = Memo::new(move |_| store.project(|page| page.shows_github()));
     let link = move |which: ProjectTab| {
         let id = project()
             .map(|project| project.id)
@@ -166,6 +175,7 @@ fn ProjectHead() -> impl IntoView {
             ProjectTab::Backlog => Route::ProjectBacklog(id),
             ProjectTab::Sprints => Route::ProjectSprints(id),
             ProjectTab::Members => Route::ProjectMembers(id),
+            ProjectTab::GitHub => Route::ProjectGitHub(id),
         }
     };
     let tab_link = move |which: ProjectTab, label: fn(&texts::Texts) -> &'static str| {
@@ -206,6 +216,7 @@ fn ProjectHead() -> impl IntoView {
                 {tab_link(ProjectTab::Backlog, |t| t.backlog.tab)}
                 {tab_link(ProjectTab::Sprints, |t| t.sprints.tab)}
                 {move || (!local()).then(|| tab_link(ProjectTab::Members, |t| t.board.tab_members))}
+                {move || github.get().then(|| tab_link(ProjectTab::GitHub, |t| t.github.tab))}
             </nav>
         </div>
         <Dialog/>

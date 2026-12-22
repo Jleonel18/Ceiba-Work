@@ -277,6 +277,38 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                     .await,
             )
         }
+        Command::LoadGitHub(ticket, organization, project) => Msg::GitHubLoaded(
+            ticket,
+            gateway.project_github(&organization, &project).await,
+        ),
+        Command::ConnectRepository {
+            ticket,
+            organization,
+            project,
+            name,
+            token,
+        } => Msg::RepositoryConnected(
+            ticket,
+            gateway
+                .connect_repository(&organization, &project, &name, &token)
+                .await,
+        ),
+        Command::DisconnectRepository(ticket, organization, project, id) => {
+            Msg::RepositoryDisconnected(
+                ticket,
+                gateway
+                    .disconnect_repository(&organization, &project, &id)
+                    .await,
+            )
+        }
+        Command::SyncRepository(ticket, organization, project, id) => Msg::RepositorySynced(
+            ticket,
+            gateway.sync_repository(&organization, &project, &id).await,
+        ),
+        Command::LoadIssueGitHub(ticket, organization, project, issue) => Msg::IssueGitHubLoaded(
+            ticket,
+            gateway.issue_github(&organization, &project, &issue).await,
+        ),
         Command::LoadIssueWatchers(ticket, organization, project, issue) => {
             Msg::IssueWatchersLoaded(
                 ticket,

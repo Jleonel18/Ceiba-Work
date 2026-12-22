@@ -14,6 +14,7 @@ mod comments;
 mod details;
 mod drag;
 mod errors;
+mod github;
 mod issues;
 mod local;
 mod notifications;

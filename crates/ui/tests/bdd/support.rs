@@ -7,12 +7,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ceiba_ui::gateway::{
     AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, Gateway,
-    GatewayError, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueWatcher,
-    IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewOrganization,
-    NewProject, NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId,
-    OrganizationMember, OrganizationRole, PluginChoice, PluginInfo, ProjectEdit, ProjectId,
-    ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate, ServerInfo, SessionId,
-    SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
+    GatewayError, GitHubItem, GitHubItemKind, GitHubProblem, GitHubRepository, IssueGitHub,
+    IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueWatcher, IssuedResetCode, Me, Mode,
+    MyOrganization, NewAccessToken, NewAccount, NewOrganization, NewProject, NewSprint,
+    NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember,
+    OrganizationRole, PluginChoice, PluginInfo, ProjectEdit, ProjectGitHub, ProjectId,
+    ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate, PullState, ServerInfo,
+    SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement,
@@ -77,6 +78,11 @@ pub enum Call {
     ListComments,
     AddComment,
     ListWatchers,
+    ProjectGitHub,
+    ConnectRepository,
+    DisconnectRepository,
+    SyncRepository,
+    IssueGitHub,
     WatchIssue,
     UnwatchIssue,
     IssueHistory,
@@ -224,6 +230,13 @@ pub struct FakeServer {
     pub delete_requests: RefCell<Vec<IssueId>>,
     /// The comments written in the scenario, by issue and in order (E4-4).
     pub comments: RefCell<Vec<(IssueId, IssueComment)>>,
+    /// The repositories connected, all of the only project that a scenario
+    /// of GitHub has (E12-1).
+    pub repositories: RefCell<Vec<GitHubRepository>>,
+    /// The name of the repository that exists in GitHub, and its token.
+    pub in_github: RefCell<Option<(String, String)>>,
+    pub token_revoked: Cell<bool>,
+    pub no_secret_key: Cell<bool>,
     /// The watchers configured by a scenario or added in the panel (E4-7).
     pub watchers: RefCell<Vec<(IssueId, IssueWatcher)>>,
     /// The current account and issue in each watch request (E4-7).
@@ -262,6 +275,31 @@ pub struct FakeServer {
 }
 
 impl FakeServer {
+    fn uses_github(&self) -> bool {
+        self.plugins.borrow().chosen.iter().any(|id| id == "github")
+    }
+
+    pub fn connected_with(&self, name: &str) -> GitHubRepository {
+        GitHubRepository {
+            id: self.new_id(),
+            name: name.to_owned(),
+            synced_at: None,
+            problem: None,
+        }
+    }
+
+    fn managing_github(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<(), GatewayError> {
+        let (_, role) = self.project_role(organization, project)?;
+        if role != ProjectRole::Admin {
+            return Err(Self::code("not_allowed"));
+        }
+        Ok(())
+    }
+
     pub fn new_id(&self) -> String {
         let id = self.next_id.get() + 1;
         self.next_id.set(id);
@@ -637,7 +675,7 @@ impl Gateway for FakeServer {
         self.enter(Call::PluginCatalogue)?;
         let plugin = |id: &str, for_teams, suggested_to_teams, needs: Option<&str>| PluginInfo {
             id: id.to_owned(),
-            ready: matches!(id, "notifications" | "mcp"),
+            ready: matches!(id, "notifications" | "github" | "mcp"),
             for_teams,
             suggested_to_teams,
             needs: needs.map(str::to_owned),
@@ -1961,6 +1999,107 @@ impl Gateway for FakeServer {
             .borrow_mut()
             .push((issue.clone(), comment.clone()));
         Ok(comment)
+    }
+
+    async fn project_github(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<ProjectGitHub, GatewayError> {
+        self.enter(Call::ProjectGitHub)?;
+        self.managing_github(organization, project)?;
+        let on = self.uses_github();
+        Ok(ProjectGitHub {
+            on,
+            can_connect: on && !self.no_secret_key.get(),
+            repositories: self.repositories.borrow().clone(),
+        })
+    }
+
+    async fn connect_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        name: &str,
+        token: &str,
+    ) -> Result<GitHubRepository, GatewayError> {
+        self.enter(Call::ConnectRepository)?;
+        self.managing_github(organization, project)?;
+        if !name.contains('/') {
+            return Err(Self::code("github_name_invalid"));
+        }
+        let (exists, opens) = self.in_github.borrow().clone().expect("a repository");
+        if token != opens {
+            return Err(Self::code("github_token_refused"));
+        }
+        if name != exists {
+            return Err(Self::code("github_repository_not_found"));
+        }
+        let repository = self.connected_with(name);
+        self.repositories.borrow_mut().push(repository.clone());
+        Ok(repository)
+    }
+
+    async fn disconnect_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        repository: &str,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::DisconnectRepository)?;
+        self.managing_github(organization, project)?;
+        self.repositories
+            .borrow_mut()
+            .retain(|one| one.id != repository);
+        Ok(())
+    }
+
+    async fn sync_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        repository: &str,
+    ) -> Result<GitHubRepository, GatewayError> {
+        self.enter(Call::SyncRepository)?;
+        self.managing_github(organization, project)?;
+        let mut repositories = self.repositories.borrow_mut();
+        let found = repositories
+            .iter_mut()
+            .find(|one| one.id == repository)
+            .ok_or_else(|| Self::code("github_repository_not_connected"))?;
+        if self.token_revoked.get() {
+            found.problem = Some(GitHubProblem::TokenRefused);
+        } else {
+            found.synced_at = Some("2026-12-22T15:00:00Z".to_owned());
+        }
+        Ok(found.clone())
+    }
+
+    async fn issue_github(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        _issue: &IssueId,
+    ) -> Result<IssueGitHub, GatewayError> {
+        self.enter(Call::IssueGitHub)?;
+        self.project_role(organization, project)?;
+        let repositories = self.repositories.borrow();
+        let items = repositories.iter().map(|repository| GitHubItem {
+            kind: GitHubItemKind::Pull {
+                state: PullState::Merged,
+                checks: None,
+                review: None,
+            },
+            repository: repository.name.clone(),
+            id: "7".to_owned(),
+            title: "PC-1 Publicar".to_owned(),
+            url: format!("https://github.com/{}/pull/7", repository.name),
+            author: None,
+        });
+        Ok(IssueGitHub {
+            on: self.uses_github() && !repositories.is_empty(),
+            items: items.collect(),
+        })
     }
 
     async fn list_watchers(

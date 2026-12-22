@@ -6,6 +6,7 @@ mod bell;
 mod board;
 mod details;
 mod entry;
+mod github;
 mod issues;
 mod members;
 mod organization;
@@ -13,13 +14,14 @@ mod plugins;
 mod sprints;
 
 use crate::gateway::{
-    AccessLevel, AccessTokens, AccountId, BoardIssue, Failure, GatewayError, IssueComment,
-    IssueEdit, IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode, Me, Mode,
-    MyOrganization, NewAccessToken, NewAccount, NewIssue, NewOrganization, NewProject, NewSprint,
-    NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember, Placement,
-    PluginChoice, PluginInfo, Priority, ProjectEdit, ProjectId, ProjectMembership, ProjectRole,
-    ProjectSummary, RequestId, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup,
-    StatusId, Workflow, WorkflowChange, WorkspaceUse,
+    AccessLevel, AccessTokens, AccountId, BoardIssue, Failure, GatewayError, GitHubRepository,
+    IssueComment, IssueEdit, IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher,
+    IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue,
+    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
+    OrganizationId, OrganizationMember, Placement, PluginChoice, PluginInfo, Priority, ProjectEdit,
+    ProjectGitHub, ProjectId, ProjectMembership, ProjectRole, ProjectSummary, RequestId,
+    ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId, Workflow,
+    WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -54,6 +56,8 @@ pub enum Route {
     ProjectSprints(ProjectId),
     /// A project, on its backlog view (E6-4, D57).
     ProjectBacklog(ProjectId),
+    /// A project, on its repositories of GitHub (E12-1).
+    ProjectGitHub(ProjectId),
     /// «Mi cuenta» (E1-3, E1-4).
     Account,
     /// The tab «Organización» (E1-5 to E1-8).
@@ -77,7 +81,8 @@ impl Route {
         if let Self::Project(id)
         | Self::ProjectMembers(id)
         | Self::ProjectSprints(id)
-        | Self::ProjectBacklog(id) = self
+        | Self::ProjectBacklog(id)
+        | Self::ProjectGitHub(id) = self
         {
             *id = project;
         }
@@ -264,6 +269,17 @@ pub enum Msg {
     /// Watch preferences and the history of the open issue (E4-7, D50).
     IssueWatchToggled,
     RetryWatchersPressed,
+
+    // GitHub (E12).
+    RepositoryNameTyped(String),
+    RepositoryTokenTyped(String),
+    ConnectRepositoryPressed,
+    SyncRepositoryPressed(String),
+    /// «Desconectar» in a repository, still to be confirmed.
+    DisconnectRepositoryPressed(String),
+    DisconnectRepositoryCancelled,
+    DisconnectRepositoryConfirmed,
+    RetryIssueGitHubPressed,
     IssuePanelTabSelected(IssuePanelTab),
     RetryIssueHistoryPressed,
     /// «Cargar más» under the history: its next page (D50).
@@ -368,6 +384,11 @@ pub enum Msg {
     IssueDeleted(Ticket, Result<(), GatewayError>),
     IssueCommentsLoaded(Ticket, Result<Vec<IssueComment>, GatewayError>),
     IssueCommentAdded(Ticket, Result<IssueComment, GatewayError>),
+    GitHubLoaded(Ticket, Result<ProjectGitHub, GatewayError>),
+    RepositoryConnected(Ticket, Result<GitHubRepository, GatewayError>),
+    RepositoryDisconnected(Ticket, Result<(), GatewayError>),
+    RepositorySynced(Ticket, Result<GitHubRepository, GatewayError>),
+    IssueGitHubLoaded(Ticket, Result<IssueGitHub, GatewayError>),
     IssueWatchersLoaded(Ticket, Result<Vec<IssueWatcher>, GatewayError>),
     IssueWatchSaved(Ticket, Result<(), GatewayError>),
     IssueHistoryLoaded(Ticket, Result<IssueHistoryPage, GatewayError>),
@@ -523,6 +544,17 @@ pub enum Command {
     LoadIssueComments(Ticket, OrganizationId, ProjectId, IssueId),
     /// Writes a comment of an issue (E4-4, D49).
     AddIssueComment(Ticket, OrganizationId, ProjectId, IssueId, String),
+    LoadGitHub(Ticket, OrganizationId, ProjectId),
+    ConnectRepository {
+        ticket: Ticket,
+        organization: OrganizationId,
+        project: ProjectId,
+        name: String,
+        token: String,
+    },
+    DisconnectRepository(Ticket, OrganizationId, ProjectId, String),
+    SyncRepository(Ticket, OrganizationId, ProjectId, String),
+    LoadIssueGitHub(Ticket, OrganizationId, ProjectId, IssueId),
     /// Reads the watchers of the issue (E4-7, D50).
     LoadIssueWatchers(Ticket, OrganizationId, ProjectId, IssueId),
     /// Changes the current account's watch preference (E4-7, D50).
@@ -1080,6 +1112,21 @@ impl App {
             Msg::IssueCommentsLoaded(ticket, answer) => self.issue_comments_loaded(ticket, answer),
             Msg::IssueCommentAdded(ticket, answer) => self.issue_comment_added(ticket, answer),
             Msg::IssueWatchToggled => self.toggle_issue_watch(),
+            Msg::RepositoryNameTyped(name) => self.repository_name_typed(name),
+            Msg::RepositoryTokenTyped(token) => self.repository_token_typed(token),
+            Msg::ConnectRepositoryPressed => self.connect_repository(),
+            Msg::SyncRepositoryPressed(id) => self.sync_repository(&id),
+            Msg::DisconnectRepositoryPressed(id) => self.ask_disconnect(Some(id)),
+            Msg::DisconnectRepositoryCancelled => self.ask_disconnect(None),
+            Msg::DisconnectRepositoryConfirmed => self.disconnect_repository(),
+            Msg::RetryIssueGitHubPressed => self.load_issue_github(),
+            Msg::GitHubLoaded(ticket, answer) => self.github_loaded(ticket, answer),
+            Msg::RepositoryConnected(ticket, answer) => self.repository_connected(ticket, answer),
+            Msg::RepositoryDisconnected(ticket, answer) => {
+                self.repository_disconnected(ticket, answer)
+            }
+            Msg::RepositorySynced(ticket, answer) => self.repository_synced(ticket, answer),
+            Msg::IssueGitHubLoaded(ticket, answer) => self.issue_github_loaded(ticket, answer),
             Msg::RetryWatchersPressed => self.load_issue_watchers(),
             Msg::IssueWatchersLoaded(ticket, answer) => self.issue_watchers_loaded(ticket, answer),
             Msg::IssueWatchSaved(ticket, answer) => self.issue_watch_saved(ticket, answer),
@@ -1298,7 +1345,8 @@ impl App {
             Route::Project(project)
             | Route::ProjectMembers(project)
             | Route::ProjectSprints(project)
-            | Route::ProjectBacklog(project) => {
+            | Route::ProjectBacklog(project)
+            | Route::ProjectGitHub(project) => {
                 let ticket = self.ticket();
                 self.opening = Some(ticket);
                 self.screen = Screen::Project(ProjectView::Loading(project.clone()));
@@ -1713,6 +1761,7 @@ impl App {
                     None => Vec::new(),
                 };
                 commands.extend(self.load_tab());
+                commands.extend(self.learn_github());
                 commands
             }
             Err(error) => {

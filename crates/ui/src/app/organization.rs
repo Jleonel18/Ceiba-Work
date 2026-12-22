@@ -484,6 +484,11 @@ impl App {
                 }
                 self.reload_members()
             }
+            Screen::Project(ProjectView::Loaded(page))
+                if page.tab == ProjectTab::GitHub && page.github.state == Loadable::Failed =>
+            {
+                self.load_github()
+            }
             Screen::Project(ProjectView::Loaded(page)) if page.members == Loadable::Failed => {
                 self.load_project_members()
             }
