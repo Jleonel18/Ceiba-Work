@@ -130,6 +130,7 @@ node apps/web/smoke/local.js <folder for the screenshots>
 | `sprints.js` | Planning, starting and closing a sprint, with the reaction that moves what is pending (E6-2, E6-3).                                                       |
 | `backlog.js` | Ordering the backlog (E6-4).                                                                                                                              |
 | `avisos.js`  | The notifications plugin: the bell, its menu and opening the issue, on desktop and phone (E9-1, E9-2).                                                    |
+| `mcp.js`     | Connecting an AI assistant: the token from «My account», the assistant using it and revoking it, on desktop and phone (E1-12, E14-7).                     |
 
 `mvp.js` also walks the MVP with the interface and the API deployed apart, each on its own origin (D59): start them with `docker compose --profile split up -d --build` and run it with `CEIBA_SMOKE_BASE=http://localhost:8081`.
 

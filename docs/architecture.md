@@ -73,7 +73,7 @@ domain  <-  application (use cases + ports)  <-  adapters  <-  apps
 crates/
   kernel/                 event bus, plugin registry, extension points, shared types
   modules/
-    identity/             accounts, organizations, sessions, team code, API tokens
+    identity/             accounts, organizations, sessions, team code, personal tokens
     projects/             projects, memberships, roles, templates, project rules
     issues/               issues, comments, time, attachments, watchers, history
     workflow/             statuses, board columns, limits
@@ -90,7 +90,7 @@ crates/
     blobs-fs/             attachments on disk
     http/                 REST API + WebSocket
   plugins/
-    notifications/  github/  ai/  email/
+    notifications/  mcp/  github/  ai/  email/
   ui/                     shared interface (WASM)
 apps/
   server/                 server binary
@@ -132,7 +132,7 @@ Plugins act through the same use cases as the interface, with their own **actor*
 
 ### Installation
 
-- **Phase 1 (now):** first-party plugins are crates compiled into the binary. "Installing" means enabling them and running `install`; "uninstalling" means `uninstall` (data purge) and disabling them. They are installed per server (by the server operator, or by the user in local mode) and enabled per project (by the project admin). Today the organization chooses the plugins it wants, in the first launch or in the page «Plugins» (E11-4, D71); the first one, notifications, lives in `crates/plugins/notifications` and asks everything through its `Core` port, which `ceiba-integration` answers with use cases (D72). The registry, the common `Plugin` contract and `install` come with the second one.
+- **Phase 1 (now):** first-party plugins are crates compiled into the binary. "Installing" means enabling them and running `install`; "uninstalling" means `uninstall` (data purge) and disabling them. They are installed per server (by the server operator, or by the user in local mode) and enabled per project (by the project admin). Today the organization chooses the plugins it wants, in the first launch or in the page «Plugins» (E11-4, D71); the first one, notifications, lives in `crates/plugins/notifications` and asks everything through its `Core` port, which `ceiba-integration` answers with use cases (D72). The second, `crates/plugins/mcp`, connects an AI assistant over MCP and is built the same way; it has no data or events of its own (D73). The registry, the common `Plugin` contract and `install` wait until two plugins repeat something.
 - **Phase 2 (future):** dynamic loading of third-party plugins as WASM components, with the same contract. That is why the contract is serializable from day one.
 
 ## Automation (how it works and why it lives in the core)
@@ -243,7 +243,7 @@ The built-in chat (E14-4) queries the project with the permissions of the user w
 ## Security
 
 - Passwords with Argon2id. Opaque sessions stored on the server (only their hash), valid for 30 days and revocable; changing the password revokes the other sessions.
-- API tokens stored as a hash, with limited scope.
+- Tokens stored as a hash, with limited scope: today the personal ones, of one person in one organization, that only let see or also change (E1-12, D73).
 - Authorization in the application layer: each use case receives the actor and the organization, and checks the actor's role in it (`OrganizationRole::allows`) before touching the domain.
 - GitHub webhooks verified by HMAC signature and deduplicated by delivery identifier.
 - The server sits behind a proxy that terminates HTTPS: the platform's, or Caddy in `deploy/docker-compose.yml` (E13-4, D68).

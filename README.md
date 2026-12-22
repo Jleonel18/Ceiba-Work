@@ -188,6 +188,22 @@ Render ends HTTPS and restarts the service if it stops. A free instance has no d
 
 For two services (D59), set the repository variable `CEIBA_API_URL` to the API's origin: `cd.yml` then builds `ceiba-server` and `ceiba-web`, and Render needs a second service, its id in `RENDER_WEB_SERVICE_ID`, and subdomains of one domain of your own.
 
+## Connecting an AI assistant
+
+With the plugin «Connect to AI», your assistant reads, creates, edits, moves and comments on issues with your same permissions; it cannot delete anything (E14-7, D73). It needs the server, not the desktop.
+
+1. The owner or an admin ticks «Connect to AI» in «Plugins».
+2. In «My account» → «Connect to AI», create a token and choose whether it can only view or also change.
+3. Run in your terminal the command it shows, for Claude Code:
+
+   ```bash
+   claude mcp add --transport http ceiba https://ceiba.example.com/api/v1/mcp --header "Authorization: Bearer ceiba_…"
+   ```
+
+Any other assistant that lets you add an MCP server over HTTP with a header works with the same address and token. claude.ai on the web does not yet, because it asks for OAuth.
+
+The token acts as you: do not share it. It lasts a year, and stops working if you revoke it or change your password.
+
 ## Backups of the desktop
 
 The desktop makes a backup every day it is open and keeps the newest 7, and another before an upgrade changes your data (D70). They are on the same disk, so from time to time save one somewhere else, such as a USB drive: menu **Backups → Save a backup…**. The same menu restores them, and the application offers it by itself if it cannot open your data.

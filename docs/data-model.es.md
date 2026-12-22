@@ -19,6 +19,7 @@ erDiagram
   ACCOUNT ||--o{ SESSION : abre
   ACCOUNT ||--o{ PASSWORD_RESET : restablece
   ACCOUNT ||--o{ KNOWN_DEVICE : reconoce
+  ACCOUNT ||--o{ ACCESS_TOKEN : crea
   ACCOUNT ||--o{ API_TOKEN : emite
   ACCOUNT ||--o{ MEMBERSHIP : tiene
   PROJECT ||--|{ MEMBERSHIP : incluye
@@ -93,6 +94,18 @@ erDiagram
     int failures
     timestamp last_attempt_at
     timestamp locked_until "opcional"
+  }
+  ACCESS_TOKEN {
+    uuid id PK
+    uuid account_id FK
+    uuid organization_id FK
+    string name
+    string access "read or write"
+    string token_hash UK
+    int credential_version
+    timestamp created_at
+    timestamp expires_at
+    timestamp revoked_at "opcional"
   }
   API_TOKEN {
     uuid id PK
@@ -419,6 +432,7 @@ Notas:
 - `EVENT_DELIVERY` dice qué suscriptor ya reaccionó a qué evento (D29). Lo pendiente para un suscriptor son los eventos de los tipos que pide sin fila suya aquí, en el orden en que ocurrieron; para buscarlos hay un índice `CHANGE_EVENT(kind, occurred_at)`. `EVENT_FAILURE` guarda, para cada evento cuya reacción falló, cuántas veces falló y cuándo toca el siguiente intento; hasta entonces no cuenta como pendiente. Se borra al entregarlo.
 - `PLUGIN_CHOICE` y `CHOSEN_PLUGIN` llegan con la migración `0035_plugin_choice` (E11-4, D71): para qué usa Ceiba la organización y los plugins que quiere. `CHOSEN_PLUGIN.plugin` es un nombre del catálogo del código, que crece sin migración. Una organización sin fila nunca respondió. `PLUGIN_INSTALLATION` y `PROJECT_PLUGIN` todavía no existen.
 - `NOTIFICATION` llega con la migración `0036_notification` (E9-1, D72): una fila por persona y evento, con los nombres de ese momento. `project_id` e `issue_id` son de otros módulos, así que no son claves foráneas; eliminar una tarea borra sus filas. `status_name` solo va con `status_changed`. La migración marca como entregados a `notifications.issues` los eventos que ya había. Sus índices son `(recipient_id, organization_id, occurred_at, id)` y `(issue_id)`.
+- `ACCESS_TOKEN` llega con la migración `0037_access_token` (E1-12, D73): los tokens personales, de una cuenta en una organización. Solo se guarda el hash del token. `credential_version` es la de la cuenta al crearlo: un cambio de contraseña lo deja atrás. El servidor borra un token 90 días después de revocarse o vencer. `API_TOKEN` está previsto, para las cuentas de servicio (E1-9).
 - `EXTERNAL_LINK` y `EXTERNAL_IDENTITY` son genéricas para cualquier plugin; los secretos de un plugin (tokens de GitHub, API key de IA) se guardan cifrados aparte, no en `settings`.
 - Índices previstos: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id)` (creado por `0030_issue_sprint`), `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`.
 

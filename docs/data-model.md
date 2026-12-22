@@ -19,6 +19,7 @@ erDiagram
   ACCOUNT ||--o{ SESSION : opens
   ACCOUNT ||--o{ PASSWORD_RESET : resets
   ACCOUNT ||--o{ KNOWN_DEVICE : recognizes
+  ACCOUNT ||--o{ ACCESS_TOKEN : creates
   ACCOUNT ||--o{ API_TOKEN : issues
   ACCOUNT ||--o{ MEMBERSHIP : has
   PROJECT ||--|{ MEMBERSHIP : includes
@@ -93,6 +94,18 @@ erDiagram
     int failures
     timestamp last_attempt_at
     timestamp locked_until "optional"
+  }
+  ACCESS_TOKEN {
+    uuid id PK
+    uuid account_id FK
+    uuid organization_id FK
+    string name
+    string access "read or write"
+    string token_hash UK
+    int credential_version
+    timestamp created_at
+    timestamp expires_at
+    timestamp revoked_at "optional"
   }
   API_TOKEN {
     uuid id PK
@@ -419,6 +432,7 @@ Notes:
 - `EVENT_DELIVERY` says which subscriber has already reacted to which event (D29). What is pending for a subscriber is the events of the types it asks for that have no row of its own here, in the order they occurred; to find them there is an index `CHANGE_EVENT(kind, occurred_at)`. `EVENT_FAILURE` stores, for each event whose reaction failed, how many times it failed and when the next attempt is due; until then it does not count as pending. It is deleted once delivered.
 - `PLUGIN_CHOICE` and `CHOSEN_PLUGIN` arrive with the migration `0035_plugin_choice` (E11-4, D71): what the organization uses Ceiba for and the plugins it wants. `CHOSEN_PLUGIN.plugin` is a name of the catalogue in the code, which grows without a migration. An organization without a row never answered. `PLUGIN_INSTALLATION` and `PROJECT_PLUGIN` do not exist yet.
 - `NOTIFICATION` arrives with the migration `0036_notification` (E9-1, D72): one row per person and event, with the names of that moment. `project_id` and `issue_id` belong to other modules, so they are not foreign keys; deleting an issue deletes its rows. `status_name` only goes with `status_changed`. The migration marks the events there already were as delivered to `notifications.issues`. Its indexes are `(recipient_id, organization_id, occurred_at, id)` and `(issue_id)`.
+- `ACCESS_TOKEN` arrives with the migration `0037_access_token` (E1-12, D73): the personal tokens, of an account in an organization. Only the hash of the token is stored. `credential_version` is that of the account when it was created: a change of password leaves it behind. The server deletes a token 90 days after it was revoked or expired. `API_TOKEN` is planned, for service accounts (E1-9).
 - `EXTERNAL_LINK` and `EXTERNAL_IDENTITY` are generic for any plugin; a plugin's secrets (GitHub tokens, AI API key) are stored encrypted separately, not in `settings`.
 - Planned indexes: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id)` (created by `0030_issue_sprint`), `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`.
 
