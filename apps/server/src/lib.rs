@@ -39,7 +39,8 @@ use ceiba_kernel::{Clock as _, SystemClock};
 use ceiba_storage_sql::UndoMigrationError;
 use ceiba_storage_sql::postgres::{BackupError, PostgresStorage};
 use ceiba_wiring::{
-    BackupWriter as _, backup_name, prepare_backup_dir, spawn_daily_backups, take_backup,
+    BackupWriter as _, backup_name, prepare_backup_dir, spawn_daily_backups, spawn_github_sync,
+    take_backup,
 };
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -54,8 +55,8 @@ pub use ceiba_wiring::{
 };
 pub use config::{
     ALLOWED_ORIGINS, BACKUP_DIR, BACKUP_KEEP, CLIENT_IP_HEADER, ConfigError, DATABASE_URL,
-    DEFAULT_LISTEN, DatabaseUrl, INSECURE_COOKIES, LISTEN, MAX_PASSWORD_CHECKS, METRICS_TOKEN,
-    ServerConfig, WEB_DIR, config_from,
+    DEFAULT_LISTEN, DatabaseUrl, GITHUB_API_URL, GITHUB_SYNC_MINUTES, INSECURE_COOKIES, LISTEN,
+    MAX_PASSWORD_CHECKS, METRICS_TOKEN, SECRET_KEY, ServerConfig, WEB_DIR, config_from,
 };
 
 /// The server's ports use PostgreSQL, the server's only storage engine (D5).
@@ -108,7 +109,11 @@ pub fn app(
     interface: Option<WebInterface>,
 ) -> Router {
     let api = ceiba_http::router(
-        Arc::new(ServerPorts::new(storage, waker)),
+        Arc::new(ServerPorts::with_github(
+            storage,
+            waker,
+            config.github.clone(),
+        )),
         http_config(config),
     );
     match interface {
@@ -187,7 +192,7 @@ pub fn spawn_housekeeping(storage: &PostgresStorage) -> JoinHandle<()> {
 }
 
 /// Serves the API on `listener`, with the housekeeping and the delivery of
-/// events (D29) running beside it, until `shutdown` completes; then lets the requests in flight finish.
+/// events (D29) and what asks GitHub (E12-3) running beside it, until `shutdown` completes; then lets the requests in flight finish.
 ///
 /// Fails at once if `CEIBA_WEB_DIR` holds no built interface, or if the
 /// daily backups (E13-4) cannot be written to `CEIBA_BACKUP_DIR`.
@@ -220,6 +225,7 @@ pub async fn serve(
     let housekeeping = spawn_housekeeping(storage);
     let waker = DeliveryWaker::new();
     let delivery = spawn_event_delivery(storage, waker.clone());
+    let github = spawn_github_sync(storage, config.github.clone());
     let served = axum::serve(
         listener,
         app(storage, config, waker, interface).into_make_service_with_connect_info::<SocketAddr>(),
@@ -231,6 +237,7 @@ pub async fn serve(
     }
     housekeeping.abort();
     delivery.abort();
+    github.abort();
     served
 }
 

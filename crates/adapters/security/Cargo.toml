@@ -1,6 +1,6 @@
 [package]
 name = "ceiba-security"
-description = "Security adapters: Argon2id password hashing, session tokens and random team and project codes."
+description = "Security adapters: Argon2id password hashing, session tokens, sealed secrets and random team and project codes."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,10 +11,13 @@ workspace = true
 
 [dependencies]
 argon2.workspace = true
+base64.workspace = true
 blake2.workspace = true
+ceiba-github.workspace = true
 ceiba-identity.workspace = true
 ceiba-projects.workspace = true
 getrandom.workspace = true
+ring.workspace = true
 
 [dev-dependencies]
 # Builds hashes with other parameters, as an older version would have.

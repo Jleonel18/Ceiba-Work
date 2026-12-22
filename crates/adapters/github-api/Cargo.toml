@@ -1,0 +1,22 @@
+[package]
+name = "ceiba-github-api"
+description = "Adapter to the GraphQL API of GitHub, for the GitHub plugin."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ceiba-github.workspace = true
+ceiba-kernel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# `spawn_blocking`: the client waits for its answers on a thread of its own.
+tokio = { workspace = true, features = ["rt"] }
+ureq.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

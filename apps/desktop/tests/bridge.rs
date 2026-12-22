@@ -35,7 +35,12 @@ impl TestApp {
             .await
             .unwrap();
         let interface = WebInterface::open(&web_dir).unwrap();
-        let router = desktop_router(&storage, DeliveryWaker::new(), interface);
+        let router = desktop_router(
+            &storage,
+            DeliveryWaker::new(),
+            Default::default(),
+            interface,
+        );
         Self {
             _directory: directory,
             storage,

@@ -9,6 +9,7 @@
 
 mod backlog;
 mod comments;
+mod github;
 mod health;
 mod local;
 mod logs;
@@ -137,6 +138,8 @@ pub struct HttpWorld {
     pub sprint_ids: HashMap<String, String>,
     /// The personal tokens the scenario created, by name (E1-12).
     pub access_tokens: HashMap<String, AccessToken>,
+    /// The latest repository of GitHub connected (E12-1).
+    github_repository: Option<String>,
     /// The identifiers of the history entries of the pages read so far
     /// (E4-7, D50).
     pub history_seen: Vec<String>,
@@ -184,6 +187,7 @@ impl HttpWorld {
             ranks: HashMap::new(),
             sprint_ids: HashMap::new(),
             access_tokens: HashMap::new(),
+            github_repository: None,
             history_seen: Vec::new(),
         }
     }

@@ -15,8 +15,9 @@ use ceiba_desktop::{app::desktop_router, bridge};
 use ceiba_storage_sql::sqlite::SqliteStorage;
 use ceiba_wiring::{
     DEFAULT_BACKUP_KEEP, DeliveryWaker, LogFilter, LogFormat, WebInterface, install_logs,
-    spawn_daily_backups, spawn_event_delivery,
+    spawn_daily_backups, spawn_event_delivery, spawn_github_sync,
 };
+use tauri::webview::NewWindowResponse;
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tokio::task::JoinHandle;
@@ -24,7 +25,7 @@ use tokio::task::JoinHandle;
 struct DesktopState {
     router: Router,
     storage: Mutex<Option<SqliteStorage>>,
-    /// The delivery of the events and the daily backups.
+    /// The delivery of the events, GitHub and the daily backups.
     tasks: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -86,11 +87,13 @@ fn initialize(app: &mut tauri::App, texts: &'static Texts) -> Result<(), Box<dyn
     let workspace = Workspace::new(data_dir);
     let storage = tauri::async_runtime::block_on(workspace.open())?;
     backup_menu::install(app.handle(), workspace.clone(), texts)?;
+    let github = workspace.github();
     let waker = DeliveryWaker::new();
     let warn = backup_menu::warn_once(app.handle().clone(), texts);
     let tasks = tauri::async_runtime::block_on(async {
         vec![
             spawn_event_delivery(&storage, waker.clone()),
+            spawn_github_sync(&storage, github.clone()),
             spawn_daily_backups(
                 workspace.writer(),
                 workspace.backups(),
@@ -99,7 +102,7 @@ fn initialize(app: &mut tauri::App, texts: &'static Texts) -> Result<(), Box<dyn
             ),
         ]
     });
-    let router = desktop_router(&storage, waker, interface);
+    let router = desktop_router(&storage, waker, github, interface);
     if !app.manage(DesktopState {
         router,
         storage: Mutex::new(Some(storage)),
@@ -120,6 +123,13 @@ fn initialize(app: &mut tauri::App, texts: &'static Texts) -> Result<(), Box<dyn
                 false
             }
             Navigation::Refuse => false,
+        })
+        // The links that open apart (E12-2): the window never opens another.
+        .on_new_window(|url, _| {
+            if navigation(&url) == Navigation::OpenOutside {
+                open_outside(&url);
+            }
+            NewWindowResponse::Deny
         })
         .build()?;
     #[cfg(debug_assertions)]

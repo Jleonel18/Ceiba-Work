@@ -23,8 +23,8 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use ceiba_storage_sql::sqlite::SqliteStorage;
 use ceiba_wiring::{
-    DeliveryWaker, LogFilter, LogFormat, WebInterface, install_logs, local_router,
-    spawn_event_delivery,
+    DeliveryWaker, GitHubSettings, LogFilter, LogFormat, WebInterface, install_logs, local_router,
+    spawn_event_delivery, vault_with_key_file,
 };
 
 #[tokio::main]
@@ -64,6 +64,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let storage = SqliteStorage::open(&data_dir.join("ceiba.db"))
         .await
         .map_err(|error| io::Error::other(error.message))?;
+    // No task asks GitHub on its own here: the smoke tests do not leave the
+    // computer.
+    let github = GitHubSettings {
+        vault: vault_with_key_file(&data_dir.join("ceiba.key"))?,
+        ..GitHubSettings::default()
+    };
     let waker = DeliveryWaker::new();
     let delivery = spawn_event_delivery(&storage, waker.clone());
     let interface = match WebInterface::open(&web_dir) {
@@ -75,7 +81,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             return Err(error.into());
         }
     };
-    let app = local_router(&storage, waker, interface, Vec::new()).layer(
+    let app = local_router(&storage, waker, github, interface, Vec::new()).layer(
         axum::middleware::from_fn(move |request: Request, next: Next| {
             let hosts = Arc::clone(&hosts);
             async move { only_loopback_host(&hosts, request, next).await }

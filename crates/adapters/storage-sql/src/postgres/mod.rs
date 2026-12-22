@@ -4,6 +4,7 @@ mod access_token;
 mod account;
 mod backup;
 mod event_inbox;
+mod github;
 mod health;
 mod issue;
 mod known_device;
@@ -31,6 +32,7 @@ pub use access_token::PostgresAccessTokenRepository;
 pub use account::PostgresAccountRepository;
 pub use backup::{BackupError, BackupSummary, check_backup};
 pub use event_inbox::PostgresEventInbox;
+pub use github::PostgresGitHubStore;
 pub use health::PostgresStorageHealth;
 pub use issue::PostgresIssueRepository;
 pub use known_device::PostgresKnownDeviceRepository;
@@ -149,6 +151,7 @@ const ROLLBACKS: &[(i64, &str)] = &[
         37,
         include_str!("../../rollbacks/postgres/0037_access_token.sql"),
     ),
+    (38, include_str!("../../rollbacks/postgres/0038_github.sql")),
 ];
 
 /// Undoes migration `version` if it is the latest one applied and has a
@@ -353,6 +356,11 @@ impl PostgresStorage {
     /// The notifications of the bell (E9-1).
     pub fn notifications(&self) -> PostgresNotificationRepository {
         PostgresNotificationRepository::new(self.pool.clone())
+    }
+
+    /// The repositories of GitHub and what names each issue (E12-1).
+    pub fn github(&self) -> PostgresGitHubStore {
+        PostgresGitHubStore::new(self.pool.clone())
     }
 
     /// The personal tokens (E1-12).

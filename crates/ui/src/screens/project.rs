@@ -12,6 +12,7 @@ use crate::gateway::{
 use crate::screens::account::Loadable;
 use crate::screens::board::Board;
 use crate::screens::create::{KeyError, NameError};
+use crate::screens::github::GitHubTab;
 use crate::screens::organization::CopyTarget;
 use crate::screens::sprints::{
     SprintCloseConfirmation, SprintForm, SprintStartConfirmation, SprintStartNotice,
@@ -212,6 +213,8 @@ pub enum ProjectTab {
     Backlog,
     Sprints,
     Members,
+    /// Its repositories of GitHub (E12-1), only for its admins.
+    GitHub,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,6 +245,7 @@ pub struct ProjectPage {
     /// The project asked for again, to learn one's own role after a change
     /// of it whose answer did not come.
     pub(crate) refreshing: Option<Ticket>,
+    pub(crate) github: GitHubTab,
 }
 
 impl ProjectPage {
@@ -267,6 +271,7 @@ impl ProjectPage {
             notice: None,
             saving: None,
             refreshing: None,
+            github: GitHubTab::default(),
         }
     }
 
@@ -276,6 +281,16 @@ impl ProjectPage {
 
     pub fn tab(&self) -> ProjectTab {
         self.tab
+    }
+
+    pub fn github(&self) -> &GitHubTab {
+        &self.github
+    }
+
+    /// Whether there is a tab «GitHub»: for who manages the project, if the
+    /// organization uses the plugin or it is the one on screen.
+    pub fn shows_github(&self) -> bool {
+        self.manages() && (self.github.is_on() || self.tab == ProjectTab::GitHub)
     }
 
     pub fn board(&self) -> &Board {

@@ -1,3 +1,4 @@
+use ceiba_github::application::ports::RepositoryStore;
 use ceiba_identity::application::ports::{
     AccessTokenRepository, AccountRepository, KnownDeviceRepository, LoginAttemptRepository,
     OrganizationRepository, PasswordResetRepository, SessionRepository,
@@ -34,6 +35,7 @@ pub trait Engine: Send + Sync + 'static {
     type Sprints: SprintRepository + Send + Sync + 'static;
     type PluginChoices: PluginChoiceRepository + Send + Sync + 'static;
     type Notifications: NotificationRepository + Send + Sync + 'static;
+    type GitHub: RepositoryStore + Send + Sync + 'static;
     type WriteBudget: ceiba_kernel::WriteBudget + Send + Sync + 'static;
     type Health: ceiba_kernel::StorageHealth + Send + Sync + 'static;
     type Inbox: EventInboxPort<IdentityEvent>
@@ -58,6 +60,7 @@ pub trait Engine: Send + Sync + 'static {
     fn sprints(&self) -> Self::Sprints;
     fn plugin_choices(&self) -> Self::PluginChoices;
     fn notifications(&self) -> Self::Notifications;
+    fn github(&self) -> Self::GitHub;
     fn write_budget(&self) -> Self::WriteBudget;
     fn health(&self) -> Self::Health;
     fn event_inbox(&self) -> Self::Inbox;
@@ -82,6 +85,7 @@ impl Engine for ceiba_storage_sql::postgres::PostgresStorage {
     type Sprints = ceiba_storage_sql::postgres::PostgresSprintRepository;
     type PluginChoices = ceiba_storage_sql::postgres::PostgresPluginChoiceRepository;
     type Notifications = ceiba_storage_sql::postgres::PostgresNotificationRepository;
+    type GitHub = ceiba_storage_sql::postgres::PostgresGitHubStore;
     type WriteBudget = ceiba_storage_sql::postgres::PostgresWriteBudget;
     type Health = ceiba_storage_sql::postgres::PostgresStorageHealth;
     type Inbox = ceiba_storage_sql::postgres::PostgresEventInbox;
@@ -138,6 +142,10 @@ impl Engine for ceiba_storage_sql::postgres::PostgresStorage {
         ceiba_storage_sql::postgres::PostgresStorage::notifications(self)
     }
 
+    fn github(&self) -> Self::GitHub {
+        ceiba_storage_sql::postgres::PostgresStorage::github(self)
+    }
+
     fn write_budget(&self) -> Self::WriteBudget {
         ceiba_storage_sql::postgres::PostgresStorage::write_budget(self)
     }
@@ -170,6 +178,7 @@ impl Engine for ceiba_storage_sql::sqlite::SqliteStorage {
     type Sprints = ceiba_storage_sql::sqlite::SqliteSprintRepository;
     type PluginChoices = ceiba_storage_sql::sqlite::SqlitePluginChoiceRepository;
     type Notifications = ceiba_storage_sql::sqlite::SqliteNotificationRepository;
+    type GitHub = ceiba_storage_sql::sqlite::SqliteGitHubStore;
     type WriteBudget = ceiba_storage_sql::sqlite::SqliteWriteBudget;
     type Health = ceiba_storage_sql::sqlite::SqliteStorageHealth;
     type Inbox = ceiba_storage_sql::sqlite::SqliteEventInbox;
@@ -224,6 +233,10 @@ impl Engine for ceiba_storage_sql::sqlite::SqliteStorage {
 
     fn notifications(&self) -> Self::Notifications {
         ceiba_storage_sql::sqlite::SqliteStorage::notifications(self)
+    }
+
+    fn github(&self) -> Self::GitHub {
+        ceiba_storage_sql::sqlite::SqliteStorage::github(self)
     }
 
     fn write_budget(&self) -> Self::WriteBudget {

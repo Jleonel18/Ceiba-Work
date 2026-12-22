@@ -11,6 +11,7 @@ mod access_tokens;
 mod account;
 mod accounts;
 mod comments;
+mod github;
 mod health;
 mod history;
 mod issues;
@@ -46,7 +47,7 @@ use crate::json::MAX_BODY_BYTES;
 use crate::metrics::HttpMetrics;
 use crate::observe;
 use crate::origin;
-use crate::ports::{IdentityPorts, IssuePorts, McpPorts, NotificationPorts};
+use crate::ports::{GitHubPorts, IdentityPorts, IssuePorts, McpPorts};
 use crate::state::AppState;
 use crate::throttle::{self, ClientAddresses, PasswordChecks};
 
@@ -77,7 +78,7 @@ pub const API_PREFIX: &str = "/api/v1";
 /// session and those only of the server are left out, so they answer 404
 /// like any unknown path, and `POST /workspace` is added. With nobody to
 /// sign in, there is no budget per client address either.
-pub fn router<P: McpPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
+pub fn router<P: GitHubPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
     let config = Arc::new(config);
     let metrics = Arc::new(HttpMetrics::new());
     let state = AppState {
@@ -219,7 +220,7 @@ fn server_only<P: McpPorts>() -> Router<AppState<P>> {
 
 /// The routes that act as an account ([`crate::session::Actor`]): the one
 /// of the session on a server, the local account in local mode.
-fn with_actor<P: NotificationPorts>() -> Router<AppState<P>> {
+fn with_actor<P: GitHubPorts>() -> Router<AppState<P>> {
     Router::new()
         .route("/me", get(me::show::<P>))
         .route(
@@ -308,7 +309,29 @@ fn with_actor<P: NotificationPorts>() -> Router<AppState<P>> {
             "/organizations/{org}/projects/{project}/workflow/default-done",
             put(workflow::set_default_done::<P>),
         )
+        .merge(github::<P>())
         .merge(watchers_and_history::<P>())
+}
+
+/// The GitHub plugin (E12, D74).
+fn github<P: GitHubPorts>() -> Router<AppState<P>> {
+    Router::new()
+        .route(
+            "/organizations/{org}/projects/{project}/github",
+            get(github::list::<P>).post(github::connect::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/github/{repository}",
+            delete(github::disconnect::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/github/{repository}/sync",
+            post(github::sync::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/issues/{issue}/github",
+            get(github::of_issue::<P>),
+        )
 }
 
 fn watchers_and_history<P: IssuePorts>() -> Router<AppState<P>> {

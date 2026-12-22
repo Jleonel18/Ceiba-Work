@@ -28,6 +28,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::dialogs::{CloseButton, Modal};
+use super::github::IssueGitHubSection;
 use super::organization::ConfirmFoot;
 use super::{
     FailureNotice, NoticeBox, PlusIcon, Spinner, TextNotice, focus, focus_first_item, menu_keys,
@@ -2020,6 +2021,7 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
             .unwrap_or(Loadable::Loading)
     });
     let comments = move || comments.get();
+    let issue_key = Signal::derive(move || issue().map(|issue| issue.key).unwrap_or_default());
     let watchers = Memo::new(move |_| {
         store
             .project(|page| page.board().panel().map(|panel| panel.watchers().clone()))
@@ -2421,6 +2423,7 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
                             }.into_any(),
                         })}
                     </section>
+                    <IssueGitHubSection key=issue_key/>
                     <div class="issue-panel-tabs" role="tablist" aria-label=move || bt().issue_tabs_label>
                         <button class="btn second" role="tab" type="button" id="issue-comments-tab"
                             aria-selected=move || (panel_tab() == Some(IssuePanelTab::Comments)).to_string()

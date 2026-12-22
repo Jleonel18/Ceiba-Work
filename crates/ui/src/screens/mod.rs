@@ -6,6 +6,7 @@ pub mod bell;
 pub mod board;
 pub mod create;
 pub mod entry;
+pub mod github;
 pub mod join;
 pub mod login;
 pub mod organization;

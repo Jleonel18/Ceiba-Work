@@ -1,3 +1,6 @@
+use std::time::Duration;
+
+use ceiba_github::application::ports::{Core as GitHubCore, GitHub, RepositoryStore, TokenVault};
 use ceiba_identity::application::ports::{
     AccessTokenRepository, AccountRepository, EventPublisher, KnownDeviceRepository,
     LoginAttemptRepository, OrganizationRepository, PasswordHasher, PasswordResetRepository,
@@ -179,4 +182,19 @@ pub trait McpPorts: NotificationPorts {
     type McpCore: McpCore + Send + Sync;
 
     fn mcp_core(&self) -> &Self::McpCore;
+}
+
+/// The ports of the GitHub plugin (E12).
+pub trait GitHubPorts: McpPorts {
+    type Repositories: RepositoryStore + Send + Sync;
+    type GitHubCore: GitHubCore + Send + Sync;
+    type GitHub: GitHub + Send + Sync;
+    type Vault: TokenVault + Send + Sync;
+
+    fn repositories(&self) -> &Self::Repositories;
+    fn github_core(&self) -> &Self::GitHubCore;
+    fn github(&self) -> &Self::GitHub;
+    fn vault(&self) -> &Self::Vault;
+    /// How often GitHub is asked for each repository.
+    fn github_every(&self) -> Duration;
 }

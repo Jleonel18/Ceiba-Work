@@ -448,6 +448,7 @@ impl App {
         }
         commands.extend(self.load_issue_comments());
         commands.extend(self.load_issue_watchers());
+        commands.extend(self.load_issue_github());
         commands
     }
 

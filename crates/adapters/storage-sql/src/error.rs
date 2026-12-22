@@ -77,6 +77,15 @@ pub(crate) fn plugin_storage_error(
     }
 }
 
+/// The same, for the ports of the GitHub plugin.
+pub(crate) fn github_storage_error(
+    error: impl Display,
+) -> ceiba_github::application::ports::StorageError {
+    ceiba_github::application::ports::StorageError {
+        message: error.to_string(),
+    }
+}
+
 /// The same, for the ports of the notifications plugin.
 pub(crate) fn notification_storage_error(
     error: impl Display,

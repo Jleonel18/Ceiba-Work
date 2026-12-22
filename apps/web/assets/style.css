@@ -2760,6 +2760,91 @@ dialog.issue-panel .dlg-body {
 }
 
 /* Watchers and history of an issue (E4-7, D50). */
+.issue-github {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.issue-github ul {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+  width: 100%;
+}
+.issue-github li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.issue-github li > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.issue-github li p {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.issue-github a,
+.new-token {
+  color: var(--ink);
+  text-underline-offset: 3px;
+}
+.new-token {
+  font-size: 14px;
+  justify-self: start;
+}
+.github {
+  max-width: 720px;
+}
+.github .status:not(:empty) {
+  margin-bottom: 20px;
+}
+.repositories {
+  list-style: none;
+  padding: 0;
+  margin-bottom: 28px;
+  border-top: 1px solid var(--rule);
+}
+.repositories li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.repositories li > div:first-child {
+  min-width: 0;
+  flex: 1 1 280px;
+}
+.repositories h3 {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.repositories .state {
+  color: var(--ink-2);
+  font-size: 14px;
+}
+.repositories .state .dot {
+  display: inline-block;
+  margin-right: 6px;
+}
+.repositories .state .spin {
+  margin-right: 6px;
+  vertical-align: -2px;
+}
+.repositories .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+.repositories .confirm {
+  font-size: 14px;
+}
 .issue-watchers {
   display: grid;
   gap: 10px;

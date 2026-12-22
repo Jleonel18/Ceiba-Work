@@ -15,6 +15,7 @@ mod event_decode;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod event_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod github_row;
 mod issue_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod known_device_row;
