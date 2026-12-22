@@ -13,6 +13,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use ceiba_email::testing::preference_repository_contract as preference_contract;
 use ceiba_github::testing::repository_store_contract as github_contract;
 use ceiba_identity::application::ports::LoginAttemptRepository;
 use ceiba_identity::domain::{Account, AttemptDecision, LoginThrottlePolicy, Username};
@@ -4202,6 +4203,46 @@ async fn notifications_are_kept_once_read_and_forgotten() {
         ceiba_notifications::domain::AccountId::new(account.as_id()),
         ceiba_notifications::domain::OrganizationId::new(organization.as_id()),
         events,
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_not_read_in_time_is_taken_once() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let (organization, ana) = database.organization_with_member()().await;
+    let (_, luis) = database.organization_with_member()().await;
+    let events = plugin_contract::three_events(
+        &database.storage.plugin_choices(),
+        ceiba_plugins::domain::OrganizationId::new(organization.as_id()),
+    )
+    .await;
+    notification_contract::what_is_not_read_in_time_is_taken_once(
+        &database.storage.notifications(),
+        [ana, luis].map(|one| ceiba_notifications::domain::AccountId::new(one.as_id())),
+        ceiba_notifications::domain::OrganizationId::new(organization.as_id()),
+        events,
+    )
+    .await;
+    database.drop().await;
+}
+
+// What each person prefers of the emails (E15-3).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn email_preferences_are_kept_for_each_person() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let (organization, ana) = database.organization_with_member()().await;
+    let (_, luis) = database.organization_with_member()().await;
+    preference_contract::preferences_are_kept_for_each_person(
+        &database.storage.email_preferences(),
+        [ana, luis].map(|one| ceiba_email::domain::AccountId::new(one.as_id())),
+        ceiba_email::domain::OrganizationId::new(organization.as_id()),
     )
     .await;
     database.drop().await;

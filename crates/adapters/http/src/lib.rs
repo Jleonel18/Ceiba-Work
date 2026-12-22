@@ -50,7 +50,7 @@ mod wire;
 
 pub use config::{HttpConfig, InvalidMetricsToken, MIN_METRICS_TOKEN_LENGTH, MetricsToken};
 pub use ports::{
-    GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts, PlanningPorts,
+    EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts, PlanningPorts,
     PluginPorts, ProjectPorts, WorkflowPorts,
 };
 pub use routes::{API_PREFIX, router};

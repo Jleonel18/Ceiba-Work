@@ -3,6 +3,7 @@
 mod access_token;
 mod account;
 mod backup;
+mod email;
 mod event_inbox;
 mod github;
 mod health;
@@ -30,6 +31,7 @@ use sqlx::{Row as _, SqlitePool};
 pub use access_token::SqliteAccessTokenRepository;
 pub use account::SqliteAccountRepository;
 pub use backup::SqliteBackupError;
+pub use email::SqlitePreferenceRepository;
 pub use event_inbox::SqliteEventInbox;
 pub use github::SqliteGitHubStore;
 pub use health::SqliteStorageHealth;
@@ -122,6 +124,7 @@ const ROLLBACKS: &[(i64, &str)] = &[
         include_str!("../../rollbacks/sqlite/0037_access_token.sql"),
     ),
     (38, include_str!("../../rollbacks/sqlite/0038_github.sql")),
+    (39, include_str!("../../rollbacks/sqlite/0039_email.sql")),
 ];
 
 /// Undoes migration `version` if it is the latest one applied and has a
@@ -375,6 +378,11 @@ impl SqliteStorage {
     /// The notifications of the bell (E9-1).
     pub fn notifications(&self) -> SqliteNotificationRepository {
         SqliteNotificationRepository::new(self.pool.clone())
+    }
+
+    /// What each person prefers of the emails (E15-3).
+    pub fn email_preferences(&self) -> SqlitePreferenceRepository {
+        SqlitePreferenceRepository::new(self.pool.clone())
     }
 
     /// The repositories of GitHub and what names each issue (E12-1).

@@ -7,9 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use ceiba_email::testing::InMemoryPreferenceRepository;
 use ceiba_github::testing::{FakeGitHub, FakeVault, InMemoryRepositoryStore};
 use ceiba_http::{
-    GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts, PlanningPorts,
+    EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts, PlanningPorts,
     PluginPorts, ProjectPorts, WorkflowPorts,
 };
 use ceiba_identity::application::ports::{
@@ -25,10 +26,10 @@ use ceiba_identity::testing::{
     InMemoryOrganizationRepository, InMemoryPasswordResetRepository, InMemorySessionRepository,
 };
 use ceiba_integration::{
-    GitHubCore, IdentityOrganizationAccess, IssueNotificationsReaction, IssuesStatusRetirement,
-    McpCore, NotificationsCore, PlanningSprints, ProjectsIssueAccess, ProjectsPlanningAccess,
-    ProjectsWorkflowAccess, SprintClosedReaction, WorkflowDoneStatuses, WorkflowInitialStatus,
-    WorkflowStatuses,
+    EmailCore, GitHubCore, IdentityOrganizationAccess, IssueNotificationsReaction,
+    IssuesStatusRetirement, McpCore, NotificationsCore, PlanningSprints, ProjectsIssueAccess,
+    ProjectsPlanningAccess, ProjectsWorkflowAccess, SprintClosedReaction, WorkflowDoneStatuses,
+    WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, StorageError as IssueStorageError,
@@ -198,7 +199,8 @@ impl WorkflowEventPublisher for RecordingWorkflowEvents {
 /// the delivery of the server does an instant later (D29, D72).
 #[derive(Debug)]
 pub struct NotifyAtOnce {
-    reaction: IssueNotificationsReaction<InMemoryNotificationRepository, TestCore, NewIds>,
+    reaction:
+        IssueNotificationsReaction<InMemoryNotificationRepository, TestCore, FixedClock, NewIds>,
 }
 
 /// What the plugin asks of the modules: the bridge of `ceiba-integration`
@@ -235,6 +237,16 @@ pub type TestGitHubCore = GitHubCore<
     TestAccess,
     InMemoryIssueRepository,
     InMemoryPluginChoiceRepository,
+>;
+
+/// What the email plugin asks of the modules, over the same repositories.
+pub type TestEmailCore = EmailCore<
+    InMemoryAccountRepository,
+    InMemoryOrganizationRepository,
+    InMemoryPluginChoiceRepository,
+    InMemoryNotificationRepository,
+    TestCore,
+    FixedClock,
 >;
 
 impl IssueEventPublisher for NotifyAtOnce {
@@ -511,6 +523,9 @@ pub struct TestPorts {
     pub notifications: InMemoryNotificationRepository,
     pub notifications_core: TestCore,
     pub mcp_core: TestMcpCore,
+    pub email_preferences: InMemoryPreferenceRepository,
+    pub email_core: TestEmailCore,
+    pub can_send_email: AtomicBool,
     pub github_core: TestGitHubCore,
     pub github: FakeGitHub,
     pub vault: FakeVault,
@@ -561,7 +576,12 @@ impl Default for TestPorts {
             ids: NewIds,
         };
         let issue_events = NotifyAtOnce {
-            reaction: IssueNotificationsReaction::new(notifications.clone(), core(), NewIds),
+            reaction: IssueNotificationsReaction::new(
+                notifications.clone(),
+                core(),
+                clock.clone(),
+                NewIds,
+            ),
         };
         let notifications_core = core();
         let mcp_core = TestMcpCore {
@@ -581,6 +601,14 @@ impl Default for TestPorts {
             events: TellsNobody,
             clock: clock.clone(),
             ids: NewIds,
+        };
+        let email_core = TestEmailCore {
+            accounts: accounts.inner.clone(),
+            organizations: organizations.clone(),
+            choices: plugin_choices.clone(),
+            notifications: notifications.clone(),
+            bell: core(),
+            clock: clock.clone(),
         };
         let github_core = TestGitHubCore {
             projects: projects.clone(),
@@ -620,6 +648,9 @@ impl Default for TestPorts {
             issue_events,
             notifications_core,
             mcp_core,
+            email_preferences: InMemoryPreferenceRepository::default(),
+            email_core,
+            can_send_email: AtomicBool::new(false),
             github_core,
             github: FakeGitHub::default(),
             vault: FakeVault {
@@ -828,6 +859,21 @@ impl GitHubPorts for TestPorts {
     }
     fn github_every(&self) -> std::time::Duration {
         std::time::Duration::from_secs(300)
+    }
+}
+
+impl EmailPorts for TestPorts {
+    type EmailPreferences = InMemoryPreferenceRepository;
+    type EmailCore = TestEmailCore;
+
+    fn email_preferences(&self) -> &Self::EmailPreferences {
+        &self.email_preferences
+    }
+    fn email_core(&self) -> &Self::EmailCore {
+        &self.email_core
+    }
+    fn can_send_email(&self) -> bool {
+        self.can_send_email.load(Ordering::SeqCst)
     }
 }
 

@@ -350,6 +350,7 @@ pub fn spawn_event_delivery<E: Engine>(storage: &E, waker: DeliveryWaker) -> Joi
     let notifications = ReportingHandler::new(IssueNotificationsReaction::new(
         storage.notifications(),
         notifications_core(storage, waker.clone()),
+        SystemClock,
         UuidV7Generator::new(SystemClock),
     ));
     let lanes = DeliveryLanes::new()

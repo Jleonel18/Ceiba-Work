@@ -33,7 +33,7 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S9 · What daily use needs** (D68): E2-3, E2-4 and E13-4 (done): change and delete a project, daily backups that can be restored, and HTTPS with a server that starts again by itself. The desktop has its own backups (D70).
 
-**S10 · Plugins, little by little** (D71): E11-4 (done): the questions to begin and the page «Plugins». E9-1 and E9-2 (done): the notifications plugin (D72); telling about attachments comes with them (E4-6). E1-12 and E14-7 (done): connecting an AI assistant over MCP, with personal tokens (D73). E12-1, E12-2 and E12-3 (done): the GitHub plugin (D74). Then the rest of the plugins, one by one.
+**S10 · Plugins, little by little** (D71): E11-4 (done): the questions to begin and the page «Plugins». E9-1 and E9-2 (done): the notifications plugin (D72); telling about attachments comes with them (E4-6). E1-12 and E14-7 (done): connecting an AI assistant over MCP, with personal tokens (D73). E12-1, E12-2 and E12-3 (done): the GitHub plugin (D74). E15-1, E15-2 and E15-3 (done): the email plugin (D75). Then the rest of the plugins, one by one.
 
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
@@ -221,9 +221,9 @@ They will be the first plugin, together with the least of E11 (D69).
 
 | ID    | Sprint | Story                                                                                                                                     | Done |
 | ----- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| E15-1 | —      | As **whoever runs the server**, I want to be able to connect an email service so I can notify users about the status of their activities. |      |
-| E15-2 | —      | As a **user**, I want to receive notifications of my activities in the program by email.                                                  |      |
-| E15-3 | —      | As a **user**, I want to be able to opt out of email notifications, because I don't see them as necessary for working in the application. |      |
+| E15-1 | S10    | As **whoever runs the server**, I want to be able to connect an email service so I can notify users about the status of their activities. | ✅    |
+| E15-2 | S10    | As a **user**, I want to receive notifications of my activities in the program by email.                                                  | ✅    |
+| E15-3 | S10    | As a **user**, I want to be able to opt out of email notifications, because I don't see them as necessary for working in the application. | ✅    |
 
 ### E16 · Future plug-ins
 

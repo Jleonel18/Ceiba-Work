@@ -181,6 +181,13 @@ The third plugin, in `crates/plugins/github` (E12-1 to E12-3, D74). It only read
 - **`Repository`** — one of GitHub connected with a project, by its `RepositoryName` (`owner/name`). At most 10 per project. It keeps when it was last synced and, if it failed, its `Problem`.
 - **`Link`** — a pull request, branch or commit that names an issue by its key. A pull request has its state, its checks and its review.
 
+### email
+
+The fourth plugin, in `crates/plugins/email` (E15-1 to E15-3, D75): the notifications nobody read in the bell in time, by email.
+
+- **`News`** — one of those notifications, as an email tells it. **`Message`** — the email with all those of a person in an organization.
+- **`Preference`** — whether a person wants the emails of an organization and in which language. At first they do, in Spanish. Changing it emits no domain event: it is private to them.
+
 ### insights
 
 - The project activity and the issue history are views of the same `ChangeEvent` stream. The E4-7 history includes only `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned` and `CommentAdded`; it excludes `IssueRanked`, the `IssueWatched`/`IssueUnwatched` preferences and `IssueDeleted` (a deleted issue is not visible).

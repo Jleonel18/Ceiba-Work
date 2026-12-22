@@ -463,7 +463,14 @@ impl App {
             Screen::Account(page) => {
                 let sessions = page.sessions == Loadable::Failed;
                 let tokens = page.assistant.tokens == Loadable::Failed;
+                let emails = page.emails.settings == Loadable::Failed;
                 let mut commands = Vec::new();
+                if emails {
+                    if let Some(page) = self.account_page_mut() {
+                        page.emails.settings = Loadable::Loading;
+                    }
+                    commands.extend(self.reload_emails());
+                }
                 if sessions {
                     if let Some(page) = self.account_page_mut() {
                         page.sessions = Loadable::Loading;

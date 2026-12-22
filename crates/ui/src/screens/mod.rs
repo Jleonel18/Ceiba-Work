@@ -5,6 +5,7 @@ pub mod assistant;
 pub mod bell;
 pub mod board;
 pub mod create;
+pub mod email;
 pub mod entry;
 pub mod github;
 pub mod join;

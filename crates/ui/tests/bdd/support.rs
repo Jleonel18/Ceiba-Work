@@ -6,14 +6,14 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ceiba_ui::gateway::{
-    AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, Gateway,
-    GatewayError, GitHubItem, GitHubItemKind, GitHubProblem, GitHubRepository, IssueGitHub,
-    IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueWatcher, IssuedResetCode, Me, Mode,
-    MyOrganization, NewAccessToken, NewAccount, NewOrganization, NewProject, NewSprint,
-    NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember,
-    OrganizationRole, PluginChoice, PluginInfo, ProjectEdit, ProjectGitHub, ProjectId,
-    ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate, PullState, ServerInfo,
-    SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
+    AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, EmailSettings,
+    Gateway, GatewayError, GitHubItem, GitHubItemKind, GitHubProblem, GitHubRepository,
+    IssueGitHub, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueWatcher,
+    IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewOrganization,
+    NewProject, NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId,
+    OrganizationMember, OrganizationRole, PluginChoice, PluginInfo, ProjectEdit, ProjectGitHub,
+    ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate, PullState,
+    ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement,
@@ -45,6 +45,8 @@ pub enum Call {
     Me,
     ListSessions,
     CloseSession,
+    Emails,
+    SaveEmails,
     AccessTokens,
     CreateAccessToken,
     RevokeAccessToken,
@@ -192,6 +194,10 @@ pub struct FakeServer {
     pub plugins: RefCell<ceiba_ui::gateway::PluginChoice>,
     /// The notifications of the person of this browser (E9-1), newest first.
     pub notifications: RefCell<Vec<Notification>>,
+    /// What the person of this browser chose of the emails (E15-3).
+    pub emails: Cell<Option<(bool, ceiba_ui::Language)>>,
+    /// The server has a mail server.
+    pub can_send_email: Cell<bool>,
     /// The personal tokens of the person of this browser (E1-12).
     pub access_tokens: RefCell<Vec<AccessTokenInfo>>,
     pub organizations: RefCell<BTreeMap<String, OrganizationId>>,
@@ -888,6 +894,34 @@ impl Gateway for FakeServer {
             .find(|one| one.id == session.0 && one.username == username)
             .ok_or_else(|| Self::code("session_not_found"))?;
         found.status = SessionStatus::Revoked;
+        Ok(())
+    }
+
+    async fn email_settings(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<EmailSettings, GatewayError> {
+        self.enter(Call::Emails)?;
+        self.acting(organization)?;
+        let (wanted, language) = self.emails.get().unwrap_or((true, Default::default()));
+        Ok(EmailSettings {
+            on: self.plugins.borrow().chosen.iter().any(|id| id == "email"),
+            can_send: self.can_send_email.get(),
+            address: Some("persona@ejemplo.com".to_owned()),
+            wanted,
+            language,
+        })
+    }
+
+    async fn choose_emails(
+        &self,
+        organization: &OrganizationId,
+        wanted: bool,
+        language: ceiba_ui::Language,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::SaveEmails)?;
+        self.acting(organization)?;
+        self.emails.set(Some((wanted, language)));
         Ok(())
     }
 

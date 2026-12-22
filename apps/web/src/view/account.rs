@@ -8,6 +8,7 @@ use leptos::ev;
 use leptos::prelude::*;
 
 use super::assistant::Assistant;
+use super::email::Emails;
 use super::{FailureNotice, NoticeBox, Spinner, TextNotice, TopBar, store};
 use crate::time;
 
@@ -44,6 +45,7 @@ pub fn AccountScreen() -> impl IntoView {
                 </div>
             </div>
             <Sessions/>
+            <Emails/>
             <Assistant/>
             <Password/>
         </main>

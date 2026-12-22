@@ -6,6 +6,7 @@
 
 mod backup;
 mod delivery;
+mod email;
 mod engine;
 mod github;
 mod hasher;
@@ -27,6 +28,7 @@ pub use delivery::{
     DELIVERY_BACKOFF, DELIVERY_INTERVAL, DeliveryLanes, ReportingHandler, StoredEvent,
     spawn_event_delivery,
 };
+pub use email::spawn_email;
 pub use engine::Engine;
 pub use github::{DEFAULT_GITHUB_SYNC, GitHubSettings, spawn_github_sync, vault_with_key_file};
 pub use hasher::YieldingPasswordHasher;

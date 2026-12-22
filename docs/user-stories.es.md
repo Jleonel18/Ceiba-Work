@@ -33,7 +33,7 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S9 · Lo que pide el uso diario** (D68): E2-3, E2-4 y E13-4 (hechas): cambiar y borrar un proyecto, copias diarias que se pueden restaurar, y HTTPS con un servidor que vuelve a arrancar solo. El escritorio tiene sus propias copias (D70).
 
-**S10 · Plugins, poco a poco** (D71): E11-4 (hecha): las preguntas al empezar y la página «Plugins». E9-1 y E9-2 (hechas): el plugin de avisos (D72); avisar de adjuntos llega con ellos (E4-6). E1-12 y E14-7 (hechas): conectar un asistente de IA por MCP, con tokens personales (D73). E12-1, E12-2 y E12-3 (hechas): el plugin de GitHub (D74). Después, los demás plugins, uno a uno.
+**S10 · Plugins, poco a poco** (D71): E11-4 (hecha): las preguntas al empezar y la página «Plugins». E9-1 y E9-2 (hechas): el plugin de avisos (D72); avisar de adjuntos llega con ellos (E4-6). E1-12 y E14-7 (hechas): conectar un asistente de IA por MCP, con tokens personales (D73). E12-1, E12-2 y E12-3 (hechas): el plugin de GitHub (D74). E15-1, E15-2 y E15-3 (hechas): el plugin de correo (D75). Después, los demás plugins, uno a uno.
 
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
@@ -221,9 +221,9 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 
 | ID    | Sprint | Historia                                                                                                                                                | Hecha |
 | ----- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| E15-1 | —      | Como **quien opera el servidor**, quiero poder conectar un servicio de correo para poder comunicar a los usuarios sobre los estados de sus actividades. |       |
-| E15-2 | —      | Como **usuario**, quiero recibir en mi correo las notificaciones de mis actividades en el programa.                                                     |       |
-| E15-3 | —      | Como **usuario**, quiero poder no recibir avisos por correo, porque no los veo necesarios para trabajar en la aplicación.                               |       |
+| E15-1 | S10    | Como **quien opera el servidor**, quiero poder conectar un servicio de correo para poder comunicar a los usuarios sobre los estados de sus actividades. | ✅     |
+| E15-2 | S10    | Como **usuario**, quiero recibir en mi correo las notificaciones de mis actividades en el programa.                                                     | ✅     |
+| E15-3 | S10    | Como **usuario**, quiero poder no recibir avisos por correo, porque no los veo necesarios para trabajar en la aplicación.                               | ✅     |
 
 ### E16 · Plug-ins futuros
 

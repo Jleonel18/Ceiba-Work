@@ -15,6 +15,7 @@ use axum::http::HeaderName;
 use ceiba_github_api::GitHubApi;
 use ceiba_http::MetricsToken;
 use ceiba_security::SecretVault;
+use ceiba_smtp::{InvalidMailSettings, SmtpMailer};
 use ceiba_wiring::{DEFAULT_BACKUP_KEEP, DEFAULT_GITHUB_SYNC, GitHubSettings};
 
 pub const DATABASE_URL: &str = "CEIBA_DATABASE_URL";
@@ -30,6 +31,10 @@ pub const BACKUP_KEEP: &str = "CEIBA_BACKUP_KEEP";
 pub const SECRET_KEY: &str = "CEIBA_SECRET_KEY";
 pub const GITHUB_API_URL: &str = "CEIBA_GITHUB_API_URL";
 pub const GITHUB_SYNC_MINUTES: &str = "CEIBA_GITHUB_SYNC_MINUTES";
+
+pub const SMTP_URL: &str = "CEIBA_SMTP_URL";
+pub const MAIL_FROM: &str = "CEIBA_MAIL_FROM";
+pub const PUBLIC_URL: &str = "CEIBA_PUBLIC_URL";
 
 /// Where the server listens when `CEIBA_LISTEN` is not set: only this
 /// machine, so a fresh install is not exposed before its operator decides.
@@ -51,6 +56,17 @@ impl fmt::Debug for DatabaseUrl {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("DatabaseUrl(<hidden>)")
     }
+}
+
+/// How the email plugin sends (E15-1, D75).
+#[derive(Debug, Clone)]
+pub struct MailConfig {
+    /// `CEIBA_SMTP_URL`, which may hold a password and is never shown, and
+    /// `CEIBA_MAIL_FROM`.
+    pub mailer: SmtpMailer,
+    /// `CEIBA_PUBLIC_URL`: where people open Ceiba, for the links of the
+    /// emails. Without a final slash.
+    pub public_url: String,
 }
 
 /// What the operator decides about the server.
@@ -89,6 +105,9 @@ pub struct ServerConfig {
     /// tokens and is never shown; `CEIBA_GITHUB_API_URL`, for an Enterprise
     /// Server; and `CEIBA_GITHUB_SYNC_MINUTES`.
     pub github: GitHubSettings,
+    /// The email plugin (E15, D75). `None` without `CEIBA_SMTP_URL`: no
+    /// email is sent.
+    pub mail: Option<MailConfig>,
 }
 
 /// A variable of the environment that stops the server at startup.
@@ -114,6 +133,14 @@ pub enum ConfigError {
     WeakSecretKey,
     InvalidGitHubApiUrl(String),
     InvalidGitHubSyncMinutes(String),
+    /// The value is not kept: it may hold a password.
+    InvalidSmtpUrl,
+    /// The same: the password would travel in the clear.
+    PasswordInTheClear,
+    MissingMailFrom,
+    InvalidMailFrom(String),
+    MissingPublicUrl,
+    InvalidPublicUrl(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -173,6 +200,38 @@ impl fmt::Display for ConfigError {
                 formatter,
                 "{GITHUB_SYNC_MINUTES} must be a whole number of minutes from 1 to 1440, \
                  not {value:?}"
+            ),
+            Self::InvalidSmtpUrl => write!(
+                formatter,
+                "{SMTP_URL} must be smtps://user:password@host or \
+                 smtp://user:password@host:587, with what is not a letter or a number \
+                 of the user and the password written with % (@ is %40)"
+            ),
+            Self::PasswordInTheClear => write!(
+                formatter,
+                "{SMTP_URL} cannot have a user and a password with ?tls=none: they \
+                 would travel unencrypted"
+            ),
+            Self::MissingMailFrom => write!(
+                formatter,
+                "{MAIL_FROM} is required with {SMTP_URL}: who the emails are from, \
+                 such as Ceiba <ceiba@example.com>"
+            ),
+            Self::InvalidMailFrom(value) => write!(
+                formatter,
+                "{MAIL_FROM} must be an email address, such as \
+                 Ceiba <ceiba@example.com>, not {value:?}"
+            ),
+            Self::MissingPublicUrl => write!(
+                formatter,
+                "{PUBLIC_URL} is required with {SMTP_URL}: where people open Ceiba, \
+                 for the links of the emails, such as https://ceiba.example.com"
+            ),
+            Self::InvalidPublicUrl(value) => write!(
+                formatter,
+                "{PUBLIC_URL} must be where people open Ceiba, such as \
+                 https://ceiba.example.com (scheme, host and optional port, with no \
+                 path), not {value:?}"
             ),
         }
     }
@@ -311,6 +370,27 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         },
     };
 
+    let mail = match var(SMTP_URL) {
+        None => None,
+        Some(url) => {
+            let from = var(MAIL_FROM).ok_or(ConfigError::MissingMailFrom)?;
+            let public_url = var(PUBLIC_URL).ok_or(ConfigError::MissingPublicUrl)?;
+            let origin = public_url.strip_suffix('/').unwrap_or(&public_url);
+            if !is_origin(origin) {
+                return Err(ConfigError::InvalidPublicUrl(public_url));
+            }
+            let mailer = SmtpMailer::new(&url, &from).map_err(|error| match error {
+                InvalidMailSettings::Url => ConfigError::InvalidSmtpUrl,
+                InvalidMailSettings::PasswordInTheClear => ConfigError::PasswordInTheClear,
+                InvalidMailSettings::From => ConfigError::InvalidMailFrom(from),
+            })?;
+            Some(MailConfig {
+                mailer,
+                public_url: origin.to_owned(),
+            })
+        }
+    };
+
     Ok(ServerConfig {
         database_url: DatabaseUrl(database_url),
         listen,
@@ -324,6 +404,7 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         backup_dir: var(BACKUP_DIR).map(PathBuf::from),
         backup_keep,
         github,
+        mail,
     })
 }
 
@@ -412,6 +493,40 @@ mod tests {
                 ConfigError::InvalidGitHubSyncMinutes(value.to_owned())
             );
             assert!(error.to_string().contains(GITHUB_SYNC_MINUTES));
+        }
+    }
+
+    #[test]
+    fn email_needs_who_it_is_from_and_where_ceiba_is_and_never_shows_the_password() {
+        assert!(with_url(&[]).unwrap().mail.is_none());
+        // Without a mail server the others mean nothing yet.
+        assert!(with_url(&[(MAIL_FROM, "x")]).unwrap().mail.is_none());
+
+        let smtp = (SMTP_URL, "smtps://ceiba:clave-secreta@mail.example.com");
+        let from = (MAIL_FROM, "Ceiba <ceiba@example.com>");
+        let public = (PUBLIC_URL, "https://ceiba.example.com/");
+        let config = with_url(&[smtp, from, public]).unwrap();
+        assert!(!format!("{config:?}").contains("clave-secreta"));
+        assert_eq!(config.mail.unwrap().public_url, "https://ceiba.example.com");
+
+        let error = |pairs: &[(&str, &str)]| with_url(pairs).unwrap_err();
+        assert_eq!(error(&[smtp, public]), ConfigError::MissingMailFrom);
+        assert_eq!(error(&[smtp, from]), ConfigError::MissingPublicUrl);
+        let refused = error(&[smtp, (MAIL_FROM, "Ceiba"), public]);
+        assert_eq!(refused, ConfigError::InvalidMailFrom("Ceiba".to_owned()));
+        let refused = error(&[smtp, from, (PUBLIC_URL, "https://example.com/ceiba")]);
+        assert!(refused.to_string().contains(PUBLIC_URL));
+        for (url, expected) in [
+            (
+                "smtp://ceiba:clave-secreta@mail?tls=none",
+                ConfigError::PasswordInTheClear,
+            ),
+            ("ceiba:clave-secreta@mail", ConfigError::InvalidSmtpUrl),
+        ] {
+            let refused = error(&[(SMTP_URL, url), from, public]);
+            assert_eq!(refused, expected);
+            assert!(refused.to_string().contains(SMTP_URL));
+            assert!(!refused.to_string().contains("clave-secreta"));
         }
     }
 

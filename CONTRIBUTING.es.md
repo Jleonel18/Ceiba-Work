@@ -132,6 +132,7 @@ node apps/web/smoke/local.js <carpeta para las capturas>
 | `avisos.js`  | El plugin de avisos: la campana, su menú y abrir la tarea, en computadora y teléfono (E9-1, E9-2).                                              |
 | `mcp.js`     | Conectar un asistente de IA: el token desde «Mi cuenta», el asistente usándolo y revocarlo, en computadora y teléfono (E1-12, E14-7).           |
 | `github.js`  | El plugin de GitHub: conectar un repositorio, lo que muestra la tarea, un token que deja de valer y desconectar, en computadora y teléfono (E12-1 a E12-3). Hace él mismo de GitHub: su comentario inicial tiene las dos variables que necesita el servidor. |
+| `correo.js`  | El plugin de correo: lo no leído sale por correo, su enlace abre la tarea, y «Mi cuenta» decide si llega y en qué idioma, en computadora y teléfono (E15-1 a E15-3). Hace él mismo de servidor de correo: su comentario inicial tiene las variables. |
 
 `mvp.js` también recorre el MVP con la interfaz y la API desplegadas por separado, cada una en su origen (D59): arráncalas con `docker compose --profile split up -d --build` y ejecútala con `CEIBA_SMOKE_BASE=http://localhost:8081`.
 

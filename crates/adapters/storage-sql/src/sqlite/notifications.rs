@@ -8,7 +8,7 @@ use sqlx::{Row, SqlitePool};
 
 use super::{timestamp_from_text, timestamp_to_text};
 use crate::error::notification_storage_error;
-use crate::notification_row::{NotificationColumns, notification_from_columns};
+use crate::notification_row::{NotificationColumns, notification_from_columns, oldest_first};
 
 /// The notifications of the bell, in the `notification` table of a SQLite
 /// database (E9-1).
@@ -53,7 +53,11 @@ fn from_row(row: &SqliteRow) -> Result<Notification, StorageError> {
 }
 
 impl NotificationRepository for SqliteNotificationRepository {
-    async fn add(&self, notifications: &[Notification]) -> Result<(), StorageError> {
+    async fn add(
+        &self,
+        notifications: &[Notification],
+        relay_at: Timestamp,
+    ) -> Result<(), StorageError> {
         // Leaving this function before `commit` rolls everything back.
         let mut transaction = self
             .pool
@@ -65,8 +69,8 @@ impl NotificationRepository for SqliteNotificationRepository {
                 "INSERT INTO notification
                      (id, recipient_id, event_id, organization_id, project_id, issue_id,
                       issue_number, issue_title, actor_name, reason, status_name, occurred_at,
-                      read_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                      read_at, relay_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
                  ON CONFLICT (recipient_id, event_id) DO NOTHING",
             )
             .bind(new.id.as_id().to_string())
@@ -82,6 +86,7 @@ impl NotificationRepository for SqliteNotificationRepository {
             .bind(new.reason.status())
             .bind(timestamp_to_text(new.occurred_at))
             .bind(new.read_at.map(timestamp_to_text))
+            .bind(timestamp_to_text(relay_at))
             .execute(&mut *transaction)
             .await
             .map_err(notification_storage_error)?;
@@ -132,7 +137,7 @@ impl NotificationRepository for SqliteNotificationRepository {
             .map_err(notification_storage_error)?;
         for id in ids {
             sqlx::query(
-                "UPDATE notification SET read_at = ?1
+                "UPDATE notification SET read_at = ?1, relay_at = NULL
                  WHERE id = ?2 AND recipient_id = ?3 AND organization_id = ?4
                    AND read_at IS NULL",
             )
@@ -143,6 +148,53 @@ impl NotificationRepository for SqliteNotificationRepository {
             .execute(&mut *transaction)
             .await
             .map_err(notification_storage_error)?;
+        }
+        transaction
+            .commit()
+            .await
+            .map_err(notification_storage_error)
+    }
+
+    async fn take_due(
+        &self,
+        now: Timestamp,
+        until: Timestamp,
+    ) -> Result<Vec<Notification>, StorageError> {
+        // One statement, so only one gets each.
+        let taken = sqlx::query(
+            "UPDATE notification SET relay_at = ?2
+             WHERE relay_at IS NOT NULL AND read_at IS NULL
+               AND (recipient_id, organization_id) =
+                   (SELECT recipient_id, organization_id
+                    FROM notification
+                    WHERE relay_at <= ?1 AND read_at IS NULL
+                    ORDER BY relay_at
+                    LIMIT 1)
+             RETURNING id, recipient_id, event_id, organization_id, project_id, issue_id,
+                       issue_number, issue_title, actor_name, reason, status_name, occurred_at,
+                       read_at",
+        )
+        .bind(timestamp_to_text(now))
+        .bind(timestamp_to_text(until))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(notification_storage_error)?;
+        let taken = taken.iter().map(from_row).collect::<Result<_, _>>()?;
+        Ok(oldest_first(taken))
+    }
+
+    async fn relayed(&self, ids: &[NotificationId]) -> Result<(), StorageError> {
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(notification_storage_error)?;
+        for id in ids {
+            sqlx::query("UPDATE notification SET relay_at = NULL WHERE id = ?1")
+                .bind(id.as_id().to_string())
+                .execute(&mut *transaction)
+                .await
+                .map_err(notification_storage_error)?;
         }
         transaction
             .commit()

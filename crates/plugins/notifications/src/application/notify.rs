@@ -1,31 +1,39 @@
 use std::collections::BTreeSet;
+use std::time::Duration;
 
-use ceiba_kernel::IdGenerator;
+use ceiba_kernel::{Clock, IdGenerator};
 
 use super::ports::{Core, NotificationRepository, StorageError};
 use crate::domain::{Activity, Notification, NotificationId, What, mentions};
+
+/// How long a notification waits to be read in the bell before another
+/// channel, such as email, tells it.
+pub const RELAY_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// Use case: with each thing that happens to an issue, tells whoever must
 /// know (E9-1, D72), if the organization chose the plugin.
 ///
 /// It has no actor of its own: it reacts to an event already allowed. Only
 /// people who may see the project are told. Repeating it changes nothing.
-pub struct NotifyActivity<'a, R, C, G> {
+pub struct NotifyActivity<'a, R, C, K, G> {
     notifications: &'a R,
     core: &'a C,
+    clock: &'a K,
     ids: &'a G,
 }
 
-impl<'a, R, C, G> NotifyActivity<'a, R, C, G>
+impl<'a, R, C, K, G> NotifyActivity<'a, R, C, K, G>
 where
     R: NotificationRepository,
     C: Core,
+    K: Clock,
     G: IdGenerator,
 {
-    pub fn new(notifications: &'a R, core: &'a C, ids: &'a G) -> Self {
+    pub fn new(notifications: &'a R, core: &'a C, clock: &'a K, ids: &'a G) -> Self {
         Self {
             notifications,
             core,
+            clock,
             ids,
         }
     }
@@ -85,6 +93,7 @@ where
                 read_at: None,
             })
             .collect();
-        self.notifications.add(&notifications).await
+        let relay_at = self.clock.now().saturating_add(RELAY_WAIT);
+        self.notifications.add(&notifications, relay_at).await
     }
 }

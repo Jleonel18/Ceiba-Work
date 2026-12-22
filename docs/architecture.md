@@ -89,6 +89,8 @@ crates/
     security/             password hashing with Argon2id and system randomness
     blobs-fs/             attachments on disk
     http/                 REST API + WebSocket
+    github-api/           GitHub GraphQL API client (D74)
+    smtp/                 SMTP client for the emails (D75)
   plugins/
     notifications/  mcp/  github/  ai/  email/
   ui/                     shared interface (WASM)
@@ -132,7 +134,7 @@ Plugins act through the same use cases as the interface, with their own **actor*
 
 ### Installation
 
-- **Phase 1 (now):** first-party plugins are crates compiled into the binary. "Installing" means enabling them and running `install`; "uninstalling" means `uninstall` (data purge) and disabling them. They are installed per server (by the server operator, or by the user in local mode) and enabled per project (by the project admin). Today the organization chooses the plugins it wants, in the first launch or in the page «Plugins» (E11-4, D71); the first one, notifications, lives in `crates/plugins/notifications` and asks everything through its `Core` port, which `ceiba-integration` answers with use cases (D72). The second, `crates/plugins/mcp`, connects an AI assistant over MCP and is built the same way; it has no data or events of its own (D73). The third, `crates/plugins/github`, asks GitHub every few minutes and keeps its own copy of what names each issue (D74). The registry, the common `Plugin` contract and `install` wait until two plugins repeat something.
+- **Phase 1 (now):** first-party plugins are crates compiled into the binary. "Installing" means enabling them and running `install`; "uninstalling" means `uninstall` (data purge) and disabling them. They are installed per server (by the server operator, or by the user in local mode) and enabled per project (by the project admin). Today the organization chooses the plugins it wants, in the first launch or in the page «Plugins» (E11-4, D71); the first one, notifications, lives in `crates/plugins/notifications` and asks everything through its `Core` port, which `ceiba-integration` answers with use cases (D72). The second, `crates/plugins/mcp`, connects an AI assistant over MCP and is built the same way; it has no data or events of its own (D73). The third, `crates/plugins/github`, asks GitHub every few minutes and keeps its own copy of what names each issue (D74). The fourth, `crates/plugins/email`, sends by SMTP what was not read in the bell, which `notifications` offers to any channel (D75). The registry, the common `Plugin` contract and `install` wait until two plugins repeat something.
 - **Phase 2 (future):** dynamic loading of third-party plugins as WASM components, with the same contract. That is why the contract is serializable from day one.
 
 ## Automation (how it works and why it lives in the core)
@@ -186,6 +188,7 @@ Specific to the server (PostgreSQL):
 
 - Connection with a least-privilege user and TLS when the database is on another machine (D60).
 - Plugin secrets encrypted at rest with a key that lives outside the database: `CEIBA_SECRET_KEY` (D74).
+- Mail server over TLS, with its password only in `CEIBA_SMTP_URL`, never in the logs (D75).
 - Automatic daily backups (`CEIBA_BACKUP_DIR`) and manual backup (`ceiba-server backup`) of the database, made by the server itself and restored with `ceiba-server restore` (E13-4, D68). The attachment store will join them when it exists (E4-6).
 
 ### Upgrading and rolling back

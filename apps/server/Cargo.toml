@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 axum.workspace = true
+ceiba-email.workspace = true
 ceiba-github-api.workspace = true
 ceiba-http.workspace = true
 ceiba-identity.workspace = true
@@ -20,6 +21,7 @@ ceiba-kernel.workspace = true
 ceiba-planning.workspace = true
 ceiba-projects.workspace = true
 ceiba-security.workspace = true
+ceiba-smtp.workspace = true
 ceiba-workflow.workspace = true
 # The server's public API and housekeeping use PostgreSQL types directly;
 # never enable SQLite here (D5).

@@ -1454,6 +1454,23 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Peso (Linux x86-64, release, 2026-12-22):** `ceiba-server` pasa de 16.467.304 a 18.512.312 bytes (+2.045.008; sin símbolos, de 12.001.304 a 13.462.160, +1.460.856), dentro de los 25 MB del D4. Trae el cliente HTTPS, `ureq`, sobre el `rustls` que el workspace ya tenía.
 - **Queda fuera:** webhooks (E12-4), commits inteligentes (E12-5), reglas (E12-6), crear ramas e issues (E12-7) y vincular usuarios de GitHub (E12-8). En GitHub no se escribe nada.
 
+## D75 · El plugin de correo (E15-1, E15-2, E15-3)
+
+- **Decisión (2026-12-22):** el cuarto plugin, «Correo». Lo que una persona no ha leído en la campana en 5 minutos le llega por correo, todo lo de la organización en uno solo. Es para equipos, necesita los avisos (D71) y solo existe en el servidor: el escritorio tiene una sola persona y ningún servidor de correo.
+- **Por qué esperar:** quien está trabajando ve la campana y no necesita un correo; leerla cancela el correo. Lo que tiene más de 24 horas ya no se envía, para que un servidor de correo que vuelve no inunde a nadie.
+- **Conectar el servidor de correo (E15-1)** le toca a quien opera el servidor, con variables: `CEIBA_SMTP_URL` (un secreto), `CEIBA_MAIL_FROM` y `CEIBA_PUBLIC_URL`, las dos últimas obligatorias con la primera. La conexión va por TLS, desde el principio (`smtps://`) o con `STARTTLS` obligatorio (`smtp://`); sin cifrar solo se acepta sin contraseña (`?tls=none`). `ceiba-server test-email <dirección>` envía uno de prueba. Sin las variables el servidor funciona igual, y «Mi cuenta» dice que aún no puede enviar.
+- **El correo:** texto plano, con un máximo de 20 avisos contados uno a uno y el resto en número, cada uno con el enlace a su tarea. Los títulos van en una línea, así nadie puede añadir cabeceras o líneas al escribirlos. Lleva `Auto-Submitted: auto-generated` para que no lo contesten las respuestas automáticas.
+- **Cada persona elige (E15-3)** en «Mi cuenta» si los recibe y en qué idioma, por organización. Al principio sí, en español. Se guarda enseguida. Como marcar leído, es privado de la persona y no emite ningún evento de dominio.
+- **El enlace** `/projects/{proyecto}/issues/{tarea}` abre la tarea en su tablero, también después de iniciar sesión.
+- **Cuando falla:** un servidor de correo que no contesta, o que pide volver más tarde, deja los correos para 10 minutos después; al que rechaza un correo del todo no se le vuelve a pedir ese. Los registros llevan el código de la respuesta, nunca una dirección.
+- **Varias instancias:** cada correo lo toma una, por 10 minutos. Si cae entre enviarlo y anotarlo, ese correo puede llegar dos veces: es mejor repetirlo que perderlo.
+- **Cómo está construido:** `crates/plugins/email` solo conoce el kernel y pregunta a Ceiba por su puerto `Core`. `notifications` ofrece lo que toca (`TakeForRelay`) sin saber quién lo cuenta, así otro canal puede usarlo. `crates/adapters/smtp` envía con `lettre`, sobre el `rustls` que el workspace ya tenía, con las autoridades de certificación públicas.
+- **API:** `GET` y `PUT /organizations/{organización}/email`. Códigos: `plugin_not_chosen` y `unknown_language`.
+- **Migración `0039_email`:** añade `notification.relay_at` y crea `email_preference`. Lo que ya estaba en la campana no se envía. Deshacerla pierde lo que eligió cada persona.
+- **Escenarios y pruebas:** `E15-1-conectar-correo.feature`, `E15-2-avisos-por-correo.feature` y `E15-3-elegir-correos.feature` (plugin), `E15-2-pasar-lo-no-leido.feature` (avisos), `E15-3-api-de-correo.feature`, `E15-2-enlace-a-la-tarea.feature` y `E15-3-elegir-correos.feature` (interfaz), los contratos del almacenamiento en memoria y en los dos motores, el envío contra un servidor de correo simulado, y el recorrido del navegador `correo.js`. No se ha probado con un proveedor de correo real.
+- **Peso (Linux x86-64, release, 2026-12-22):** `ceiba-server` pasa de 18.512.312 a 19.519.624 bytes (+1.007.312; sin símbolos, de 13.462.160 a 14.172.896, +710.736), dentro de los 25 MB de D4.
+- **Fuera:** recuperar la contraseña por correo (D33) y verificar direcciones, que necesitan su propia historia; elegir por motivo; correos en HTML; y una autoridad de certificación propia.
+
 ## Sin decidir
 
 - Gramática del JQL y sus palabras clave en español.

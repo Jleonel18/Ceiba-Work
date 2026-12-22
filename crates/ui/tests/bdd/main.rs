@@ -13,6 +13,7 @@ mod board;
 mod comments;
 mod details;
 mod drag;
+mod email;
 mod errors;
 mod github;
 mod issues;
@@ -179,6 +180,7 @@ impl UiWorld {
                     | Command::LogOut(..)
                     | Command::CloseSession(..)
                     | Command::ChangePassword { .. }
+                    | Command::SaveEmails { .. }
                     | Command::ChangeWorkflow(..)
                     | Command::CreateIssue(..)
                     | Command::MoveIssue(..)

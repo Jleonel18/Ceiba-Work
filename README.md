@@ -45,6 +45,9 @@ The API is served at `http://127.0.0.1:8080/api/v1` (decision D27). Environment 
 | `CEIBA_SECRET_KEY`          | Key, at least 32 characters (`openssl rand -base64 32`), that encrypts the GitHub tokens in the database (D74). Keep it apart from the backups and do not change it. A secret in the cloud. | GitHub cannot be connected |
 | `CEIBA_GITHUB_SYNC_MINUTES` | How often GitHub is asked for each repository, from 1 to 1440 minutes. | `5` |
 | `CEIBA_GITHUB_API_URL`      | API of GitHub; for a GitHub Enterprise Server, `https://<host>/api`. | `https://api.github.com` |
+| `CEIBA_SMTP_URL`            | Mail server for the emails (D75): `smtps://user:password@host`, or `smtp://…` for `STARTTLS`. Special characters in the password go percent-encoded. A secret in the cloud. | no emails |
+| `CEIBA_MAIL_FROM`           | Who the emails come from: `Ceiba <avisos@example.com>`. Required with `CEIBA_SMTP_URL`. | none |
+| `CEIBA_PUBLIC_URL`          | Where people open Ceiba, for the links of the emails: `https://ceiba.example.com`. Required with `CEIBA_SMTP_URL`. | none |
 | `CEIBA_BACKUP_DIR`          | Folder where the server leaves a backup of its database every day (D68).                                           | no backups       |
 | `CEIBA_BACKUP_KEEP`         | How many daily backups are kept.                                                                                   | `7`              |
 
@@ -217,6 +220,16 @@ With the plugin «GitHub», each issue shows the branches, commits and pull requ
 4. Write the repository as `owner/name`, paste the token and press «Connect».
 
 Ceiba asks GitHub every 5 minutes, or at once with «Sync now». When the token expires the tab says so: connect the repository again with a new one.
+
+## Sending emails
+
+With the plugin «Email», what someone has not read in the bell after 5 minutes reaches them by email, all together (E15-1 to E15-3, D75). Only on the server.
+
+1. Set `CEIBA_SMTP_URL`, `CEIBA_MAIL_FROM` and `CEIBA_PUBLIC_URL` with the details of your mail provider.
+2. Try it: `ceiba-server test-email you@example.com`. Then restart the server.
+3. Tick «Email» in «Plugins»; it brings «Notifications» with it.
+
+Each person decides in «My account» whether they get emails and in which language.
 
 ## Backups of the desktop
 

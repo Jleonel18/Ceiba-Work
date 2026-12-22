@@ -45,6 +45,9 @@ La API queda en `http://127.0.0.1:8080/api/v1` (decisión D27). Variables de ent
 | `CEIBA_SECRET_KEY`          | Clave, de al menos 32 caracteres (`openssl rand -base64 32`), que cifra los tokens de GitHub en la base (D74). Guárdala aparte de las copias y no la cambies. Un secreto en la nube. | GitHub no se puede conectar |
 | `CEIBA_GITHUB_SYNC_MINUTES` | Cada cuánto se pregunta a GitHub por cada repositorio, de 1 a 1440 minutos. | `5` |
 | `CEIBA_GITHUB_API_URL`      | API de GitHub; para un GitHub Enterprise Server, `https://<host>/api`. | `https://api.github.com` |
+| `CEIBA_SMTP_URL`            | Servidor de correo para los correos (D75): `smtps://usuario:contraseña@host`, o `smtp://…` para `STARTTLS`. Los caracteres especiales de la contraseña van codificados con `%`. Un secreto en la nube. | sin correos |
+| `CEIBA_MAIL_FROM`           | De quién vienen los correos: `Ceiba <avisos@example.com>`. Obligatoria con `CEIBA_SMTP_URL`. | ninguno |
+| `CEIBA_PUBLIC_URL`          | Dónde abre la gente Ceiba, para los enlaces de los correos: `https://ceiba.example.com`. Obligatoria con `CEIBA_SMTP_URL`. | ninguna |
 | `CEIBA_BACKUP_DIR`          | Carpeta en la que el servidor deja cada día una copia de su base (D68).                                                     | sin copias        |
 | `CEIBA_BACKUP_KEEP`         | Cuántas copias diarias se conservan.                                                                                        | `7`               |
 
@@ -217,6 +220,16 @@ Con el plugin «GitHub», cada tarea muestra las ramas, los commits y los pull r
 4. Escribe el repositorio como `dueño/nombre`, pega el token y pulsa «Conectar».
 
 Ceiba pregunta a GitHub cada 5 minutos, o al momento con «Sincronizar ahora». Cuando el token vence, la pestaña lo dice: conecta de nuevo el repositorio con otro.
+
+## Enviar correos
+
+Con el plugin «Correo», lo que alguien no ha leído en la campana en 5 minutos le llega por correo, todo junto (E15-1 a E15-3, D75). Solo en el servidor.
+
+1. Define `CEIBA_SMTP_URL`, `CEIBA_MAIL_FROM` y `CEIBA_PUBLIC_URL` con los datos de tu proveedor de correo.
+2. Pruébalo: `ceiba-server test-email tu@ejemplo.com`. Después reinicia el servidor.
+3. Marca «Correo» en «Plugins»; trae consigo «Avisos».
+
+Cada persona decide en «Mi cuenta» si recibe correos y en qué idioma.
 
 ## Copias del escritorio
 

@@ -17,3 +17,14 @@ fn notifications_are_kept_once_read_and_forgotten() {
         [id(), id(), id()],
     ));
 }
+
+#[test]
+fn what_is_not_read_in_time_is_taken_once() {
+    let id = || Id::new_v7(Timestamp::UNIX_EPOCH);
+    block_on(contract::what_is_not_read_in_time_is_taken_once(
+        &InMemoryNotificationRepository::new(),
+        [AccountId::new(id()), AccountId::new(id())],
+        OrganizationId::new(id()),
+        [id(), id(), id()],
+    ));
+}

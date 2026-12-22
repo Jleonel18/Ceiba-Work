@@ -1,7 +1,7 @@
 //! The address bar: which route a path means, and back.
 
 use ceiba_ui::Route;
-use ceiba_ui::gateway::ProjectId;
+use ceiba_ui::gateway::{IssueId, ProjectId};
 
 pub fn route(path: &str) -> Route {
     let path = path.trim_end_matches('/');
@@ -24,6 +24,12 @@ pub fn route(path: &str) -> Route {
         Some((id, "sprints")) if !id.is_empty() => Route::ProjectSprints(ProjectId(id.to_owned())),
         Some((id, "backlog")) if !id.is_empty() => Route::ProjectBacklog(ProjectId(id.to_owned())),
         Some((id, "github")) if !id.is_empty() => Route::ProjectGitHub(ProjectId(id.to_owned())),
+        Some((id, rest)) if !id.is_empty() => match rest.strip_prefix("issues/") {
+            Some(issue) if !issue.is_empty() && !issue.contains('/') => {
+                Route::Issue(ProjectId(id.to_owned()), IssueId(issue.to_owned()))
+            }
+            _ => Route::Projects,
+        },
         _ => Route::Projects,
     }
 }
@@ -43,6 +49,7 @@ pub fn path(route: &Route) -> String {
         Route::ProjectSprints(project) => format!("/projects/{}/sprints", project.0),
         Route::ProjectBacklog(project) => format!("/projects/{}/backlog", project.0),
         Route::ProjectGitHub(project) => format!("/projects/{}/github", project.0),
+        Route::Issue(project, issue) => format!("/projects/{}/issues/{}", project.0, issue.0),
     }
 }
 
@@ -144,11 +151,18 @@ mod tests {
             Route::ProjectSprints(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
             Route::ProjectBacklog(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
             Route::ProjectGitHub(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
+            Route::Issue(ProjectId("a".to_owned()), IssueId("b".to_owned())),
         ] {
             assert_eq!(super::route(&path(&route)), route);
         }
         assert_eq!(super::route("/"), Route::Projects);
-        assert_eq!(super::route("/projects/a/b"), Route::Projects);
+        for path in [
+            "/projects/a/b",
+            "/projects/a/issues",
+            "/projects/a/issues/b/c",
+        ] {
+            assert_eq!(super::route(path), Route::Projects);
+        }
     }
 
     #[test]

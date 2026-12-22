@@ -8,6 +8,7 @@ mod bell;
 mod board;
 mod ceiba;
 mod dialogs;
+mod email;
 mod entry;
 mod github;
 mod login;

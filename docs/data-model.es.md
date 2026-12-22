@@ -247,6 +247,8 @@ erDiagram
   CHANGE_EVENT ||--o{ EVENT_DELIVERY : entregado
   CHANGE_EVENT ||--o{ EVENT_FAILURE : reintento
   ACCOUNT ||--o{ NOTIFICATION : recibe
+  ACCOUNT ||--o{ EMAIL_PREFERENCE : elige
+  ORGANIZATION ||--o{ EMAIL_PREFERENCE : tiene
   ORGANIZATION ||--o| PLUGIN_CHOICE : responde
   PLUGIN_CHOICE ||--o{ CHOSEN_PLUGIN : tiene
   PLUGIN_INSTALLATION ||--o{ PROJECT_PLUGIN : habilitado
@@ -365,6 +367,13 @@ erDiagram
     string status_name
     timestamp occurred_at
     timestamp read_at
+    timestamp relay_at
+  }
+  EMAIL_PREFERENCE {
+    uuid account_id PK, FK
+    uuid organization_id PK, FK
+    boolean wanted
+    string language "es, en"
   }
   PLUGIN_CHOICE {
     uuid organization_id PK, FK
@@ -434,6 +443,7 @@ Notas:
 - `NOTIFICATION` llega con la migración `0036_notification` (E9-1, D72): una fila por persona y evento, con los nombres de ese momento. `project_id` e `issue_id` son de otros módulos, así que no son claves foráneas; eliminar una tarea borra sus filas. `status_name` solo va con `status_changed`. La migración marca como entregados a `notifications.issues` los eventos que ya había. Sus índices son `(recipient_id, organization_id, occurred_at, id)` y `(issue_id)`.
 - `ACCESS_TOKEN` llega con la migración `0037_access_token` (E1-12, D73): los tokens personales, de una cuenta en una organización. Solo se guarda el hash del token. `credential_version` es la de la cuenta al crearlo: un cambio de contraseña lo deja atrás. El servidor borra un token 90 días después de revocarse o vencer. `API_TOKEN` está previsto, para las cuentas de servicio (E1-9).
 - `GITHUB_REPOSITORY` y `GITHUB_LINK` llegan con la migración `0038_github` (E12-1, E12-2, D74), y son del plugin de GitHub. La primera es cada repositorio conectado con un proyecto, único en él por `canonical_name`, con su token cifrado y `next_sync_at`, cuándo se pregunta a GitHub la próxima vez. La segunda es lo que en él nombra una tarea, por el número de la tarea en su proyecto: una copia que GitHub puede volver a llenar, y que se borra con su repositorio. `project_id` es de otro módulo, así que no es clave foránea.
+- `EMAIL_PREFERENCE` llega con la migración `0039_email` (E15-3, D75): lo que eligió cada persona sobre los correos de una organización; sin fila, los recibe en español. La misma migración añade `NOTIFICATION.relay_at`, cuándo sale por correo lo que sigue sin leer (E15-2); queda vacío cuando ya se leyó o se envió, con su propio índice parcial.
 - `EXTERNAL_LINK` y `EXTERNAL_IDENTITY` están previstas, genéricas para cualquier plugin; GitHub guarda sus vínculos en su propia tabla (D74); los secretos de un plugin (tokens de GitHub, API key de IA) se guardan cifrados aparte, no en `settings`.
 - Índices previstos: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id)` (creado por `0030_issue_sprint`), `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`.
 

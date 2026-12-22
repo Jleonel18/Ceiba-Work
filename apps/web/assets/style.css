@@ -1631,6 +1631,24 @@ dialog .field .help {
   display: grid;
   gap: 8px;
 }
+/* what arrives by email (E15-3): the box without its own padding, and the two
+   languages side by side */
+.formcard .plugin {
+  padding: 0;
+}
+.formcard.emails {
+  margin-top: 16px;
+}
+.formcard.emails fieldset.field {
+  margin-bottom: 8px;
+}
+.formcard.emails > .help {
+  min-height: 1.5em;
+  margin: 0;
+}
+.choices.pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .choice {
   display: flex;
   gap: 12px;

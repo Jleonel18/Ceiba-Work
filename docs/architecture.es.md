@@ -89,6 +89,8 @@ crates/
     security/             hash de contraseñas con Argon2id y aleatoriedad del sistema
     blobs-fs/             adjuntos en disco
     http/                 API REST + WebSocket
+    github-api/           cliente de la API GraphQL de GitHub (D74)
+    smtp/                 cliente SMTP para los correos (D75)
   plugins/
     notifications/  mcp/  github/  ai/  email/
   ui/                     interfaz compartida (WASM)
@@ -132,7 +134,7 @@ Los plugins actúan a través de los mismos casos de uso que la interfaz, con un
 
 ### Instalación
 
-- **Fase 1 (ahora):** los plugins propios son crates compilados dentro del binario. «Instalar» es activarlos y ejecutar `install`; «desinstalar» es `uninstall` (purga de datos) y desactivarlos. Se instalan por servidor (quien opera el servidor, o el usuario en modo local) y se activan por proyecto (admin del proyecto). Hoy la organización elige los plugins que quiere, en el primer arranque o en la página «Plugins» (E11-4, D71); el primero, los avisos, vive en `crates/plugins/notifications` y lo pide todo por su puerto `Core`, que `ceiba-integration` contesta con casos de uso (D72). El segundo, `crates/plugins/mcp`, conecta un asistente de IA por MCP y está hecho igual; no tiene datos ni eventos propios (D73). El tercero, `crates/plugins/github`, pregunta a GitHub cada pocos minutos y guarda su propia copia de lo que nombra cada tarea (D74). El registro, el contrato común `Plugin` y el `install` esperan a que dos plugins repitan algo.
+- **Fase 1 (ahora):** los plugins propios son crates compilados dentro del binario. «Instalar» es activarlos y ejecutar `install`; «desinstalar» es `uninstall` (purga de datos) y desactivarlos. Se instalan por servidor (quien opera el servidor, o el usuario en modo local) y se activan por proyecto (admin del proyecto). Hoy la organización elige los plugins que quiere, en el primer arranque o en la página «Plugins» (E11-4, D71); el primero, los avisos, vive en `crates/plugins/notifications` y lo pide todo por su puerto `Core`, que `ceiba-integration` contesta con casos de uso (D72). El segundo, `crates/plugins/mcp`, conecta un asistente de IA por MCP y está hecho igual; no tiene datos ni eventos propios (D73). El tercero, `crates/plugins/github`, pregunta a GitHub cada pocos minutos y guarda su propia copia de lo que nombra cada tarea (D74). El cuarto, `crates/plugins/email`, envía por SMTP lo que no se leyó en la campana, que `notifications` ofrece a cualquier canal (D75). El registro, el contrato común `Plugin` y el `install` esperan a que dos plugins repitan algo.
 - **Fase 2 (futuro):** carga dinámica de plugins de terceros como componentes WASM, con el mismo contrato. Por eso el contrato es serializable desde el primer día.
 
 ## Automatización (cómo funciona y por qué va en el núcleo)
@@ -186,6 +188,7 @@ Propias del servidor (PostgreSQL):
 
 - Conexión con usuario de mínimos privilegios y TLS cuando la base está en otra máquina (D60).
 - Secretos de plugins cifrados en reposo con una clave que vive fuera de la base: `CEIBA_SECRET_KEY` (D74).
+- Servidor de correo por TLS, con su contraseña solo en `CEIBA_SMTP_URL`, nunca en los registros (D75).
 - Copias diarias automáticas (`CEIBA_BACKUP_DIR`) y copia manual (`ceiba-server backup`) de la base, que hace el propio servidor y se restauran con `ceiba-server restore` (E13-4, D68). El almacén de adjuntos se les unirá cuando exista (E4-6).
 
 ### Actualizar y volver atrás

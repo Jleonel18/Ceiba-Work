@@ -181,6 +181,13 @@ El tercer plugin, en `crates/plugins/github` (E12-1 a E12-3, D74). De GitHub sol
 - **`Repository`** — uno de GitHub conectado con un proyecto, por su `RepositoryName` (`dueño/nombre`). Como máximo 10 por proyecto. Guarda cuándo se sincronizó por última vez y, si falló, su `Problem`.
 - **`Link`** — un pull request, una rama o un commit que nombra una tarea por su clave. Un pull request tiene su estado, sus comprobaciones y su revisión.
 
+### email
+
+El cuarto plugin, en `crates/plugins/email` (E15-1 a E15-3, D75): los avisos que nadie leyó a tiempo en la campana, por correo.
+
+- **`News`** — uno de esos avisos, como lo cuenta un correo. **`Message`** — el correo con todos los de una persona en una organización.
+- **`Preference`** — si una persona quiere los correos de una organización y en qué idioma. Al principio sí, en español. Cambiarla no emite ningún evento de dominio: es privada de la persona.
+
 ### insights
 
 - La actividad del proyecto y el historial de la tarea son vistas del mismo flujo de `ChangeEvent`. El historial de E4-7 incluye solo `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned` y `CommentAdded`; excluye `IssueRanked`, las preferencias `IssueWatched`/`IssueUnwatched` y `IssueDeleted` (una tarea eliminada no se ve).
