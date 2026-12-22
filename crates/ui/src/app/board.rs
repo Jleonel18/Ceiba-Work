@@ -256,6 +256,10 @@ impl App {
     }
 
     pub(super) fn waited(&mut self, ticket: Ticket) -> Vec<Command> {
+        if self.bell.waiting == Some(ticket) {
+            self.bell.waiting = None;
+            return self.load_bell();
+        }
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };

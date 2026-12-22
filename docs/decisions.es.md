@@ -1395,6 +1395,24 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Comprobado a mano (2026-12-22):** la ventana del escritorio en Linux, en una pantalla virtual: las preguntas, el primer arranque, y la elección en su sitio al abrirlo otra vez. No en macOS ni en Windows.
 - **Descartado:** una variable del servidor o una pregunta en la terminal, que quien usa el escritorio nunca ve; preguntar por los plugins después de entrar, cuando interrumpe; esconder los que no están construidos, porque saber cuáles se quieren ayuda a decidir cuál construir primero.
 
+## D72 · El plugin de avisos (E9-1, E9-2)
+
+- **Decisión (2026-12-22):** el primer plugin está hecho. A quien asignan, mencionan u observa una tarea le sale en una campana arriba de cada pantalla, con cuántos avisos tiene sin leer. Pulsar uno lo marca como leído y abre su tarea; «Marcar todos como leídos» lo hace de una vez.
+- **Cuatro motivos:** te asignaron, te mencionaron, alguien comentó o cambió el estado. Los dos últimos llegan a quien observa la tarea y a su asignado. Los adjuntos serán el quinto, cuando existan (E4-6).
+- **Como mucho uno por persona y evento:** una mención gana a un comentario o a una asignación. A nadie se le avisa de lo que hace, ni de un proyecto que no puede ver; se comprueba al hacer el aviso y otra vez al mostrarlo. Una asignación ya deshecha cuando se entrega no avisa a nadie.
+- **Observar solo:** crear una tarea, recibirla o comentarla hace que uno la observe, solo donde el plugin está activo. Se puede dejar de observar, pero la siguiente de esas tres cosas hace observarla otra vez. Una mención avisa, pero no hace observar.
+- **Menciones:** `@usuario` en un comentario, o en la descripción al crear la tarea, sin distinguir mayúsculas, como mucho 50 en un texto. Editar después la descripción no avisa: su evento no dice cuál era el texto (D45).
+- **Con el interruptor de D71:** funciona para la organización que lo tiene marcado en «Plugins», desde ese momento. Desmarcarlo oculta la campana y deja de hacer avisos; los que había se guardan y vuelven si se marca otra vez. En el escritorio no hay campana.
+- **Cómo está hecho:** un crate propio, `crates/plugins/notifications`, que solo conoce el kernel. Todo lo que pide a Ceiba pasa por un puerto, `Core`, cuyo adaptador en `ceiba-integration` llama a casos de uso con los permisos de la persona, nunca a repositorios. El registro, el trait `Plugin` y el `install` del diseño esperan a que un segundo plugin muestre qué deben tener en común; hoy «instalar» es su migración.
+- **Cómo llega:** un suscriptor nuevo, `notifications.issues`, sobre el registro de eventos (D29). Si falla se reintenta sin repetir avisos, y no retrasa a los demás.
+- **La campana pregunta:** al iniciar sesión, al abrirla, al marcar y cada minuto. El tiempo real (WebSocket) puede sustituir al minuto sin tocar nada más. Si no se puede preguntar, se queda lo que se veía.
+- **Qué se guarda:** el título y el nombre de la persona son los de ese momento; la clave se compone con la actual del proyecto. La campana muestra los 50 últimos y cuenta entre ellos. Eliminar una tarea borra sus avisos.
+- **Una excepción a «todo cambio de estado emite un evento»:** un aviso sale de un evento ya guardado, y leerlo es privado de una persona, así que ninguno de los dos emite otro.
+- **API:** `GET …/organizations/{organización}/notifications`, con `on` para decir si hay campana, y `POST …/notifications/read` con hasta 50 `ids` (`notifications_too_many`). Los identificadores de otra persona se ignoran.
+- **Migración `0036_notification`:** crea `notification` y marca como entregado lo que pasó antes, para que nadie encuentre la campana llena de cosas viejas. Deshacerla pierde los avisos.
+- **Escenarios y pruebas:** `E9-1-recibir-avisos.feature` y `E9-2-campana.feature` (plugin), `E9-2-api-de-avisos.feature`, `E9-2-campana.feature` (interfaz), el contrato del repositorio en memoria y en los dos motores, y el recorrido en navegador `avisos.js`.
+- **Descartado:** una campana siempre presente, que quien trabaja solo no necesita (D69); avisar a todos los miembros del proyecto, que acaba en que nadie los lee; elegir motivo por motivo, hasta que alguien lo eche en falta.
+
 ## Sin decidir
 
 - Gramática del JQL y sus palabras clave en español.

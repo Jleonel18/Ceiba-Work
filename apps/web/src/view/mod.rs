@@ -3,6 +3,7 @@
 
 mod account;
 mod backlog;
+mod bell;
 mod board;
 mod ceiba;
 mod dialogs;
@@ -183,6 +184,7 @@ pub fn TopBar() -> impl IntoView {
                 })}
             </nav>
             <div class="user">
+                <bell::BellButton/>
                 <LanguageSwitch/>
                 <button
                     class="who"

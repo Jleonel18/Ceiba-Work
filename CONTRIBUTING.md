@@ -129,6 +129,7 @@ node apps/web/smoke/local.js <folder for the screenshots>
 | `board.js`   | The board: columns, dragged cards, sprints (E5-1, E5-4, E6-1).                                                                                            |
 | `sprints.js` | Planning, starting and closing a sprint, with the reaction that moves what is pending (E6-2, E6-3).                                                       |
 | `backlog.js` | Ordering the backlog (E6-4).                                                                                                                              |
+| `avisos.js`  | The notifications plugin: the bell, its menu and opening the issue, on desktop and phone (E9-1, E9-2).                                                    |
 
 `mvp.js` also walks the MVP with the interface and the API deployed apart, each on its own origin (D59): start them with `docker compose --profile split up -d --build` and run it with `CEIBA_SMOKE_BASE=http://localhost:8081`.
 

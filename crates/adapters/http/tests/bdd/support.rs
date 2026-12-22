@@ -8,7 +8,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use ceiba_http::{
-    IdentityPorts, IssuePorts, PlanningPorts, PluginPorts, ProjectPorts, WorkflowPorts,
+    IdentityPorts, IssuePorts, NotificationPorts, PlanningPorts, PluginPorts, ProjectPorts,
+    WorkflowPorts,
 };
 use ceiba_identity::application::ports::{
     AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SecurityError, StorageError,
@@ -23,9 +24,10 @@ use ceiba_identity::testing::{
     InMemoryPasswordResetRepository, InMemorySessionRepository,
 };
 use ceiba_integration::{
-    IdentityOrganizationAccess, IssuesStatusRetirement, PlanningSprints, ProjectsIssueAccess,
-    ProjectsPlanningAccess, ProjectsWorkflowAccess, SprintClosedReaction, WorkflowDoneStatuses,
-    WorkflowInitialStatus, WorkflowStatuses,
+    IdentityOrganizationAccess, IssueNotificationsReaction, IssuesStatusRetirement,
+    NotificationsCore, PlanningSprints, ProjectsIssueAccess, ProjectsPlanningAccess,
+    ProjectsWorkflowAccess, SprintClosedReaction, WorkflowDoneStatuses, WorkflowInitialStatus,
+    WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, StorageError as IssueStorageError,
@@ -33,6 +35,7 @@ use ceiba_issues::application::ports::{
 use ceiba_issues::domain::IssueEvent;
 use ceiba_issues::testing::InMemoryIssueRepository;
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
+use ceiba_notifications::testing::InMemoryNotificationRepository;
 use ceiba_planning::testing::InMemorySprintRepository;
 use ceiba_plugins::testing::InMemoryPluginChoiceRepository;
 use ceiba_projects::application::ports::{
@@ -190,16 +193,36 @@ impl WorkflowEventPublisher for RecordingWorkflowEvents {
     }
 }
 
-/// Remembers every published event of issues.
-#[derive(Debug, Default)]
-pub struct RecordingIssueEvents {
-    published: Mutex<Vec<IssueEvent>>,
+/// Delivers each event of issues to the notifications plugin at once, as
+/// the delivery of the server does an instant later (D29, D72).
+#[derive(Debug)]
+pub struct NotifyAtOnce {
+    reaction: IssueNotificationsReaction<InMemoryNotificationRepository, TestCore, NewIds>,
 }
 
-impl IssueEventPublisher for RecordingIssueEvents {
+/// What the plugin asks of the modules: the bridge of `ceiba-integration`
+/// over the same in-memory repositories as the API.
+pub type TestCore = NotificationsCore<
+    InMemoryAccountRepository,
+    InMemoryOrganizationRepository,
+    InMemoryProjectRepository,
+    TestAccess,
+    InMemoryIssueRepository,
+    InMemoryPluginChoiceRepository,
+    TellsNobody,
+    FixedClock,
+    NewIds,
+>;
+
+impl IssueEventPublisher for NotifyAtOnce {
     async fn publish(&self, event: IssueEvent) -> Result<(), IssueStorageError> {
-        self.published.lock().unwrap().push(event);
-        Ok(())
+        use ceiba_kernel::EventHandler as _;
+        self.reaction
+            .handle(&event)
+            .await
+            .map_err(|error| IssueStorageError {
+                message: error.message,
+            })
     }
 }
 
@@ -460,7 +483,9 @@ pub struct TestPorts {
     pub workflow_status: TestWorkflowStatus,
     pub issue_sprints: TestIssueSprints,
     pub planning_events: DeliverAtOnce,
-    pub issue_events: RecordingIssueEvents,
+    pub issue_events: NotifyAtOnce,
+    pub notifications: InMemoryNotificationRepository,
+    pub notifications_core: TestCore,
     pub sprints: InMemorySprintRepository,
     pub planning_access: TestPlanningAccess,
     pub plugin_choices: InMemoryPluginChoiceRepository,
@@ -494,6 +519,22 @@ impl Default for TestPorts {
                 NewIds,
             ),
         };
+        let plugin_choices = InMemoryPluginChoiceRepository::new();
+        let notifications = InMemoryNotificationRepository::new();
+        let core = || TestCore {
+            accounts: accounts.inner.clone(),
+            organizations: organizations.clone(),
+            access: issue_access.clone(),
+            issues: issues.clone(),
+            choices: plugin_choices.clone(),
+            events: TellsNobody,
+            clock: clock.clone(),
+            ids: NewIds,
+        };
+        let issue_events = NotifyAtOnce {
+            reaction: IssueNotificationsReaction::new(notifications.clone(), core(), NewIds),
+        };
+        let notifications_core = core();
         Self {
             accounts,
             organizations,
@@ -521,10 +562,12 @@ impl Default for TestPorts {
             workflow_status,
             issue_sprints,
             planning_events,
-            issue_events: RecordingIssueEvents::default(),
+            issue_events,
+            notifications_core,
+            notifications,
             sprints,
             planning_access,
-            plugin_choices: InMemoryPluginChoiceRepository::new(),
+            plugin_choices,
             write_budget: InMemoryWriteBudget::new(),
             health: InMemoryStorageHealth::default(),
         }
@@ -637,7 +680,7 @@ impl IssuePorts for TestPorts {
     type InitialStatus = TestInitialStatus;
     type WorkflowStatus = TestWorkflowStatus;
     type IssueSprints = TestIssueSprints;
-    type IssueEvents = RecordingIssueEvents;
+    type IssueEvents = NotifyAtOnce;
 
     fn issues(&self) -> &Self::Issues {
         &self.issues
@@ -684,5 +727,17 @@ impl PluginPorts for TestPorts {
     }
     fn plugin_access(&self) -> &Self::PluginAccess {
         &self.access
+    }
+}
+
+impl NotificationPorts for TestPorts {
+    type Notifications = InMemoryNotificationRepository;
+    type NotificationsCore = TestCore;
+
+    fn notifications(&self) -> &Self::Notifications {
+        &self.notifications
+    }
+    fn notifications_core(&self) -> &Self::NotificationsCore {
+        &self.notifications_core
     }
 }

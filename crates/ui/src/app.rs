@@ -1,6 +1,7 @@
 //! The whole interface as one state machine.
 
 mod account;
+mod bell;
 mod board;
 mod details;
 mod entry;
@@ -13,13 +14,14 @@ mod sprints;
 use crate::gateway::{
     AccountId, BoardIssue, Failure, GatewayError, IssueComment, IssueEdit, IssueHistoryPage,
     IssueId, IssueType, IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccount,
-    NewIssue, NewOrganization, NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId,
-    OrganizationMember, Placement, PluginChoice, PluginInfo, Priority, ProjectEdit, ProjectId,
-    ProjectMembership, ProjectRole, ProjectSummary, RequestId, ServerInfo, SessionId, SessionInfo,
-    Sprint, SprintEdit, StatusGroup, StatusId, Workflow, WorkflowChange, WorkspaceUse,
+    NewIssue, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
+    OrganizationId, OrganizationMember, Placement, PluginChoice, PluginInfo, Priority, ProjectEdit,
+    ProjectId, ProjectMembership, ProjectRole, ProjectSummary, RequestId, ServerInfo, SessionId,
+    SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId, Workflow, WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
+use crate::screens::bell::Bell;
 use crate::screens::board::{BoardScope, IssuePanelTab};
 use crate::screens::create::{CreateDialog, CreateNotice, KeyError, NameError, suggest_key};
 use crate::screens::entry::{EntryField, EntryForm, EntryKind, EntryNotice};
@@ -307,6 +309,13 @@ pub enum Msg {
         Result<(Vec<PluginInfo>, PluginChoice), GatewayError>,
     ),
     PluginsSaved(Ticket, Result<PluginChoice, GatewayError>),
+    /// The person looks at the bell (E9-2).
+    BellOpened,
+    BellLoaded(Ticket, Result<Option<Vec<Notification>>, GatewayError>),
+    /// Goes to the issue of a notification, and marks it as read.
+    NotificationPressed(String),
+    MarkAllReadPressed,
+    NotificationsRead(Ticket, Result<(), GatewayError>),
     Registered(Ticket, Result<(), GatewayError>),
     PasswordReset(Ticket, Result<(), GatewayError>),
     LoggedOut(Ticket, Result<(), GatewayError>),
@@ -390,6 +399,7 @@ impl Msg {
             Self::Navigate(_)
                 | Self::OpenPressed(_)
                 | Self::BackToLastOpenedPressed
+                | Self::NotificationPressed(_)
                 | Self::Created(_, Ok(_))
         )
     }
@@ -404,6 +414,8 @@ pub enum Command {
     LoadCatalogue(Ticket),
     LoadPlugins(Ticket, OrganizationId),
     SavePlugins(Ticket, OrganizationId, PluginChoice),
+    LoadBell(Ticket, OrganizationId),
+    MarkNotificationsRead(Ticket, OrganizationId, Vec<String>),
     Register(Ticket, NewAccount),
     CompletePasswordReset {
         ticket: Ticket,
@@ -570,6 +582,9 @@ pub struct App {
     sent_sprint_starts: Vec<(Ticket, ProjectId)>,
     /// The closes of a sprint on their way, and their project (E6-3).
     sent_sprint_closes: Vec<(Ticket, ProjectId)>,
+    bell: Bell,
+    /// The issue of the notification pressed, until its board has it (E9-2).
+    issue_to_open: Option<IssueId>,
 }
 
 impl App {
@@ -612,6 +627,8 @@ impl App {
             sent_sprints: Vec::new(),
             sent_sprint_starts: Vec::new(),
             sent_sprint_closes: Vec::new(),
+            bell: Bell::default(),
+            issue_to_open: None,
         };
         (app, vec![Command::LoadServer])
     }
@@ -749,6 +766,7 @@ impl App {
                 let route = self.allowed(route);
                 self.sign_out_failed = false;
                 self.answers_not_saved = false;
+                self.issue_to_open = None;
                 if let Some(commands) = self.switch_tab(&route) {
                     self.route = route;
                     return commands;
@@ -779,6 +797,11 @@ impl App {
             Msg::CatalogueLoaded(ticket, answer) => self.catalogue_loaded(ticket, answer),
             Msg::PluginsLoaded(ticket, answer) => self.plugins_loaded(ticket, answer),
             Msg::PluginsSaved(ticket, answer) => self.plugins_saved(ticket, answer),
+            Msg::BellOpened => self.load_bell(),
+            Msg::BellLoaded(ticket, answer) => self.bell_loaded(ticket, answer),
+            Msg::NotificationPressed(id) => self.notification_pressed(&id),
+            Msg::MarkAllReadPressed => self.mark_all_read(),
+            Msg::NotificationsRead(ticket, answer) => self.notifications_read(ticket, answer),
             Msg::PasswordReset(ticket, answer) => self.password_reset(ticket, answer),
             Msg::LogOutPressed => self.log_out(),
             Msg::LoggedOut(ticket, answer) => self.signed_out(ticket, answer),
@@ -1520,6 +1543,9 @@ impl App {
         if self.mode.is_none() {
             commands.push(Command::LoadServer);
         }
+        self.bell = Bell::default();
+        self.issue_to_open = None;
+        commands.extend(self.load_bell());
         commands
     }
 

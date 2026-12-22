@@ -29,6 +29,7 @@ use ceiba_issues::domain::{
 use ceiba_issues::testing::issue_repository_contract as issue_contract;
 use ceiba_kernel::testing::write_budget_contract;
 use ceiba_kernel::{Id, StorageHealth, Timestamp};
+use ceiba_notifications::testing::notification_repository_contract as notification_contract;
 use ceiba_planning::testing::sprint_repository_contract as sprint_contract;
 use ceiba_plugins::testing::plugin_choice_repository_contract as plugin_contract;
 use ceiba_projects::domain as projects;
@@ -4177,5 +4178,29 @@ async fn plugin_choices_are_saved_one_after_the_other() {
     let mut expected = expected;
     expected.sort();
     assert_eq!(stored, expected);
+    database.drop().await;
+}
+
+// The notifications (E9-1).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notifications_are_kept_once_read_and_forgotten() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let (organization, account) = database.organization_with_member()().await;
+    // Three stored events, for the notifications to tell.
+    let events = plugin_contract::three_events(
+        &database.storage.plugin_choices(),
+        ceiba_plugins::domain::OrganizationId::new(organization.as_id()),
+    )
+    .await;
+    notification_contract::notifications_are_kept_once_read_and_forgotten(
+        &database.storage.notifications(),
+        ceiba_notifications::domain::AccountId::new(account.as_id()),
+        ceiba_notifications::domain::OrganizationId::new(organization.as_id()),
+        events,
+    )
+    .await;
     database.drop().await;
 }

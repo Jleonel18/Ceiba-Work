@@ -227,6 +227,31 @@ pub struct PluginChoice {
     pub revision: u32,
 }
 
+/// Why someone is notified (E9-1, D72).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotificationReason {
+    Assigned,
+    Mentioned,
+    Commented,
+    /// The name of the status the issue went to.
+    StatusChanged(String),
+}
+
+/// A notification of the person signed in (E9-1, D72).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notification {
+    pub id: String,
+    pub reason: NotificationReason,
+    /// Who did it, as they were called then.
+    pub actor: String,
+    pub project: ProjectId,
+    pub issue: IssueId,
+    pub issue_key: String,
+    pub issue_title: String,
+    pub occurred_at: String,
+    pub read: bool,
+}
+
 /// An account that joins with the team code (E1-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewAccount {
@@ -773,6 +798,20 @@ pub trait Gateway {
         organization: &OrganizationId,
         choice: &PluginChoice,
     ) -> Result<PluginChoice, GatewayError>;
+
+    /// `GET /organizations/{org}/notifications` (E9-2): the latest ones of
+    /// the person, newest first; none at all without the plugin.
+    async fn notifications(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Option<Vec<Notification>>, GatewayError>;
+
+    /// `POST /organizations/{org}/notifications/read` (E9-2).
+    async fn mark_notifications_read(
+        &self,
+        organization: &OrganizationId,
+        notifications: &[String],
+    ) -> Result<(), GatewayError>;
 
     /// `POST /accounts` (E1-2). It creates no session.
     async fn register(&self, account: &NewAccount) -> Result<(), GatewayError>;

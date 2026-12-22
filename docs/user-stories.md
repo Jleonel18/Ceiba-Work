@@ -33,7 +33,7 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S9 · What daily use needs** (D68): E2-3, E2-4 and E13-4 (done): change and delete a project, daily backups that can be restored, and HTTPS with a server that starts again by itself. The desktop has its own backups (D70).
 
-**S10 · Plugins, little by little** (D71): E11-4 (done): the questions to begin and the page «Plugins». Then the plugins one by one, starting with notifications (E9).
+**S10 · Plugins, little by little** (D71): E11-4 (done): the questions to begin and the page «Plugins». E9-1 and E9-2 (done): the notifications plugin (D72); telling about attachments comes with them (E4-6). Then the rest of the plugins, one by one.
 
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
@@ -132,8 +132,8 @@ They will be the first plugin, together with the least of E11 (D69).
 
 | ID   | Sprint | Story                                                                                                                                                       | Done |
 | ---- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| E9-1 | —      | As a **member**, I want a notification when I am assigned, mentioned or commented on, or when the status changes or something is attached on what I follow. |      |
-| E9-2 | —      | As a **user**, I want to see the bell with unread notifications and mark them as read.                                                                      |      |
+| E9-1 | S10    | As a **member**, I want a notification when I am assigned, mentioned or commented on, or when the status changes or something is attached on what I follow. | ✅   |
+| E9-2 | S10    | As a **user**, I want to see the bell with unread notifications and mark them as read.                                                                      | ✅   |
 
 ### E10 · Reports and activity
 

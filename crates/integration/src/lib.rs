@@ -29,8 +29,13 @@
 //! - [`SprintClosedReaction`] is the subscriber [`SPRINT_CLOSED`]: it moves
 //!   the unfinished issues of a closed sprint, telling them by the done
 //!   statuses that [`WorkflowDoneStatuses`] asks workflow (D56).
+//! - [`NotificationsCore`] is all that the notifications plugin asks of the
+//!   modules, and [`IssueNotificationsReaction`] the subscriber
+//!   [`ISSUE_NOTIFICATIONS`]: it tells the plugin what happens to the
+//!   issues (D72).
 
 mod issues;
+mod notifications;
 mod planning;
 mod plugins;
 mod workflow;
@@ -39,6 +44,7 @@ pub use issues::{
     IssuesStatusRetirement, PROJECT_WRITERS, ProjectWritersReaction, ProjectsIssueAccess,
     WorkflowInitialStatus, WorkflowStatuses,
 };
+pub use notifications::{ISSUE_NOTIFICATIONS, IssueNotificationsReaction, NotificationsCore};
 pub use planning::{
     PlanningSprints, ProjectsPlanningAccess, SPRINT_CLOSED, SprintClosedReaction,
     WorkflowDoneStatuses,

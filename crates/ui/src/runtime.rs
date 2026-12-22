@@ -37,6 +37,13 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::SavePlugins(ticket, organization, choice) => {
             Msg::PluginsSaved(ticket, gateway.choose_plugins(&organization, &choice).await)
         }
+        Command::LoadBell(ticket, organization) => {
+            Msg::BellLoaded(ticket, gateway.notifications(&organization).await)
+        }
+        Command::MarkNotificationsRead(ticket, organization, ids) => Msg::NotificationsRead(
+            ticket,
+            gateway.mark_notifications_read(&organization, &ids).await,
+        ),
         Command::Register(ticket, account) => {
             Msg::Registered(ticket, gateway.register(&account).await)
         }

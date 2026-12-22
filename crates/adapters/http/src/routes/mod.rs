@@ -16,6 +16,7 @@ mod issues;
 mod me;
 mod members;
 mod metrics;
+mod notifications;
 mod organizations;
 mod password_resets;
 mod plugins;
@@ -43,7 +44,7 @@ use crate::json::MAX_BODY_BYTES;
 use crate::metrics::HttpMetrics;
 use crate::observe;
 use crate::origin;
-use crate::ports::{IdentityPorts, IssuePorts, PlanningPorts, PluginPorts};
+use crate::ports::{IdentityPorts, IssuePorts, NotificationPorts, PlanningPorts};
 use crate::state::AppState;
 use crate::throttle::{self, ClientAddresses, PasswordChecks};
 
@@ -74,7 +75,7 @@ pub const API_PREFIX: &str = "/api/v1";
 /// session and those only of the server are left out, so they answer 404
 /// like any unknown path, and `POST /workspace` is added. With nobody to
 /// sign in, there is no budget per client address either.
-pub fn router<P: PluginPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
+pub fn router<P: NotificationPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
     let config = Arc::new(config);
     let metrics = Arc::new(HttpMetrics::new());
     let state = AppState {
@@ -205,12 +206,20 @@ fn server_only<P: PlanningPorts>() -> Router<AppState<P>> {
 
 /// The routes that act as an account ([`crate::session::Actor`]): the one
 /// of the session on a server, the local account in local mode.
-fn with_actor<P: PluginPorts>() -> Router<AppState<P>> {
+fn with_actor<P: NotificationPorts>() -> Router<AppState<P>> {
     Router::new()
         .route("/me", get(me::show::<P>))
         .route(
             "/organizations/{org}/plugins",
             get(plugins::show::<P>).put(plugins::choose::<P>),
+        )
+        .route(
+            "/organizations/{org}/notifications",
+            get(notifications::show::<P>),
+        )
+        .route(
+            "/organizations/{org}/notifications/read",
+            post(notifications::mark_read::<P>),
         )
         .route(
             "/organizations/{org}/projects",

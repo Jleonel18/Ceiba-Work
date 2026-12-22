@@ -309,7 +309,8 @@ impl App {
                 page.picker.chosen.clone_from(&choice.chosen);
                 page.saved = choice;
                 page.notice = Some(PluginsNotice::Saved);
-                Vec::new()
+                // The bell comes or goes with its plugin (E9-2).
+                self.load_bell()
             }
             Err(error) if error.code() == Some("changed_meanwhile") => {
                 page.notice = Some(PluginsNotice::ChangedMeanwhile);

@@ -18,7 +18,8 @@ Característica: Comentar una tarea
   Comentar no sube la revisión de la tarea ni cambia su última
   actualización: una edición abierta antes sigue valiendo (D45).
 
-  El MVP no tiene menciones (D23), ni comentarios editables o borrables.
+  Las menciones las lee el plugin de avisos (D72). No hay comentarios
+  editables o borrables.
   Listar los comentarios los devuelve del más viejo al más nuevo.
 
   Antecedentes:
@@ -37,9 +38,8 @@ Característica: Comentar una tarea
     Cuando "luis" comenta en la tarea "PC-1" con el texto "**Negrita** y `código`"
     Entonces la tarea "PC-1" tiene un comentario de "luis" con el texto "**Negrita** y `código`"
 
-  Escenario: Las menciones se guardan como texto en el MVP
-    # Las menciones llegan con los avisos (E9, D23): aquí no se resuelven
-    # ni avisan a nadie.
+  Escenario: Las menciones se guardan como texto
+    # Quien las resuelve y avisa es el plugin de avisos (E9-1, D72).
     Cuando "luis" comenta en la tarea "PC-1" con el texto "@sara revísalo"
     Entonces la tarea "PC-1" tiene un comentario de "luis" con el texto "@sara revísalo"
 

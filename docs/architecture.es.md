@@ -132,7 +132,7 @@ Los plugins actúan a través de los mismos casos de uso que la interfaz, con un
 
 ### Instalación
 
-- **Fase 1 (ahora):** los plugins propios son crates compilados dentro del binario. «Instalar» es activarlos y ejecutar `install`; «desinstalar» es `uninstall` (purga de datos) y desactivarlos. Se instalan por servidor (quien opera el servidor, o el usuario en modo local) y se activan por proyecto (admin del proyecto). Hoy la organización elige los plugins que quiere, en el primer arranque o en la página «Plugins» (E11-4, D71); los plugins y su `install` llegan con el primero, los avisos (D69).
+- **Fase 1 (ahora):** los plugins propios son crates compilados dentro del binario. «Instalar» es activarlos y ejecutar `install`; «desinstalar» es `uninstall` (purga de datos) y desactivarlos. Se instalan por servidor (quien opera el servidor, o el usuario en modo local) y se activan por proyecto (admin del proyecto). Hoy la organización elige los plugins que quiere, en el primer arranque o en la página «Plugins» (E11-4, D71); el primero, los avisos, vive en `crates/plugins/notifications` y lo pide todo por su puerto `Core`, que `ceiba-integration` contesta con casos de uso (D72). El registro, el contrato común `Plugin` y el `install` llegan con el segundo.
 - **Fase 2 (futuro):** carga dinámica de plugins de terceros como componentes WASM, con el mismo contrato. Por eso el contrato es serializable desde el primer día.
 
 ## Automatización (cómo funciona y por qué va en el núcleo)

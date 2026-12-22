@@ -663,8 +663,8 @@ pub(crate) fn sprint_event_row(event: &SprintEvent) -> EventRow {
     }
 }
 
-/// Decodes the issue events that can appear in its history (D50). Other
-/// issue events are intentionally not history entries.
+/// Decodes the issue events that someone reads: those of the history (D50)
+/// and `IssueDeleted`, for the notifications (E9-1).
 pub(crate) fn decode_issue_event(
     kind: &str,
     event_id: &str,
@@ -697,6 +697,14 @@ pub(crate) fn decode_issue_event(
             text.parse()
                 .map_err(|_| issue_storage_error(format!("stored {what} {text:?} is not a UUID")))
         };
+    let number = || {
+        payload
+            .get("number")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|number| u32::try_from(number).ok())
+            .and_then(IssueNumber::new)
+            .ok_or_else(|| issue_storage_error("stored issue event number is invalid"))
+    };
     let event_id = id(event_id, "issue event id")?;
     let organization_id = OrganizationId::new(id(string("organization_id")?, "organization id")?);
     let project_id = ProjectId::new(id(string("project_id")?, "project id")?);
@@ -705,12 +713,7 @@ pub(crate) fn decode_issue_event(
 
     match kind {
         "IssueCreated" => {
-            let number = payload
-                .get("number")
-                .and_then(serde_json::Value::as_u64)
-                .and_then(|number| u32::try_from(number).ok())
-                .and_then(IssueNumber::new)
-                .ok_or_else(|| issue_storage_error("stored issue event number is invalid"))?;
+            let number = number()?;
             let key = string("key")?;
             let (project_key, key_number) = key.rsplit_once('-').ok_or_else(|| {
                 issue_storage_error(format!("stored issue event key {key:?} is invalid"))
@@ -848,8 +851,25 @@ pub(crate) fn decode_issue_event(
             account_id,
             occurred_at,
         }),
+        "IssueDeleted" => {
+            let title = string("title")?;
+            Ok(IssueEvent::IssueDeleted {
+                event_id,
+                organization_id,
+                project_id,
+                issue_id,
+                number: number()?,
+                title: IssueTitle::new(title).map_err(|violation| {
+                    issue_storage_error(format!(
+                        "stored issue event title {title:?} is invalid: {violation:?}"
+                    ))
+                })?,
+                account_id,
+                occurred_at,
+            })
+        }
         other => Err(issue_storage_error(format!(
-            "stored issue event kind {other:?} is not part of history"
+            "stored issue event kind {other:?} is not read"
         ))),
     }
 }
@@ -1035,7 +1055,22 @@ mod tests {
         }
 
         #[test]
-        fn a_kind_outside_the_history_is_not_decoded() {
+        fn a_deletion_is_decoded_for_the_notifications() {
+            let event = IssueEvent::IssueDeleted {
+                event_id: new_id(),
+                organization_id: OrganizationId::new(new_id()),
+                project_id: ProjectId::new(new_id()),
+                issue_id: IssueId::new(new_id()),
+                number: IssueNumber::FIRST,
+                title: IssueTitle::new("Pagar").unwrap(),
+                account_id: AccountId::new(new_id()),
+                occurred_at: now(),
+            };
+            assert_eq!(round_trip(event.clone()), event);
+        }
+
+        #[test]
+        fn a_kind_nobody_reads_is_not_decoded() {
             let event = IssueEvent::IssueWatched {
                 event_id: new_id(),
                 organization_id: OrganizationId::new(new_id()),

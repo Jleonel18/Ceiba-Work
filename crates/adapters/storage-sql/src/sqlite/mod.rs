@@ -7,6 +7,7 @@ mod health;
 mod issue;
 mod known_device;
 mod login_attempt;
+mod notifications;
 mod organization;
 mod password_reset;
 mod plugins;
@@ -31,6 +32,7 @@ pub use health::SqliteStorageHealth;
 pub use issue::SqliteIssueRepository;
 pub use known_device::SqliteKnownDeviceRepository;
 pub use login_attempt::SqliteLoginAttemptRepository;
+pub use notifications::SqliteNotificationRepository;
 pub use organization::SqliteOrganizationRepository;
 pub use password_reset::SqlitePasswordResetRepository;
 pub use plugins::SqlitePluginChoiceRepository;
@@ -106,6 +108,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
     (
         35,
         include_str!("../../rollbacks/sqlite/0035_plugin_choice.sql"),
+    ),
+    (
+        36,
+        include_str!("../../rollbacks/sqlite/0036_notification.sql"),
     ),
 ];
 
@@ -355,6 +361,11 @@ impl SqliteStorage {
     /// What each organization uses Ceiba for and its plugins (E11-4).
     pub fn plugin_choices(&self) -> SqlitePluginChoiceRepository {
         SqlitePluginChoiceRepository::new(self.pool.clone())
+    }
+
+    /// The notifications of the bell (E9-1).
+    pub fn notifications(&self) -> SqliteNotificationRepository {
+        SqliteNotificationRepository::new(self.pool.clone())
     }
 
     pub fn sessions(&self) -> SqliteSessionRepository {

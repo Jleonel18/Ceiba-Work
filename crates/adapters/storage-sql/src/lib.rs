@@ -20,6 +20,8 @@ mod known_device_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod login_attempt_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod notification_row;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod organization_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod password_reset_row;

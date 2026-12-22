@@ -58,3 +58,28 @@ pub async fn choices_are_saved_one_after_the_other<R: PluginChoiceRepository>(
     assert_eq!(choices.find(organization).await.unwrap(), Some(second));
     vec![chosen.event_id, changed.event_id]
 }
+
+/// Stores three choices, one after the other, and answers the identifiers
+/// of their events: for the tests of what refers to a stored event.
+pub async fn three_events<R: PluginChoiceRepository>(
+    choices: &R,
+    organization: OrganizationId,
+) -> [Id; 3] {
+    let id = || Id::new_v7(Timestamp::UNIX_EPOCH);
+    let account = AccountId::new(id());
+    let wanted = |plugins: &[Plugin]| {
+        Selection::new(WorkspaceUse::Personal, plugins.iter().copied()).unwrap()
+    };
+    let now = Timestamp::UNIX_EPOCH;
+    let (mut choice, first) = PluginChoice::first(organization, wanted(&[]), account, id(), now);
+    choices.save(&choice, &first).await.unwrap();
+    let mut events = [first.event_id; 3];
+    let rest = [wanted(&[Plugin::Ai]), wanted(&[Plugin::GitHub])];
+    for (event, selection) in events.iter_mut().skip(1).zip(rest) {
+        let (next, changed) = choice.change(selection, account, id(), now).unwrap();
+        choices.save(&next, &changed).await.unwrap();
+        choice = next;
+        *event = changed.event_id;
+    }
+    events
+}

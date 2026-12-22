@@ -76,3 +76,12 @@ pub(crate) fn plugin_storage_error(
         message: error.to_string(),
     }
 }
+
+/// The same, for the ports of the notifications plugin.
+pub(crate) fn notification_storage_error(
+    error: impl Display,
+) -> ceiba_notifications::application::ports::StorageError {
+    ceiba_notifications::application::ports::StorageError {
+        message: error.to_string(),
+    }
+}
