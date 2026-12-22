@@ -129,6 +129,7 @@ node apps/web/smoke/local.js <carpeta para las capturas>
 | `board.js`   | El tablero: columnas, tarjetas arrastradas, sprints (E5-1, E5-4, E6-1).                                                                         |
 | `sprints.js` | Planificar, iniciar y cerrar un sprint, con la reacción que mueve lo pendiente (E6-2, E6-3).                                                    |
 | `backlog.js` | Ordenar el backlog (E6-4).                                                                                                                      |
+| `avisos.js`  | El plugin de avisos: la campana, su menú y abrir la tarea, en computadora y teléfono (E9-1, E9-2).                                              |
 
 `mvp.js` también recorre el MVP con la interfaz y la API desplegadas por separado, cada una en su origen (D59): arráncalas con `docker compose --profile split up -d --build` y ejecútala con `CEIBA_SMOKE_BASE=http://localhost:8081`.
 

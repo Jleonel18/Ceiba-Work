@@ -342,7 +342,15 @@ erDiagram
     uuid id PK
     uuid recipient_id FK
     uuid event_id FK
-    string reason
+    uuid organization_id FK
+    uuid project_id
+    uuid issue_id
+    int issue_number
+    string issue_title
+    string actor_name
+    string reason "assigned, mentioned, commented, status_changed"
+    string status_name
+    timestamp occurred_at
     timestamp read_at
   }
   PLUGIN_CHOICE {
@@ -410,8 +418,9 @@ Notes:
 - `CHANGE_EVENT` only accepts inserts. It serves the issue history, the project activity and the reports. Besides the columns in the diagram it has `payload` (JSON), with the content of events that are not changes to a field, such as `AccountRegistered`. Since a row is never edited, its `updated_at` always matches `created_at`.
 - `EVENT_DELIVERY` says which subscriber has already reacted to which event (D29). What is pending for a subscriber is the events of the types it asks for that have no row of its own here, in the order they occurred; to find them there is an index `CHANGE_EVENT(kind, occurred_at)`. `EVENT_FAILURE` stores, for each event whose reaction failed, how many times it failed and when the next attempt is due; until then it does not count as pending. It is deleted once delivered.
 - `PLUGIN_CHOICE` and `CHOSEN_PLUGIN` arrive with the migration `0035_plugin_choice` (E11-4, D71): what the organization uses Ceiba for and the plugins it wants. `CHOSEN_PLUGIN.plugin` is a name of the catalogue in the code, which grows without a migration. An organization without a row never answered. `PLUGIN_INSTALLATION` and `PROJECT_PLUGIN` do not exist yet.
+- `NOTIFICATION` arrives with the migration `0036_notification` (E9-1, D72): one row per person and event, with the names of that moment. `project_id` and `issue_id` belong to other modules, so they are not foreign keys; deleting an issue deletes its rows. `status_name` only goes with `status_changed`. The migration marks the events there already were as delivered to `notifications.issues`. Its indexes are `(recipient_id, organization_id, occurred_at, id)` and `(issue_id)`.
 - `EXTERNAL_LINK` and `EXTERNAL_IDENTITY` are generic for any plugin; a plugin's secrets (GitHub tokens, AI API key) are stored encrypted separately, not in `settings`.
-- Planned indexes: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id)` (created by `0030_issue_sprint`), `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`, `NOTIFICATION(recipient_id, read_at)`.
+- Planned indexes: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id)` (created by `0030_issue_sprint`), `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`.
 
 ## Local mode
 

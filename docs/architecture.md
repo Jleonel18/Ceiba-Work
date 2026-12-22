@@ -132,7 +132,7 @@ Plugins act through the same use cases as the interface, with their own **actor*
 
 ### Installation
 
-- **Phase 1 (now):** first-party plugins are crates compiled into the binary. "Installing" means enabling them and running `install`; "uninstalling" means `uninstall` (data purge) and disabling them. They are installed per server (by the server operator, or by the user in local mode) and enabled per project (by the project admin). Today the organization chooses the plugins it wants, in the first launch or in the page «Plugins» (E11-4, D71); the plugins themselves and `install` come with the first one, notifications (D69).
+- **Phase 1 (now):** first-party plugins are crates compiled into the binary. "Installing" means enabling them and running `install`; "uninstalling" means `uninstall` (data purge) and disabling them. They are installed per server (by the server operator, or by the user in local mode) and enabled per project (by the project admin). Today the organization chooses the plugins it wants, in the first launch or in the page «Plugins» (E11-4, D71); the first one, notifications, lives in `crates/plugins/notifications` and asks everything through its `Core` port, which `ceiba-integration` answers with use cases (D72). The registry, the common `Plugin` contract and `install` come with the second one.
 - **Phase 2 (future):** dynamic loading of third-party plugins as WASM components, with the same contract. That is why the contract is serializable from day one.
 
 ## Automation (how it works and why it lives in the core)

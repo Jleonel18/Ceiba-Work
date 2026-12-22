@@ -1396,6 +1396,24 @@ Date of this round: November 10, 2026.
 - **Checked by hand (2026-12-22):** the window of the desktop on Linux, on a virtual screen: the questions, the first launch, and the choice still there after opening it again. Not on macOS or Windows.
 - **Discarded:** a variable of the server or a question in the terminal, which whoever uses the desktop never sees; asking for the plugins after signing in, when it interrupts; hiding those that are not built, since knowing which ones are wanted helps decide which to build first.
 
+## D72 · The notifications plugin (E9-1, E9-2)
+
+- **Decision (2026-12-22):** the first plugin is built. Whoever is assigned, mentioned or watches an issue sees it in a bell at the top of every screen, with how many are unread. Pressing one marks it as read and opens its issue; «Mark all as read» does it at once.
+- **Four reasons:** you were assigned, you were mentioned, someone commented, or the status changed. The last two reach whoever watches the issue and its assignee. Attachments will be the fifth, when they exist (E4-6).
+- **At most one per person and event:** a mention wins over a comment or an assignment. Nobody is told about what they do themselves, nor about a project they cannot see; that is checked when the notification is made and again when it is shown. An assignment already undone when it is delivered tells nobody.
+- **Watching by itself:** creating an issue, being assigned it or commenting on it makes one watch it, only where the plugin is on. One can stop watching, but the next of those three makes one watch it again. A mention tells, but does not make one watch.
+- **Mentions:** `@username` in a comment, or in the description when the issue is created, without telling upper from lower case, at most 50 in a text. Editing the description later tells nobody: its event does not say what the text was (D45).
+- **With the switch of D71:** it works for the organization that has it ticked in «Plugins», from that moment on. Unticking it hides the bell and stops new ones; what was there is kept and comes back if it is ticked again. On the desktop there is no bell.
+- **How it is built:** a crate of its own, `crates/plugins/notifications`, that knows only the kernel. Everything it asks of Ceiba goes through one port, `Core`, whose adapter in `ceiba-integration` calls use cases with the permissions of the person, never repositories. The registry, the `Plugin` trait and `install` of the design wait for a second plugin to show what they must have in common; today «installing» is its migration.
+- **How it arrives:** a new subscriber, `notifications.issues`, over the event log (D29). If it fails it is retried without repeating a notification, and does not delay the others.
+- **The bell asks:** on signing in, on opening it, on marking, and every minute. Real time (WebSocket) can replace the minute without touching anything else. If asking fails, what was shown stays.
+- **What is kept:** the title and the name of the person are those of that moment; the key is made with the current one of the project. The bell shows the latest 50 and counts among them. Deleting an issue deletes its notifications.
+- **An exception to «every state change emits an event»:** a notification comes from an event already kept, and reading it is private to one person, so neither emits another.
+- **API:** `GET …/organizations/{organization}/notifications`, with `on` to say whether there is a bell, and `POST …/notifications/read` with up to 50 `ids` (`notifications_too_many`). Identifiers of someone else are ignored.
+- **Migration `0036_notification`:** creates `notification` and marks what happened before as delivered, so nobody finds a bell full of old things. Undoing it loses the notifications.
+- **Scenarios and tests:** `E9-1-recibir-avisos.feature` and `E9-2-campana.feature` (plugin), `E9-2-api-de-avisos.feature`, `E9-2-campana.feature` (interface), the contract of the repository in memory and on both engines, and the browser walk `avisos.js`.
+- **Discarded:** a bell always present, which whoever works alone does not need (D69); telling every member of the project, which ends in nobody reading them; choosing reason by reason, until someone misses it.
+
 ## Undecided
 
 - JQL grammar and its keywords in Spanish.

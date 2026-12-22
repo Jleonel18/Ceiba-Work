@@ -342,7 +342,15 @@ erDiagram
     uuid id PK
     uuid recipient_id FK
     uuid event_id FK
-    string reason
+    uuid organization_id FK
+    uuid project_id
+    uuid issue_id
+    int issue_number
+    string issue_title
+    string actor_name
+    string reason "assigned, mentioned, commented, status_changed"
+    string status_name
+    timestamp occurred_at
     timestamp read_at
   }
   PLUGIN_CHOICE {
@@ -410,8 +418,9 @@ Notas:
 - `CHANGE_EVENT` solo admite inserciones. Sirve al historial de la tarea, a la actividad del proyecto y a los informes. Además de las columnas del diagrama lleva `payload` (JSON), con el contenido de los eventos que no son cambios de un campo, como `AccountRegistered`. Como una fila nunca se edita, su `updated_at` coincide siempre con `created_at`.
 - `EVENT_DELIVERY` dice qué suscriptor ya reaccionó a qué evento (D29). Lo pendiente para un suscriptor son los eventos de los tipos que pide sin fila suya aquí, en el orden en que ocurrieron; para buscarlos hay un índice `CHANGE_EVENT(kind, occurred_at)`. `EVENT_FAILURE` guarda, para cada evento cuya reacción falló, cuántas veces falló y cuándo toca el siguiente intento; hasta entonces no cuenta como pendiente. Se borra al entregarlo.
 - `PLUGIN_CHOICE` y `CHOSEN_PLUGIN` llegan con la migración `0035_plugin_choice` (E11-4, D71): para qué usa Ceiba la organización y los plugins que quiere. `CHOSEN_PLUGIN.plugin` es un nombre del catálogo del código, que crece sin migración. Una organización sin fila nunca respondió. `PLUGIN_INSTALLATION` y `PROJECT_PLUGIN` todavía no existen.
+- `NOTIFICATION` llega con la migración `0036_notification` (E9-1, D72): una fila por persona y evento, con los nombres de ese momento. `project_id` e `issue_id` son de otros módulos, así que no son claves foráneas; eliminar una tarea borra sus filas. `status_name` solo va con `status_changed`. La migración marca como entregados a `notifications.issues` los eventos que ya había. Sus índices son `(recipient_id, organization_id, occurred_at, id)` y `(issue_id)`.
 - `EXTERNAL_LINK` y `EXTERNAL_IDENTITY` son genéricas para cualquier plugin; los secretos de un plugin (tokens de GitHub, API key de IA) se guardan cifrados aparte, no en `settings`.
-- Índices previstos: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id)` (creado por `0030_issue_sprint`), `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`, `NOTIFICATION(recipient_id, read_at)`.
+- Índices previstos: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id)` (creado por `0030_issue_sprint`), `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`.
 
 ## Modo local
 
