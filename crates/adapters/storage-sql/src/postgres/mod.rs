@@ -23,6 +23,7 @@ mod write_budget;
 
 use ceiba_identity::application::ports::StorageError;
 use ceiba_kernel::Timestamp;
+use ceiba_plugins::domain::InstalledPlugins;
 use sqlx::migrate::Migrator;
 use std::str::FromStr;
 
@@ -241,6 +242,8 @@ pub struct PostgresStorage {
     /// lock hold connections of `pool` too. Asking on these never waits for
     /// them.
     writer_questions: PgPool,
+    /// The plugins of this installation (E11-1).
+    plugins: InstalledPlugins,
 }
 
 impl PostgresStorage {
@@ -264,6 +267,7 @@ impl PostgresStorage {
         Ok(Self {
             pool,
             writer_questions,
+            plugins: InstalledPlugins::default(),
         })
     }
 
@@ -360,7 +364,7 @@ impl PostgresStorage {
 
     /// What each organization uses Ceiba for and its plugins (E11-4).
     pub fn plugin_choices(&self) -> PostgresPluginChoiceRepository {
-        PostgresPluginChoiceRepository::new(self.pool.clone())
+        PostgresPluginChoiceRepository::new(self.pool.clone(), self.plugins.clone())
     }
 
     /// The notifications of the bell (E9-1).
@@ -420,7 +424,16 @@ impl PostgresStorage {
         Self {
             pool: self.writer_questions.clone(),
             writer_questions: self.writer_questions.clone(),
+            plugins: self.plugins.clone(),
         }
+    }
+
+    /// The same storage on an installation with only those plugins (E11-1):
+    /// no other works, whatever each organization chose. Unless told, with
+    /// all of them.
+    #[must_use]
+    pub fn with_plugins(self, plugins: InstalledPlugins) -> Self {
+        Self { plugins, ..self }
     }
 
     /// Closes every connection. Dropping the storage closes them too, but in

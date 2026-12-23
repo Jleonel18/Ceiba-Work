@@ -1,27 +1,63 @@
-use ceiba_plugins::application::ports::{PluginChoiceRepository, SaveOutcome, StorageError};
-use ceiba_plugins::domain::{OrganizationId, PluginChoice, PluginsChosen};
+use ceiba_plugins::application::ports::{
+    EraseOutcome, PluginChoiceRepository, SaveOutcome, StorageError,
+};
+use ceiba_plugins::domain::{
+    InstalledPlugins, OrganizationId, Plugin, PluginChoice, PluginDataErased, PluginsChosen,
+};
 use sqlx::{PgPool, Row};
 
 use super::account::insert_event_row;
 use super::{timestamp_from_sql, timestamp_to_sql};
 use crate::error::plugin_storage_error;
-use crate::event_row::plugins_event_row;
-use crate::plugin_row::choice_from_columns;
+use crate::event_row::{plugin_data_event_row, plugins_event_row};
+use crate::plugin_row::{choice_from_columns, plugins_of};
+
+/// The plugins that have something stored for an organization: the same
+/// tables as in [`erasure`].
+const WITH_DATA: &str = "SELECT 'notifications' WHERE EXISTS
+         (SELECT 1 FROM notification WHERE organization_id = $1::uuid)
+     UNION ALL SELECT 'email' WHERE EXISTS
+         (SELECT 1 FROM email_preference WHERE organization_id = $1::uuid)
+     UNION ALL SELECT 'github' WHERE EXISTS
+         (SELECT 1 FROM github_repository WHERE organization_id = $1::uuid)
+     UNION ALL SELECT 'mcp' WHERE EXISTS
+         (SELECT 1 FROM access_token WHERE organization_id = $1::uuid)
+     UNION ALL SELECT 'ai' WHERE EXISTS
+         (SELECT 1 FROM ai_connection WHERE organization_id = $1::uuid)";
+
+/// What erases everything a plugin stored for an organization (E11-2). A
+/// new plugin adds here its tables, and in [`WITH_DATA`].
+fn erasure(plugin: Plugin) -> &'static str {
+    match plugin {
+        Plugin::Notifications => "DELETE FROM notification WHERE organization_id = $1::uuid",
+        Plugin::Email => "DELETE FROM email_preference WHERE organization_id = $1::uuid",
+        // Its links go with each repository.
+        Plugin::GitHub => "DELETE FROM github_repository WHERE organization_id = $1::uuid",
+        // The applications connected stop being so.
+        Plugin::Mcp => "DELETE FROM access_token WHERE organization_id = $1::uuid",
+        Plugin::Ai => "DELETE FROM ai_connection WHERE organization_id = $1::uuid",
+    }
+}
 
 /// What each organization chose, in the `plugin_choice` and `chosen_plugin`
 /// tables of a PostgreSQL database, and its events in `change_event` (E11-4).
 #[derive(Debug, Clone)]
 pub struct PostgresPluginChoiceRepository {
     pool: PgPool,
+    installed: InstalledPlugins,
 }
 
 impl PostgresPluginChoiceRepository {
-    pub(super) fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub(super) fn new(pool: PgPool, installed: InstalledPlugins) -> Self {
+        Self { pool, installed }
     }
 }
 
 impl PluginChoiceRepository for PostgresPluginChoiceRepository {
+    fn installed(&self) -> &InstalledPlugins {
+        &self.installed
+    }
+
     async fn find(
         &self,
         organization: OrganizationId,
@@ -56,7 +92,54 @@ impl PluginChoiceRepository for PostgresPluginChoiceRepository {
             first.try_get("revision").map_err(plugin_storage_error)?,
             timestamp_from_sql(updated_at).map_err(|error| plugin_storage_error(error.message))?,
         )
-        .map(Some)
+        .map(|choice| Some(choice.on(&self.installed)))
+    }
+
+    async fn with_data(&self, organization: OrganizationId) -> Result<Vec<Plugin>, StorageError> {
+        let ids: Vec<String> = sqlx::query_scalar(WITH_DATA)
+            .bind(organization.as_id().to_string())
+            .fetch_all(&self.pool)
+            .await
+            .map_err(plugin_storage_error)?;
+        Ok(plugins_of(&ids))
+    }
+
+    async fn erase_data(&self, event: &PluginDataErased) -> Result<EraseOutcome, StorageError> {
+        let organization = event.organization_id.as_id().to_string();
+        // Leaving this function before `commit` rolls everything back.
+        let mut transaction = self.pool.begin().await.map_err(plugin_storage_error)?;
+        // Holds the row of the choice, so that none is saved between the
+        // look and the erasure.
+        sqlx::query("SELECT 1 FROM plugin_choice WHERE organization_id = $1::uuid FOR UPDATE")
+            .bind(&organization)
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(plugin_storage_error)?;
+        let chosen = sqlx::query(
+            "SELECT 1 FROM chosen_plugin WHERE organization_id = $1::uuid AND plugin = $2",
+        )
+        .bind(&organization)
+        .bind(event.plugin.id())
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(plugin_storage_error)?;
+        if chosen.is_some() && self.installed.has(event.plugin) {
+            return Ok(EraseOutcome::InUse);
+        }
+        let erased = sqlx::query(erasure(event.plugin))
+            .bind(&organization)
+            .execute(&mut *transaction)
+            .await
+            .map_err(plugin_storage_error)?
+            .rows_affected();
+        if erased == 0 {
+            return Ok(EraseOutcome::Nothing);
+        }
+        insert_event_row(&mut transaction, plugin_data_event_row(event))
+            .await
+            .map_err(plugin_storage_error)?;
+        transaction.commit().await.map_err(plugin_storage_error)?;
+        Ok(EraseOutcome::Erased)
     }
 
     async fn save(

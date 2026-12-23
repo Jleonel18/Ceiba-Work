@@ -1,7 +1,7 @@
 use ceiba_kernel::{Clock, IdGenerator};
 
 use super::ports::{PluginAccess, PluginChoiceRepository, SaveOutcome, StorageError};
-use crate::domain::{AccountId, OrganizationId, PluginChoice, Selection};
+use crate::domain::{AccountId, OrganizationId, Plugin, PluginChoice, Selection};
 
 /// Input of [`ChoosePlugins`].
 pub struct ChoosePluginsCommand {
@@ -16,6 +16,8 @@ pub struct ChoosePluginsCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChoosePluginsError {
     NotAllowed,
+    /// The installation does not carry it (E11-1).
+    NotInstalled(Plugin),
     /// Someone else chose since the person saw it.
     ChangedMeanwhile,
     Storage(StorageError),
@@ -65,6 +67,10 @@ where
         } = command;
         if !self.access.may_manage_plugins(actor, organization).await? {
             return Err(ChoosePluginsError::NotAllowed);
+        }
+        let installed = self.choices.installed();
+        if let Some(missing) = selection.plugins().find(|plugin| !installed.has(*plugin)) {
+            return Err(ChoosePluginsError::NotInstalled(missing));
         }
         let stored = self.choices.find(organization).await?;
         if stored.as_ref().map_or(0, PluginChoice::revision) != seen_revision {

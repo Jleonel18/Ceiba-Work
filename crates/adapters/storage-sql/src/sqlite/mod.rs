@@ -25,6 +25,7 @@ use std::path::Path;
 
 use ceiba_identity::application::ports::StorageError;
 use ceiba_kernel::Timestamp;
+use ceiba_plugins::domain::InstalledPlugins;
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Row as _, SqlitePool};
@@ -211,6 +212,8 @@ async fn undo_in_transaction(
 pub struct SqliteStorage {
     pool: SqlitePool,
     writer_questions: SqlitePool,
+    /// The plugins of this installation (E11-1).
+    plugins: InstalledPlugins,
 }
 
 impl SqliteStorage {
@@ -249,6 +252,7 @@ impl SqliteStorage {
         Ok(Self {
             pool,
             writer_questions,
+            plugins: InstalledPlugins::default(),
         })
     }
 
@@ -379,7 +383,7 @@ impl SqliteStorage {
 
     /// What each organization uses Ceiba for and its plugins (E11-4).
     pub fn plugin_choices(&self) -> SqlitePluginChoiceRepository {
-        SqlitePluginChoiceRepository::new(self.pool.clone())
+        SqlitePluginChoiceRepository::new(self.pool.clone(), self.plugins.clone())
     }
 
     /// The notifications of the bell (E9-1).
@@ -437,7 +441,16 @@ impl SqliteStorage {
         Self {
             pool: self.writer_questions.clone(),
             writer_questions: self.writer_questions.clone(),
+            plugins: self.plugins.clone(),
         }
+    }
+
+    /// The same storage on an installation with only those plugins (E11-1):
+    /// no other works, whatever each organization chose. Unless told, with
+    /// all of them.
+    #[must_use]
+    pub fn with_plugins(self, plugins: InstalledPlugins) -> Self {
+        Self { plugins, ..self }
     }
 
     /// Closes every connection. Dropping the storage closes them too, but in
