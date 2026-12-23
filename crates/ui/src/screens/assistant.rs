@@ -22,6 +22,8 @@ pub enum AssistantNotice {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Assistant {
+    /// Whoever opened «Mi cuenta» came for this part.
+    pub(crate) wanted: bool,
     pub(crate) tokens: Loadable<AccessTokens>,
     pub(crate) loading: Option<Ticket>,
     /// Kept when a later load fails: a new token is no use without it.
@@ -46,6 +48,11 @@ impl Assistant {
             Loadable::Failed => true,
             Loadable::Loaded(tokens) => tokens.on || !tokens.tokens.is_empty(),
         }
+    }
+
+    /// Whether the page starts here instead of at its top.
+    pub fn is_wanted(&self) -> bool {
+        self.wanted
     }
 
     /// Whether a new token would open anything.

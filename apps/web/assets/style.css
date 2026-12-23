@@ -3384,6 +3384,16 @@ dialog.issue-panel .dlg-body {
 .project-plugins li .status:not(:empty) {
   margin-top: 8px;
 }
+@media (max-width: 560px) {
+  /* the words keep the width; the link goes under them */
+  .project-plugins > ul > li > .link-act {
+    grid-area: 2 / 1;
+    justify-self: start;
+  }
+  .project-plugins li .switch {
+    grid-row: 1;
+  }
+}
 /* what GitHub left connected in a project that turned it off */
 .project-plugins .left {
   grid-column: 1 / -1;
@@ -3842,6 +3852,12 @@ dialog.issue-panel .dlg-body {
   align-items: start;
   padding: 16px 20px;
   cursor: pointer;
+}
+/* under the words of its row */
+.plugins li > .link-act {
+  display: inline-block;
+  margin: -12px 20px 10px 52px;
+  font-size: 14px;
 }
 .plugin input {
   width: 18px;

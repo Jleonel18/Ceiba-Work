@@ -64,16 +64,26 @@ const PASSWORD = 'Clave-segura-1';
 
   await request.put(`${org}/plugins`, { data: { use: 'personal', chosen: [], revision: 0 } });
   await page.goto(`${BASE}/plugins`);
-  await page.locator('.plugin', { hasText: 'Conectar con IA' }).click();
+  await page.locator('.plugin', { hasText: 'Conectar por MCP' }).click();
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${OUT}/mcp-plugins.png`, fullPage: true });
   const saved = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().endsWith('/plugins'));
   await page.getByRole('button', { name: 'Guardar', exact: true }).click();
   check((await saved).status() === 200, 'the plugin is chosen on its page');
 
-  // The token, from the page.
-  await page.goto(`${BASE}/account`);
-  await section.waitFor();
+  // The token, from the page, where the plugins lead.
+  await page.getByRole('link', { name: 'Conectar mi asistente' }).waitFor();
+  await noSideways(page, 'the plugins');
+  await page.screenshot({ path: `${OUT}/mcp-plugins-enlace.png`, fullPage: true });
+  await page.getByRole('link', { name: 'Conectar mi asistente' }).click();
+  await page.waitForURL('**/account');
+  await page.waitForFunction(() => document.activeElement?.id === 'assistant-title');
+  check(await section.locator('#assistant-title').innerText() === 'Conectar por MCP', 'the link leads to its section');
+  check(await page.locator('#assistant-title').evaluate((title) => {
+    const { top, bottom } = title.getBoundingClientRect();
+    return top >= 0 && bottom <= window.innerHeight;
+  }), 'which is in sight');
+  await page.screenshot({ path: `${OUT}/mcp-seccion.png` });
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${OUT}/mcp-vacia.png`, fullPage: true });
   check(await section.locator('input[type=radio]').first().isChecked(), 'only seeing is the answer at first');

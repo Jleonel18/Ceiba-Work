@@ -181,6 +181,11 @@ impl PluginsPage {
                 || self.picker.chosen != self.saved.chosen)
     }
 
+    /// Whether assistants can already be connected, in «Mi cuenta» (E14-7).
+    pub fn connects_assistants(&self) -> bool {
+        self.picker.is_chosen("mcp") && self.saved.chosen.iter().any(|id| id == "mcp")
+    }
+
     pub fn notice(&self) -> Option<PluginsNotice> {
         self.notice
     }

@@ -1,16 +1,31 @@
 //! Connecting an AI assistant, in «Mi cuenta»: the personal tokens and how
 //! to use a new one (E1-12, E14-7, D73).
 
-use ceiba_ui::Msg;
 use ceiba_ui::gateway::{AccessLevel, AccessTokenInfo, AccessTokenStatus};
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::assistant::{AssistantNotice, TokenNameError};
 use ceiba_ui::screens::organization::CopyTarget;
+use ceiba_ui::{Msg, Route};
 use leptos::ev;
 use leptos::prelude::*;
 
-use super::{FailureNotice, NoticeBox, Spinner, TextNotice, store};
-use crate::time;
+use super::{FailureNotice, NoticeBox, Spinner, TextNotice, focus, store};
+use crate::{address, time};
+
+/// The way to that part of «Mi cuenta», from where the plugins are chosen.
+#[component]
+pub fn ConnectLink() -> impl IntoView {
+    let store = store();
+    view! {
+        <a class="link-act" href=address::path(&Route::Account)
+            on:click=move |ev: ev::MouseEvent| {
+                if address::plain_click(&ev) {
+                    ev.prevent_default();
+                    store.send(Msg::ConnectAssistantPressed);
+                }
+            }>{move || store.texts().assistant.go}</a>
+    }
+}
 
 /// Nothing at all without the plugin, unless there are tokens to revoke.
 #[component]
@@ -18,6 +33,11 @@ pub fn Assistant() -> impl IntoView {
     let store = store();
     let t = move || &store.texts().assistant;
     let shown = Memo::new(move |_| store.account(|page| page.assistant().is_shown()));
+    Effect::new(move |_| {
+        if shown.get() && store.account(|page| page.assistant().is_wanted()) {
+            request_animation_frame(|| focus("#assistant-title"));
+        }
+    });
     let failed = Memo::new(move |_| {
         store.account(|page| matches!(page.assistant().tokens(), Loadable::Failed))
     });
@@ -42,7 +62,7 @@ pub fn Assistant() -> impl IntoView {
             view! {
                 <section class="section" aria-labelledby="assistant-title">
                     <div class="section-head">
-                        <div><h2 id="assistant-title">{move || t().title}</h2><p>{move || t().help}</p></div>
+                        <div><h2 id="assistant-title" tabindex="-1">{move || t().title}</h2><p>{move || t().help}</p></div>
                     </div>
                     <Created/>
                     {content}

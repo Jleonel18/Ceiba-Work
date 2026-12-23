@@ -119,6 +119,8 @@ pub struct PluginTexts {
 /// Connecting an AI assistant, in «Mi cuenta» (E1-12, E14-7, D73).
 #[derive(Debug)]
 pub struct AssistantTexts {
+    /// The way here from the plugins.
+    pub go: &'static str,
     pub title: &'static str,
     pub help: &'static str,
     pub token: &'static str,
@@ -1272,8 +1274,8 @@ static SPANISH: Texts = Texts {
             detail: "Las ramas, commits y pull requests de cada tarea, a la vista en ella.",
         },
         mcp: Notice {
-            title: "Conectar con IA",
-            detail: "Tu asistente, como Claude Code, lee y mueve tus tareas con tus mismos permisos.",
+            title: "Conectar por MCP",
+            detail: "Tu propio asistente, como Claude Code, lee y cambia tus tareas con tus mismos permisos. Cada persona conecta el suyo en «Mi cuenta».",
         },
         ai: Notice {
             title: "Asistente de IA",
@@ -1507,8 +1509,9 @@ static SPANISH: Texts = Texts {
         },
     },
     assistant: AssistantTexts {
-        title: "Conectar con IA",
-        help: "Crea un token para que un asistente, como Claude Code, trabaje con tus tareas. Puede ver y hacer lo mismo que tú, nunca más, y no puede borrar nada.",
+        go: "Conectar mi asistente",
+        title: "Conectar por MCP",
+        help: "Crea un token para que un asistente que hable MCP, como Claude Code, trabaje con tus tareas. Puede ver y hacer lo mismo que tú, nunca más, y no puede borrar nada.",
         token: "Token",
         name: "Nombre",
         name_help: "Para reconocerlo después; por ejemplo, «Claude Code en la portátil».",
@@ -2481,8 +2484,8 @@ static ENGLISH: Texts = Texts {
             detail: "The branches, commits and pull requests of each issue, shown on it.",
         },
         mcp: Notice {
-            title: "Connect to AI",
-            detail: "Your assistant, such as Claude Code, reads and moves your issues with your same permissions.",
+            title: "Connect over MCP",
+            detail: "Your own assistant, such as Claude Code, reads and changes your issues with your same permissions. Each person connects theirs in “My account”.",
         },
         ai: Notice {
             title: "AI assistant",
@@ -2716,8 +2719,9 @@ static ENGLISH: Texts = Texts {
         },
     },
     assistant: AssistantTexts {
-        title: "Connect to AI",
-        help: "Create a token so an assistant, such as Claude Code, can work with your issues. It can see and do what you can, never more, and it can't delete anything.",
+        go: "Connect my assistant",
+        title: "Connect over MCP",
+        help: "Create a token so an assistant that speaks MCP, such as Claude Code, can work with your issues. It can see and do what you can, never more, and it can't delete anything.",
         token: "Token",
         name: "Name",
         name_help: "To recognize it later; for example, “Claude Code on my laptop”.",

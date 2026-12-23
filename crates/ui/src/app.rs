@@ -177,6 +177,8 @@ pub enum Msg {
     ChangePasswordPressed,
 
     // Connecting an assistant, in «Mi cuenta» (E1-12, E14-7).
+    /// From where the plugins are chosen: to that section.
+    ConnectAssistantPressed,
     TokenNameTyped(String),
     TokenAccessChosen(AccessLevel),
     CreateTokenPressed,
@@ -505,6 +507,7 @@ impl Msg {
         matches!(
             self,
             Self::Navigate(_)
+                | Self::ConnectAssistantPressed
                 | Self::OpenPressed(_)
                 | Self::BackToLastOpenedPressed
                 | Self::NotificationPressed(_)
@@ -969,6 +972,13 @@ impl App {
             Msg::SessionsLoaded(ticket, answer) => self.sessions_loaded(ticket, answer),
             Msg::CloseSessionPressed(session) => self.close_session(session),
             Msg::SessionClosed(ticket, answer) => self.session_closed(ticket, answer),
+            Msg::ConnectAssistantPressed => {
+                let commands = self.apply(Msg::Navigate(Route::Account));
+                if let Some(page) = self.account_page_mut() {
+                    page.assistant.wanted = true;
+                }
+                commands
+            }
             Msg::TokenNameTyped(name) => self.token_name_typed(name),
             Msg::TokenAccessChosen(access) => {
                 if let Screen::Account(page) = &mut self.screen {

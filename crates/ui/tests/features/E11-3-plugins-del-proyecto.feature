@@ -55,6 +55,18 @@ Característica: La pestaña «Plugins» de un proyecto
     Cuando apaga "github" en el proyecto
     Entonces puede ir a configurar "ai"
 
+  @E14-7
+  Escenario: Desde ahí se va a conectar el asistente por MCP
+    Dado que la organización usa el plugin "mcp"
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre los plugins del proyecto "PC"
+    Entonces puede ir a configurar "mcp"
+    Cuando pulsa el enlace para conectar su asistente
+    Entonces está en Mi cuenta, en la sección para conectar un asistente
+    Cuando abre los plugins del proyecto "PC"
+    Y apaga "mcp" en el proyecto
+    Entonces puede ir a configurar ""
+
   Escenario: Un miembro no ve la pestaña
     Dado que la organización usa el plugin "github"
     Y que "pedro.r" ya inició sesión en el navegador

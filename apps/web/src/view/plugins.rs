@@ -9,6 +9,7 @@ use ceiba_ui::screens::plugins::{PluginsNotice, Step};
 use leptos::ev;
 use leptos::prelude::*;
 
+use super::assistant::ConnectLink;
 use super::entry::{BackButton, Split};
 use super::{FailureNotice, NoticeBox, Spinner, TopBar, focus, store};
 
@@ -80,6 +81,10 @@ fn PluginList() -> impl IntoView {
             let id = id.clone();
             move || store.picker(|picker| picker.is_chosen(&id))
         };
+        let connects = {
+            let id = id.clone();
+            Memo::new(move |_| id == "mcp" && store.plugins(|page| page.connects_assistants()))
+        };
         view! {
             <li>
                 <label class="plugin">
@@ -88,6 +93,7 @@ fn PluginList() -> impl IntoView {
                     <span><b>{name}</b><span class="what">{move || words().map(|words| words.detail)}</span></span>
                     {(!plugin.ready).then(|| view! { <span class="coming">{move || t().coming}</span> })}
                 </label>
+                {move || connects.get().then(|| view! { <ConnectLink/> })}
             </li>
         }
     };
