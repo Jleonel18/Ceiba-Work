@@ -33,14 +33,16 @@ impl App {
             return Vec::new();
         };
         let ticket = self.ticket();
-        let Some(ai) = self.ai_mut() else {
+        let Some(page) = self.project_page_mut() else {
             return Vec::new();
         };
+        let project = page.project.id.clone();
+        let ai = &mut page.ai;
         ai.loading = Some(ticket);
         if ai.state == Loadable::Failed {
             ai.state = Loadable::Loading;
         }
-        vec![Command::LoadAi(ticket, organization)]
+        vec![Command::LoadAi(ticket, organization, project)]
     }
 
     /// Without the plugin, the address of the tab leads to the board.

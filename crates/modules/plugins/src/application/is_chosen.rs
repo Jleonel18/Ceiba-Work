@@ -2,8 +2,8 @@ use super::ports::{PluginChoiceRepository, StorageError};
 use crate::domain::{OrganizationId, Plugin, ProjectId};
 
 /// Query use case for the plugins themselves (D72): whether an organization
-/// chose one that is installed, so it works for it. No actor: the plugin asks, not a person,
-/// and it only says yes or no.
+/// chose one that is installed, so it works for it. No actor: the plugin
+/// asks, not a person, and it only says yes or no.
 pub struct IsPluginChosen<'a, R> {
     choices: &'a R,
 }

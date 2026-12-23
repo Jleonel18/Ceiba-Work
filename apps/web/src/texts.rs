@@ -98,6 +98,10 @@ pub struct PluginTexts {
     pub loses_email: &'static str,
     pub loses_github: &'static str,
     pub loses_mcp: &'static str,
+    /// The tab of a project (E11-3).
+    pub project_help: &'static str,
+    pub configure: &'static str,
+    pub project_load_failed: Notice,
     pub loses_ai: &'static str,
     /// On the desktop: a team needs a server.
     pub server_title: &'static str,
@@ -1233,6 +1237,12 @@ static SPANISH: Texts = Texts {
         loses_notifications: "Se borran los avisos de todas las personas. No se puede deshacer.",
         loses_email: "Se borra lo que cada persona eligió sobre sus correos. No se puede deshacer.",
         loses_github: "Se olvidan los repositorios conectados y sus tokens. En GitHub no cambia nada. No se puede deshacer.",
+        project_help: "Enciende solo los que este proyecto necesita. Al apagar uno deja de funcionar aquí, y lo que guardó se conserva.",
+        configure: "Configurar",
+        project_load_failed: Notice {
+            title: "No pudimos cargar los plugins del proyecto.",
+            detail: "Inténtalo otra vez.",
+        },
         loses_mcp: "Todos los asistentes se desconectan y cada persona tendrá que conectar el suyo otra vez. No se puede deshacer.",
         loses_ai: "Se borra la conexión con su clave. No se puede deshacer.",
         server_title: "Un equipo necesita un servidor",
@@ -2417,6 +2427,12 @@ static ENGLISH: Texts = Texts {
         loses_notifications: "Everyone’s notifications are erased. This cannot be undone.",
         loses_email: "What each person chose about their emails is erased. This cannot be undone.",
         loses_github: "The connected repositories and their tokens are forgotten. Nothing changes on GitHub. This cannot be undone.",
+        project_help: "Turn on only what this project needs. Turning one off stops it here, and what it stored is kept.",
+        configure: "Set up",
+        project_load_failed: Notice {
+            title: "We couldn't load the project's plugins.",
+            detail: "Try again.",
+        },
         loses_mcp: "Every assistant is disconnected and each person will have to connect theirs again. This cannot be undone.",
         loses_ai: "The connection and its key are erased. This cannot be undone.",
         server_title: "A team needs a server",

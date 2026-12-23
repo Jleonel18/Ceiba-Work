@@ -16,6 +16,7 @@ mod login;
 mod organization;
 mod plugins;
 mod project;
+mod project_plugins;
 mod projects;
 mod sprints;
 mod timeline;

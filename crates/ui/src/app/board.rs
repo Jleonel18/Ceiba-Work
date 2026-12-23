@@ -24,6 +24,7 @@ impl App {
             Route::ProjectTimeline(_) => ProjectTab::Timeline,
             Route::ProjectGitHub(_) => ProjectTab::GitHub,
             Route::ProjectAi(_) => ProjectTab::Ai,
+            Route::ProjectPlugins(_) => ProjectTab::Plugins,
             _ => ProjectTab::Board,
         }
     }
@@ -39,6 +40,7 @@ impl App {
             Route::ProjectTimeline(project) => (project, ProjectTab::Timeline),
             Route::ProjectGitHub(project) => (project, ProjectTab::GitHub),
             Route::ProjectAi(project) => (project, ProjectTab::Ai),
+            Route::ProjectPlugins(project) => (project, ProjectTab::Plugins),
             _ => return None,
         };
         let page = self.project_page_mut()?;
@@ -81,6 +83,8 @@ impl App {
             ProjectTab::GitHub => page.github.loading.is_none(),
             // Someone may have connected it meanwhile.
             ProjectTab::Ai => page.ai.loading.is_none(),
+            // The organization may have chosen others meanwhile.
+            ProjectTab::Plugins => page.plugins.loading.is_none() && !page.plugins.is_saving(),
         };
         let never_loaded = match tab {
             ProjectTab::Board | ProjectTab::Backlog | ProjectTab::Timeline => {
@@ -91,7 +95,9 @@ impl App {
             ProjectTab::Sprints => {
                 page.sprints_loading.is_none() && matches!(page.sprints, Loadable::Loading)
             }
-            ProjectTab::Members | ProjectTab::GitHub | ProjectTab::Ai => false,
+            ProjectTab::Members | ProjectTab::GitHub | ProjectTab::Ai | ProjectTab::Plugins => {
+                false
+            }
         };
         Some(if needs || never_loaded {
             self.load_tab()
@@ -116,6 +122,7 @@ impl App {
             Some(ProjectTab::Members) => self.load_project_members(),
             Some(ProjectTab::GitHub) => self.load_github(),
             Some(ProjectTab::Ai) => self.load_ai(),
+            Some(ProjectTab::Plugins) => self.load_project_plugins(),
             None => Vec::new(),
         }
     }

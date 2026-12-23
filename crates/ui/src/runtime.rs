@@ -328,8 +328,20 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
             ticket,
             gateway.issue_github(&organization, &project, &issue).await,
         ),
-        Command::LoadAi(ticket, organization) => {
-            Msg::AiLoaded(ticket, gateway.ai(&organization).await)
+        Command::LoadProjectPlugins(ticket, organization, project) => Msg::ProjectPluginsLoaded(
+            ticket,
+            gateway.project_plugins(&organization, &project).await,
+        ),
+        Command::TurnProjectPlugin(ticket, organization, project, plugin, on) => {
+            Msg::ProjectPluginTurned(
+                ticket,
+                gateway
+                    .turn_project_plugin(&organization, &project, &plugin, on)
+                    .await,
+            )
+        }
+        Command::LoadAi(ticket, organization, project) => {
+            Msg::AiLoaded(ticket, gateway.ai(&organization, &project).await)
         }
         Command::ConnectAi {
             ticket,

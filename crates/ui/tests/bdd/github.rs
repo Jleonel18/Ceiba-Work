@@ -124,6 +124,11 @@ async fn retries_issue(world: &mut UiWorld) {
     world.send(Msg::RetryIssueGitHubPressed).await;
 }
 
+#[then("ve la pestaña «GitHub»")]
+fn has_tab(world: &mut UiWorld) {
+    assert!(page(world).shows_github());
+}
+
 #[then("no ve la pestaña «GitHub»")]
 fn no_tab(world: &mut UiWorld) {
     assert!(!page(world).shows_github());

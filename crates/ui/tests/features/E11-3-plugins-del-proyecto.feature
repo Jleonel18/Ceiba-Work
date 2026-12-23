@@ -74,6 +74,16 @@ Característica: La pestaña «Plugins» de un proyecto
     Entonces ve los plugins del proyecto "github no"
     Y ya no ve ese error
 
+  Escenario: Si solo se perdió la respuesta, se ve que sí se guardó
+    Dado que la organización usa el plugin "github"
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre los plugins del proyecto "PC"
+    Y se pierde la respuesta al cambiar un plugin del proyecto
+    Y apaga "github" en el proyecto
+    Entonces ve los plugins del proyecto "github no"
+    Y ya no ve ese error
+    Y no ve la pestaña «GitHub»
+
   Escenario: La organización lo quitó mientras tanto
     Dado que la organización usa el plugin "github"
     Y que la organización usa el plugin "ai"

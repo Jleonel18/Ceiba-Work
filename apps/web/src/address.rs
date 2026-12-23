@@ -28,6 +28,7 @@ pub fn route(path: &str) -> Route {
         }
         Some((id, "github")) if !id.is_empty() => Route::ProjectGitHub(ProjectId(id.to_owned())),
         Some((id, "ai")) if !id.is_empty() => Route::ProjectAi(ProjectId(id.to_owned())),
+        Some((id, "plugins")) if !id.is_empty() => Route::ProjectPlugins(ProjectId(id.to_owned())),
         Some((id, rest)) if !id.is_empty() => match rest.strip_prefix("issues/") {
             Some(issue) if !issue.is_empty() && !issue.contains('/') => {
                 Route::Issue(ProjectId(id.to_owned()), IssueId(issue.to_owned()))
@@ -55,6 +56,7 @@ pub fn path(route: &Route) -> String {
         Route::ProjectTimeline(project) => format!("/projects/{}/timeline", project.0),
         Route::ProjectGitHub(project) => format!("/projects/{}/github", project.0),
         Route::ProjectAi(project) => format!("/projects/{}/ai", project.0),
+        Route::ProjectPlugins(project) => format!("/projects/{}/plugins", project.0),
         Route::Issue(project, issue) => format!("/projects/{}/issues/{}", project.0, issue.0),
     }
 }
@@ -159,6 +161,7 @@ mod tests {
             Route::ProjectTimeline(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
             Route::ProjectGitHub(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
             Route::ProjectAi(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
+            Route::ProjectPlugins(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
             Route::Issue(ProjectId("a".to_owned()), IssueId("b".to_owned())),
         ] {
             assert_eq!(super::route(&path(&route)), route);
