@@ -92,3 +92,10 @@ Característica: Recibir avisos de lo que me toca
     Cuando "luis" comenta en la tarea 1 "Listo"
     Y el último evento se entrega otra vez
     Entonces "ana" tiene 1 avisos
+
+  @E11-3
+  Escenario: Un proyecto que los tiene apagados no avisa
+    Dada la tarea 1 "Pagar con tarjeta" creada por "ana"
+    Y que el proyecto tiene apagados los avisos
+    Cuando "ana" asigna la tarea 1 a "luis"
+    Entonces "luis" no tiene avisos
