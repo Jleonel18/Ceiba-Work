@@ -42,6 +42,7 @@ La API queda en `http://127.0.0.1:8080/api/v1` (decisión D27). Variables de ent
 | `CEIBA_LOG`                 | Nivel de los registros, general y por módulo, como en `RUST_LOG`: `warn,ceiba_http=debug` (D64). Los módulos que no se nombran siguen el nivel general, `info` si no se da. El escritorio también la lee. | `info`            |
 | `CEIBA_LOG_FORMAT`          | Formato de los registros: `text`, una línea por evento, o `json`, un objeto JSON por línea para un recolector de registros (D65). El escritorio también la lee. | `text`            |
 | `CEIBA_METRICS_TOKEN`       | Token, de al menos 32 caracteres ASCII visibles sin espacios, que tu herramienta de monitoreo envía como `Authorization: Bearer <token>` para leer `/api/v1/metrics` (D65). Un secreto en la nube. | sin métricas      |
+| `CEIBA_PLUGINS`             | Plugins que lleva este servidor, separados por comas: `notifications`, `email`, `github`, `mcp` y `ai` (D79). `none` para ninguno. Cada organización elige entre ellos en «Plugins». | todos |
 | `CEIBA_SECRET_KEY`          | Clave, de al menos 32 caracteres (`openssl rand -base64 32`), que cifra los tokens de GitHub y la clave de la IA en la base (D74, D76). Guárdala aparte de las copias y no la cambies. Un secreto en la nube. | ni GitHub ni la IA se pueden conectar |
 | `CEIBA_GITHUB_SYNC_MINUTES` | Cada cuánto se pregunta a GitHub por cada repositorio, de 1 a 1440 minutos. | `5` |
 | `CEIBA_GITHUB_API_URL`      | API de GitHub; para un GitHub Enterprise Server, `https://<host>/api`. | `https://api.github.com` |

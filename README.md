@@ -42,6 +42,7 @@ The API is served at `http://127.0.0.1:8080/api/v1` (decision D27). Environment 
 | `CEIBA_LOG`                 | Level of the logs, overall and per module, as in `RUST_LOG`: `warn,ceiba_http=debug` (D64). Modules not named stay at the overall level, `info` if none is given. The desktop reads it too. | `info`           |
 | `CEIBA_LOG_FORMAT`          | Format of the logs: `text`, one line per event, or `json`, one JSON object per line for a log collector (D65). The desktop reads it too. | `text`           |
 | `CEIBA_METRICS_TOKEN`       | Token, at least 32 visible ASCII characters without spaces, that your monitoring tool sends as `Authorization: Bearer <token>` to read `/api/v1/metrics` (D65). A secret in the cloud. | no metrics       |
+| `CEIBA_PLUGINS`             | Plugins this server carries, separated by commas: `notifications`, `email`, `github`, `mcp` and `ai` (D79). `none` for none. Each organization chooses among them in «Plugins». | all of them |
 | `CEIBA_SECRET_KEY`          | Key, at least 32 characters (`openssl rand -base64 32`), that encrypts the GitHub tokens and the key of the AI in the database (D74, D76). Keep it apart from the backups and do not change it. A secret in the cloud. | neither GitHub nor the AI can be connected |
 | `CEIBA_GITHUB_SYNC_MINUTES` | How often GitHub is asked for each repository, from 1 to 1440 minutes. | `5` |
 | `CEIBA_GITHUB_API_URL`      | API of GitHub; for a GitHub Enterprise Server, `https://<host>/api`. | `https://api.github.com` |

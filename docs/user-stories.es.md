@@ -37,6 +37,8 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S11 · El proyecto en el tiempo** (D77): E7-3 (hecha): el cronograma, una pestaña del núcleo que no necesita ningún plugin, con las épicas, sus tareas y los sprints sobre los días. Y E4-9 (hecha, D78): qué tareas bloquean a otra, con flechas entre sus barras.
 
+**S12 · Gestión de plugins** (D79): E11-1 y E11-2 (hechas): los plugins que lleva el servidor, y borrar lo que guardó uno apagado.
+
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
 ## Núcleo
@@ -190,8 +192,8 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 
 | ID    | Sprint | Historia                                                                                                                                                                              | Hecha |
 | ----- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| E11-1 | —      | Como **quien opera el servidor** (o usuario en modo local), quiero administrar qué plug-ins tendré instalados en mi sistema para no instalar plug-ins que no necesito y que no usaré. |       |
-| E11-2 | —      | Como **quien opera el servidor** (o usuario en modo local), quiero ser capaz de desinstalar cualquier plug-in si ya no lo veo necesario para el alcance del uso de la aplicación.     |       |
+| E11-1 | S12    | Como **quien opera el servidor** (o usuario en modo local), quiero administrar qué plug-ins tendré instalados en mi sistema para no instalar plug-ins que no necesito y que no usaré. | ✅     |
+| E11-2 | S12    | Como **quien opera el servidor** (o usuario en modo local), quiero ser capaz de desinstalar cualquier plug-in si ya no lo veo necesario para el alcance del uso de la aplicación.     | ✅     |
 | E11-3 | —      | Como **admin del proyecto**, quiero activar y configurar en mi proyecto los plug-ins instalados.                                                                                      |       |
 | E11-4 | S10    | Como **quien instala o despliega Ceiba**, quiero que al empezar me pregunte si es para mí o para mi equipo y qué plug-ins quiero, y poder cambiarlo después, para llevar solo lo que voy a usar. | ✅     |
 

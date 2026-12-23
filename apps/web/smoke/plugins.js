@@ -58,11 +58,11 @@ const noSideways = async (page, what) => {
 
   let answer = await call('POST', '/organizations', { organization_name: 'Taller Norte', username: 'lucia.m', email: 'lucia@example.com', password: 'Clave-segura-1' });
   check(answer.status === 201, 'founds the organization');
-  answer = await call('POST', '/sessions', { login: 'lucia.m', password: 'Clave-segura-1' });
+  const org = `/organizations/${answer.body.organization_id}`;
+  answer = await call('POST', '/sessions', { username: 'lucia.m', password: 'Clave-segura-1' });
   check(answer.status < 300, 'signs in');
-  const org = `/organizations/${(await call('GET', '/me')).body.organization.id}`;
   answer = await call('PUT', `${org}/plugins`, { use: 'team', chosen: ['ai'], revision: 0 });
-  check(answer.status === 422 && answer.body.error === 'plugin_not_installed', 'one that is not installed cannot be chosen');
+  check(answer.status === 422 && answer.body.code === 'plugin_not_installed', 'one that is not installed cannot be chosen');
   answer = await call('PUT', `${org}/plugins`, { use: 'team', chosen: ['notifications', 'mcp'], revision: 0 });
   check(answer.status === 200, 'chooses notifications and MCP');
   answer = await call('POST', `${org}/access-tokens`, { name: 'Claude Code', access: 'write' });
@@ -105,7 +105,7 @@ const noSideways = async (page, what) => {
   answer = await call('GET', `${org}/access-tokens`);
   check(answer.status === 200 && !JSON.stringify(answer.body).includes('Claude Code'), 'the assistant connected before is gone');
   answer = await call('DELETE', `${org}/plugins/mcp/data`);
-  check(answer.status === 409 && answer.body.error === 'plugin_in_use', 'the data of one in use is not erased');
+  check(answer.status === 409 && answer.body.code === 'plugin_in_use', 'the data of one in use is not erased');
 
   check(errors.length === 0, `no errors in the page ${errors.join(' ')}`);
   await browser.close();
