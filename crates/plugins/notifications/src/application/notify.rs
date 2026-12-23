@@ -44,7 +44,7 @@ where
             return self.notifications.forget_issue(activity.issue_id).await;
         }
         let organization = activity.organization_id;
-        if !self.core.is_chosen(organization).await? {
+        if !self.core.is_on(organization, activity.project_id).await? {
             return Ok(());
         }
         let Some(issue) = self.core.issue(activity).await? else {

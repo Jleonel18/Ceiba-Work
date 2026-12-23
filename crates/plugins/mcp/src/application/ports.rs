@@ -37,6 +37,14 @@ pub trait Core {
         organization: Id,
     ) -> impl Future<Output = Result<bool, StorageError>> + Send;
 
+    /// Whether the project uses it: its organization chose it and the
+    /// project did not turn it off (E11-3).
+    fn is_on(
+        &self,
+        organization: Id,
+        project: Id,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+
     /// The projects of the person.
     fn projects(
         &self,

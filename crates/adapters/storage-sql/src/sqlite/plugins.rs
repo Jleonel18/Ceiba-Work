@@ -1,15 +1,16 @@
 use ceiba_plugins::application::ports::{
-    EraseOutcome, PluginChoiceRepository, SaveOutcome, StorageError,
+    EraseOutcome, PluginChoiceRepository, SaveOutcome, StorageError, TurnOutcome,
 };
 use ceiba_plugins::domain::{
     InstalledPlugins, OrganizationId, Plugin, PluginChoice, PluginDataErased, PluginsChosen,
+    ProjectId, ProjectPluginTurned,
 };
 use sqlx::{Row, SqlitePool};
 
 use super::account::insert_event_row;
 use super::{timestamp_from_text, timestamp_to_text};
 use crate::error::plugin_storage_error;
-use crate::event_row::{plugin_data_event_row, plugins_event_row};
+use crate::event_row::{plugin_data_event_row, plugins_event_row, project_plugin_event_row};
 use crate::plugin_row::{choice_from_columns, plugins_of};
 
 /// The plugins that have something stored for an organization: the same
@@ -139,6 +140,58 @@ impl PluginChoiceRepository for SqlitePluginChoiceRepository {
             .map_err(plugin_storage_error)?;
         transaction.commit().await.map_err(plugin_storage_error)?;
         Ok(EraseOutcome::Erased)
+    }
+
+    async fn off_in(&self, project: ProjectId) -> Result<Vec<Plugin>, StorageError> {
+        let ids: Vec<String> =
+            sqlx::query_scalar("SELECT plugin FROM project_plugin_off WHERE project_id = ?1")
+                .bind(project.as_id().to_string())
+                .fetch_all(&self.pool)
+                .await
+                .map_err(plugin_storage_error)?;
+        Ok(plugins_of(&ids))
+    }
+
+    async fn turn(&self, event: &ProjectPluginTurned) -> Result<TurnOutcome, StorageError> {
+        let project = event.project_id.as_id().to_string();
+        // Leaving this function before `commit` rolls everything back.
+        // `BEGIN IMMEDIATE` takes the write lock before the project is looked
+        // for, so nobody deletes it meanwhile.
+        let mut transaction = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(plugin_storage_error)?;
+        let found = sqlx::query("SELECT 1 FROM project WHERE id = ?1 AND organization_id = ?2")
+            .bind(&project)
+            .bind(event.organization_id.as_id().to_string())
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(plugin_storage_error)?;
+        if found.is_none() {
+            return Ok(TurnOutcome::ProjectGone);
+        }
+        // Of two at once, only the first changes a row: one event.
+        let query = if event.on {
+            "DELETE FROM project_plugin_off WHERE project_id = ?1 AND plugin = ?2"
+        } else {
+            "INSERT INTO project_plugin_off (project_id, plugin) VALUES (?1, ?2)
+             ON CONFLICT (project_id, plugin) DO NOTHING"
+        };
+        let changed = sqlx::query(query)
+            .bind(&project)
+            .bind(event.plugin.id())
+            .execute(&mut *transaction)
+            .await
+            .map_err(plugin_storage_error)?;
+        if changed.rows_affected() == 0 {
+            return Ok(TurnOutcome::Unchanged);
+        }
+        insert_event_row(&mut transaction, project_plugin_event_row(event))
+            .await
+            .map_err(plugin_storage_error)?;
+        transaction.commit().await.map_err(plugin_storage_error)?;
+        Ok(TurnOutcome::Turned)
     }
 
     async fn save(

@@ -4,9 +4,13 @@ mod choose;
 mod erase;
 mod is_chosen;
 pub mod ports;
+mod project;
 mod view;
 
 pub use choose::{ChoosePlugins, ChoosePluginsCommand, ChoosePluginsError};
 pub use erase::{ErasePluginData, ErasePluginDataError};
-pub use is_chosen::IsPluginChosen;
+pub use is_chosen::{IsPluginChosen, IsPluginOn};
+pub use project::{
+    TurnProjectPlugin, TurnProjectPluginError, ViewProjectPlugins, ViewProjectPluginsError,
+};
 pub use view::{PluginsView, ViewPlugins, ViewPluginsError};

@@ -28,6 +28,7 @@ use ceiba_plugins::domain::{OrganizationId as PluginsOrganizationId, Plugin};
 use ceiba_projects::application::ports::{OrganizationAccess, ProjectRepository};
 
 use crate::ProjectsIssueAccess;
+use crate::plugins::is_on;
 
 /// The plugin's [`Core`], over the use cases of identity, projects, issues
 /// and plugins.
@@ -77,6 +78,17 @@ where
             )
             .await
             .map_err(|error| failed(error.message))
+    }
+
+    async fn is_on(
+        &self,
+        organization: OrganizationId,
+        project: ProjectId,
+    ) -> Result<bool, StorageError> {
+        let (organization, project) = (organization.as_id(), project.as_id());
+        is_on(&self.choices, Plugin::Notifications, organization, project)
+            .await
+            .map_err(failed)
     }
 
     async fn belongs(

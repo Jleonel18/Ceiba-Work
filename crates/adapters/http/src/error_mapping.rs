@@ -54,7 +54,10 @@ use ceiba_planning::application::{
 };
 use ceiba_planning::domain::SprintViolation;
 use ceiba_plugins::application::ports::StorageError as PluginsStorageError;
-use ceiba_plugins::application::{ChoosePluginsError, ErasePluginDataError, ViewPluginsError};
+use ceiba_plugins::application::{
+    ChoosePluginsError, ErasePluginDataError, TurnProjectPluginError, ViewPluginsError,
+    ViewProjectPluginsError,
+};
 use ceiba_plugins::domain::SelectionViolation;
 use ceiba_projects::application::ports::{
     CodeGenerationError, StorageError as ProjectsStorageError,
@@ -1132,6 +1135,28 @@ impl From<ErasePluginDataError> for ApiError {
     }
 }
 
+impl From<ViewProjectPluginsError> for ApiError {
+    fn from(error: ViewProjectPluginsError) -> Self {
+        match error {
+            ViewProjectPluginsError::NotAllowed => Self::not_allowed(),
+            ViewProjectPluginsError::ProjectNotFound => project_not_found(),
+            ViewProjectPluginsError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<TurnProjectPluginError> for ApiError {
+    fn from(error: TurnProjectPluginError) -> Self {
+        match error {
+            TurnProjectPluginError::NotAllowed => Self::not_allowed(),
+            TurnProjectPluginError::ProjectNotFound => project_not_found(),
+            TurnProjectPluginError::NotPerProject => unprocessable("plugin_not_per_project"),
+            TurnProjectPluginError::NotChosen => plugin_not_chosen(),
+            TurnProjectPluginError::Storage(error) => error.into(),
+        }
+    }
+}
+
 pub(crate) fn unknown_access_level() -> ApiError {
     unprocessable("access_level_unknown")
 }
@@ -1215,6 +1240,7 @@ impl From<ViewAiError> for ApiError {
     fn from(error: ViewAiError) -> Self {
         match error {
             ViewAiError::NotAllowed => Self::not_allowed(),
+            ViewAiError::ProjectNotFound => project_not_found(),
             ViewAiError::Storage(error) => error.into(),
         }
     }

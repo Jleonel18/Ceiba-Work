@@ -28,10 +28,12 @@ pub enum Permission {
 /// Everything the plugin asks of Ceiba. `ceiba-integration` answers it with
 /// the use cases of the modules: the plugin never touches their storage.
 pub trait Core {
-    /// Whether the organization chose this plugin.
-    fn is_chosen(
+    /// Whether the project uses this plugin: its organization chose it and
+    /// the project did not turn it off (E11-3).
+    fn is_on(
         &self,
         organization: OrganizationId,
+        project: ProjectId,
     ) -> impl Future<Output = Result<bool, StorageError>> + Send;
 
     /// Whether the account may manage the integrations of the project.

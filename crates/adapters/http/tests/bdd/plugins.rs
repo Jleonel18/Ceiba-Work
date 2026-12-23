@@ -1,4 +1,5 @@
-//! Steps of the plugins of an organization (E11-1, E11-2, E11-4).
+//! Steps of the plugins of an organization (E11-1, E11-2, E11-4) and of its projects
+//! (E11-3).
 
 use axum::http::Method;
 use ceiba_plugins::domain::{InstalledPlugins, Plugin};
@@ -6,7 +7,7 @@ use cucumber::{given, then, when};
 use serde_json::{Value, json};
 
 use crate::HttpWorld;
-use crate::steps::{last_json, send_json, send_without_body};
+use crate::steps::{last_json, project_path, send_json, send_without_body};
 use crate::support::TestPorts;
 
 fn path(world: &HttpWorld) -> String {
@@ -127,4 +128,44 @@ async fn keep_data(world: &mut HttpWorld, list: String) {
 #[then("la respuesta dice que ninguno conserva datos")]
 async fn none_keeps_data(world: &mut HttpWorld) {
     assert_eq!(last_json(world)["kept"], json!([]));
+}
+
+async fn turn(world: &mut HttpWorld, browser: &str, id: &str, project: &str, on: bool) {
+    let path = format!("{}/plugins/{id}", project_path(world, project));
+    world.last = Some(send_json(world, browser, Method::PUT, path, json!({ "on": on })).await);
+}
+
+#[when(expr = "{string} pide los plugins del proyecto {string}")]
+async fn asks_in_project(world: &mut HttpWorld, browser: String, project: String) {
+    let path = format!("{}/plugins", project_path(world, &project));
+    world.last = Some(send_without_body(world, &browser, Method::GET, path).await);
+}
+
+#[when(expr = "{string} apaga el plugin {string} en el proyecto {string}")]
+async fn turns_off(world: &mut HttpWorld, browser: String, id: String, project: String) {
+    turn(world, &browser, &id, &project, false).await;
+}
+
+#[when(expr = "{string} enciende el plugin {string} en el proyecto {string}")]
+async fn turns_on(world: &mut HttpWorld, browser: String, id: String, project: String) {
+    turn(world, &browser, &id, &project, true).await;
+}
+
+#[given(expr = "que {string} apagó el plugin {string} en el proyecto {string}")]
+async fn turned_off(world: &mut HttpWorld, browser: String, id: String, project: String) {
+    turn(world, &browser, &id, &project, false).await;
+    let answered = plugins(world);
+    assert!(answered.contains(&json!({ "id": id, "on": false })));
+}
+
+#[then(expr = "la respuesta trae los plugins del proyecto {string}")]
+async fn answers_in_project(world: &mut HttpWorld, expected: String) {
+    let expected: Vec<_> = expected
+        .split(", ")
+        .map(|one| {
+            let (id, on) = one.split_once(' ').unwrap();
+            json!({ "id": id, "on": on == "sí" })
+        })
+        .collect();
+    assert_eq!(plugins(world), expected);
 }

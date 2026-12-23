@@ -94,6 +94,16 @@ impl Plugin {
         }
     }
 
+    /// Whether each project turns it on or off (E11-3). Emails are not of a
+    /// project: they carry the notifications of all of them, and each person
+    /// decides on theirs.
+    pub fn is_per_project(self) -> bool {
+        match self {
+            Self::Notifications | Self::GitHub | Self::Mcp | Self::Ai => true,
+            Self::Email => false,
+        }
+    }
+
     /// The plugin it does nothing without.
     pub fn needs(self) -> Option<Self> {
         match self {

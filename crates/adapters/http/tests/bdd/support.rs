@@ -29,8 +29,8 @@ use ceiba_identity::testing::{
 use ceiba_integration::{
     AiCore, EmailCore, GitHubCore, IdentityOrganizationAccess, IssueNotificationsReaction,
     IssuesStatusRetirement, McpCore, NotificationsCore, PlanningSprints, ProjectsIssueAccess,
-    ProjectsPlanningAccess, ProjectsWorkflowAccess, SprintClosedReaction, WorkflowDoneStatuses,
-    WorkflowInitialStatus, WorkflowStatuses,
+    ProjectsPlanningAccess, ProjectsPluginAccess, ProjectsWorkflowAccess, SprintClosedReaction,
+    WorkflowDoneStatuses, WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, StorageError as IssueStorageError,
@@ -331,6 +331,7 @@ pub type TestStatusRetirement = IssuesStatusRetirement<InMemoryIssueRepository>;
 pub type TestWorkflowAccess = ProjectsWorkflowAccess<InMemoryProjectRepository, TestAccess>;
 /// What planning asks of projects: the bridge of `ceiba-integration` over
 /// the same in-memory repositories as the API.
+pub type TestProjectPluginAccess = ProjectsPluginAccess<InMemoryProjectRepository, TestAccess>;
 pub type TestPlanningAccess = ProjectsPlanningAccess<InMemoryProjectRepository, TestAccess>;
 
 /// What projects asks of identity: the bridge of `ceiba-integration` over
@@ -553,6 +554,7 @@ pub struct TestPorts {
     pub repositories: InMemoryRepositoryStore,
     pub sprints: InMemorySprintRepository,
     pub planning_access: TestPlanningAccess,
+    pub project_plugin_access: TestProjectPluginAccess,
     pub plugin_choices: InMemoryPluginChoiceRepository,
     pub write_budget: InMemoryWriteBudget,
     pub health: InMemoryStorageHealth,
@@ -579,6 +581,7 @@ impl TestPorts {
         let workflows = InMemoryWorkflowRepository::new();
         let issue_access = ProjectsIssueAccess::new(projects.clone(), access.clone());
         let planning_access = ProjectsPlanningAccess::new(projects.clone(), access.clone());
+        let project_plugin_access = ProjectsPluginAccess::new(projects.clone(), access.clone());
         let initial_status = WorkflowInitialStatus::new(workflows.clone());
         let workflow_status = WorkflowStatuses::new(workflows.clone());
         let sprints = InMemorySprintRepository::new();
@@ -699,6 +702,7 @@ impl TestPorts {
             notifications,
             sprints,
             planning_access,
+            project_plugin_access,
             plugin_choices,
             write_budget: InMemoryWriteBudget::new(),
             health: InMemoryStorageHealth::default(),
@@ -857,12 +861,16 @@ impl PlanningPorts for TestPorts {
 impl PluginPorts for TestPorts {
     type PluginChoices = InMemoryPluginChoiceRepository;
     type PluginAccess = TestAccess;
+    type ProjectPluginAccess = TestProjectPluginAccess;
 
     fn plugin_choices(&self) -> &Self::PluginChoices {
         &self.plugin_choices
     }
     fn plugin_access(&self) -> &Self::PluginAccess {
         &self.access
+    }
+    fn project_plugin_access(&self) -> &Self::ProjectPluginAccess {
+        &self.project_plugin_access
     }
 }
 

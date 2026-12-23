@@ -3035,6 +3035,79 @@ async fn only_the_data_of_a_plugin_not_in_use_is_erased() {
     assert!(expected.iter().all(|event| stored.contains(event)));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn each_project_turns_its_own_plugins_off() {
+    use ceiba_plugins::application::ports::PluginChoiceRepository as _;
+
+    let database = TestDatabase::create().await;
+    let (organization, account) = database.organization_with_member()().await;
+    let organization = ceiba_plugins::domain::OrganizationId::new(organization.as_id());
+    let pool = SqlitePool::connect_with(
+        SqliteConnectOptions::new()
+            .filename(database.directory.path().join("ceiba.db"))
+            .foreign_keys(true),
+    )
+    .await
+    .unwrap();
+    let projects = [("UNO", "AAAABBBBCCCC"), ("DOS", "DDDDEEEEFFFF")];
+    let ids = projects.map(|_| Id::new_v7(Timestamp::UNIX_EPOCH));
+    for ((key, code), id) in projects.into_iter().zip(ids) {
+        sqlx::query(
+            "INSERT INTO project (id, organization_id, key, name, template, code, revision,
+                                  members_revision, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?3, 'scrum', ?4, 1, 1,
+                     '2026-12-23T00:00:00.000000Z', '2026-12-23T00:00:00.000000Z')",
+        )
+        .bind(id.to_string())
+        .bind(organization.as_id().to_string())
+        .bind(key)
+        .bind(code)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let [project, other] = ids.map(ceiba_plugins::domain::ProjectId::new);
+    let choices = database.storage.plugin_choices();
+    let mut expected =
+        plugin_contract::each_project_turns_its_own_off(&choices, organization, [project, other])
+            .await;
+    let mut stored = database.stored_event_ids()().await;
+    stored.sort();
+    expected.sort();
+    assert_eq!(stored, expected);
+
+    // What it turned off goes with the project, and nothing else is stored
+    // for it, nor for the project of another organization.
+    sqlx::query("DELETE FROM project WHERE id = ?1")
+        .bind(project.as_id().to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(choices.off_in(project).await.unwrap(), []);
+    for (organization_id, project_id) in [
+        (organization, project),
+        (
+            ceiba_plugins::domain::OrganizationId::new(project.as_id()),
+            other,
+        ),
+    ] {
+        let turned = ceiba_plugins::domain::ProjectPluginTurned {
+            event_id: Id::new_v7(Timestamp::UNIX_EPOCH),
+            organization_id,
+            project_id,
+            plugin: ceiba_plugins::domain::Plugin::GitHub,
+            on: false,
+            account_id: ceiba_plugins::domain::AccountId::new(account.as_id()),
+            occurred_at: Timestamp::UNIX_EPOCH,
+        };
+        assert_eq!(
+            choices.turn(&turned).await.unwrap(),
+            ceiba_plugins::application::ports::TurnOutcome::ProjectGone
+        );
+    }
+    assert_eq!(database.stored_event_ids()().await.len(), expected.len());
+}
+
 // The notifications (E9-1).
 
 #[tokio::test(flavor = "multi_thread")]

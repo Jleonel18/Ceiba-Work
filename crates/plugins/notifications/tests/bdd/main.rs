@@ -45,6 +45,8 @@ impl Clock for Now {
 #[derive(Debug, Default)]
 struct FakeCore {
     chosen: bool,
+    /// The project turned it off (E11-3).
+    off: bool,
     accounts: BTreeMap<String, AccountId>,
     in_organization: BTreeSet<AccountId>,
     in_project: BTreeSet<AccountId>,
@@ -55,6 +57,10 @@ struct FakeCore {
 impl Core for FakeCore {
     async fn is_chosen(&self, _: OrganizationId) -> Result<bool, StorageError> {
         Ok(self.chosen)
+    }
+
+    async fn is_on(&self, _: OrganizationId, _: ProjectId) -> Result<bool, StorageError> {
+        Ok(self.chosen && !self.off)
     }
 
     async fn belongs(&self, account: AccountId, _: OrganizationId) -> Result<bool, StorageError> {
@@ -263,6 +269,11 @@ async fn project(
 #[when("la organización vuelve a usar el plugin de avisos")]
 async fn uses_plugin(world: &mut NotificationsWorld) {
     world.core.chosen = true;
+}
+
+#[given("que el proyecto tiene apagados los avisos")]
+async fn turned_off(world: &mut NotificationsWorld) {
+    world.core.off = true;
 }
 
 #[given("que la organización no usa el plugin de avisos")]

@@ -34,6 +34,8 @@ fn new_id() -> Id {
 #[derive(Debug, Default)]
 struct FakeCore {
     chosen: bool,
+    /// The project turned it off (E11-3).
+    off: bool,
     deleted: bool,
     keys: BTreeSet<String>,
     admins: BTreeSet<AccountId>,
@@ -42,8 +44,8 @@ struct FakeCore {
 }
 
 impl Core for FakeCore {
-    async fn is_chosen(&self, _: OrganizationId) -> Result<bool, StorageError> {
-        Ok(self.chosen)
+    async fn is_on(&self, _: OrganizationId, _: ProjectId) -> Result<bool, StorageError> {
+        Ok(self.chosen && !self.off)
     }
 
     async fn may_connect(
@@ -265,6 +267,29 @@ fn chosen(world: &mut GitHubWorld) {
 #[when(expr = "la organización deja de usar el plugin de GitHub")]
 fn not_chosen(world: &mut GitHubWorld) {
     world.core.chosen = false;
+}
+
+#[when("el proyecto apaga el plugin de GitHub")]
+fn turned_off(world: &mut GitHubWorld) {
+    world.core.off = true;
+}
+
+#[when("el proyecto vuelve a encender el plugin de GitHub")]
+fn turned_on(world: &mut GitHubWorld) {
+    world.core.off = false;
+}
+
+#[then(expr = "{string} no ve nada de GitHub en el proyecto")]
+async fn sees_no_repositories(world: &mut GitHubWorld, name: String) {
+    let actor = world.account(&name);
+    let answer = ListRepositories {
+        repositories: &world.repositories,
+        core: &world.core,
+        vault: &world.vault,
+    }
+    .execute(actor, world.organization, world.project)
+    .await;
+    assert_eq!(answer, Ok(ProjectRepositories::Off));
 }
 
 #[given(expr = "que {string} es admin del proyecto {string}")]

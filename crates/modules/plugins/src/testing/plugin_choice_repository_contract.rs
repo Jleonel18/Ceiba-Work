@@ -4,9 +4,10 @@
 
 use ceiba_kernel::{Id, Timestamp};
 
-use crate::application::ports::{EraseOutcome, PluginChoiceRepository, SaveOutcome};
+use crate::application::ports::{EraseOutcome, PluginChoiceRepository, SaveOutcome, TurnOutcome};
 use crate::domain::{
-    AccountId, OrganizationId, Plugin, PluginChoice, PluginDataErased, Selection, WorkspaceUse,
+    AccountId, OrganizationId, Plugin, PluginChoice, PluginDataErased, ProjectId,
+    ProjectPluginTurned, Selection, WorkspaceUse,
 };
 
 /// `organization` exists and has no choice yet; `ids` gives new ids. The
@@ -149,4 +150,45 @@ pub async fn only_the_data_of_a_plugin_not_in_use_is_erased<R: PluginChoiceRepos
     // What the other organization has is its own.
     assert_eq!(choices.with_data(other).await.unwrap(), Plugin::ALL);
     events
+}
+
+/// Two projects of `organization`. The identifiers of the events that must
+/// be stored come back, in order.
+pub async fn each_project_turns_its_own_off<R: PluginChoiceRepository>(
+    choices: &R,
+    organization: OrganizationId,
+    [project, other]: [ProjectId; 2],
+) -> Vec<Id> {
+    let id = || Id::new_v7(Timestamp::UNIX_EPOCH);
+    let account = AccountId::new(id());
+    let mut stored = Vec::new();
+    let mut turn = async |project_id, plugin, on, expected| {
+        let event = ProjectPluginTurned {
+            event_id: id(),
+            organization_id: organization,
+            project_id,
+            plugin,
+            on,
+            account_id: account,
+            occurred_at: Timestamp::UNIX_EPOCH,
+        };
+        assert_eq!(choices.turn(&event).await.unwrap(), expected);
+        if expected == TurnOutcome::Turned {
+            stored.push(event.event_id);
+        }
+    };
+    assert_eq!(choices.off_in(project).await.unwrap(), []);
+    turn(project, Plugin::Ai, true, TurnOutcome::Unchanged).await;
+    turn(project, Plugin::Ai, false, TurnOutcome::Turned).await;
+    turn(project, Plugin::Ai, false, TurnOutcome::Unchanged).await;
+    turn(project, Plugin::GitHub, false, TurnOutcome::Turned).await;
+    turn(other, Plugin::Mcp, false, TurnOutcome::Turned).await;
+    assert_eq!(
+        choices.off_in(project).await.unwrap(),
+        [Plugin::GitHub, Plugin::Ai]
+    );
+    assert_eq!(choices.off_in(other).await.unwrap(), [Plugin::Mcp]);
+    turn(project, Plugin::Ai, true, TurnOutcome::Turned).await;
+    assert_eq!(choices.off_in(project).await.unwrap(), [Plugin::GitHub]);
+    stored
 }

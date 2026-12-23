@@ -21,6 +21,7 @@ Característica: Decir qué tareas bloquean a otra mediante la API
     Y que "sara" creó en el proyecto "APP" una tarea de tipo "task" con el título "Publicar"
 
   Escenario: Un miembro lo dice, y la lista y el historial lo cuentan
+    Dado que el reloj avanza un segundo
     Cuando "sara" edita en el proyecto "APP" la tarea "APP-2" con el cuerpo {"revision": 1, "title": "Publicar", "blocked_by": ["<APP-1>"]}
     Entonces el servidor responde 200
     Y a la tarea de la respuesta la bloquean "APP-1"

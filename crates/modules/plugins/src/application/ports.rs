@@ -4,7 +4,7 @@ use std::future::Future;
 
 use crate::domain::{
     AccountId, InstalledPlugins, OrganizationId, Plugin, PluginChoice, PluginDataErased,
-    PluginsChosen,
+    PluginsChosen, ProjectId, ProjectPluginTurned,
 };
 
 /// Failure of the storage behind a port.
@@ -29,6 +29,16 @@ pub enum EraseOutcome {
     Nothing,
     /// It is chosen, and installed: nothing was erased.
     InUse,
+}
+
+/// What happened when trying to turn a plugin on or off in a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnOutcome {
+    Turned,
+    /// It was already so: no event either.
+    Unchanged,
+    /// The organization has no such project.
+    ProjectGone,
 }
 
 /// Persistence of the choice of each organization, on an installation with
@@ -67,6 +77,21 @@ pub trait PluginChoiceRepository {
         &self,
         event: &PluginDataErased,
     ) -> impl Future<Output = Result<EraseOutcome, StorageError>> + Send;
+
+    /// The plugins turned off in the project (E11-3), whether its
+    /// organization uses them or not, in the order of the catalogue.
+    fn off_in(
+        &self,
+        project: ProjectId,
+    ) -> impl Future<Output = Result<Vec<Plugin>, StorageError>> + Send;
+
+    /// Turns the plugin of `event` on or off in its project, and saves the
+    /// event, in one transaction. What was turned off is forgotten with the
+    /// project.
+    fn turn(
+        &self,
+        event: &ProjectPluginTurned,
+    ) -> impl Future<Output = Result<TurnOutcome, StorageError>> + Send;
 }
 
 /// Who may see and choose the plugins of an organization. The composition
@@ -77,4 +102,24 @@ pub trait PluginAccess {
         actor: AccountId,
         organization: OrganizationId,
     ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+}
+
+/// What an account may do with the plugins of a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectPermission {
+    Allowed,
+    NotAllowed,
+    /// No such project, or the account is not of it: the same answer.
+    NotFound,
+}
+
+/// Who may turn plugins on and off in a project. The composition root
+/// answers it with the projects module.
+pub trait ProjectPluginAccess {
+    fn may_turn_plugins(
+        &self,
+        actor: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+    ) -> impl Future<Output = Result<ProjectPermission, StorageError>> + Send;
 }

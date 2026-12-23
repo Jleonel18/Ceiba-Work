@@ -43,7 +43,7 @@ Característica: Los plugins de un proyecto por la API
     Cuando "sara" pide lo que GitHub tiene de la tarea "APP-1"
     Entonces la respuesta dice que no hay nada de GitHub
     Cuando "luis" conecta el proyecto "APP" con "acme/tienda" y el token "gh-bueno"
-    Entonces el servidor responde 409 con el error "plugin_not_chosen"
+    Entonces el servidor responde 403 con el error "plugin_not_chosen"
 
   Escenario: Con el asistente de IA apagado no se pregunta sobre el proyecto
     Dado que "ana" eligió los plugins "ai"
@@ -53,9 +53,9 @@ Característica: Los plugins de un proyecto por la API
     Entonces la respuesta dice que contesta el modelo "best"
     Dado que "luis" apagó el plugin "ai" en el proyecto "APP"
     Cuando "sara" pide la IA del proyecto "APP"
-    Entonces la respuesta dice que la IA está apagada
+    Entonces la respuesta dice que el plugin de IA no está
     Cuando "sara" pregunta a la IA "¿Qué falta?" sobre el proyecto "APP"
-    Entonces el servidor responde 409 con el error "plugin_not_chosen"
+    Entonces el servidor responde 403 con el error "plugin_not_chosen"
     Cuando "ana" pide la IA del proyecto "APP"
     Entonces el servidor responde 404 con el error "project_not_found"
 
@@ -69,7 +69,7 @@ Característica: Los plugins de un proyecto por la API
   Escenario: Lo que no se puede encender ni apagar
     Dado que "ana" eligió los plugins "notifications, email"
     Cuando "luis" enciende el plugin "github" en el proyecto "APP"
-    Entonces el servidor responde 409 con el error "plugin_not_chosen"
+    Entonces el servidor responde 403 con el error "plugin_not_chosen"
     Cuando "luis" apaga el plugin "email" en el proyecto "APP"
     Entonces el servidor responde 422 con el error "plugin_not_per_project"
     Cuando "luis" apaga el plugin "otro" en el proyecto "APP"

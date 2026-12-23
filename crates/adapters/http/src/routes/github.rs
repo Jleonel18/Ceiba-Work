@@ -28,7 +28,7 @@ type NoStore = [(HeaderName, String); 1];
 
 #[derive(Serialize)]
 pub(crate) struct RepositoriesResponse {
-    /// Whether the organization uses the plugin.
+    /// Whether the project uses the plugin.
     on: bool,
     /// Whether the installation has a key to seal a token with: without it
     /// no repository can be connected.

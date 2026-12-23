@@ -93,6 +93,11 @@ pub(crate) fn plugins_actor(
     ceiba_plugins::domain::AccountId::new(account.as_id())
 }
 
+/// The same project as [`project_id`], for the use cases of plugins.
+pub(crate) fn plugins_project_id(text: &str) -> Result<ceiba_plugins::domain::ProjectId, ApiError> {
+    project_id(text).map(|project| ceiba_plugins::domain::ProjectId::new(project.as_id()))
+}
+
 /// The project of a path such as `/organizations/{org}/projects/{project}`.
 /// Text that is not a UUID is answered like a project that does not exist
 /// (D30).

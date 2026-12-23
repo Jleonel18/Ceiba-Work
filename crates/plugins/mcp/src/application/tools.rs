@@ -317,21 +317,39 @@ where
     }
 
     async fn list_projects(&self) -> Result<Value, CoreError> {
-        let projects: Vec<_> = self
-            .core
-            .projects(self.caller)
-            .await?
-            .into_iter()
-            .map(|project| {
-                json!({ "key": project.key, "name": project.name, "your_role": project.role })
-            })
-            .collect();
+        let mut projects = Vec::new();
+        for project in self.core.projects(self.caller).await? {
+            if self.is_on(project.id).await? {
+                projects.push(
+                    json!({ "key": project.key, "name": project.name, "your_role": project.role }),
+                );
+            }
+        }
         Ok(json!({ "projects": projects }))
+    }
+
+    async fn is_on(&self, project: Id) -> Result<bool, CoreError> {
+        let organization = self.caller.organization;
+        Ok(self.core.is_on(organization, project).await?)
+    }
+
+    /// The project of that key, if the person is of it and it uses the
+    /// plugin (E11-3). Every tool gets its project here.
+    async fn open(&self, key: &str) -> Result<Project, CoreError> {
+        let project = self.core.project(self.caller, key).await?;
+        if !self.is_on(project.id).await? {
+            return refused(format!(
+                "Connected assistants are turned off in the project {}. An admin of the project \
+                 turns them on in its tab Plugins.",
+                project.key
+            ));
+        }
+        Ok(project)
     }
 
     async fn project(&self, arguments: Arguments<'_>) -> Result<Project, CoreError> {
         let key = arguments.text("project")?;
-        self.core.project(self.caller, key.trim()).await
+        self.open(key.trim()).await
     }
 
     async fn view_project(&self, arguments: Arguments<'_>) -> Result<Value, CoreError> {
@@ -435,7 +453,7 @@ where
     ) -> Result<(Project, Vec<Issue>, Issue), CoreError> {
         let text = arguments.text("issue")?;
         let (project, number) = split_key(&text)?;
-        let project = self.core.project(self.caller, project).await?;
+        let project = self.open(project).await?;
         let issues = self.core.issues(self.caller, &project).await?;
         let Some(issue) = issues.iter().find(|issue| issue.number == number).cloned() else {
             return refused(format!("There is no issue {}.", key(&project, number)));

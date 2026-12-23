@@ -16,7 +16,7 @@ use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
     AiCore, EmailCore, GitHubCore, IdentityOrganizationAccess, IssuesStatusRetirement, McpCore,
     NotificationsCore, PlanningSprints, ProjectsIssueAccess, ProjectsPlanningAccess,
-    ProjectsWorkflowAccess, WorkflowInitialStatus, WorkflowStatuses,
+    ProjectsPluginAccess, ProjectsWorkflowAccess, WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssuesEventPublisher, StorageError as IssuesStorageError,
@@ -291,6 +291,10 @@ pub struct Ports<E: Engine> {
         IdentityOrganizationAccess<E::Accounts, E::Organizations>,
     >,
     plugin_choices: E::PluginChoices,
+    project_plugin_access: ProjectsPluginAccess<
+        E::Projects,
+        IdentityOrganizationAccess<E::Accounts, E::Organizations>,
+    >,
     notifications: E::Notifications,
     notifications_core: EngineNotificationsCore<E>,
     mcp_core: EngineMcpCore<E>,
@@ -374,6 +378,10 @@ impl<E: Engine> Ports<E> {
                 IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
             ),
             plugin_choices: storage.plugin_choices(),
+            project_plugin_access: ProjectsPluginAccess::new(
+                storage.projects(),
+                IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
+            ),
             notifications: storage.notifications(),
             notifications_core: notifications_core(storage, waker.clone()),
             mcp_core: mcp_core(storage, &asking, waker.clone()),
@@ -579,12 +587,19 @@ impl<E: Engine> PlanningPorts for Ports<E> {
 impl<E: Engine> PluginPorts for Ports<E> {
     type PluginChoices = E::PluginChoices;
     type PluginAccess = IdentityOrganizationAccess<E::Accounts, E::Organizations>;
+    type ProjectPluginAccess = ProjectsPluginAccess<
+        E::Projects,
+        IdentityOrganizationAccess<E::Accounts, E::Organizations>,
+    >;
 
     fn plugin_choices(&self) -> &Self::PluginChoices {
         &self.plugin_choices
     }
     fn plugin_access(&self) -> &Self::PluginAccess {
         &self.access
+    }
+    fn project_plugin_access(&self) -> &Self::ProjectPluginAccess {
+        &self.project_plugin_access
     }
 }
 
