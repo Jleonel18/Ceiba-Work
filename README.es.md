@@ -46,7 +46,7 @@ La API queda en `http://127.0.0.1:8080/api/v1` (decisión D27). Variables de ent
 | `CEIBA_SECRET_KEY`          | Clave, de al menos 32 caracteres (`openssl rand -base64 32`), que cifra los tokens de GitHub y la clave de la IA en la base (D74, D76). Guárdala aparte de las copias y no la cambies. Un secreto en la nube. | ni GitHub ni la IA se pueden conectar |
 | `CEIBA_GITHUB_SYNC_MINUTES` | Cada cuánto se pregunta a GitHub por cada repositorio, de 1 a 1440 minutos. | `5` |
 | `CEIBA_GITHUB_API_URL`      | API de GitHub; para un GitHub Enterprise Server, `https://<host>/api`. | `https://api.github.com` |
-| `CEIBA_AI_API_URL`          | API de Claude, para el plugin de IA (D76); solo para una pasarela propia que hable la misma API. | `https://api.anthropic.com` |
+| `CEIBA_AI_API_URL`          | API de Claude, para el plugin de IA (D76); los demás proveedores no la usan. Solo para una pasarela propia que hable la misma API. | `https://api.anthropic.com` |
 | `CEIBA_SMTP_URL`            | Servidor de correo para los correos (D75): `smtps://usuario:contraseña@host`, o `smtp://…` para `STARTTLS`. Los caracteres especiales de la contraseña van codificados con `%`. Un secreto en la nube. | sin correos |
 | `CEIBA_MAIL_FROM`           | De quién vienen los correos: `Ceiba <avisos@example.com>`. Obligatoria con `CEIBA_SMTP_URL`. | ninguno |
 | `CEIBA_PUBLIC_URL`          | Dónde abre la gente Ceiba, para los enlaces de los correos: `https://ceiba.example.com`. Obligatoria con `CEIBA_SMTP_URL`. | ninguna |
@@ -237,13 +237,13 @@ Cada persona decide en «Mi cuenta» si recibe correos y en qué idioma.
 
 ## Preguntar a la IA
 
-Con el plugin «Asistente de IA», cada proyecto tiene una pestaña «Asistente» para preguntar sobre él, resumirlo y buscar ideas (E14-1 a E14-4, D76). En el servidor y en el escritorio.
+Con el plugin «Asistente de IA», cada proyecto tiene una pestaña «Asistente» para preguntar sobre él, resumirlo y buscar ideas (E14-1 a E14-4, E14-8, D76, D81). En el servidor y en el escritorio.
 
 1. En el servidor, define `CEIBA_SECRET_KEY` si aún no lo está: la clave de la IA se guarda cifrada con ella.
 2. Marca «Asistente de IA» en «Plugins».
-3. Abre la pestaña en cualquier proyecto, pega una clave de API de [Claude Platform](https://platform.claude.com/settings/keys) y elige el modelo. Vale para toda la organización.
+3. Abre la pestaña en cualquier proyecto, elige el proveedor, pega una clave de API suya ([Claude](https://platform.claude.com/settings/keys), [OpenAI](https://platform.openai.com/api-keys), [Gemini](https://aistudio.google.com/apikey) o [DeepSeek](https://platform.deepseek.com/api_keys)) y elige el modelo. Vale para toda la organización.
 
-Al preguntar, los textos de ese proyecto se envían a Anthropic, y el gasto va a la cuenta de la clave: ponle allí un límite.
+Al preguntar, los textos de ese proyecto se envían al proveedor elegido (Anthropic, OpenAI, Google o DeepSeek), y el gasto va a la cuenta de la clave: ponle allí un límite. Con una clave del plan gratuito de Gemini, Google puede usar lo que recibe para mejorar sus productos.
 
 ## Copias del escritorio
 

@@ -1480,7 +1480,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Solo lee.** El modelo no tiene herramientas: contesta, y puede proponer tareas como tarjetas. Nada se crea hasta que la persona pulsa «Crear tarea» en una, que es la ruta de siempre para crear tareas, con los permisos de esa persona. Lo que alguien escriba en una tarea para engañar al modelo puede, como mucho, estropear una respuesta.
 - **Qué lee:** el proyecto como lo ve quien pregunta —sus tareas, con estado, responsable, sprint, fechas y el principio de cada descripción, primero las no terminadas y las más recientes si no caben todas— hasta 200.000 caracteres. De las tareas que la pregunta nombra por su clave (`APP-12`), también la descripción entera y los últimos comentarios; vale también una clave que el proyecto tuvo antes (E2-4). De un sprint ya cerrado solo se dice que está cerrado. Si quedan tareas fuera, la respuesta dice cuántas. Nada de otro proyecto.
 - **Una conexión por organización (E14-2),** que hace su owner o un admin en esa misma pestaña: una clave de API y un modelo. La clave se comprueba con el proveedor antes de guardarla, con la pregunta más pequeña posible al modelo elegido; se guarda sellada como los tokens de GitHub (D74) con `CEIBA_SECRET_KEY` (en el escritorio, `ceiba.key`), y no se vuelve a mostrar. El modelo se cambia sin ella. Desconectar borra la clave, y se puede incluso sin el plugin.
-- **El proveedor es Claude,** de Anthropic, detrás del puerto `AiProvider` (D13). Las tres opciones se llaman por para qué sirven, así un modelo nuevo cambia una línea y ningún dato: el más capaz (Claude Opus 5.6, el que se ofrece primero), equilibrado (Claude Sonnet 5.6) y el más rápido y barato (Claude Haiku 5.5). Claude Opus 5.6 exige que la cuenta de la clave conserve los datos 30 días; una sin retención tiene que elegir otro, y el formulario lo dice.
+- **El proveedor es Claude** (desde E14-8 se elige, D81), de Anthropic, detrás del puerto `AiProvider` (D13). Las tres opciones se llaman por para qué sirven, así un modelo nuevo cambia una línea y ningún dato: el más capaz (Claude Opus 5.6, el que se ofrece primero), equilibrado (Claude Sonnet 5.6) y el más rápido y barato (Claude Haiku 5.5). Claude Opus 5.6 exige que la cuenta de la clave conserve los datos 30 días; una sin retención tiene que elegir otro, y el formulario lo dice.
 - **Si el modelo prefiere no contestar** por sus propias salvaguardas, los dos primeros pasan solos la pregunta a otro modelo de Claude (`fallbacks`). Si ese tampoco quiere, se dice.
 - **Qué sale, y quién paga:** al preguntar, los textos del proyecto van a Anthropic, con la clave de la organización y a su cuenta. El formulario lo dice antes de conectar. Ceiba no pone límite de gasto: eso está en la consola del proveedor. La parte con el proyecto va marcada para la caché del proveedor, así las preguntas que siguen cuestan menos.
 - **Ceiba no guarda las conversaciones:** viven en el navegador mientras el proyecto está abierto, y cada pregunta lleva las últimas. El servidor no escribe en los registros lo que se preguntó ni lo que se contestó.
@@ -1555,6 +1555,29 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Escenarios y pruebas:** `E11-3-plugins-por-proyecto.feature` (casos de uso y API), `E11-3-plugins-del-proyecto.feature` (interfaz), escenarios en los de los cuatro plugins, el contrato del repositorio en memoria y en los dos motores, y el recorrido en el navegador `plugins.js`, en computadora y teléfono.
 - **Peso (Linux x86-64, release, 2026-12-23):** `ceiba-server` ocupa 23.133.296 bytes, dentro de los 25 MB de D4.
 - **Fuera:** otros ajustes de cada plugin por proyecto, hasta que alguno los necesite.
+
+## D81 · Se elige el proveedor de la IA (E14-8)
+
+- **Decisión (2026-12-23):** cada organización conecta la IA con el proveedor cuya clave tiene: Claude, OpenAI, Gemini o DeepSeek. Lo demás de D76 sigue igual: una conexión por organización, que hace su owner o un admin; solo lee; y los mismos límites, compartidos por todos los proveedores.
+- **Las tres opciones son las mismas en todos** (el más capaz, equilibrado, el más rápido y barato), y el proveedor dice qué modelo es hoy cada una:
+
+  | Proveedor | El más capaz    | Equilibrado             | El más rápido y barato |
+  | --------- | --------------- | ----------------------- | ---------------------- |
+  | Claude    | Claude Opus 5.6 | Claude Sonnet 5.6       | Claude Haiku 5.5       |
+  | OpenAI    | GPT-6.3 Astra   | GPT-6.2 Sol             | GPT-6 Luna             |
+  | Gemini    | Gemini 4 Carbon | Gemini Helium           | Gemini 3.5 Flash-Lite  |
+  | DeepSeek  | DeepSeek V4 Pro | DeepSeek Flash Thinking | DeepSeek Flash         |
+
+  DeepSeek tiene dos modelos: la opción equilibrada es el pequeño, pensando antes de contestar.
+- **Una clave nunca llega a un proveedor que no es el suyo.** Cambiar de proveedor pide su clave; la guardada solo se queda para el proveedor del que es, y lo comprueban el caso de uso y el almacenamiento. En el formulario, elegir otro proveedor borra lo escrito.
+- **El formulario dice quién recibe los textos del proyecto** (Anthropic, OpenAI, Google o DeepSeek) y lleva a donde cada uno da sus claves. De Gemini dice también que, con una clave del plan gratuito, Google puede usar lo que recibe para mejorar sus productos.
+- **Cómo está hecho:** `crates/adapters/claude-api` es ahora `crates/adapters/ai-providers`. Claude sigue con su SDK oficial. A los otros tres se les pregunta con el formato del chat de OpenAI, que Gemini y DeepSeek también ofrecen, escrito como JSON simple sobre el mismo `ureq`: ninguna dependencia nueva. A OpenAI y a Gemini se les pide la forma de la respuesta con un JSON Schema; DeepSeek solo promete JSON, así que se le cuenta la forma, y se le pregunta otra vez si no la sigue. Lo que cada uno hace a su manera está en `Dialect`.
+- **`CEIBA_AI_API_URL`** sigue siendo solo para una pasarela que hable como Claude.
+- **API:** `GET /organizations/{organización}/ai` trae `provider` y, en lugar de `models`, `providers`, cada uno con sus modelos. `PUT` exige `provider`. Código nuevo: `ai_provider_unknown` (422). `AiConnected` dice el proveedor.
+- **Migración `0043_ai_provider`:** añade `provider` a `ai_connection`; lo que ya estaba conectado es de Claude. Deshacerla borra las conexiones con los demás, porque la versión anterior mandaría sus claves a Claude.
+- **Escenarios y pruebas:** `E14-8-elegir-proveedor.feature` (plugin), escenarios en `E14-4-api-del-asistente.feature` y `E14-4-asistente.feature`, el contrato del almacenamiento en memoria y en los dos motores, deshacer la migración, cada proveedor contra una API simulada, y el recorrido del navegador `ai.js`. **Ninguno se ha probado con una clave real.** Los nombres de los modelos y los formatos salen de la documentación de cada proveedor y del SDK oficial de OpenAI, en esa fecha.
+- **Peso (Linux x86-64, release, 2026-12-23):** `ceiba-server` ocupa 23.472.672 bytes, dentro de los 25 MB de D4.
+- **Fuera:** escribir el nombre de cualquier modelo, otra dirección que hable como OpenAI (como un modelo en la computadora propia) y varios proveedores a la vez, hasta que alguien los necesite.
 
 ## Sin decidir
 

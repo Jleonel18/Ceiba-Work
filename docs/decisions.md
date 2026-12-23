@@ -1481,7 +1481,7 @@ Date of this round: November 10, 2026.
 - **It only reads.** The model has no tools: it answers, and may propose issues as cards. Nothing is created until the person presses «Create issue» in one, which is the ordinary route for creating issues, with the permissions of that person. What someone wrote in an issue to deceive the model can at most spoil an answer.
 - **What it reads:** the project as the person who asks sees it — its issues, with status, assignee, sprint, dates and the beginning of each description, those not done and the most recent first when they do not all fit — up to 200,000 characters. Of the issues the question names by key (`APP-12`), also the whole description and the latest comments; a key the project had before (E2-4) counts too. Of a sprint already closed it is only told that it is closed. If issues are left out, the answer says how many. Nothing of another project.
 - **One connection per organization (E14-2),** made by its owner or an admin in that same tab: an API key and a model. The key is checked with the provider before it is stored, by asking the chosen model the least there is; it is kept sealed like the tokens of GitHub (D74) with `CEIBA_SECRET_KEY` (on the desktop, `ceiba.key`), and never shown again. The model can be changed without it. Disconnecting deletes the key, and is possible even without the plugin.
-- **The provider is Claude,** by Anthropic, behind the port `AiProvider` (D13). The three choices are named for what they are good for, so that a new model changes one line and no data: most capable (Claude Opus 5.6, the one offered first), balanced (Claude Sonnet 5.6) and fastest and cheapest (Claude Haiku 5.5). Claude Opus 5.6 requires that the account of the key keeps data for 30 days; one without retention has to choose another, and the form says so.
+- **The provider is Claude** (since E14-8 it is chosen, D81), by Anthropic, behind the port `AiProvider` (D13). The three choices are named for what they are good for, so that a new model changes one line and no data: most capable (Claude Opus 5.6, the one offered first), balanced (Claude Sonnet 5.6) and fastest and cheapest (Claude Haiku 5.5). Claude Opus 5.6 requires that the account of the key keeps data for 30 days; one without retention has to choose another, and the form says so.
 - **If the model declines** for its own safeguards, the first two pass the question to another Claude model by themselves (`fallbacks`). If that one declines too, it is said.
 - **What leaves, and who pays:** when someone asks, the texts of the project go to Anthropic, with the organization's key and on its account. The form says so before connecting. Ceiba sets no spending limit: that is the provider's console. The part with the project is marked for the provider's cache, so the questions that follow cost less.
 - **Ceiba does not keep conversations:** they live in the browser while the project is open, and each question carries the latest ones. The server does not write what was asked or answered in the logs.
@@ -1556,6 +1556,29 @@ Date of this round: November 10, 2026.
 - **Scenarios and tests:** `E11-3-plugins-por-proyecto.feature` (use cases and API), `E11-3-plugins-del-proyecto.feature` (interface), scenarios in those of the four plugins, the contract of the repository in memory and in both engines, and the browser walk `plugins.js`, on desktop and phone.
 - **Weight (Linux x86-64, release, 2026-12-23):** `ceiba-server` is 23,133,296 bytes, within the 25 MB of D4.
 - **Out:** other settings of each plugin by project, until one needs them.
+
+## D81 · The provider of the AI is chosen (E14-8)
+
+- **Decision (2026-12-23):** each organization connects the AI with the provider whose key it has: Claude, OpenAI, Gemini or DeepSeek. Everything else of D76 stays: one connection per organization, made by its owner or an admin; it only reads; and the same limits, shared by all the providers.
+- **The three choices are the same in all of them** (most capable, balanced, fastest and cheapest), and the provider says which model each one is today:
+
+  | Provider | Most capable    | Balanced                | Fastest and cheapest  |
+  | -------- | --------------- | ----------------------- | --------------------- |
+  | Claude   | Claude Opus 5.6 | Claude Sonnet 5.6       | Claude Haiku 5.5      |
+  | OpenAI   | GPT-6.3 Astra   | GPT-6.2 Sol             | GPT-6 Luna            |
+  | Gemini   | Gemini 4 Carbon | Gemini Helium           | Gemini 3.5 Flash-Lite |
+  | DeepSeek | DeepSeek V4 Pro | DeepSeek Flash Thinking | DeepSeek Flash        |
+
+  DeepSeek has two models: the balanced choice is the small one, thinking before it answers.
+- **A key never reaches a provider that is not its own.** Changing the provider asks for its key; the one stored only stays for the provider it is of, which the use case and the storage both check. In the form, choosing another provider clears what was typed.
+- **The form says who receives the texts of the project** (Anthropic, OpenAI, Google or DeepSeek) and leads to where each one gives its keys. Of Gemini it also says that, with a key on the free tier, Google may use what it receives to improve its products.
+- **How it is built:** `crates/adapters/claude-api` is now `crates/adapters/ai-providers`. Claude goes on with its official SDK. The other three are asked with the format of OpenAI's chat, which Gemini and DeepSeek also offer, written as plain JSON over the same `ureq`: no new dependency. OpenAI and Gemini are asked for the shape of the answer with a JSON Schema; DeepSeek only promises JSON, so it is told the shape, and asked once more if it does not follow it. What each one does its own way is in `Dialect`.
+- **`CEIBA_AI_API_URL`** is still only for a gateway that speaks like Claude.
+- **API:** `GET /organizations/{organization}/ai` brings `provider` and, in place of `models`, `providers`, each with its models. `PUT` requires `provider`. New code: `ai_provider_unknown` (422). `AiConnected` says the provider.
+- **Migration `0043_ai_provider`:** adds `provider` to `ai_connection`; what was connected is of Claude. Undoing it deletes the connections with the others, since the release before would send their keys to Claude.
+- **Scenarios and tests:** `E14-8-elegir-proveedor.feature` (plugin), scenarios in `E14-4-api-del-asistente.feature` and `E14-4-asistente.feature`, the contract of the storage in memory and on both engines, the undo of the migration, each provider against a simulated API, and the browser walk `ai.js`. **None of them has been tried with a real key.** The names of the models and the formats come from the documentation of each provider and the official SDK of OpenAI, on that date.
+- **Weight (Linux x86-64, release, 2026-12-23):** `ceiba-server` is 23,472,672 bytes, within the 25 MB of D4.
+- **Out:** writing the name of any model, any other address that speaks like OpenAI (such as a model on one's own computer), and several providers at once, until someone needs them.
 
 ## Undecided
 

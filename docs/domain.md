@@ -194,9 +194,9 @@ The fourth plugin, in `crates/plugins/email` (E15-1 to E15-3, D75): the notifica
 
 ### ai
 
-The fifth plugin, in `crates/plugins/ai` (E14-1 to E14-4, D76): asking an artificial intelligence about a project.
+The fifth plugin, in `crates/plugins/ai` (E14-1 to E14-4, E14-8, D76, D81): asking an artificial intelligence about a project.
 
-- **`Connection`** — the provider an organization is connected with: its sealed key and the `ModelTier` that answers (`best`, `balanced`, `fast`). One per organization at most. Connecting it, changing it and disconnecting it emit `AiConnected` and `AiDisconnected`.
+- **`Connection`** — the provider an organization is connected with: its sealed key and the `Model` that answers: the `Provider` (`claude`, `openai`, `gemini`, `deepseek`) and its `ModelTier` (`best`, `balanced`, `fast`). One per organization at most. Connecting it, changing it and disconnecting it emit `AiConnected` and `AiDisconnected`.
 - **`Conversation`** — what was said, which begins and ends with the person. It is not stored.
 - **`Idea`** — an issue the model proposes, never a subtask. It is not an `Issue` until a person creates it.
 

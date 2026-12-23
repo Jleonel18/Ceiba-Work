@@ -377,6 +377,7 @@ erDiagram
   AI_CONNECTION {
     uuid organization_id PK, FK
     string api_key "encrypted"
+    string provider "claude, openai, gemini, deepseek"
     string model "best, balanced, fast"
     uuid connected_by FK
     timestamp connected_at
@@ -455,7 +456,7 @@ Notes:
 - `ACCESS_TOKEN` arrives with the migration `0037_access_token` (E1-12, D73): the personal tokens, of an account in an organization. Only the hash of the token is stored. `credential_version` is that of the account when it was created: a change of password leaves it behind. The server deletes a token 90 days after it was revoked or expired. `API_TOKEN` is planned, for service accounts (E1-9).
 - `GITHUB_REPOSITORY` and `GITHUB_LINK` arrive with the migration `0038_github` (E12-1, E12-2, D74), and belong to the GitHub plugin. The first is each repository connected with a project, unique by `canonical_name` in it, with its token encrypted and `next_sync_at`, when GitHub is asked next. The second is what of it names an issue, by the number of the issue in its project: a copy that GitHub can fill again, deleted with its repository. `project_id` belongs to another module, so it is not a foreign key.
 - `EMAIL_PREFERENCE` arrives with the migration `0039_email` (E15-3, D75): what each person chose of the emails of an organization; without a row, they get them in Spanish. The same migration adds `NOTIFICATION.relay_at`, when what is still unread goes out by email (E15-2); it is empty once it was read or sent, with its own partial index.
-- `AI_CONNECTION` arrives with the migration `0040_ai` (E14-2, D76): the provider an organization is connected with, with its key encrypted. `model` says which kind of model answers, not its name. Conversations are not stored.
+- `AI_CONNECTION` arrives with the migration `0040_ai` (E14-2, D76): the provider an organization is connected with, with its key encrypted. `provider` says whose it is (`0043_ai_provider`, E14-8, D81) and `model` which kind of model answers, not its name. Conversations are not stored.
 - `ISSUE_DEPENDENCY` arrives with the migration `0041_issue_dependency` (E4-9, D78): which issues block each one, of the same project. Its rows go when either of the two is deleted; that there are no circles is checked by the domain inside the transaction.
 - `EXTERNAL_LINK` and `EXTERNAL_IDENTITY` are planned, generic for any plugin; GitHub keeps its links in its own table (D74); a plugin's secrets (GitHub tokens, AI API key) are stored encrypted separately, not in `settings`.
 - Planned indexes: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id)` (created by `0030_issue_sprint`), `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`.
