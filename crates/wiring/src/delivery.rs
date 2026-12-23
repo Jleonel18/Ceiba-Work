@@ -13,10 +13,11 @@ use std::time::Duration;
 
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
-    IdentityOrganizationAccess, IssuesStatusRetirement, OrganizationStandingReaction,
-    ProjectTemplateReaction, ProjectWritersReaction, ProjectsIssueAccess, SprintClosedReaction,
-    StatusRemovalReaction, WorkflowDoneStatuses,
+    IdentityOrganizationAccess, IssueNotificationsReaction, IssuesStatusRetirement,
+    OrganizationStandingReaction, ProjectTemplateReaction, ProjectWritersReaction,
+    ProjectsIssueAccess, SprintClosedReaction, StatusRemovalReaction, WorkflowDoneStatuses,
 };
+use ceiba_issues::domain::IssueEvent;
 use ceiba_kernel::{
     DeliverPendingEvents, DeliveryError, EventHandler, EventInbox, HandlerError, Id, RetryPolicy,
     Subscription, SystemClock, UuidV7Generator,
@@ -28,7 +29,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tracing::instrument::WithSubscriber;
 
 use crate::engine::Engine;
-use crate::ports::DeliveryWaker;
+use crate::ports::{DeliveryWaker, notifications_core};
 
 /// The longest delivery waits for a wake-up before looking at the log
 /// again: what bounds the delay of an event stored by another process, or
@@ -70,6 +71,12 @@ impl StoredEvent for WorkflowEvent {
 }
 
 impl StoredEvent for SprintEvent {
+    fn event_id(&self) -> Id {
+        self.id()
+    }
+}
+
+impl StoredEvent for IssueEvent {
     fn event_id(&self) -> Id {
         self.id()
     }
@@ -288,9 +295,9 @@ impl DeliveryLanes {
     }
 }
 
-/// Delivers the stored events of identity, projects and workflow to the
+/// Delivers the stored events of the modules to the
 /// subscribers shared by the server and desktop (D25, D29, D37, D42, D46,
-/// D56), with [`DeliveryLanes`]: a pass of each subscriber now, then
+/// D56, D72), with [`DeliveryLanes`]: a pass of each subscriber now, then
 /// whenever `waker` is woken or its wait has passed, whichever comes first.
 /// A pass that delivered a whole batch is followed by another at once, one
 /// that delivered less waits [`DELIVERY_INTERVAL`], and one that could not
@@ -339,11 +346,19 @@ pub fn spawn_event_delivery<E: Engine>(storage: &E, waker: DeliveryWaker) -> Joi
         waker.clone(),
         UuidV7Generator::new(SystemClock),
     ));
+    // The bell (E9-1, D72). It asks holding nothing, so the main pool does.
+    let notifications = ReportingHandler::new(IssueNotificationsReaction::new(
+        storage.notifications(),
+        notifications_core(storage, waker.clone()),
+        SystemClock,
+        UuidV7Generator::new(SystemClock),
+    ));
     let lanes = DeliveryLanes::new()
         .with::<IdentityEvent, _, _>(storage.event_inbox(), standing)
         .with::<ProjectEvent, _, _>(storage.event_inbox(), workflow)
         .with::<WorkflowEvent, _, _>(storage.event_inbox(), removal)
         .with::<ProjectEvent, _, _>(storage.event_inbox(), writers)
-        .with::<SprintEvent, _, _>(storage.event_inbox(), closed_sprints);
+        .with::<SprintEvent, _, _>(storage.event_inbox(), closed_sprints)
+        .with::<IssueEvent, _, _>(storage.event_inbox(), notifications);
     tokio::spawn(lanes.run(waker))
 }

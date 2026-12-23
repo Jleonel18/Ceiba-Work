@@ -4,7 +4,7 @@
 
 Copia de trabajo de las historias de usuario. **La fuente de verdad es Notion**: página [Historias de Usuario](https://app.notion.com/p/4104345fddd98036971fda297db1437b), dentro de «Jira Open Source». Si las dos difieren, manda Notion: actualiza este archivo en el mismo cambio que lo note.
 
-Última sincronización con Notion: 16 de diciembre de 2026.
+Última sincronización con Notion: 22 de diciembre de 2026.
 
 - Cita siempre el ID de la historia (`E4-3`) en ramas, commits, pull requests y escenarios.
 - La columna «Hecha» marca las historias fusionadas en `develop` con todos sus escenarios en verde.
@@ -33,6 +33,12 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S9 · Lo que pide el uso diario** (D68): E2-3, E2-4 y E13-4 (hechas): cambiar y borrar un proyecto, copias diarias que se pueden restaurar, y HTTPS con un servidor que vuelve a arrancar solo. El escritorio tiene sus propias copias (D70).
 
+**S10 · Plugins, poco a poco** (D71): E11-4 (hecha): las preguntas al empezar y la página «Plugins». E9-1 y E9-2 (hechas): el plugin de avisos (D72); avisar de adjuntos llega con ellos (E4-6). E1-12 y E14-7 (hechas): conectar un asistente de IA por MCP, con tokens personales (D73). E12-1, E12-2 y E12-3 (hechas): el plugin de GitHub (D74). E15-1, E15-2 y E15-3 (hechas): el plugin de correo (D75). E14-1 a E14-4 (hechas): el plugin de IA (D76). Después, los demás plugins, uno a uno.
+
+**S11 · El proyecto en el tiempo** (D77): E7-3 (hecha): el cronograma, una pestaña del núcleo que no necesita ningún plugin, con las épicas, sus tareas y los sprints sobre los días. Y E4-9 (hecha, D78): qué tareas bloquean a otra, con flechas entre sus barras.
+
+**S12 · Gestión de plugins** (D79): E11-1 y E11-2 (hechas): los plugins que lleva el servidor, y borrar lo que guardó uno apagado. Y E11-3 (hecha, D80): los plugins que usa cada proyecto.
+
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
 ## Núcleo
@@ -52,6 +58,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E1-9  | —      | (Última de E1, cuando exista la API pública) Como **owner o admin de la organización**, quiero crear cuentas de servicio con tokens de API para que agentes y aplicaciones externas entren en mi organización con permisos limitados. Es del núcleo porque es autenticación; los agentes y aplicaciones que usan el token son plug-ins (E14-5, E16).                                                       |       |
 | E1-10 | —      | Como **usuario**, quiero desactivar mi propia cuenta en todo el servidor y poder reactivarla con mi nombre de usuario y mi contraseña; si soy owner de una organización, antes tengo que transferir la propiedad.                                                                                                                                                                                          |       |
 | E1-11 | S3     | Como **sistema**, quiero limitar los intentos de inicio de sesión —por cuenta, con esperas que crecen tras 5 fallos seguidos, y por dirección de origen— y cuántas contraseñas se comprueban a la vez, para que nadie adivine contraseñas a fuerza de probar ni tumbe el servidor; y que quien ya entró desde un dispositivo siga pudiendo entrar desde él aunque alguien falle a propósito con su nombre. | ✅    |
+| E1-12 | S10    | Como **miembro**, quiero crear tokens personales que solo dejen ver o también cambiar, y revocarlos, para que una aplicación actúe como yo sin darle mi contraseña.                                                                                                                                                                                                                                        | ✅   |
 
 ### E2 · Proyectos
 
@@ -86,6 +93,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E4-6 | —            | Como **miembro**, quiero adjuntar archivos y ver una vista previa de las imágenes.                                                |       |
 | E4-7 | S5           | Como **miembro**, quiero observar una tarea y ver su historial de cambios.                                                        | ✅    |
 | E4-8 | S4           | Como **miembro**, quiero eliminar una tarea.                                                                                      | ✅    |
+| E4-9 | S11          | Como **miembro**, quiero decir qué tareas bloquean a otra, y verlo en el tablero y en el cronograma.                              | ✅    |
 
 ### E5 · Flujo de trabajo y tablero
 
@@ -112,7 +120,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | ---- | ------ | -------------------------------------------------------------------------- | ----- |
 | E7-1 | —      | Como **miembro**, quiero crear, editar y publicar versiones.               |       |
 | E7-2 | —      | Como **miembro**, quiero que las notas de versión se generen solas.        |       |
-| E7-3 | —      | Como **miembro**, quiero ver las épicas en una hoja de ruta con su avance. |       |
+| E7-3 | S11    | Como **miembro**, quiero ver las épicas en una hoja de ruta con su avance. | ✅    |
 
 ### E8 · Búsqueda, listas y datos en bloque
 
@@ -130,8 +138,8 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 
 | ID   | Sprint | Historia                                                                                                                        | Hecha |
 | ---- | ------ | ------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| E9-1 | —      | Como **miembro**, quiero un aviso cuando me asignan, me mencionan o comentan, cambian el estado o adjuntan algo en lo que sigo. |       |
-| E9-2 | —      | Como **usuario**, quiero ver la campana con los avisos no leídos y marcarlos como leídos.                                       |       |
+| E9-1 | S10    | Como **miembro**, quiero un aviso cuando me asignan, me mencionan o comentan, cambian el estado o adjuntan algo en lo que sigo. | ✅    |
+| E9-2 | S10    | Como **usuario**, quiero ver la campana con los avisos no leídos y marcarlos como leídos.                                       | ✅    |
 
 ### E10 · Informes y actividad
 
@@ -184,17 +192,18 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 
 | ID    | Sprint | Historia                                                                                                                                                                              | Hecha |
 | ----- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| E11-1 | —      | Como **quien opera el servidor** (o usuario en modo local), quiero administrar qué plug-ins tendré instalados en mi sistema para no instalar plug-ins que no necesito y que no usaré. |       |
-| E11-2 | —      | Como **quien opera el servidor** (o usuario en modo local), quiero ser capaz de desinstalar cualquier plug-in si ya no lo veo necesario para el alcance del uso de la aplicación.     |       |
-| E11-3 | —      | Como **admin del proyecto**, quiero activar y configurar en mi proyecto los plug-ins instalados.                                                                                      |       |
+| E11-1 | S12    | Como **quien opera el servidor** (o usuario en modo local), quiero administrar qué plug-ins tendré instalados en mi sistema para no instalar plug-ins que no necesito y que no usaré. | ✅     |
+| E11-2 | S12    | Como **quien opera el servidor** (o usuario en modo local), quiero ser capaz de desinstalar cualquier plug-in si ya no lo veo necesario para el alcance del uso de la aplicación.     | ✅     |
+| E11-3 | S12    | Como **admin del proyecto**, quiero activar y configurar en mi proyecto los plug-ins instalados.                                                                                      | ✅     |
+| E11-4 | S10    | Como **quien instala o despliega Ceiba**, quiero que al empezar me pregunte si es para mí o para mi equipo y qué plug-ins quiero, y poder cambiarlo después, para llevar solo lo que voy a usar. | ✅     |
 
 ### E12 · Integración con GitHub
 
 | ID    | Sprint | Historia                                                                                                                                            | Hecha |
 | ----- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| E12-1 | —      | Como **admin del proyecto**, quiero conectar y desconectar repositorios.                                                                            |       |
-| E12-2 | —      | Como **miembro**, quiero ver las ramas, commits y PR (con CI y aprobaciones) vinculados a una tarea por su clave (`APP-12`).                        |       |
-| E12-3 | —      | Como **sistema**, quiero sincronizar con GitHub cada N minutos.                                                                                     |       |
+| E12-1 | S10    | Como **admin del proyecto**, quiero conectar y desconectar repositorios.                                                                            | ✅    |
+| E12-2 | S10    | Como **miembro**, quiero ver las ramas, commits y PR (con CI y aprobaciones) vinculados a una tarea por su clave (`APP-12`).                        | ✅    |
+| E12-3 | S10    | Como **sistema**, quiero sincronizar con GitHub cada N minutos.                                                                                     | ✅    |
 | E12-4 | —      | Como **sistema**, quiero recibir webhooks firmados y aplicarlos.                                                                                    |       |
 | E12-5 | —      | Como **miembro**, quiero usar commits inteligentes (`#done #comment #time`); `#done` mueve la tarea al estado «hecho» por defecto del proyecto.     |       |
 | E12-6 | —      | Como **admin del proyecto**, quiero reglas de automatización del tipo «PR fusionado → mover a Hecho», creadas con el motor de automatización (E17). |       |
@@ -205,20 +214,21 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 
 | ID    | Sprint | Historia                                                                                                                                                                          | Hecha |
 | ----- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| E14-1 | —      | Como **miembro**, quiero usar la Inteligencia Artificial Generativa para generar historias de usuario de forma más interactiva.                                                   |       |
-| E14-2 | —      | Como **owner o admin de la organización**, quiero conectar un proveedor de inteligencia artificial con la API Key de mi organización para integrarlo a nuestro sistema de tareas. |       |
-| E14-3 | —      | Como **miembro**, quiero que el modelo conectado haga resúmenes de los proyectos y dé ideas para generar historias de usuario.                                                    |       |
-| E14-4 | —      | Como **miembro**, quiero un chat integrado en la aplicación, conectado al modelo de IA, para preguntar cosas referentes al proyecto.                                              |       |
+| E14-1 | S10    | Como **miembro**, quiero usar la Inteligencia Artificial Generativa para generar historias de usuario de forma más interactiva.                                                   | ✅     |
+| E14-2 | S10    | Como **owner o admin de la organización**, quiero conectar un proveedor de inteligencia artificial con la API Key de mi organización para integrarlo a nuestro sistema de tareas. | ✅     |
+| E14-3 | S10    | Como **miembro**, quiero que el modelo conectado haga resúmenes de los proyectos y dé ideas para generar historias de usuario.                                                    | ✅     |
+| E14-4 | S10    | Como **miembro**, quiero un chat integrado en la aplicación, conectado al modelo de IA, para preguntar cosas referentes al proyecto.                                              | ✅     |
 | E14-5 | —      | Como **agente de IA externo**, quiero entrar con el token de una cuenta de servicio (E1-9) para tener observabilidad solo de los proyectos asignados.                             |       |
 | E14-6 | —      | (Futuro) Como **owner o admin de la organización**, quiero contratar el servicio de IA de Ceiba en lugar de traer nuestra propia API Key.                                         |       |
+| E14-7 | S10    | Como **miembro**, quiero conectar mi asistente de IA (como Claude Code) por MCP para que lea, cree, edite, mueva y comente tareas con mis permisos.                               | ✅    |
 
 ### E15 · Correo
 
 | ID    | Sprint | Historia                                                                                                                                                | Hecha |
 | ----- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| E15-1 | —      | Como **quien opera el servidor**, quiero poder conectar un servicio de correo para poder comunicar a los usuarios sobre los estados de sus actividades. |       |
-| E15-2 | —      | Como **usuario**, quiero recibir en mi correo las notificaciones de mis actividades en el programa.                                                     |       |
-| E15-3 | —      | Como **usuario**, quiero poder no recibir avisos por correo, porque no los veo necesarios para trabajar en la aplicación.                               |       |
+| E15-1 | S10    | Como **quien opera el servidor**, quiero poder conectar un servicio de correo para poder comunicar a los usuarios sobre los estados de sus actividades. | ✅     |
+| E15-2 | S10    | Como **usuario**, quiero recibir en mi correo las notificaciones de mis actividades en el programa.                                                     | ✅     |
+| E15-3 | S10    | Como **usuario**, quiero poder no recibir avisos por correo, porque no los veo necesarios para trabajar en la aplicación.                               | ✅     |
 
 ### E16 · Plug-ins futuros
 

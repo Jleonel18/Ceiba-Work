@@ -83,6 +83,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "anthropic"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54d8cbcce1b727cb8ae735542a34955073bc35cb2ae5f0dd758fd60de349f06f"
+dependencies = [
+ "anthropic-wire-derive",
+ "base64 0.23.1",
+ "bytes",
+ "futures-util",
+ "hmac",
+ "http",
+ "http-body",
+ "http-body-util",
+ "httpdate",
+ "js-sys",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "sha2 0.11.1",
+ "sync_wrapper",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+ "web-time",
+]
+
+[[package]]
+name = "anthropic-wire-derive"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b3bb975f2b98e56660868461888d5ca2a848a3513d9cb4099dc6864ed4a62a0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "any_spawner"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -492,6 +532,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "ceiba-ai"
+version = "0.1.0"
+dependencies = [
+ "ceiba-ai",
+ "ceiba-kernel",
+ "cucumber",
+ "futures",
+]
+
+[[package]]
+name = "ceiba-claude-api"
+version = "0.1.0"
+dependencies = [
+ "anthropic",
+ "ceiba-ai",
+ "serde",
+ "serde_json",
+ "tokio",
+ "ureq",
+]
+
+[[package]]
 name = "ceiba-desktop"
 version = "0.1.0"
 dependencies = [
@@ -516,15 +578,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "ceiba-email"
+version = "0.1.0"
+dependencies = [
+ "ceiba-email",
+ "ceiba-kernel",
+ "cucumber",
+ "futures",
+]
+
+[[package]]
+name = "ceiba-github"
+version = "0.1.0"
+dependencies = [
+ "ceiba-github",
+ "ceiba-kernel",
+ "cucumber",
+ "futures",
+]
+
+[[package]]
+name = "ceiba-github-api"
+version = "0.1.0"
+dependencies = [
+ "ceiba-github",
+ "ceiba-kernel",
+ "serde",
+ "serde_json",
+ "tokio",
+ "ureq",
+]
+
+[[package]]
 name = "ceiba-http"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "ceiba-ai",
+ "ceiba-email",
+ "ceiba-github",
  "ceiba-identity",
  "ceiba-integration",
  "ceiba-issues",
  "ceiba-kernel",
+ "ceiba-mcp",
+ "ceiba-notifications",
  "ceiba-planning",
+ "ceiba-plugins",
  "ceiba-projects",
  "ceiba-workflow",
  "cucumber",
@@ -551,10 +651,16 @@ dependencies = [
 name = "ceiba-integration"
 version = "0.1.0"
 dependencies = [
+ "ceiba-ai",
+ "ceiba-email",
+ "ceiba-github",
  "ceiba-identity",
  "ceiba-issues",
  "ceiba-kernel",
+ "ceiba-mcp",
+ "ceiba-notifications",
  "ceiba-planning",
+ "ceiba-plugins",
  "ceiba-projects",
  "ceiba-workflow",
  "futures",
@@ -582,6 +688,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "ceiba-mcp"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ceiba-kernel",
+ "cucumber",
+ "futures",
+ "serde_json",
+]
+
+[[package]]
+name = "ceiba-notifications"
+version = "0.1.0"
+dependencies = [
+ "ceiba-kernel",
+ "ceiba-notifications",
+ "cucumber",
+ "futures",
+]
+
+[[package]]
 name = "ceiba-planning"
 version = "0.1.0"
 dependencies = [
@@ -590,6 +717,16 @@ dependencies = [
  "cucumber",
  "futures",
  "time",
+]
+
+[[package]]
+name = "ceiba-plugins"
+version = "0.1.0"
+dependencies = [
+ "ceiba-kernel",
+ "ceiba-plugins",
+ "cucumber",
+ "futures",
 ]
 
 [[package]]
@@ -607,10 +744,14 @@ name = "ceiba-security"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "base64 0.22.1",
  "blake2",
+ "ceiba-ai",
+ "ceiba-github",
  "ceiba-identity",
  "ceiba-projects",
  "getrandom 0.4.3",
+ "ring",
 ]
 
 [[package]]
@@ -618,14 +759,20 @@ name = "ceiba-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "ceiba-claude-api",
+ "ceiba-email",
+ "ceiba-github",
+ "ceiba-github-api",
  "ceiba-http",
  "ceiba-identity",
  "ceiba-integration",
  "ceiba-issues",
  "ceiba-kernel",
  "ceiba-planning",
+ "ceiba-plugins",
  "ceiba-projects",
  "ceiba-security",
+ "ceiba-smtp",
  "ceiba-storage-sql",
  "ceiba-wiring",
  "ceiba-workflow",
@@ -641,13 +788,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "ceiba-smtp"
+version = "0.1.0"
+dependencies = [
+ "ceiba-email",
+ "ceiba-kernel",
+ "lettre",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "ceiba-storage-sql"
 version = "0.1.0"
 dependencies = [
+ "ceiba-ai",
+ "ceiba-email",
+ "ceiba-github",
  "ceiba-identity",
  "ceiba-issues",
  "ceiba-kernel",
+ "ceiba-notifications",
  "ceiba-planning",
+ "ceiba-plugins",
  "ceiba-projects",
  "ceiba-storage-sql",
  "ceiba-workflow",
@@ -688,12 +851,19 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "ceiba-ai",
+ "ceiba-claude-api",
+ "ceiba-email",
+ "ceiba-github",
+ "ceiba-github-api",
  "ceiba-http",
  "ceiba-identity",
  "ceiba-integration",
  "ceiba-issues",
  "ceiba-kernel",
+ "ceiba-notifications",
  "ceiba-planning",
+ "ceiba-plugins",
  "ceiba-projects",
  "ceiba-security",
  "ceiba-storage-sql",
@@ -1475,6 +1645,22 @@ dependencies = [
  "paste",
  "pin-project-lite",
 ]
+
+[[package]]
+name = "email-encoding"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a39e1f97267413d1585683852a5abb1dd99046e53ad175512f193565a1edc2b"
+dependencies = [
+ "base64 0.23.1",
+ "memchr",
+]
+
+[[package]]
+name = "email_address"
+version = "0.2.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ab6bbd053d3cdc62ba3de82aae11530a97bbd5b3a572fbdbcd0f0e545e3ff21"
 
 [[package]]
 name = "embed-resource"
@@ -2980,6 +3166,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "lettre"
+version = "0.11.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35263186e88019728d6587ceb8f70b0ce8fd1b9eb53de5b0707fbf9aecff237e"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "email-encoding",
+ "email_address",
+ "fastrand",
+ "futures-io",
+ "futures-util",
+ "httpdate",
+ "idna",
+ "mime",
+ "nom",
+ "percent-encoding",
+ "quoted_printable",
+ "rustls",
+ "socket2",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "webpki-roots",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3896,6 +4109,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "quoted_printable"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "478e0585659a122aa407eb7e3c0e1fa51b1d8a870038bd29f0cf4a8551eea972"
+
+[[package]]
 name = "r-efi"
 version = "5.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4174,6 +4393,7 @@ version = "0.23.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
 dependencies = [
+ "log",
  "once_cell",
  "ring",
  "rustls-pki-types",
@@ -4380,6 +4600,8 @@ version = "1.0.154"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
 dependencies = [
+ "foldhash",
+ "indexmap 2.14.2",
  "itoa",
  "memchr",
  "serde",
@@ -5616,6 +5838,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokio-rustls"
+version = "0.26.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
+dependencies = [
+ "rustls",
+ "tokio",
+]
+
+[[package]]
 name = "tokio-stream"
 version = "0.1.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5888,6 +6120,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
+name = "ureq"
+version = "3.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3ac5cecf619ca81f66a96482db09687c9f7465af65f4300a8c30cca05bd5a59d"
+dependencies = [
+ "base64 0.23.1",
+ "log",
+ "percent-encoding",
+ "rustls",
+ "rustls-pki-types",
+ "ureq-proto",
+ "utf8-zero",
+ "webpki-roots",
+]
+
+[[package]]
+name = "ureq-proto"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab9375d563e483ef4fa1268fbd7c0fefc0e39598920872e1e7eff4f05210b57"
+dependencies = [
+ "base64 0.23.1",
+ "http",
+ "httparse",
+ "log",
+]
+
+[[package]]
 name = "url"
 version = "2.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5911,6 +6171,12 @@ dependencies = [
  "serde",
  "url",
 ]
+
+[[package]]
+name = "utf8-zero"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8c0a043c9540bae7c578c88f91dda8bd82e59ae27c21baca69c8b191aaf5a6e"
 
 [[package]]
 name = "utf8_iter"

@@ -77,6 +77,27 @@ pub(crate) fn project_actor(account: ceiba_identity::domain::AccountId) -> Proje
     ProjectsAccountId::new(account.as_id())
 }
 
+/// The same organization as [`organization_id`], for the use cases of
+/// plugins.
+pub(crate) fn plugins_organization_id(
+    text: &str,
+) -> Result<ceiba_plugins::domain::OrganizationId, ApiError> {
+    organization_id(text)
+        .map(|organization| ceiba_plugins::domain::OrganizationId::new(organization.as_id()))
+}
+
+/// The account behind a session, for the use cases of plugins.
+pub(crate) fn plugins_actor(
+    account: ceiba_identity::domain::AccountId,
+) -> ceiba_plugins::domain::AccountId {
+    ceiba_plugins::domain::AccountId::new(account.as_id())
+}
+
+/// The same project as [`project_id`], for the use cases of plugins.
+pub(crate) fn plugins_project_id(text: &str) -> Result<ceiba_plugins::domain::ProjectId, ApiError> {
+    project_id(text).map(|project| ceiba_plugins::domain::ProjectId::new(project.as_id()))
+}
+
 /// The project of a path such as `/organizations/{org}/projects/{project}`.
 /// Text that is not a UUID is answered like a project that does not exist
 /// (D30).
@@ -247,6 +268,13 @@ pub(crate) fn parse_priority(text: &str) -> Result<Priority, ApiError> {
 /// like a parent that does not exist, after the permission and the workflow
 /// (D40, D43), so whoever is not a member learns nothing from it.
 pub(crate) fn parent_issue_id(text: &str) -> IssueId {
+    IssueId::new(text.parse::<Id>().unwrap_or(Id::NIL))
+}
+
+/// An issue that blocks another, in the body of an edit (E4-9, D78). Text
+/// that is not a UUID becomes the nil UUID, which no issue has: the use case
+/// answers it after the permission, like an issue of another project.
+pub(crate) fn blocking_issue_id(text: &str) -> IssueId {
     IssueId::new(text.parse::<Id>().unwrap_or(Id::NIL))
 }
 

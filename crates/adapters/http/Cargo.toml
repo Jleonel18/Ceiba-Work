@@ -11,13 +11,21 @@ workspace = true
 
 [dependencies]
 axum.workspace = true
+ceiba-email.workspace = true
+ceiba-ai.workspace = true
+ceiba-github.workspace = true
 ceiba-identity.workspace = true
 ceiba-issues.workspace = true
 ceiba-kernel.workspace = true
+ceiba-mcp.workspace = true
+ceiba-notifications.workspace = true
 ceiba-planning.workspace = true
+ceiba-plugins.workspace = true
 ceiba-projects.workspace = true
 ceiba-workflow.workspace = true
 serde.workspace = true
+# The messages of MCP have any shape (E14-7, D73). Already built for axum.
+serde_json.workspace = true
 # The cap on password checks at the same time (E1-11, D28).
 tokio = { workspace = true, features = ["sync", "time"] }
 # The logs of each request (E19-1, D64).
@@ -28,14 +36,18 @@ uuid.workspace = true
 
 [dev-dependencies]
 ceiba-kernel = { workspace = true, features = ["testing"] }
+ceiba-email = { workspace = true, features = ["testing"] }
+ceiba-ai = { workspace = true, features = ["testing"] }
+ceiba-github = { workspace = true, features = ["testing"] }
 ceiba-identity = { workspace = true, features = ["testing"] }
 ceiba-integration.workspace = true
 ceiba-issues = { workspace = true, features = ["testing"] }
 ceiba-projects = { workspace = true, features = ["testing"] }
+ceiba-notifications = { workspace = true, features = ["testing"] }
 ceiba-planning = { workspace = true, features = ["testing"] }
+ceiba-plugins = { workspace = true, features = ["testing"] }
 ceiba-workflow = { workspace = true, features = ["testing"] }
 cucumber.workspace = true
-serde_json.workspace = true
 # `time`: the scenarios wait, with a deadline, for requests held inside a
 # password check.
 tokio = { workspace = true, features = ["time"] }

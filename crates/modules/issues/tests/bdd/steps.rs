@@ -154,7 +154,7 @@ fn command(world: &IssuesWorld, issue_type: &str, rest: &str) -> CreateIssueComm
     }
 }
 
-async fn create(
+pub(crate) async fn create(
     world: &mut IssuesWorld,
     username: &str,
     key: &str,
@@ -1018,6 +1018,7 @@ fn unchanged(world: &IssuesWorld, key: &str, revision: u64) -> EditIssueCommand 
         start_date: issue.start_date().map(|date| date.to_string()),
         due_date: issue.due_date().map(|date| date.to_string()),
         sprint: SprintChoice::Keep,
+        blocked_by: None,
     }
 }
 

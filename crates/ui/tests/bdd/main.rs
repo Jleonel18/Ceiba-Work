@@ -7,19 +7,28 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod ai;
+mod assistant;
 mod backlog;
 mod board;
 mod comments;
+mod dependencies;
 mod details;
 mod drag;
+mod email;
 mod errors;
+mod github;
 mod issues;
 mod local;
+mod notifications;
+mod plugins;
+mod project_plugins;
 mod screens;
 mod sprint_issues;
 mod sprints;
 mod steps;
 mod support;
+mod timeline;
 mod watchers;
 
 use std::collections::VecDeque;
@@ -175,8 +184,10 @@ impl UiWorld {
                     | Command::LogOut(..)
                     | Command::CloseSession(..)
                     | Command::ChangePassword { .. }
+                    | Command::SaveEmails { .. }
                     | Command::ChangeWorkflow(..)
                     | Command::CreateIssue(..)
+                    | Command::EditIssue(..)
                     | Command::MoveIssue(..)
                     | Command::RankIssue(..)
                     | Command::DeleteIssue(..)

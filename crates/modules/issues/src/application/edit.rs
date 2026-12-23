@@ -7,8 +7,8 @@ use super::ports::{
 };
 use super::writers::may_write_now;
 use crate::domain::{
-    AccountId, IssueEdit, IssueEvent, IssueId, IssueViolation, OrganizationId, Priority, ProjectId,
-    SprintId,
+    AccountId, Blockers, IssueEdit, IssueEvent, IssueField, IssueId, IssueViolation,
+    OrganizationId, Priority, ProjectId, SprintId,
 };
 
 /// What a member of the project asks to change in an issue (E4-2). The
@@ -36,6 +36,10 @@ pub struct EditIssueCommand {
     pub due_date: Option<String>,
     /// The sprint of a story, a task or a bug (E6-2, D55).
     pub sprint: SprintChoice,
+    /// The issues that must be done before it (E4-9, D78). `None` keeps the
+    /// ones it has: a client that does not send them never changes them by
+    /// omission.
+    pub blocked_by: Option<Vec<IssueId>>,
 }
 
 /// The sprint an edit asks for (E6-2, D55).
@@ -194,6 +198,25 @@ where
                 SprintInPlanning::Missing => return Err(IssueViolation::SprintNotFound.into()),
             }
         }
+        // The issues that block it, each read once: one of another project
+        // is not found either (E4-9, D78). How many there may be is checked
+        // before reading them.
+        let blockers = match command.blocked_by {
+            Some(blockers) => {
+                let mut found = Vec::new();
+                for blocker in Blockers::new(blockers)?.as_slice() {
+                    found.push(
+                        self.issues
+                            .find(*blocker)
+                            .await?
+                            .filter(|blocker| blocker.project_id() == project)
+                            .ok_or(IssueViolation::BlockerNotFound)?,
+                    );
+                }
+                Some(found)
+            }
+            None => None,
+        };
         if let Some(assignee) = command.assignee {
             // The same question the projects module answers for the actor
             // (D26): the assignee must be able to write in the project.
@@ -219,6 +242,7 @@ where
                 start_date: command.start_date.as_deref(),
                 due_date: command.due_date.as_deref(),
                 sprint,
+                blockers: blockers.as_deref(),
             },
             now,
         )?;
@@ -290,6 +314,21 @@ where
             SavedEdit::Stale => return Err(EditIssueError::ChangedMeanwhile),
             // The parent was deleted since it was read (D48).
             SavedEdit::ParentGone => return Err(IssueViolation::ParentNotFound.into()),
+            // An issue that blocks it was deleted since it was read (D78):
+            // the asker chose it, or the issue is no longer as it was read.
+            SavedEdit::BlockerGone => {
+                return Err(
+                    if changes
+                        .iter()
+                        .any(|change| change.field == IssueField::BlockedBy)
+                    {
+                        IssueViolation::BlockerNotFound.into()
+                    } else {
+                        EditIssueError::ChangedMeanwhile
+                    },
+                );
+            }
+            SavedEdit::BlockedInCircle => return Err(IssueViolation::BlockedInCircle.into()),
             // The sprint was closed after planning answered (D56).
             SavedEdit::SprintClosed => return Err(EditIssueError::SprintClosed),
             // The actor first: whoever lost the right to write learns it

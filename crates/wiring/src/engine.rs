@@ -1,12 +1,18 @@
+use ceiba_ai::application::ports::ConnectionStore;
+use ceiba_email::application::ports::PreferenceRepository;
+use ceiba_github::application::ports::RepositoryStore;
 use ceiba_identity::application::ports::{
-    AccountRepository, KnownDeviceRepository, LoginAttemptRepository, OrganizationRepository,
-    PasswordResetRepository, SessionRepository,
+    AccessTokenRepository, AccountRepository, KnownDeviceRepository, LoginAttemptRepository,
+    OrganizationRepository, PasswordResetRepository, SessionRepository,
 };
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_issues::application::ports::IssueRepository;
+use ceiba_issues::domain::IssueEvent;
 use ceiba_kernel::EventInbox as EventInboxPort;
+use ceiba_notifications::application::ports::NotificationRepository;
 use ceiba_planning::application::ports::SprintRepository;
 use ceiba_planning::domain::SprintEvent;
+use ceiba_plugins::application::ports::PluginChoiceRepository;
 use ceiba_projects::application::ports::ProjectRepository;
 use ceiba_projects::domain::ProjectEvent;
 use ceiba_workflow::application::ports::WorkflowRepository;
@@ -24,16 +30,23 @@ pub trait Engine: Send + Sync + 'static {
     type PasswordResets: PasswordResetRepository + Send + Sync + 'static;
     type LoginAttempts: LoginAttemptRepository + Send + Sync + 'static;
     type KnownDevices: KnownDeviceRepository + Send + Sync + 'static;
+    type AccessTokens: AccessTokenRepository + Send + Sync + 'static;
     type Projects: ProjectRepository + Send + Sync + 'static;
     type Workflows: WorkflowRepository + Send + Sync + 'static;
     type Issues: IssueRepository + Send + Sync + 'static;
     type Sprints: SprintRepository + Send + Sync + 'static;
+    type PluginChoices: PluginChoiceRepository + Send + Sync + 'static;
+    type Notifications: NotificationRepository + Send + Sync + 'static;
+    type EmailPreferences: PreferenceRepository + Send + Sync + 'static;
+    type AiConnections: ConnectionStore + Send + Sync + 'static;
+    type GitHub: RepositoryStore + Send + Sync + 'static;
     type WriteBudget: ceiba_kernel::WriteBudget + Send + Sync + 'static;
     type Health: ceiba_kernel::StorageHealth + Send + Sync + 'static;
     type Inbox: EventInboxPort<IdentityEvent>
         + EventInboxPort<ProjectEvent>
         + EventInboxPort<WorkflowEvent>
         + EventInboxPort<SprintEvent>
+        + EventInboxPort<IssueEvent>
         + Send
         + Sync
         + 'static;
@@ -44,10 +57,16 @@ pub trait Engine: Send + Sync + 'static {
     fn password_resets(&self) -> Self::PasswordResets;
     fn login_attempts(&self) -> Self::LoginAttempts;
     fn known_devices(&self) -> Self::KnownDevices;
+    fn access_tokens(&self) -> Self::AccessTokens;
     fn projects(&self) -> Self::Projects;
     fn workflows(&self) -> Self::Workflows;
     fn issues(&self) -> Self::Issues;
     fn sprints(&self) -> Self::Sprints;
+    fn plugin_choices(&self) -> Self::PluginChoices;
+    fn notifications(&self) -> Self::Notifications;
+    fn email_preferences(&self) -> Self::EmailPreferences;
+    fn ai_connections(&self) -> Self::AiConnections;
+    fn github(&self) -> Self::GitHub;
     fn write_budget(&self) -> Self::WriteBudget;
     fn health(&self) -> Self::Health;
     fn event_inbox(&self) -> Self::Inbox;
@@ -65,10 +84,16 @@ impl Engine for ceiba_storage_sql::postgres::PostgresStorage {
     type PasswordResets = ceiba_storage_sql::postgres::PostgresPasswordResetRepository;
     type LoginAttempts = ceiba_storage_sql::postgres::PostgresLoginAttemptRepository;
     type KnownDevices = ceiba_storage_sql::postgres::PostgresKnownDeviceRepository;
+    type AccessTokens = ceiba_storage_sql::postgres::PostgresAccessTokenRepository;
     type Projects = ceiba_storage_sql::postgres::PostgresProjectRepository;
     type Workflows = ceiba_storage_sql::postgres::PostgresWorkflowRepository;
     type Issues = ceiba_storage_sql::postgres::PostgresIssueRepository;
     type Sprints = ceiba_storage_sql::postgres::PostgresSprintRepository;
+    type PluginChoices = ceiba_storage_sql::postgres::PostgresPluginChoiceRepository;
+    type Notifications = ceiba_storage_sql::postgres::PostgresNotificationRepository;
+    type EmailPreferences = ceiba_storage_sql::postgres::PostgresPreferenceRepository;
+    type AiConnections = ceiba_storage_sql::postgres::PostgresAiConnectionStore;
+    type GitHub = ceiba_storage_sql::postgres::PostgresGitHubStore;
     type WriteBudget = ceiba_storage_sql::postgres::PostgresWriteBudget;
     type Health = ceiba_storage_sql::postgres::PostgresStorageHealth;
     type Inbox = ceiba_storage_sql::postgres::PostgresEventInbox;
@@ -97,6 +122,10 @@ impl Engine for ceiba_storage_sql::postgres::PostgresStorage {
         ceiba_storage_sql::postgres::PostgresStorage::known_devices(self)
     }
 
+    fn access_tokens(&self) -> Self::AccessTokens {
+        ceiba_storage_sql::postgres::PostgresStorage::access_tokens(self)
+    }
+
     fn projects(&self) -> Self::Projects {
         ceiba_storage_sql::postgres::PostgresStorage::projects(self)
     }
@@ -111,6 +140,26 @@ impl Engine for ceiba_storage_sql::postgres::PostgresStorage {
 
     fn sprints(&self) -> Self::Sprints {
         ceiba_storage_sql::postgres::PostgresStorage::sprints(self)
+    }
+
+    fn plugin_choices(&self) -> Self::PluginChoices {
+        ceiba_storage_sql::postgres::PostgresStorage::plugin_choices(self)
+    }
+
+    fn notifications(&self) -> Self::Notifications {
+        ceiba_storage_sql::postgres::PostgresStorage::notifications(self)
+    }
+
+    fn email_preferences(&self) -> Self::EmailPreferences {
+        ceiba_storage_sql::postgres::PostgresStorage::email_preferences(self)
+    }
+
+    fn ai_connections(&self) -> Self::AiConnections {
+        ceiba_storage_sql::postgres::PostgresStorage::ai_connections(self)
+    }
+
+    fn github(&self) -> Self::GitHub {
+        ceiba_storage_sql::postgres::PostgresStorage::github(self)
     }
 
     fn write_budget(&self) -> Self::WriteBudget {
@@ -138,10 +187,16 @@ impl Engine for ceiba_storage_sql::sqlite::SqliteStorage {
     type PasswordResets = ceiba_storage_sql::sqlite::SqlitePasswordResetRepository;
     type LoginAttempts = ceiba_storage_sql::sqlite::SqliteLoginAttemptRepository;
     type KnownDevices = ceiba_storage_sql::sqlite::SqliteKnownDeviceRepository;
+    type AccessTokens = ceiba_storage_sql::sqlite::SqliteAccessTokenRepository;
     type Projects = ceiba_storage_sql::sqlite::SqliteProjectRepository;
     type Workflows = ceiba_storage_sql::sqlite::SqliteWorkflowRepository;
     type Issues = ceiba_storage_sql::sqlite::SqliteIssueRepository;
     type Sprints = ceiba_storage_sql::sqlite::SqliteSprintRepository;
+    type PluginChoices = ceiba_storage_sql::sqlite::SqlitePluginChoiceRepository;
+    type Notifications = ceiba_storage_sql::sqlite::SqliteNotificationRepository;
+    type EmailPreferences = ceiba_storage_sql::sqlite::SqlitePreferenceRepository;
+    type AiConnections = ceiba_storage_sql::sqlite::SqliteAiConnectionStore;
+    type GitHub = ceiba_storage_sql::sqlite::SqliteGitHubStore;
     type WriteBudget = ceiba_storage_sql::sqlite::SqliteWriteBudget;
     type Health = ceiba_storage_sql::sqlite::SqliteStorageHealth;
     type Inbox = ceiba_storage_sql::sqlite::SqliteEventInbox;
@@ -170,6 +225,10 @@ impl Engine for ceiba_storage_sql::sqlite::SqliteStorage {
         ceiba_storage_sql::sqlite::SqliteStorage::known_devices(self)
     }
 
+    fn access_tokens(&self) -> Self::AccessTokens {
+        ceiba_storage_sql::sqlite::SqliteStorage::access_tokens(self)
+    }
+
     fn projects(&self) -> Self::Projects {
         ceiba_storage_sql::sqlite::SqliteStorage::projects(self)
     }
@@ -184,6 +243,26 @@ impl Engine for ceiba_storage_sql::sqlite::SqliteStorage {
 
     fn sprints(&self) -> Self::Sprints {
         ceiba_storage_sql::sqlite::SqliteStorage::sprints(self)
+    }
+
+    fn plugin_choices(&self) -> Self::PluginChoices {
+        ceiba_storage_sql::sqlite::SqliteStorage::plugin_choices(self)
+    }
+
+    fn notifications(&self) -> Self::Notifications {
+        ceiba_storage_sql::sqlite::SqliteStorage::notifications(self)
+    }
+
+    fn email_preferences(&self) -> Self::EmailPreferences {
+        ceiba_storage_sql::sqlite::SqliteStorage::email_preferences(self)
+    }
+
+    fn ai_connections(&self) -> Self::AiConnections {
+        ceiba_storage_sql::sqlite::SqliteStorage::ai_connections(self)
+    }
+
+    fn github(&self) -> Self::GitHub {
+        ceiba_storage_sql::sqlite::SqliteStorage::github(self)
     }
 
     fn write_budget(&self) -> Self::WriteBudget {

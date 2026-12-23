@@ -184,8 +184,12 @@ impl App {
                 page.current.clear();
                 page.new.clear();
                 page.password_notice = Some(PasswordNotice::Changed);
-                // The other sessions were closed: the list shows it.
-                self.reload_sessions()
+                // The other sessions were closed and the personal tokens
+                // stopped working: the lists show it.
+                page.assistant.created = None;
+                let mut commands = self.reload_sessions();
+                commands.extend(self.reload_access_tokens());
+                commands
             }
             Err(error) => {
                 let code = error.code().unwrap_or_default().to_owned();

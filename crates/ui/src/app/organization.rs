@@ -426,6 +426,7 @@ impl App {
             (Screen::Project(ProjectView::Loaded(page)), CopyTarget::ProjectCode) => {
                 page.code.clone()
             }
+            (Screen::Account(page), CopyTarget::AssistantCommand) => page.assistant.command(),
             (_, CopyTarget::FailureCode(id)) => Some(id.to_string()),
             _ => None,
         }
@@ -459,17 +460,51 @@ impl App {
     /// «Reintentar» on a page that failed to load.
     pub(super) fn retry_page(&mut self) -> Vec<Command> {
         match &self.screen {
-            Screen::Account(page) if page.sessions == Loadable::Failed => {
-                if let Some(page) = self.account_page_mut() {
-                    page.sessions = Loadable::Loading;
+            Screen::Account(page) => {
+                let sessions = page.sessions == Loadable::Failed;
+                let tokens = page.assistant.tokens == Loadable::Failed;
+                let emails = page.emails.settings == Loadable::Failed;
+                let mut commands = Vec::new();
+                if emails {
+                    if let Some(page) = self.account_page_mut() {
+                        page.emails.settings = Loadable::Loading;
+                    }
+                    commands.extend(self.reload_emails());
                 }
-                self.reload_sessions()
+                if sessions {
+                    if let Some(page) = self.account_page_mut() {
+                        page.sessions = Loadable::Loading;
+                    }
+                    commands.extend(self.reload_sessions());
+                }
+                if tokens {
+                    if let Some(page) = self.account_page_mut() {
+                        page.assistant.tokens = Loadable::Loading;
+                    }
+                    commands.extend(self.reload_access_tokens());
+                }
+                commands
             }
             Screen::Organization(page) if page.members == Loadable::Failed => {
                 if let Some(page) = self.organization_page_mut() {
                     page.members = Loadable::Loading;
                 }
                 self.reload_members()
+            }
+            Screen::Project(ProjectView::Loaded(page))
+                if page.tab == ProjectTab::GitHub && page.github.state == Loadable::Failed =>
+            {
+                self.load_github()
+            }
+            Screen::Project(ProjectView::Loaded(page))
+                if page.tab == ProjectTab::Ai && page.ai.state == Loadable::Failed =>
+            {
+                self.load_ai()
+            }
+            Screen::Project(ProjectView::Loaded(page))
+                if page.tab == ProjectTab::Plugins && page.plugins.state == Loadable::Failed =>
+            {
+                self.load_project_plugins()
             }
             Screen::Project(ProjectView::Loaded(page)) if page.members == Loadable::Failed => {
                 self.load_project_members()

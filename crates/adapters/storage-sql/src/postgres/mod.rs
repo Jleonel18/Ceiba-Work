@@ -1,14 +1,20 @@
 //! PostgreSQL: the storage of the server, self-hosted or in the cloud.
 
+mod access_token;
 mod account;
+mod ai;
 mod backup;
+mod email;
 mod event_inbox;
+mod github;
 mod health;
 mod issue;
 mod known_device;
 mod login_attempt;
+mod notifications;
 mod organization;
 mod password_reset;
+mod plugins;
 mod project;
 mod session;
 mod sprint;
@@ -17,6 +23,7 @@ mod write_budget;
 
 use ceiba_identity::application::ports::StorageError;
 use ceiba_kernel::Timestamp;
+use ceiba_plugins::domain::InstalledPlugins;
 use sqlx::migrate::Migrator;
 use std::str::FromStr;
 
@@ -24,15 +31,21 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgPool, Row as _};
 use time::OffsetDateTime;
 
+pub use access_token::PostgresAccessTokenRepository;
 pub use account::PostgresAccountRepository;
+pub use ai::PostgresAiConnectionStore;
 pub use backup::{BackupError, BackupSummary, check_backup};
+pub use email::PostgresPreferenceRepository;
 pub use event_inbox::PostgresEventInbox;
+pub use github::PostgresGitHubStore;
 pub use health::PostgresStorageHealth;
 pub use issue::PostgresIssueRepository;
 pub use known_device::PostgresKnownDeviceRepository;
 pub use login_attempt::PostgresLoginAttemptRepository;
+pub use notifications::PostgresNotificationRepository;
 pub use organization::PostgresOrganizationRepository;
 pub use password_reset::PostgresPasswordResetRepository;
+pub use plugins::PostgresPluginChoiceRepository;
 pub use project::PostgresProjectRepository;
 pub use session::PostgresSessionRepository;
 pub use sprint::PostgresSprintRepository;
@@ -131,6 +144,29 @@ const ROLLBACKS: &[(i64, &str)] = &[
         34,
         include_str!("../../rollbacks/postgres/0034_project_keys.sql"),
     ),
+    (
+        35,
+        include_str!("../../rollbacks/postgres/0035_plugin_choice.sql"),
+    ),
+    (
+        36,
+        include_str!("../../rollbacks/postgres/0036_notification.sql"),
+    ),
+    (
+        37,
+        include_str!("../../rollbacks/postgres/0037_access_token.sql"),
+    ),
+    (38, include_str!("../../rollbacks/postgres/0038_github.sql")),
+    (39, include_str!("../../rollbacks/postgres/0039_email.sql")),
+    (40, include_str!("../../rollbacks/postgres/0040_ai.sql")),
+    (
+        41,
+        include_str!("../../rollbacks/postgres/0041_issue_dependency.sql"),
+    ),
+    (
+        42,
+        include_str!("../../rollbacks/postgres/0042_project_plugin_off.sql"),
+    ),
 ];
 
 /// Undoes migration `version` if it is the latest one applied and has a
@@ -210,6 +246,8 @@ pub struct PostgresStorage {
     /// lock hold connections of `pool` too. Asking on these never waits for
     /// them.
     writer_questions: PgPool,
+    /// The plugins of this installation (E11-1).
+    plugins: InstalledPlugins,
 }
 
 impl PostgresStorage {
@@ -233,6 +271,7 @@ impl PostgresStorage {
         Ok(Self {
             pool,
             writer_questions,
+            plugins: InstalledPlugins::default(),
         })
     }
 
@@ -327,6 +366,36 @@ impl PostgresStorage {
         PostgresProjectRepository::new(self.pool.clone())
     }
 
+    /// What each organization uses Ceiba for and its plugins (E11-4).
+    pub fn plugin_choices(&self) -> PostgresPluginChoiceRepository {
+        PostgresPluginChoiceRepository::new(self.pool.clone(), self.plugins.clone())
+    }
+
+    /// The notifications of the bell (E9-1).
+    pub fn notifications(&self) -> PostgresNotificationRepository {
+        PostgresNotificationRepository::new(self.pool.clone())
+    }
+
+    /// What each person prefers of the emails (E15-3).
+    pub fn email_preferences(&self) -> PostgresPreferenceRepository {
+        PostgresPreferenceRepository::new(self.pool.clone())
+    }
+
+    /// The provider of artificial intelligence of each organization (E14-2).
+    pub fn ai_connections(&self) -> PostgresAiConnectionStore {
+        PostgresAiConnectionStore::new(self.pool.clone())
+    }
+
+    /// The repositories of GitHub and what names each issue (E12-1).
+    pub fn github(&self) -> PostgresGitHubStore {
+        PostgresGitHubStore::new(self.pool.clone())
+    }
+
+    /// The personal tokens (E1-12).
+    pub fn access_tokens(&self) -> PostgresAccessTokenRepository {
+        PostgresAccessTokenRepository::new(self.pool.clone())
+    }
+
     pub fn sessions(&self) -> PostgresSessionRepository {
         PostgresSessionRepository::new(self.pool.clone())
     }
@@ -359,7 +428,16 @@ impl PostgresStorage {
         Self {
             pool: self.writer_questions.clone(),
             writer_questions: self.writer_questions.clone(),
+            plugins: self.plugins.clone(),
         }
+    }
+
+    /// The same storage on an installation with only those plugins (E11-1):
+    /// no other works, whatever each organization chose. Unless told, with
+    /// all of them.
+    #[must_use]
+    pub fn with_plugins(self, plugins: InstalledPlugins) -> Self {
+        Self { plugins, ..self }
     }
 
     /// Closes every connection. Dropping the storage closes them too, but in

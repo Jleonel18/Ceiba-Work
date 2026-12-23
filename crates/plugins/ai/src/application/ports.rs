@@ -1,0 +1,174 @@
+//! Output ports of the AI plugin.
+
+use std::future::Future;
+
+use ceiba_kernel::Id;
+
+use crate::domain::{
+    AccountId, AiConnected, AiDisconnected, ApiKey, Comment, Connection, ModelTier, OrganizationId,
+    Project, ProjectId, Reply, SealedKey, Turn,
+};
+
+/// Failure of whatever is behind a port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StorageError {
+    pub message: String,
+}
+
+/// What an account may do with the AI of an organization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// It connects it and uses it.
+    Configures,
+    /// It uses it, in the projects it sees.
+    Uses,
+    /// It is not of the organization.
+    None,
+}
+
+/// Everything the plugin asks of Ceiba. `ceiba-integration` answers it with
+/// the use cases of the modules, which check what the person may see: the
+/// plugin never touches their storage.
+pub trait Core {
+    /// Whether the organization chose this plugin.
+    fn is_chosen(
+        &self,
+        organization: OrganizationId,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+
+    /// Whether the project uses it: its organization chose it and the
+    /// project did not turn it off (E11-3).
+    fn is_on(
+        &self,
+        organization: OrganizationId,
+        project: ProjectId,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+
+    /// Whether the account sees the project.
+    fn sees(
+        &self,
+        account: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+
+    fn standing(
+        &self,
+        account: AccountId,
+        organization: OrganizationId,
+    ) -> impl Future<Output = Result<Standing, StorageError>> + Send;
+
+    /// The project with all its issues; `None` if the account does not see
+    /// it.
+    fn project(
+        &self,
+        account: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+    ) -> impl Future<Output = Result<Option<Project>, StorageError>> + Send;
+
+    /// The comments of an issue, the oldest first; none if it is gone.
+    fn comments(
+        &self,
+        account: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+        issue: Id,
+    ) -> impl Future<Output = Result<Vec<Comment>, StorageError>> + Send;
+}
+
+/// Everything a model is told to answer a question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prompt {
+    /// Who it is and what it must do. Always the same.
+    pub instructions: &'static str,
+    /// The project. The same while nobody changes it, so that the provider
+    /// can remember it from one question to the next.
+    pub project: String,
+    /// What was said, without the last question.
+    pub before: Vec<Turn>,
+    /// What only matters for this question, such as today's date.
+    pub details: String,
+    pub question: String,
+}
+
+/// Why the provider did not answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProviderError {
+    /// It does not accept the key, or the key may not use that model.
+    KeyRefused,
+    /// The account has no credit left, or reached its spending limit.
+    NoCredit,
+    RateLimited,
+    /// The model declined to answer.
+    Declined,
+    /// It did not answer, or not with what it was asked for. With the detail
+    /// for the logs, which holds neither the key nor what was said.
+    Unavailable(String),
+}
+
+/// A provider of artificial intelligence (D13). Today, one with the key of
+/// each organization; the service of Ceiba will be another (E14-6).
+pub trait AiProvider {
+    /// The name of its model of that tier, for people.
+    fn model_name(&self, tier: ModelTier) -> &'static str;
+
+    /// Whether the key opens that model. It costs nothing.
+    fn check(
+        &self,
+        key: &ApiKey,
+        tier: ModelTier,
+    ) -> impl Future<Output = Result<(), ProviderError>> + Send;
+
+    fn answer(
+        &self,
+        key: &ApiKey,
+        tier: ModelTier,
+        prompt: &Prompt,
+    ) -> impl Future<Output = Result<Reply, ProviderError>> + Send;
+}
+
+/// Why a key could not be sealed or opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VaultError {
+    /// The installation has no key of its own.
+    NoKey,
+    /// It was sealed with another one, or for something else.
+    Unreadable,
+}
+
+/// Seals the keys with the key of the installation, which is never in the
+/// database.
+pub trait KeyVault {
+    fn has_key(&self) -> bool;
+
+    /// What is sealed for a `purpose` only opens for the same one.
+    fn seal(&self, key: &ApiKey, purpose: &str) -> Result<SealedKey, VaultError>;
+
+    fn open(&self, sealed: &SealedKey, purpose: &str) -> Result<ApiKey, VaultError>;
+}
+
+/// Persistence of the connections.
+pub trait ConnectionStore {
+    fn find(
+        &self,
+        organization: OrganizationId,
+    ) -> impl Future<Output = Result<Option<Connection>, StorageError>> + Send;
+
+    /// Stores the connection, in the place of the one there was, and the
+    /// event, in one transaction. If it `keeps_key`, only while that key is
+    /// still the one stored: `false`, and nothing stored, if meanwhile it
+    /// was deleted or replaced.
+    fn connect(
+        &self,
+        event: &AiConnected,
+        keeps_key: bool,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+
+    /// Deletes the connection and stores the event, in one transaction.
+    /// `false`, and nothing stored, if there was none.
+    fn disconnect(
+        &self,
+        event: &AiDisconnected,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+}

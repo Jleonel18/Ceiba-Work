@@ -122,13 +122,21 @@ node apps/web/smoke/local.js <folder for the screenshots>
 
 | Test         | What it walks through                                                                                                                                     |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mvp.js`     | The MVP through the interface only, in Spanish and English, on desktop and phone; founding and the second person, only in Spanish and on desktop (E13-3). |
-| `local.js`   | Local desktop mode: first launch, project, issues, sprint, drag, server-only routes, persistence through process restart, every response's `X-Request-Id` and a forced failure followed from the screen to the logs, in Spanish and English (E13-1, D64). |
+| `mvp.js`     | The MVP through the interface only, in Spanish and English, on desktop and phone; the questions to begin (E11-4), founding and the second person, only in Spanish and on desktop (E13-3). |
+| `local.js`   | Local desktop mode: the questions to begin and the first launch, project, issues, sprint, drag, server-only routes, persistence through process restart, every response's `X-Request-Id` and a forced failure followed from the screen to the logs, in Spanish and English (E13-1, D64). |
 | `cuentas.js` | Accounts, organization, members and project code (E1, E3, E13-5).                                                                                         |
 | `issues.js`  | Creating, moving, commenting on, watching and deleting issues (E4).                                                                                       |
 | `board.js`   | The board: columns, dragged cards, sprints (E5-1, E5-4, E6-1).                                                                                            |
 | `sprints.js` | Planning, starting and closing a sprint, with the reaction that moves what is pending (E6-2, E6-3).                                                       |
 | `backlog.js` | Ordering the backlog (E6-4).                                                                                                                              |
+| `timeline.js` | The timeline: moving, stretching and drawing bars with the mouse, the keyboard and a finger, and the three zooms, on desktop and phone (E7-3). |
+| `dependencies.js` | What blocks each issue: the form, the card, the panel, the history and the arrows of the timeline, on desktop and phone (E4-9). |
+| `plugins.js` | The plugins a server carries, and erasing what one that is off had stored, and those of each project, on desktop and phone (E11-1, E11-2, E11-3). Start the server with `CEIBA_PLUGINS=notifications,email,github,mcp`. |
+| `avisos.js`  | The notifications plugin: the bell, its menu and opening the issue, on desktop and phone (E9-1, E9-2).                                                    |
+| `mcp.js`     | Connecting an AI assistant: the token from «My account», the assistant using it and revoking it, on desktop and phone (E1-12, E14-7).                     |
+| `github.js`  | The GitHub plugin: connecting a repository, what the issue shows, a token that stops working and disconnecting, on desktop and phone (E12-1 to E12-3). It plays GitHub itself: its opening comment has the two variables the server needs. |
+| `correo.js`  | The email plugin: what was not read leaves by email, its link opens the issue, and «My account» decides whether it arrives and in which language, on desktop and phone (E15-1 to E15-3). It plays the mail server itself: its opening comment has the variables. |
+| `ai.js`      | The AI plugin: connecting it, a summary, ideas that become issues, summing up an issue from its panel, a provider that fails and disconnecting, on desktop and phone (E14-1 to E14-4). It plays the provider itself: its opening comment has the two variables the server needs. |
 
 `mvp.js` also walks the MVP with the interface and the API deployed apart, each on its own origin (D59): start them with `docker compose --profile split up -d --build` and run it with `CEIBA_SMOKE_BASE=http://localhost:8081`.
 

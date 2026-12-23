@@ -21,6 +21,10 @@ impl App {
             Route::ProjectMembers(_) => ProjectTab::Members,
             Route::ProjectSprints(_) => ProjectTab::Sprints,
             Route::ProjectBacklog(_) => ProjectTab::Backlog,
+            Route::ProjectTimeline(_) => ProjectTab::Timeline,
+            Route::ProjectGitHub(_) => ProjectTab::GitHub,
+            Route::ProjectAi(_) => ProjectTab::Ai,
+            Route::ProjectPlugins(_) => ProjectTab::Plugins,
             _ => ProjectTab::Board,
         }
     }
@@ -33,6 +37,10 @@ impl App {
             Route::ProjectMembers(project) => (project, ProjectTab::Members),
             Route::ProjectSprints(project) => (project, ProjectTab::Sprints),
             Route::ProjectBacklog(project) => (project, ProjectTab::Backlog),
+            Route::ProjectTimeline(project) => (project, ProjectTab::Timeline),
+            Route::ProjectGitHub(project) => (project, ProjectTab::GitHub),
+            Route::ProjectAi(project) => (project, ProjectTab::Ai),
+            Route::ProjectPlugins(project) => (project, ProjectTab::Plugins),
             _ => return None,
         };
         let page = self.project_page_mut()?;
@@ -56,8 +64,9 @@ impl App {
         }
         let needs = match tab {
             ProjectTab::Board => matches!(page.board.workflow, Loadable::Failed),
-            // The backlog view reads what the board reads (E6-4, D57).
-            ProjectTab::Backlog => {
+            // The backlog view and the timeline read what the board reads
+            // (E6-4, D57; E7-3, D77).
+            ProjectTab::Backlog | ProjectTab::Timeline => {
                 matches!(page.board.workflow, Loadable::Failed)
                     || page.board.issues_failed()
                     || (matches!(page.sprints, Loadable::Failed) && page.sprints_loading.is_none())
@@ -70,9 +79,15 @@ impl App {
                 matches!(page.members, Loadable::Loading | Loadable::Failed)
                     && page.loading.is_none()
             }
+            // What the task that asks GitHub did meanwhile, too.
+            ProjectTab::GitHub => page.github.loading.is_none(),
+            // Someone may have connected it meanwhile.
+            ProjectTab::Ai => page.ai.loading.is_none(),
+            // The organization may have chosen others meanwhile.
+            ProjectTab::Plugins => page.plugins.loading.is_none() && !page.plugins.is_saving(),
         };
         let never_loaded = match tab {
-            ProjectTab::Board | ProjectTab::Backlog => {
+            ProjectTab::Board | ProjectTab::Backlog | ProjectTab::Timeline => {
                 page.board.loading.is_none()
                     && page.board.waiting.is_none()
                     && matches!(page.board.workflow, Loadable::Loading)
@@ -80,7 +95,9 @@ impl App {
             ProjectTab::Sprints => {
                 page.sprints_loading.is_none() && matches!(page.sprints, Loadable::Loading)
             }
-            ProjectTab::Members => false,
+            ProjectTab::Members | ProjectTab::GitHub | ProjectTab::Ai | ProjectTab::Plugins => {
+                false
+            }
         };
         Some(if needs || never_loaded {
             self.load_tab()
@@ -98,9 +115,14 @@ impl App {
     /// Loads what the tab on screen shows.
     pub(super) fn load_tab(&mut self) -> Vec<Command> {
         match self.project_page_mut().map(|page| page.tab) {
-            Some(ProjectTab::Board | ProjectTab::Backlog) => self.load_board(),
+            Some(ProjectTab::Board | ProjectTab::Backlog | ProjectTab::Timeline) => {
+                self.load_board()
+            }
             Some(ProjectTab::Sprints) => self.load_sprints(),
             Some(ProjectTab::Members) => self.load_project_members(),
+            Some(ProjectTab::GitHub) => self.load_github(),
+            Some(ProjectTab::Ai) => self.load_ai(),
+            Some(ProjectTab::Plugins) => self.load_project_plugins(),
             None => Vec::new(),
         }
     }
@@ -256,6 +278,10 @@ impl App {
     }
 
     pub(super) fn waited(&mut self, ticket: Ticket) -> Vec<Command> {
+        if self.bell.waiting == Some(ticket) {
+            self.bell.waiting = None;
+            return self.load_bell();
+        }
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };
@@ -283,7 +309,10 @@ impl App {
     /// Only the board on screen: on «Miembros» the page retries its own.
     pub(super) fn retry_board(&mut self) -> Option<Vec<Command>> {
         let page = self.project_page_mut()?;
-        if !matches!(page.tab, ProjectTab::Board | ProjectTab::Backlog) {
+        if !matches!(
+            page.tab,
+            ProjectTab::Board | ProjectTab::Backlog | ProjectTab::Timeline
+        ) {
             return None;
         }
         let board = &mut page.board;

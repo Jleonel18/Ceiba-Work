@@ -21,6 +21,36 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::OpenWorkspace(ticket, workspace) => {
             Msg::WorkspaceOpened(ticket, gateway.open_workspace(&workspace).await)
         }
+        Command::LoadCatalogue(ticket) => {
+            Msg::CatalogueLoaded(ticket, gateway.plugin_catalogue().await)
+        }
+        Command::LoadPlugins(ticket, organization) => {
+            let answer = match gateway.plugin_catalogue().await {
+                Ok(catalogue) => gateway
+                    .organization_plugins(&organization)
+                    .await
+                    .map(|plugins| (catalogue, plugins)),
+                Err(error) => Err(error),
+            };
+            Msg::PluginsLoaded(ticket, answer)
+        }
+        Command::SavePlugins(ticket, organization, choice) => {
+            Msg::PluginsSaved(ticket, gateway.choose_plugins(&organization, &choice).await)
+        }
+        Command::LoadKeptPlugins(ticket, organization) => {
+            Msg::KeptPluginsLoaded(ticket, gateway.organization_plugins(&organization).await)
+        }
+        Command::ErasePluginData(ticket, organization, plugin) => Msg::PluginDataErased(
+            ticket,
+            gateway.erase_plugin_data(&organization, &plugin).await,
+        ),
+        Command::LoadBell(ticket, organization) => {
+            Msg::BellLoaded(ticket, gateway.notifications(&organization).await)
+        }
+        Command::MarkNotificationsRead(ticket, organization, ids) => Msg::NotificationsRead(
+            ticket,
+            gateway.mark_notifications_read(&organization, &ids).await,
+        ),
         Command::Register(ticket, account) => {
             Msg::Registered(ticket, gateway.register(&account).await)
         }
@@ -49,6 +79,36 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::CloseSession(ticket, session) => {
             Msg::SessionClosed(ticket, gateway.close_session(&session).await)
         }
+        Command::LoadEmails(ticket, organization) => {
+            Msg::EmailsLoaded(ticket, gateway.email_settings(&organization).await)
+        }
+        Command::SaveEmails {
+            ticket,
+            organization,
+            wanted,
+            language,
+        } => Msg::EmailsSaved(
+            ticket,
+            gateway.choose_emails(&organization, wanted, language).await,
+        ),
+        Command::LoadAccessTokens(ticket, organization) => {
+            Msg::AccessTokensLoaded(ticket, gateway.access_tokens(&organization).await)
+        }
+        Command::CreateAccessToken {
+            ticket,
+            organization,
+            name,
+            access,
+        } => Msg::AccessTokenCreated(
+            ticket,
+            gateway
+                .create_access_token(&organization, &name, access)
+                .await,
+        ),
+        Command::RevokeAccessToken(ticket, organization, token) => Msg::AccessTokenRevoked(
+            ticket,
+            gateway.revoke_access_token(&organization, &token).await,
+        ),
         Command::ChangePassword {
             ticket,
             current,
@@ -235,6 +295,75 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                     .add_comment(&organization, &project, &issue, &body)
                     .await,
             )
+        }
+        Command::LoadGitHub(ticket, organization, project) => Msg::GitHubLoaded(
+            ticket,
+            gateway.project_github(&organization, &project).await,
+        ),
+        Command::ConnectRepository {
+            ticket,
+            organization,
+            project,
+            name,
+            token,
+        } => Msg::RepositoryConnected(
+            ticket,
+            gateway
+                .connect_repository(&organization, &project, &name, &token)
+                .await,
+        ),
+        Command::DisconnectRepository(ticket, organization, project, id) => {
+            Msg::RepositoryDisconnected(
+                ticket,
+                gateway
+                    .disconnect_repository(&organization, &project, &id)
+                    .await,
+            )
+        }
+        Command::SyncRepository(ticket, organization, project, id) => Msg::RepositorySynced(
+            ticket,
+            gateway.sync_repository(&organization, &project, &id).await,
+        ),
+        Command::LoadIssueGitHub(ticket, organization, project, issue) => Msg::IssueGitHubLoaded(
+            ticket,
+            gateway.issue_github(&organization, &project, &issue).await,
+        ),
+        Command::LoadProjectPlugins(ticket, organization, project) => Msg::ProjectPluginsLoaded(
+            ticket,
+            gateway.project_plugins(&organization, &project).await,
+        ),
+        Command::TurnProjectPlugin(ticket, organization, project, plugin, on) => {
+            Msg::ProjectPluginTurned(
+                ticket,
+                gateway
+                    .turn_project_plugin(&organization, &project, &plugin, on)
+                    .await,
+            )
+        }
+        Command::LoadAi(ticket, organization, project) => {
+            Msg::AiLoaded(ticket, gateway.ai(&organization, &project).await)
+        }
+        Command::ConnectAi {
+            ticket,
+            organization,
+            key,
+            model,
+        } => Msg::AiConnected(
+            ticket,
+            gateway
+                .connect_ai(&organization, key.as_deref(), &model)
+                .await,
+        ),
+        Command::DisconnectAi(ticket, organization) => {
+            Msg::AiDisconnected(ticket, gateway.disconnect_ai(&organization).await)
+        }
+        Command::AskAi(ticket, organization, project, turns) => Msg::AiAnswered(
+            ticket,
+            gateway.ask_ai(&organization, &project, &turns).await,
+        ),
+        Command::CreateIdea(ticket, organization, project, issue) => {
+            let answer = gateway.create_issue(&organization, &project, &issue).await;
+            Msg::IdeaCreated(ticket, project, answer)
         }
         Command::LoadIssueWatchers(ticket, organization, project, issue) => {
             Msg::IssueWatchersLoaded(

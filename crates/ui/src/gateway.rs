@@ -38,6 +38,11 @@ impl OrganizationRole {
     pub fn manages_members(self) -> bool {
         matches!(self, Self::Owner | Self::Admin)
     }
+
+    /// The same people choose the plugins (E11-4).
+    pub fn manages_plugins(self) -> bool {
+        self.manages_members()
+    }
 }
 
 /// Identifier of an account, as the API gives it. Opaque here.
@@ -194,6 +199,75 @@ pub struct NewWorkspace {
     pub organization_name: String,
 }
 
+/// What Ceiba is used for (E11-4, D71).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceUse {
+    Personal,
+    Team,
+}
+
+/// A plugin of the catalogue (E11-4). Its words are the interface's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginInfo {
+    pub id: String,
+    /// Whether this version has it.
+    pub ready: bool,
+    pub for_teams: bool,
+    pub suggested_to_teams: bool,
+    /// The plugin it does nothing without.
+    pub needs: Option<String>,
+}
+
+/// What the organization chose; revision 0 and no use if it never did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PluginChoice {
+    pub workspace_use: Option<WorkspaceUse>,
+    /// In the order of the catalogue.
+    pub chosen: Vec<String>,
+    pub revision: u32,
+}
+
+/// A plugin of the organization in one of its projects (E11-3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectPlugin {
+    pub id: String,
+    pub on: bool,
+}
+
+/// What an organization chose, and the plugins out of it that still have
+/// data of the organization (E11-2, D79): installed or not, so perhaps not
+/// in the catalogue.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OrganizationPlugins {
+    pub choice: PluginChoice,
+    pub kept: Vec<String>,
+}
+
+/// Why someone is notified (E9-1, D72).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotificationReason {
+    Assigned,
+    Mentioned,
+    Commented,
+    /// The name of the status the issue went to.
+    StatusChanged(String),
+}
+
+/// A notification of the person signed in (E9-1, D72).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notification {
+    pub id: String,
+    pub reason: NotificationReason,
+    /// Who did it, as they were called then.
+    pub actor: String,
+    pub project: ProjectId,
+    pub issue: IssueId,
+    pub issue_key: String,
+    pub issue_title: String,
+    pub occurred_at: String,
+    pub read: bool,
+}
+
 /// An account that joins with the team code (E1-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewAccount {
@@ -224,6 +298,205 @@ pub struct SessionInfo {
     pub expires_at: String,
     /// The session of this browser.
     pub current: bool,
+}
+
+/// What a personal token lets do (E1-12).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AccessLevel {
+    /// Only seeing.
+    #[default]
+    Read,
+    /// Also changing things.
+    Write,
+}
+
+/// Whether a personal token still lets in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessTokenStatus {
+    Active,
+    /// The person changed their password after creating it.
+    PasswordChanged,
+    Revoked,
+    Expired,
+}
+
+/// A personal token, without its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessTokenInfo {
+    pub id: String,
+    pub name: String,
+    pub access: AccessLevel,
+    pub status: AccessTokenStatus,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+    pub expires_at: String,
+}
+
+/// The personal tokens of the person in the organization.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessTokens {
+    /// Whether an assistant can connect: the organization uses the plugin.
+    pub on: bool,
+    /// The full address an assistant connects to.
+    pub address: String,
+    pub tokens: Vec<AccessTokenInfo>,
+}
+
+/// A personal token just created: the only time its text is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAccessToken {
+    pub token: String,
+    pub info: AccessTokenInfo,
+}
+
+/// What the person gets by email in the organization (E15-3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmailSettings {
+    /// Whether the organization uses the plugin.
+    pub on: bool,
+    /// Whether the server has a mail server to send with.
+    pub can_send: bool,
+    /// Where they go, if the account has an address.
+    pub address: Option<String>,
+    pub wanted: bool,
+    pub language: Language,
+}
+
+/// Why GitHub did not answer the last time it was asked (E12-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitHubProblem {
+    TokenRefused,
+    RepositoryNotFound,
+    RateLimited,
+    Unreachable,
+    /// Its token was sealed with another key: it has to be given again.
+    TokenUnreadable,
+}
+
+/// A repository of GitHub the project is connected with (E12-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubRepository {
+    pub id: String,
+    /// `owner/name`.
+    pub name: String,
+    /// RFC 3339, in UTC; none until GitHub answers for the first time.
+    pub synced_at: Option<String>,
+    pub problem: Option<GitHubProblem>,
+}
+
+/// GitHub in a project, for its admins (E12-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectGitHub {
+    /// Whether the organization uses the plugin.
+    pub on: bool,
+    /// Whether the installation has a key to seal the tokens with.
+    pub can_connect: bool,
+    pub repositories: Vec<GitHubRepository>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullState {
+    Draft,
+    Open,
+    Merged,
+    Closed,
+}
+
+/// The checks of a pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullChecks {
+    Pending,
+    Success,
+    Failure,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullReview {
+    Required,
+    Approved,
+    ChangesRequested,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitHubItemKind {
+    Pull {
+        state: PullState,
+        checks: Option<PullChecks>,
+        review: Option<PullReview>,
+    },
+    Branch,
+    Commit,
+}
+
+/// A model of the provider (E14-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiModel {
+    /// `best`, `balanced` or `fast`.
+    pub id: String,
+    /// Which one it is today.
+    pub name: String,
+}
+
+/// The AI of the organization, as whoever asks may see it (E14-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectAi {
+    /// Whether the organization uses the plugin.
+    pub on: bool,
+    /// The identifier of the model that answers; none while it is not
+    /// connected.
+    pub model: Option<String>,
+    pub may_configure: bool,
+    /// Whether the installation has a key to seal the provider's with.
+    pub can_connect: bool,
+    /// The most capable first.
+    pub models: Vec<AiModel>,
+}
+
+/// An issue the model proposes (E14-1): it does not exist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiIdea {
+    pub issue_type: IssueType,
+    pub title: String,
+    /// In Markdown; empty if it has none.
+    pub description: String,
+}
+
+/// What was said, by whom (E14-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiTurn {
+    Person(String),
+    Assistant { text: String, ideas: Vec<AiIdea> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiReply {
+    /// In Markdown.
+    pub text: String,
+    pub ideas: Vec<AiIdea>,
+    /// The issues that did not fit in what the model read.
+    pub left_out: usize,
+}
+
+/// Something of GitHub that names the issue (E12-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubItem {
+    pub kind: GitHubItemKind,
+    /// `owner/name`.
+    pub repository: String,
+    /// The number of a pull request, the name of a branch, the hash of a
+    /// commit.
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub author: Option<String>,
+}
+
+/// What GitHub has of an issue (E12-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueGitHub {
+    /// Whether the project is connected with some repository.
+    pub on: bool,
+    pub items: Vec<GitHubItem>,
 }
 
 /// A person of the organization (E1-5).
@@ -283,7 +556,7 @@ pub struct Workflow {
 }
 
 /// Identifier of an issue, as the API gives it. Opaque here.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct IssueId(pub String);
 
 /// The type of an issue (D43: `epic`, `story`, `task`, `bug`, `subtask`).
@@ -384,6 +657,9 @@ pub struct BoardIssue {
     /// The sprint of a story, a task or a bug (E6-2, D55); a subtask is
     /// where its parent is, and none is the backlog.
     pub sprint: Option<String>,
+    /// The issues that must be done before it (E4-9, D78), by identifier
+    /// and in its order.
+    pub blocked_by: Vec<IssueId>,
     /// The revision the issue is at (E4-2).
     pub revision: u64,
     /// The position of the issue in its project (E5-4, D54): opaque text,
@@ -471,6 +747,9 @@ pub struct IssueEdit {
     pub due_date: Option<String>,
     /// The sprint (E6-2, D55); none is the backlog.
     pub sprint: Option<String>,
+    /// All the issues that must be done before it (E4-9, D78); none keeps
+    /// the ones it has.
+    pub blocked_by: Option<Vec<IssueId>>,
 }
 
 /// What `POST /issues` sends (D43).
@@ -725,6 +1004,44 @@ pub trait Gateway {
     /// `POST /organizations` (E1-1). It creates no session.
     async fn found_organization(&self, organization: &NewOrganization) -> Result<(), GatewayError>;
 
+    /// `GET /plugins` (E11-4): the catalogue. No session needed.
+    async fn plugin_catalogue(&self) -> Result<Vec<PluginInfo>, GatewayError>;
+
+    /// `GET /organizations/{org}/plugins` (E11-4, E11-2).
+    async fn organization_plugins(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<OrganizationPlugins, GatewayError>;
+
+    /// `DELETE /organizations/{org}/plugins/{plugin}/data` (E11-2):
+    /// everything a plugin not chosen had stored.
+    async fn erase_plugin_data(
+        &self,
+        organization: &OrganizationId,
+        plugin: &str,
+    ) -> Result<(), GatewayError>;
+
+    /// `PUT /organizations/{org}/plugins` (E11-4), over the revision seen.
+    async fn choose_plugins(
+        &self,
+        organization: &OrganizationId,
+        choice: &PluginChoice,
+    ) -> Result<PluginChoice, GatewayError>;
+
+    /// `GET /organizations/{org}/notifications` (E9-2): the latest ones of
+    /// the person, newest first; none at all without the plugin.
+    async fn notifications(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Option<Vec<Notification>>, GatewayError>;
+
+    /// `POST /organizations/{org}/notifications/read` (E9-2).
+    async fn mark_notifications_read(
+        &self,
+        organization: &OrganizationId,
+        notifications: &[String],
+    ) -> Result<(), GatewayError>;
+
     /// `POST /accounts` (E1-2). It creates no session.
     async fn register(&self, account: &NewAccount) -> Result<(), GatewayError>;
 
@@ -749,6 +1066,41 @@ pub trait Gateway {
 
     /// `DELETE /sessions/{id}` (E1-3).
     async fn close_session(&self, session: &SessionId) -> Result<(), GatewayError>;
+
+    /// `GET /organizations/{org}/email` (E15-3).
+    async fn email_settings(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<EmailSettings, GatewayError>;
+
+    /// `PUT /organizations/{org}/email` (E15-3).
+    async fn choose_emails(
+        &self,
+        organization: &OrganizationId,
+        wanted: bool,
+        language: Language,
+    ) -> Result<(), GatewayError>;
+
+    /// `GET /organizations/{org}/access-tokens` (E1-12).
+    async fn access_tokens(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<AccessTokens, GatewayError>;
+
+    /// `POST /organizations/{org}/access-tokens` (E1-12).
+    async fn create_access_token(
+        &self,
+        organization: &OrganizationId,
+        name: &str,
+        access: AccessLevel,
+    ) -> Result<NewAccessToken, GatewayError>;
+
+    /// `DELETE /organizations/{org}/access-tokens/{id}` (E1-12).
+    async fn revoke_access_token(
+        &self,
+        organization: &OrganizationId,
+        token: &str,
+    ) -> Result<(), GatewayError>;
 
     /// `PUT /account/password` (E1-4): this session stays open.
     async fn change_password(&self, current: &str, new: &str) -> Result<(), GatewayError>;
@@ -1024,6 +1376,94 @@ pub trait Gateway {
         issue: &IssueId,
         body: &str,
     ) -> Result<IssueComment, GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/github` (E12-1).
+    async fn project_github(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<ProjectGitHub, GatewayError>;
+
+    /// `POST /organizations/{org}/projects/{project}/github` (E12-1).
+    async fn connect_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        name: &str,
+        token: &str,
+    ) -> Result<GitHubRepository, GatewayError>;
+
+    /// `DELETE /organizations/{org}/projects/{project}/github/{id}` (E12-1).
+    async fn disconnect_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        repository: &str,
+    ) -> Result<(), GatewayError>;
+
+    /// `POST /organizations/{org}/projects/{project}/github/{id}/sync`
+    /// (E12-3).
+    async fn sync_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        repository: &str,
+    ) -> Result<GitHubRepository, GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/issues/{issue}/github`
+    /// (E12-2).
+    async fn issue_github(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<IssueGitHub, GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/plugins` (E11-3), for
+    /// the admins of the project.
+    async fn project_plugins(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<ProjectPlugin>, GatewayError>;
+
+    /// `PUT /organizations/{org}/projects/{project}/plugins/{plugin}`
+    /// (E11-3): answers all of them.
+    async fn turn_project_plugin(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        plugin: &str,
+        on: bool,
+    ) -> Result<Vec<ProjectPlugin>, GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/ai` (E14-2, E11-3).
+    async fn ai(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<ProjectAi, GatewayError>;
+
+    /// `PUT /organizations/{org}/ai` (E14-2): without a key, the one it has
+    /// stays.
+    async fn connect_ai(
+        &self,
+        organization: &OrganizationId,
+        key: Option<&str>,
+        model: &str,
+    ) -> Result<ProjectAi, GatewayError>;
+
+    /// `DELETE /organizations/{org}/ai` (E14-2).
+    async fn disconnect_ai(&self, organization: &OrganizationId) -> Result<(), GatewayError>;
+
+    /// `POST /organizations/{org}/projects/{project}/ai` (E14-4): what was
+    /// said, which ends with the question.
+    async fn ask_ai(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        turns: &[AiTurn],
+    ) -> Result<AiReply, GatewayError>;
 
     /// `GET /organizations/{org}/projects/{project}/issues/{issue}/watchers`
     /// (E4-7, D50).

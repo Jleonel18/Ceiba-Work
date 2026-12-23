@@ -2,10 +2,13 @@
 //! each status is a column, as approved in `docs/mockups/proyecto-flujo.html`
 //! (D39). The issues on the board come with E4 and E5-4.
 
+use std::collections::HashSet;
+
 use crate::app::Ticket;
 use crate::gateway::{
-    AccountId, BoardIssue, BoardStatus, Failure, IssueComment, IssueHistoryEntry, IssueId,
-    IssueType, IssueWatcher, Placement, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
+    AccountId, BoardIssue, BoardStatus, Failure, IssueComment, IssueGitHub, IssueHistoryEntry,
+    IssueId, IssueType, IssueWatcher, Placement, Priority, StatusGroup, StatusId, Workflow,
+    WorkflowChange,
 };
 use crate::screens::account::Loadable;
 
@@ -838,6 +841,55 @@ impl Board {
             .collect()
     }
 
+    /// Whether the issue is done: its status is of that group.
+    pub fn is_done(&self, issue: &BoardIssue) -> bool {
+        self.column(&issue.status)
+            .is_some_and(|column| column.group == StatusGroup::Done)
+    }
+
+    /// The issues that must be done before this one and are not yet (E4-9,
+    /// D78); none if this one is done already.
+    pub fn waits_for(&self, issue: &BoardIssue) -> Vec<&BoardIssue> {
+        if issue.blocked_by.is_empty() || self.is_done(issue) {
+            return Vec::new();
+        }
+        self.issues()
+            .iter()
+            .filter(|other| issue.blocked_by.contains(&other.id) && !self.is_done(other))
+            .collect()
+    }
+
+    /// The issues that wait for this one (E4-9, D78): none once it is done.
+    pub fn blocks(&self, issue: &BoardIssue) -> Vec<&BoardIssue> {
+        if self.is_done(issue) {
+            return Vec::new();
+        }
+        self.issues()
+            .iter()
+            .filter(|other| other.blocked_by.contains(&issue.id) && !self.is_done(other))
+            .collect()
+    }
+
+    /// The issues still to be done that may block this one, besides the
+    /// ones in `chosen` (E4-9, D78): not itself, nor those that wait for it
+    /// directly or through others.
+    pub fn blocker_options(&self, issue: &IssueId, chosen: &[IssueId]) -> Vec<&BoardIssue> {
+        let mut waiting: HashSet<&IssueId> = HashSet::from([issue]);
+        let mut next = vec![issue];
+        while let Some(blocker) = next.pop() {
+            for other in self.issues() {
+                if other.blocked_by.contains(blocker) && waiting.insert(&other.id) {
+                    next.push(&other.id);
+                }
+            }
+        }
+        self.issues()
+            .iter()
+            .filter(|other| !waiting.contains(&other.id) && !chosen.contains(&other.id))
+            .filter(|other| !self.is_done(other) && !self.in_closed_sprint(other))
+            .collect()
+    }
+
     /// The modal of a new issue, while it is open.
     pub fn creating(&self) -> Option<&NewIssueForm> {
         self.creating.as_ref()
@@ -1152,6 +1204,8 @@ pub enum EditField {
     Dates,
     /// The sprint (E6-2, D55).
     Sprint,
+    /// What must be done before (E4-9, D78).
+    Blockers,
 }
 
 /// What is wrong with the edit of an issue (E4-2), shown under its field.
@@ -1185,6 +1239,14 @@ pub enum IssueEditError {
     /// `epic_with_sprint` or `subtask_with_sprint`: the issue does not take
     /// a sprint of its own.
     SprintNotAllowed,
+    /// `blocker_not_found` (E4-9, D78): one of them was deleted; the issues
+    /// are read again.
+    BlockerGone,
+    /// `blocked_in_circle` or `blocked_by_itself`: one of them already waits
+    /// for this issue; the issues are read again.
+    BlockedInCircle,
+    /// `too_many_blockers`.
+    TooManyBlockers,
 }
 
 impl IssueEditError {
@@ -1201,6 +1263,9 @@ impl IssueEditError {
             | Self::LabelInvalidCharacter => EditField::Labels,
             Self::StartAfterDue | Self::InvalidDate => EditField::Dates,
             Self::SprintUnavailable | Self::SprintNotAllowed => EditField::Sprint,
+            Self::BlockerGone | Self::BlockedInCircle | Self::TooManyBlockers => {
+                EditField::Blockers
+            }
         }
     }
 
@@ -1229,6 +1294,9 @@ impl IssueEditError {
             Some("invalid_date") => Some(Self::InvalidDate),
             Some("sprint_not_found" | "sprint_closed") => Some(Self::SprintUnavailable),
             Some("epic_with_sprint" | "subtask_with_sprint") => Some(Self::SprintNotAllowed),
+            Some("blocker_not_found") => Some(Self::BlockerGone),
+            Some("blocked_in_circle" | "blocked_by_itself") => Some(Self::BlockedInCircle),
+            Some("too_many_blockers") => Some(Self::TooManyBlockers),
             _ => None,
         }
     }
@@ -1272,6 +1340,8 @@ pub struct IssueEditForm {
     pub(crate) due_date: String,
     /// The sprint chosen (E6-2, D55); none is the backlog.
     pub(crate) sprint: Option<String>,
+    /// What must be done before (E4-9, D78), in the order of an issue.
+    pub(crate) blocked_by: Vec<IssueId>,
     pub(crate) error: Option<IssueEditError>,
     pub(crate) notice: Option<IssueEditNotice>,
     pub(crate) pending: Option<Ticket>,
@@ -1296,6 +1366,7 @@ impl IssueEditForm {
             start_date: issue.start_date.clone().unwrap_or_default(),
             due_date: issue.due_date.clone().unwrap_or_default(),
             sprint: issue.sprint.clone(),
+            blocked_by: issue.blocked_by.clone(),
             error: None,
             notice: None,
             pending: None,
@@ -1328,6 +1399,7 @@ impl IssueEditForm {
         keep_typed(&mut self.start_date, &was.start_date, &new.start_date);
         keep_typed(&mut self.due_date, &was.due_date, &new.due_date);
         keep_typed(&mut self.sprint, &was.sprint, &new.sprint);
+        keep_typed(&mut self.blocked_by, &was.blocked_by, &new.blocked_by);
         self.revision = now.revision;
         *self.opened = now.clone();
     }
@@ -1371,6 +1443,11 @@ impl IssueEditForm {
     /// The sprint chosen (E6-2, D55).
     pub fn sprint(&self) -> Option<&str> {
         self.sprint.as_deref()
+    }
+
+    /// What must be done before (E4-9, D78).
+    pub fn blocked_by(&self) -> &[IssueId] {
+        &self.blocked_by
     }
 
     pub fn error(&self) -> Option<IssueEditError> {
@@ -1447,6 +1524,9 @@ pub struct IssuePanel {
     /// The people watching the issue (E4-7, D50).
     pub(crate) watchers: Loadable<Vec<IssueWatcher>>,
     pub(crate) watchers_loading: Option<Ticket>,
+    /// What GitHub has of the issue (E12-2).
+    pub(crate) github: Loadable<IssueGitHub>,
+    pub(crate) github_loading: Option<Ticket>,
     /// A preference change waiting for the server.
     pub(crate) saving_watch: Option<Ticket>,
     pub(crate) watch_notice: Option<IssueWatchNotice>,
@@ -1553,6 +1633,8 @@ impl IssuePanel {
             comment_error: None,
             watchers: Loadable::Loading,
             watchers_loading: None,
+            github: Loadable::Loading,
+            github_loading: None,
             saving_watch: None,
             watch_notice: None,
             tab: IssuePanelTab::Comments,
@@ -1591,6 +1673,10 @@ impl IssuePanel {
     /// The comments of the issue, as the panel reads them (E4-4, D49).
     pub fn comments(&self) -> &Loadable<Vec<IssueComment>> {
         &self.comments
+    }
+
+    pub fn github(&self) -> &Loadable<IssueGitHub> {
+        &self.github
     }
 
     pub fn watchers(&self) -> &Loadable<Vec<IssueWatcher>> {

@@ -1,33 +1,47 @@
 //! The whole interface as one state machine.
 
 mod account;
+mod ai;
+mod assistant;
+mod bell;
 mod board;
 mod details;
+mod email;
 mod entry;
+mod github;
 mod issues;
 mod members;
 mod organization;
+mod plugins;
+mod project_plugins;
 mod sprints;
+mod timeline;
 
 use crate::gateway::{
-    AccountId, BoardIssue, Failure, GatewayError, IssueComment, IssueEdit, IssueHistoryPage,
-    IssueId, IssueType, IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccount,
-    NewIssue, NewOrganization, NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId,
-    OrganizationMember, Placement, Priority, ProjectEdit, ProjectId, ProjectMembership,
-    ProjectRole, ProjectSummary, RequestId, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit,
-    StatusGroup, StatusId, Workflow, WorkflowChange,
+    AccessLevel, AccessTokens, AccountId, AiReply, AiTurn, BoardIssue, EmailSettings, Failure,
+    GatewayError, GitHubRepository, IssueComment, IssueEdit, IssueGitHub, IssueHistoryPage,
+    IssueId, IssueType, IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken,
+    NewAccount, NewIssue, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification,
+    OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins, Placement,
+    PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId,
+    ProjectMembership, ProjectPlugin, ProjectRole, ProjectSummary, RequestId, ServerInfo,
+    SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId, Workflow, WorkflowChange,
+    WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
+use crate::screens::bell::Bell;
 use crate::screens::board::{BoardScope, IssuePanelTab};
 use crate::screens::create::{CreateDialog, CreateNotice, KeyError, NameError, suggest_key};
 use crate::screens::entry::{EntryField, EntryForm, EntryKind, EntryNotice};
 use crate::screens::join::{JoinDialog, JoinNotice};
 use crate::screens::login::{LoginField, LoginForm, LoginNotice};
 use crate::screens::organization::{CopyTarget, MemberFilter, OrganizationPage};
+use crate::screens::plugins::{PluginsPage, Questions};
 use crate::screens::project::{ProjectDialog, ProjectPage, ProjectView};
 use crate::screens::projects::{Dialog, ListStatus, ProjectList, RoleFilter};
 use crate::screens::sprints::SprintFormError;
+use crate::screens::timeline::{Day, Zoom};
 
 /// Where the person asked to go: what the address bar says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,10 +62,23 @@ pub enum Route {
     ProjectSprints(ProjectId),
     /// A project, on its backlog view (E6-4, D57).
     ProjectBacklog(ProjectId),
+    /// A project, on its timeline (E7-3, D77).
+    ProjectTimeline(ProjectId),
+    /// A project, on its repositories of GitHub (E12-1).
+    ProjectGitHub(ProjectId),
+    /// A project, on its conversation with the AI (E14-4).
+    ProjectAi(ProjectId),
+    /// A project, on the plugins it uses (E11-3).
+    ProjectPlugins(ProjectId),
+    /// An issue, on the board of its project: where the emails lead
+    /// (E15-2). Once there, the route is that of the project.
+    Issue(ProjectId, IssueId),
     /// «Mi cuenta» (E1-3, E1-4).
     Account,
     /// The tab «Organización» (E1-5 to E1-8).
     Organization,
+    /// The tab «Plugins» (E11-4).
+    Plugins,
 }
 
 impl Route {
@@ -69,7 +96,11 @@ impl Route {
         if let Self::Project(id)
         | Self::ProjectMembers(id)
         | Self::ProjectSprints(id)
-        | Self::ProjectBacklog(id) = self
+        | Self::ProjectBacklog(id)
+        | Self::ProjectTimeline(id)
+        | Self::ProjectGitHub(id)
+        | Self::ProjectAi(id)
+        | Self::ProjectPlugins(id) = self
         {
             *id = project;
         }
@@ -92,12 +123,15 @@ pub enum Screen {
     /// Finding out whether this browser has a session.
     Starting,
     Login(LoginForm),
+    /// The questions before founding or opening the workspace (E11-4).
+    Questions(Box<Questions>),
     /// Found, sign up or a one-time code (D36).
     Entry(EntryForm),
     Projects(ProjectList),
     Project(ProjectView),
-    Account(AccountPage),
+    Account(Box<AccountPage>),
     Organization(Box<OrganizationPage>),
+    Plugins(Box<PluginsPage>),
     /// Signed in, but expelled from the only organization (E1-7, D32).
     NotInOrganization {
         organization: String,
@@ -120,6 +154,20 @@ pub enum Msg {
     EntryChanged(EntryField, String),
     EntrySubmitted,
 
+    // The questions of the first launch and the page «Plugins» (E11-4).
+    UseChosen(WorkspaceUse),
+    PluginToggled(String),
+    QuestionsAnswered,
+    /// «Atrás» in the questions and in the form after them.
+    SetupBackPressed,
+    RetryPluginsPressed,
+    SavePluginsPressed,
+    /// The data of a plugin out of the choice (E11-2): asked, taken back
+    /// and confirmed.
+    ErasePluginDataPressed(String),
+    ErasePluginDataCancelled,
+    ErasePluginDataConfirmed,
+
     // The person's menu (E1-3).
     LogOutPressed,
 
@@ -127,6 +175,16 @@ pub enum Msg {
     CloseSessionPressed(SessionId),
     PasswordTyped(PasswordField, String),
     ChangePasswordPressed,
+
+    // Connecting an assistant, in «Mi cuenta» (E1-12, E14-7).
+    TokenNameTyped(String),
+    TokenAccessChosen(AccessLevel),
+    CreateTokenPressed,
+    RevokeTokenPressed(String),
+
+    // What arrives by email, in «Mi cuenta» (E15-3).
+    EmailsWanted(bool),
+    EmailLanguageChosen(Language),
 
     // «Organización» (E1-5 to E1-8).
     MemberFilterChosen(MemberFilter),
@@ -203,6 +261,9 @@ pub enum Msg {
     IssueDueDateTyped(String),
     /// The sprint chosen in the edit form (E6-2, D55); none is the backlog.
     IssueSprintChosen(Option<String>),
+    /// An issue added to the ones that must be done before (E4-9, D78).
+    IssueBlockerAdded(IssueId),
+    IssueBlockerRemoved(IssueId),
     IssueEditSubmitted,
     /// A status chosen in the selector of the panel (E4-3).
     IssueStatusChosen(StatusId),
@@ -227,6 +288,19 @@ pub enum Msg {
     /// «Subir» and «Bajar» of a row of the backlog view (E6-4, D57).
     BacklogMoveUpPressed(IssueId),
     BacklogMoveDownPressed(IssueId),
+    /// How much detail the timeline shows (E7-3, D77).
+    TimelineZoomChosen(Zoom),
+    /// The children of a row of the timeline, shown or hidden.
+    TimelineRowToggled(IssueId),
+    /// «Ocultar lo terminado» in the timeline.
+    TimelineDoneToggled,
+    /// A bar of the timeline moved, stretched or drawn: the days it takes
+    /// now, both included.
+    BarDropped {
+        issue: IssueId,
+        start: Day,
+        due: Day,
+    },
     /// «Eliminar» in the panel, its confirmation and its cancel (E4-8).
     IssueDeletePressed,
     IssueDeleteConfirmed,
@@ -238,6 +312,39 @@ pub enum Msg {
     /// Watch preferences and the history of the open issue (E4-7, D50).
     IssueWatchToggled,
     RetryWatchersPressed,
+
+    // GitHub (E12).
+    RepositoryNameTyped(String),
+    RepositoryTokenTyped(String),
+    ConnectRepositoryPressed,
+    SyncRepositoryPressed(String),
+    /// «Desconectar» in a repository, still to be confirmed.
+    DisconnectRepositoryPressed(String),
+    DisconnectRepositoryCancelled,
+    DisconnectRepositoryConfirmed,
+    RetryIssueGitHubPressed,
+
+    /// The switch of a plugin in the project (E11-3).
+    ProjectPluginToggled(String),
+
+    // The AI (E14).
+    AiKeyTyped(String),
+    AiModelChosen(String),
+    /// «Ajustes» of its connection, or their «Cancelar».
+    ConfigureAiPressed(bool),
+    SaveAiPressed,
+    /// «Desconectar», still to be confirmed.
+    DisconnectAiPressed,
+    DisconnectAiCancelled,
+    DisconnectAiConfirmed,
+    AiQuestionTyped(String),
+    AskAiPressed,
+    /// One of the questions offered, already written, from the tab or from
+    /// the panel of an issue.
+    AskAiAbout(String),
+    ForgetConversationPressed,
+    /// «Crear» in an idea: its answer, and its place there.
+    CreateIdeaPressed(usize, usize),
     IssuePanelTabSelected(IssuePanelTab),
     RetryIssueHistoryPressed,
     /// «Cargar más» under the history: its next page (D50).
@@ -285,12 +392,32 @@ pub enum Msg {
     ServerLoaded(Result<ServerInfo, GatewayError>),
     Founded(Ticket, Result<(), GatewayError>),
     WorkspaceOpened(Ticket, Result<(), GatewayError>),
+    CatalogueLoaded(Ticket, Result<Vec<PluginInfo>, GatewayError>),
+    PluginsLoaded(
+        Ticket,
+        Result<(Vec<PluginInfo>, OrganizationPlugins), GatewayError>,
+    ),
+    PluginsSaved(Ticket, Result<PluginChoice, GatewayError>),
+    KeptPluginsLoaded(Ticket, Result<OrganizationPlugins, GatewayError>),
+    PluginDataErased(Ticket, Result<(), GatewayError>),
+    /// The person looks at the bell (E9-2).
+    BellOpened,
+    BellLoaded(Ticket, Result<Option<Vec<Notification>>, GatewayError>),
+    /// Goes to the issue of a notification, and marks it as read.
+    NotificationPressed(String),
+    MarkAllReadPressed,
+    NotificationsRead(Ticket, Result<(), GatewayError>),
     Registered(Ticket, Result<(), GatewayError>),
     PasswordReset(Ticket, Result<(), GatewayError>),
     LoggedOut(Ticket, Result<(), GatewayError>),
     SessionsLoaded(Ticket, Result<Vec<SessionInfo>, GatewayError>),
     SessionClosed(Ticket, Result<(), GatewayError>),
     PasswordSaved(Ticket, Result<(), GatewayError>),
+    EmailsLoaded(Ticket, Result<EmailSettings, GatewayError>),
+    EmailsSaved(Ticket, Result<(), GatewayError>),
+    AccessTokensLoaded(Ticket, Result<AccessTokens, GatewayError>),
+    AccessTokenCreated(Ticket, Result<NewAccessToken, GatewayError>),
+    AccessTokenRevoked(Ticket, Result<(), GatewayError>),
     MembersLoaded(Ticket, Result<Vec<OrganizationMember>, GatewayError>),
     TeamCodeLoaded(Ticket, Result<String, GatewayError>),
     TeamCodeRegenerated(Ticket, Result<String, GatewayError>),
@@ -326,6 +453,18 @@ pub enum Msg {
     IssueDeleted(Ticket, Result<(), GatewayError>),
     IssueCommentsLoaded(Ticket, Result<Vec<IssueComment>, GatewayError>),
     IssueCommentAdded(Ticket, Result<IssueComment, GatewayError>),
+    GitHubLoaded(Ticket, Result<ProjectGitHub, GatewayError>),
+    RepositoryConnected(Ticket, Result<GitHubRepository, GatewayError>),
+    RepositoryDisconnected(Ticket, Result<(), GatewayError>),
+    RepositorySynced(Ticket, Result<GitHubRepository, GatewayError>),
+    IssueGitHubLoaded(Ticket, Result<IssueGitHub, GatewayError>),
+    ProjectPluginsLoaded(Ticket, Result<Vec<ProjectPlugin>, GatewayError>),
+    ProjectPluginTurned(Ticket, Result<Vec<ProjectPlugin>, GatewayError>),
+    AiLoaded(Ticket, Result<ProjectAi, GatewayError>),
+    AiConnected(Ticket, Result<ProjectAi, GatewayError>),
+    AiDisconnected(Ticket, Result<(), GatewayError>),
+    AiAnswered(Ticket, Result<AiReply, GatewayError>),
+    IdeaCreated(Ticket, ProjectId, Result<BoardIssue, GatewayError>),
     IssueWatchersLoaded(Ticket, Result<Vec<IssueWatcher>, GatewayError>),
     IssueWatchSaved(Ticket, Result<(), GatewayError>),
     IssueHistoryLoaded(Ticket, Result<IssueHistoryPage, GatewayError>),
@@ -368,6 +507,7 @@ impl Msg {
             Self::Navigate(_)
                 | Self::OpenPressed(_)
                 | Self::BackToLastOpenedPressed
+                | Self::NotificationPressed(_)
                 | Self::Created(_, Ok(_))
         )
     }
@@ -379,6 +519,14 @@ pub enum Command {
     LoadServer,
     Found(Ticket, NewOrganization),
     OpenWorkspace(Ticket, NewWorkspace),
+    LoadCatalogue(Ticket),
+    LoadPlugins(Ticket, OrganizationId),
+    SavePlugins(Ticket, OrganizationId, PluginChoice),
+    /// Which plugins out of the choice keep data, after saving it.
+    LoadKeptPlugins(Ticket, OrganizationId),
+    ErasePluginData(Ticket, OrganizationId, String),
+    LoadBell(Ticket, OrganizationId),
+    MarkNotificationsRead(Ticket, OrganizationId, Vec<String>),
     Register(Ticket, NewAccount),
     CompletePasswordReset {
         ticket: Ticket,
@@ -394,6 +542,21 @@ pub enum Command {
     LogOut(Ticket),
     LoadSessions(Ticket),
     CloseSession(Ticket, SessionId),
+    LoadEmails(Ticket, OrganizationId),
+    SaveEmails {
+        ticket: Ticket,
+        organization: OrganizationId,
+        wanted: bool,
+        language: Language,
+    },
+    LoadAccessTokens(Ticket, OrganizationId),
+    CreateAccessToken {
+        ticket: Ticket,
+        organization: OrganizationId,
+        name: String,
+        access: AccessLevel,
+    },
+    RevokeAccessToken(Ticket, OrganizationId, String),
     ChangePassword {
         ticket: Ticket,
         current: String,
@@ -467,6 +630,33 @@ pub enum Command {
     LoadIssueComments(Ticket, OrganizationId, ProjectId, IssueId),
     /// Writes a comment of an issue (E4-4, D49).
     AddIssueComment(Ticket, OrganizationId, ProjectId, IssueId, String),
+    LoadGitHub(Ticket, OrganizationId, ProjectId),
+    ConnectRepository {
+        ticket: Ticket,
+        organization: OrganizationId,
+        project: ProjectId,
+        name: String,
+        token: String,
+    },
+    DisconnectRepository(Ticket, OrganizationId, ProjectId, String),
+    SyncRepository(Ticket, OrganizationId, ProjectId, String),
+    LoadIssueGitHub(Ticket, OrganizationId, ProjectId, IssueId),
+    LoadProjectPlugins(Ticket, OrganizationId, ProjectId),
+    /// Turns a plugin on or off in the project (E11-3).
+    TurnProjectPlugin(Ticket, OrganizationId, ProjectId, String, bool),
+    LoadAi(Ticket, OrganizationId, ProjectId),
+    ConnectAi {
+        ticket: Ticket,
+        organization: OrganizationId,
+        /// Without it, the one it has stays.
+        key: Option<String>,
+        model: String,
+    },
+    DisconnectAi(Ticket, OrganizationId),
+    /// What was said, which ends with the question (E14-4).
+    AskAi(Ticket, OrganizationId, ProjectId, Vec<AiTurn>),
+    /// Creates the issue of an idea of the model (E14-1).
+    CreateIdea(Ticket, OrganizationId, ProjectId, NewIssue),
     /// Reads the watchers of the issue (E4-7, D50).
     LoadIssueWatchers(Ticket, OrganizationId, ProjectId, IssueId),
     /// Changes the current account's watch preference (E4-7, D50).
@@ -493,6 +683,10 @@ pub struct App {
     mode: Option<Mode>,
     /// Local mode: whether the workspace is open.
     workspace_open: bool,
+    /// What was answered at the beginning (E11-4), until it is saved.
+    answers: Option<Questions>,
+    saving_answers: Option<Ticket>,
+    answers_not_saved: bool,
     /// The server did not confirm the sign-out: the session is still open.
     sign_out_failed: bool,
     /// The code of a failure of the system last copied (E19-3), for its
@@ -541,6 +735,9 @@ pub struct App {
     sent_sprint_starts: Vec<(Ticket, ProjectId)>,
     /// The closes of a sprint on their way, and their project (E6-3).
     sent_sprint_closes: Vec<(Ticket, ProjectId)>,
+    bell: Bell,
+    /// The issue of the notification pressed, until its board has it (E9-2).
+    issue_to_open: Option<IssueId>,
 }
 
 impl App {
@@ -558,6 +755,9 @@ impl App {
             founded: None,
             mode: None,
             workspace_open: false,
+            answers: None,
+            saving_answers: None,
+            answers_not_saved: false,
             sign_out_failed: false,
             copied_failure: None,
             signing_out: None,
@@ -580,6 +780,8 @@ impl App {
             sent_sprints: Vec::new(),
             sent_sprint_starts: Vec::new(),
             sent_sprint_closes: Vec::new(),
+            bell: Bell::default(),
+            issue_to_open: None,
         };
         (app, vec![Command::LoadServer])
     }
@@ -716,6 +918,8 @@ impl App {
             Msg::Navigate(route) => {
                 let route = self.allowed(route);
                 self.sign_out_failed = false;
+                self.answers_not_saved = false;
+                self.issue_to_open = None;
                 if let Some(commands) = self.switch_tab(&route) {
                     self.route = route;
                     return commands;
@@ -737,6 +941,25 @@ impl App {
                 self.account_created(ticket, answer)
             }
             Msg::WorkspaceOpened(ticket, answer) => self.workspace_opened(ticket, answer),
+            Msg::UseChosen(workspace_use) => self.use_chosen(workspace_use),
+            Msg::PluginToggled(id) => self.plugin_toggled(&id),
+            Msg::QuestionsAnswered => self.questions_answered(),
+            Msg::SetupBackPressed => self.setup_back(),
+            Msg::RetryPluginsPressed => self.retry_plugins(),
+            Msg::SavePluginsPressed => self.save_plugins(),
+            Msg::CatalogueLoaded(ticket, answer) => self.catalogue_loaded(ticket, answer),
+            Msg::PluginsLoaded(ticket, answer) => self.plugins_loaded(ticket, answer),
+            Msg::PluginsSaved(ticket, answer) => self.plugins_saved(ticket, answer),
+            Msg::KeptPluginsLoaded(ticket, answer) => self.kept_plugins_loaded(ticket, answer),
+            Msg::ErasePluginDataPressed(id) => self.ask_erase_plugin_data(Some(id)),
+            Msg::ErasePluginDataCancelled => self.ask_erase_plugin_data(None),
+            Msg::ErasePluginDataConfirmed => self.erase_plugin_data(),
+            Msg::PluginDataErased(ticket, answer) => self.plugin_data_erased(ticket, answer),
+            Msg::BellOpened => self.load_bell(),
+            Msg::BellLoaded(ticket, answer) => self.bell_loaded(ticket, answer),
+            Msg::NotificationPressed(id) => self.notification_pressed(&id),
+            Msg::MarkAllReadPressed => self.mark_all_read(),
+            Msg::NotificationsRead(ticket, answer) => self.notifications_read(ticket, answer),
             Msg::PasswordReset(ticket, answer) => self.password_reset(ticket, answer),
             Msg::LogOutPressed => self.log_out(),
             Msg::LoggedOut(ticket, answer) => self.signed_out(ticket, answer),
@@ -744,6 +967,22 @@ impl App {
             Msg::SessionsLoaded(ticket, answer) => self.sessions_loaded(ticket, answer),
             Msg::CloseSessionPressed(session) => self.close_session(session),
             Msg::SessionClosed(ticket, answer) => self.session_closed(ticket, answer),
+            Msg::TokenNameTyped(name) => self.token_name_typed(name),
+            Msg::TokenAccessChosen(access) => {
+                if let Screen::Account(page) = &mut self.screen {
+                    page.assistant.access = access;
+                }
+                Vec::new()
+            }
+            Msg::EmailsWanted(wanted) => self.emails_wanted(wanted),
+            Msg::EmailLanguageChosen(language) => self.email_language_chosen(language),
+            Msg::EmailsLoaded(ticket, answer) => self.emails_loaded(ticket, answer),
+            Msg::EmailsSaved(ticket, answer) => self.emails_saved(ticket, answer),
+            Msg::CreateTokenPressed => self.create_access_token(),
+            Msg::RevokeTokenPressed(id) => self.revoke_access_token(&id),
+            Msg::AccessTokensLoaded(ticket, answer) => self.access_tokens_loaded(ticket, answer),
+            Msg::AccessTokenCreated(ticket, answer) => self.access_token_created(ticket, answer),
+            Msg::AccessTokenRevoked(ticket, answer) => self.access_token_revoked(ticket, answer),
             Msg::PasswordTyped(field, value) => self.password_typed(field, value),
             Msg::ChangePasswordPressed => self.change_password(),
             Msg::PasswordSaved(ticket, answer) => self.password_saved(ticket, answer),
@@ -773,6 +1012,9 @@ impl App {
                     }
                     match &mut self.screen {
                         Screen::Organization(page) => page.copied = Some(target),
+                        Screen::Account(page) if target == CopyTarget::AssistantCommand => {
+                            page.assistant.copied = true;
+                        }
                         Screen::Project(ProjectView::Loaded(page)) => page.copied = Some(target),
                         _ => {}
                     }
@@ -955,6 +1197,16 @@ impl App {
                 form.sprint = sprint;
                 form.error = None;
             }),
+            Msg::IssueBlockerAdded(blocker) => self.edit_issue_form(|form| {
+                if let Err(at) = form.blocked_by.binary_search(&blocker) {
+                    form.blocked_by.insert(at, blocker);
+                }
+                form.error = None;
+            }),
+            Msg::IssueBlockerRemoved(blocker) => self.edit_issue_form(|form| {
+                form.blocked_by.retain(|known| *known != blocker);
+                form.error = None;
+            }),
             Msg::BoardScopeChosen(scope) => {
                 if let Some(board) = self.board_mut() {
                     board.scope = scope;
@@ -969,6 +1221,14 @@ impl App {
             Msg::BacklogRowDropped { issue, gap } => self.drop_backlog_row(issue, gap),
             Msg::BacklogMoveUpPressed(issue) => self.move_backlog_row(issue, false),
             Msg::BacklogMoveDownPressed(issue) => self.move_backlog_row(issue, true),
+            Msg::TimelineZoomChosen(zoom) => self.look_at_timeline(|timeline| timeline.zoom = zoom),
+            Msg::TimelineRowToggled(issue) => {
+                self.look_at_timeline(|timeline| timeline.toggle(issue))
+            }
+            Msg::TimelineDoneToggled => {
+                self.look_at_timeline(|timeline| timeline.hides_done = !timeline.hides_done)
+            }
+            Msg::BarDropped { issue, start, due } => self.drop_bar(issue, start, due),
             Msg::MoveUpPressed => self.move_issue_within(false),
             Msg::MoveDownPressed => self.move_issue_within(true),
             Msg::IssueDeletePressed => self.ask_to_delete_issue(),
@@ -981,6 +1241,45 @@ impl App {
             Msg::IssueCommentsLoaded(ticket, answer) => self.issue_comments_loaded(ticket, answer),
             Msg::IssueCommentAdded(ticket, answer) => self.issue_comment_added(ticket, answer),
             Msg::IssueWatchToggled => self.toggle_issue_watch(),
+            Msg::RepositoryNameTyped(name) => self.repository_name_typed(name),
+            Msg::RepositoryTokenTyped(token) => self.repository_token_typed(token),
+            Msg::ConnectRepositoryPressed => self.connect_repository(),
+            Msg::SyncRepositoryPressed(id) => self.sync_repository(&id),
+            Msg::DisconnectRepositoryPressed(id) => self.ask_disconnect(Some(id)),
+            Msg::DisconnectRepositoryCancelled => self.ask_disconnect(None),
+            Msg::DisconnectRepositoryConfirmed => self.disconnect_repository(),
+            Msg::RetryIssueGitHubPressed => self.load_issue_github(),
+            Msg::GitHubLoaded(ticket, answer) => self.github_loaded(ticket, answer),
+            Msg::RepositoryConnected(ticket, answer) => self.repository_connected(ticket, answer),
+            Msg::RepositoryDisconnected(ticket, answer) => {
+                self.repository_disconnected(ticket, answer)
+            }
+            Msg::RepositorySynced(ticket, answer) => self.repository_synced(ticket, answer),
+            Msg::IssueGitHubLoaded(ticket, answer) => self.issue_github_loaded(ticket, answer),
+            Msg::ProjectPluginToggled(id) => self.toggle_project_plugin(&id),
+            Msg::ProjectPluginsLoaded(ticket, answer) => {
+                self.project_plugins_loaded(ticket, answer)
+            }
+            Msg::ProjectPluginTurned(ticket, answer) => self.project_plugin_turned(ticket, answer),
+            Msg::AiKeyTyped(key) => self.ai_key_typed(key),
+            Msg::AiModelChosen(model) => self.ai_model_chosen(model),
+            Msg::ConfigureAiPressed(open) => self.configure_ai(open),
+            Msg::SaveAiPressed => self.save_ai(),
+            Msg::DisconnectAiPressed => self.ask_disconnect_ai(true),
+            Msg::DisconnectAiCancelled => self.ask_disconnect_ai(false),
+            Msg::DisconnectAiConfirmed => self.disconnect_ai(),
+            Msg::AiQuestionTyped(question) => self.ai_question_typed(question),
+            Msg::AskAiPressed => self.ask_ai_typed(),
+            Msg::AskAiAbout(question) => self.ask_ai_from(question),
+            Msg::ForgetConversationPressed => self.forget_conversation(),
+            Msg::CreateIdeaPressed(exchange, idea) => self.create_idea(exchange, idea),
+            Msg::AiLoaded(ticket, answer) => self.ai_loaded(ticket, answer),
+            Msg::AiConnected(ticket, answer) => self.ai_connected(ticket, answer),
+            Msg::AiDisconnected(ticket, answer) => self.ai_disconnected(ticket, answer),
+            Msg::AiAnswered(ticket, answer) => self.ai_answered(ticket, answer),
+            Msg::IdeaCreated(ticket, project, answer) => {
+                self.idea_created(ticket, &project, answer)
+            }
             Msg::RetryWatchersPressed => self.load_issue_watchers(),
             Msg::IssueWatchersLoaded(ticket, answer) => self.issue_watchers_loaded(ticket, answer),
             Msg::IssueWatchSaved(ticket, answer) => self.issue_watch_saved(ticket, answer),
@@ -1141,10 +1440,7 @@ impl App {
         // Local mode without its workspace: only the first launch (D63).
         if self.is_local() && !self.workspace_open {
             self.route = Route::Setup;
-            if !matches!(&self.screen, Screen::Entry(form) if form.kind == EntryKind::Workspace) {
-                self.screen = Screen::Entry(EntryForm::new(EntryKind::Workspace));
-            }
-            return Vec::new();
+            return self.show_questions(EntryKind::Workspace);
         }
         self.route = self.allowed(self.route.clone());
         // Local mode with its workspace open: nobody signs in, the local
@@ -1162,10 +1458,7 @@ impl App {
         // A new server only has the screen to found it (D36).
         if self.founded == Some(false) {
             self.route = Route::Setup;
-            if !matches!(&self.screen, Screen::Entry(form) if form.kind == EntryKind::Setup) {
-                self.screen = Screen::Entry(EntryForm::new(EntryKind::Setup));
-            }
-            return Vec::new();
+            return self.show_questions(EntryKind::Setup);
         }
         let Some(session) = &self.session else {
             match self.screen {
@@ -1186,6 +1479,7 @@ impl App {
             return Vec::new();
         };
         let organization = session.organization.id.clone();
+        let role = session.organization.role;
         match self.route.clone() {
             // Signed in already: the entry screens lead to the projects.
             Route::Login | Route::Setup | Route::Register | Route::PasswordReset => {
@@ -1204,7 +1498,11 @@ impl App {
             Route::Project(project)
             | Route::ProjectMembers(project)
             | Route::ProjectSprints(project)
-            | Route::ProjectBacklog(project) => {
+            | Route::ProjectBacklog(project)
+            | Route::ProjectTimeline(project)
+            | Route::ProjectGitHub(project)
+            | Route::ProjectAi(project)
+            | Route::ProjectPlugins(project) => {
                 let ticket = self.ticket();
                 self.opening = Some(ticket);
                 self.screen = Screen::Project(ProjectView::Loading(project.clone()));
@@ -1212,17 +1510,33 @@ impl App {
             }
             Route::Account => {
                 let ticket = self.ticket();
-                self.screen = Screen::Account(AccountPage {
+                self.screen = Screen::Account(Box::new(AccountPage {
                     loading: Some(ticket),
                     ..AccountPage::default()
-                });
-                vec![Command::LoadSessions(ticket)]
+                }));
+                let mut commands = vec![Command::LoadSessions(ticket)];
+                commands.extend(self.reload_emails());
+                commands.extend(self.reload_access_tokens());
+                commands
+            }
+            Route::Issue(project, issue) => {
+                self.route = Route::Project(project);
+                self.issue_to_open = Some(issue);
+                self.enter()
             }
             Route::Organization => {
                 let me = session.username.clone();
-                let role = session.organization.role;
                 self.screen = Screen::Organization(Box::new(OrganizationPage::new(me, role)));
                 self.load_organization()
+            }
+            Route::Plugins if role.manages_plugins() => {
+                self.screen = Screen::Plugins(Box::default());
+                self.load_plugins()
+            }
+            // Only for who manages the organization.
+            Route::Plugins => {
+                self.route = Route::Projects;
+                self.enter()
             }
         }
     }
@@ -1468,12 +1782,16 @@ impl App {
             organization,
         });
         let mut commands = vec![load_last];
+        commands.extend(self.save_answers());
+        self.issue_to_open = None;
         commands.extend(self.enter());
         // The first question of the mode failed: asked again, so a desktop
         // does not stay with the screens of a server (D63).
         if self.mode.is_none() {
             commands.push(Command::LoadServer);
         }
+        self.bell = Bell::default();
+        commands.extend(self.load_bell());
         commands
     }
 
@@ -1605,6 +1923,9 @@ impl App {
                     None => Vec::new(),
                 };
                 commands.extend(self.load_tab());
+                commands.extend(self.learn_github());
+                commands.extend(self.learn_ai());
+                commands.extend(self.learn_project_plugins());
                 commands
             }
             Err(error) => {
@@ -2349,10 +2670,13 @@ mod tests {
         }
     }
 
-    /// The first launch of a desktop, with the two fields filled in.
+    /// The first launch of a desktop, with its questions answered (E11-4) and
+    /// the two fields filled in.
     fn first_launch() -> App {
         let (mut app, _) = App::start("ceiba.localhost", Route::Projects, Language::Spanish);
         app.update(Msg::ServerLoaded(Ok(local(false))));
+        app.update(Msg::UseChosen(WorkspaceUse::Personal));
+        app.update(Msg::QuestionsAnswered);
         app.update(Msg::EntryChanged(
             EntryField::OrganizationName,
             "Mi taller".to_owned(),

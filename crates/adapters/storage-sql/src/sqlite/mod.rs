@@ -1,14 +1,20 @@
 //! SQLite: the storage of the local mode, one database file per workspace.
 
+mod access_token;
 mod account;
+mod ai;
 mod backup;
+mod email;
 mod event_inbox;
+mod github;
 mod health;
 mod issue;
 mod known_device;
 mod login_attempt;
+mod notifications;
 mod organization;
 mod password_reset;
+mod plugins;
 mod project;
 mod session;
 mod sprint;
@@ -19,19 +25,26 @@ use std::path::Path;
 
 use ceiba_identity::application::ports::StorageError;
 use ceiba_kernel::Timestamp;
+use ceiba_plugins::domain::InstalledPlugins;
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Row as _, SqlitePool};
 
+pub use access_token::SqliteAccessTokenRepository;
 pub use account::SqliteAccountRepository;
+pub use ai::SqliteAiConnectionStore;
 pub use backup::SqliteBackupError;
+pub use email::SqlitePreferenceRepository;
 pub use event_inbox::SqliteEventInbox;
+pub use github::SqliteGitHubStore;
 pub use health::SqliteStorageHealth;
 pub use issue::SqliteIssueRepository;
 pub use known_device::SqliteKnownDeviceRepository;
 pub use login_attempt::SqliteLoginAttemptRepository;
+pub use notifications::SqliteNotificationRepository;
 pub use organization::SqliteOrganizationRepository;
 pub use password_reset::SqlitePasswordResetRepository;
+pub use plugins::SqlitePluginChoiceRepository;
 pub use project::SqliteProjectRepository;
 pub use session::SqliteSessionRepository;
 pub use sprint::SqliteSprintRepository;
@@ -100,6 +113,29 @@ const ROLLBACKS: &[(i64, &str)] = &[
     (
         34,
         include_str!("../../rollbacks/sqlite/0034_project_keys.sql"),
+    ),
+    (
+        35,
+        include_str!("../../rollbacks/sqlite/0035_plugin_choice.sql"),
+    ),
+    (
+        36,
+        include_str!("../../rollbacks/sqlite/0036_notification.sql"),
+    ),
+    (
+        37,
+        include_str!("../../rollbacks/sqlite/0037_access_token.sql"),
+    ),
+    (38, include_str!("../../rollbacks/sqlite/0038_github.sql")),
+    (39, include_str!("../../rollbacks/sqlite/0039_email.sql")),
+    (40, include_str!("../../rollbacks/sqlite/0040_ai.sql")),
+    (
+        41,
+        include_str!("../../rollbacks/sqlite/0041_issue_dependency.sql"),
+    ),
+    (
+        42,
+        include_str!("../../rollbacks/sqlite/0042_project_plugin_off.sql"),
     ),
 ];
 
@@ -180,6 +216,8 @@ async fn undo_in_transaction(
 pub struct SqliteStorage {
     pool: SqlitePool,
     writer_questions: SqlitePool,
+    /// The plugins of this installation (E11-1).
+    plugins: InstalledPlugins,
 }
 
 impl SqliteStorage {
@@ -218,6 +256,7 @@ impl SqliteStorage {
         Ok(Self {
             pool,
             writer_questions,
+            plugins: InstalledPlugins::default(),
         })
     }
 
@@ -346,6 +385,36 @@ impl SqliteStorage {
         SqliteProjectRepository::new(self.pool.clone())
     }
 
+    /// What each organization uses Ceiba for and its plugins (E11-4).
+    pub fn plugin_choices(&self) -> SqlitePluginChoiceRepository {
+        SqlitePluginChoiceRepository::new(self.pool.clone(), self.plugins.clone())
+    }
+
+    /// The notifications of the bell (E9-1).
+    pub fn notifications(&self) -> SqliteNotificationRepository {
+        SqliteNotificationRepository::new(self.pool.clone())
+    }
+
+    /// What each person prefers of the emails (E15-3).
+    pub fn email_preferences(&self) -> SqlitePreferenceRepository {
+        SqlitePreferenceRepository::new(self.pool.clone())
+    }
+
+    /// The provider of artificial intelligence of each organization (E14-2).
+    pub fn ai_connections(&self) -> SqliteAiConnectionStore {
+        SqliteAiConnectionStore::new(self.pool.clone())
+    }
+
+    /// The repositories of GitHub and what names each issue (E12-1).
+    pub fn github(&self) -> SqliteGitHubStore {
+        SqliteGitHubStore::new(self.pool.clone())
+    }
+
+    /// The personal tokens (E1-12).
+    pub fn access_tokens(&self) -> SqliteAccessTokenRepository {
+        SqliteAccessTokenRepository::new(self.pool.clone())
+    }
+
     pub fn sessions(&self) -> SqliteSessionRepository {
         SqliteSessionRepository::new(self.pool.clone())
     }
@@ -376,7 +445,16 @@ impl SqliteStorage {
         Self {
             pool: self.writer_questions.clone(),
             writer_questions: self.writer_questions.clone(),
+            plugins: self.plugins.clone(),
         }
+    }
+
+    /// The same storage on an installation with only those plugins (E11-1):
+    /// no other works, whatever each organization chose. Unless told, with
+    /// all of them.
+    #[must_use]
+    pub fn with_plugins(self, plugins: InstalledPlugins) -> Self {
+        Self { plugins, ..self }
     }
 
     /// Closes every connection. Dropping the storage closes them too, but in

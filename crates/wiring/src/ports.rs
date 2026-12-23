@@ -3,13 +3,20 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
-use ceiba_http::{IdentityPorts, IssuePorts, PlanningPorts, ProjectPorts, WorkflowPorts};
+use ceiba_claude_api::ClaudeApi;
+use ceiba_github_api::GitHubApi;
+use ceiba_http::{
+    AiPorts, EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts,
+    PlanningPorts, PluginPorts, ProjectPorts, WorkflowPorts,
+};
 use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublisher, StorageError};
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
-    IdentityOrganizationAccess, IssuesStatusRetirement, PlanningSprints, ProjectsIssueAccess,
-    ProjectsPlanningAccess, ProjectsWorkflowAccess, WorkflowInitialStatus, WorkflowStatuses,
+    AiCore, EmailCore, GitHubCore, IdentityOrganizationAccess, IssuesStatusRetirement, McpCore,
+    NotificationsCore, PlanningSprints, ProjectsIssueAccess, ProjectsPlanningAccess,
+    ProjectsPluginAccess, ProjectsWorkflowAccess, WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssuesEventPublisher, StorageError as IssuesStorageError,
@@ -24,7 +31,7 @@ use ceiba_projects::application::ports::{
 use ceiba_projects::domain::ProjectEvent;
 use ceiba_security::{
     Argon2idPasswordHasher, RandomProjectCodeGenerator, RandomSessionTokens,
-    RandomTeamCodeGenerator,
+    RandomTeamCodeGenerator, SecretVault,
 };
 use ceiba_workflow::application::ports::{
     EventPublisher as WorkflowEventPublisher, StorageError as WorkflowStorageError,
@@ -33,6 +40,7 @@ use ceiba_workflow::domain::WorkflowEvent;
 use tokio::sync::watch;
 
 use crate::engine::Engine;
+use crate::github::GitHubSettings;
 use crate::hasher::YieldingPasswordHasher;
 
 /// Wakes the delivery of events to their subscribers (D29).
@@ -127,6 +135,135 @@ impl IssuesEventPublisher for DeliveryWaker {
     }
 }
 
+/// What the notifications plugin asks of the modules, for one engine.
+pub type EngineNotificationsCore<E> = NotificationsCore<
+    <E as Engine>::Accounts,
+    <E as Engine>::Organizations,
+    <E as Engine>::Projects,
+    IdentityOrganizationAccess<<E as Engine>::Accounts, <E as Engine>::Organizations>,
+    <E as Engine>::Issues,
+    <E as Engine>::PluginChoices,
+    DeliveryWaker,
+    SystemClock,
+    UuidV7Generator<SystemClock>,
+>;
+
+pub(crate) fn notifications_core<E: Engine>(
+    storage: &E,
+    events: DeliveryWaker,
+) -> EngineNotificationsCore<E> {
+    NotificationsCore {
+        accounts: storage.accounts(),
+        organizations: storage.organizations(),
+        access: ProjectsIssueAccess::new(
+            storage.projects(),
+            IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
+        ),
+        issues: storage.issues(),
+        choices: storage.plugin_choices(),
+        events,
+        clock: SystemClock,
+        ids: UuidV7Generator::new(SystemClock),
+    }
+}
+
+/// What the MCP plugin asks of the modules, for one engine.
+pub type EngineMcpCore<E> = McpCore<
+    <E as Engine>::Accounts,
+    <E as Engine>::Projects,
+    IdentityOrganizationAccess<<E as Engine>::Accounts, <E as Engine>::Organizations>,
+    <E as Engine>::Workflows,
+    <E as Engine>::Sprints,
+    <E as Engine>::Issues,
+    <E as Engine>::PluginChoices,
+    DeliveryWaker,
+    SystemClock,
+    UuidV7Generator<SystemClock>,
+>;
+
+/// `asking` answers the questions about who may write, as in [`Ports::new`].
+fn mcp_core<E: Engine>(storage: &E, asking: &E, events: DeliveryWaker) -> EngineMcpCore<E> {
+    let organizations =
+        |engine: &E| IdentityOrganizationAccess::new(engine.accounts(), engine.organizations());
+    McpCore {
+        accounts: storage.accounts(),
+        projects: storage.projects(),
+        organizations: organizations(storage),
+        workflows: storage.workflows(),
+        workflow_access: ProjectsWorkflowAccess::new(storage.projects(), organizations(storage)),
+        sprints: storage.sprints(),
+        planning_access: ProjectsPlanningAccess::new(storage.projects(), organizations(storage)),
+        issues: storage.issues(),
+        issue_access: ProjectsIssueAccess::new(asking.projects(), organizations(asking)),
+        initial_status: WorkflowInitialStatus::new(storage.workflows()),
+        statuses: WorkflowStatuses::new(storage.workflows()),
+        issue_sprints: PlanningSprints::new(storage.sprints()),
+        choices: storage.plugin_choices(),
+        events,
+        clock: SystemClock,
+        ids: UuidV7Generator::new(SystemClock),
+    }
+}
+
+/// What the AI plugin asks of the modules, for one engine.
+pub type EngineAiCore<E> = AiCore<
+    <E as Engine>::Accounts,
+    <E as Engine>::Organizations,
+    <E as Engine>::Projects,
+    IdentityOrganizationAccess<<E as Engine>::Accounts, <E as Engine>::Organizations>,
+    <E as Engine>::Workflows,
+    <E as Engine>::Sprints,
+    <E as Engine>::Issues,
+    <E as Engine>::PluginChoices,
+    DeliveryWaker,
+    SystemClock,
+    UuidV7Generator<SystemClock>,
+>;
+
+/// What the GitHub plugin asks of the modules, for one engine.
+pub type EngineGitHubCore<E> = GitHubCore<
+    <E as Engine>::Projects,
+    IdentityOrganizationAccess<<E as Engine>::Accounts, <E as Engine>::Organizations>,
+    <E as Engine>::Issues,
+    <E as Engine>::PluginChoices,
+>;
+
+pub(crate) fn github_core<E: Engine>(storage: &E) -> EngineGitHubCore<E> {
+    let organizations =
+        || IdentityOrganizationAccess::new(storage.accounts(), storage.organizations());
+    GitHubCore {
+        projects: storage.projects(),
+        organizations: organizations(),
+        issues: storage.issues(),
+        access: ProjectsIssueAccess::new(storage.projects(), organizations()),
+        choices: storage.plugin_choices(),
+    }
+}
+
+/// What the email plugin asks of the modules, for one engine.
+pub type EngineEmailCore<E> = EmailCore<
+    <E as Engine>::Accounts,
+    <E as Engine>::Organizations,
+    <E as Engine>::PluginChoices,
+    <E as Engine>::Notifications,
+    EngineNotificationsCore<E>,
+    SystemClock,
+>;
+
+pub(crate) fn email_core<E: Engine>(
+    storage: &E,
+    bell: EngineNotificationsCore<E>,
+) -> EngineEmailCore<E> {
+    EmailCore {
+        accounts: storage.accounts(),
+        organizations: storage.organizations(),
+        choices: storage.plugin_choices(),
+        notifications: storage.notifications(),
+        bell,
+        clock: SystemClock,
+    }
+}
+
 /// The implementations of the ports for one storage engine, together with
 /// Argon2id, the random source of the system and its clock.
 pub struct Ports<E: Engine> {
@@ -136,6 +273,7 @@ pub struct Ports<E: Engine> {
     password_resets: E::PasswordResets,
     login_attempts: E::LoginAttempts,
     known_devices: E::KnownDevices,
+    access_tokens: E::AccessTokens,
     projects: E::Projects,
     access: IdentityOrganizationAccess<E::Accounts, E::Organizations>,
     workflows: E::Workflows,
@@ -152,6 +290,23 @@ pub struct Ports<E: Engine> {
         E::Projects,
         IdentityOrganizationAccess<E::Accounts, E::Organizations>,
     >,
+    plugin_choices: E::PluginChoices,
+    project_plugin_access: ProjectsPluginAccess<
+        E::Projects,
+        IdentityOrganizationAccess<E::Accounts, E::Organizations>,
+    >,
+    notifications: E::Notifications,
+    notifications_core: EngineNotificationsCore<E>,
+    mcp_core: EngineMcpCore<E>,
+    ai_connections: E::AiConnections,
+    ai_core: EngineAiCore<E>,
+    ai: ClaudeApi,
+    repositories: E::GitHub,
+    github_core: EngineGitHubCore<E>,
+    github: GitHubSettings,
+    email_preferences: E::EmailPreferences,
+    email_core: EngineEmailCore<E>,
+    can_send_email: bool,
     initial_status: WorkflowInitialStatus<E::Workflows>,
     workflow_status: WorkflowStatuses<E::Workflows>,
     issue_sprints: PlanningSprints<E::Sprints>,
@@ -182,7 +337,15 @@ impl<E: Engine> Ports<E> {
     /// Every repository shares the pool of `storage`, except the questions
     /// about who may write issues ([`Engine::for_writer_questions`]);
     /// publishing an event wakes `waker`.
+    ///
+    /// GitHub is as in [`GitHubSettings::default`]: without a key, no
+    /// repository can be connected.
     pub fn new(storage: &E, waker: DeliveryWaker) -> Self {
+        Self::with_github(storage, waker, GitHubSettings::default())
+    }
+
+    /// Like [`Self::new`], with what the operator decides about GitHub.
+    pub fn with_github(storage: &E, waker: DeliveryWaker, github: GitHubSettings) -> Self {
         let asking = storage.for_writer_questions();
         Self {
             accounts: storage.accounts(),
@@ -191,6 +354,7 @@ impl<E: Engine> Ports<E> {
             password_resets: storage.password_resets(),
             login_attempts: storage.login_attempts(),
             known_devices: storage.known_devices(),
+            access_tokens: storage.access_tokens(),
             projects: storage.projects(),
             access: IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
             workflows: storage.workflows(),
@@ -213,6 +377,26 @@ impl<E: Engine> Ports<E> {
                 storage.projects(),
                 IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
             ),
+            plugin_choices: storage.plugin_choices(),
+            project_plugin_access: ProjectsPluginAccess::new(
+                storage.projects(),
+                IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
+            ),
+            notifications: storage.notifications(),
+            notifications_core: notifications_core(storage, waker.clone()),
+            mcp_core: mcp_core(storage, &asking, waker.clone()),
+            ai_connections: storage.ai_connections(),
+            ai_core: AiCore {
+                organizations: storage.organizations(),
+                projects: mcp_core(storage, &asking, waker.clone()),
+            },
+            ai: ClaudeApi::default(),
+            repositories: storage.github(),
+            github_core: github_core(storage),
+            github,
+            email_preferences: storage.email_preferences(),
+            email_core: email_core(storage, notifications_core(storage, waker.clone())),
+            can_send_email: false,
             initial_status: WorkflowInitialStatus::new(storage.workflows()),
             workflow_status: WorkflowStatuses::new(storage.workflows()),
             issue_sprints: PlanningSprints::new(storage.sprints()),
@@ -227,6 +411,22 @@ impl<E: Engine> Ports<E> {
             health: storage.health(),
         }
     }
+
+    /// Where the AI plugin asks Claude. Unless told, at Anthropic. The keys
+    /// of the organizations are sealed with the vault of [`GitHubSettings`].
+    #[must_use]
+    pub fn asking_ai_at(mut self, api: ClaudeApi) -> Self {
+        self.ai = api;
+        self
+    }
+
+    /// Whether the installation has a mail server ([`crate::spawn_email`]),
+    /// for people to know. Unless told, it has none.
+    #[must_use]
+    pub fn sending_email(mut self, can_send: bool) -> Self {
+        self.can_send_email = can_send;
+        self
+    }
 }
 
 impl<E: Engine> IdentityPorts for Ports<E> {
@@ -237,6 +437,7 @@ impl<E: Engine> IdentityPorts for Ports<E> {
     type PasswordResets = E::PasswordResets;
     type LoginAttempts = E::LoginAttempts;
     type KnownDevices = E::KnownDevices;
+    type AccessTokens = E::AccessTokens;
     type Hasher = YieldingPasswordHasher<Argon2idPasswordHasher>;
     type Tokens = RandomSessionTokens;
     type TeamCodes = RandomTeamCodeGenerator;
@@ -265,6 +466,9 @@ impl<E: Engine> IdentityPorts for Ports<E> {
     }
     fn known_devices(&self) -> &Self::KnownDevices {
         &self.known_devices
+    }
+    fn access_tokens(&self) -> &Self::AccessTokens {
+        &self.access_tokens
     }
     fn hasher(&self) -> &Self::Hasher {
         &self.hasher
@@ -377,5 +581,102 @@ impl<E: Engine> PlanningPorts for Ports<E> {
     }
     fn planning_events(&self) -> &Self::PlanningEvents {
         &self.events
+    }
+}
+
+impl<E: Engine> PluginPorts for Ports<E> {
+    type PluginChoices = E::PluginChoices;
+    type PluginAccess = IdentityOrganizationAccess<E::Accounts, E::Organizations>;
+    type ProjectPluginAccess = ProjectsPluginAccess<
+        E::Projects,
+        IdentityOrganizationAccess<E::Accounts, E::Organizations>,
+    >;
+
+    fn plugin_choices(&self) -> &Self::PluginChoices {
+        &self.plugin_choices
+    }
+    fn plugin_access(&self) -> &Self::PluginAccess {
+        &self.access
+    }
+    fn project_plugin_access(&self) -> &Self::ProjectPluginAccess {
+        &self.project_plugin_access
+    }
+}
+
+impl<E: Engine> NotificationPorts for Ports<E> {
+    type Notifications = E::Notifications;
+    type NotificationsCore = EngineNotificationsCore<E>;
+
+    fn notifications(&self) -> &Self::Notifications {
+        &self.notifications
+    }
+    fn notifications_core(&self) -> &Self::NotificationsCore {
+        &self.notifications_core
+    }
+}
+
+impl<E: Engine> McpPorts for Ports<E> {
+    type McpCore = EngineMcpCore<E>;
+
+    fn mcp_core(&self) -> &Self::McpCore {
+        &self.mcp_core
+    }
+}
+
+impl<E: Engine> AiPorts for Ports<E> {
+    type AiConnections = E::AiConnections;
+    type AiCore = EngineAiCore<E>;
+    type AiProvider = ClaudeApi;
+    type KeyVault = SecretVault;
+
+    fn ai_connections(&self) -> &Self::AiConnections {
+        &self.ai_connections
+    }
+    fn ai_core(&self) -> &Self::AiCore {
+        &self.ai_core
+    }
+    fn ai_provider(&self) -> &Self::AiProvider {
+        &self.ai
+    }
+    fn key_vault(&self) -> &Self::KeyVault {
+        &self.github.vault
+    }
+}
+
+impl<E: Engine> GitHubPorts for Ports<E> {
+    type Repositories = E::GitHub;
+    type GitHubCore = EngineGitHubCore<E>;
+    type GitHub = GitHubApi;
+    type Vault = SecretVault;
+
+    fn repositories(&self) -> &Self::Repositories {
+        &self.repositories
+    }
+    fn github_core(&self) -> &Self::GitHubCore {
+        &self.github_core
+    }
+    fn github(&self) -> &Self::GitHub {
+        &self.github.api
+    }
+    fn vault(&self) -> &Self::Vault {
+        &self.github.vault
+    }
+    fn github_every(&self) -> Duration {
+        self.github.every
+    }
+}
+
+impl<E: Engine> EmailPorts for Ports<E> {
+    type EmailPreferences = E::EmailPreferences;
+    type EmailCore = EngineEmailCore<E>;
+
+    fn email_preferences(&self) -> &Self::EmailPreferences {
+        &self.email_preferences
+    }
+    fn email_core(&self) -> &Self::EmailCore {
+        &self.email_core
+    }
+    fn can_send_email(&self) -> bool {
+        self.can_send_email
     }
 }

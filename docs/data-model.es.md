@@ -19,6 +19,7 @@ erDiagram
   ACCOUNT ||--o{ SESSION : abre
   ACCOUNT ||--o{ PASSWORD_RESET : restablece
   ACCOUNT ||--o{ KNOWN_DEVICE : reconoce
+  ACCOUNT ||--o{ ACCESS_TOKEN : crea
   ACCOUNT ||--o{ API_TOKEN : emite
   ACCOUNT ||--o{ MEMBERSHIP : tiene
   PROJECT ||--|{ MEMBERSHIP : incluye
@@ -93,6 +94,18 @@ erDiagram
     int failures
     timestamp last_attempt_at
     timestamp locked_until "opcional"
+  }
+  ACCESS_TOKEN {
+    uuid id PK
+    uuid account_id FK
+    uuid organization_id FK
+    string name
+    string access "read or write"
+    string token_hash UK
+    int credential_version
+    timestamp created_at
+    timestamp expires_at
+    timestamp revoked_at "opcional"
   }
   API_TOKEN {
     uuid id PK
@@ -222,6 +235,7 @@ erDiagram
   VERSION |o--o{ ISSUE : entrega
   ISSUE |o--o{ ISSUE : padre
   ISSUE ||--o{ ISSUE_LABEL : etiqueta
+  ISSUE ||--o{ ISSUE_DEPENDENCY : "bloqueada por"
   ISSUE ||--o{ COMMENT : recibe
   ACCOUNT ||--o{ COMMENT : escribe
   ISSUE ||--o{ WORKLOG : registra
@@ -234,8 +248,12 @@ erDiagram
   CHANGE_EVENT ||--o{ EVENT_DELIVERY : entregado
   CHANGE_EVENT ||--o{ EVENT_FAILURE : reintento
   ACCOUNT ||--o{ NOTIFICATION : recibe
-  PLUGIN_INSTALLATION ||--o{ PROJECT_PLUGIN : habilitado
-  PROJECT ||--o{ PROJECT_PLUGIN : usa
+  ACCOUNT ||--o{ EMAIL_PREFERENCE : elige
+  ORGANIZATION ||--o{ EMAIL_PREFERENCE : tiene
+  ORGANIZATION ||--o| AI_CONNECTION : tiene
+  ORGANIZATION ||--o| PLUGIN_CHOICE : responde
+  PLUGIN_CHOICE ||--o{ CHOSEN_PLUGIN : tiene
+  PROJECT ||--o{ PROJECT_PLUGIN_OFF : apagó
   ISSUE ||--o{ EXTERNAL_LINK : vincula
   PLUGIN_INSTALLATION ||--o{ EXTERNAL_LINK : aporta
   ACCOUNT ||--o{ EXTERNAL_IDENTITY : vincula
@@ -273,6 +291,10 @@ erDiagram
   ISSUE_LABEL {
     uuid issue_id PK, FK
     string label PK
+  }
+  ISSUE_DEPENDENCY {
+    uuid blocked_id PK, FK
+    uuid blocker_id PK, FK
   }
   ISSUE_WRITER {
     uuid project_id PK
@@ -340,8 +362,39 @@ erDiagram
     uuid id PK
     uuid recipient_id FK
     uuid event_id FK
-    string reason
+    uuid organization_id FK
+    uuid project_id
+    uuid issue_id
+    int issue_number
+    string issue_title
+    string actor_name
+    string reason "assigned, mentioned, commented, status_changed"
+    string status_name
+    timestamp occurred_at
     timestamp read_at
+    timestamp relay_at
+  }
+  AI_CONNECTION {
+    uuid organization_id PK, FK
+    string api_key "cifrada"
+    string model "best, balanced, fast"
+    uuid connected_by FK
+    timestamp connected_at
+  }
+  EMAIL_PREFERENCE {
+    uuid account_id PK, FK
+    uuid organization_id PK, FK
+    boolean wanted
+    string language "es, en"
+  }
+  PLUGIN_CHOICE {
+    uuid organization_id PK, FK
+    string workspace_use "personal, team"
+    int revision
+  }
+  CHOSEN_PLUGIN {
+    uuid organization_id PK, FK
+    string plugin PK
   }
   PLUGIN_INSTALLATION {
     string plugin_id PK
@@ -349,10 +402,9 @@ erDiagram
     bool enabled
     json settings
   }
-  PROJECT_PLUGIN {
+  PROJECT_PLUGIN_OFF {
     uuid project_id PK, FK
-    string plugin_id PK, FK
-    json settings
+    string plugin PK
   }
   EXTERNAL_LINK {
     uuid id PK
@@ -398,8 +450,15 @@ Notas:
 - La migración `0008_organizations` convierte los datos anteriores a las organizaciones (D22): crea una organización con el código de `INSTANCE_SETTINGS`, el admin activo más antiguo como Owner, los demás admins como Admin y los usuarios como Member, y después borra `ACCOUNT.server_role` e `INSTANCE_SETTINGS`.
 - `CHANGE_EVENT` solo admite inserciones. Sirve al historial de la tarea, a la actividad del proyecto y a los informes. Además de las columnas del diagrama lleva `payload` (JSON), con el contenido de los eventos que no son cambios de un campo, como `AccountRegistered`. Como una fila nunca se edita, su `updated_at` coincide siempre con `created_at`.
 - `EVENT_DELIVERY` dice qué suscriptor ya reaccionó a qué evento (D29). Lo pendiente para un suscriptor son los eventos de los tipos que pide sin fila suya aquí, en el orden en que ocurrieron; para buscarlos hay un índice `CHANGE_EVENT(kind, occurred_at)`. `EVENT_FAILURE` guarda, para cada evento cuya reacción falló, cuántas veces falló y cuándo toca el siguiente intento; hasta entonces no cuenta como pendiente. Se borra al entregarlo.
-- `EXTERNAL_LINK` y `EXTERNAL_IDENTITY` son genéricas para cualquier plugin; los secretos de un plugin (tokens de GitHub, API key de IA) se guardan cifrados aparte, no en `settings`.
-- Índices previstos: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id)` (creado por `0030_issue_sprint`), `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`, `NOTIFICATION(recipient_id, read_at)`.
+- `PLUGIN_CHOICE` y `CHOSEN_PLUGIN` llegan con la migración `0035_plugin_choice` (E11-4, D71): para qué usa Ceiba la organización y los plugins que quiere. `CHOSEN_PLUGIN.plugin` es un nombre del catálogo del código, que crece sin migración. Una organización sin fila nunca respondió. `PLUGIN_INSTALLATION` no es una tabla: los plugins de la instalación están en la configuración del servidor (E11-1, D79). `PROJECT_PLUGIN_OFF` llega con la migración `0042_project_plugin_off` (E11-3, D80): los plugins que apagó cada proyecto; sin fila, usa los que eligió su organización.
+- `NOTIFICATION` llega con la migración `0036_notification` (E9-1, D72): una fila por persona y evento, con los nombres de ese momento. `project_id` e `issue_id` son de otros módulos, así que no son claves foráneas; eliminar una tarea borra sus filas. `status_name` solo va con `status_changed`. La migración marca como entregados a `notifications.issues` los eventos que ya había. Sus índices son `(recipient_id, organization_id, occurred_at, id)` y `(issue_id)`.
+- `ACCESS_TOKEN` llega con la migración `0037_access_token` (E1-12, D73): los tokens personales, de una cuenta en una organización. Solo se guarda el hash del token. `credential_version` es la de la cuenta al crearlo: un cambio de contraseña lo deja atrás. El servidor borra un token 90 días después de revocarse o vencer. `API_TOKEN` está previsto, para las cuentas de servicio (E1-9).
+- `GITHUB_REPOSITORY` y `GITHUB_LINK` llegan con la migración `0038_github` (E12-1, E12-2, D74), y son del plugin de GitHub. La primera es cada repositorio conectado con un proyecto, único en él por `canonical_name`, con su token cifrado y `next_sync_at`, cuándo se pregunta a GitHub la próxima vez. La segunda es lo que en él nombra una tarea, por el número de la tarea en su proyecto: una copia que GitHub puede volver a llenar, y que se borra con su repositorio. `project_id` es de otro módulo, así que no es clave foránea.
+- `EMAIL_PREFERENCE` llega con la migración `0039_email` (E15-3, D75): lo que eligió cada persona sobre los correos de una organización; sin fila, los recibe en español. La misma migración añade `NOTIFICATION.relay_at`, cuándo sale por correo lo que sigue sin leer (E15-2); queda vacío cuando ya se leyó o se envió, con su propio índice parcial.
+- `AI_CONNECTION` llega con la migración `0040_ai` (E14-2, D76): el proveedor con el que está conectada una organización, con su clave cifrada. `model` dice qué clase de modelo contesta, no su nombre. Las conversaciones no se guardan.
+- `ISSUE_DEPENDENCY` llega con la migración `0041_issue_dependency` (E4-9, D78): qué tareas bloquean a cada una, del mismo proyecto. Sus filas se van al eliminar cualquiera de las dos; que no haya círculos lo comprueba el dominio dentro de la transacción.
+- `EXTERNAL_LINK` y `EXTERNAL_IDENTITY` están previstas, genéricas para cualquier plugin; GitHub guarda sus vínculos en su propia tabla (D74); los secretos de un plugin (tokens de GitHub, API key de IA) se guardan cifrados aparte, no en `settings`.
+- Índices previstos: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id)` (creado por `0030_issue_sprint`), `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`.
 
 ## Modo local
 

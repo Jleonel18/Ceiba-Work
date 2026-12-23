@@ -21,6 +21,8 @@
 //!   the translation of every use-case error to it.
 //! - `session` and `cookie`: authentication from the session cookie, or as
 //!   the local account in local mode (D63).
+//! - `bearer`: authentication from a token in `Authorization`, for what is
+//!   not a browser (D65, D73).
 //! - `origin`: rejection of writes from other sites.
 //! - `observe`: the log line of each request and its security events
 //!   (E19-1, D64).
@@ -30,6 +32,7 @@
 //! - `throttle`: the limits of E1-11 (D28): per client address and password
 //!   checks at the same time.
 
+mod bearer;
 mod config;
 mod cookie;
 mod error;
@@ -46,5 +49,8 @@ mod throttle;
 mod wire;
 
 pub use config::{HttpConfig, InvalidMetricsToken, MIN_METRICS_TOKEN_LENGTH, MetricsToken};
-pub use ports::{IdentityPorts, IssuePorts, PlanningPorts, ProjectPorts, WorkflowPorts};
+pub use ports::{
+    AiPorts, EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts,
+    PlanningPorts, PluginPorts, ProjectPorts, WorkflowPorts,
+};
 pub use routes::{API_PREFIX, router};

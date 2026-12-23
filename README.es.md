@@ -42,6 +42,14 @@ La API queda en `http://127.0.0.1:8080/api/v1` (decisión D27). Variables de ent
 | `CEIBA_LOG`                 | Nivel de los registros, general y por módulo, como en `RUST_LOG`: `warn,ceiba_http=debug` (D64). Los módulos que no se nombran siguen el nivel general, `info` si no se da. El escritorio también la lee. | `info`            |
 | `CEIBA_LOG_FORMAT`          | Formato de los registros: `text`, una línea por evento, o `json`, un objeto JSON por línea para un recolector de registros (D65). El escritorio también la lee. | `text`            |
 | `CEIBA_METRICS_TOKEN`       | Token, de al menos 32 caracteres ASCII visibles sin espacios, que tu herramienta de monitoreo envía como `Authorization: Bearer <token>` para leer `/api/v1/metrics` (D65). Un secreto en la nube. | sin métricas      |
+| `CEIBA_PLUGINS`             | Plugins que lleva este servidor, separados por comas: `notifications`, `email`, `github`, `mcp` y `ai` (D79). `none` para ninguno. Cada organización elige entre ellos en «Plugins». | todos |
+| `CEIBA_SECRET_KEY`          | Clave, de al menos 32 caracteres (`openssl rand -base64 32`), que cifra los tokens de GitHub y la clave de la IA en la base (D74, D76). Guárdala aparte de las copias y no la cambies. Un secreto en la nube. | ni GitHub ni la IA se pueden conectar |
+| `CEIBA_GITHUB_SYNC_MINUTES` | Cada cuánto se pregunta a GitHub por cada repositorio, de 1 a 1440 minutos. | `5` |
+| `CEIBA_GITHUB_API_URL`      | API de GitHub; para un GitHub Enterprise Server, `https://<host>/api`. | `https://api.github.com` |
+| `CEIBA_AI_API_URL`          | API de Claude, para el plugin de IA (D76); solo para una pasarela propia que hable la misma API. | `https://api.anthropic.com` |
+| `CEIBA_SMTP_URL`            | Servidor de correo para los correos (D75): `smtps://usuario:contraseña@host`, o `smtp://…` para `STARTTLS`. Los caracteres especiales de la contraseña van codificados con `%`. Un secreto en la nube. | sin correos |
+| `CEIBA_MAIL_FROM`           | De quién vienen los correos: `Ceiba <avisos@example.com>`. Obligatoria con `CEIBA_SMTP_URL`. | ninguno |
+| `CEIBA_PUBLIC_URL`          | Dónde abre la gente Ceiba, para los enlaces de los correos: `https://ceiba.example.com`. Obligatoria con `CEIBA_SMTP_URL`. | ninguna |
 | `CEIBA_BACKUP_DIR`          | Carpeta en la que el servidor deja cada día una copia de su base (D68).                                                     | sin copias        |
 | `CEIBA_BACKUP_KEEP`         | Cuántas copias diarias se conservan.                                                                                        | `7`               |
 
@@ -187,6 +195,53 @@ Con Render, en una instancia gratuita ([`render.sh`](.github/deploy/render.sh)):
 Render termina HTTPS y reinicia el servicio si se detiene. Una instancia gratuita no tiene un disco que dure, así que no cuentes allí con `CEIBA_BACKUP_DIR`: necesita un disco de pago, o usa las copias del proveedor de la base, o ejecuta `ceiba-server backup` desde otra máquina.
 
 Para dos servicios (D59), pon la variable de repositorio `CEIBA_API_URL` con el origen de la API: `cd.yml` construye entonces `ceiba-server` y `ceiba-web`, y Render necesita un segundo servicio, su id en `RENDER_WEB_SERVICE_ID`, y subdominios de un mismo dominio propio.
+
+## Conectar un asistente de IA
+
+Con el plugin «Conectar con IA», tu asistente lee, crea, edita, mueve y comenta tareas con tus mismos permisos; no puede borrar nada (E14-7, D73). Necesita el servidor, no el escritorio.
+
+1. El owner o un admin marca «Conectar con IA» en «Plugins».
+2. En «Mi cuenta» → «Conectar con IA», crea un token y elige si solo puede ver o también cambiar.
+3. Ejecuta en tu terminal el comando que aparece, para Claude Code:
+
+   ```bash
+   claude mcp add --transport http ceiba https://ceiba.example.com/api/v1/mcp --header "Authorization: Bearer ceiba_…"
+   ```
+
+Cualquier otro asistente que permita añadir un servidor MCP por HTTP con una cabecera funciona con la misma dirección y el mismo token. claude.ai en la web todavía no, porque pide OAuth.
+
+El token actúa como tú: no lo compartas. Dura un año y deja de valer si lo revocas o cambias tu contraseña.
+
+## Conectar GitHub
+
+Con el plugin «GitHub», cada tarea muestra las ramas, los commits y los pull requests que la nombran por su clave, como `APP-12` (E12-1 a E12-3, D74). Solo lee: no cambia nada en GitHub. Funciona en el servidor y en el escritorio.
+
+1. En un servidor, define `CEIBA_SECRET_KEY` y reinícialo. El escritorio no necesita nada.
+2. Marca «GitHub» en «Plugins».
+3. En el proyecto, abre la pestaña «GitHub», sigue «Crear un token en GitHub» y dale acceso al repositorio. Para los de una organización, elígela como dueña del token.
+4. Escribe el repositorio como `dueño/nombre`, pega el token y pulsa «Conectar».
+
+Ceiba pregunta a GitHub cada 5 minutos, o al momento con «Sincronizar ahora». Cuando el token vence, la pestaña lo dice: conecta de nuevo el repositorio con otro.
+
+## Enviar correos
+
+Con el plugin «Correo», lo que alguien no ha leído en la campana en 5 minutos le llega por correo, todo junto (E15-1 a E15-3, D75). Solo en el servidor.
+
+1. Define `CEIBA_SMTP_URL`, `CEIBA_MAIL_FROM` y `CEIBA_PUBLIC_URL` con los datos de tu proveedor de correo.
+2. Pruébalo: `ceiba-server test-email tu@ejemplo.com`. Después reinicia el servidor.
+3. Marca «Correo» en «Plugins»; trae consigo «Avisos».
+
+Cada persona decide en «Mi cuenta» si recibe correos y en qué idioma.
+
+## Preguntar a la IA
+
+Con el plugin «Asistente de IA», cada proyecto tiene una pestaña «Asistente» para preguntar sobre él, resumirlo y buscar ideas (E14-1 a E14-4, D76). En el servidor y en el escritorio.
+
+1. En el servidor, define `CEIBA_SECRET_KEY` si aún no lo está: la clave de la IA se guarda cifrada con ella.
+2. Marca «Asistente de IA» en «Plugins».
+3. Abre la pestaña en cualquier proyecto, pega una clave de API de [Claude Platform](https://platform.claude.com/settings/keys) y elige el modelo. Vale para toda la organización.
+
+Al preguntar, los textos de ese proyecto se envían a Anthropic, y el gasto va a la cuenta de la clave: ponle allí un límite.
 
 ## Copias del escritorio
 

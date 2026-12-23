@@ -2,6 +2,7 @@
 //! the format of the chosen language (D36), with the browser's own `Date`.
 
 use ceiba_ui::Language;
+use ceiba_ui::screens::timeline::Day;
 use wasm_bindgen::JsValue;
 
 fn date(iso: &str) -> Option<js_sys::Date> {
@@ -42,6 +43,30 @@ pub fn civil(iso: &str, language: Language) -> String {
         &options(&[("dateStyle", "medium"), ("timeZone", "UTC")]),
     )
     .into()
+}
+
+/// The month of a civil date: «dic», or «diciembre de 2026» with its year.
+pub fn month(iso: &str, language: Language, with_year: bool) -> String {
+    let Some(date) = date(&format!("{iso}T00:00:00.000Z")) else {
+        return iso.to_owned();
+    };
+    let pairs: &[(&str, &str)] = if with_year {
+        &[("month", "long"), ("year", "numeric"), ("timeZone", "UTC")]
+    } else {
+        &[("month", "short"), ("timeZone", "UTC")]
+    };
+    date.to_locale_date_string(language.tag(), &options(pairs))
+        .into()
+}
+
+/// Today where the person is.
+pub fn today() -> Day {
+    let now = js_sys::Date::new_0();
+    // Always a date the calendar has; the epoch is never reached.
+    i32::try_from(now.get_full_year())
+        .ok()
+        .and_then(|year| Day::of(year, now.get_month() + 1, now.get_date()))
+        .unwrap_or_default()
 }
 
 /// The date and the time apart: «19 nov 2026» and «10:42».

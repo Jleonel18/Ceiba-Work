@@ -7,13 +7,19 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod ai;
 mod backlog;
 mod comments;
+mod email;
+mod github;
 mod health;
 mod local;
 mod logs;
+mod mcp;
 mod metrics;
 mod mvp;
+mod notifications;
+mod plugins;
 mod request_id;
 mod steps;
 mod support;
@@ -76,6 +82,13 @@ impl Browser {
     }
 }
 
+/// A personal token (E1-12), as the API gave it.
+#[derive(Debug)]
+pub struct AccessToken {
+    pub id: String,
+    pub token: String,
+}
+
 /// What the server answered to one request.
 #[derive(Debug, Clone)]
 pub struct Answer {
@@ -125,6 +138,10 @@ pub struct HttpWorld {
     /// The identifier the API gave each sprint the scenario created, by
     /// name (E6-1).
     pub sprint_ids: HashMap<String, String>,
+    /// The personal tokens the scenario created, by name (E1-12).
+    pub access_tokens: HashMap<String, AccessToken>,
+    /// The latest repository of GitHub connected (E12-1).
+    github_repository: Option<String>,
     /// The identifiers of the history entries of the pages read so far
     /// (E4-7, D50).
     pub history_seen: Vec<String>,
@@ -171,12 +188,20 @@ impl HttpWorld {
             issue_ids: HashMap::new(),
             ranks: HashMap::new(),
             sprint_ids: HashMap::new(),
+            access_tokens: HashMap::new(),
+            github_repository: None,
             history_seen: Vec::new(),
         }
     }
 
     /// Rebuilds the router with `config`, on the same storage. The limits
     /// of the router start again.
+    /// The API over other ports, with nothing stored.
+    pub fn reinstall(&mut self, ports: TestPorts) {
+        self.ports = Arc::new(ports);
+        self.reconfigure(self.config.clone());
+    }
+
     pub fn reconfigure(&mut self, config: HttpConfig) {
         self.app = logs::capturing(
             ceiba_http::router(Arc::clone(&self.ports), config.clone()),

@@ -7,17 +7,24 @@
 //! becomes an `ApiError` with `?` (see `error_mapping`). It never decides a
 //! permission: the use case does.
 
+mod access_tokens;
 mod account;
 mod accounts;
+mod ai;
 mod comments;
+mod email;
+mod github;
 mod health;
 mod history;
 mod issues;
+mod mcp;
 mod me;
 mod members;
 mod metrics;
+mod notifications;
 mod organizations;
 mod password_resets;
+mod plugins;
 mod projects;
 mod server;
 mod sessions;
@@ -42,7 +49,9 @@ use crate::json::MAX_BODY_BYTES;
 use crate::metrics::HttpMetrics;
 use crate::observe;
 use crate::origin;
-use crate::ports::{IdentityPorts, IssuePorts, PlanningPorts};
+use crate::ports::{
+    AiPorts, EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, PluginPorts,
+};
 use crate::state::AppState;
 use crate::throttle::{self, ClientAddresses, PasswordChecks};
 
@@ -73,7 +82,7 @@ pub const API_PREFIX: &str = "/api/v1";
 /// session and those only of the server are left out, so they answer 404
 /// like any unknown path, and `POST /workspace` is added. With nobody to
 /// sign in, there is no budget per client address either.
-pub fn router<P: PlanningPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
+pub fn router<P: EmailPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
     let config = Arc::new(config);
     let metrics = Arc::new(HttpMetrics::new());
     let state = AppState {
@@ -125,9 +134,10 @@ pub fn router<P: PlanningPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
 
 /// The routes anyone may call that check no password and no secret: they
 /// spend no budget of the client address.
-fn open<P: IdentityPorts>() -> Router<AppState<P>> {
+fn open<P: PluginPorts>() -> Router<AppState<P>> {
     Router::new()
         .route("/server", get(server::show::<P>))
+        .route("/plugins", get(plugins::catalogue::<P>))
         .route("/health/live", get(health::live))
         .route("/health/ready", get(health::ready::<P>))
 }
@@ -163,9 +173,20 @@ fn local_only<P: IdentityPorts>() -> Router<AppState<P>> {
 
 /// The routes of the server that act as the account of the session and
 /// make no sense with a single person (D63): sessions, the password, the
-/// team code, expelling, and the project's code and members.
-fn server_only<P: PlanningPorts>() -> Router<AppState<P>> {
+/// team code, expelling, and the project's code and members. Also what is
+/// reached from outside: `/mcp`, with a personal token, and those tokens
+/// (D73).
+fn server_only<P: McpPorts>() -> Router<AppState<P>> {
     Router::new()
+        .route("/mcp", post(mcp::receive::<P>))
+        .route(
+            "/organizations/{org}/access-tokens",
+            get(access_tokens::list::<P>).post(access_tokens::create::<P>),
+        )
+        .route(
+            "/organizations/{org}/access-tokens/{id}",
+            delete(access_tokens::revoke::<P>),
+        )
         .route("/sessions", get(sessions::list::<P>))
         .route("/sessions/current", delete(sessions::log_out_current::<P>))
         .route("/sessions/{id}", delete(sessions::log_out::<P>))
@@ -203,9 +224,37 @@ fn server_only<P: PlanningPorts>() -> Router<AppState<P>> {
 
 /// The routes that act as an account ([`crate::session::Actor`]): the one
 /// of the session on a server, the local account in local mode.
-fn with_actor<P: PlanningPorts>() -> Router<AppState<P>> {
+fn with_actor<P: EmailPorts>() -> Router<AppState<P>> {
     Router::new()
         .route("/me", get(me::show::<P>))
+        .route(
+            "/organizations/{org}/plugins",
+            get(plugins::show::<P>).put(plugins::choose::<P>),
+        )
+        .route(
+            "/organizations/{org}/plugins/{plugin}/data",
+            delete(plugins::erase_data::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/plugins",
+            get(plugins::show_in_project::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/plugins/{plugin}",
+            put(plugins::turn_in_project::<P>),
+        )
+        .route(
+            "/organizations/{org}/email",
+            get(email::show::<P>).put(email::change::<P>),
+        )
+        .route(
+            "/organizations/{org}/notifications",
+            get(notifications::show::<P>),
+        )
+        .route(
+            "/organizations/{org}/notifications/read",
+            post(notifications::mark_read::<P>),
+        )
         .route(
             "/organizations/{org}/projects",
             get(projects::list::<P>).post(projects::create::<P>),
@@ -280,7 +329,47 @@ fn with_actor<P: PlanningPorts>() -> Router<AppState<P>> {
             "/organizations/{org}/projects/{project}/workflow/default-done",
             put(workflow::set_default_done::<P>),
         )
+        .merge(github::<P>())
+        .merge(ai::<P>())
         .merge(watchers_and_history::<P>())
+}
+
+/// The AI plugin (E14, D76).
+fn ai<P: AiPorts>() -> Router<AppState<P>> {
+    Router::new()
+        .route(
+            "/organizations/{org}/ai",
+            get(ai::show::<P>)
+                .put(ai::connect::<P>)
+                .delete(ai::disconnect::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/ai",
+            post(ai::ask::<P>)
+                .layer(DefaultBodyLimit::max(ai::MAX_CONVERSATION_BYTES))
+                .get(ai::show_in_project::<P>),
+        )
+}
+
+/// The GitHub plugin (E12, D74).
+fn github<P: GitHubPorts>() -> Router<AppState<P>> {
+    Router::new()
+        .route(
+            "/organizations/{org}/projects/{project}/github",
+            get(github::list::<P>).post(github::connect::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/github/{repository}",
+            delete(github::disconnect::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/github/{repository}/sync",
+            post(github::sync::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/issues/{issue}/github",
+            get(github::of_issue::<P>),
+        )
 }
 
 fn watchers_and_history<P: IssuePorts>() -> Router<AppState<P>> {

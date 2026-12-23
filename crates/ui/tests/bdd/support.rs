@@ -6,16 +6,19 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ceiba_ui::gateway::{
-    AccountId, Gateway, GatewayError, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
-    IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccount, NewOrganization,
-    NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId, OrganizationMember,
-    OrganizationRole, ProjectEdit, ProjectId, ProjectMembership, ProjectRole, ProjectSummary,
-    ProjectTemplate, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit,
-    SprintState,
+    AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, EmailSettings,
+    Gateway, GatewayError, GitHubItem, GitHubItemKind, GitHubProblem, GitHubRepository,
+    IssueGitHub, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueWatcher,
+    IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewOrganization,
+    NewProject, NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId,
+    OrganizationMember, OrganizationPlugins, OrganizationRole, PluginChoice, PluginInfo,
+    ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole,
+    ProjectSummary, ProjectTemplate, PullState, ServerInfo, SessionId, SessionInfo, SessionStatus,
+    Sprint, SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
-    BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement,
-    StatusGroup, StatusId, Workflow, WorkflowChange,
+    AiIdea, AiModel, AiReply, AiTurn, BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId,
+    IssueType, NewIssue, Placement, ProjectAi, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use ceiba_ui::{Clipboard, Language, Storage};
 
@@ -32,12 +35,23 @@ pub enum Call {
     Found,
     OpenWorkspace,
     Register,
+    PluginCatalogue,
+    PluginChoice,
+    ChoosePlugins,
+    ErasePluginData,
+    Notifications,
+    MarkNotificationsRead,
     CompleteReset,
     LogIn,
     LogOut,
     Me,
     ListSessions,
     CloseSession,
+    Emails,
+    SaveEmails,
+    AccessTokens,
+    CreateAccessToken,
+    RevokeAccessToken,
     ChangePassword,
     ListMembers,
     TeamCode,
@@ -68,6 +82,17 @@ pub enum Call {
     ListComments,
     AddComment,
     ListWatchers,
+    ProjectGitHub,
+    ProjectPlugins,
+    TurnProjectPlugin,
+    ConnectRepository,
+    DisconnectRepository,
+    SyncRepository,
+    IssueGitHub,
+    Ai,
+    ConnectAi,
+    DisconnectAi,
+    AskAi,
     WatchIssue,
     UnwatchIssue,
     IssueHistory,
@@ -173,6 +198,20 @@ pub struct FakeServer {
     pub local: Cell<bool>,
     /// The local account, once the workspace has been opened.
     pub local_account: RefCell<Option<String>>,
+    /// What the organization chose (E11-4).
+    pub plugins: RefCell<ceiba_ui::gateway::PluginChoice>,
+    /// Those its projects turned off (E11-3).
+    pub plugins_off: RefCell<Vec<String>>,
+    /// The plugins that stored something of it (E11-2).
+    pub plugin_data: RefCell<Vec<String>>,
+    /// The notifications of the person of this browser (E9-1), newest first.
+    pub notifications: RefCell<Vec<Notification>>,
+    /// What the person of this browser chose of the emails (E15-3).
+    pub emails: Cell<Option<(bool, ceiba_ui::Language)>>,
+    /// The server has a mail server.
+    pub can_send_email: Cell<bool>,
+    /// The personal tokens of the person of this browser (E1-12).
+    pub access_tokens: RefCell<Vec<AccessTokenInfo>>,
     pub organizations: RefCell<BTreeMap<String, OrganizationId>>,
     pub team_codes: RefCell<BTreeMap<String, String>>,
     pub accounts: RefCell<BTreeMap<String, FakeAccount>>,
@@ -209,6 +248,19 @@ pub struct FakeServer {
     pub delete_requests: RefCell<Vec<IssueId>>,
     /// The comments written in the scenario, by issue and in order (E4-4).
     pub comments: RefCell<Vec<(IssueId, IssueComment)>>,
+    /// The repositories connected, all of the only project that a scenario
+    /// of GitHub has (E12-1).
+    pub repositories: RefCell<Vec<GitHubRepository>>,
+    /// The key the provider of the AI accepts (E14-2).
+    pub ai_key: RefCell<String>,
+    /// The model the organization is connected with.
+    pub ai_model: RefCell<Option<String>>,
+    /// What came with the last question (E14-4).
+    pub ai_turns: RefCell<Vec<AiTurn>>,
+    /// The name of the repository that exists in GitHub, and its token.
+    pub in_github: RefCell<Option<(String, String)>>,
+    pub token_revoked: Cell<bool>,
+    pub no_secret_key: Cell<bool>,
     /// The watchers configured by a scenario or added in the panel (E4-7).
     pub watchers: RefCell<Vec<(IssueId, IssueWatcher)>>,
     /// The current account and issue in each watch request (E4-7).
@@ -247,6 +299,61 @@ pub struct FakeServer {
 }
 
 impl FakeServer {
+    /// Whether the projects use it: chosen, and not turned off (E11-3).
+    fn uses(&self, id: &str) -> bool {
+        let chosen = self.plugins.borrow().chosen.iter().any(|one| one == id);
+        chosen && !self.plugins_off.borrow().iter().any(|off| off == id)
+    }
+
+    fn plugins_of_project(&self) -> Vec<ProjectPlugin> {
+        let chosen = &self.plugins.borrow().chosen;
+        let per_project = ["notifications", "github", "mcp", "ai"].into_iter();
+        per_project
+            .filter(|id| chosen.iter().any(|one| one == id))
+            .map(|id| ProjectPlugin {
+                id: id.to_owned(),
+                on: self.uses(id),
+            })
+            .collect()
+    }
+
+    fn ai_of(&self, organization: &OrganizationId) -> Result<ProjectAi, GatewayError> {
+        let on = self.uses("ai");
+        let manages = self.acting(organization)?.2.manages_plugins();
+        let model = |id: &str| AiModel {
+            id: id.to_owned(),
+            name: format!("Modelo {id}"),
+        };
+        Ok(ProjectAi {
+            on,
+            model: self.ai_model.borrow().clone().filter(|_| on),
+            may_configure: on && manages,
+            can_connect: on && !self.no_secret_key.get(),
+            models: ["best", "balanced", "fast"].map(model).into(),
+        })
+    }
+
+    pub fn connected_with(&self, name: &str) -> GitHubRepository {
+        GitHubRepository {
+            id: self.new_id(),
+            name: name.to_owned(),
+            synced_at: None,
+            problem: None,
+        }
+    }
+
+    fn managing_project(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<(), GatewayError> {
+        let (_, role) = self.project_role(organization, project)?;
+        if role != ProjectRole::Admin {
+            return Err(Self::code("not_allowed"));
+        }
+        Ok(())
+    }
+
     pub fn new_id(&self) -> String {
         let id = self.next_id.get() + 1;
         self.next_id.set(id);
@@ -618,6 +725,96 @@ impl Gateway for FakeServer {
         Ok(())
     }
 
+    async fn plugin_catalogue(&self) -> Result<Vec<PluginInfo>, GatewayError> {
+        self.enter(Call::PluginCatalogue)?;
+        let plugin = |id: &str, for_teams, suggested_to_teams, needs: Option<&str>| PluginInfo {
+            id: id.to_owned(),
+            ready: matches!(id, "notifications" | "github" | "mcp" | "ai"),
+            for_teams,
+            suggested_to_teams,
+            needs: needs.map(str::to_owned),
+        };
+        let mut plugins = vec![
+            plugin("notifications", true, true, None),
+            plugin("email", true, false, Some("notifications")),
+            plugin("github", false, false, None),
+        ];
+        // Nobody reaches the desktop from outside (D73).
+        if !self.local.get() {
+            plugins.push(plugin("mcp", false, false, None));
+        }
+        plugins.push(plugin("ai", false, false, None));
+        Ok(plugins)
+    }
+
+    async fn organization_plugins(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<OrganizationPlugins, GatewayError> {
+        self.enter(Call::PluginChoice)?;
+        self.managing(organization)?;
+        let choice = self.plugins.borrow().clone();
+        let mut kept = self.plugin_data.borrow().clone();
+        kept.retain(|id| !choice.chosen.contains(id));
+        Ok(OrganizationPlugins { choice, kept })
+    }
+
+    async fn erase_plugin_data(
+        &self,
+        organization: &OrganizationId,
+        plugin: &str,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::ErasePluginData)?;
+        self.managing(organization)?;
+        if self.plugins.borrow().chosen.iter().any(|id| id == plugin) {
+            return Err(Self::code("plugin_in_use"));
+        }
+        self.plugin_data.borrow_mut().retain(|id| id != plugin);
+        Ok(())
+    }
+
+    async fn choose_plugins(
+        &self,
+        organization: &OrganizationId,
+        choice: &PluginChoice,
+    ) -> Result<PluginChoice, GatewayError> {
+        self.enter(Call::ChoosePlugins)?;
+        self.managing(organization)?;
+        let mut stored = self.plugins.borrow_mut();
+        if stored.revision != choice.revision {
+            return Err(Self::code("changed_meanwhile"));
+        }
+        *stored = PluginChoice {
+            revision: choice.revision + 1,
+            ..choice.clone()
+        };
+        Ok(stored.clone())
+    }
+
+    async fn notifications(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Option<Vec<Notification>>, GatewayError> {
+        self.enter(Call::Notifications)?;
+        self.acting(organization)?;
+        let chosen = &self.plugins.borrow().chosen;
+        let on = chosen.iter().any(|chosen| chosen == "notifications");
+        Ok(on.then(|| self.notifications.borrow().clone()))
+    }
+
+    async fn mark_notifications_read(
+        &self,
+        organization: &OrganizationId,
+        notifications: &[String],
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::MarkNotificationsRead)?;
+        self.acting(organization)?;
+        for kept in self.notifications.borrow_mut().iter_mut() {
+            kept.read |= notifications.contains(&kept.id);
+        }
+        Ok(())
+    }
+
     async fn register(&self, account: &NewAccount) -> Result<(), GatewayError> {
         self.enter(Call::Register)?;
         let wanted = normalized_code(&account.team_code);
@@ -765,6 +962,88 @@ impl Gateway for FakeServer {
         Ok(())
     }
 
+    async fn email_settings(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<EmailSettings, GatewayError> {
+        self.enter(Call::Emails)?;
+        self.acting(organization)?;
+        let (wanted, language) = self.emails.get().unwrap_or((true, Default::default()));
+        Ok(EmailSettings {
+            on: self.plugins.borrow().chosen.iter().any(|id| id == "email"),
+            can_send: self.can_send_email.get(),
+            address: Some("persona@ejemplo.com".to_owned()),
+            wanted,
+            language,
+        })
+    }
+
+    async fn choose_emails(
+        &self,
+        organization: &OrganizationId,
+        wanted: bool,
+        language: ceiba_ui::Language,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::SaveEmails)?;
+        self.acting(organization)?;
+        self.emails.set(Some((wanted, language)));
+        Ok(())
+    }
+
+    async fn access_tokens(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<AccessTokens, GatewayError> {
+        self.enter(Call::AccessTokens)?;
+        self.acting(organization)?;
+        Ok(AccessTokens {
+            on: self.plugins.borrow().chosen.iter().any(|id| id == "mcp"),
+            address: "https://ceiba.example/api/v1/mcp".to_owned(),
+            tokens: self.access_tokens.borrow().clone(),
+        })
+    }
+
+    async fn create_access_token(
+        &self,
+        organization: &OrganizationId,
+        name: &str,
+        access: AccessLevel,
+    ) -> Result<NewAccessToken, GatewayError> {
+        self.enter(Call::CreateAccessToken)?;
+        self.acting(organization)?;
+        if name.chars().count() > 60 {
+            return Err(Self::code("access_token_name_invalid"));
+        }
+        let info = AccessTokenInfo {
+            id: self.new_id(),
+            name: name.to_owned(),
+            access,
+            status: AccessTokenStatus::Active,
+            created_at: "2026-12-22T15:00:00Z".to_owned(),
+            expires_at: "2027-12-22T15:00:00Z".to_owned(),
+        };
+        self.access_tokens.borrow_mut().insert(0, info.clone());
+        Ok(NewAccessToken {
+            token: format!("ceiba_{}", info.id),
+            info,
+        })
+    }
+
+    async fn revoke_access_token(
+        &self,
+        organization: &OrganizationId,
+        token: &str,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::RevokeAccessToken)?;
+        self.acting(organization)?;
+        let mut tokens = self.access_tokens.borrow_mut();
+        let found = tokens.iter_mut().find(|kept| kept.id == token);
+        found
+            .ok_or_else(|| Self::code("access_token_not_found"))?
+            .status = AccessTokenStatus::Revoked;
+        Ok(())
+    }
+
     async fn change_password(&self, current: &str, new: &str) -> Result<(), GatewayError> {
         self.enter(Call::ChangePassword)?;
         if self.local.get() {
@@ -776,6 +1055,9 @@ impl Gateway for FakeServer {
             return Err(Self::code("wrong_current_password"));
         }
         self.with_account(&username, |account| account.password = new.to_owned());
+        for token in self.access_tokens.borrow_mut().iter_mut() {
+            token.status = AccessTokenStatus::PasswordChanged;
+        }
         let mine = self.browser_session.borrow().clone();
         for session in self.sessions.borrow_mut().iter_mut() {
             if session.username == username
@@ -1537,6 +1819,7 @@ impl Gateway for FakeServer {
                 start_date: None,
                 due_date: None,
                 sprint: None,
+                blocked_by: Vec::new(),
                 revision: 1,
                 rank: rank_after_last(&found.issues),
             };
@@ -1565,6 +1848,7 @@ impl Gateway for FakeServer {
             return Err(Self::code("not_allowed"));
         }
         let updated = self.with_project_id(project, |found| {
+            let known: Vec<IssueId> = found.issues.iter().map(|issue| issue.id.clone()).collect();
             let stored = found
                 .issues
                 .iter_mut()
@@ -1595,6 +1879,13 @@ impl Gateway for FakeServer {
             }
             let mut edited = stored.clone();
             edited.sprint = edit.sprint.clone();
+            // What must be done before, as the server checks it (D78).
+            if let Some(blockers) = &edit.blocked_by {
+                if blockers.iter().any(|blocker| !known.contains(blocker)) {
+                    return Err(Self::code("blocker_not_found"));
+                }
+                edited.blocked_by = blockers.clone();
+            }
             edited.title = edit.title.trim().to_owned();
             edited.description = edit.description.clone();
             edited.parent = edit.parent.clone();
@@ -1816,6 +2107,203 @@ impl Gateway for FakeServer {
             .borrow_mut()
             .push((issue.clone(), comment.clone()));
         Ok(comment)
+    }
+
+    async fn project_github(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<ProjectGitHub, GatewayError> {
+        self.enter(Call::ProjectGitHub)?;
+        self.managing_project(organization, project)?;
+        let on = self.uses("github");
+        Ok(ProjectGitHub {
+            on,
+            can_connect: on && !self.no_secret_key.get(),
+            repositories: self.repositories.borrow().clone(),
+        })
+    }
+
+    async fn connect_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        name: &str,
+        token: &str,
+    ) -> Result<GitHubRepository, GatewayError> {
+        self.enter(Call::ConnectRepository)?;
+        self.managing_project(organization, project)?;
+        if !name.contains('/') {
+            return Err(Self::code("github_name_invalid"));
+        }
+        let (exists, opens) = self.in_github.borrow().clone().expect("a repository");
+        if token != opens {
+            return Err(Self::code("github_token_refused"));
+        }
+        if name != exists {
+            return Err(Self::code("github_repository_not_found"));
+        }
+        let repository = self.connected_with(name);
+        self.repositories.borrow_mut().push(repository.clone());
+        Ok(repository)
+    }
+
+    async fn disconnect_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        repository: &str,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::DisconnectRepository)?;
+        self.managing_project(organization, project)?;
+        self.repositories
+            .borrow_mut()
+            .retain(|one| one.id != repository);
+        Ok(())
+    }
+
+    async fn sync_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        repository: &str,
+    ) -> Result<GitHubRepository, GatewayError> {
+        self.enter(Call::SyncRepository)?;
+        self.managing_project(organization, project)?;
+        let mut repositories = self.repositories.borrow_mut();
+        let found = repositories
+            .iter_mut()
+            .find(|one| one.id == repository)
+            .ok_or_else(|| Self::code("github_repository_not_connected"))?;
+        if self.token_revoked.get() {
+            found.problem = Some(GitHubProblem::TokenRefused);
+        } else {
+            found.synced_at = Some("2026-12-22T15:00:00Z".to_owned());
+        }
+        Ok(found.clone())
+    }
+
+    async fn project_plugins(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<ProjectPlugin>, GatewayError> {
+        self.enter(Call::ProjectPlugins)?;
+        self.managing_project(organization, project)?;
+        Ok(self.plugins_of_project())
+    }
+
+    async fn turn_project_plugin(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        plugin: &str,
+        on: bool,
+    ) -> Result<Vec<ProjectPlugin>, GatewayError> {
+        self.enter(Call::TurnProjectPlugin)?;
+        self.managing_project(organization, project)?;
+        if !self.plugins.borrow().chosen.iter().any(|id| id == plugin) {
+            return Err(Self::code("plugin_not_chosen"));
+        }
+        self.plugins_off.borrow_mut().retain(|off| off != plugin);
+        if !on {
+            self.plugins_off.borrow_mut().push(plugin.to_owned());
+        }
+        self.answer(Call::TurnProjectPlugin)?;
+        Ok(self.plugins_of_project())
+    }
+
+    async fn ai(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<ProjectAi, GatewayError> {
+        self.project_role(organization, project)?;
+        self.enter(Call::Ai)?;
+        self.ai_of(organization)
+    }
+
+    async fn connect_ai(
+        &self,
+        organization: &OrganizationId,
+        key: Option<&str>,
+        model: &str,
+    ) -> Result<ProjectAi, GatewayError> {
+        self.enter(Call::ConnectAi)?;
+        if key.is_some_and(|key| key != *self.ai_key.borrow()) {
+            return Err(Self::code("ai_key_refused"));
+        }
+        if key.is_none() && self.ai_model.borrow().is_none() {
+            return Err(Self::code("ai_key_invalid"));
+        }
+        *self.ai_model.borrow_mut() = Some(model.to_owned());
+        self.ai_of(organization)
+    }
+
+    async fn disconnect_ai(&self, _organization: &OrganizationId) -> Result<(), GatewayError> {
+        self.enter(Call::DisconnectAi)?;
+        *self.ai_model.borrow_mut() = None;
+        Ok(())
+    }
+
+    /// It repeats the question; asked for ideas, it gives two.
+    async fn ask_ai(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        turns: &[AiTurn],
+    ) -> Result<AiReply, GatewayError> {
+        self.enter(Call::AskAi)?;
+        self.project_role(organization, project)?;
+        if self.ai_model.borrow().is_none() {
+            return Err(Self::code("ai_not_connected"));
+        }
+        *self.ai_turns.borrow_mut() = turns.to_vec();
+        let Some(AiTurn::Person(question)) = turns.last() else {
+            return Err(Self::code("ai_conversation_invalid"));
+        };
+        let idea = |title: &str| AiIdea {
+            issue_type: IssueType::Story,
+            title: title.to_owned(),
+            description: String::new(),
+        };
+        let ideas = if question.contains("ideas") {
+            vec![idea("Pagar con tarjeta"), idea("Avisar por correo")]
+        } else {
+            Vec::new()
+        };
+        Ok(AiReply {
+            text: format!("Sobre {question}"),
+            ideas,
+            left_out: 0,
+        })
+    }
+
+    async fn issue_github(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        _issue: &IssueId,
+    ) -> Result<IssueGitHub, GatewayError> {
+        self.enter(Call::IssueGitHub)?;
+        self.project_role(organization, project)?;
+        let repositories = self.repositories.borrow();
+        let items = repositories.iter().map(|repository| GitHubItem {
+            kind: GitHubItemKind::Pull {
+                state: PullState::Merged,
+                checks: None,
+                review: None,
+            },
+            repository: repository.name.clone(),
+            id: "7".to_owned(),
+            title: "PC-1 Publicar".to_owned(),
+            url: format!("https://github.com/{}/pull/7", repository.name),
+            author: None,
+        });
+        Ok(IssueGitHub {
+            on: self.uses("github") && !repositories.is_empty(),
+            items: items.collect(),
+        })
     }
 
     async fn list_watchers(

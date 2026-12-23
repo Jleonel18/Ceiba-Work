@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use crate::error::ApiError;
 
 /// The largest body the router reads (D28). No request of the API needs
-/// more, and a bigger one would only cost the server memory.
+/// more, except a conversation with the AI (D76), and a bigger one would only cost the server memory.
 pub(crate) const MAX_BODY_BYTES: usize = 64 * 1024;
 
 /// A JSON request body. Anything else (not JSON, a missing field, a wrong

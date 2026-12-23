@@ -3,6 +3,7 @@
 //! stored events to their subscribers (D29).
 
 use ceiba_identity::domain::{AccountId, IdentityEvent, OrganizationId, OrganizationName};
+use ceiba_issues::domain::IssueEvent;
 use ceiba_kernel::{DeliveryError, Id, Language, PendingEvent, Timestamp};
 use ceiba_planning::domain::{
     AccountId as PlanningAccountId, OrganizationId as PlanningOrganizationId,
@@ -312,6 +313,24 @@ fn malformed(stored: &StoredEvent, reason: String) -> DeliveryError {
         "stored event {} ({}) is malformed: {reason}",
         stored.id, stored.kind
     ))
+}
+
+/// Decodes a stored issue event for the subscribers of issues (E9-1).
+pub(crate) fn decode_issue_event(
+    stored: &StoredEvent,
+) -> Result<PendingEvent<IssueEvent>, DeliveryError> {
+    let event = crate::event_row::decode_issue_event(
+        &stored.kind,
+        &stored.id,
+        &stored.payload,
+        stored.occurred_at,
+    )
+    .map_err(|error| malformed(stored, error.message))?;
+    Ok(PendingEvent {
+        id: event.id(),
+        event,
+        attempts: 0,
+    })
 }
 
 #[cfg(test)]

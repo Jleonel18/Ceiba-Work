@@ -108,11 +108,14 @@ impl App {
                         board.unsure_move = Some(unsure);
                     }
                 }
+                self.timeline_read();
                 let mut commands = self.wait_for_release();
                 commands.extend(self.read_unknown_statuses());
                 if unlisted {
                     commands.extend(self.read_sprints_after(ticket));
                 }
+                commands.extend(self.open_told_issue().unwrap_or_default());
+                self.issue_to_open = None;
                 return commands;
             }
             // Issues already shown stay; only a board without them says it.
@@ -416,7 +419,11 @@ impl App {
 
     /// Reads the issues again if the board of `project` is open in the
     /// session that sent `ticket`.
-    fn reload_issues_if_open(&mut self, project: &ProjectId, ticket: Ticket) -> Vec<Command> {
+    pub(super) fn reload_issues_if_open(
+        &mut self,
+        project: &ProjectId,
+        ticket: Ticket,
+    ) -> Vec<Command> {
         if ticket.0 <= self.session_began {
             return Vec::new();
         }
@@ -446,6 +453,7 @@ impl App {
         }
         commands.extend(self.load_issue_comments());
         commands.extend(self.load_issue_watchers());
+        commands.extend(self.load_issue_github());
         commands
     }
 
@@ -530,6 +538,12 @@ impl App {
         let Some(issue) = page.board.issue(&issue_id).cloned() else {
             return Vec::new();
         };
+        let listed: Vec<IssueId> = page
+            .board
+            .issues()
+            .iter()
+            .map(|issue| issue.id.clone())
+            .collect();
         let Some(form) = page
             .board
             .panel
@@ -556,6 +570,9 @@ impl App {
             return Vec::new();
         }
         let points = form.points_value().ok().flatten();
+        // One deleted meanwhile blocks nothing: the server refused it, and
+        // the issues were read again (E4-9).
+        form.blocked_by.retain(|blocker| listed.contains(blocker));
         // The revision the form opened from, not the one a later read put on
         // the board: with the latter, the values typed would overwrite what
         // changed in between (E4-2).
@@ -571,6 +588,8 @@ impl App {
             start_date: IssueEditForm::date_value(&form.start_date),
             due_date: IssueEditForm::date_value(&form.due_date),
             sprint: form.sprint.clone(),
+            blocked_by: (form.blocked_by != form.opened.blocked_by)
+                .then(|| form.blocked_by.clone()),
         };
         form.pending = Some(ticket);
         self.sent_edits
@@ -604,6 +623,9 @@ impl App {
             .as_ref()
             .err()
             .is_none_or(GatewayError::outcome_unknown);
+        if self.saves_dates(ticket) {
+            return self.dates_saved(answer);
+        }
         let Some(page) = self.project_page_mut() else {
             return Vec::new();
         };
@@ -630,29 +652,10 @@ impl App {
         }
         let error = match answer {
             Ok(issue) => {
-                // A read started before the edit would show the issue as it
-                // was before it: it is left behind and the issues are asked
-                // again (E4-2).
-                let stale = page.board.issues_loading.take().is_some();
-                if let Loadable::Loaded(issues) = &mut page.board.issues
-                    && let Some(known) = issues.iter_mut().find(|known| known.id == issue.id)
-                {
-                    *known = issue;
-                }
-                // An open history would miss the edit: it is read again (D50).
-                let history_open = page.board.panel.as_mut().is_some_and(|panel| {
+                if let Some(panel) = page.board.panel.as_mut() {
                     panel.form = None;
-                    panel.tab == IssuePanelTab::History
-                });
-                let mut commands = if stale {
-                    self.load_issues()
-                } else {
-                    Vec::new()
-                };
-                if history_open {
-                    commands.extend(self.load_issue_history());
                 }
-                return commands;
+                return self.take_edited(issue);
             }
             Err(error) => error,
         };
@@ -701,6 +704,13 @@ impl App {
                     form.parent = None;
                     return self.load_issues();
                 }
+                if matches!(
+                    form.error,
+                    Some(IssueEditError::BlockerGone | IssueEditError::BlockedInCircle)
+                ) {
+                    // What the board knows of the others is old (E4-9).
+                    return self.load_issues();
+                }
                 if form.error == Some(IssueEditError::SprintUnavailable) {
                     // The sprint was closed or is gone (E6-2, D55): the form
                     // goes back to the sprint the issue has, and the sprints
@@ -716,6 +726,35 @@ impl App {
                 Vec::new()
             }
         }
+    }
+
+    /// The issue as it was saved takes its place on the board.
+    pub(super) fn take_edited(&mut self, issue: BoardIssue) -> Vec<Command> {
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        // A read started before the edit would show the issue as it was
+        // before it: it is left behind and the issues are asked again (E4-2).
+        let stale = board.issues_loading.take().is_some();
+        // An open history would miss the edit: it is read again (D50).
+        let history_open = board
+            .panel
+            .as_ref()
+            .is_some_and(|panel| panel.tab == IssuePanelTab::History && panel.issue == issue.id);
+        if let Loadable::Loaded(issues) = &mut board.issues
+            && let Some(known) = issues.iter_mut().find(|known| known.id == issue.id)
+        {
+            *known = issue;
+        }
+        let mut commands = if stale {
+            self.load_issues()
+        } else {
+            Vec::new()
+        };
+        if history_open {
+            commands.extend(self.load_issue_history());
+        }
+        commands
     }
 
     // The status selector of the panel (E4-3, D47)

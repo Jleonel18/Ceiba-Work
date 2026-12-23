@@ -7,7 +7,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use ceiba_http::{IdentityPorts, IssuePorts, PlanningPorts, ProjectPorts, WorkflowPorts};
+use ceiba_ai::testing::{FakeKeyVault, FakeProvider, InMemoryConnectionStore};
+use ceiba_email::testing::InMemoryPreferenceRepository;
+use ceiba_github::testing::{FakeGitHub, FakeVault, InMemoryRepositoryStore};
+use ceiba_http::{
+    AiPorts, EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts,
+    PlanningPorts, PluginPorts, ProjectPorts, WorkflowPorts,
+};
 use ceiba_identity::application::ports::{
     AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SecurityError, StorageError,
     TeamCodeGenerator,
@@ -16,14 +22,15 @@ use ceiba_identity::domain::{
     Account, AccountId, IdentityEvent, Password, PasswordHash, TeamCode, Username,
 };
 use ceiba_identity::testing::{
-    FakePasswordHasher, FakeSessionTokens, InMemoryAccountRepository,
-    InMemoryKnownDeviceRepository, InMemoryLoginAttemptRepository, InMemoryOrganizationRepository,
-    InMemoryPasswordResetRepository, InMemorySessionRepository,
+    FakePasswordHasher, FakeSessionTokens, InMemoryAccessTokenRepository,
+    InMemoryAccountRepository, InMemoryKnownDeviceRepository, InMemoryLoginAttemptRepository,
+    InMemoryOrganizationRepository, InMemoryPasswordResetRepository, InMemorySessionRepository,
 };
 use ceiba_integration::{
-    IdentityOrganizationAccess, IssuesStatusRetirement, PlanningSprints, ProjectsIssueAccess,
-    ProjectsPlanningAccess, ProjectsWorkflowAccess, SprintClosedReaction, WorkflowDoneStatuses,
-    WorkflowInitialStatus, WorkflowStatuses,
+    AiCore, EmailCore, GitHubCore, IdentityOrganizationAccess, IssueNotificationsReaction,
+    IssuesStatusRetirement, McpCore, NotificationsCore, PlanningSprints, ProjectsIssueAccess,
+    ProjectsPlanningAccess, ProjectsPluginAccess, ProjectsWorkflowAccess, SprintClosedReaction,
+    WorkflowDoneStatuses, WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, StorageError as IssueStorageError,
@@ -31,7 +38,10 @@ use ceiba_issues::application::ports::{
 use ceiba_issues::domain::IssueEvent;
 use ceiba_issues::testing::InMemoryIssueRepository;
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
+use ceiba_notifications::testing::InMemoryNotificationRepository;
 use ceiba_planning::testing::InMemorySprintRepository;
+use ceiba_plugins::domain::InstalledPlugins;
+use ceiba_plugins::testing::InMemoryPluginChoiceRepository;
 use ceiba_projects::application::ports::{
     CodeGenerationError, EventPublisher as ProjectEventPublisher, ProjectCodeGenerator,
     StorageError as ProjectStorageError,
@@ -187,16 +197,84 @@ impl WorkflowEventPublisher for RecordingWorkflowEvents {
     }
 }
 
-/// Remembers every published event of issues.
-#[derive(Debug, Default)]
-pub struct RecordingIssueEvents {
-    published: Mutex<Vec<IssueEvent>>,
+/// Delivers each event of issues to the notifications plugin at once, as
+/// the delivery of the server does an instant later (D29, D72).
+#[derive(Debug)]
+pub struct NotifyAtOnce {
+    reaction:
+        IssueNotificationsReaction<InMemoryNotificationRepository, TestCore, FixedClock, NewIds>,
 }
 
-impl IssueEventPublisher for RecordingIssueEvents {
+/// What the plugin asks of the modules: the bridge of `ceiba-integration`
+/// over the same in-memory repositories as the API.
+pub type TestCore = NotificationsCore<
+    InMemoryAccountRepository,
+    InMemoryOrganizationRepository,
+    InMemoryProjectRepository,
+    TestAccess,
+    InMemoryIssueRepository,
+    InMemoryPluginChoiceRepository,
+    TellsNobody,
+    FixedClock,
+    NewIds,
+>;
+
+/// What the MCP plugin asks of the modules, over the same repositories.
+pub type TestMcpCore = McpCore<
+    InMemoryAccountRepository,
+    InMemoryProjectRepository,
+    TestAccess,
+    InMemoryWorkflowRepository,
+    InMemorySprintRepository,
+    InMemoryIssueRepository,
+    InMemoryPluginChoiceRepository,
+    TellsNobody,
+    FixedClock,
+    NewIds,
+>;
+
+/// What the AI plugin asks of the modules, over the same repositories.
+pub type TestAiCore = AiCore<
+    InMemoryAccountRepository,
+    InMemoryOrganizationRepository,
+    InMemoryProjectRepository,
+    TestAccess,
+    InMemoryWorkflowRepository,
+    InMemorySprintRepository,
+    InMemoryIssueRepository,
+    InMemoryPluginChoiceRepository,
+    TellsNobody,
+    FixedClock,
+    NewIds,
+>;
+
+/// What the GitHub plugin asks of the modules, over the same repositories.
+pub type TestGitHubCore = GitHubCore<
+    InMemoryProjectRepository,
+    TestAccess,
+    InMemoryIssueRepository,
+    InMemoryPluginChoiceRepository,
+>;
+
+/// What the email plugin asks of the modules, over the same repositories.
+pub type TestEmailCore = EmailCore<
+    InMemoryAccountRepository,
+    InMemoryOrganizationRepository,
+    InMemoryPluginChoiceRepository,
+    InMemoryNotificationRepository,
+    TestCore,
+    FixedClock,
+>;
+
+impl IssueEventPublisher for NotifyAtOnce {
     async fn publish(&self, event: IssueEvent) -> Result<(), IssueStorageError> {
-        self.published.lock().unwrap().push(event);
-        Ok(())
+        use ceiba_kernel::EventHandler as _;
+        self.reaction
+            .handle(&event)
+            .await
+            .map_err(|error| IssueStorageError {
+                message: error.message,
+            })
     }
 }
 
@@ -253,6 +331,7 @@ pub type TestStatusRetirement = IssuesStatusRetirement<InMemoryIssueRepository>;
 pub type TestWorkflowAccess = ProjectsWorkflowAccess<InMemoryProjectRepository, TestAccess>;
 /// What planning asks of projects: the bridge of `ceiba-integration` over
 /// the same in-memory repositories as the API.
+pub type TestProjectPluginAccess = ProjectsPluginAccess<InMemoryProjectRepository, TestAccess>;
 pub type TestPlanningAccess = ProjectsPlanningAccess<InMemoryProjectRepository, TestAccess>;
 
 /// What projects asks of identity: the bridge of `ceiba-integration` over
@@ -437,6 +516,7 @@ pub struct TestPorts {
     pub password_resets: InMemoryPasswordResetRepository,
     pub login_attempts: InMemoryLoginAttemptRepository,
     pub known_devices: InMemoryKnownDeviceRepository,
+    pub access_tokens: InMemoryAccessTokenRepository,
     pub hasher: GatedHasher,
     pub tokens: FakeSessionTokens,
     pub team_codes: QueuedTeamCodeGenerator,
@@ -457,15 +537,38 @@ pub struct TestPorts {
     pub workflow_status: TestWorkflowStatus,
     pub issue_sprints: TestIssueSprints,
     pub planning_events: DeliverAtOnce,
-    pub issue_events: RecordingIssueEvents,
+    pub issue_events: NotifyAtOnce,
+    pub notifications: InMemoryNotificationRepository,
+    pub notifications_core: TestCore,
+    pub mcp_core: TestMcpCore,
+    pub email_preferences: InMemoryPreferenceRepository,
+    pub email_core: TestEmailCore,
+    pub can_send_email: AtomicBool,
+    pub ai_connections: InMemoryConnectionStore,
+    pub ai_core: TestAiCore,
+    pub ai_provider: FakeProvider,
+    pub key_vault: FakeKeyVault,
+    pub github_core: TestGitHubCore,
+    pub github: FakeGitHub,
+    pub vault: FakeVault,
+    pub repositories: InMemoryRepositoryStore,
     pub sprints: InMemorySprintRepository,
     pub planning_access: TestPlanningAccess,
+    pub project_plugin_access: TestProjectPluginAccess,
+    pub plugin_choices: InMemoryPluginChoiceRepository,
     pub write_budget: InMemoryWriteBudget,
     pub health: InMemoryStorageHealth,
 }
 
 impl Default for TestPorts {
     fn default() -> Self {
+        Self::with_plugins(InstalledPlugins::default())
+    }
+}
+
+impl TestPorts {
+    /// Those of an installation with only these plugins (E11-1).
+    pub fn with_plugins(installed: InstalledPlugins) -> Self {
         let accounts = FailingAccounts::default();
         let organizations = accounts.inner.organizations();
         let password_resets = accounts.inner.password_resets();
@@ -478,6 +581,7 @@ impl Default for TestPorts {
         let workflows = InMemoryWorkflowRepository::new();
         let issue_access = ProjectsIssueAccess::new(projects.clone(), access.clone());
         let planning_access = ProjectsPlanningAccess::new(projects.clone(), access.clone());
+        let project_plugin_access = ProjectsPluginAccess::new(projects.clone(), access.clone());
         let initial_status = WorkflowInitialStatus::new(workflows.clone());
         let workflow_status = WorkflowStatuses::new(workflows.clone());
         let sprints = InMemorySprintRepository::new();
@@ -490,6 +594,65 @@ impl Default for TestPorts {
                 NewIds,
             ),
         };
+        let plugin_choices = InMemoryPluginChoiceRepository::new().on(installed);
+        let notifications = InMemoryNotificationRepository::new();
+        let core = || TestCore {
+            accounts: accounts.inner.clone(),
+            organizations: organizations.clone(),
+            access: issue_access.clone(),
+            issues: issues.clone(),
+            choices: plugin_choices.clone(),
+            events: TellsNobody,
+            clock: clock.clone(),
+            ids: NewIds,
+        };
+        let issue_events = NotifyAtOnce {
+            reaction: IssueNotificationsReaction::new(
+                notifications.clone(),
+                core(),
+                clock.clone(),
+                NewIds,
+            ),
+        };
+        let notifications_core = core();
+        let projects_core = || TestMcpCore {
+            accounts: accounts.inner.clone(),
+            projects: projects.clone(),
+            organizations: access.clone(),
+            workflows: workflows.clone(),
+            workflow_access: ProjectsWorkflowAccess::new(projects.clone(), access.clone()),
+            sprints: sprints.clone(),
+            planning_access: ProjectsPlanningAccess::new(projects.clone(), access.clone()),
+            issues: issues.clone(),
+            issue_access: issue_access.clone(),
+            initial_status: WorkflowInitialStatus::new(workflows.clone()),
+            statuses: WorkflowStatuses::new(workflows.clone()),
+            issue_sprints: PlanningSprints::new(sprints.clone()),
+            choices: plugin_choices.clone(),
+            events: TellsNobody,
+            clock: clock.clone(),
+            ids: NewIds,
+        };
+        let ai_core = TestAiCore {
+            organizations: organizations.clone(),
+            projects: projects_core(),
+        };
+        let mcp_core = projects_core();
+        let email_core = TestEmailCore {
+            accounts: accounts.inner.clone(),
+            organizations: organizations.clone(),
+            choices: plugin_choices.clone(),
+            notifications: notifications.clone(),
+            bell: core(),
+            clock: clock.clone(),
+        };
+        let github_core = TestGitHubCore {
+            projects: projects.clone(),
+            organizations: access.clone(),
+            issues: issues.clone(),
+            access: issue_access.clone(),
+            choices: plugin_choices.clone(),
+        };
         Self {
             accounts,
             organizations,
@@ -497,6 +660,7 @@ impl Default for TestPorts {
             password_resets,
             login_attempts: InMemoryLoginAttemptRepository::default(),
             known_devices: InMemoryKnownDeviceRepository::default(),
+            access_tokens: InMemoryAccessTokenRepository::default(),
             hasher: GatedHasher::default(),
             tokens: FakeSessionTokens::default(),
             team_codes: QueuedTeamCodeGenerator::default(),
@@ -517,9 +681,29 @@ impl Default for TestPorts {
             workflow_status,
             issue_sprints,
             planning_events,
-            issue_events: RecordingIssueEvents::default(),
+            issue_events,
+            notifications_core,
+            mcp_core,
+            email_preferences: InMemoryPreferenceRepository::default(),
+            email_core,
+            can_send_email: AtomicBool::new(false),
+            ai_connections: InMemoryConnectionStore::default(),
+            ai_core,
+            ai_provider: FakeProvider::default(),
+            key_vault: FakeKeyVault {
+                key: Some("key".to_owned()),
+            },
+            github_core,
+            github: FakeGitHub::default(),
+            vault: FakeVault {
+                key: Some("key".to_owned()),
+            },
+            repositories: InMemoryRepositoryStore::default(),
+            notifications,
             sprints,
             planning_access,
+            project_plugin_access,
+            plugin_choices,
             write_budget: InMemoryWriteBudget::new(),
             health: InMemoryStorageHealth::default(),
         }
@@ -534,6 +718,7 @@ impl IdentityPorts for TestPorts {
     type PasswordResets = InMemoryPasswordResetRepository;
     type LoginAttempts = InMemoryLoginAttemptRepository;
     type KnownDevices = InMemoryKnownDeviceRepository;
+    type AccessTokens = InMemoryAccessTokenRepository;
     type Hasher = GatedHasher;
     type Tokens = FakeSessionTokens;
     type TeamCodes = QueuedTeamCodeGenerator;
@@ -562,6 +747,9 @@ impl IdentityPorts for TestPorts {
     }
     fn known_devices(&self) -> &Self::KnownDevices {
         &self.known_devices
+    }
+    fn access_tokens(&self) -> &Self::AccessTokens {
+        &self.access_tokens
     }
     fn hasher(&self) -> &Self::Hasher {
         &self.hasher
@@ -632,7 +820,7 @@ impl IssuePorts for TestPorts {
     type InitialStatus = TestInitialStatus;
     type WorkflowStatus = TestWorkflowStatus;
     type IssueSprints = TestIssueSprints;
-    type IssueEvents = RecordingIssueEvents;
+    type IssueEvents = NotifyAtOnce;
 
     fn issues(&self) -> &Self::Issues {
         &self.issues
@@ -667,5 +855,99 @@ impl PlanningPorts for TestPorts {
     }
     fn planning_events(&self) -> &Self::PlanningEvents {
         &self.planning_events
+    }
+}
+
+impl PluginPorts for TestPorts {
+    type PluginChoices = InMemoryPluginChoiceRepository;
+    type PluginAccess = TestAccess;
+    type ProjectPluginAccess = TestProjectPluginAccess;
+
+    fn plugin_choices(&self) -> &Self::PluginChoices {
+        &self.plugin_choices
+    }
+    fn plugin_access(&self) -> &Self::PluginAccess {
+        &self.access
+    }
+    fn project_plugin_access(&self) -> &Self::ProjectPluginAccess {
+        &self.project_plugin_access
+    }
+}
+
+impl NotificationPorts for TestPorts {
+    type Notifications = InMemoryNotificationRepository;
+    type NotificationsCore = TestCore;
+
+    fn notifications(&self) -> &Self::Notifications {
+        &self.notifications
+    }
+    fn notifications_core(&self) -> &Self::NotificationsCore {
+        &self.notifications_core
+    }
+}
+
+impl AiPorts for TestPorts {
+    type AiConnections = InMemoryConnectionStore;
+    type AiCore = TestAiCore;
+    type AiProvider = FakeProvider;
+    type KeyVault = FakeKeyVault;
+
+    fn ai_connections(&self) -> &Self::AiConnections {
+        &self.ai_connections
+    }
+    fn ai_core(&self) -> &Self::AiCore {
+        &self.ai_core
+    }
+    fn ai_provider(&self) -> &Self::AiProvider {
+        &self.ai_provider
+    }
+    fn key_vault(&self) -> &Self::KeyVault {
+        &self.key_vault
+    }
+}
+
+impl GitHubPorts for TestPorts {
+    type Repositories = InMemoryRepositoryStore;
+    type GitHubCore = TestGitHubCore;
+    type GitHub = FakeGitHub;
+    type Vault = FakeVault;
+
+    fn repositories(&self) -> &Self::Repositories {
+        &self.repositories
+    }
+    fn github_core(&self) -> &Self::GitHubCore {
+        &self.github_core
+    }
+    fn github(&self) -> &Self::GitHub {
+        &self.github
+    }
+    fn vault(&self) -> &Self::Vault {
+        &self.vault
+    }
+    fn github_every(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(300)
+    }
+}
+
+impl EmailPorts for TestPorts {
+    type EmailPreferences = InMemoryPreferenceRepository;
+    type EmailCore = TestEmailCore;
+
+    fn email_preferences(&self) -> &Self::EmailPreferences {
+        &self.email_preferences
+    }
+    fn email_core(&self) -> &Self::EmailCore {
+        &self.email_core
+    }
+    fn can_send_email(&self) -> bool {
+        self.can_send_email.load(Ordering::SeqCst)
+    }
+}
+
+impl McpPorts for TestPorts {
+    type McpCore = TestMcpCore;
+
+    fn mcp_core(&self) -> &Self::McpCore {
+        &self.mcp_core
     }
 }

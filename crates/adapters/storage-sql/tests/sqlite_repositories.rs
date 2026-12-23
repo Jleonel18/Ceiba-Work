@@ -6,8 +6,12 @@
 use ceiba_kernel::testing::write_budget_contract;
 use std::time::Duration;
 
+use ceiba_ai::testing::connection_store_contract as ai_contract;
+use ceiba_email::testing::preference_repository_contract as preference_contract;
+use ceiba_github::testing::repository_store_contract as github_contract;
 use ceiba_identity::application::ports::LoginAttemptRepository;
 use ceiba_identity::domain::{Account, AttemptDecision, LoginThrottlePolicy, Username};
+use ceiba_identity::testing::access_token_repository_contract as token_contract;
 use ceiba_identity::testing::account_repository_contract as contract;
 use ceiba_identity::testing::event_inbox_contract as inbox_contract;
 use ceiba_identity::testing::login_attempt_repository_contract as login_contract;
@@ -17,7 +21,9 @@ use ceiba_identity::testing::session_repository_contract as session_contract;
 use ceiba_issues::domain::Issue;
 use ceiba_issues::testing::issue_repository_contract as issue_contract;
 use ceiba_kernel::{Id, Timestamp};
+use ceiba_notifications::testing::notification_repository_contract as notification_contract;
 use ceiba_planning::testing::sprint_repository_contract as sprint_contract;
+use ceiba_plugins::testing::plugin_choice_repository_contract as plugin_contract;
 use ceiba_projects::domain as projects;
 use ceiba_projects::testing::project_repository_contract as project_contract;
 use ceiba_storage_sql::sqlite::SqliteStorage;
@@ -2644,6 +2650,24 @@ async fn issue_an_edit_under_a_deleted_parent_is_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn issue_blockers_never_wait_in_circle() {
+    let database = TestDatabase::create().await;
+    issue_contract::blockers_never_wait_in_circle(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_edit_blocked_by_a_deleted_issue_is_refused() {
+    let database = TestDatabase::create().await;
+    issue_contract::an_edit_blocked_by_a_deleted_issue_is_refused(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_the_blockers_of_an_issue_are_stored_with_it() {
+    let database = TestDatabase::create().await;
+    issue_contract::the_blockers_of_an_issue_are_stored_with_it(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn issue_a_deletion_and_a_new_child_at_the_same_time_never_both_win() {
     let database = TestDatabase::create().await;
     issue_contract::a_deletion_and_a_new_child_at_the_same_time_never_both_win(
@@ -2915,4 +2939,336 @@ async fn reset_codes_that_ended_long_ago_are_forgotten() {
         &database.storage.organizations(),
     )
     .await;
+}
+
+// The choice of plugins (E11-4).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plugin_choices_are_saved_one_after_the_other() {
+    let database = TestDatabase::create().await;
+    let (organization, _) = database.organization_with_member()().await;
+    let expected = plugin_contract::choices_are_saved_one_after_the_other(
+        &database.storage.plugin_choices(),
+        ceiba_plugins::domain::OrganizationId::new(organization.as_id()),
+        || ceiba_kernel::Id::new_v7(ceiba_kernel::Timestamp::UNIX_EPOCH),
+        ceiba_kernel::Timestamp::UNIX_EPOCH,
+    )
+    .await;
+    let mut stored = database.stored_event_ids()().await;
+    stored.sort();
+    let mut expected = expected;
+    expected.sort();
+    assert_eq!(stored, expected);
+}
+
+/// What makes a plugin keep something of an organization: `1` is a new
+/// identifier, `2` an account and `3` the organization.
+fn something_of(plugin: ceiba_plugins::domain::Plugin) -> &'static str {
+    match plugin {
+        ceiba_plugins::domain::Plugin::Notifications => {
+            "INSERT INTO notification (id, recipient_id, event_id, organization_id, project_id,
+                     issue_id, issue_number, issue_title, actor_name, reason, occurred_at)
+                 VALUES (?1, ?2, (SELECT id FROM change_event LIMIT 1), ?3, ?1,
+                     ?1, 1, 'Una', 'ana', 'assigned', '2026-12-23T00:00:00.000000Z')"
+        }
+        ceiba_plugins::domain::Plugin::Email => {
+            "INSERT INTO email_preference (account_id, organization_id, wanted, language)
+                 SELECT ?2, ?3, 1, 'es' WHERE ?1 IS NOT NULL"
+        }
+        ceiba_plugins::domain::Plugin::GitHub => {
+            "INSERT INTO github_repository (id, organization_id, project_id, name, canonical_name,
+                     token, connected_by, connected_at, next_sync_at)
+                 VALUES (?1, ?3, ?1, 'a/b', 'a/b', 'sealed', ?2, '2026-12-23T00:00:00.000000Z', '2026-12-23T00:00:00.000000Z')"
+        }
+        ceiba_plugins::domain::Plugin::Mcp => {
+            "INSERT INTO access_token (id, account_id, organization_id, name, access, token_hash,
+                     credential_version, created_at, expires_at)
+                 VALUES (?1, ?2, ?3, 'Claude', 'write', ?1, 1, '2026-12-23T00:00:00.000000Z', '2026-12-23T00:00:00.000000Z')"
+        }
+        ceiba_plugins::domain::Plugin::Ai => {
+            "INSERT INTO ai_connection (organization_id, api_key, model, connected_by, connected_at)
+                 SELECT ?3, 'sealed', 'best', ?2, '2026-12-23T00:00:00.000000Z' WHERE ?1 IS NOT NULL"
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_data_of_a_plugin_not_in_use_is_erased() {
+    let database = TestDatabase::create().await;
+    let create = database.organization_with_member();
+    let members = [create().await, create().await];
+    let pool = SqlitePool::connect_with(
+        SqliteConnectOptions::new().filename(database.directory.path().join("ceiba.db")),
+    )
+    .await
+    .unwrap();
+    let without =
+        ceiba_plugins::domain::InstalledPlugins::only([ceiba_plugins::domain::Plugin::Ai]).unwrap();
+    let expected = plugin_contract::only_the_data_of_a_plugin_not_in_use_is_erased(
+        &database.storage.plugin_choices(),
+        &database
+            .storage
+            .clone()
+            .with_plugins(without)
+            .plugin_choices(),
+        members.map(|(organization, _)| {
+            ceiba_plugins::domain::OrganizationId::new(organization.as_id())
+        }),
+        async |organization, plugin| {
+            let (_, account) = members
+                .iter()
+                .find(|(known, _)| known.as_id() == organization.as_id())
+                .unwrap();
+            sqlx::query(something_of(plugin))
+                .bind(Id::new_v7(Timestamp::UNIX_EPOCH).to_string())
+                .bind(account.as_id().to_string())
+                .bind(organization.as_id().to_string())
+                .execute(&pool)
+                .await
+                .unwrap();
+        },
+    )
+    .await;
+    let stored = database.stored_event_ids()().await;
+    // With the choice before them.
+    assert_eq!(stored.len(), expected.len() + 1);
+    assert!(expected.iter().all(|event| stored.contains(event)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_project_turns_its_own_plugins_off() {
+    use ceiba_plugins::application::ports::PluginChoiceRepository as _;
+
+    let database = TestDatabase::create().await;
+    let (organization, account) = database.organization_with_member()().await;
+    let organization = ceiba_plugins::domain::OrganizationId::new(organization.as_id());
+    let pool = SqlitePool::connect_with(
+        SqliteConnectOptions::new()
+            .filename(database.directory.path().join("ceiba.db"))
+            .foreign_keys(true),
+    )
+    .await
+    .unwrap();
+    let projects = [("UNO", "AAAABBBBCCCC"), ("DOS", "DDDDEEEEFFFF")];
+    let ids = projects.map(|_| Id::new_v7(Timestamp::UNIX_EPOCH));
+    for ((key, code), id) in projects.into_iter().zip(ids) {
+        sqlx::query(
+            "INSERT INTO project (id, organization_id, key, name, template, code, revision,
+                                  members_revision, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?3, 'scrum', ?4, 1, 1,
+                     '2026-12-23T00:00:00.000000Z', '2026-12-23T00:00:00.000000Z')",
+        )
+        .bind(id.to_string())
+        .bind(organization.as_id().to_string())
+        .bind(key)
+        .bind(code)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let [project, other] = ids.map(ceiba_plugins::domain::ProjectId::new);
+    let choices = database.storage.plugin_choices();
+    let mut expected =
+        plugin_contract::each_project_turns_its_own_off(&choices, organization, [project, other])
+            .await;
+    let mut stored = database.stored_event_ids()().await;
+    stored.sort();
+    expected.sort();
+    assert_eq!(stored, expected);
+
+    // What it turned off goes with the project, and nothing else is stored
+    // for it, nor for the project of another organization.
+    sqlx::query("DELETE FROM project WHERE id = ?1")
+        .bind(project.as_id().to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(choices.off_in(project).await.unwrap(), []);
+    for (organization_id, project_id) in [
+        (organization, project),
+        (
+            ceiba_plugins::domain::OrganizationId::new(project.as_id()),
+            other,
+        ),
+    ] {
+        let turned = ceiba_plugins::domain::ProjectPluginTurned {
+            event_id: Id::new_v7(Timestamp::UNIX_EPOCH),
+            organization_id,
+            project_id,
+            plugin: ceiba_plugins::domain::Plugin::GitHub,
+            on: false,
+            account_id: ceiba_plugins::domain::AccountId::new(account.as_id()),
+            occurred_at: Timestamp::UNIX_EPOCH,
+        };
+        assert_eq!(
+            choices.turn(&turned).await.unwrap(),
+            ceiba_plugins::application::ports::TurnOutcome::ProjectGone
+        );
+    }
+    assert_eq!(database.stored_event_ids()().await.len(), expected.len());
+}
+
+// The notifications (E9-1).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notifications_are_kept_once_read_and_forgotten() {
+    let database = TestDatabase::create().await;
+    let (organization, account) = database.organization_with_member()().await;
+    // Three stored events, for the notifications to tell.
+    let events = plugin_contract::three_events(
+        &database.storage.plugin_choices(),
+        ceiba_plugins::domain::OrganizationId::new(organization.as_id()),
+    )
+    .await;
+    notification_contract::notifications_are_kept_once_read_and_forgotten(
+        &database.storage.notifications(),
+        ceiba_notifications::domain::AccountId::new(account.as_id()),
+        ceiba_notifications::domain::OrganizationId::new(organization.as_id()),
+        events,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_not_read_in_time_is_taken_once() {
+    let database = TestDatabase::create().await;
+    let (organization, ana) = database.organization_with_member()().await;
+    let (_, luis) = database.organization_with_member()().await;
+    let events = plugin_contract::three_events(
+        &database.storage.plugin_choices(),
+        ceiba_plugins::domain::OrganizationId::new(organization.as_id()),
+    )
+    .await;
+    notification_contract::what_is_not_read_in_time_is_taken_once(
+        &database.storage.notifications(),
+        [ana, luis].map(|one| ceiba_notifications::domain::AccountId::new(one.as_id())),
+        ceiba_notifications::domain::OrganizationId::new(organization.as_id()),
+        events,
+    )
+    .await;
+}
+
+// The provider of artificial intelligence (E14-2).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_organization_has_one_ai_connection_at_most() {
+    let database = TestDatabase::create().await;
+    let (organization, account) = database.organization_with_member()().await;
+    let (other, _) = database.organization_with_member()().await;
+    let [organization, other] =
+        [organization, other].map(|one| ceiba_ai::domain::OrganizationId::new(one.as_id()));
+    ai_contract::an_organization_has_one_connection_at_most(
+        &database.storage.ai_connections(),
+        ceiba_ai::domain::AccountId::new(account.as_id()),
+        organization,
+        other,
+    )
+    .await;
+}
+
+// What each person prefers of the emails (E15-3).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn email_preferences_are_kept_for_each_person() {
+    let database = TestDatabase::create().await;
+    let (organization, ana) = database.organization_with_member()().await;
+    let (_, luis) = database.organization_with_member()().await;
+    preference_contract::preferences_are_kept_for_each_person(
+        &database.storage.email_preferences(),
+        [ana, luis].map(|one| ceiba_email::domain::AccountId::new(one.as_id())),
+        ceiba_email::domain::OrganizationId::new(organization.as_id()),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_is_found_by_its_hash_and_by_its_id() {
+    let database = TestDatabase::create().await;
+    token_contract::a_token_is_found_by_its_hash_and_by_its_id(
+        &database.storage.access_tokens(),
+        &database.storage.organizations(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_tokens_of_the_person_there_are_listed() {
+    let database = TestDatabase::create().await;
+    token_contract::only_the_tokens_of_the_person_there_are_listed(
+        &database.storage.access_tokens(),
+        &database.storage.organizations(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_is_stored_with_its_event_or_not_at_all() {
+    let database = TestDatabase::create().await;
+    token_contract::a_token_is_stored_with_its_event_or_not_at_all(
+        &database.storage.access_tokens(),
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_is_revoked_once() {
+    let database = TestDatabase::create().await;
+    token_contract::a_token_is_revoked_once(
+        &database.storage.access_tokens(),
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_tokens_ended_long_ago_are_forgotten() {
+    let database = TestDatabase::create().await;
+    token_contract::only_tokens_ended_long_ago_are_forgotten(
+        &database.storage.access_tokens(),
+        &database.storage.organizations(),
+    )
+    .await;
+}
+
+// The repositories of GitHub (E12-1, E12-2).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn repositories_are_connected_once_and_disconnected() {
+    let database = TestDatabase::create().await;
+    let (organization, account) = database.organization_with_member()().await;
+    let place = github_contract::Place {
+        account: ceiba_github::domain::AccountId::new(account.as_id()),
+        organization: ceiba_github::domain::OrganizationId::new(organization.as_id()),
+    };
+    github_contract::repositories_are_connected_once_and_disconnected(
+        &database.storage.github(),
+        place,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn links_are_stored_replaced_and_removed() {
+    let database = TestDatabase::create().await;
+    let (organization, account) = database.organization_with_member()().await;
+    let place = github_contract::Place {
+        account: ceiba_github::domain::AccountId::new(account.as_id()),
+        organization: ceiba_github::domain::OrganizationId::new(organization.as_id()),
+    };
+    github_contract::links_are_stored_replaced_and_removed(&database.storage.github(), place).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repository_is_taken_once_when_it_is_due() {
+    let database = TestDatabase::create().await;
+    let (organization, account) = database.organization_with_member()().await;
+    let place = github_contract::Place {
+        account: ceiba_github::domain::AccountId::new(account.as_id()),
+        organization: ceiba_github::domain::OrganizationId::new(organization.as_id()),
+    };
+    github_contract::a_repository_is_taken_once_when_it_is_due(&database.storage.github(), place)
+        .await;
 }

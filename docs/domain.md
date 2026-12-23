@@ -56,6 +56,7 @@ Three independent levels:
 | Appoint and remove admins                      | yes   | yes                   | no             |
 | Administer any project in the organization     | yes   | yes                   | no             |
 | Configure the organization's AI                | yes   | yes                   | no             |
+| See and choose the plugins (E11-4), and erase the data of one turned off (E11-2) | yes   | yes                   | no             |
 | Transfer ownership and delete the organization | yes   | no                    | no             |
 
 Each organization has exactly one `Owner`, who cannot be expelled or lose the role except by transferring ownership (D22). Besides the domain, the save checks this in the same atomic operation: it rejects a second `Owner` and giving the existing one another role (D26).
@@ -91,7 +92,8 @@ This table lives in a single place, `Role::allows(ProjectAction)`, with one row 
 - **`LoginAttempts`** — consecutive failed sign-ins for a username, whether or not it has an account (E1-11). Each attempt is counted before checking the password; after 5 you have to wait 1 minute, doubling with each further failure, up to 15 minutes; a successful sign-in or an hour without attempts resets it to zero. It is never permanent and emits no events (D28).
 - **`KnownDevice`** — device from which an account signed in successfully (E1-11). It receives a secret mark of which only the hash is stored. Attempts that bring it, if it belongs to that same account and has not expired, are counted in the device's own counter with the same rules as `LoginAttempts`, so anonymous failures do not make it wait. The mark never lets anyone in without a password. It expires after a year without use; each account keeps at most 20, and the least recently used one is dropped. Changing the password forgets the account's devices except the one it was changed from, and choosing one with a one-time code forgets them all (D28).
 - **`TeamCode`** — an organization's sign-up code, which its team shares so that only those who have it can join. It is generated when founding the organization; whoever joins with it does so as `Member`. It is unique on the server and only valid on the server that generated it. It is 12 characters in three groups (`K7QM-2XRD-9TFA`), with no letters or digits that can be confused. The owner and admins can always see it to copy and share it; that is why it is stored readable, not as a hash. Regenerating it invalidates the previous one.
-- **`ApiToken`** — belongs to an account (usually a service account) and inherits at most its permissions.
+- **`AccessToken`** — personal token with which an application acts as a person in one organization (E1-12, D73). It has a name (1 to 60 characters, on one line) and an `AccessLevel`: `Read` or `Write`; it never allows more than the person. It lasts a year and stops working when revoked, when the password changes and while the person is expelled. Only its hash is kept.
+- **`ApiToken`** — token of a service account (E1-9, planned); it inherits at most its permissions.
 
 ### projects
 
@@ -130,8 +132,9 @@ This table lives in a single place, `Role::allows(ProjectAction)`, with one row 
   - **Order (E5-4, D54):** `Rank` is the issue's position across the whole project, shared by the board and the backlog. It is a fractional string of 1 to 64 characters from the alphabet `0-9a-z` that does not end in `0`, compared byte by byte; each column shows its issues by rank. Reordering emits `IssueRanked`, which does not go into the history; if the status also changes, `IssueTransitioned` is emitted. A new issue goes to the end of the project. **Backlog (E6-4, D57):** the backlog view orders by the same `Rank`; it only orders stories, tasks and bugs (`IssueType::is_planned`; an epic or a subtask answers `NotInPlan`). `Issue::reorder_in_plan` plans the change with scope `NeighbourScope::Plan`, in which the neighbour must be a story, a task or a bug in the same sprint as the issue (or, like it, in none) in any status, whereas on the board (`NeighbourScope::Column`) it must be in the target status. Ordering in the backlog does not change the status or the revision and emits `IssueRanked`.
   - **Sprint (E6-2, D55):** a story, a task or a bug can be in a planned or active sprint of its project, or in none (the backlog). `issues` stores only its `SprintId` and asks `planning` through the `PlanningSprint` port whether the sprint it is going to belongs to the project and is not closed. An epic does not take a sprint (`EpicWithSprint`) and a subtask does not have one of its own (`SubtaskWithSprint`); `Issue::check_sprint` checks this before asking `planning`. Changing it emits `IssueFieldChanged` with the field `sprint`.
   - **Edit (E4-2):** `Issue::edit` changes the title, description, assignee, priority, points, epic, sprint (D55), labels and start and due dates, checking the hierarchy and title rules again. The assignee must be able to write in the project; an epic does not take points; labels are up to 10, 1 to 32 characters, with no commas and no case-insensitive duplicates, and are stored sorted; the start cannot be after the due date. An edit that changes nothing does not increment the revision or emit events; an edit that changes something increments the revision only once, whatever fields it changes, and each field that changes emits an `IssueFieldChanged` with its before and after values, except the description, whose event says it changed without carrying the text (D45). The save requires the revision the edit started from and rejects whoever arrives late (“changed in the meantime”). Creating and editing also look, within their transaction, at the copy `issues` keeps of who can write in each project, and reject the actor or the assignee if it already knows they cannot (D46).
-- **`Comment`** — written by a project member on an issue (E4-4, D49). Its body is Markdown and stored exactly as written, without trimming; one with only spaces or line breaks counts as empty and is not saved, and its maximum length is 10,000 characters (characters, not bytes). The author is whoever comments (`AccountId`) and is not chosen; the identifier is a UUID v7 generated by the application and the creation date is in UTC. Commenting does not change the issue: neither its revision nor its last update. In the MVP there are no mentions (D23): `@name` is stored and shown as text, without resolving or notifying anyone; comments cannot be edited or deleted either. Whoever can write in the project (`WriteIssues`) comments, and whoever can view it (`ViewProject`) sees them, read-only members included. They are read from oldest to newest.
-- **`Watcher`** — an account's preference to watch an issue (E4-7, D50), with a UTC `since`. There is at most one per issue-account pair; watching and unwatching require `ViewProject`, which read-only members also have. The operations are idempotent and do not change the `Issue`'s revision or last update; a real change emits `IssueWatched` or `IssueUnwatched`. Automatic watching on creating, being assigned or commenting belongs to the E9 notification rules, not to E4-7.
+  - **Blockers (E4-9, D78):** an issue may be blocked by others of its project (`Blockers`), up to 20, never by itself nor in a circle (`waits_in_circle`). It is one more field of the edit, `blocked_by`, and only informs: it does not prevent changing the status. Deleting an issue removes its blockers in both directions.
+- **`Comment`** — written by a project member on an issue (E4-4, D49). Its body is Markdown and stored exactly as written, without trimming; one with only spaces or line breaks counts as empty and is not saved, and its maximum length is 10,000 characters (characters, not bytes). The author is whoever comments (`AccountId`) and is not chosen; the identifier is a UUID v7 generated by the application and the creation date is in UTC. Commenting does not change the issue: neither its revision nor its last update. `@name` is stored and shown as text; whom it mentions is resolved by the notifications plugin (D72). Comments cannot be edited or deleted. Whoever can write in the project (`WriteIssues`) comments, and whoever can view it (`ViewProject`) sees them, read-only members included. They are read from oldest to newest.
+- **`Watcher`** — an account's preference to watch an issue (E4-7, D50), with a UTC `since`. There is at most one per issue-account pair; watching and unwatching require `ViewProject`, which read-only members also have. The operations are idempotent and do not change the `Issue`'s revision or last update; a real change emits `IssueWatched` or `IssueUnwatched`. Automatic watching on creating, being assigned or commenting belongs to the notifications plugin (D72), not to E4-7.
 - **`Worklog`** — positive duration, with start date and author.
 - **`Attachment`** — the content lives in the blob store; the issue stores the reference.
 - Deletion is logical: the issue stops being visible, but its key is not reused and the history is kept.
@@ -140,7 +143,7 @@ This table lives in a single place, `Role::allows(ProjectAction)`, with one row 
 
 - **`Sprint` (E6-1, E6-2, E6-3)** — belongs to an organization and a project; it has a `SprintId` (UUID v7), name, optional goal, optional civil start and end dates, state, revision and UTC creation and update timestamps. It is created as `Planned`; the name is trimmed and requires 1 to 64 characters, the goal is trimmed (empty equals `None`) and allows up to 1000 characters, and if there are both dates the start cannot be after the end. The name is not unique in the project. Creating, editing and starting require `ManagePlanning`; listing requires `ViewProject`, which `ReadOnly` also has. Editing replaces name, goal and dates, requires the revision that was read, and does not change the revision or emit an event if no field changes; an `Active` sprint cannot be left without either of its two dates. A `Closed` sprint cannot be edited or started. `Sprint::start` only accepts `Planned`, requires start and end, increments the revision and moves it to `Active`, without comparing the dates with the current day. There can only be one active sprint per project (`ProjectRules`). `SprintCreated` and `SprintEdited` carry `event_id`, `organization_id`, `project_id`, `sprint_id`, `account_id` and `occurred_at`, plus the name and the dates; `SprintEdited` includes the resulting revision. `SprintStarted` also carries the revision, the name and both dates. None includes the goal. **Close (E6-3, D56):** `Sprint::close` only accepts `Active` (`SprintNotActive`, `SprintClosed`), increments the revision, moves it to `Closed` and emits `SprintClosed` with `move_to`: the planned sprint of the same project that unfinished issues go to, or none for the backlog. `planning` does not touch issues: `issues` reacts to `SprintClosed`, records the sprint as closed and, in the same transaction, moves the issues that are in it and not in a done-category status (finished ones stay); from then on no issue enters that sprint. If the target was already recorded as closed, the pending work goes to the backlog. The snapshot of committed and completed work for velocity is left to the reports (E10).
 - **`Version`** — `Unreleased → Released`. An issue has at most one release version. The notes are generated from the version's issues, grouped by type.
-- **Backlog** — ordered by `Rank`. The roadmap is a view of the epics with their dates and progress.
+- **Backlog** — ordered by `Rank`. The roadmap is a view of the epics with their dates and progress: the timeline (E7-3, D77), which also shows their issues and the sprints. It keeps nothing of its own: an issue without dates is drawn on those of its sprint and, failing that, on the days its children take, and moving its bar gives it its own dates as any edit does.
 
 ### search
 
@@ -149,12 +152,53 @@ This table lives in a single place, `Role::allows(ProjectAction)`, with one row 
 - **Bulk changes** — apply the same use case as the individual change, issue by issue, and return what failed.
 - **CSV import** — values are mapped to existing statuses, types and accounts; creating new statuses during the import requires `Admin`.
 
+### plugins
+
+- **`PluginChoice`** — one per organization: what it uses Ceiba for (`WorkspaceUse`: `Personal` or `Team`) and the plugins it chose (`Selection`), with its revision (E11-4, D71). An organization that never answered has none.
+- **`Selection`** — a plugin that needs another is only chosen with it (email needs notifications), and those for teams are not chosen for personal use.
+- **`InstalledPlugins`** — those the installation carries, decided by whoever runs the server (E11-1, D79). One that is not installed cannot be chosen and works for nobody, whatever was chosen.
+- **`ProjectPlugin`** — a plugin of the organization in one of its projects, on or off (E11-3, D80). All start on; the admin of the project turns them. Email does not go by project.
+- **The data of a plugin** outlives turning it off, and is erased only on request and only if it is not in use (E11-2).
+- **`Plugin`** — the catalogue: `Notifications`, `Email`, `GitHub`, `Mcp` and `Ai`. Whether it is ready depends on the version, not on the choice.
+
 ### notifications
 
-It will be a plugin, not a module of the core (D69).
+The first plugin, in `crates/plugins/notifications`, not a module of the core (D69, D72). It only works for the organization that chose it.
 
-- Rule planned for E9: the assignee, those mentioned and the watchers will be notified; whoever performs the action is not notified of their own action. The creator, the assignee and whoever comments will automatically start watching the issue. Manual watching from E4-7 does not implement those rules yet.
+- **`Notification`** — tells one person about one event, with its `Reason`: `Assigned`, `Mentioned`, `Commented` or `StatusChanged`. At most one per person and event; a mention wins. It keeps the title of the issue and the name of who did it as they were.
+- **Audience** — the watchers, the assignee and those mentioned (`@username`), except whoever did it and whoever cannot see the project.
+- **Watching by itself** — the creator, the assignee and whoever comments start watching the issue (E4-7); a mention does not.
+- Notifications and marking them as read emit no domain event: they come from one, and reading is private to each person.
 - The bell is the built-in channel. Email is a channel provided by a plugin and is only used if the account has an email address.
+
+### mcp
+
+The second plugin, in `crates/plugins/mcp` (E14-7, D73): the door through which a person's assistant enters with an `AccessToken`. It keeps nothing.
+
+- **Tool** — something the assistant can ask for, with its permission: reading or changing. Each one is a use case of Ceiba with the permissions of the person; none deletes.
+- With a `Read` token only the reading tools exist.
+
+### github
+
+The third plugin, in `crates/plugins/github` (E12-1 to E12-3, D74). It only reads from GitHub.
+
+- **`Repository`** — one of GitHub connected with a project, by its `RepositoryName` (`owner/name`). At most 10 per project. It keeps when it was last synced and, if it failed, its `Problem`.
+- **`Link`** — a pull request, branch or commit that names an issue by its key. A pull request has its state, its checks and its review.
+
+### email
+
+The fourth plugin, in `crates/plugins/email` (E15-1 to E15-3, D75): the notifications nobody read in the bell in time, by email.
+
+- **`News`** — one of those notifications, as an email tells it. **`Message`** — the email with all those of a person in an organization.
+- **`Preference`** — whether a person wants the emails of an organization and in which language. At first they do, in Spanish. Changing it emits no domain event: it is private to them.
+
+### ai
+
+The fifth plugin, in `crates/plugins/ai` (E14-1 to E14-4, D76): asking an artificial intelligence about a project.
+
+- **`Connection`** — the provider an organization is connected with: its sealed key and the `ModelTier` that answers (`best`, `balanced`, `fast`). One per organization at most. Connecting it, changing it and disconnecting it emit `AiConnected` and `AiDisconnected`.
+- **`Conversation`** — what was said, which begins and ends with the person. It is not stored.
+- **`Idea`** — an issue the model proposes, never a subtask. It is not an `Issue` until a person creates it.
 
 ### insights
 
@@ -387,6 +431,7 @@ classDiagram
   Project "1" --> "*" AutomationRule
   Issue "*" --> "1" Status
   Issue "*" --> "0..1" Issue : parent
+  Issue "*" --> "0..20" Issue : blocked by
   Issue "*" --> "0..1" Sprint
   Issue "*" --> "0..1" Version
   Issue "1" *-- "*" Comment
@@ -407,12 +452,12 @@ classDiagram
 
 ## Main domain events
 
-`AccountRegistered`, `OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordChanged`, `PasswordResetIssued`, `PasswordResetCompleted`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `KnownDeviceAdded`, `KnownDeviceForgotten`, `ProjectCreated`, `ProjectEdited`, `ProjectDeleted`, `MemberAdded`, `MemberRoleChanged`, `MemberRemoved`, `ProjectCodeRegenerated`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `IssueWatched`, `IssueUnwatched`, `WorklogAdded`, `AttachmentAdded`, `SprintCreated`, `SprintEdited`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
+`AccountRegistered`, `OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordChanged`, `PasswordResetIssued`, `PasswordResetCompleted`, `AccountDeactivated`, `SessionStarted`, `SessionRenewed`, `SessionRevoked`, `AccessTokenCreated`, `AccessTokenRevoked`, `KnownDeviceAdded`, `KnownDeviceForgotten`, `ProjectCreated`, `ProjectEdited`, `ProjectDeleted`, `PluginsChosen`, `PluginDataErased`, `ProjectPluginTurned`, `GitHubRepositoryConnected`, `GitHubRepositoryDisconnected`, `AiConnected`, `AiDisconnected`, `MemberAdded`, `MemberRoleChanged`, `MemberRemoved`, `ProjectCodeRegenerated`, `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned`, `IssueRanked`, `IssueDeleted`, `CommentAdded`, `IssueWatched`, `IssueUnwatched`, `WorklogAdded`, `AttachmentAdded`, `SprintCreated`, `SprintEdited`, `SprintStarted`, `SprintClosed`, `VersionReleased`.
 
 Project events carry actor, project, timestamp and, where applicable, the issue. `IssueCreated` also carries the organization, the issue's number and key, its type, its title, the initial status and the parent if it has one, but not the description (D40); its actor (`account_id`) is whoever created it and becomes the reporter. `ProjectCreated` also carries the organization, the key, the name, the template and the language it was created in (D37); its actor (`account_id`) is whoever created it and becomes admin. `ProjectEdited` carries the previous key and the new key, name and description, with the actor in `edited_by`; `ProjectDeleted`, the organization, the key and the name it had, with the actor in `deleted_by` (D68). In `MemberAdded`, `MemberRoleChanged` and `MemberRemoved`, `account_id` is the affected account and the actor goes in `added_by`, `changed_by` or `removed_by`, as in `MemberExpelled`; the first two also carry the role. `MemberRoleChanged` is emitted by an admin who changes a member's role (E3-2), or by the owner succession. When they are caused by an expulsion from the organization, their actor is whoever expelled (D25). Identity events refer to an account: they carry `account_id` and timestamp, and carry no project; those that happen within an organization (`OrganizationFounded`, `TeamCodeRegenerated`, `MemberJoinedOrganization`, `MemberExpelled`, `MemberReadmitted`, `PasswordResetIssued`) also carry `organization_id`. None carries the team code, neither the previous nor the new one. In `TeamCodeRegenerated`, `account_id` is whoever regenerated it. `CommentAdded` also carries the comment's identifier, but not its body (D49). `IssueWatched` and `IssueUnwatched` carry the organization, the project, the issue and the account changing its preference; this does not belong to the issue's change history (D50). `SprintCreated` and `SprintEdited` carry `event_id`, `organization_id`, `project_id`, `sprint_id`, `name`, `start_date`, `end_date`, `account_id` and `occurred_at`; `SprintEdited` also carries `revision`. `SprintStarted` carries those fields and the resulting revision. `SprintClosed` also carries the revision, the name and `move_to` (D56). None includes the goal (E6-1, E6-2, E6-3, D52, D53, D56). They are consumed by notifications, activity and reports, automation, real time and plugins.
 
 ## To be defined
 
 - Details of the JQL grammar and its Spanish keywords.
-- Specific scopes of API tokens.
+- Specific scopes of the tokens of service accounts.
 - Contract of the public API and of outgoing webhooks for the Ceiba suite and third parties (E16-2, E16-3).

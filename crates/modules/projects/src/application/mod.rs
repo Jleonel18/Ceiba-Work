@@ -17,6 +17,7 @@ mod check_project_permission;
 mod create_project;
 mod delete_project;
 mod edit_project;
+mod find_project;
 mod list_my_projects;
 mod list_project_members;
 mod manage_members;
@@ -29,6 +30,7 @@ pub use check_project_permission::{CheckProjectPermission, ProjectPermission};
 pub use create_project::{CreateProject, CreateProjectCommand, CreateProjectError};
 pub use delete_project::{DeleteProject, DeleteProjectError};
 pub use edit_project::{EditProject, EditProjectCommand, EditProjectError};
+pub use find_project::FindProject;
 pub use list_my_projects::{ListMyProjects, ListMyProjectsError, ProjectSummary};
 pub use list_project_members::{ListProjectMembers, ListProjectMembersError, ProjectMember};
 pub use manage_members::{

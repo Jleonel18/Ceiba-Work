@@ -5,6 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod access_tokens;
 mod steps;
 mod support;
 
@@ -21,8 +22,8 @@ use ceiba_identity::domain::{
     PasswordPolicyViolation, SessionId, SessionPolicy, UsernameViolation,
 };
 use ceiba_identity::testing::{
-    FakeSessionTokens, InMemoryAccountRepository, InMemoryKnownDeviceRepository,
-    InMemoryLoginAttemptRepository, InMemorySessionRepository,
+    FakeSessionTokens, InMemoryAccessTokenRepository, InMemoryAccountRepository,
+    InMemoryKnownDeviceRepository, InMemoryLoginAttemptRepository, InMemorySessionRepository,
 };
 use cucumber::World;
 use support::{
@@ -53,6 +54,11 @@ pub struct IdentityWorld {
     pub sessions: InMemorySessionRepository,
     pub tokens: FakeSessionTokens,
     pub session_policy: SessionPolicy,
+    pub access_tokens: InMemoryAccessTokenRepository,
+    /// The personal tokens by their names: the text and the identifier.
+    pub handed_tokens: HashMap<String, (String, ceiba_identity::domain::AccessTokenId)>,
+    pub token_creation: Option<Result<(), ceiba_identity::application::CreateAccessTokenError>>,
+    pub token_revocation: Option<Result<(), ceiba_identity::application::RevokeAccessTokenError>>,
     /// The session each device holds: its token and its identifier.
     pub devices: HashMap<String, (String, SessionId)>,
     /// Result of the last login attempt, as the expiry it got.

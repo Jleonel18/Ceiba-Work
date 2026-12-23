@@ -7,25 +7,25 @@ Característica: Fundar la organización desde la interfaz web
 
   La pantalla sigue el mockup aprobado docs/mockups/fundar-organizacion.html
   (D36). Al arrancar, la interfaz pregunta al servidor si ya tiene
-  organización: si no la tiene, cualquier dirección lleva a fundar; si ya la
-  tiene, fundar lleva al inicio de sesión. Fundar deja la sesión abierta.
+  organización: si no la tiene, cualquier dirección lleva a fundar, después
+  de las preguntas de E11-4; si ya la tiene, fundar lleva al inicio de sesión. Fundar deja la sesión abierta.
 
   # Llegar
 
   Escenario: En un servidor nuevo, cualquier dirección lleva a fundar la organización
     Dado un servidor sin organización
     Cuando abre Mis proyectos
-    Entonces ve la pantalla para fundar la organización
+    Entonces ve la pregunta de cómo usará Ceiba
 
   Escenario: En un servidor nuevo, el inicio de sesión también lleva a fundar
     Dado un servidor sin organización
     Cuando abre la pantalla de inicio de sesión
-    Entonces ve la pantalla para fundar la organización
+    Entonces ve la pregunta de cómo usará Ceiba
 
   Escenario: En un servidor nuevo, el registro también lleva a fundar
     Dado un servidor sin organización
     Cuando abre la pantalla de registro
-    Entonces ve la pantalla para fundar la organización
+    Entonces ve la pregunta de cómo usará Ceiba
 
   Escenario: En un servidor que ya tiene organización, fundar lleva al inicio de sesión
     Dado la organización "Taller Norte"
@@ -39,7 +39,7 @@ Característica: Fundar la organización desde la interfaz web
     Cuando abre la pantalla para fundar la organización
     Entonces ve la pantalla de inicio de sesión
     Cuando abre la pantalla para fundar la organización
-    Entonces ve la pantalla para fundar la organización
+    Entonces ve la pregunta de cómo usará Ceiba
 
   Escenario: Si no se supo si el servidor es nuevo, intentar entrar lo pregunta otra vez
     Dado un servidor sin organización
@@ -48,7 +48,7 @@ Característica: Fundar la organización desde la interfaz web
     Entonces ve la pantalla de inicio de sesión
     Cuando escribe el nombre de usuario "lucia.m" y la contraseña "Ceiba-2026!"
     Y pulsa «Entrar»
-    Entonces ve la pantalla para fundar la organización
+    Entonces ve la pregunta de cómo usará Ceiba
 
   Escenario: Si no se supo si el servidor es nuevo, pulsar «Entrar» sin escribir nada también lo pregunta
     Dado un servidor sin organización
@@ -56,13 +56,14 @@ Característica: Fundar la organización desde la interfaz web
     Cuando abre la pantalla para fundar la organización
     Entonces ve la pantalla de inicio de sesión
     Cuando pulsa «Entrar»
-    Entonces ve la pantalla para fundar la organización
+    Entonces ve la pregunta de cómo usará Ceiba
 
   # Fundar
 
   Escenario: Fundar crea la organización y abre Mis proyectos con la sesión abierta
     Dado un servidor sin organización
     Cuando abre la pantalla para fundar la organización
+    Y responde que usará Ceiba en equipo, sin plugins
     Y escribe la organización "Taller Norte", el nombre de usuario "lucia.m", el correo "lucia@tallernorte.mx" y la contraseña "Ceiba-2026!"
     Y pulsa «Crear la organización»
     Entonces ve Mis proyectos de "Taller Norte"
@@ -73,6 +74,7 @@ Característica: Fundar la organización desde la interfaz web
     Dado un servidor sin organización
     Y que el servidor tarda en responder
     Cuando abre la pantalla para fundar la organización
+    Y responde que usará Ceiba en equipo, sin plugins
     Y escribe la organización "Taller Norte", el nombre de usuario "lucia.m", el correo "lucia@tallernorte.mx" y la contraseña "Ceiba-2026!"
     Y pulsa «Crear la organización»
     Y pulsa «Crear la organización»
@@ -84,6 +86,7 @@ Característica: Fundar la organización desde la interfaz web
   Esquema del escenario: No se envía el formulario con un campo vacío
     Dado un servidor sin organización
     Cuando abre la pantalla para fundar la organización
+    Y responde que usará Ceiba en equipo, sin plugins
     Y escribe la organización "<organización>", el nombre de usuario "<usuario>", el correo "<correo>" y la contraseña "<contraseña>"
     Y pulsa «Crear la organización»
     Entonces no se envía ninguna petición para fundar la organización
@@ -100,6 +103,7 @@ Característica: Fundar la organización desde la interfaz web
     Dado un servidor sin organización
     Y que el servidor responde a fundar la organización con el error "<error>"
     Cuando abre la pantalla para fundar la organización
+    Y responde que usará Ceiba en equipo, sin plugins
     Y escribe la organización "Taller Norte", el nombre de usuario "lucia.m", el correo "lucia@tallernorte.mx" y la contraseña "Ceiba-2026!"
     Y pulsa «Crear la organización»
     Entonces el campo «<campo>» muestra el error "<error>"
@@ -118,6 +122,7 @@ Característica: Fundar la organización desde la interfaz web
     Dado un servidor sin organización
     Y que el servidor responde a fundar la organización con el error "registration_closed"
     Cuando abre la pantalla para fundar la organización
+    Y responde que usará Ceiba en equipo, sin plugins
     Y escribe la organización "Taller Norte", el nombre de usuario "lucia.m", el correo "lucia@tallernorte.mx" y la contraseña "Ceiba-2026!"
     Y pulsa «Crear la organización»
     Entonces ve el aviso de que el servidor ya tiene organización

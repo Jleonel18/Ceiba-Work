@@ -13,6 +13,7 @@
 //! know who its Owner is, [`FindOrganizationOwner`], and whether a member
 //! may work in it and since which revision, [`FindMemberStanding`] (D25).
 
+mod access_tokens;
 mod authenticate;
 mod authorization;
 mod change_password;
@@ -39,6 +40,11 @@ mod view_my_account;
 mod view_server_status;
 mod view_team_code;
 
+pub use access_tokens::{
+    AccessTokenSummary, AuthenticateAccessToken, AuthenticateAccessTokenError, CreateAccessToken,
+    CreateAccessTokenError, CreatedAccessToken, ListAccessTokens, RevokeAccessToken,
+    RevokeAccessTokenError, TokenBearer,
+};
 pub use authenticate::{Authenticate, AuthenticateError, Authenticated};
 pub use change_password::{
     ChangePassword, ChangePasswordCommand, ChangePasswordError, PasswordChanged,
@@ -48,7 +54,9 @@ pub use expel_member::{ExpelMember, ExpelMemberError, ReadmitMember, ReadmitMemb
 pub use find_local_account::FindLocalAccount;
 pub use find_member_standing::{FindMemberStanding, MemberStanding};
 pub use find_organization_owner::FindOrganizationOwner;
-pub use forget_ended_credentials::{ForgetEndedPasswordResets, ForgetEndedSessions};
+pub use forget_ended_credentials::{
+    ForgetEndedAccessTokens, ForgetEndedPasswordResets, ForgetEndedSessions,
+};
 pub use forget_idle_login_attempts::ForgetIdleLoginAttempts;
 pub use forget_unused_known_devices::ForgetUnusedKnownDevices;
 pub use found_organization::{

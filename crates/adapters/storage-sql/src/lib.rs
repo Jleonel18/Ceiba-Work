@@ -5,8 +5,10 @@
 //! under `migrations/`. Engine-specific SQL never leaves this crate. Each
 //! engine is behind its own cargo feature.
 
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod access_token_row;
 mod account_row;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod ai_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod error;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
@@ -14,18 +16,22 @@ mod event_decode;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod event_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod github_row;
 mod issue_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod known_device_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod login_attempt_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod notification_row;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod organization_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod password_reset_row;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod plugin_row;
 #[cfg(feature = "postgres")]
 pub mod postgres;
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod project_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod rollback;

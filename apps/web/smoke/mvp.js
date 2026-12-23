@@ -2,8 +2,8 @@
 // mounted page against the real server, done only through the interface:
 // nothing is prepared through the API.
 //
-// The walk of a team: the first person sets up the server and founds the
-// organization (E1-1), signs out and in again (E1-3), creates a Scrum
+// The walk of a team: the first person answers the questions of the
+// first launch (E11-4), founds the organization (E1-1), signs out and in again (E1-3), creates a Scrum
 // project (E2-1) and opens it from My projects (E2-2); a second person signs
 // up with the team code (E1-2), joins with the project code (E3-5) and
 // moves a card. Then: issues created from the board (E4-1), two sprints
@@ -40,7 +40,7 @@
 //   CEIBA_SMOKE_BASE=http://localhost:8081 node apps/web/smoke/mvp.js <folder>
 //
 // The stories it walks, read by `apps/web/tests/mvp_traceability.rs` (D58):
-// Covers: E1-1, E1-2, E1-3, E2-1, E2-2, E3-5, E4-1, E4-2, E5-4, E6-1, E6-2, E6-3, E6-4, E13-3, E13-5
+// Covers: E1-1, E1-2, E1-3, E2-1, E2-2, E3-5, E4-1, E4-2, E5-4, E6-1, E6-2, E6-3, E6-4, E11-4, E13-3, E13-5
 const { chromium } = require('playwright');
 const { until } = require('./until');
 
@@ -53,7 +53,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const TEXTS = {
   es: {
     orgName: 'Nombre de la organización', username: 'Nombre de usuario', email: 'Correo', password: 'Contraseña',
-    found: 'Crear la organización', signOut: 'Cerrar sesión', enter: 'Entrar', teamCode: 'Código del equipo',
+    team: 'En equipo', goOn: 'Continuar', found: 'Crear la organización', signOut: 'Cerrar sesión', enter: 'Entrar', teamCode: 'Código del equipo',
     createAccount: 'Crear mi cuenta', join: 'Unirme con un código', joinButton: 'Unirme', open: 'Abrir',
     createProject: 'Crear proyecto', name: 'Nombre', newIssue: 'Nueva tarea', board: 'Tablero', backlog: 'Backlog',
     sprints: 'Sprints', members: 'Miembros', createSprint: 'Crear sprint', start: 'Iniciar', startSprint: 'Iniciar sprint',
@@ -62,7 +62,7 @@ const TEXTS = {
   },
   en: {
     orgName: 'Organization name', username: 'Username', email: 'Email', password: 'Password',
-    found: 'Create the organization', signOut: 'Sign out', enter: 'Sign in', teamCode: 'Team code',
+    team: 'With a team', goOn: 'Continue', found: 'Create the organization', signOut: 'Sign out', enter: 'Sign in', teamCode: 'Team code',
     createAccount: 'Create my account', join: 'Join with a code', joinButton: 'Join', open: 'Open',
     createProject: 'Create project', name: 'Name', newIssue: 'New issue', board: 'Board', backlog: 'Backlog',
     sprints: 'Sprints', members: 'Members', createSprint: 'Create sprint', start: 'Start', startSprint: 'Start sprint',
@@ -232,6 +232,18 @@ async function walk(browser, pass) {
     // Setting up the server: any address leads to «fundar» (E1-1, D36).
     await page.goto(`${BASE}/`);
     await page.waitForURL('**/setup', { timeout: 15000 });
+    // The questions first (E11-4): a team, with notifications suggested.
+    await noSideways(page, `${tag} questions`);
+    await shot(page, '00-questions-use');
+    await page.getByRole('button', { name: T.team }).click();
+    const boxes = page.locator('.plugin input');
+    await boxes.first().waitFor();
+    check(same(await boxes.evaluateAll((all) => all.map((box) => [box.name, box.checked])),
+      [['notifications', true], ['email', false], ['github', false], ['mcp', false], ['ai', false]]), `${tag}: a team gets notifications ticked`);
+    await page.locator('.plugin input[name=github]').check();
+    await noSideways(page, `${tag} plugins`);
+    await shot(page, '00-questions-plugins');
+    await page.getByRole('button', { name: T.goOn, exact: true }).click();
     await noSideways(page, `${tag} setup`);
     await page.getByLabel(T.orgName).fill('Taller Norte');
     await page.getByLabel(T.username, { exact: true }).fill('lucia.m');
@@ -242,6 +254,13 @@ async function walk(browser, pass) {
     const founded = await reaches(page, '**/projects');
     await quiet(page);
     check(founded && await page.locator('header button:has(.av)').count() === 1, `${tag}: founding signs in and opens My projects`);
+    // What was answered is in the page «Plugins» (E11-4).
+    await page.locator('header').getByRole('link', { name: 'Plugins' }).click();
+    await reaches(page, '**/plugins');
+    await quiet(page);
+    check(same(await page.locator('.plugin input:checked').evaluateAll((all) => all.map((box) => box.name)), ['notifications', 'github']),
+      `${tag}: the plugins answered at the beginning were saved`);
+    await shot(page, '00-plugins');
     // Signing out and in again (E1-3).
     await page.locator('header button:has(.av)').click();
     await page.getByRole('menuitem', { name: T.signOut }).click();

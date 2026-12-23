@@ -5,12 +5,17 @@
 //! the server (D59). The session travels in its `HttpOnly` cookie, which the
 //! browser sends on its own; the page never sees it.
 
+use ceiba_ui::Language;
 use ceiba_ui::gateway::{
-    AccountId, Gateway, GatewayError, IssuedResetCode, Me, Mode, MyOrganization, NewAccount,
-    NewOrganization, NewProject, NewSprint, NewWorkspace, OpenedProject, OrganizationId,
-    OrganizationMember, OrganizationRole, ProjectEdit, ProjectId, ProjectMembership, ProjectRole,
-    ProjectSummary, ProjectTemplate, RequestId, ServerInfo, SessionId, SessionInfo, SessionStatus,
-    Sprint, SprintEdit, SprintState,
+    AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, AiIdea, AiModel,
+    AiReply, AiTurn, EmailSettings, Gateway, GatewayError, GitHubItem, GitHubItemKind,
+    GitHubProblem, GitHubRepository, IssueGitHub, IssuedResetCode, Me, Mode, MyOrganization,
+    NewAccessToken, NewAccount, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification,
+    NotificationReason, OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins,
+    OrganizationRole, PluginChoice, PluginInfo, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId,
+    ProjectMembership, ProjectPlugin, ProjectRole, ProjectSummary, ProjectTemplate, PullChecks,
+    PullReview, PullState, RequestId, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint,
+    SprintEdit, SprintState, WorkspaceUse,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueHistoryEntry, IssueHistoryKind,
@@ -22,6 +27,8 @@ use serde::{Deserialize, Serialize};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Request, RequestCredentials, RequestInit, Response};
+
+use crate::address;
 
 const API: &str = "/api/v1";
 
@@ -113,6 +120,98 @@ struct ServerBody {
     open: Option<bool>,
 }
 
+#[derive(Deserialize)]
+struct CatalogueBody {
+    plugins: Vec<PluginBody>,
+}
+
+#[derive(Deserialize)]
+struct PluginBody {
+    id: String,
+    ready: bool,
+    for_teams: bool,
+    suggested_to_teams: bool,
+    needs: Option<String>,
+}
+
+/// What an organization chose, sent and received (E11-4).
+#[derive(Serialize, Deserialize)]
+struct PluginChoiceBody {
+    r#use: Option<String>,
+    chosen: Vec<String>,
+    revision: u32,
+}
+
+/// What `GET` answers: the choice and which others keep data (E11-2).
+#[derive(Deserialize)]
+struct OrganizationPluginsBody {
+    #[serde(flatten)]
+    choice: PluginChoiceBody,
+    kept: Vec<String>,
+}
+
+fn plugin_choice(body: PluginChoiceBody) -> PluginChoice {
+    let workspace_use = match body.r#use.as_deref() {
+        Some("personal") => Some(WorkspaceUse::Personal),
+        Some("team") => Some(WorkspaceUse::Team),
+        _ => None,
+    };
+    PluginChoice {
+        workspace_use,
+        chosen: body.chosen,
+        revision: body.revision,
+    }
+}
+
+#[derive(Deserialize)]
+struct BellBody {
+    on: bool,
+    notifications: Vec<NotificationBody>,
+}
+
+#[derive(Deserialize)]
+struct NotificationBody {
+    id: String,
+    reason: String,
+    status: Option<String>,
+    actor: String,
+    project_id: String,
+    issue_id: String,
+    issue_key: String,
+    issue_title: String,
+    occurred_at: String,
+    read: bool,
+}
+
+impl NotificationBody {
+    /// `None` for a reason of a newer server, which has no words here.
+    fn notification(self) -> Option<Notification> {
+        let reason = match self.reason.as_str() {
+            "assigned" => NotificationReason::Assigned,
+            "mentioned" => NotificationReason::Mentioned,
+            "commented" => NotificationReason::Commented,
+            "status_changed" => NotificationReason::StatusChanged(self.status?),
+            _ => return None,
+        };
+        Some(Notification {
+            id: self.id,
+            reason,
+            actor: self.actor,
+            project: ProjectId(self.project_id),
+            issue: IssueId(self.issue_id),
+            issue_key: self.issue_key,
+            issue_title: self.issue_title,
+            occurred_at: self.occurred_at,
+            read: self.read,
+        })
+    }
+}
+
+#[derive(Serialize)]
+struct ReadBody<'a> {
+    ids: &'a [String],
+}
+
 #[derive(Serialize)]
 struct WorkspaceBody<'a> {
     username: &'a str,
@@ -176,6 +275,284 @@ struct SessionBody {
     started_at: String,
     expires_at: String,
     current: bool,
+}
+
+#[derive(Deserialize)]
+struct AiBody {
+    on: bool,
+    model: Option<String>,
+    may_configure: bool,
+    can_connect: bool,
+    models: Vec<AiModelBody>,
+}
+
+#[derive(Deserialize)]
+struct AiModelBody {
+    id: String,
+    name: String,
+}
+
+impl AiBody {
+    fn ai(self) -> ProjectAi {
+        let models = self.models.into_iter().map(|model| AiModel {
+            id: model.id,
+            name: model.name,
+        });
+        ProjectAi {
+            on: self.on,
+            model: self.model,
+            may_configure: self.may_configure,
+            can_connect: self.can_connect,
+            models: models.collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct ConnectAiBody<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<&'a str>,
+    model: &'a str,
+}
+
+#[derive(Serialize)]
+struct AskAiBody<'a> {
+    turns: Vec<AiTurnBody<'a>>,
+}
+
+#[derive(Serialize)]
+struct AiTurnBody<'a> {
+    by: &'static str,
+    text: &'a str,
+    ideas: Vec<AiIdeaBody>,
+}
+
+impl<'a> AiTurnBody<'a> {
+    fn of(turn: &'a AiTurn) -> Self {
+        match turn {
+            AiTurn::Person(text) => Self {
+                by: "person",
+                text,
+                ideas: Vec::new(),
+            },
+            AiTurn::Assistant { text, ideas } => Self {
+                by: "assistant",
+                text,
+                ideas: ideas
+                    .iter()
+                    .map(|idea| AiIdeaBody {
+                        r#type: issue_type_text(idea.issue_type).to_owned(),
+                        title: idea.title.clone(),
+                        description: idea.description.clone(),
+                    })
+                    .collect(),
+            },
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct AiIdeaBody {
+    r#type: String,
+    title: String,
+    description: String,
+}
+
+#[derive(Deserialize)]
+struct AiReplyBody {
+    text: String,
+    ideas: Vec<AiIdeaBody>,
+    left_out: usize,
+}
+
+impl AiReplyBody {
+    fn reply(self) -> Result<AiReply, GatewayError> {
+        let ideas = self.ideas.into_iter().map(|idea| {
+            Ok(AiIdea {
+                issue_type: match idea.r#type.as_str() {
+                    "epic" => IssueType::Epic,
+                    "story" => IssueType::Story,
+                    "task" => IssueType::Task,
+                    "bug" => IssueType::Bug,
+                    _ => return Err(unreadable()),
+                },
+                title: idea.title,
+                description: idea.description,
+            })
+        });
+        Ok(AiReply {
+            ideas: ideas.collect::<Result<_, _>>()?,
+            text: self.text,
+            left_out: self.left_out,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct ProjectPluginBody {
+    id: String,
+    on: bool,
+}
+
+#[derive(Deserialize)]
+struct ProjectPluginsBody {
+    plugins: Vec<ProjectPluginBody>,
+}
+
+impl ProjectPluginsBody {
+    fn plugins(self) -> Vec<ProjectPlugin> {
+        let plugins = self.plugins.into_iter();
+        plugins
+            .map(|one| ProjectPlugin {
+                id: one.id,
+                on: one.on,
+            })
+            .collect()
+    }
+}
+
+#[derive(Deserialize)]
+struct ProjectGitHubBody {
+    on: bool,
+    can_connect: bool,
+    repositories: Vec<RepositoryBody>,
+}
+
+#[derive(Deserialize)]
+struct RepositoryBody {
+    id: String,
+    name: String,
+    synced_at: Option<String>,
+    problem: Option<String>,
+}
+
+impl RepositoryBody {
+    fn repository(self) -> Result<GitHubRepository, GatewayError> {
+        Ok(GitHubRepository {
+            id: self.id,
+            name: self.name,
+            synced_at: self.synced_at,
+            problem: match self.problem.as_deref() {
+                None => None,
+                Some("token_refused") => Some(GitHubProblem::TokenRefused),
+                Some("repository_not_found") => Some(GitHubProblem::RepositoryNotFound),
+                Some("rate_limited") => Some(GitHubProblem::RateLimited),
+                Some("unreachable") => Some(GitHubProblem::Unreachable),
+                Some("token_unreadable") => Some(GitHubProblem::TokenUnreadable),
+                Some(_) => return Err(unreadable()),
+            },
+        })
+    }
+}
+
+#[derive(Serialize)]
+struct ConnectRepositoryBody<'a> {
+    name: &'a str,
+    token: &'a str,
+}
+
+#[derive(Deserialize)]
+struct IssueGitHubBody {
+    on: bool,
+    items: Vec<GitHubItemBody>,
+}
+
+#[derive(Deserialize)]
+struct GitHubItemBody {
+    kind: String,
+    repository: String,
+    id: String,
+    title: String,
+    url: String,
+    author: Option<String>,
+    state: Option<String>,
+    checks: Option<String>,
+    review: Option<String>,
+}
+
+impl GitHubItemBody {
+    fn item(self) -> Result<GitHubItem, GatewayError> {
+        let kind = match (self.kind.as_str(), self.state.as_deref()) {
+            ("branch", _) => GitHubItemKind::Branch,
+            ("commit", _) => GitHubItemKind::Commit,
+            ("pull", Some(state)) => GitHubItemKind::Pull {
+                state: match state {
+                    "draft" => PullState::Draft,
+                    "open" => PullState::Open,
+                    "merged" => PullState::Merged,
+                    "closed" => PullState::Closed,
+                    _ => return Err(unreadable()),
+                },
+                checks: match self.checks.as_deref() {
+                    None => None,
+                    Some("pending") => Some(PullChecks::Pending),
+                    Some("success") => Some(PullChecks::Success),
+                    Some("failure") => Some(PullChecks::Failure),
+                    Some(_) => return Err(unreadable()),
+                },
+                review: match self.review.as_deref() {
+                    None => None,
+                    Some("required") => Some(PullReview::Required),
+                    Some("approved") => Some(PullReview::Approved),
+                    Some("changes_requested") => Some(PullReview::ChangesRequested),
+                    Some(_) => return Err(unreadable()),
+                },
+            },
+            _ => return Err(unreadable()),
+        };
+        Ok(GitHubItem {
+            kind,
+            repository: self.repository,
+            id: self.id,
+            title: self.title,
+            url: self.url,
+            author: self.author,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct EmailBody {
+    on: bool,
+    can_send: bool,
+    address: Option<String>,
+    wanted: bool,
+    language: String,
+}
+
+#[derive(Serialize)]
+struct ChooseEmailsBody {
+    wanted: bool,
+    language: &'static str,
+}
+
+#[derive(Deserialize)]
+struct AccessTokensBody {
+    on: bool,
+    tokens: Vec<AccessTokenBody>,
+}
+
+#[derive(Deserialize)]
+struct AccessTokenBody {
+    id: String,
+    name: String,
+    access: String,
+    status: String,
+    created_at: String,
+    expires_at: String,
+}
+
+#[derive(Deserialize)]
+struct NewAccessTokenBody {
+    token: String,
+    #[serde(flatten)]
+    info: AccessTokenBody,
+}
+
+#[derive(Serialize)]
+struct CreateAccessTokenBody<'a> {
+    name: &'a str,
+    access: &'static str,
 }
 
 #[derive(Deserialize)]
@@ -557,6 +934,37 @@ fn group(group: StatusGroup) -> &'static str {
     }
 }
 
+fn access_token(body: AccessTokenBody) -> Result<AccessTokenInfo, GatewayError> {
+    Ok(AccessTokenInfo {
+        access: match body.access.as_str() {
+            "read" => AccessLevel::Read,
+            "write" => AccessLevel::Write,
+            _ => return Err(unreadable()),
+        },
+        status: match body.status.as_str() {
+            "active" => AccessTokenStatus::Active,
+            "password_changed" => AccessTokenStatus::PasswordChanged,
+            "revoked" => AccessTokenStatus::Revoked,
+            "expired" => AccessTokenStatus::Expired,
+            _ => return Err(unreadable()),
+        },
+        id: body.id,
+        name: body.name,
+        created_at: body.created_at,
+        expires_at: body.expires_at,
+    })
+}
+
+/// Where an assistant connects (E14-7): the server of the API, which may not
+/// be the one of the page.
+fn assistant_address() -> String {
+    if API_ORIGIN.is_empty() {
+        api_url(&address::origin(), "/mcp")
+    } else {
+        api_url(API_ORIGIN, "/mcp")
+    }
+}
+
 fn organization_path(organization: &OrganizationId, rest: &str) -> String {
     format!("/organizations/{}{rest}", organization.0)
 }
@@ -591,6 +999,96 @@ impl Gateway for HttpGateway {
             organization_name: &workspace.organization_name,
         })?;
         send("POST", "/workspace", Some(body)).await.map(|_| ())
+    }
+
+    async fn plugin_catalogue(&self) -> Result<Vec<PluginInfo>, GatewayError> {
+        fetch("GET", "/plugins", None, |text| {
+            let body: CatalogueBody = read(&text)?;
+            Ok(body
+                .plugins
+                .into_iter()
+                .map(|plugin| PluginInfo {
+                    id: plugin.id,
+                    ready: plugin.ready,
+                    for_teams: plugin.for_teams,
+                    suggested_to_teams: plugin.suggested_to_teams,
+                    needs: plugin.needs,
+                })
+                .collect())
+        })
+        .await
+    }
+
+    async fn organization_plugins(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<OrganizationPlugins, GatewayError> {
+        let path = organization_path(organization, "/plugins");
+        fetch("GET", &path, None, |text| {
+            let body: OrganizationPluginsBody = read(&text)?;
+            Ok(OrganizationPlugins {
+                choice: plugin_choice(body.choice),
+                kept: body.kept,
+            })
+        })
+        .await
+    }
+
+    async fn erase_plugin_data(
+        &self,
+        organization: &OrganizationId,
+        plugin: &str,
+    ) -> Result<(), GatewayError> {
+        let path = organization_path(organization, &format!("/plugins/{plugin}/data"));
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn choose_plugins(
+        &self,
+        organization: &OrganizationId,
+        choice: &PluginChoice,
+    ) -> Result<PluginChoice, GatewayError> {
+        let path = organization_path(organization, "/plugins");
+        let body = write(&PluginChoiceBody {
+            r#use: choice.workspace_use.map(|workspace_use| {
+                match workspace_use {
+                    WorkspaceUse::Personal => "personal",
+                    WorkspaceUse::Team => "team",
+                }
+                .to_owned()
+            }),
+            chosen: choice.chosen.clone(),
+            revision: choice.revision,
+        })?;
+        fetch("PUT", &path, Some(body), |text| {
+            read(&text).map(plugin_choice)
+        })
+        .await
+    }
+
+    async fn notifications(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Option<Vec<Notification>>, GatewayError> {
+        let path = organization_path(organization, "/notifications");
+        fetch("GET", &path, None, |text| {
+            let body: BellBody = read(&text)?;
+            let told = body.notifications.into_iter();
+            Ok(body
+                .on
+                .then(|| told.filter_map(NotificationBody::notification).collect()))
+        })
+        .await
+    }
+
+    async fn mark_notifications_read(
+        &self,
+        organization: &OrganizationId,
+        notifications: &[String],
+    ) -> Result<(), GatewayError> {
+        let path = organization_path(organization, "/notifications/read");
+        let body = write(&ReadBody { ids: notifications })?;
+        fetch("POST", &path, Some(body), |_| Ok(())).await
     }
 
     async fn found_organization(&self, organization: &NewOrganization) -> Result<(), GatewayError> {
@@ -691,6 +1189,95 @@ impl Gateway for HttpGateway {
 
     async fn close_session(&self, session: &SessionId) -> Result<(), GatewayError> {
         let path = format!("/sessions/{}", session.0);
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn email_settings(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<EmailSettings, GatewayError> {
+        let path = organization_path(organization, "/email");
+        fetch("GET", &path, None, |text| {
+            let body: EmailBody = read(&text)?;
+            Ok(EmailSettings {
+                on: body.on,
+                can_send: body.can_send,
+                address: body.address,
+                wanted: body.wanted,
+                language: match body.language.as_str() {
+                    "es" => Language::Spanish,
+                    "en" => Language::English,
+                    _ => return Err(unreadable()),
+                },
+            })
+        })
+        .await
+    }
+
+    async fn choose_emails(
+        &self,
+        organization: &OrganizationId,
+        wanted: bool,
+        language: Language,
+    ) -> Result<(), GatewayError> {
+        let body = write(&ChooseEmailsBody {
+            wanted,
+            language: language.tag(),
+        })?;
+        let path = organization_path(organization, "/email");
+        send("PUT", &path, Some(body)).await.map(|_| ())
+    }
+
+    async fn access_tokens(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<AccessTokens, GatewayError> {
+        let path = organization_path(organization, "/access-tokens");
+        fetch("GET", &path, None, |text| {
+            let body: AccessTokensBody = read(&text)?;
+            Ok(AccessTokens {
+                on: body.on,
+                address: assistant_address(),
+                tokens: body
+                    .tokens
+                    .into_iter()
+                    .map(access_token)
+                    .collect::<Result<_, _>>()?,
+            })
+        })
+        .await
+    }
+
+    async fn create_access_token(
+        &self,
+        organization: &OrganizationId,
+        name: &str,
+        access: AccessLevel,
+    ) -> Result<NewAccessToken, GatewayError> {
+        let body = write(&CreateAccessTokenBody {
+            name,
+            access: match access {
+                AccessLevel::Read => "read",
+                AccessLevel::Write => "write",
+            },
+        })?;
+        let path = organization_path(organization, "/access-tokens");
+        fetch("POST", &path, Some(body), |text| {
+            let body: NewAccessTokenBody = read(&text)?;
+            Ok(NewAccessToken {
+                token: body.token,
+                info: access_token(body.info)?,
+            })
+        })
+        .await
+    }
+
+    async fn revoke_access_token(
+        &self,
+        organization: &OrganizationId,
+        token: &str,
+    ) -> Result<(), GatewayError> {
+        let path = organization_path(organization, &format!("/access-tokens/{token}"));
         send("DELETE", &path, None).await.map(|_| ())
     }
 
@@ -1166,7 +1753,7 @@ impl Gateway for HttpGateway {
             project_path(organization, project, "/issues"),
             issue.0
         );
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "revision": edit.revision,
             "title": edit.title,
             "description": edit.description,
@@ -1179,6 +1766,14 @@ impl Gateway for HttpGateway {
             "due_date": edit.due_date,
             "sprint_id": edit.sprint,
         });
+        // Without the field, what blocks it stays as it is (D78).
+        if let Some(blockers) = &edit.blocked_by {
+            body["blocked_by"] = blockers
+                .iter()
+                .map(|blocker| blocker.0.as_str())
+                .collect::<Vec<_>>()
+                .into();
+        }
         fetch("PUT", &path, Some(body.to_string()), |text| {
             read::<IssueBody>(&text)?.issue()
         })
@@ -1286,6 +1881,161 @@ impl Gateway for HttpGateway {
         let body = serde_json::json!({ "body": body });
         fetch("POST", &path, Some(body.to_string()), |text| {
             read::<CommentBody>(&text)?.comment()
+        })
+        .await
+    }
+
+    async fn project_github(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<ProjectGitHub, GatewayError> {
+        let path = project_path(organization, project, "/github");
+        fetch("GET", &path, None, |text| {
+            let body: ProjectGitHubBody = read(&text)?;
+            Ok(ProjectGitHub {
+                on: body.on,
+                can_connect: body.can_connect,
+                repositories: body
+                    .repositories
+                    .into_iter()
+                    .map(RepositoryBody::repository)
+                    .collect::<Result<_, _>>()?,
+            })
+        })
+        .await
+    }
+
+    async fn connect_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        name: &str,
+        token: &str,
+    ) -> Result<GitHubRepository, GatewayError> {
+        let body = write(&ConnectRepositoryBody { name, token })?;
+        let path = project_path(organization, project, "/github");
+        fetch("POST", &path, Some(body), |text| {
+            read::<RepositoryBody>(&text)?.repository()
+        })
+        .await
+    }
+
+    async fn disconnect_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        repository: &str,
+    ) -> Result<(), GatewayError> {
+        let path = project_path(organization, project, &format!("/github/{repository}"));
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn sync_repository(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        repository: &str,
+    ) -> Result<GitHubRepository, GatewayError> {
+        let path = project_path(organization, project, &format!("/github/{repository}/sync"));
+        fetch("POST", &path, None, |text| {
+            read::<RepositoryBody>(&text)?.repository()
+        })
+        .await
+    }
+
+    async fn project_plugins(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<ProjectPlugin>, GatewayError> {
+        let path = project_path(organization, project, "/plugins");
+        fetch("GET", &path, None, |text| {
+            Ok(read::<ProjectPluginsBody>(&text)?.plugins())
+        })
+        .await
+    }
+
+    async fn turn_project_plugin(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        plugin: &str,
+        on: bool,
+    ) -> Result<Vec<ProjectPlugin>, GatewayError> {
+        let path = project_path(organization, project, &format!("/plugins/{plugin}"));
+        let body = serde_json::json!({ "on": on });
+        fetch("PUT", &path, Some(body.to_string()), |text| {
+            Ok(read::<ProjectPluginsBody>(&text)?.plugins())
+        })
+        .await
+    }
+
+    async fn ai(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<ProjectAi, GatewayError> {
+        let path = project_path(organization, project, "/ai");
+        fetch("GET", &path, None, |text| Ok(read::<AiBody>(&text)?.ai())).await
+    }
+
+    async fn connect_ai(
+        &self,
+        organization: &OrganizationId,
+        key: Option<&str>,
+        model: &str,
+    ) -> Result<ProjectAi, GatewayError> {
+        let body = write(&ConnectAiBody { key, model })?;
+        let path = format!("/organizations/{}/ai", organization.0);
+        fetch("PUT", &path, Some(body), |text| {
+            Ok(read::<AiBody>(&text)?.ai())
+        })
+        .await
+    }
+
+    async fn disconnect_ai(&self, organization: &OrganizationId) -> Result<(), GatewayError> {
+        let path = format!("/organizations/{}/ai", organization.0);
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn ask_ai(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        turns: &[AiTurn],
+    ) -> Result<AiReply, GatewayError> {
+        let body = write(&AskAiBody {
+            turns: turns.iter().map(AiTurnBody::of).collect(),
+        })?;
+        let path = project_path(organization, project, "/ai");
+        fetch("POST", &path, Some(body), |text| {
+            read::<AiReplyBody>(&text)?.reply()
+        })
+        .await
+    }
+
+    async fn issue_github(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<IssueGitHub, GatewayError> {
+        let path = project_path(
+            organization,
+            project,
+            &format!("/issues/{}/github", issue.0),
+        );
+        fetch("GET", &path, None, |text| {
+            let body: IssueGitHubBody = read(&text)?;
+            Ok(IssueGitHub {
+                on: body.on,
+                items: body
+                    .items
+                    .into_iter()
+                    .map(GitHubItemBody::item)
+                    .collect::<Result<_, _>>()?,
+            })
         })
         .await
     }
@@ -1617,6 +2367,9 @@ struct IssueBody {
     /// E6-2, D55: absent from an older server is no sprint.
     #[serde(default)]
     sprint_id: Option<String>,
+    /// E4-9, D78: absent from an older server is none.
+    #[serde(default)]
+    blocked_by: Vec<String>,
     revision: u64,
     rank: String,
 }
@@ -1636,6 +2389,9 @@ impl IssueBody {
             .as_deref()
             .map(|word| Priority::parse(word).ok_or_else(unreadable))
             .transpose()?;
+        // Sorted, so that the form tells whether they changed.
+        let mut blocked_by: Vec<IssueId> = self.blocked_by.into_iter().map(IssueId).collect();
+        blocked_by.sort_unstable();
         Ok(BoardIssue {
             id: IssueId(self.issue_id),
             key: self.key,
@@ -1652,6 +2408,7 @@ impl IssueBody {
             start_date: self.start_date,
             due_date: self.due_date,
             sprint: self.sprint_id,
+            blocked_by,
             revision: self.revision,
             rank: self.rank,
         })

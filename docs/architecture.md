@@ -73,11 +73,12 @@ domain  <-  application (use cases + ports)  <-  adapters  <-  apps
 crates/
   kernel/                 event bus, plugin registry, extension points, shared types
   modules/
-    identity/             accounts, organizations, sessions, team code, API tokens
+    identity/             accounts, organizations, sessions, team code, personal tokens
     projects/             projects, memberships, roles, templates, project rules
     issues/               issues, comments, time, attachments, watchers, history
     workflow/             statuses, board columns, limits
     planning/             sprints, backlog, versions, roadmap
+    plugins/              what the organization uses Ceiba for and the plugins it chose (D71)
     search/               JQL, saved filters, list views, bulk changes, CSV
     insights/             activity and reports
     automation/           trigger-condition-action rules
@@ -88,8 +89,11 @@ crates/
     security/             password hashing with Argon2id and system randomness
     blobs-fs/             attachments on disk
     http/                 REST API + WebSocket
+    github-api/           GitHub GraphQL API client (D74)
+    claude-api/           Claude API client, for the AI plugin (D76)
+    smtp/                 SMTP client for the emails (D75)
   plugins/
-    notifications/  github/  ai/  email/
+    notifications/  mcp/  github/  ai/  email/
   ui/                     shared interface (WASM)
 apps/
   server/                 server binary
@@ -131,7 +135,7 @@ Plugins act through the same use cases as the interface, with their own **actor*
 
 ### Installation
 
-- **Phase 1 (now):** first-party plugins are crates compiled into the binary. "Installing" means enabling them and running `install`; "uninstalling" means `uninstall` (data purge) and disabling them. They are installed per server (by the server operator, or by the user in local mode) and enabled per project (by the project admin).
+- **Phase 1 (now):** first-party plugins are crates compiled into the binary. "Installing" means enabling them and running `install`; "uninstalling" means `uninstall` (data purge) and disabling them. They are installed per server (by the server operator, or by the user in local mode) and enabled per project (by the project admin). Today the organization chooses the plugins it wants, in the first launch or in the page «Plugins» (E11-4, D71), among those the server carries (`CEIBA_PLUGINS`, E11-1), and can erase what one it turned off had stored (E11-2, D79); the admin of each project turns off there those it does not need (E11-3, D80); the first one, notifications, lives in `crates/plugins/notifications` and asks everything through its `Core` port, which `ceiba-integration` answers with use cases (D72). The second, `crates/plugins/mcp`, connects an AI assistant over MCP and is built the same way; it has no data or events of its own (D73). The third, `crates/plugins/github`, asks GitHub every few minutes and keeps its own copy of what names each issue (D74). The fourth, `crates/plugins/email`, sends by SMTP what was not read in the bell, which `notifications` offers to any channel (D75). The fifth, `crates/plugins/ai`, asks a model about a project as the person sees it, and can change nothing (D76). The registry, the common `Plugin` contract and `install` wait until two plugins repeat something.
 - **Phase 2 (future):** dynamic loading of third-party plugins as WASM components, with the same contract. That is why the contract is serializable from day one.
 
 ## Automation (how it works and why it lives in the core)
@@ -179,12 +183,14 @@ Specific to local mode (SQLite):
 - Foreign keys enabled and WAL mode, which survives power cuts without leaving the database half-written.
 - A single database file per workspace, with permissions for the system user only.
 - Daily backups, one before each upgrade, and the ones saved and restored from the menu, made with `VACUUM INTO`, not by copying the file while it is open (D70).
-- Tokens and API keys in the operating system's keychain, never in the database.
+- Plugin tokens encrypted in the database with the key of `ceiba.key`, a file next to it that only its user can read and that no copy includes (D74).
 
 Specific to the server (PostgreSQL):
 
 - Connection with a least-privilege user and TLS when the database is on another machine (D60).
-- Plugin secrets encrypted at rest with a key that lives outside the database.
+- Plugin secrets encrypted at rest with a key that lives outside the database: `CEIBA_SECRET_KEY` (D74).
+- The key of the AI provider is sealed with `CEIBA_SECRET_KEY`, like the tokens of GitHub, and the model gets no tools: it cannot change anything (D76).
+- Mail server over TLS, with its password only in `CEIBA_SMTP_URL`, never in the logs (D75).
 - Automatic daily backups (`CEIBA_BACKUP_DIR`) and manual backup (`ceiba-server backup`) of the database, made by the server itself and restored with `ceiba-server restore` (E13-4, D68). The attachment store will join them when it exists (E4-6).
 
 ### Upgrading and rolling back
@@ -232,9 +238,9 @@ Part 4 and 6 measurements (macOS arm64): the release `ceiba-desktop` binary, aft
 
 ## Artificial intelligence
 
-The AI plugin defines an `AiProvider` port (complete text, converse with project context). Adapters:
+The AI plugin defines an `AiProvider` port (check a key, answer with the project in view; D76). Adapters:
 
-- **Now:** a provider with each organization's own API key (E14-2).
+- **Now:** a provider with each organization's own API key (E14-2): Claude, in `crates/adapters/claude-api`.
 - **Future:** an AI service managed by Ceiba (E14-6), which is the planned line of business. It will be another adapter of the same port; billing lives in that service, not in the core.
 
 The built-in chat (E14-4) queries the project with the permissions of the user who asks. External agents (E14-5) come in through the public API with a service account's token, which is an ordinary account with memberships and a role.
@@ -242,7 +248,7 @@ The built-in chat (E14-4) queries the project with the permissions of the user w
 ## Security
 
 - Passwords with Argon2id. Opaque sessions stored on the server (only their hash), valid for 30 days and revocable; changing the password revokes the other sessions.
-- API tokens stored as a hash, with limited scope.
+- Tokens stored as a hash, with limited scope: today the personal ones, of one person in one organization, that only let see or also change (E1-12, D73).
 - Authorization in the application layer: each use case receives the actor and the organization, and checks the actor's role in it (`OrganizationRole::allows`) before touching the domain.
 - GitHub webhooks verified by HMAC signature and deduplicated by delivery identifier.
 - The server sits behind a proxy that terminates HTTPS: the platform's, or Caddy in `deploy/docker-compose.yml` (E13-4, D68).

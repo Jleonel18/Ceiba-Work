@@ -1,15 +1,25 @@
+use std::time::Duration;
+
+use ceiba_ai::application::ports::{AiProvider, ConnectionStore, Core as AiCore, KeyVault};
+use ceiba_email::application::ports::{Core as EmailCore, PreferenceRepository};
+use ceiba_github::application::ports::{Core as GitHubCore, GitHub, RepositoryStore, TokenVault};
 use ceiba_identity::application::ports::{
-    AccountRepository, EventPublisher, KnownDeviceRepository, LoginAttemptRepository,
-    OrganizationRepository, PasswordHasher, PasswordResetRepository, SessionRepository,
-    SessionTokens, TeamCodeGenerator,
+    AccessTokenRepository, AccountRepository, EventPublisher, KnownDeviceRepository,
+    LoginAttemptRepository, OrganizationRepository, PasswordHasher, PasswordResetRepository,
+    SessionRepository, SessionTokens, TeamCodeGenerator,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, InitialStatus, IssueRepository, PlanningSprint,
     ProjectAccess as IssueAccess, WorkflowStatus,
 };
 use ceiba_kernel::{Clock, IdGenerator, StorageHealth, WriteBudget};
+use ceiba_mcp::application::ports::Core as McpCore;
+use ceiba_notifications::application::ports::{Core as NotificationsCore, NotificationRepository};
 use ceiba_planning::application::ports::{
     EventPublisher as PlanningEventPublisher, ProjectAccess as PlanningAccess, SprintRepository,
+};
+use ceiba_plugins::application::ports::{
+    PluginAccess, PluginChoiceRepository, ProjectPluginAccess,
 };
 use ceiba_projects::application::ports::{
     EventPublisher as ProjectEventPublisher, OrganizationAccess, ProjectCodeGenerator,
@@ -37,6 +47,7 @@ pub trait IdentityPorts: Send + Sync + 'static {
     type PasswordResets: PasswordResetRepository + Send + Sync;
     type LoginAttempts: LoginAttemptRepository + Send + Sync;
     type KnownDevices: KnownDeviceRepository + Send + Sync;
+    type AccessTokens: AccessTokenRepository + Send + Sync;
     type Hasher: PasswordHasher + Send + Sync;
     type Tokens: SessionTokens + Send + Sync;
     type TeamCodes: TeamCodeGenerator + Send + Sync;
@@ -54,6 +65,7 @@ pub trait IdentityPorts: Send + Sync + 'static {
     fn password_resets(&self) -> &Self::PasswordResets;
     fn login_attempts(&self) -> &Self::LoginAttempts;
     fn known_devices(&self) -> &Self::KnownDevices;
+    fn access_tokens(&self) -> &Self::AccessTokens;
     fn hasher(&self) -> &Self::Hasher;
     fn tokens(&self) -> &Self::Tokens;
     fn team_codes(&self) -> &Self::TeamCodes;
@@ -147,4 +159,73 @@ pub trait PlanningPorts: IssuePorts {
     fn sprints(&self) -> &Self::Sprints;
     fn planning_access(&self) -> &Self::PlanningAccess;
     fn planning_events(&self) -> &Self::PlanningEvents;
+}
+
+/// The implementations of the ports of the plugins module (E11-4), on top
+/// of [`PlanningPorts`].
+pub trait PluginPorts: PlanningPorts {
+    type PluginChoices: PluginChoiceRepository + Send + Sync;
+    type PluginAccess: PluginAccess + Send + Sync;
+    type ProjectPluginAccess: ProjectPluginAccess + Send + Sync;
+
+    fn plugin_choices(&self) -> &Self::PluginChoices;
+    fn plugin_access(&self) -> &Self::PluginAccess;
+    /// Who turns them on and off in a project (E11-3).
+    fn project_plugin_access(&self) -> &Self::ProjectPluginAccess;
+}
+
+/// The implementations of the ports of the notifications plugin (E9-2), on
+/// top of [`PluginPorts`]. Its core is where it meets the modules.
+pub trait NotificationPorts: PluginPorts {
+    type Notifications: NotificationRepository + Send + Sync;
+    type NotificationsCore: NotificationsCore + Send + Sync;
+
+    fn notifications(&self) -> &Self::Notifications;
+    fn notifications_core(&self) -> &Self::NotificationsCore;
+}
+
+/// The port the MCP plugin's endpoint calls it with (E14-7).
+pub trait McpPorts: NotificationPorts {
+    type McpCore: McpCore + Send + Sync;
+
+    fn mcp_core(&self) -> &Self::McpCore;
+}
+
+/// The ports of the AI plugin (E14).
+pub trait AiPorts: McpPorts {
+    type AiConnections: ConnectionStore + Send + Sync;
+    type AiCore: AiCore + Send + Sync;
+    type AiProvider: AiProvider + Send + Sync;
+    type KeyVault: KeyVault + Send + Sync;
+
+    fn ai_connections(&self) -> &Self::AiConnections;
+    fn ai_core(&self) -> &Self::AiCore;
+    fn ai_provider(&self) -> &Self::AiProvider;
+    fn key_vault(&self) -> &Self::KeyVault;
+}
+
+/// The ports of the GitHub plugin (E12).
+pub trait GitHubPorts: AiPorts {
+    type Repositories: RepositoryStore + Send + Sync;
+    type GitHubCore: GitHubCore + Send + Sync;
+    type GitHub: GitHub + Send + Sync;
+    type Vault: TokenVault + Send + Sync;
+
+    fn repositories(&self) -> &Self::Repositories;
+    fn github_core(&self) -> &Self::GitHubCore;
+    fn github(&self) -> &Self::GitHub;
+    fn vault(&self) -> &Self::Vault;
+    /// How often GitHub is asked for each repository.
+    fn github_every(&self) -> Duration;
+}
+
+/// The ports of the email plugin (E15).
+pub trait EmailPorts: GitHubPorts {
+    type EmailPreferences: PreferenceRepository + Send + Sync;
+    type EmailCore: EmailCore + Send + Sync;
+
+    fn email_preferences(&self) -> &Self::EmailPreferences;
+    fn email_core(&self) -> &Self::EmailCore;
+    /// Whether the installation has a mail server to send with.
+    fn can_send_email(&self) -> bool;
 }

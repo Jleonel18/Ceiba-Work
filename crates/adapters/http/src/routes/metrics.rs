@@ -3,10 +3,11 @@
 //! token may read them; the endpoint does not exist in local mode.
 
 use axum::extract::State;
-use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 
+use crate::bearer;
 use crate::config::MetricsToken;
 use crate::error::ApiError;
 use crate::ports::PlanningPorts;
@@ -36,44 +37,18 @@ pub(crate) async fn scrape<P: PlanningPorts>(
     Ok(response)
 }
 
-/// Whether the request carries exactly one `Authorization: Bearer <token>`
-/// with the configured token. The scheme ignores case (RFC 9110); anything
-/// else, two headers included, is refused.
 fn authorized(headers: &HeaderMap, token: &MetricsToken) -> bool {
-    let mut values = headers.get_all(AUTHORIZATION).iter();
-    let Some(value) = values.next() else {
-        return false;
-    };
-    if values.next().is_some() {
-        return false;
-    }
-
-    let bytes = value.as_bytes();
-    if bytes
-        .iter()
-        .any(|byte| *byte != b' ' && !(b'!'..=b'~').contains(byte))
-    {
-        return false;
-    }
-    let Ok(value) = std::str::from_utf8(bytes) else {
-        return false;
-    };
-    if value.matches(' ').count() != 1 {
-        return false;
-    }
-    let Some((scheme, presented)) = value.split_once(' ') else {
-        return false;
-    };
-    scheme.eq_ignore_ascii_case("Bearer") && token.matches(presented.as_bytes())
+    bearer::token(headers).is_some_and(|presented| token.matches(presented.as_bytes()))
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
 
+    use axum::http::header::AUTHORIZATION;
     use axum::http::{HeaderMap, HeaderValue};
 
-    use super::{AUTHORIZATION, MetricsToken, authorized};
+    use super::{MetricsToken, authorized};
 
     #[test]
     fn authorization_requires_one_visible_bearer_value_and_exactly_one_space() {

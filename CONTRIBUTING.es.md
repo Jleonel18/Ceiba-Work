@@ -122,13 +122,21 @@ node apps/web/smoke/local.js <carpeta para las capturas>
 
 | Prueba       | Qué recorre                                                                                                                                     |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mvp.js`     | El MVP solo por la interfaz, en español e inglés, en ordenador y teléfono; fundar y la segunda persona, solo en español y en ordenador (E13-3). |
-| `local.js`   | El modo local del escritorio: primer arranque, proyecto, tareas, sprint, arrastre, rutas solo del servidor, persistencia al reiniciar el proceso, el `X-Request-Id` de cada respuesta y un fallo forzado seguido desde la pantalla hasta los registros, en español e inglés (E13-1, D64). |
+| `mvp.js`     | El MVP solo por la interfaz, en español e inglés, en ordenador y teléfono; las preguntas para empezar (E11-4), fundar y la segunda persona, solo en español y en ordenador (E13-3). |
+| `local.js`   | El modo local del escritorio: las preguntas para empezar y el primer arranque, proyecto, tareas, sprint, arrastre, rutas solo del servidor, persistencia al reiniciar el proceso, el `X-Request-Id` de cada respuesta y un fallo forzado seguido desde la pantalla hasta los registros, en español e inglés (E13-1, D64). |
 | `cuentas.js` | Cuentas, organización, miembros y código del proyecto (E1, E3, E13-5).                                                                          |
 | `issues.js`  | Crear, mover, comentar, observar y eliminar tareas (E4).                                                                                        |
 | `board.js`   | El tablero: columnas, tarjetas arrastradas, sprints (E5-1, E5-4, E6-1).                                                                         |
 | `sprints.js` | Planificar, iniciar y cerrar un sprint, con la reacción que mueve lo pendiente (E6-2, E6-3).                                                    |
 | `backlog.js` | Ordenar el backlog (E6-4).                                                                                                                      |
+| `timeline.js` | El cronograma: mover, estirar y dibujar barras con el ratón, el teclado y el dedo, y los tres detalles, en computadora y teléfono (E7-3). |
+| `dependencies.js` | Qué bloquea a cada tarea: el formulario, la tarjeta, el panel, el historial y las flechas del cronograma, en computadora y teléfono (E4-9). |
+| `plugins.js` | Los plugins que lleva un servidor, y borrar lo que guardó uno apagado, y los de cada proyecto, en computadora y teléfono (E11-1, E11-2, E11-3). Arranca el servidor con `CEIBA_PLUGINS=notifications,email,github,mcp`. |
+| `avisos.js`  | El plugin de avisos: la campana, su menú y abrir la tarea, en computadora y teléfono (E9-1, E9-2).                                              |
+| `mcp.js`     | Conectar un asistente de IA: el token desde «Mi cuenta», el asistente usándolo y revocarlo, en computadora y teléfono (E1-12, E14-7).           |
+| `github.js`  | El plugin de GitHub: conectar un repositorio, lo que muestra la tarea, un token que deja de valer y desconectar, en computadora y teléfono (E12-1 a E12-3). Hace él mismo de GitHub: su comentario inicial tiene las dos variables que necesita el servidor. |
+| `correo.js`  | El plugin de correo: lo no leído sale por correo, su enlace abre la tarea, y «Mi cuenta» decide si llega y en qué idioma, en computadora y teléfono (E15-1 a E15-3). Hace él mismo de servidor de correo: su comentario inicial tiene las variables. |
+| `ai.js`      | El plugin de IA: conectarla, un resumen, ideas que se vuelven tareas, resumir una tarea desde su panel, un proveedor que falla y desconectar, en computadora y teléfono (E14-1 a E14-4). Hace él mismo de proveedor: su comentario inicial tiene las dos variables que necesita el servidor. |
 
 `mvp.js` también recorre el MVP con la interfaz y la API desplegadas por separado, cada una en su origen (D59): arráncalas con `docker compose --profile split up -d --build` y ejecútala con `CEIBA_SMOKE_BASE=http://localhost:8081`.
 

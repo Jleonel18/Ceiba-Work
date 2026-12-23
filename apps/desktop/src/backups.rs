@@ -10,7 +10,10 @@ use std::time::Duration;
 
 use ceiba_kernel::{Clock as _, SystemClock, Timestamp};
 use ceiba_storage_sql::sqlite::{SqliteBackupError, SqliteStorage};
-use ceiba_wiring::{BackupWriter, backup_name, prepare_backup_dir, replace_backup, take_backup};
+use ceiba_wiring::{
+    BackupWriter, GitHubSettings, backup_name, prepare_backup_dir, replace_backup, take_backup,
+    vault_with_key_file,
+};
 
 /// How the files of the backups end.
 pub const EXTENSION: &str = ".backup.db";
@@ -77,6 +80,21 @@ impl Workspace {
 
     fn database(&self) -> PathBuf {
         self.folder.join("ceiba.db")
+    }
+
+    /// What seals the tokens of GitHub, with the key of this computer (D74):
+    /// apart from the database, so that no backup carries it. If it cannot
+    /// be read the workspace opens all the same, without connecting with
+    /// GitHub.
+    pub fn github(&self) -> GitHubSettings {
+        let vault = vault_with_key_file(&self.folder.join("ceiba.key")).unwrap_or_else(|error| {
+            tracing::error!(error.message = %error, "the key of the tokens cannot be used");
+            Default::default()
+        });
+        GitHubSettings {
+            vault,
+            ..GitHubSettings::default()
+        }
     }
 
     pub fn backups(&self) -> PathBuf {

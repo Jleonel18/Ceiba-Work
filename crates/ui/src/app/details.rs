@@ -135,14 +135,25 @@ impl App {
         // too (E5-4, D54).
         let card_notice = page.board.card_move_notice.take();
         let tab = page.tab;
+        // What was said with the AI does not depend on the role (D76).
+        let ai = std::mem::take(&mut page.ai);
+        // Nor does how the timeline is looked at; its notice says why the
+        // role is asked for again (D77).
+        let timeline = std::mem::take(&mut page.timeline);
         *page = ProjectPage::new(project, tab);
+        page.ai = ai;
+        page.timeline = timeline;
         page.notice = notice;
         page.board.notice = board_notice;
         page.board.card_move_notice = card_notice;
         if page.manages() {
             page.dialog = dialog.filter(|dialog| matches!(dialog, ProjectDialog::Edit(_)));
         }
-        self.load_tab()
+        let mut commands = self.load_tab();
+        commands.extend(self.learn_github());
+        commands.extend(self.learn_ai());
+        commands.extend(self.learn_project_plugins());
+        commands
     }
 
     pub(super) fn project_deleted(

@@ -1,7 +1,7 @@
 //! The address bar: which route a path means, and back.
 
 use ceiba_ui::Route;
-use ceiba_ui::gateway::ProjectId;
+use ceiba_ui::gateway::{IssueId, ProjectId};
 
 pub fn route(path: &str) -> Route {
     let path = path.trim_end_matches('/');
@@ -12,6 +12,7 @@ pub fn route(path: &str) -> Route {
         "/password-reset" => return Route::PasswordReset,
         "/account" => return Route::Account,
         "/organization" => return Route::Organization,
+        "/plugins" => return Route::Plugins,
         _ => {}
     }
     let Some(rest) = path.strip_prefix("/projects/") else {
@@ -22,6 +23,18 @@ pub fn route(path: &str) -> Route {
         Some((id, "members")) if !id.is_empty() => Route::ProjectMembers(ProjectId(id.to_owned())),
         Some((id, "sprints")) if !id.is_empty() => Route::ProjectSprints(ProjectId(id.to_owned())),
         Some((id, "backlog")) if !id.is_empty() => Route::ProjectBacklog(ProjectId(id.to_owned())),
+        Some((id, "timeline")) if !id.is_empty() => {
+            Route::ProjectTimeline(ProjectId(id.to_owned()))
+        }
+        Some((id, "github")) if !id.is_empty() => Route::ProjectGitHub(ProjectId(id.to_owned())),
+        Some((id, "ai")) if !id.is_empty() => Route::ProjectAi(ProjectId(id.to_owned())),
+        Some((id, "plugins")) if !id.is_empty() => Route::ProjectPlugins(ProjectId(id.to_owned())),
+        Some((id, rest)) if !id.is_empty() => match rest.strip_prefix("issues/") {
+            Some(issue) if !issue.is_empty() && !issue.contains('/') => {
+                Route::Issue(ProjectId(id.to_owned()), IssueId(issue.to_owned()))
+            }
+            _ => Route::Projects,
+        },
         _ => Route::Projects,
     }
 }
@@ -34,11 +47,17 @@ pub fn path(route: &Route) -> String {
         Route::PasswordReset => "/password-reset".to_owned(),
         Route::Account => "/account".to_owned(),
         Route::Organization => "/organization".to_owned(),
+        Route::Plugins => "/plugins".to_owned(),
         Route::Projects => "/projects".to_owned(),
         Route::Project(project) => format!("/projects/{}", project.0),
         Route::ProjectMembers(project) => format!("/projects/{}/members", project.0),
         Route::ProjectSprints(project) => format!("/projects/{}/sprints", project.0),
         Route::ProjectBacklog(project) => format!("/projects/{}/backlog", project.0),
+        Route::ProjectTimeline(project) => format!("/projects/{}/timeline", project.0),
+        Route::ProjectGitHub(project) => format!("/projects/{}/github", project.0),
+        Route::ProjectAi(project) => format!("/projects/{}/ai", project.0),
+        Route::ProjectPlugins(project) => format!("/projects/{}/plugins", project.0),
+        Route::Issue(project, issue) => format!("/projects/{}/issues/{}", project.0, issue.0),
     }
 }
 
@@ -53,6 +72,13 @@ pub fn current_path() -> String {
 pub fn host() -> String {
     web_sys::window()
         .and_then(|window| window.location().hostname().ok())
+        .unwrap_or_default()
+}
+
+/// The origin the page is served from, such as `https://ceiba.example.com`.
+pub fn origin() -> String {
+    web_sys::window()
+        .and_then(|window| window.location().origin().ok())
         .unwrap_or_default()
 }
 
@@ -128,14 +154,26 @@ mod tests {
             project,
             Route::Account,
             Route::Organization,
+            Route::Plugins,
             Route::ProjectMembers(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
             Route::ProjectSprints(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
             Route::ProjectBacklog(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
+            Route::ProjectTimeline(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
+            Route::ProjectGitHub(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
+            Route::ProjectAi(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
+            Route::ProjectPlugins(ProjectId("0190f000-0000-7000-8000-000000000001".to_owned())),
+            Route::Issue(ProjectId("a".to_owned()), IssueId("b".to_owned())),
         ] {
             assert_eq!(super::route(&path(&route)), route);
         }
         assert_eq!(super::route("/"), Route::Projects);
-        assert_eq!(super::route("/projects/a/b"), Route::Projects);
+        for path in [
+            "/projects/a/b",
+            "/projects/a/issues",
+            "/projects/a/issues/b/c",
+        ] {
+            assert_eq!(super::route(path), Route::Projects);
+        }
     }
 
     #[test]

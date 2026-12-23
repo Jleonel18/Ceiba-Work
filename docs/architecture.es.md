@@ -73,11 +73,12 @@ dominio  <-  aplicación (casos de uso + puertos)  <-  adaptadores  <-  apps
 crates/
   kernel/                 bus de eventos, registro de plugins, puntos de extensión, tipos compartidos
   modules/
-    identity/             cuentas, organizaciones, sesiones, código de equipo, tokens de API
+    identity/             cuentas, organizaciones, sesiones, código de equipo, tokens personales
     projects/             proyectos, membresías, roles, plantillas, reglas del proyecto
     issues/               tareas, comentarios, tiempo, adjuntos, observadores, historial
     workflow/             estados, columnas del tablero, límites
     planning/             sprints, backlog, versiones, hoja de ruta
+    plugins/              para qué usa Ceiba la organización y los plugins que eligió (D71)
     search/               JQL, filtros guardados, vistas de lista, cambios en bloque, CSV
     insights/             actividad e informes
     automation/           reglas disparador-condición-acción
@@ -88,8 +89,11 @@ crates/
     security/             hash de contraseñas con Argon2id y aleatoriedad del sistema
     blobs-fs/             adjuntos en disco
     http/                 API REST + WebSocket
+    github-api/           cliente de la API GraphQL de GitHub (D74)
+    claude-api/           cliente de la API de Claude, para el plugin de IA (D76)
+    smtp/                 cliente SMTP para los correos (D75)
   plugins/
-    notifications/  github/  ai/  email/
+    notifications/  mcp/  github/  ai/  email/
   ui/                     interfaz compartida (WASM)
 apps/
   server/                 binario del servidor
@@ -131,7 +135,7 @@ Los plugins actúan a través de los mismos casos de uso que la interfaz, con un
 
 ### Instalación
 
-- **Fase 1 (ahora):** los plugins propios son crates compilados dentro del binario. «Instalar» es activarlos y ejecutar `install`; «desinstalar» es `uninstall` (purga de datos) y desactivarlos. Se instalan por servidor (quien opera el servidor, o el usuario en modo local) y se activan por proyecto (admin del proyecto).
+- **Fase 1 (ahora):** los plugins propios son crates compilados dentro del binario. «Instalar» es activarlos y ejecutar `install`; «desinstalar» es `uninstall` (purga de datos) y desactivarlos. Se instalan por servidor (quien opera el servidor, o el usuario en modo local) y se activan por proyecto (admin del proyecto). Hoy la organización elige los plugins que quiere, en el primer arranque o en la página «Plugins» (E11-4, D71), entre los que lleva el servidor (`CEIBA_PLUGINS`, E11-1), y puede borrar lo que guardó uno que apagó (E11-2, D79); el admin de cada proyecto apaga en él los que no necesita (E11-3, D80); el primero, los avisos, vive en `crates/plugins/notifications` y lo pide todo por su puerto `Core`, que `ceiba-integration` contesta con casos de uso (D72). El segundo, `crates/plugins/mcp`, conecta un asistente de IA por MCP y está hecho igual; no tiene datos ni eventos propios (D73). El tercero, `crates/plugins/github`, pregunta a GitHub cada pocos minutos y guarda su propia copia de lo que nombra cada tarea (D74). El cuarto, `crates/plugins/email`, envía por SMTP lo que no se leyó en la campana, que `notifications` ofrece a cualquier canal (D75). El quinto, `crates/plugins/ai`, pregunta a un modelo sobre un proyecto tal como lo ve la persona, y no puede cambiar nada (D76). El registro, el contrato común `Plugin` y el `install` esperan a que dos plugins repitan algo.
 - **Fase 2 (futuro):** carga dinámica de plugins de terceros como componentes WASM, con el mismo contrato. Por eso el contrato es serializable desde el primer día.
 
 ## Automatización (cómo funciona y por qué va en el núcleo)
@@ -179,12 +183,14 @@ Propias del modo local (SQLite):
 - Claves foráneas activadas y modo WAL, que resiste cortes de luz sin dejar la base a medias.
 - Un solo archivo de base por espacio de trabajo, con permisos solo para el usuario del sistema.
 - Copias diarias, una antes de cada actualización, y las que se guardan y restauran desde el menú, hechas con `VACUUM INTO`, no copiando el archivo mientras está abierto (D70).
-- Tokens y API keys en el llavero del sistema operativo, nunca en la base.
+- Tokens de los plugins cifrados en la base con la clave de `ceiba.key`, un archivo junto a ella que solo puede leer su usuario y que ninguna copia incluye (D74).
 
 Propias del servidor (PostgreSQL):
 
 - Conexión con usuario de mínimos privilegios y TLS cuando la base está en otra máquina (D60).
-- Secretos de plugins cifrados en reposo con una clave que vive fuera de la base.
+- Secretos de plugins cifrados en reposo con una clave que vive fuera de la base: `CEIBA_SECRET_KEY` (D74).
+- La clave del proveedor de IA se sella con `CEIBA_SECRET_KEY`, como los tokens de GitHub, y el modelo no recibe herramientas: no puede cambiar nada (D76).
+- Servidor de correo por TLS, con su contraseña solo en `CEIBA_SMTP_URL`, nunca en los registros (D75).
 - Copias diarias automáticas (`CEIBA_BACKUP_DIR`) y copia manual (`ceiba-server backup`) de la base, que hace el propio servidor y se restauran con `ceiba-server restore` (E13-4, D68). El almacén de adjuntos se les unirá cuando exista (E4-6).
 
 ### Actualizar y volver atrás
@@ -232,9 +238,9 @@ Mediciones de las partes 4 y 6 (macOS arm64): el binario `ceiba-desktop` en rele
 
 ## Inteligencia artificial
 
-El plugin de IA define un puerto `AiProvider` (completar texto, conversar con contexto del proyecto). Adaptadores:
+El plugin de IA define un puerto `AiProvider` (comprobar una clave, contestar con el proyecto a la vista; D76). Adaptadores:
 
-- **Ahora:** proveedor con la API key propia de cada organización (E14-2).
+- **Ahora:** proveedor con la API key propia de cada organización (E14-2): Claude, en `crates/adapters/claude-api`.
 - **Futuro:** servicio de IA gestionado por Ceiba (E14-6), que es la línea de negocio prevista. Será otro adaptador del mismo puerto; la facturación vive en ese servicio, no en el núcleo.
 
 El chat integrado (E14-4) consulta el proyecto con los permisos del usuario que pregunta. Los agentes externos (E14-5) entran por la API pública con el token de una cuenta de servicio, que es una cuenta normal con membresías y rol.
@@ -242,7 +248,7 @@ El chat integrado (E14-4) consulta el proyecto con los permisos del usuario que 
 ## Seguridad
 
 - Contraseñas con Argon2id. Sesiones opacas guardadas en el servidor (solo su hash), con 30 días de vigencia y revocables; cambiar la contraseña revoca las demás sesiones.
-- Tokens de API guardados como hash, con alcance limitado.
+- Tokens guardados como hash, con alcance limitado: hoy los personales, de una persona en una organización, que solo dejan ver o también cambiar (E1-12, D73).
 - Autorización en la capa de aplicación: cada caso de uso recibe el actor y la organización, y comprueba el rol del actor en ella (`OrganizationRole::allows`) antes de tocar el dominio.
 - Webhooks de GitHub verificados por firma HMAC y deduplicados por identificador de entrega.
 - El servidor se coloca detrás de un proxy que termina HTTPS: el de la plataforma, o Caddy en `deploy/docker-compose.yml` (E13-4, D68).

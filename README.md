@@ -42,6 +42,14 @@ The API is served at `http://127.0.0.1:8080/api/v1` (decision D27). Environment 
 | `CEIBA_LOG`                 | Level of the logs, overall and per module, as in `RUST_LOG`: `warn,ceiba_http=debug` (D64). Modules not named stay at the overall level, `info` if none is given. The desktop reads it too. | `info`           |
 | `CEIBA_LOG_FORMAT`          | Format of the logs: `text`, one line per event, or `json`, one JSON object per line for a log collector (D65). The desktop reads it too. | `text`           |
 | `CEIBA_METRICS_TOKEN`       | Token, at least 32 visible ASCII characters without spaces, that your monitoring tool sends as `Authorization: Bearer <token>` to read `/api/v1/metrics` (D65). A secret in the cloud. | no metrics       |
+| `CEIBA_PLUGINS`             | Plugins this server carries, separated by commas: `notifications`, `email`, `github`, `mcp` and `ai` (D79). `none` for none. Each organization chooses among them in «Plugins». | all of them |
+| `CEIBA_SECRET_KEY`          | Key, at least 32 characters (`openssl rand -base64 32`), that encrypts the GitHub tokens and the key of the AI in the database (D74, D76). Keep it apart from the backups and do not change it. A secret in the cloud. | neither GitHub nor the AI can be connected |
+| `CEIBA_GITHUB_SYNC_MINUTES` | How often GitHub is asked for each repository, from 1 to 1440 minutes. | `5` |
+| `CEIBA_GITHUB_API_URL`      | API of GitHub; for a GitHub Enterprise Server, `https://<host>/api`. | `https://api.github.com` |
+| `CEIBA_AI_API_URL`          | API of Claude, for the AI plugin (D76); only for a gateway of your own that speaks the same API. | `https://api.anthropic.com` |
+| `CEIBA_SMTP_URL`            | Mail server for the emails (D75): `smtps://user:password@host`, or `smtp://…` for `STARTTLS`. Special characters in the password go percent-encoded. A secret in the cloud. | no emails |
+| `CEIBA_MAIL_FROM`           | Who the emails come from: `Ceiba <avisos@example.com>`. Required with `CEIBA_SMTP_URL`. | none |
+| `CEIBA_PUBLIC_URL`          | Where people open Ceiba, for the links of the emails: `https://ceiba.example.com`. Required with `CEIBA_SMTP_URL`. | none |
 | `CEIBA_BACKUP_DIR`          | Folder where the server leaves a backup of its database every day (D68).                                           | no backups       |
 | `CEIBA_BACKUP_KEEP`         | How many daily backups are kept.                                                                                   | `7`              |
 
@@ -187,6 +195,53 @@ With Render, on a free instance ([`render.sh`](.github/deploy/render.sh)):
 Render ends HTTPS and restarts the service if it stops. A free instance has no disk that lasts, so do not count on `CEIBA_BACKUP_DIR` there: it needs a paid disk, or use the backups of the database's provider, or run `ceiba-server backup` from another machine.
 
 For two services (D59), set the repository variable `CEIBA_API_URL` to the API's origin: `cd.yml` then builds `ceiba-server` and `ceiba-web`, and Render needs a second service, its id in `RENDER_WEB_SERVICE_ID`, and subdomains of one domain of your own.
+
+## Connecting an AI assistant
+
+With the plugin «Connect to AI», your assistant reads, creates, edits, moves and comments on issues with your same permissions; it cannot delete anything (E14-7, D73). It needs the server, not the desktop.
+
+1. The owner or an admin ticks «Connect to AI» in «Plugins».
+2. In «My account» → «Connect to AI», create a token and choose whether it can only view or also change.
+3. Run in your terminal the command it shows, for Claude Code:
+
+   ```bash
+   claude mcp add --transport http ceiba https://ceiba.example.com/api/v1/mcp --header "Authorization: Bearer ceiba_…"
+   ```
+
+Any other assistant that lets you add an MCP server over HTTP with a header works with the same address and token. claude.ai on the web does not yet, because it asks for OAuth.
+
+The token acts as you: do not share it. It lasts a year, and stops working if you revoke it or change your password.
+
+## Connecting GitHub
+
+With the plugin «GitHub», each issue shows the branches, commits and pull requests that name it by its key, such as `APP-12` (E12-1 to E12-3, D74). It only reads: it changes nothing on GitHub. It works on the server and on the desktop.
+
+1. On a server, set `CEIBA_SECRET_KEY` and restart it. The desktop needs nothing.
+2. Tick «GitHub» in «Plugins».
+3. In the project, open the tab «GitHub», follow «Create a token on GitHub» and give the token access to the repository. For the repositories of an organization, choose it as the owner of the token.
+4. Write the repository as `owner/name`, paste the token and press «Connect».
+
+Ceiba asks GitHub every 5 minutes, or at once with «Sync now». When the token expires the tab says so: connect the repository again with a new one.
+
+## Sending emails
+
+With the plugin «Email», what someone has not read in the bell after 5 minutes reaches them by email, all together (E15-1 to E15-3, D75). Only on the server.
+
+1. Set `CEIBA_SMTP_URL`, `CEIBA_MAIL_FROM` and `CEIBA_PUBLIC_URL` with the details of your mail provider.
+2. Try it: `ceiba-server test-email you@example.com`. Then restart the server.
+3. Tick «Email» in «Plugins»; it brings «Notifications» with it.
+
+Each person decides in «My account» whether they get emails and in which language.
+
+## Asking the AI
+
+With the plugin «AI assistant», each project has a tab «Assistant» to ask about it, sum it up and look for ideas (E14-1 to E14-4, D76). On the server and on the desktop.
+
+1. On the server, set `CEIBA_SECRET_KEY` if it is not set yet: the key of the AI is stored encrypted with it.
+2. Tick «AI assistant» in «Plugins».
+3. Open the tab in any project, paste an API key from [Claude Platform](https://platform.claude.com/settings/keys) and choose the model. It serves the whole organization.
+
+When someone asks, the texts of that project are sent to Anthropic, and the cost goes to the account of the key: set a spending limit there.
 
 ## Backups of the desktop
 

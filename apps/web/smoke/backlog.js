@@ -11,7 +11,7 @@
 // opens the panel; that «Subir» and «Bajar» move a row one place, that the
 // button pressed from the keyboard keeps the focus while its row is drawn
 // again, and that the ends are `aria-disabled`; and on the phone, that the page never scrolls
-// sideways, the four tabs fit, the buttons are at least 44 × 44 px, a real
+// sideways, the tabs fit, the buttons are at least 44 × 44 px, a real
 // finger (CDP touch input) that holds a row drags it, and a quick swipe
 // lifts nothing.
 //
@@ -161,7 +161,7 @@ async function touchDrag(page, key, ty, { hold, swipe = false }) {
   await page.goto(`${BASE}/projects/${project}`);
   await page.waitForSelector('.kcol[data-status]', { timeout: 15000 });
   const tabs = await page.locator('.ptabs a').allInnerTexts();
-  check(same(tabs, ['Tablero', 'Backlog', 'Sprints', 'Miembros']), `the tabs: ${tabs}`);
+  check(same(tabs, ['Tablero', 'Backlog', 'Sprints', 'Cronograma', 'Miembros']), `the tabs: ${tabs}`);
   await page.getByRole('link', { name: 'Backlog' }).click();
   await page.waitForSelector('.backlog-section', { timeout: 15000 });
   await quiet(page);
@@ -283,7 +283,7 @@ async function touchDrag(page, key, ty, { hold, swipe = false }) {
   const wide = await small.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   check(!wide, 'phone: the page does not scroll sideways');
   const lastTab = await small.locator('.ptabs a').last().boundingBox();
-  check(lastTab && lastTab.x + lastTab.width <= 390, 'phone: the four tabs fit');
+  check(lastTab && lastTab.x + lastTab.width <= 390, 'phone: the tabs fit');
   const sizes = await small.$$eval('.backlog-order .btn', (buttons) => buttons.map((b) => { const r = b.getBoundingClientRect(); return [r.width, r.height]; }));
   check(sizes.length > 0 && sizes.every(([w, h]) => w >= 44 && h >= 44), `phone: «Subir» and «Bajar» are at least 44 × 44 px (${JSON.stringify(sizes[0])})`);
   await small.screenshot({ path: `${OUT}/backlog-phone.png`, fullPage: true });

@@ -13,15 +13,28 @@
 //! limits (D28), 500 internal.
 
 use axum::http::StatusCode;
+use ceiba_ai::application::ports::{ProviderError, StorageError as AiStorageError};
+use ceiba_ai::application::{
+    AskError, ConnectError as ConnectAiError, DisconnectError as DisconnectAiError,
+    ViewError as ViewAiError,
+};
+use ceiba_ai::domain::ConversationViolation;
+use ceiba_email::application::PreferenceError;
+use ceiba_github::application::ports::{GitHubError, StorageError as GitHubStorageError};
+use ceiba_github::application::{
+    ConnectError, DisconnectError, IssueGitHubError, ListError as ListRepositoriesError, SyncError,
+};
 use ceiba_identity::application::ports::{SecurityError, StorageError};
 use ceiba_identity::application::{
-    AuthenticateError, ChangePasswordError, CompletePasswordResetError, ExpelMemberError,
-    FoundOrganizationError, IssuePasswordResetError, ListMembersError, LogInError, LogOutError,
-    OpenLocalWorkspaceError, ReadmitMemberError, RegenerateTeamCodeError,
-    RegisterWithTeamCodeError, ViewTeamCodeError,
+    AuthenticateAccessTokenError, AuthenticateError, ChangePasswordError,
+    CompletePasswordResetError, CreateAccessTokenError, ExpelMemberError, FoundOrganizationError,
+    IssuePasswordResetError, ListMembersError, LogInError, LogOutError, OpenLocalWorkspaceError,
+    ReadmitMemberError, RegenerateTeamCodeError, RegisterWithTeamCodeError, RevokeAccessTokenError,
+    ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
-    EmailViolation, OrganizationNameViolation, PasswordPolicyViolation, UsernameViolation,
+    EmailViolation, InvalidAccessTokenName, OrganizationNameViolation, PasswordPolicyViolation,
+    UsernameViolation,
 };
 use ceiba_issues::application::ports::StorageError as IssueStorageError;
 use ceiba_issues::application::{
@@ -33,11 +46,19 @@ use ceiba_issues::domain::{
     CommentViolation, DateViolation, IssueViolation, LabelViolation, TitleViolation,
 };
 use ceiba_kernel::Timestamp;
+use ceiba_mcp::application::ServeError;
+use ceiba_notifications::application::BellError;
 use ceiba_planning::application::ports::StorageError as PlanningStorageError;
 use ceiba_planning::application::{
     CloseSprintError, CreateSprintError, EditSprintError, ListSprintsError, StartSprintError,
 };
 use ceiba_planning::domain::SprintViolation;
+use ceiba_plugins::application::ports::StorageError as PluginsStorageError;
+use ceiba_plugins::application::{
+    ChoosePluginsError, ErasePluginDataError, TurnProjectPluginError, ViewPluginsError,
+    ViewProjectPluginsError,
+};
+use ceiba_plugins::domain::SelectionViolation;
 use ceiba_projects::application::ports::{
     CodeGenerationError, StorageError as ProjectsStorageError,
 };
@@ -757,6 +778,13 @@ impl From<IssueViolation> for ApiError {
             IssueViolation::EpicWithSprint => unprocessable("epic_with_sprint"),
             IssueViolation::SubtaskWithSprint => unprocessable("subtask_with_sprint"),
             IssueViolation::SprintNotFound => sprint_not_found(),
+            // E4-9, D78.
+            IssueViolation::BlockedByItself => unprocessable("blocked_by_itself"),
+            IssueViolation::BlockerNotFound => {
+                Self::new(StatusCode::NOT_FOUND, "blocker_not_found")
+            }
+            IssueViolation::TooManyBlockers => unprocessable("too_many_blockers"),
+            IssueViolation::BlockedInCircle => unprocessable("blocked_in_circle"),
             IssueViolation::Label(LabelViolation::Empty) => unprocessable("label_empty"),
             IssueViolation::Label(LabelViolation::TooLong) => unprocessable("label_too_long"),
             IssueViolation::Label(LabelViolation::TooMany) => unprocessable("too_many_labels"),
@@ -940,6 +968,323 @@ impl From<ListIssuesError> for ApiError {
             ListIssuesError::NotAllowed => Self::not_allowed(),
             ListIssuesError::NotFound => project_not_found(),
             ListIssuesError::Storage(error) => error.into(),
+        }
+    }
+}
+
+pub(crate) fn unknown_use() -> ApiError {
+    unprocessable("workspace_use_unknown")
+}
+
+pub(crate) fn unknown_plugin() -> ApiError {
+    unprocessable("plugin_unknown")
+}
+
+/// The project is not connected with that repository (E12-1).
+pub(crate) fn repository_not_connected() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "github_repository_not_connected")
+}
+
+fn plugin_not_chosen() -> ApiError {
+    ApiError::new(StatusCode::FORBIDDEN, "plugin_not_chosen")
+}
+
+impl From<GitHubStorageError> for ApiError {
+    fn from(error: GitHubStorageError) -> Self {
+        Self::internal(format!("storage: {}", error.message))
+    }
+}
+
+impl From<ListRepositoriesError> for ApiError {
+    fn from(error: ListRepositoriesError) -> Self {
+        match error {
+            ListRepositoriesError::NotAllowed => Self::not_allowed(),
+            ListRepositoriesError::ProjectNotFound => project_not_found(),
+            ListRepositoriesError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ConnectError> for ApiError {
+    fn from(error: ConnectError) -> Self {
+        match error {
+            ConnectError::NotAllowed => Self::not_allowed(),
+            ConnectError::ProjectNotFound => project_not_found(),
+            ConnectError::PluginOff => plugin_not_chosen(),
+            ConnectError::InvalidName => unprocessable("github_name_invalid"),
+            ConnectError::InvalidToken => unprocessable("github_token_invalid"),
+            ConnectError::NoKey => conflict("github_no_secret_key"),
+            ConnectError::TooMany => conflict("github_too_many_repositories"),
+            ConnectError::GitHub(GitHubError::TokenRefused) => {
+                unprocessable("github_token_refused")
+            }
+            ConnectError::GitHub(GitHubError::RepositoryNotFound) => {
+                unprocessable("github_repository_not_found")
+            }
+            ConnectError::GitHub(GitHubError::RateLimited) => {
+                Self::new(StatusCode::BAD_GATEWAY, "github_rate_limited")
+            }
+            ConnectError::GitHub(GitHubError::Unreachable(detail)) => {
+                tracing::warn!(error.message = %detail, "GitHub did not answer");
+                Self::new(StatusCode::BAD_GATEWAY, "github_unreachable")
+            }
+            ConnectError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<DisconnectError> for ApiError {
+    fn from(error: DisconnectError) -> Self {
+        match error {
+            DisconnectError::NotAllowed => Self::not_allowed(),
+            DisconnectError::ProjectNotFound => project_not_found(),
+            DisconnectError::RepositoryNotFound => repository_not_connected(),
+            DisconnectError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<SyncError> for ApiError {
+    fn from(error: SyncError) -> Self {
+        match error {
+            SyncError::NotAllowed => Self::not_allowed(),
+            SyncError::ProjectNotFound => project_not_found(),
+            SyncError::RepositoryNotFound => repository_not_connected(),
+            SyncError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<IssueGitHubError> for ApiError {
+    fn from(error: IssueGitHubError) -> Self {
+        match error {
+            IssueGitHubError::IssueNotFound => issue_not_found(),
+            IssueGitHubError::Storage(error) => error.into(),
+        }
+    }
+}
+
+/// More notifications than a bell shows (E9-2).
+pub(crate) fn too_many_notifications() -> ApiError {
+    unprocessable("notifications_too_many")
+}
+
+impl From<BellError> for ApiError {
+    fn from(error: BellError) -> Self {
+        match error {
+            BellError::NotAllowed => Self::not_allowed(),
+            BellError::Storage(error) => Self::internal(format!("storage: {}", error.message)),
+        }
+    }
+}
+
+impl From<PreferenceError> for ApiError {
+    fn from(error: PreferenceError) -> Self {
+        match error {
+            PreferenceError::NotAllowed => Self::not_allowed(),
+            PreferenceError::Off => plugin_not_chosen(),
+            PreferenceError::Storage(error) => {
+                Self::internal(format!("storage: {}", error.message))
+            }
+        }
+    }
+}
+
+impl From<SelectionViolation> for ApiError {
+    fn from(violation: SelectionViolation) -> Self {
+        unprocessable(match violation {
+            SelectionViolation::Needs { .. } => "plugin_needs_another",
+            SelectionViolation::OnlyForTeams(_) => "plugin_only_for_teams",
+        })
+    }
+}
+
+impl From<PluginsStorageError> for ApiError {
+    fn from(error: PluginsStorageError) -> Self {
+        Self::internal(format!("storage: {}", error.message))
+    }
+}
+
+impl From<ViewPluginsError> for ApiError {
+    fn from(error: ViewPluginsError) -> Self {
+        match error {
+            ViewPluginsError::NotAllowed => Self::not_allowed(),
+            ViewPluginsError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ChoosePluginsError> for ApiError {
+    fn from(error: ChoosePluginsError) -> Self {
+        match error {
+            ChoosePluginsError::NotAllowed => Self::not_allowed(),
+            ChoosePluginsError::NotInstalled(_) => unprocessable("plugin_not_installed"),
+            ChoosePluginsError::ChangedMeanwhile => changed_meanwhile(),
+            ChoosePluginsError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ErasePluginDataError> for ApiError {
+    fn from(error: ErasePluginDataError) -> Self {
+        match error {
+            ErasePluginDataError::NotAllowed => Self::not_allowed(),
+            ErasePluginDataError::InUse => Self::new(StatusCode::CONFLICT, "plugin_in_use"),
+            ErasePluginDataError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ViewProjectPluginsError> for ApiError {
+    fn from(error: ViewProjectPluginsError) -> Self {
+        match error {
+            ViewProjectPluginsError::NotAllowed => Self::not_allowed(),
+            ViewProjectPluginsError::ProjectNotFound => project_not_found(),
+            ViewProjectPluginsError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<TurnProjectPluginError> for ApiError {
+    fn from(error: TurnProjectPluginError) -> Self {
+        match error {
+            TurnProjectPluginError::NotAllowed => Self::not_allowed(),
+            TurnProjectPluginError::ProjectNotFound => project_not_found(),
+            TurnProjectPluginError::NotPerProject => unprocessable("plugin_not_per_project"),
+            TurnProjectPluginError::NotChosen => plugin_not_chosen(),
+            TurnProjectPluginError::Storage(error) => error.into(),
+        }
+    }
+}
+
+pub(crate) fn unknown_access_level() -> ApiError {
+    unprocessable("access_level_unknown")
+}
+
+pub(crate) fn access_token_not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "access_token_not_found")
+}
+
+impl From<CreateAccessTokenError> for ApiError {
+    fn from(error: CreateAccessTokenError) -> Self {
+        match error {
+            CreateAccessTokenError::NotAllowed => Self::not_allowed(),
+            CreateAccessTokenError::Name(InvalidAccessTokenName) => {
+                unprocessable("access_token_name_invalid")
+            }
+            CreateAccessTokenError::Security(error) => error.into(),
+            CreateAccessTokenError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<RevokeAccessTokenError> for ApiError {
+    fn from(error: RevokeAccessTokenError) -> Self {
+        match error {
+            RevokeAccessTokenError::NotYourToken => access_token_not_found(),
+            RevokeAccessTokenError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<AuthenticateAccessTokenError> for ApiError {
+    fn from(error: AuthenticateAccessTokenError) -> Self {
+        match error {
+            AuthenticateAccessTokenError::InvalidToken => Self::invalid_access_token(),
+            AuthenticateAccessTokenError::Storage(error) => error.into(),
+        }
+    }
+}
+
+/// The organization does not use the MCP plugin (E14-7).
+impl From<ServeError> for ApiError {
+    fn from(error: ServeError) -> Self {
+        match error {
+            ServeError::NotChosen => plugin_not_chosen(),
+            ServeError::Storage(error) => Self::internal(format!("storage: {}", error.message)),
+        }
+    }
+}
+
+pub(crate) fn unknown_model() -> ApiError {
+    unprocessable("ai_model_unknown")
+}
+
+/// The turns of a conversation are not in order, or an idea in it is none.
+pub(crate) fn invalid_conversation() -> ApiError {
+    unprocessable("ai_conversation_invalid")
+}
+
+impl From<AiStorageError> for ApiError {
+    fn from(error: AiStorageError) -> Self {
+        Self::internal(format!("storage: {}", error.message))
+    }
+}
+
+impl From<ProviderError> for ApiError {
+    fn from(error: ProviderError) -> Self {
+        match error {
+            ProviderError::KeyRefused => unprocessable("ai_key_refused"),
+            ProviderError::NoCredit => conflict("ai_no_credit"),
+            ProviderError::RateLimited => Self::new(StatusCode::BAD_GATEWAY, "ai_rate_limited"),
+            ProviderError::Declined => unprocessable("ai_declined"),
+            ProviderError::Unavailable(detail) => {
+                tracing::warn!(error.message = %detail, "the AI provider did not answer");
+                Self::new(StatusCode::BAD_GATEWAY, "ai_unavailable")
+            }
+        }
+    }
+}
+
+impl From<ViewAiError> for ApiError {
+    fn from(error: ViewAiError) -> Self {
+        match error {
+            ViewAiError::NotAllowed => Self::not_allowed(),
+            ViewAiError::ProjectNotFound => project_not_found(),
+            ViewAiError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ConnectAiError> for ApiError {
+    fn from(error: ConnectAiError) -> Self {
+        match error {
+            ConnectAiError::NotAllowed => Self::not_allowed(),
+            ConnectAiError::PluginOff => plugin_not_chosen(),
+            ConnectAiError::InvalidKey => unprocessable("ai_key_invalid"),
+            ConnectAiError::NoVaultKey => conflict("ai_no_secret_key"),
+            ConnectAiError::KeyUnreadable => conflict("ai_key_unreadable"),
+            ConnectAiError::Provider(error) => error.into(),
+            ConnectAiError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<DisconnectAiError> for ApiError {
+    fn from(error: DisconnectAiError) -> Self {
+        match error {
+            DisconnectAiError::NotAllowed => Self::not_allowed(),
+            DisconnectAiError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<AskError> for ApiError {
+    fn from(error: AskError) -> Self {
+        match error {
+            AskError::ProjectNotFound => project_not_found(),
+            AskError::PluginOff => plugin_not_chosen(),
+            AskError::NotConnected => conflict("ai_not_connected"),
+            AskError::KeyUnreadable => conflict("ai_key_unreadable"),
+            AskError::Conversation(ConversationViolation::Empty) => {
+                unprocessable("ai_question_empty")
+            }
+            AskError::Conversation(ConversationViolation::TooLong) => {
+                unprocessable("ai_question_too_long")
+            }
+            AskError::Conversation(ConversationViolation::OutOfOrder) => invalid_conversation(),
+            AskError::Provider(error) => error.into(),
+            AskError::Storage(error) => error.into(),
         }
     }
 }

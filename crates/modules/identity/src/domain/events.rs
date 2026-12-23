@@ -1,5 +1,6 @@
 use ceiba_kernel::{Id, Timestamp};
 
+use super::access_token::{AccessLevel, AccessTokenId};
 use super::account::{AccountId, Username};
 use super::known_device::KnownDeviceId;
 use super::organization::{OrganizationId, OrganizationName};
@@ -111,6 +112,23 @@ pub enum IdentityEvent {
         account_id: AccountId,
         occurred_at: Timestamp,
     },
+    /// A person created a personal token (E1-12). Carries neither the token,
+    /// nor its hash, nor its name.
+    AccessTokenCreated {
+        event_id: Id,
+        token_id: AccessTokenId,
+        account_id: AccountId,
+        organization_id: OrganizationId,
+        access: AccessLevel,
+        expires_at: Timestamp,
+        occurred_at: Timestamp,
+    },
+    AccessTokenRevoked {
+        event_id: Id,
+        token_id: AccessTokenId,
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
     /// The account logged in with the right password from a device it had
     /// not used, which got a mark of known device (E1-11). Carries neither
     /// the mark nor its hash.
@@ -149,6 +167,8 @@ impl IdentityEvent {
             Self::SessionStarted { .. } => "SessionStarted",
             Self::SessionRenewed { .. } => "SessionRenewed",
             Self::SessionRevoked { .. } => "SessionRevoked",
+            Self::AccessTokenCreated { .. } => "AccessTokenCreated",
+            Self::AccessTokenRevoked { .. } => "AccessTokenRevoked",
             Self::KnownDeviceAdded { .. } => "KnownDeviceAdded",
             Self::KnownDeviceForgotten { .. } => "KnownDeviceForgotten",
         }
@@ -169,6 +189,8 @@ impl IdentityEvent {
             | Self::SessionStarted { event_id, .. }
             | Self::SessionRenewed { event_id, .. }
             | Self::SessionRevoked { event_id, .. }
+            | Self::AccessTokenCreated { event_id, .. }
+            | Self::AccessTokenRevoked { event_id, .. }
             | Self::KnownDeviceAdded { event_id, .. }
             | Self::KnownDeviceForgotten { event_id, .. } => *event_id,
         }
@@ -189,6 +211,8 @@ impl IdentityEvent {
             | Self::SessionStarted { account_id, .. }
             | Self::SessionRenewed { account_id, .. }
             | Self::SessionRevoked { account_id, .. }
+            | Self::AccessTokenCreated { account_id, .. }
+            | Self::AccessTokenRevoked { account_id, .. }
             | Self::KnownDeviceAdded { account_id, .. }
             | Self::KnownDeviceForgotten { account_id, .. } => *account_id,
         }
@@ -208,6 +232,8 @@ impl IdentityEvent {
             | Self::SessionStarted { occurred_at, .. }
             | Self::SessionRenewed { occurred_at, .. }
             | Self::SessionRevoked { occurred_at, .. }
+            | Self::AccessTokenCreated { occurred_at, .. }
+            | Self::AccessTokenRevoked { occurred_at, .. }
             | Self::KnownDeviceAdded { occurred_at, .. }
             | Self::KnownDeviceForgotten { occurred_at, .. } => *occurred_at,
         }
@@ -233,6 +259,9 @@ impl IdentityEvent {
             }
             | Self::PasswordResetIssued {
                 organization_id, ..
+            }
+            | Self::AccessTokenCreated {
+                organization_id, ..
             } => Some(*organization_id),
             // Listed one by one, so a new event has to say whether it has one.
             Self::AccountRegistered { .. }
@@ -241,6 +270,7 @@ impl IdentityEvent {
             | Self::SessionStarted { .. }
             | Self::SessionRenewed { .. }
             | Self::SessionRevoked { .. }
+            | Self::AccessTokenRevoked { .. }
             | Self::KnownDeviceAdded { .. }
             | Self::KnownDeviceForgotten { .. } => None,
         }

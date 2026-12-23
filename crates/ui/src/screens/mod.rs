@@ -1,12 +1,20 @@
 //! The state of each screen and dialog, without drawing anything.
 
 pub mod account;
+pub mod ai;
+pub mod assistant;
+pub mod bell;
 pub mod board;
 pub mod create;
+pub mod email;
 pub mod entry;
+pub mod github;
 pub mod join;
 pub mod login;
 pub mod organization;
+pub mod plugins;
 pub mod project;
+pub mod project_plugins;
 pub mod projects;
 pub mod sprints;
+pub mod timeline;

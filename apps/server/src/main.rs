@@ -1,7 +1,8 @@
 //! `ceiba-server`: reads the configuration from the environment, builds the
 //! runtime and runs the server, or, with `undo-migration <number>`, undoes
 //! the latest migration of its database, or, with `backup` and `restore`,
-//! keeps and brings back its data. Everything else lives in the
+//! keeps and brings back its data, or, with `test-email`, tries its mail
+//! server. Everything else lives in the
 //! library.
 
 use std::process::ExitCode;
@@ -71,6 +72,9 @@ fn main() -> ExitCode {
         }
         ceiba_server::Command::Restore(file) => {
             runtime.block_on(ceiba_server::restore(&config, &file))
+        }
+        ceiba_server::Command::TestEmail(address) => {
+            runtime.block_on(ceiba_server::test_email(&config, &address))
         }
     };
     match done {

@@ -1,6 +1,11 @@
 //! How a domain event is written to a row of `change_event`, shared by both
 //! engines.
 
+use ceiba_ai::domain::{AiConnected, AiDisconnected};
+use ceiba_github::domain::{
+    AccountId as GitHubAccountId, Repository, RepositoryConnected, RepositoryDisconnected,
+    RepositoryId,
+};
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_issues::domain::{
     AccountId, CommentId, IssueEvent, IssueField, IssueId, IssueKey, IssueNumber, IssueTitle,
@@ -8,6 +13,7 @@ use ceiba_issues::domain::{
 };
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_planning::domain::SprintEvent;
+use ceiba_plugins::domain::{PluginDataErased, PluginsChosen, ProjectPluginTurned};
 use ceiba_projects::domain::{ProjectDescription, ProjectEvent};
 use ceiba_workflow::domain::{Status, WorkflowEvent};
 use serde_json::json;
@@ -152,6 +158,31 @@ pub(crate) fn event_row(event: &IdentityEvent) -> EventRow {
             occurred_at: _,
         } => json!({
             "session_id": session_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+        }),
+        // Never the token nor its hash.
+        IdentityEvent::AccessTokenCreated {
+            token_id,
+            account_id,
+            organization_id,
+            access,
+            expires_at,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "token_id": token_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+            "organization_id": organization_id.as_id().to_string(),
+            "access": access.id(),
+            "expires_at": expires_at.to_string(),
+        }),
+        IdentityEvent::AccessTokenRevoked {
+            token_id,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "token_id": token_id.as_id().to_string(),
             "account_id": account_id.as_id().to_string(),
         }),
         // Never the device's mark nor its hash.
@@ -543,6 +574,118 @@ pub(crate) fn issue_event_row(event: &IssueEvent) -> EventRow {
     }
 }
 
+fn github_payload(repository: &Repository, id: RepositoryId, account: GitHubAccountId) -> String {
+    json!({
+        "organization_id": repository.organization_id.as_id().to_string(),
+        "project_id": repository.project_id.as_id().to_string(),
+        "repository_id": id.as_id().to_string(),
+        "name": repository.name.to_string(),
+        "account_id": account.as_id().to_string(),
+    })
+    .to_string()
+}
+
+/// Never the token, not even sealed. `id` is the one it is stored with.
+pub(crate) fn github_connected_event_row(
+    event: &RepositoryConnected,
+    id: RepositoryId,
+) -> EventRow {
+    EventRow {
+        id: event.event_id.to_string(),
+        kind: RepositoryConnected::NAME,
+        payload: github_payload(&event.repository, id, event.account_id),
+        occurred_at: event.occurred_at,
+    }
+}
+
+pub(crate) fn github_disconnected_event_row(event: &RepositoryDisconnected) -> EventRow {
+    EventRow {
+        id: event.event_id.to_string(),
+        kind: RepositoryDisconnected::NAME,
+        payload: github_payload(&event.repository, event.repository.id, event.account_id),
+        occurred_at: event.occurred_at,
+    }
+}
+
+/// Never the key, not even sealed.
+pub(crate) fn ai_connected_event_row(event: &AiConnected) -> EventRow {
+    let connection = &event.connection;
+    let payload = json!({
+        "organization_id": connection.organization_id.as_id().to_string(),
+        "model": connection.model.id(),
+        "account_id": connection.connected_by.as_id().to_string(),
+    });
+    EventRow {
+        id: event.event_id.to_string(),
+        kind: AiConnected::NAME,
+        payload: payload.to_string(),
+        occurred_at: connection.connected_at,
+    }
+}
+
+pub(crate) fn ai_disconnected_event_row(event: &AiDisconnected) -> EventRow {
+    let payload = json!({
+        "organization_id": event.organization_id.as_id().to_string(),
+        "account_id": event.account_id.as_id().to_string(),
+    });
+    EventRow {
+        id: event.event_id.to_string(),
+        kind: AiDisconnected::NAME,
+        payload: payload.to_string(),
+        occurred_at: event.occurred_at,
+    }
+}
+
+pub(crate) fn plugins_event_row(event: &PluginsChosen) -> EventRow {
+    let plugins: Vec<_> = event
+        .selection
+        .plugins()
+        .map(|plugin| plugin.id())
+        .collect();
+    let payload = json!({
+        "organization_id": event.organization_id.as_id().to_string(),
+        "use": event.selection.workspace_use().id(),
+        "plugins": plugins,
+        "account_id": event.account_id.as_id().to_string(),
+    });
+    EventRow {
+        id: event.event_id.to_string(),
+        kind: PluginsChosen::NAME,
+        payload: payload.to_string(),
+        occurred_at: event.occurred_at,
+    }
+}
+
+pub(crate) fn plugin_data_event_row(event: &PluginDataErased) -> EventRow {
+    let payload = json!({
+        "organization_id": event.organization_id.as_id().to_string(),
+        "plugin": event.plugin.id(),
+        "account_id": event.account_id.as_id().to_string(),
+    });
+    EventRow {
+        id: event.event_id.to_string(),
+        kind: PluginDataErased::NAME,
+        payload: payload.to_string(),
+        occurred_at: event.occurred_at,
+    }
+}
+
+pub(crate) fn project_plugin_event_row(event: &ProjectPluginTurned) -> EventRow {
+    let payload = json!({
+        "organization_id": event.organization_id.as_id().to_string(),
+        "project_id": event.project_id.as_id().to_string(),
+        "plugin": event.plugin.id(),
+        "on": event.on,
+        "account_id": event.account_id.as_id().to_string(),
+    });
+    EventRow {
+        id: event.event_id.to_string(),
+        kind: ProjectPluginTurned::NAME,
+        payload: payload.to_string(),
+        occurred_at: event.occurred_at,
+    }
+}
+
 /// A sprint's goal stays in its row, not in the event history (E6-1).
 pub(crate) fn sprint_event_row(event: &SprintEvent) -> EventRow {
     let payload = match event {
@@ -642,8 +785,8 @@ pub(crate) fn sprint_event_row(event: &SprintEvent) -> EventRow {
     }
 }
 
-/// Decodes the issue events that can appear in its history (D50). Other
-/// issue events are intentionally not history entries.
+/// Decodes the issue events that someone reads: those of the history (D50)
+/// and `IssueDeleted`, for the notifications (E9-1).
 pub(crate) fn decode_issue_event(
     kind: &str,
     event_id: &str,
@@ -676,6 +819,14 @@ pub(crate) fn decode_issue_event(
             text.parse()
                 .map_err(|_| issue_storage_error(format!("stored {what} {text:?} is not a UUID")))
         };
+    let number = || {
+        payload
+            .get("number")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|number| u32::try_from(number).ok())
+            .and_then(IssueNumber::new)
+            .ok_or_else(|| issue_storage_error("stored issue event number is invalid"))
+    };
     let event_id = id(event_id, "issue event id")?;
     let organization_id = OrganizationId::new(id(string("organization_id")?, "organization id")?);
     let project_id = ProjectId::new(id(string("project_id")?, "project id")?);
@@ -684,12 +835,7 @@ pub(crate) fn decode_issue_event(
 
     match kind {
         "IssueCreated" => {
-            let number = payload
-                .get("number")
-                .and_then(serde_json::Value::as_u64)
-                .and_then(|number| u32::try_from(number).ok())
-                .and_then(IssueNumber::new)
-                .ok_or_else(|| issue_storage_error("stored issue event number is invalid"))?;
+            let number = number()?;
             let key = string("key")?;
             let (project_key, key_number) = key.rsplit_once('-').ok_or_else(|| {
                 issue_storage_error(format!("stored issue event key {key:?} is invalid"))
@@ -752,6 +898,7 @@ pub(crate) fn decode_issue_event(
                 "start_date" => IssueField::StartDate,
                 "due_date" => IssueField::DueDate,
                 "sprint" => IssueField::Sprint,
+                "blocked_by" => IssueField::BlockedBy,
                 other => {
                     return Err(issue_storage_error(format!(
                         "stored issue field {other:?} is not known"
@@ -827,8 +974,25 @@ pub(crate) fn decode_issue_event(
             account_id,
             occurred_at,
         }),
+        "IssueDeleted" => {
+            let title = string("title")?;
+            Ok(IssueEvent::IssueDeleted {
+                event_id,
+                organization_id,
+                project_id,
+                issue_id,
+                number: number()?,
+                title: IssueTitle::new(title).map_err(|violation| {
+                    issue_storage_error(format!(
+                        "stored issue event title {title:?} is invalid: {violation:?}"
+                    ))
+                })?,
+                account_id,
+                occurred_at,
+            })
+        }
         other => Err(issue_storage_error(format!(
-            "stored issue event kind {other:?} is not part of history"
+            "stored issue event kind {other:?} is not read"
         ))),
     }
 }
@@ -1014,7 +1178,22 @@ mod tests {
         }
 
         #[test]
-        fn a_kind_outside_the_history_is_not_decoded() {
+        fn a_deletion_is_decoded_for_the_notifications() {
+            let event = IssueEvent::IssueDeleted {
+                event_id: new_id(),
+                organization_id: OrganizationId::new(new_id()),
+                project_id: ProjectId::new(new_id()),
+                issue_id: IssueId::new(new_id()),
+                number: IssueNumber::FIRST,
+                title: IssueTitle::new("Pagar").unwrap(),
+                account_id: AccountId::new(new_id()),
+                occurred_at: now(),
+            };
+            assert_eq!(round_trip(event.clone()), event);
+        }
+
+        #[test]
+        fn a_kind_nobody_reads_is_not_decoded() {
             let event = IssueEvent::IssueWatched {
                 event_id: new_id(),
                 organization_id: OrganizationId::new(new_id()),

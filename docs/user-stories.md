@@ -4,7 +4,7 @@ English · [Español](user-stories.es.md)
 
 Working copy of the user stories. This English file is a translation of the Spanish working copy, [user-stories.es.md](user-stories.es.md). **The source of truth is Notion** (in Spanish): the [Historias de Usuario](https://app.notion.com/p/4104345fddd98036971fda297db1437b) page, inside “Jira Open Source”. If the two differ, Notion wins: update this file in the same change in which you notice it.
 
-Last synced with Notion: December 16, 2026.
+Last synced with Notion: December 22, 2026.
 
 - Always cite the story ID (`E4-3`) in branches, commits, pull requests and scenarios.
 - The “Done” column marks the stories merged into `develop` with all their scenarios green.
@@ -33,6 +33,12 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S9 · What daily use needs** (D68): E2-3, E2-4 and E13-4 (done): change and delete a project, daily backups that can be restored, and HTTPS with a server that starts again by itself. The desktop has its own backups (D70).
 
+**S10 · Plugins, little by little** (D71): E11-4 (done): the questions to begin and the page «Plugins». E9-1 and E9-2 (done): the notifications plugin (D72); telling about attachments comes with them (E4-6). E1-12 and E14-7 (done): connecting an AI assistant over MCP, with personal tokens (D73). E12-1, E12-2 and E12-3 (done): the GitHub plugin (D74). E15-1, E15-2 and E15-3 (done): the email plugin (D75). E14-1 to E14-4 (done): the AI plugin (D76). Then the rest of the plugins, one by one.
+
+**S11 · The project in time** (D77): E7-3 (done): the timeline, a tab of the core that needs no plugin, with the epics, their issues and the sprints over the days. And E4-9 (done, D78): which issues block another, with arrows between their bars.
+
+**S12 · Managing the plugins** (D79): E11-1 and E11-2 (done): the plugins the server carries, and erasing what one that is off had stored. And E11-3 (done, D80): the plugins each project uses.
+
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
 ## Core
@@ -52,6 +58,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | E1-9  | —      | (Last of E1, once the public API exists) As the **organization's owner or an admin**, I want to create service accounts with API tokens so that agents and external applications can enter my organization with limited permissions. It belongs to the core because it is authentication; the agents and applications that use the token are plug-ins (E14-5, E16).                                        |      |
 | E1-10 | —      | As a **user**, I want to deactivate my own account across the whole server and be able to reactivate it with my username and password; if I am the owner of an organization, I first have to transfer ownership.                                                                                                                                                                                           |      |
 | E1-11 | S3     | As the **system**, I want to limit sign-in attempts —per account, with waits that grow after 5 failures in a row, and per source address— and how many passwords are checked at once, so that nobody guesses passwords by brute force or brings the server down; and so that someone who already signed in from a device can keep signing in from it even if someone fails on purpose with their username. | ✅   |
+| E1-12 | S10    | As a **member**, I want to create personal tokens that only let see or also change, and to revoke them, so that an application acts as me without my password.                                                                                                                                                                                                                                             | ✅  |
 
 ### E2 · Projects
 
@@ -86,6 +93,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | E4-6 | —            | As a **member**, I want to attach files and see a preview of images.                                                    |      |
 | E4-7 | S5           | As a **member**, I want to watch an issue and see its change history.                                                   | ✅   |
 | E4-8 | S4           | As a **member**, I want to delete an issue.                                                                             | ✅   |
+| E4-9 | S11          | As a **member**, I want to say which issues block another, and see it on the board and on the timeline.                 | ✅   |
 
 ### E5 · Workflow and board
 
@@ -112,7 +120,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | ---- | ------ | -------------------------------------------------------------------------- | ---- |
 | E7-1 | —      | As a **member**, I want to create, edit and release versions.              |      |
 | E7-2 | —      | As a **member**, I want release notes to be generated automatically.       |      |
-| E7-3 | —      | As a **member**, I want to see the epics on a roadmap with their progress. |      |
+| E7-3 | S11    | As a **member**, I want to see the epics on a roadmap with their progress. | ✅   |
 
 ### E8 · Search, lists and bulk data
 
@@ -130,8 +138,8 @@ They will be the first plugin, together with the least of E11 (D69).
 
 | ID   | Sprint | Story                                                                                                                                                       | Done |
 | ---- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| E9-1 | —      | As a **member**, I want a notification when I am assigned, mentioned or commented on, or when the status changes or something is attached on what I follow. |      |
-| E9-2 | —      | As a **user**, I want to see the bell with unread notifications and mark them as read.                                                                      |      |
+| E9-1 | S10    | As a **member**, I want a notification when I am assigned, mentioned or commented on, or when the status changes or something is attached on what I follow. | ✅   |
+| E9-2 | S10    | As a **user**, I want to see the bell with unread notifications and mark them as read.                                                                      | ✅   |
 
 ### E10 · Reports and activity
 
@@ -184,17 +192,18 @@ They will be the first plugin, together with the least of E11 (D69).
 
 | ID    | Sprint | Story                                                                                                                                                                                     | Done |
 | ----- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| E11-1 | —      | As **whoever runs the server** (or a user in local mode), I want to manage which plug-ins I will have installed on my system so that I don't install plug-ins I don't need and won't use. |      |
-| E11-2 | —      | As **whoever runs the server** (or a user in local mode), I want to be able to uninstall any plug-in if I no longer see it as necessary for the scope of use of the application.          |      |
-| E11-3 | —      | As a **project admin**, I want to enable and configure the installed plug-ins in my project.                                                                                              |      |
+| E11-1 | S12    | As **whoever runs the server** (or a user in local mode), I want to manage which plug-ins I will have installed on my system so that I don't install plug-ins I don't need and won't use. | ✅    |
+| E11-2 | S12    | As **whoever runs the server** (or a user in local mode), I want to be able to uninstall any plug-in if I no longer see it as necessary for the scope of use of the application.          | ✅    |
+| E11-3 | S12    | As a **project admin**, I want to enable and configure the installed plug-ins in my project.                                                                                              | ✅    |
+| E11-4 | S10    | As **whoever installs or deploys Ceiba**, I want it to ask me at the beginning whether it is for me or for my team and which plug-ins I want, and to be able to change it later, so that I only carry what I will use. | ✅    |
 
 ### E12 · GitHub integration
 
 | ID    | Sprint | Story                                                                                                                                  | Done |
 | ----- | ------ | -------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| E12-1 | —      | As a **project admin**, I want to connect and disconnect repositories.                                                                 |      |
-| E12-2 | —      | As a **member**, I want to see the branches, commits and PRs (with CI and approvals) linked to an issue by its key (`APP-12`).         |      |
-| E12-3 | —      | As the **system**, I want to sync with GitHub every N minutes.                                                                         |      |
+| E12-1 | S10    | As a **project admin**, I want to connect and disconnect repositories.                                                                 | ✅   |
+| E12-2 | S10    | As a **member**, I want to see the branches, commits and PRs (with CI and approvals) linked to an issue by its key (`APP-12`).         | ✅   |
+| E12-3 | S10    | As the **system**, I want to sync with GitHub every N minutes.                                                                         | ✅   |
 | E12-4 | —      | As the **system**, I want to receive signed webhooks and apply them.                                                                   |      |
 | E12-5 | —      | As a **member**, I want to use smart commits (`#done #comment #time`); `#done` moves the issue to the project's default “done” status. |      |
 | E12-6 | —      | As a **project admin**, I want automation rules of the form “PR merged → move to Done”, created with the automation engine (E17).      |      |
@@ -205,20 +214,21 @@ They will be the first plugin, together with the least of E11 (D69).
 
 | ID    | Sprint | Story                                                                                                                                                                    | Done |
 | ----- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---- |
-| E14-1 | —      | As a **member**, I want to use generative artificial intelligence to generate user stories more interactively.                                                           |      |
-| E14-2 | —      | As the **organization's owner or an admin**, I want to connect an artificial intelligence provider with my organization's API key to integrate it into our issue system. |      |
-| E14-3 | —      | As a **member**, I want the connected model to summarize projects and give ideas for generating user stories.                                                            |      |
-| E14-4 | —      | As a **member**, I want a chat built into the application, connected to the AI model, to ask questions about the project.                                                |      |
+| E14-1 | S10    | As a **member**, I want to use generative artificial intelligence to generate user stories more interactively.                                                           | ✅    |
+| E14-2 | S10    | As the **organization's owner or an admin**, I want to connect an artificial intelligence provider with my organization's API key to integrate it into our issue system. | ✅    |
+| E14-3 | S10    | As a **member**, I want the connected model to summarize projects and give ideas for generating user stories.                                                            | ✅    |
+| E14-4 | S10    | As a **member**, I want a chat built into the application, connected to the AI model, to ask questions about the project.                                                | ✅    |
 | E14-5 | —      | As an **external AI agent**, I want to sign in with a service account's token (E1-9) to have observability only of the assigned projects.                                |      |
 | E14-6 | —      | (Future) As the **organization's owner or an admin**, I want to subscribe to Ceiba's AI service instead of bringing our own API key.                                     |      |
+| E14-7 | S10    | As a **member**, I want to connect my AI assistant (such as Claude Code) over MCP so that it reads, creates, edits, moves and comments on issues with my permissions.    | ✅   |
 
 ### E15 · Email
 
 | ID    | Sprint | Story                                                                                                                                     | Done |
 | ----- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| E15-1 | —      | As **whoever runs the server**, I want to be able to connect an email service so I can notify users about the status of their activities. |      |
-| E15-2 | —      | As a **user**, I want to receive notifications of my activities in the program by email.                                                  |      |
-| E15-3 | —      | As a **user**, I want to be able to opt out of email notifications, because I don't see them as necessary for working in the application. |      |
+| E15-1 | S10    | As **whoever runs the server**, I want to be able to connect an email service so I can notify users about the status of their activities. | ✅    |
+| E15-2 | S10    | As a **user**, I want to receive notifications of my activities in the program by email.                                                  | ✅    |
+| E15-3 | S10    | As a **user**, I want to be able to opt out of email notifications, because I don't see them as necessary for working in the application. | ✅    |
 
 ### E16 · Future plug-ins
 

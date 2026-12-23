@@ -5,14 +5,20 @@
 //! stops the server at startup with a clear message: a value the HTTP
 //! adapter would ignore or misread is never accepted silently.
 
-use ceiba_wiring::DEFAULT_BACKUP_KEEP;
 use std::fmt;
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use axum::http::HeaderName;
+use ceiba_claude_api::ClaudeApi;
+use ceiba_github_api::GitHubApi;
 use ceiba_http::MetricsToken;
+use ceiba_plugins::domain::{InstalledPlugins, Plugin};
+use ceiba_security::SecretVault;
+use ceiba_smtp::{InvalidMailSettings, SmtpMailer};
+use ceiba_wiring::{DEFAULT_BACKUP_KEEP, DEFAULT_GITHUB_SYNC, GitHubSettings};
 
 pub const DATABASE_URL: &str = "CEIBA_DATABASE_URL";
 pub const LISTEN: &str = "CEIBA_LISTEN";
@@ -24,6 +30,15 @@ pub const WEB_DIR: &str = "CEIBA_WEB_DIR";
 pub const METRICS_TOKEN: &str = "CEIBA_METRICS_TOKEN";
 pub const BACKUP_DIR: &str = "CEIBA_BACKUP_DIR";
 pub const BACKUP_KEEP: &str = "CEIBA_BACKUP_KEEP";
+pub const SECRET_KEY: &str = "CEIBA_SECRET_KEY";
+pub const PLUGINS: &str = "CEIBA_PLUGINS";
+pub const AI_API_URL: &str = "CEIBA_AI_API_URL";
+pub const GITHUB_API_URL: &str = "CEIBA_GITHUB_API_URL";
+pub const GITHUB_SYNC_MINUTES: &str = "CEIBA_GITHUB_SYNC_MINUTES";
+
+pub const SMTP_URL: &str = "CEIBA_SMTP_URL";
+pub const MAIL_FROM: &str = "CEIBA_MAIL_FROM";
+pub const PUBLIC_URL: &str = "CEIBA_PUBLIC_URL";
 
 /// Where the server listens when `CEIBA_LISTEN` is not set: only this
 /// machine, so a fresh install is not exposed before its operator decides.
@@ -47,8 +62,19 @@ impl fmt::Debug for DatabaseUrl {
     }
 }
 
+/// How the email plugin sends (E15-1, D75).
+#[derive(Debug, Clone)]
+pub struct MailConfig {
+    /// `CEIBA_SMTP_URL`, which may hold a password and is never shown, and
+    /// `CEIBA_MAIL_FROM`.
+    pub mailer: SmtpMailer,
+    /// `CEIBA_PUBLIC_URL`: where people open Ceiba, for the links of the
+    /// emails. Without a final slash.
+    pub public_url: String,
+}
+
 /// What the operator decides about the server.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ServerConfig {
     /// `CEIBA_DATABASE_URL`, required: a `postgres://` or `postgresql://` URL.
     pub database_url: DatabaseUrl,
@@ -79,6 +105,19 @@ pub struct ServerConfig {
     pub backup_dir: Option<PathBuf>,
     /// `CEIBA_BACKUP_KEEP`: how many daily backups are kept.
     pub backup_keep: NonZeroUsize,
+    /// The plugins of this installation (E11-1, D79): `CEIBA_PLUGINS`.
+    /// Unset, all of them.
+    pub plugins: InstalledPlugins,
+    /// The GitHub plugin (E12, D74): `CEIBA_SECRET_KEY`, which seals the
+    /// tokens and is never shown; `CEIBA_GITHUB_API_URL`, for an Enterprise
+    /// Server; and `CEIBA_GITHUB_SYNC_MINUTES`.
+    pub github: GitHubSettings,
+    /// Where the AI plugin asks (E14, D76): `CEIBA_AI_API_URL`, for a
+    /// gateway that speaks like the API of Claude.
+    pub ai: ClaudeApi,
+    /// The email plugin (E15, D75). `None` without `CEIBA_SMTP_URL`: no
+    /// email is sent.
+    pub mail: Option<MailConfig>,
 }
 
 /// A variable of the environment that stops the server at startup.
@@ -100,6 +139,22 @@ pub enum ConfigError {
     InvalidClientIpHeader(String),
     InvalidMaxPasswordChecks(String),
     InvalidBackupKeep(String),
+    UnknownPlugin(String),
+    /// The first needs the second, which is not in the list.
+    PluginNeeds(&'static str, &'static str),
+    /// The key is too short. The value is not kept because it is a secret.
+    WeakSecretKey,
+    InvalidAiApiUrl(String),
+    InvalidGitHubApiUrl(String),
+    InvalidGitHubSyncMinutes(String),
+    /// The value is not kept: it may hold a password.
+    InvalidSmtpUrl,
+    /// The same: the password would travel in the clear.
+    PasswordInTheClear,
+    MissingMailFrom,
+    InvalidMailFrom(String),
+    MissingPublicUrl,
+    InvalidPublicUrl(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -145,11 +200,95 @@ impl fmt::Display for ConfigError {
                 formatter,
                 "{BACKUP_KEEP} must be a positive whole number, not {value:?}"
             ),
+            Self::UnknownPlugin(value) => {
+                let known = Plugin::ALL.map(Plugin::id).join(",");
+                write!(
+                    formatter,
+                    "{PLUGINS} must list plugins of Ceiba separated by commas ({known}), \
+                     or be {NO_PLUGINS}, not {value:?}"
+                )
+            }
+            Self::PluginNeeds(plugin, needed) => write!(
+                formatter,
+                "{PLUGINS} has {plugin}, which needs {needed}: add it"
+            ),
+            Self::WeakSecretKey => write!(
+                formatter,
+                "{SECRET_KEY} must contain at least 32 characters, from a random source \
+                 (openssl rand -base64 32)"
+            ),
+            Self::InvalidAiApiUrl(value) => write!(
+                formatter,
+                "{AI_API_URL} must be the address of the API of Claude or of a gateway to it, \
+                 such as https://ai.example.com, not {value:?}"
+            ),
+            Self::InvalidGitHubApiUrl(value) => write!(
+                formatter,
+                "{GITHUB_API_URL} must be the address of the API of GitHub, such as \
+                 https://github.example.com/api, not {value:?}"
+            ),
+            Self::InvalidGitHubSyncMinutes(value) => write!(
+                formatter,
+                "{GITHUB_SYNC_MINUTES} must be a whole number of minutes from 1 to 1440, \
+                 not {value:?}"
+            ),
+            Self::InvalidSmtpUrl => write!(
+                formatter,
+                "{SMTP_URL} must be smtps://user:password@host or \
+                 smtp://user:password@host:587, with what is not a letter or a number \
+                 of the user and the password written with % (@ is %40)"
+            ),
+            Self::PasswordInTheClear => write!(
+                formatter,
+                "{SMTP_URL} cannot have a user and a password with ?tls=none: they \
+                 would travel unencrypted"
+            ),
+            Self::MissingMailFrom => write!(
+                formatter,
+                "{MAIL_FROM} is required with {SMTP_URL}: who the emails are from, \
+                 such as Ceiba <ceiba@example.com>"
+            ),
+            Self::InvalidMailFrom(value) => write!(
+                formatter,
+                "{MAIL_FROM} must be an email address, such as \
+                 Ceiba <ceiba@example.com>, not {value:?}"
+            ),
+            Self::MissingPublicUrl => write!(
+                formatter,
+                "{PUBLIC_URL} is required with {SMTP_URL}: where people open Ceiba, \
+                 for the links of the emails, such as https://ceiba.example.com"
+            ),
+            Self::InvalidPublicUrl(value) => write!(
+                formatter,
+                "{PUBLIC_URL} must be where people open Ceiba, such as \
+                 https://ceiba.example.com (scheme, host and optional port, with no \
+                 path), not {value:?}"
+            ),
         }
     }
 }
 
 impl std::error::Error for ConfigError {}
+
+/// What `CEIBA_PLUGINS` says for none, since the empty text is unset.
+const NO_PLUGINS: &str = "none";
+
+/// The plugins of a list such as `notifications,github`, or of `none`.
+fn plugins_from(list: &str) -> Result<InstalledPlugins, ConfigError> {
+    let mut plugins = Vec::new();
+    if list.trim() != NO_PLUGINS {
+        let names = list.split(',').map(str::trim);
+        for name in names.filter(|name| !name.is_empty()) {
+            let plugin = Plugin::from_id(name);
+            plugins.push(plugin.ok_or_else(|| ConfigError::UnknownPlugin(name.to_owned()))?);
+        }
+        if plugins.is_empty() {
+            return Err(ConfigError::UnknownPlugin(list.to_owned()));
+        }
+    }
+    InstalledPlugins::only(plugins)
+        .map_err(|missing| ConfigError::PluginNeeds(missing.plugin.id(), missing.needed.id()))
+}
 
 /// Whether `text` is a serialized origin (RFC 6454): `http` or `https`, a
 /// host and an optional port, and nothing else. A browser sends exactly
@@ -243,6 +382,11 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         },
     };
 
+    let plugins = match var(PLUGINS) {
+        None => InstalledPlugins::default(),
+        Some(list) => plugins_from(&list)?,
+    };
+
     let max_password_checks = match var(MAX_PASSWORD_CHECKS) {
         None => None,
         Some(value) => match value.parse::<NonZeroUsize>() {
@@ -262,6 +406,52 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         .map(|value| MetricsToken::new(value).map_err(|_| ConfigError::InvalidMetricsToken))
         .transpose()?;
 
+    let github = GitHubSettings {
+        api: match var(GITHUB_API_URL) {
+            None => GitHubApi::default(),
+            Some(value) => {
+                GitHubApi::at(&value).map_err(|_| ConfigError::InvalidGitHubApiUrl(value))?
+            }
+        },
+        vault: match var(SECRET_KEY) {
+            None => SecretVault::default(),
+            Some(value) => SecretVault::with_key(&value).map_err(|_| ConfigError::WeakSecretKey)?,
+        },
+        every: match var(GITHUB_SYNC_MINUTES) {
+            None => DEFAULT_GITHUB_SYNC,
+            Some(value) => match value.parse::<u64>() {
+                Ok(minutes @ 1..=1440) => Duration::from_secs(minutes * 60),
+                _ => return Err(ConfigError::InvalidGitHubSyncMinutes(value)),
+            },
+        },
+    };
+
+    let ai = match var(AI_API_URL) {
+        None => ClaudeApi::default(),
+        Some(value) => ClaudeApi::at(&value).map_err(|_| ConfigError::InvalidAiApiUrl(value))?,
+    };
+
+    let mail = match var(SMTP_URL) {
+        None => None,
+        Some(url) => {
+            let from = var(MAIL_FROM).ok_or(ConfigError::MissingMailFrom)?;
+            let public_url = var(PUBLIC_URL).ok_or(ConfigError::MissingPublicUrl)?;
+            let origin = public_url.strip_suffix('/').unwrap_or(&public_url);
+            if !is_origin(origin) {
+                return Err(ConfigError::InvalidPublicUrl(public_url));
+            }
+            let mailer = SmtpMailer::new(&url, &from).map_err(|error| match error {
+                InvalidMailSettings::Url => ConfigError::InvalidSmtpUrl,
+                InvalidMailSettings::PasswordInTheClear => ConfigError::PasswordInTheClear,
+                InvalidMailSettings::From => ConfigError::InvalidMailFrom(from),
+            })?;
+            Some(MailConfig {
+                mailer,
+                public_url: origin.to_owned(),
+            })
+        }
+    };
+
     Ok(ServerConfig {
         database_url: DatabaseUrl(database_url),
         listen,
@@ -274,6 +464,10 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         web_dir: var(WEB_DIR).map(PathBuf::from),
         backup_dir: var(BACKUP_DIR).map(PathBuf::from),
         backup_keep,
+        plugins,
+        github,
+        ai,
+        mail,
     })
 }
 
@@ -282,6 +476,8 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use std::collections::HashMap;
+
+    use ceiba_github::application::ports::TokenVault as _;
 
     use super::*;
 
@@ -317,6 +513,34 @@ mod tests {
     }
 
     #[test]
+    fn the_plugins_are_all_or_those_listed() {
+        let plugins = |list| {
+            with_url(&[(PLUGINS, list)])
+                .map(|config| config.plugins.iter().map(Plugin::id).collect::<Vec<_>>())
+        };
+        let all = ["notifications", "email", "github", "mcp", "ai"];
+        assert_eq!(plugins(""), Ok(all.to_vec()));
+        assert_eq!(plugins("none"), Ok(Vec::new()));
+        assert_eq!(
+            plugins(" github, notifications,"),
+            Ok(vec!["notifications", "github"])
+        );
+        // A list of nothing is a mistake, not an installation without plugins.
+        for wrong in ["slack", "github,none", ",", " "] {
+            let error = plugins(wrong).unwrap_err();
+            assert!(matches!(error, ConfigError::UnknownPlugin(_)), "{wrong:?}");
+            assert!(
+                error
+                    .to_string()
+                    .contains("notifications,email,github,mcp,ai")
+            );
+        }
+        let error = plugins("email").unwrap_err();
+        assert_eq!(error, ConfigError::PluginNeeds("email", "notifications"));
+        assert!(error.to_string().contains(PLUGINS));
+    }
+
+    #[test]
     fn the_daily_backups_have_a_directory_and_a_number_to_keep() {
         let config = with_url(&[(BACKUP_DIR, "/backups"), (BACKUP_KEEP, "30")]).unwrap();
         assert_eq!(config.backup_dir, Some(PathBuf::from("/backups")));
@@ -329,6 +553,85 @@ mod tests {
     }
 
     #[test]
+    fn github_has_a_key_never_shown_an_address_and_a_pace() {
+        let config = with_url(&[]).unwrap();
+        assert!(!config.github.vault.has_key());
+        assert_eq!(config.github.every, Duration::from_secs(300));
+
+        let key = "clave-de-prueba-0123456789abcdef";
+        let config = with_url(&[
+            (SECRET_KEY, key),
+            (GITHUB_API_URL, "https://github.example.com/api"),
+            (GITHUB_SYNC_MINUTES, "30"),
+        ])
+        .unwrap();
+        assert!(config.github.vault.has_key());
+        assert_eq!(config.github.every, Duration::from_secs(1800));
+        let shown = format!("{config:?}");
+        assert!(shown.contains("https://github.example.com/api/graphql"));
+        assert!(!shown.contains(key));
+
+        let error = with_url(&[(SECRET_KEY, &key[1..])]).unwrap_err();
+        assert_eq!(error, ConfigError::WeakSecretKey);
+        assert!(error.to_string().contains(SECRET_KEY));
+        assert!(!error.to_string().contains(&key[1..]));
+        let error = with_url(&[(GITHUB_API_URL, "github.example.com")]).unwrap_err();
+        assert!(error.to_string().contains(GITHUB_API_URL));
+        for value in ["0", "1441", "5m"] {
+            let error = with_url(&[(GITHUB_SYNC_MINUTES, value)]).unwrap_err();
+            assert_eq!(
+                error,
+                ConfigError::InvalidGitHubSyncMinutes(value.to_owned())
+            );
+            assert!(error.to_string().contains(GITHUB_SYNC_MINUTES));
+        }
+    }
+
+    #[test]
+    fn ai_asks_claude_unless_told_where() {
+        let shown = format!("{:?}", with_url(&[]).unwrap().ai);
+        assert!(shown.contains("https://api.anthropic.com"));
+        let config = with_url(&[(AI_API_URL, "http://localhost:9000/")]).unwrap();
+        assert!(format!("{:?}", config.ai).contains("\"http://localhost:9000\""));
+        let error = with_url(&[(AI_API_URL, "ai.example.com")]).unwrap_err();
+        assert!(error.to_string().contains(AI_API_URL));
+    }
+
+    #[test]
+    fn email_needs_who_it_is_from_and_where_ceiba_is_and_never_shows_the_password() {
+        assert!(with_url(&[]).unwrap().mail.is_none());
+        // Without a mail server the others mean nothing yet.
+        assert!(with_url(&[(MAIL_FROM, "x")]).unwrap().mail.is_none());
+
+        let smtp = (SMTP_URL, "smtps://ceiba:clave-secreta@mail.example.com");
+        let from = (MAIL_FROM, "Ceiba <ceiba@example.com>");
+        let public = (PUBLIC_URL, "https://ceiba.example.com/");
+        let config = with_url(&[smtp, from, public]).unwrap();
+        assert!(!format!("{config:?}").contains("clave-secreta"));
+        assert_eq!(config.mail.unwrap().public_url, "https://ceiba.example.com");
+
+        let error = |pairs: &[(&str, &str)]| with_url(pairs).unwrap_err();
+        assert_eq!(error(&[smtp, public]), ConfigError::MissingMailFrom);
+        assert_eq!(error(&[smtp, from]), ConfigError::MissingPublicUrl);
+        let refused = error(&[smtp, (MAIL_FROM, "Ceiba"), public]);
+        assert_eq!(refused, ConfigError::InvalidMailFrom("Ceiba".to_owned()));
+        let refused = error(&[smtp, from, (PUBLIC_URL, "https://example.com/ceiba")]);
+        assert!(refused.to_string().contains(PUBLIC_URL));
+        for (url, expected) in [
+            (
+                "smtp://ceiba:clave-secreta@mail?tls=none",
+                ConfigError::PasswordInTheClear,
+            ),
+            ("ceiba:clave-secreta@mail", ConfigError::InvalidSmtpUrl),
+        ] {
+            let refused = error(&[(SMTP_URL, url), from, public]);
+            assert_eq!(refused, expected);
+            assert!(refused.to_string().contains(SMTP_URL));
+            assert!(!refused.to_string().contains("clave-secreta"));
+        }
+    }
+
+    #[test]
     fn the_web_interface_is_optional() {
         let config = with_url(&[(WEB_DIR, "/srv/ceiba/web")]).unwrap();
         assert_eq!(config.web_dir, Some(PathBuf::from("/srv/ceiba/web")));
@@ -337,10 +640,10 @@ mod tests {
 
     #[test]
     fn the_database_url_is_required() {
-        assert_eq!(parse(&[]), Err(ConfigError::MissingDatabaseUrl));
+        assert_eq!(parse(&[]).err(), Some(ConfigError::MissingDatabaseUrl));
         assert_eq!(
-            parse(&[(DATABASE_URL, "")]),
-            Err(ConfigError::MissingDatabaseUrl)
+            parse(&[(DATABASE_URL, "")]).err(),
+            Some(ConfigError::MissingDatabaseUrl)
         );
     }
 
@@ -393,8 +696,8 @@ mod tests {
     fn listen_refuses_what_is_not_a_socket_address() {
         for value in ["localhost:8080", "8080", "127.0.0.1", "127.0.0.1:99999"] {
             assert_eq!(
-                with_url(&[(LISTEN, value)]),
-                Err(ConfigError::InvalidListen(value.to_owned()))
+                with_url(&[(LISTEN, value)]).err(),
+                Some(ConfigError::InvalidListen(value.to_owned()))
             );
         }
     }
@@ -410,8 +713,8 @@ mod tests {
     fn insecure_cookies_refuses_anything_else() {
         for value in ["true", "yes", "2", " 1"] {
             assert_eq!(
-                with_url(&[(INSECURE_COOKIES, value)]),
-                Err(ConfigError::InvalidInsecureCookies(value.to_owned()))
+                with_url(&[(INSECURE_COOKIES, value)]).err(),
+                Some(ConfigError::InvalidInsecureCookies(value.to_owned()))
             );
         }
     }
@@ -448,8 +751,8 @@ mod tests {
             "null",
         ] {
             assert_eq!(
-                with_url(&[(ALLOWED_ORIGINS, &format!("http://localhost:3000, {value}"))]),
-                Err(ConfigError::InvalidAllowedOrigin(value.to_owned())),
+                with_url(&[(ALLOWED_ORIGINS, &format!("http://localhost:3000, {value}"))]).err(),
+                Some(ConfigError::InvalidAllowedOrigin(value.to_owned())),
                 "{value:?} is not an origin"
             );
         }
@@ -475,8 +778,8 @@ mod tests {
     fn client_ip_header_refuses_an_invalid_header_name() {
         for value in ["X Forwarded For", "X-Forwarded-For:", "Ñ"] {
             assert_eq!(
-                with_url(&[(CLIENT_IP_HEADER, value)]),
-                Err(ConfigError::InvalidClientIpHeader(value.to_owned()))
+                with_url(&[(CLIENT_IP_HEADER, value)]).err(),
+                Some(ConfigError::InvalidClientIpHeader(value.to_owned()))
             );
         }
     }
@@ -491,8 +794,8 @@ mod tests {
     fn max_password_checks_refuses_zero_and_garbage() {
         for value in ["0", "-1", "four", "1.5"] {
             assert_eq!(
-                with_url(&[(MAX_PASSWORD_CHECKS, value)]),
-                Err(ConfigError::InvalidMaxPasswordChecks(value.to_owned()))
+                with_url(&[(MAX_PASSWORD_CHECKS, value)]).err(),
+                Some(ConfigError::InvalidMaxPasswordChecks(value.to_owned()))
             );
         }
     }

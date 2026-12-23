@@ -10,12 +10,16 @@ use crate::gateway::{
     Sprint, SprintState,
 };
 use crate::screens::account::Loadable;
+use crate::screens::ai::AiTab;
 use crate::screens::board::Board;
 use crate::screens::create::{KeyError, NameError};
+use crate::screens::github::GitHubTab;
 use crate::screens::organization::CopyTarget;
+use crate::screens::project_plugins::ProjectPluginsTab;
 use crate::screens::sprints::{
     SprintCloseConfirmation, SprintForm, SprintStartConfirmation, SprintStartNotice,
 };
+use crate::screens::timeline::{Day, Plan, Timeline, TimelineLink, TimelineRow};
 
 /// A section of the backlog view (E6-4, D57): a sprint, active or planned,
 /// or the backlog, with its rows in order.
@@ -210,8 +214,16 @@ pub enum ProjectTab {
     Board,
     /// The backlog view (E6-4, D57).
     Backlog,
+    /// The issues in time (E7-3, D77).
+    Timeline,
     Sprints,
     Members,
+    /// Its repositories of GitHub (E12-1), only for its admins.
+    GitHub,
+    /// The conversation with the AI (E14-4).
+    Ai,
+    /// The plugins it uses (E11-3), only for its admins.
+    Plugins,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,6 +254,10 @@ pub struct ProjectPage {
     /// The project asked for again, to learn one's own role after a change
     /// of it whose answer did not come.
     pub(crate) refreshing: Option<Ticket>,
+    pub(crate) github: GitHubTab,
+    pub(crate) ai: AiTab,
+    pub(crate) plugins: ProjectPluginsTab,
+    pub(crate) timeline: Timeline,
 }
 
 impl ProjectPage {
@@ -267,6 +283,10 @@ impl ProjectPage {
             notice: None,
             saving: None,
             refreshing: None,
+            github: GitHubTab::default(),
+            ai: AiTab::default(),
+            plugins: ProjectPluginsTab::default(),
+            timeline: Timeline::default(),
         }
     }
 
@@ -276,6 +296,36 @@ impl ProjectPage {
 
     pub fn tab(&self) -> ProjectTab {
         self.tab
+    }
+
+    pub fn github(&self) -> &GitHubTab {
+        &self.github
+    }
+
+    /// Whether there is a tab «GitHub»: for who manages the project, if the
+    /// project uses the plugin or it is the one on screen.
+    pub fn shows_github(&self) -> bool {
+        self.manages() && (self.github.is_on() || self.tab == ProjectTab::GitHub)
+    }
+
+    pub fn ai(&self) -> &AiTab {
+        &self.ai
+    }
+
+    /// Whether there is a tab «Asistente»: for whoever sees the project, if
+    /// the project uses the plugin or it is the one on screen.
+    pub fn shows_ai(&self) -> bool {
+        self.ai.is_on() || self.tab == ProjectTab::Ai
+    }
+
+    pub fn plugins(&self) -> &ProjectPluginsTab {
+        &self.plugins
+    }
+
+    /// Whether there is a tab «Plugins»: for who manages the project, if the
+    /// organization uses any or it is the one on screen.
+    pub fn shows_plugins(&self) -> bool {
+        self.manages() && (!self.plugins.list().is_empty() || self.tab == ProjectTab::Plugins)
     }
 
     pub fn board(&self) -> &Board {
@@ -405,7 +455,7 @@ impl ProjectPage {
         let Some(panel) = self.board.panel() else {
             return false;
         };
-        self.tab != ProjectTab::Backlog
+        self.panel_orders_in_column()
             && self.writes()
             && self.board.may_move_cards()
             && !panel.is_busy()
@@ -465,9 +515,45 @@ impl ProjectPage {
     }
 
     /// Whether the panel offers «Subir» and «Bajar» in its column: on the
-    /// board, not in the backlog view (E6-4, D57).
+    /// board, not in the backlog view (E6-4, D57) nor in the timeline.
     pub fn panel_orders_in_column(&self) -> bool {
-        self.tab != ProjectTab::Backlog
+        self.tab == ProjectTab::Board
+    }
+
+    pub fn timeline(&self) -> &Timeline {
+        &self.timeline
+    }
+
+    /// The issues in time (E7-3, D77). `None` until both the issues and
+    /// the sprints are read: a sprint gives dates to its issues.
+    fn plan(&self) -> Option<Plan<'_>> {
+        let Loadable::Loaded(sprints) = &self.sprints else {
+            return None;
+        };
+        matches!(self.board.issues, Loadable::Loaded(_))
+            .then(|| Plan::new(&self.board, sprints, &self.timeline))
+    }
+
+    /// The rows of the timeline, from top to bottom.
+    pub fn timeline_rows(&self) -> Option<Vec<TimelineRow>> {
+        self.plan().map(|plan| plan.rows())
+    }
+
+    /// What must be done before what, among the bars shown (E4-9, D78).
+    pub fn timeline_links(&self) -> Option<Vec<TimelineLink>> {
+        self.plan().map(|plan| plan.links())
+    }
+
+    /// The first and last day the timeline shows, if today is `today`.
+    pub fn timeline_days(&self, today: Day) -> Option<(Day, Day)> {
+        self.plan().map(|plan| plan.days(today))
+    }
+
+    /// Whether a bar of the timeline may be moved: whoever writes, one
+    /// change at a time and not while an issue is being moved, which would
+    /// change the revision the dates are saved from.
+    pub fn can_move_bars(&self) -> bool {
+        self.writes() && self.timeline.change.is_none() && !self.board.is_moving_an_issue()
     }
 
     /// Members and admins manage planning; read-only members only view it.
