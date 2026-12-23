@@ -138,6 +138,8 @@ pub struct AssistantTexts {
     pub creating: &'static str,
     pub created: Notice,
     pub command_help: &'static str,
+    /// Around the command that removes the earlier connection.
+    pub replace_help: Around,
     pub copy_command: &'static str,
     pub others: &'static str,
     pub address: &'static str,
@@ -1508,6 +1510,10 @@ static SPANISH: Texts = Texts {
             detail: "Cópialo ahora: no se volverá a mostrar. Quien lo tenga entra como tú; no lo compartas.",
         },
         command_help: "En Claude Code, ejecuta esto en la terminal:",
+        replace_help: (
+            "Si ya lo habías conectado desde esa carpeta, ejecuta antes ",
+            " para que use el token nuevo.",
+        ),
         copy_command: "Copiar comando",
         others: "En otro asistente, añade un servidor MCP por HTTP con estos datos:",
         address: "Dirección",
@@ -2698,6 +2704,10 @@ static ENGLISH: Texts = Texts {
             detail: "Copy it now: it won't be shown again. Whoever has it gets in as you, so don't share it.",
         },
         command_help: "In Claude Code, run this in the terminal:",
+        replace_help: (
+            "If you had already connected it from that folder, first run ",
+            " so that it uses the new token.",
+        ),
         copy_command: "Copy command",
         others: "In another assistant, add an MCP server over HTTP with these details:",
         address: "Address",

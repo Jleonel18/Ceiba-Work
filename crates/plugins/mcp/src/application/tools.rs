@@ -1,5 +1,8 @@
 //! What an assistant can do. Nothing deletes.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
 use ceiba_kernel::Id;
 use serde_json::{Map, Value, json};
 
@@ -12,6 +15,11 @@ const SHOWN: usize = 50;
 const MOST_SHOWN: usize = 200;
 /// The latest comments shown with an issue.
 const COMMENTS_SHOWN: usize = 50;
+
+const TYPES: [&str; 5] = ["epic", "story", "task", "bug", "subtask"];
+/// The types the backlog leaves out (D57).
+const NOT_IN_BACKLOG: [&str; 2] = ["epic", "subtask"];
+const SPRINT: &str = "The name of a planned or active sprint, or its id if two have the same name; null for the backlog";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tool {
@@ -74,8 +82,8 @@ impl Tool {
                  descriptions. With no filter, all of them."
             }
             Self::ViewIssue => {
-                "Shows everything about an issue: its description, its subtasks or children and \
-                 its latest comments."
+                "Shows everything about an issue: its description, its subtasks or children, its \
+                 latest comments and its revision, which edit_issue may need."
             }
             Self::CreateIssue => {
                 "Creates an issue in the first status of the project. To set its assignee, \
@@ -83,7 +91,8 @@ impl Tool {
             }
             Self::EditIssue => {
                 "Changes the fields given of an issue and leaves the rest as they are; null \
-                 empties one. To change its status, use move_issue."
+                 empties one. To change its description or its labels, view it first and give its \
+                 revision. To change its status, use move_issue."
             }
             Self::MoveIssue => "Moves an issue to another status of its project.",
             Self::CommentOnIssue => "Writes a comment on an issue.",
@@ -96,7 +105,6 @@ impl Tool {
             json!({ "type": "string", "description": "The key of the project, such as SHOP" });
         let issue =
             json!({ "type": "string", "description": "The key of the issue, such as SHOP-12" });
-        let types = json!(["epic", "story", "task", "bug", "subtask"]);
         match self {
             Self::ListProjects => (json!({}), &[]),
             Self::ViewProject => (json!({ "project": project }), &["project"]),
@@ -106,8 +114,8 @@ impl Tool {
                     "text": { "type": "string", "description": "Text in the key, the title or the description, whatever the case" },
                     "status": { "type": "string", "description": "The name of a status" },
                     "assignee": { "type": ["string", "null"], "description": "A username, or null for the issues of nobody" },
-                    "type": { "type": "string", "enum": types },
-                    "sprint": { "type": ["string", "null"], "description": "The name of a planned or active sprint, or null for the backlog" },
+                    "type": { "type": "string", "enum": TYPES },
+                    "sprint": { "type": ["string", "null"], "description": SPRINT },
                     "limit": { "type": "integer", "minimum": 1, "maximum": MOST_SHOWN, "description": "50 if it is not given" },
                 }),
                 &["project"],
@@ -117,7 +125,7 @@ impl Tool {
                 json!({
                     "project": project,
                     "title": { "type": "string" },
-                    "type": { "type": "string", "enum": types, "description": "task if it is not given" },
+                    "type": { "type": "string", "enum": TYPES, "description": "task if it is not given" },
                     "description": { "type": "string", "description": "In Markdown" },
                     "parent": { "type": "string", "description": "The key of the epic it belongs to or, for a subtask, of its issue" },
                 }),
@@ -126,6 +134,7 @@ impl Tool {
             Self::EditIssue => (
                 json!({
                     "issue": issue,
+                    "revision": { "type": "integer", "minimum": 1, "description": "The revision that view_issue or create_issue gave. Needed with description or labels; if the issue changed since, nothing is saved" },
                     "title": { "type": "string" },
                     "description": { "type": ["string", "null"], "description": "In Markdown. It replaces the whole description" },
                     "parent": { "type": ["string", "null"], "description": "The key of another issue" },
@@ -135,7 +144,7 @@ impl Tool {
                     "labels": { "type": "array", "items": { "type": "string" }, "description": "All the labels it will have" },
                     "start_date": { "type": ["string", "null"], "description": "YYYY-MM-DD" },
                     "due_date": { "type": ["string", "null"], "description": "YYYY-MM-DD" },
-                    "sprint": { "type": ["string", "null"], "description": "The name of a planned or active sprint, or null for the backlog" },
+                    "sprint": { "type": ["string", "null"], "description": SPRINT },
                     "blocked_by": { "type": "array", "items": { "type": "string" }, "description": "The keys of all the issues that must be done before it; an empty list for none" },
                 }),
                 &["issue"],
@@ -170,7 +179,8 @@ impl Tool {
             },
             "annotations": {
                 "readOnlyHint": !self.changes(),
-                "destructiveHint": false,
+                // It replaces and empties what was there.
+                "destructiveHint": self == Self::EditIssue,
                 "openWorldHint": false,
             },
         })
@@ -216,7 +226,29 @@ fn member_named<'a>(project: &'a Project, name: &str) -> Result<&'a Member, Core
 }
 
 fn sprint_named<'a>(project: &'a Project, name: &str) -> Result<&'a Sprint, CoreError> {
-    named(&project.sprints, name, "open sprint", |sprint| &sprint.name)
+    let sprints = &project.sprints;
+    if let Some(sprint) = sprints.iter().find(|one| one.id.to_string() == name.trim()) {
+        return Ok(sprint);
+    }
+    let found = named(sprints, name, "open sprint", |sprint| &sprint.name)?;
+    // Names can be repeated: none is chosen for the assistant.
+    let repeated: Vec<_> = sprints
+        .iter()
+        .filter(|one| one.name == found.name || found.name != name && same(&one.name, &found.name))
+        .map(|one| {
+            let start = one.start_date.as_deref().unwrap_or("no start date");
+            format!("{} ({}, {start})", one.id, one.state)
+        })
+        .collect();
+    if repeated.len() > 1 {
+        return refused(format!(
+            "There are {} open sprints called {}. Give the id of one instead: {}.",
+            repeated.len(),
+            found.name,
+            repeated.join(", ")
+        ));
+    }
+    Ok(found)
 }
 
 fn key(project: &Project, number: u32) -> String {
@@ -234,13 +266,12 @@ fn split_key(text: &str) -> Result<(&str, u32), CoreError> {
     }
 }
 
+/// The usernames of the people some issues name.
+type People = HashMap<Id, Option<String>>;
+
 /// What an issue is, in a list.
-fn brief(project: &Project, issues: &[Issue], issue: &Issue) -> Value {
-    let member = |id: Id| {
-        let mut members = project.members.iter();
-        let found = members.find(|member| member.id == id);
-        found.map(|member| member.username.as_str())
-    };
+fn brief(project: &Project, people: &People, issues: &[Issue], issue: &Issue) -> Value {
+    let username = |id: Id| people.get(&id).and_then(Option::as_deref);
     let status = project
         .statuses
         .iter()
@@ -253,6 +284,8 @@ fn brief(project: &Project, issues: &[Issue], issue: &Issue) -> Value {
         .sprint
         .and_then(|id| project.sprints.iter().find(|sprint| sprint.id == id))
         .map(|sprint| sprint.name.as_str());
+    // The project only has its open ones.
+    let in_closed_sprint = issue.sprint.is_some() && sprint.is_none();
     let blocked_by: Vec<_> = issue
         .blocked_by
         .iter()
@@ -265,14 +298,15 @@ fn brief(project: &Project, issues: &[Issue], issue: &Issue) -> Value {
         "title": issue.title,
         "status": status.map(|status| status.name.as_str()),
         "parent": parent,
-        "assignee": issue.assignee.and_then(member),
-        "reporter": member(issue.reporter),
+        "assignee": issue.assignee.and_then(username),
+        "reporter": username(issue.reporter),
         "priority": issue.priority,
         "points": issue.points,
         "labels": issue.labels,
         "start_date": issue.start_date,
         "due_date": issue.due_date,
         "sprint": sprint,
+        "in_closed_sprint": in_closed_sprint,
         "blocked_by": blocked_by,
         "updated_at": issue.updated_at,
     })
@@ -352,6 +386,29 @@ where
         self.open(key.trim()).await
     }
 
+    /// Who the issues name. Whoever left the project is still their assignee
+    /// or their reporter.
+    async fn people(
+        &self,
+        project: &Project,
+        issues: impl IntoIterator<Item = &Issue>,
+    ) -> Result<People, CoreError> {
+        let members = project.members.iter();
+        let mut people: People = members
+            .map(|member| (member.id, Some(member.username.clone())))
+            .collect();
+        let named: Vec<_> = issues
+            .into_iter()
+            .flat_map(|issue| issue.assignee.into_iter().chain([issue.reporter]))
+            .collect();
+        for id in named {
+            if let Entry::Vacant(unknown) = people.entry(id) {
+                unknown.insert(self.core.username(id).await?);
+            }
+        }
+        Ok(people)
+    }
+
     async fn view_project(&self, arguments: Arguments<'_>) -> Result<Value, CoreError> {
         let project = self.project(arguments).await?;
         let statuses: Vec<_> = project
@@ -369,6 +426,7 @@ where
             .iter()
             .map(|sprint| {
                 json!({
+                    "id": sprint.id.to_string(),
                     "name": sprint.name,
                     "state": sprint.state,
                     "goal": sprint.goal,
@@ -391,7 +449,10 @@ where
         let text = arguments
             .maybe_text("text")?
             .map(|text| text.to_lowercase());
-        let issue_type = arguments.maybe_text("type")?;
+        let issue_type = arguments
+            .maybe_text("type")?
+            .map(|name| named(&TYPES, &name, "type", |known| known).copied())
+            .transpose()?;
         let status = arguments.maybe_text("status")?;
         let assignee = arguments.clearable_text("assignee")?;
         let sprint = arguments.clearable_text("sprint")?;
@@ -430,17 +491,14 @@ where
             .filter(|issue| status.is_none_or(|status| issue.status == status))
             .filter(|issue| assignee.is_none_or(|assignee| issue.assignee == assignee))
             .filter(|issue| sprint.is_none_or(|sprint| issue.sprint == sprint))
-            .filter(|issue| {
-                issue_type
-                    .as_ref()
-                    .is_none_or(|issue_type| issue.issue_type == issue_type)
-            })
+            .filter(|issue| sprint != Some(None) || !NOT_IN_BACKLOG.contains(&issue.issue_type))
+            .filter(|issue| issue_type.is_none_or(|known| issue.issue_type == known))
             .filter(|issue| has_text(issue))
             .collect();
-        let shown: Vec<_> = found
-            .iter()
-            .take(limit)
-            .map(|issue| brief(&project, &issues, issue))
+        let shown = found.iter().take(limit).copied();
+        let people = self.people(&project, shown.clone()).await?;
+        let shown: Vec<_> = shown
+            .map(|issue| brief(&project, &people, &issues, issue))
             .collect();
         Ok(json!({ "found": found.len(), "issues": shown }))
     }
@@ -461,11 +519,23 @@ where
         Ok((project, issues, issue))
     }
 
-    /// Another issue of the project, named by its key.
-    fn other(project: &Project, issues: &[Issue], text: &str) -> Result<Id, CoreError> {
+    /// Another issue of the project, named by its key, also with one the
+    /// project had before (E2-4).
+    async fn other(
+        &self,
+        project: &Project,
+        issues: &[Issue],
+        text: &str,
+    ) -> Result<Id, CoreError> {
         let (of, number) = split_key(text)?;
+        let is_of_project = same(of, &project.key)
+            || match self.core.project(self.caller, of).await {
+                Ok(other) => other.id == project.id,
+                Err(CoreError::Refused(_)) => false,
+                Err(error) => return Err(error),
+            };
         let mut issues = issues.iter();
-        match issues.find(|issue| same(of, &project.key) && issue.number == number) {
+        match issues.find(|issue| is_of_project && issue.number == number) {
             Some(other) => Ok(other.id),
             None => refused(format!("There is no issue {text} in {}.", project.key)),
         }
@@ -485,18 +555,21 @@ where
                 })
             })
             .collect();
-        let children: Vec<_> = issues
-            .iter()
-            .filter(|other| other.parent == Some(issue.id))
-            .map(|child| brief(&project, &issues, child))
+        let children = issues.iter().filter(|other| other.parent == Some(issue.id));
+        let people = self
+            .people(&project, children.clone().chain([&issue]))
+            .await?;
+        let children: Vec<_> = children
+            .map(|child| brief(&project, &people, &issues, child))
             .collect();
         let blocks: Vec<_> = issues
             .iter()
             .filter(|other| other.blocked_by.contains(&issue.id))
             .map(|other| key(&project, other.number))
             .collect();
-        let mut shown = brief(&project, &issues, &issue);
+        let mut shown = brief(&project, &people, &issues, &issue);
         if let Some(shown) = shown.as_object_mut() {
+            shown.insert("revision".to_owned(), json!(issue.revision));
             shown.insert("description".to_owned(), json!(issue.description));
             shown.insert("created_at".to_owned(), json!(issue.created_at));
             shown.insert("blocks".to_owned(), json!(blocks));
@@ -518,7 +591,7 @@ where
             None => None,
             Some(parent) => {
                 issues = self.core.issues(self.caller, &project).await?;
-                Some(Self::other(&project, &issues, &parent)?)
+                Some(self.other(&project, &issues, &parent).await?)
             }
         };
         let new = NewIssue {
@@ -528,14 +601,34 @@ where
             parent,
         };
         let created = self.core.create(self.caller, &project, new).await?;
-        Ok(brief(&project, &issues, &created))
+        let people = self.people(&project, [&created]).await?;
+        let mut shown = brief(&project, &people, &issues, &created);
+        if let Some(shown) = shown.as_object_mut() {
+            shown.insert("revision".to_owned(), json!(created.revision));
+        }
+        Ok(shown)
     }
 
     async fn edit_issue(&self, arguments: Arguments<'_>) -> Result<Value, CoreError> {
-        if arguments.0.keys().all(|key| key == "issue") && arguments.0.contains_key("issue") {
+        let given = |name: &str| arguments.0.contains_key(name);
+        let mut fields = arguments.0.keys();
+        if fields.all(|key| key == "issue" || key == "revision") && given("issue") {
             return refused("Nothing to change: give at least one field besides issue.");
         }
+        let revision = arguments.number("revision")?;
+        if revision.is_none() && (given("description") || given("labels")) {
+            return refused(
+                "revision is missing: description and labels replace what is there. View the \
+                 issue and give its revision.",
+            );
+        }
         let (project, issues, mut issue) = self.issue(arguments).await?;
+        if revision.is_some_and(|read| u64::try_from(read) != Ok(issue.revision)) {
+            return refused(
+                "The issue changed since that revision and nothing was saved. View it again and \
+                 start from what it says now.",
+            );
+        }
         if let Some(title) = arguments.maybe_text("title")? {
             issue.title = title;
         }
@@ -543,9 +636,10 @@ where
             issue.description = description;
         }
         if let Some(parent) = arguments.clearable_text("parent")? {
-            issue.parent = parent
-                .map(|parent| Self::other(&project, &issues, &parent))
-                .transpose()?;
+            issue.parent = match parent {
+                None => None,
+                Some(parent) => Some(self.other(&project, &issues, &parent).await?),
+            };
         }
         if let Some(assignee) = arguments.clearable_text("assignee")? {
             issue.assignee = assignee
@@ -573,13 +667,15 @@ where
                 .transpose()?;
         }
         if let Some(blockers) = arguments.texts("blocked_by")? {
-            issue.blocked_by = blockers
-                .iter()
-                .map(|blocker| Self::other(&project, &issues, blocker))
-                .collect::<Result<_, _>>()?;
+            issue.blocked_by.clear();
+            for blocker in &blockers {
+                let blocker = self.other(&project, &issues, blocker).await?;
+                issue.blocked_by.push(blocker);
+            }
         }
         let edited = self.core.edit(self.caller, &project, issue).await?;
-        Ok(brief(&project, &issues, &edited))
+        let people = self.people(&project, [&edited]).await?;
+        Ok(brief(&project, &people, &issues, &edited))
     }
 
     async fn move_issue(&self, arguments: Arguments<'_>) -> Result<Value, CoreError> {
@@ -590,7 +686,8 @@ where
             .core
             .move_to(self.caller, &project, &issue, status)
             .await?;
-        Ok(brief(&project, &issues, &moved))
+        let people = self.people(&project, [&moved]).await?;
+        Ok(brief(&project, &people, &issues, &moved))
     }
 
     async fn comment_on_issue(&self, arguments: Arguments<'_>) -> Result<Value, CoreError> {

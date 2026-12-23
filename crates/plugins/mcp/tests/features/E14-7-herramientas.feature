@@ -35,7 +35,33 @@ Característica: Las herramientas del asistente
       | {"project": "TIE", "assignee": "luis"}          | TIE-2        |
       | {"project": "TIE", "assignee": null}            | TIE-1        |
       | {"project": "TIE", "type": "bug"}               |              |
+      | {"project": "TIE", "type": "Task"}              | TIE-1, TIE-2 |
       | {"project": "TIE", "limit": 1}                  | TIE-1        |
+
+  Escenario: El backlog no trae épicas ni subtareas
+    Dado la tarea 3 "Validar" en "Por hacer" de tipo "subtask"
+    Y la tarea 4 "Pagos" en "Por hacer" de tipo "epic"
+    Cuando el asistente usa "search_issues" con {"project": "TIE", "sprint": null}
+    Entonces encuentra las tareas "TIE-1, TIE-2"
+
+  Escenario: Lo que está en un sprint cerrado no parece del backlog
+    Dado que la tarea 1 está en un sprint ya cerrado
+    Cuando el asistente usa "view_issue" con {"issue": "TIE-1"}
+    Entonces la respuesta contiene '"in_closed_sprint":true'
+    Cuando el asistente usa "view_issue" con {"issue": "TIE-2"}
+    Entonces la respuesta contiene '"in_closed_sprint":false'
+
+  Escenario: Dos sprints con el mismo nombre no se confunden
+    Dado que el proyecto tiene dos sprints abiertos llamados "Sprint 5"
+    Cuando el asistente usa "edit_issue" con {"issue": "TIE-1", "sprint": "Sprint 5"}
+    Entonces la herramienta falla y explica "There are 2 open sprints called Sprint 5"
+    Cuando el asistente pone la tarea 1 en el segundo sprint por su identificador
+    Entonces la tarea 1 está en el segundo sprint
+
+  Escenario: Se sabe quién tenía una tarea aunque ya no esté en el proyecto
+    Dado que la tarea 1 está asignada a "marta", que ya no está en el proyecto
+    Cuando el asistente usa "view_issue" con {"issue": "TIE-1"}
+    Entonces la respuesta contiene '"assignee":"marta"'
 
   Escenario: Lee una tarea con sus comentarios
     Dado que "luis" comentó en la tarea 1 "Falta probar en móvil"
@@ -54,12 +80,29 @@ Característica: Las herramientas del asistente
     Y la respuesta contiene "TIE-3"
 
   Escenario: Al editar cambia solo lo que se le dice
-    Cuando el asistente usa "edit_issue" con {"issue": "TIE-2", "priority": "high", "labels": ["web"]}
+    Cuando el asistente usa "edit_issue" con {"issue": "TIE-2", "revision": 2, "priority": "high", "labels": ["web"]}
     Entonces la tarea 2 tiene la prioridad "high"
     Y la tarea 2 está asignada a "luis"
     Cuando el asistente usa "edit_issue" con {"issue": "TIE-2", "assignee": null}
     Entonces la tarea 2 no está asignada
     Y la tarea 2 tiene la prioridad "high"
+
+  Escenario: No pisa lo que otra persona cambió después de leer la tarea
+    Cuando el asistente usa "view_issue" con {"issue": "TIE-1"}
+    Entonces la respuesta contiene '"revision":1'
+    Dado que otra persona cambia la descripción de la tarea 1 a "Solo con Visa"
+    Cuando el asistente usa "edit_issue" con {"issue": "TIE-1", "revision": 1, "description": "Con cualquiera"}
+    Entonces la herramienta falla y explica "changed since that revision"
+    Y la tarea 1 tiene la descripción "Solo con Visa"
+
+  Escenario: Avisa de que editar puede reemplazar lo que había
+    Entonces solo la herramienta "edit_issue" se anuncia como destructiva
+
+  @E2-4
+  Escenario: La clave anterior del proyecto también vale para la tarea madre
+    Dado que el proyecto tuvo antes la clave "PC"
+    Cuando el asistente usa "create_issue" con {"project": "PC", "title": "Validar", "type": "subtask", "parent": "PC-1"}
+    Entonces la respuesta contiene '"parent":"TIE-1"'
 
   @E4-9
   Escenario: Dice qué tareas hay que terminar antes, y las dos lo cuentan
@@ -94,6 +137,11 @@ Característica: Las herramientas del asistente
       | edit_issue       | {"issue": "TIE-1", "asignee": "luis"}      | asignee is not a field         |
       | edit_issue       | {"issue": "TIE-1", "blocked_by": ["TIE-9"]} | There is no issue TIE-9   |
       | edit_issue       | {"issue": "TIE-1"}                         | Nothing to change              |
+      | edit_issue       | {"issue": "TIE-1", "revision": 1}          | Nothing to change              |
+      | edit_issue       | {"issue": "TIE-1", "description": null}    | revision is missing            |
+      | edit_issue       | {"issue": "TIE-1", "labels": []}           | revision is missing            |
+      | edit_issue       | {"issue": "TIE-1", "parent": "OTRO-2"}     | There is no issue OTRO-2       |
+      | search_issues    | {"project": "TIE", "type": "error"}        | epic, story, task, bug, subtask |
       | edit_issue       | {"issue": "TIE-1", "title": null}          | title must be text             |
       | create_issue     | {"project": "TIE", "title": ""}            | rechazado por Ceiba            |
 

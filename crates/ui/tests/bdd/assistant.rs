@@ -45,7 +45,13 @@ fn uses_plugin(world: &mut UiWorld, plugin: String) {
     }
 }
 
+#[when("el servidor tarda en responder")]
+fn slow_server(world: &mut UiWorld) {
+    world.slow = true;
+}
+
 #[given("que el servidor falla una vez al dar los tokens")]
+#[when("el servidor falla una vez al dar los tokens")]
 fn load_fails(world: &mut UiWorld) {
     let lost = GatewayError::Unreachable;
     world.server.fail_next(Call::AccessTokens, lost);
@@ -101,6 +107,12 @@ fn section_hidden(world: &mut UiWorld) {
 fn section_empty(world: &mut UiWorld) {
     assert!(assistant(world).is_shown());
     assert_eq!(tokens(world), []);
+}
+
+#[then("no puede crear otro token")]
+fn cannot_create(world: &mut UiWorld) {
+    assert!(assistant(world).is_shown());
+    assert!(!assistant(world).may_create());
 }
 
 #[then(expr = "ve los tokens {string}")]

@@ -12,7 +12,7 @@ use leptos::prelude::*;
 use super::{FailureNotice, NoticeBox, Spinner, TextNotice, store};
 use crate::time;
 
-/// Nothing at all without the plugin.
+/// Nothing at all without the plugin, unless there are tokens to revoke.
 #[component]
 pub fn Assistant() -> impl IntoView {
     let store = store();
@@ -21,6 +21,7 @@ pub fn Assistant() -> impl IntoView {
     let failed = Memo::new(move |_| {
         store.account(|page| matches!(page.assistant().tokens(), Loadable::Failed))
     });
+    let may_create = Memo::new(move |_| store.account(|page| page.assistant().may_create()));
     let content = move || {
         if failed.get() {
             view! {
@@ -33,7 +34,7 @@ pub fn Assistant() -> impl IntoView {
             }
             .into_any()
         } else {
-            view! { <Created/> <Tokens/> <NewToken/> }.into_any()
+            view! { <Tokens/> {move || may_create.get().then(|| view! { <NewToken/> })} }.into_any()
         }
     };
     move || {
@@ -43,6 +44,7 @@ pub fn Assistant() -> impl IntoView {
                     <div class="section-head">
                         <div><h2 id="assistant-title">{move || t().title}</h2><p>{move || t().help}</p></div>
                     </div>
+                    <Created/>
                     {content}
                 </section>
             }
@@ -97,6 +99,9 @@ fn Created() -> impl IntoView {
                             {move || copied().then(|| view! { <i class="dot sm member"></i>{store.texts().copied} })}
                         </span>
                     </div>
+                    <p>
+                        {move || t().replace_help.0}<code>"claude mcp remove ceiba"</code>{move || t().replace_help.1}
+                    </p>
                     <p>{move || t().others}</p>
                     <dl>
                         <dt class="label">{move || t().address}</dt><dd><code>{address}</code></dd>

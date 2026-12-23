@@ -202,20 +202,6 @@ fn issues_place(
     )
 }
 
-impl<A, P, X, W, S, I, L, E, C, G> McpCore<A, P, X, W, S, I, L, E, C, G>
-where
-    A: AccountRepository + Sync,
-{
-    async fn username(&self, account: Id) -> Result<Option<String>, CoreError> {
-        let found = self
-            .accounts
-            .find_by_id(IdentityAccountId::new(account))
-            .await
-            .map_err(|error| failed(error.message))?;
-        Ok(found.map(|account| account.username().as_str().to_owned()))
-    }
-}
-
 impl<A, P, X, W, S, I, L, E, C, G> Core for McpCore<A, P, X, W, S, I, L, E, C, G>
 where
     A: AccountRepository + Sync,
@@ -403,6 +389,15 @@ where
         Ok(comments)
     }
 
+    async fn username(&self, account: Id) -> Result<Option<String>, CoreError> {
+        let found = self
+            .accounts
+            .find_by_id(IdentityAccountId::new(account))
+            .await
+            .map_err(|error| failed(error.message))?;
+        Ok(found.map(|account| account.username().as_str().to_owned()))
+    }
+
     async fn create(
         &self,
         caller: &Caller,
@@ -458,6 +453,7 @@ where
             })?),
         };
         let (actor, organization, project) = issues_place(caller, project);
+        let assignee = issue.assignee;
         let edited = EditIssue::new(
             &self.issues,
             &self.issue_access,
@@ -486,20 +482,32 @@ where
                 blocked_by: Some(issue.blocked_by.into_iter().map(IssueId::new).collect()),
             },
         )
-        .await
-        .map_err(|error| match error {
+        .await;
+        let error = match edited {
+            Ok(edited) => return Ok(shown(&edited)),
+            Err(error) => error,
+        };
+        Err(match error {
             EditIssueError::NotAllowed => refused(NOT_ALLOWED),
             EditIssueError::NotFound => refused(PROJECT_GONE),
             EditIssueError::IssueNotFound => refused(ISSUE_GONE),
             EditIssueError::AssigneeNotAllowed => {
-                refused("The assignee may not work on the issues of this project: choose another.")
+                // It may be who already had the issue and left the project.
+                let name = match assignee {
+                    Some(assignee) => self.username(assignee).await?,
+                    None => None,
+                };
+                refused(&format!(
+                    "Its assignee {} may not work on the issues of this project: give another \
+                     assignee, or null for nobody.",
+                    name.unwrap_or_default()
+                ))
             }
             EditIssueError::Violation(violation) => broken(&violation),
             EditIssueError::ChangedMeanwhile => refused(CHANGED),
             EditIssueError::SprintClosed => refused("That sprint is closed."),
             EditIssueError::Storage(error) => failed(error.message),
-        })?;
-        Ok(shown(&edited))
+        })
     }
 
     async fn move_to(

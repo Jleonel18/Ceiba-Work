@@ -24,6 +24,8 @@ pub enum AssistantNotice {
 pub struct Assistant {
     pub(crate) tokens: Loadable<AccessTokens>,
     pub(crate) loading: Option<Ticket>,
+    /// Kept when a later load fails: a new token is no use without it.
+    pub(crate) address: Option<String>,
     pub(crate) name: String,
     pub(crate) access: AccessLevel,
     pub(crate) name_error: Option<TokenNameError>,
@@ -37,13 +39,18 @@ pub struct Assistant {
 
 impl Assistant {
     /// Whether there is anything to show: the organization uses the plugin,
-    /// or it could not be known.
+    /// it could not be known, or there are tokens left to revoke.
     pub fn is_shown(&self) -> bool {
         match &self.tokens {
             Loadable::Loading => false,
             Loadable::Failed => true,
-            Loadable::Loaded(tokens) => tokens.on,
+            Loadable::Loaded(tokens) => tokens.on || !tokens.tokens.is_empty(),
         }
+    }
+
+    /// Whether a new token would open anything.
+    pub fn may_create(&self) -> bool {
+        self.tokens.loaded().is_some_and(|tokens| tokens.on)
     }
 
     pub fn tokens(&self) -> &Loadable<AccessTokens> {
@@ -72,7 +79,7 @@ impl Assistant {
 
     /// Where any assistant connects.
     pub fn address(&self) -> Option<&str> {
-        self.tokens.loaded().map(|tokens| tokens.address.as_str())
+        self.address.as_deref()
     }
 
     /// What to run to connect Claude Code with the new token.

@@ -197,6 +197,7 @@ fn security_event(code: &'static str) -> Option<&'static str> {
         "too_many_attempts" | "too_many_requests" | "server_busy" | "not_allowed"
         | "cross_site_request" => Some(code),
         "invalid_metrics_token" => Some("metrics_token_refused"),
+        "invalid_access_token" => Some("access_token_refused"),
         _ => None,
     }
 }

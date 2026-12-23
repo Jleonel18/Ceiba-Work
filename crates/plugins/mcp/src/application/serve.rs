@@ -27,17 +27,6 @@ impl From<StorageError> for ServeError {
     }
 }
 
-/// Whether a message asks for something that changes Ceiba: it counts
-/// against the writes of its person (D51).
-pub fn changes_something(body: &Value) -> bool {
-    body.get("method").and_then(Value::as_str) == Some("tools/call")
-        && body
-            .pointer("/params/name")
-            .and_then(Value::as_str)
-            .and_then(Tool::named)
-            .is_some_and(Tool::changes)
-}
-
 /// Use case: answers one message of the assistant of a person (E14-7).
 pub struct Serve<'a, K> {
     core: &'a K,
@@ -49,6 +38,22 @@ where
 {
     pub fn new(core: &'a K) -> Self {
         Self { core }
+    }
+
+    /// Whether a message will change something in Ceiba: it counts against
+    /// the writes of its person (D51). What is going to be refused does not.
+    pub async fn changes_something(
+        &self,
+        caller: &Caller,
+        incoming: &Incoming<'_>,
+    ) -> Result<bool, ServeError> {
+        let asks = caller.may_change
+            && read(incoming).is_ok_and(|request| {
+                let name = request.param("name").and_then(Value::as_str);
+                request.method == "tools/call"
+                    && name.and_then(Tool::named).is_some_and(Tool::changes)
+            });
+        Ok(asks && self.core.is_chosen(caller.organization).await?)
     }
 
     pub async fn execute(

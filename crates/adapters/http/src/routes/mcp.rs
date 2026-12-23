@@ -7,7 +7,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use ceiba_identity::domain::AccessLevel;
-use ceiba_mcp::application::{Answer, AnswerStatus, Incoming, Serve, changes_something};
+use ceiba_mcp::application::{Answer, AnswerStatus, Incoming, Serve};
 use ceiba_mcp::domain::Caller;
 use serde_json::Value;
 
@@ -30,10 +30,6 @@ pub(crate) async fn receive<P: McpPorts>(
         organization: bearer.organization_id.as_id(),
         may_change: bearer.access == AccessLevel::Write,
     };
-    // Every message is a POST, so the method does not tell a write (D51).
-    if changes_something(&body) {
-        throttle::spend_write(&state, caller.account).await?;
-    }
     let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
     let incoming = Incoming {
         body: &body,
@@ -41,9 +37,12 @@ pub(crate) async fn receive<P: McpPorts>(
         method: header("mcp-method"),
         name: header("mcp-name"),
     };
-    let answer = Serve::new(state.ports.mcp_core())
-        .execute(&caller, incoming)
-        .await?;
+    let serve = Serve::new(state.ports.mcp_core());
+    // Every message is a POST, so the method does not tell a write (D51).
+    if serve.changes_something(&caller, &incoming).await? {
+        throttle::spend_write(&state, caller.account).await?;
+    }
+    let answer = serve.execute(&caller, incoming).await?;
     let no_store = [session::no_store()];
     Ok(match answer {
         Answer::Accepted => (StatusCode::ACCEPTED, no_store).into_response(),
