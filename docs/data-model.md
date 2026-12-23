@@ -235,6 +235,7 @@ erDiagram
   VERSION |o--o{ ISSUE : delivers
   ISSUE |o--o{ ISSUE : parent
   ISSUE ||--o{ ISSUE_LABEL : labels
+  ISSUE ||--o{ ISSUE_DEPENDENCY : "blocked by"
   ISSUE ||--o{ COMMENT : receives
   ACCOUNT ||--o{ COMMENT : writes
   ISSUE ||--o{ WORKLOG : logs
@@ -291,6 +292,10 @@ erDiagram
   ISSUE_LABEL {
     uuid issue_id PK, FK
     string label PK
+  }
+  ISSUE_DEPENDENCY {
+    uuid blocked_id PK, FK
+    uuid blocker_id PK, FK
   }
   ISSUE_WRITER {
     uuid project_id PK
@@ -453,6 +458,7 @@ Notes:
 - `GITHUB_REPOSITORY` and `GITHUB_LINK` arrive with the migration `0038_github` (E12-1, E12-2, D74), and belong to the GitHub plugin. The first is each repository connected with a project, unique by `canonical_name` in it, with its token encrypted and `next_sync_at`, when GitHub is asked next. The second is what of it names an issue, by the number of the issue in its project: a copy that GitHub can fill again, deleted with its repository. `project_id` belongs to another module, so it is not a foreign key.
 - `EMAIL_PREFERENCE` arrives with the migration `0039_email` (E15-3, D75): what each person chose of the emails of an organization; without a row, they get them in Spanish. The same migration adds `NOTIFICATION.relay_at`, when what is still unread goes out by email (E15-2); it is empty once it was read or sent, with its own partial index.
 - `AI_CONNECTION` arrives with the migration `0040_ai` (E14-2, D76): the provider an organization is connected with, with its key encrypted. `model` says which kind of model answers, not its name. Conversations are not stored.
+- `ISSUE_DEPENDENCY` arrives with the migration `0041_issue_dependency` (E4-9, D78): which issues block each one, of the same project. Its rows go when either of the two is deleted; that there are no circles is checked by the domain inside the transaction.
 - `EXTERNAL_LINK` and `EXTERNAL_IDENTITY` are planned, generic for any plugin; GitHub keeps its links in its own table (D74); a plugin's secrets (GitHub tokens, AI API key) are stored encrypted separately, not in `settings`.
 - Planned indexes: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id)` (created by `0030_issue_sprint`), `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`.
 
