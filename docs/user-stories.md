@@ -37,7 +37,7 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S11 · The project in time** (D77): E7-3 (done): the timeline, a tab of the core that needs no plugin, with the epics, their issues and the sprints over the days. And E4-9 (done, D78): which issues block another, with arrows between their bars.
 
-**S12 · Managing the plugins** (D79): E11-1 and E11-2 (done): the plugins the server carries, and erasing what one that is off had stored.
+**S12 · Managing the plugins** (D79): E11-1 and E11-2 (done): the plugins the server carries, and erasing what one that is off had stored. And E11-3 (done, D80): the plugins each project uses.
 
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
@@ -194,7 +194,7 @@ They will be the first plugin, together with the least of E11 (D69).
 | ----- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
 | E11-1 | S12    | As **whoever runs the server** (or a user in local mode), I want to manage which plug-ins I will have installed on my system so that I don't install plug-ins I don't need and won't use. | ✅    |
 | E11-2 | S12    | As **whoever runs the server** (or a user in local mode), I want to be able to uninstall any plug-in if I no longer see it as necessary for the scope of use of the application.          | ✅    |
-| E11-3 | —      | As a **project admin**, I want to enable and configure the installed plug-ins in my project.                                                                                              |      |
+| E11-3 | S12    | As a **project admin**, I want to enable and configure the installed plug-ins in my project.                                                                                              | ✅    |
 | E11-4 | S10    | As **whoever installs or deploys Ceiba**, I want it to ask me at the beginning whether it is for me or for my team and which plug-ins I want, and to be able to change it later, so that I only carry what I will use. | ✅    |
 
 ### E12 · GitHub integration

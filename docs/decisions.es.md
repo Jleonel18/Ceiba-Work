@@ -1523,7 +1523,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 
 ## D79 · Los plugins de la instalación, y borrar uno del todo (E11-1, E11-2)
 
-- **Decisión (2026-12-23):** hay dos interruptores, uno encima del otro. Quien opera el servidor dice qué plugins lleva; y la organización elige entre esos (D71). Activarlos por proyecto (E11-3) irá encima de los dos.
+- **Decisión (2026-12-23):** hay dos interruptores, uno encima del otro. Quien opera el servidor dice qué plugins lleva; y la organización elige entre esos (D71). Activarlos por proyecto (E11-3, D80) va encima de los dos.
 - **En el servidor, una variable:** `CEIBA_PLUGINS=notifications,github`. Sin ella, todos, como hasta ahora; `none`, ninguno. Un nombre que no existe, o `email` sin `notifications`, detiene el arranque y dice por qué: un error al escribir nunca deja una instalación con menos plugins sin avisar.
 - **En el escritorio,** quien lo usa es quien lo instala, así que su página «Plugins» ya es el instalador: no se añade nada.
 - **Uno que no está instalado no existe para nadie:** no sale en el catálogo, elegirlo se rechaza, y deja de funcionar al momento para la organización que lo hubiera elegido. La elección se conserva hasta que alguien la cambie: si vuelve antes, funciona otra vez. Se comprueba en un solo sitio, el repositorio de elecciones, que devuelve la elección sin los plugins que faltan; así todos los plugins lo respetan sin saberlo.
@@ -1537,6 +1537,21 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Escenarios y pruebas:** `E11-1-plugins-instalados.feature` y `E11-2-desinstalar-plugins.feature` (casos de uso y API), `E11-2-borrar-datos-de-plugins.feature` (interfaz), el contrato del repositorio en memoria y en los dos motores, las pruebas de la configuración, y el recorrido en el navegador `plugins.js`, en computadora y teléfono.
 - **Peso (Linux x86-64, release, 2026-12-23):** `ceiba-server` ocupa 22.987.192 bytes, dentro de los 25 MB de D4.
 - **Fuera:** cargar plugins de otras personas, que es la fase 2 de la arquitectura; y cambiar los instalados sin reiniciar.
+
+## D80 · Los plugins de cada proyecto (E11-3)
+
+- **Decisión (2026-12-23):** un tercer interruptor encima de los dos de D79. El admin de un proyecto enciende o apaga en él los plugins que eligió su organización. Todos empiezan encendidos, así que nada cambia para quien no lo toque, y solo se guardan los apagados.
+- **Cuáles:** avisos, GitHub, MCP e IA. El correo no va por proyecto: envía lo que tiene la campana, así que apagar los avisos en un proyecto ya detiene sus correos.
+- **Qué se detiene, solo en ese proyecto:** avisos, no se mandan nuevos, y los ya recibidos siguen en la campana; GitHub, su pestaña, su parte en cada tarea y preguntar a GitHub; MCP, ninguna herramienta entra en el proyecto y `list_projects` no lo muestra; IA, su pestaña y sus preguntas. Lo que guardó cada uno se conserva y vuelve al encenderlo otra vez.
+- **Quitar un plugin de la organización y volver a ponerlo** conserva lo que cada proyecto tenía apagado. Borrar sus datos (E11-2) tampoco lo toca: es un ajuste del proyecto, no un dato del plugin.
+- **Se comprueba en un solo sitio,** `IsPluginOn` en el módulo `plugins`, que cada plugin pregunta por su puerto `Core`. Quien añada un plugin pregunta `is_on` donde conoce el proyecto e `is_chosen` donde no, y dice en `Plugin::is_per_project` si va por proyecto.
+- **Quién:** el admin del proyecto (`ProjectAction::ManageIntegrations`, la misma que conecta repositorios). Los demás ni ven la pestaña ni reciben la lista.
+- **En la interfaz,** una pestaña «Plugins» del proyecto, que solo aparece si la organización usa alguno que vaya por proyecto. Cada interruptor se guarda solo; si falla, vuelve a como estaba y dice por qué a su lado. «Configurar» lleva a la pestaña de GitHub o del Asistente, donde se configura cada uno.
+- **API:** `GET …/projects/{proyecto}/plugins` y `PUT …/projects/{proyecto}/plugins/{plugin}` con `{"on": true}`; las dos responden todos. `GET …/projects/{proyecto}/ai` responde como la de la organización, apagada si el proyecto la apagó, y es la que pide la interfaz. Código nuevo: `plugin_not_per_project` (422). Emite `ProjectPluginTurned`; dejarlo como estaba no emite nada.
+- **Migración `0042_project_plugin_off`:** crea `project_plugin_off`, cuyas filas se van con el proyecto. Deshacerla vuelve a encender lo que los proyectos tenían apagado.
+- **Escenarios y pruebas:** `E11-3-plugins-por-proyecto.feature` (casos de uso y API), `E11-3-plugins-del-proyecto.feature` (interfaz), escenarios en los de los cuatro plugins, el contrato del repositorio en memoria y en los dos motores, y el recorrido en el navegador `plugins.js`, en computadora y teléfono.
+- **Peso (Linux x86-64, release, 2026-12-23):** `ceiba-server` ocupa 23.133.296 bytes, dentro de los 25 MB de D4.
+- **Fuera:** otros ajustes de cada plugin por proyecto, hasta que alguno los necesite.
 
 ## Sin decidir
 
