@@ -321,6 +321,31 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
             ticket,
             gateway.issue_github(&organization, &project, &issue).await,
         ),
+        Command::LoadAi(ticket, organization) => {
+            Msg::AiLoaded(ticket, gateway.ai(&organization).await)
+        }
+        Command::ConnectAi {
+            ticket,
+            organization,
+            key,
+            model,
+        } => Msg::AiConnected(
+            ticket,
+            gateway
+                .connect_ai(&organization, key.as_deref(), &model)
+                .await,
+        ),
+        Command::DisconnectAi(ticket, organization) => {
+            Msg::AiDisconnected(ticket, gateway.disconnect_ai(&organization).await)
+        }
+        Command::AskAi(ticket, organization, project, turns) => Msg::AiAnswered(
+            ticket,
+            gateway.ask_ai(&organization, &project, &turns).await,
+        ),
+        Command::CreateIdea(ticket, organization, project, issue) => {
+            let answer = gateway.create_issue(&organization, &project, &issue).await;
+            Msg::IdeaCreated(ticket, project, answer)
+        }
         Command::LoadIssueWatchers(ticket, organization, project, issue) => {
             Msg::IssueWatchersLoaded(
                 ticket,

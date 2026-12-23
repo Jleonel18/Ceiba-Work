@@ -309,6 +309,7 @@ fn sees_tab(world: &mut UiWorld, tab: String) {
         ProjectTab::Sprints => Route::ProjectSprints(project),
         ProjectTab::Members => Route::ProjectMembers(project),
         ProjectTab::GitHub => Route::ProjectGitHub(project),
+        ProjectTab::Ai => Route::ProjectAi(project),
     };
     assert_eq!(world.app().route(), &route);
 }

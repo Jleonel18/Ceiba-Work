@@ -412,6 +412,55 @@ pub enum GitHubItemKind {
     Commit,
 }
 
+/// A model of the provider (E14-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiModel {
+    /// `best`, `balanced` or `fast`.
+    pub id: String,
+    /// Which one it is today.
+    pub name: String,
+}
+
+/// The AI of the organization, as whoever asks may see it (E14-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectAi {
+    /// Whether the organization uses the plugin.
+    pub on: bool,
+    /// The identifier of the model that answers; none while it is not
+    /// connected.
+    pub model: Option<String>,
+    pub may_configure: bool,
+    /// Whether the installation has a key to seal the provider's with.
+    pub can_connect: bool,
+    /// The most capable first.
+    pub models: Vec<AiModel>,
+}
+
+/// An issue the model proposes (E14-1): it does not exist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiIdea {
+    pub issue_type: IssueType,
+    pub title: String,
+    /// In Markdown; empty if it has none.
+    pub description: String,
+}
+
+/// What was said, by whom (E14-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiTurn {
+    Person(String),
+    Assistant { text: String, ideas: Vec<AiIdea> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiReply {
+    /// In Markdown.
+    pub text: String,
+    pub ideas: Vec<AiIdea>,
+    /// The issues that did not fit in what the model read.
+    pub left_out: usize,
+}
+
 /// Something of GitHub that names the issue (E12-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubItem {
@@ -1339,6 +1388,30 @@ pub trait Gateway {
         project: &ProjectId,
         issue: &IssueId,
     ) -> Result<IssueGitHub, GatewayError>;
+
+    /// `GET /organizations/{org}/ai` (E14-2).
+    async fn ai(&self, organization: &OrganizationId) -> Result<ProjectAi, GatewayError>;
+
+    /// `PUT /organizations/{org}/ai` (E14-2): without a key, the one it has
+    /// stays.
+    async fn connect_ai(
+        &self,
+        organization: &OrganizationId,
+        key: Option<&str>,
+        model: &str,
+    ) -> Result<ProjectAi, GatewayError>;
+
+    /// `DELETE /organizations/{org}/ai` (E14-2).
+    async fn disconnect_ai(&self, organization: &OrganizationId) -> Result<(), GatewayError>;
+
+    /// `POST /organizations/{org}/projects/{project}/ai` (E14-4): what was
+    /// said, which ends with the question.
+    async fn ask_ai(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        turns: &[AiTurn],
+    ) -> Result<AiReply, GatewayError>;
 
     /// `GET /organizations/{org}/projects/{project}/issues/{issue}/watchers`
     /// (E4-7, D50).

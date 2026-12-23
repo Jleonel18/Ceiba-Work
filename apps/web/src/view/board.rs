@@ -27,6 +27,7 @@ use leptos::ev;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
+use super::ai::SummarizeIssue;
 use super::dialogs::{CloseButton, Modal};
 use super::github::IssueGitHubSection;
 use super::organization::ConfirmFoot;
@@ -2423,6 +2424,7 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
                             }.into_any(),
                         })}
                     </section>
+                    <SummarizeIssue key=issue_key/>
                     <IssueGitHubSection key=issue_key/>
                     <div class="issue-panel-tabs" role="tablist" aria-label=move || bt().issue_tabs_label>
                         <button class="btn second" role="tab" type="button" id="issue-comments-tab"

@@ -133,6 +133,7 @@ node apps/web/smoke/local.js <folder for the screenshots>
 | `mcp.js`     | Connecting an AI assistant: the token from «My account», the assistant using it and revoking it, on desktop and phone (E1-12, E14-7).                     |
 | `github.js`  | The GitHub plugin: connecting a repository, what the issue shows, a token that stops working and disconnecting, on desktop and phone (E12-1 to E12-3). It plays GitHub itself: its opening comment has the two variables the server needs. |
 | `correo.js`  | The email plugin: what was not read leaves by email, its link opens the issue, and «My account» decides whether it arrives and in which language, on desktop and phone (E15-1 to E15-3). It plays the mail server itself: its opening comment has the variables. |
+| `ai.js`      | The AI plugin: connecting it, a summary, ideas that become issues, summing up an issue from its panel, a provider that fails and disconnecting, on desktop and phone (E14-1 to E14-4). It plays the provider itself: its opening comment has the two variables the server needs. |
 
 `mvp.js` also walks the MVP with the interface and the API deployed apart, each on its own origin (D59): start them with `docker compose --profile split up -d --build` and run it with `CEIBA_SMOKE_BASE=http://localhost:8081`.
 

@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use ceiba_ai::application::ports::{AiProvider, ConnectionStore, Core as AiCore, KeyVault};
 use ceiba_email::application::ports::{Core as EmailCore, PreferenceRepository};
 use ceiba_github::application::ports::{Core as GitHubCore, GitHub, RepositoryStore, TokenVault};
 use ceiba_identity::application::ports::{
@@ -185,8 +186,21 @@ pub trait McpPorts: NotificationPorts {
     fn mcp_core(&self) -> &Self::McpCore;
 }
 
+/// The ports of the AI plugin (E14).
+pub trait AiPorts: McpPorts {
+    type AiConnections: ConnectionStore + Send + Sync;
+    type AiCore: AiCore + Send + Sync;
+    type AiProvider: AiProvider + Send + Sync;
+    type KeyVault: KeyVault + Send + Sync;
+
+    fn ai_connections(&self) -> &Self::AiConnections;
+    fn ai_core(&self) -> &Self::AiCore;
+    fn ai_provider(&self) -> &Self::AiProvider;
+    fn key_vault(&self) -> &Self::KeyVault;
+}
+
 /// The ports of the GitHub plugin (E12).
-pub trait GitHubPorts: McpPorts {
+pub trait GitHubPorts: AiPorts {
     type Repositories: RepositoryStore + Send + Sync;
     type GitHubCore: GitHubCore + Send + Sync;
     type GitHub: GitHub + Send + Sync;

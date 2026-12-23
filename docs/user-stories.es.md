@@ -33,7 +33,7 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S9 · Lo que pide el uso diario** (D68): E2-3, E2-4 y E13-4 (hechas): cambiar y borrar un proyecto, copias diarias que se pueden restaurar, y HTTPS con un servidor que vuelve a arrancar solo. El escritorio tiene sus propias copias (D70).
 
-**S10 · Plugins, poco a poco** (D71): E11-4 (hecha): las preguntas al empezar y la página «Plugins». E9-1 y E9-2 (hechas): el plugin de avisos (D72); avisar de adjuntos llega con ellos (E4-6). E1-12 y E14-7 (hechas): conectar un asistente de IA por MCP, con tokens personales (D73). E12-1, E12-2 y E12-3 (hechas): el plugin de GitHub (D74). E15-1, E15-2 y E15-3 (hechas): el plugin de correo (D75). Después, los demás plugins, uno a uno.
+**S10 · Plugins, poco a poco** (D71): E11-4 (hecha): las preguntas al empezar y la página «Plugins». E9-1 y E9-2 (hechas): el plugin de avisos (D72); avisar de adjuntos llega con ellos (E4-6). E1-12 y E14-7 (hechas): conectar un asistente de IA por MCP, con tokens personales (D73). E12-1, E12-2 y E12-3 (hechas): el plugin de GitHub (D74). E15-1, E15-2 y E15-3 (hechas): el plugin de correo (D75). E14-1 a E14-4 (hechas): el plugin de IA (D76). Después, los demás plugins, uno a uno.
 
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
@@ -209,10 +209,10 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 
 | ID    | Sprint | Historia                                                                                                                                                                          | Hecha |
 | ----- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| E14-1 | —      | Como **miembro**, quiero usar la Inteligencia Artificial Generativa para generar historias de usuario de forma más interactiva.                                                   |       |
-| E14-2 | —      | Como **owner o admin de la organización**, quiero conectar un proveedor de inteligencia artificial con la API Key de mi organización para integrarlo a nuestro sistema de tareas. |       |
-| E14-3 | —      | Como **miembro**, quiero que el modelo conectado haga resúmenes de los proyectos y dé ideas para generar historias de usuario.                                                    |       |
-| E14-4 | —      | Como **miembro**, quiero un chat integrado en la aplicación, conectado al modelo de IA, para preguntar cosas referentes al proyecto.                                              |       |
+| E14-1 | S10    | Como **miembro**, quiero usar la Inteligencia Artificial Generativa para generar historias de usuario de forma más interactiva.                                                   | ✅     |
+| E14-2 | S10    | Como **owner o admin de la organización**, quiero conectar un proveedor de inteligencia artificial con la API Key de mi organización para integrarlo a nuestro sistema de tareas. | ✅     |
+| E14-3 | S10    | Como **miembro**, quiero que el modelo conectado haga resúmenes de los proyectos y dé ideas para generar historias de usuario.                                                    | ✅     |
+| E14-4 | S10    | Como **miembro**, quiero un chat integrado en la aplicación, conectado al modelo de IA, para preguntar cosas referentes al proyecto.                                              | ✅     |
 | E14-5 | —      | Como **agente de IA externo**, quiero entrar con el token de una cuenta de servicio (E1-9) para tener observabilidad solo de los proyectos asignados.                             |       |
 | E14-6 | —      | (Futuro) Como **owner o admin de la organización**, quiero contratar el servicio de IA de Ceiba en lugar de traer nuestra propia API Key.                                         |       |
 | E14-7 | S10    | Como **miembro**, quiero conectar mi asistente de IA (como Claude Code) por MCP para que lea, cree, edite, mueva y comente tareas con mis permisos.                               | ✅    |

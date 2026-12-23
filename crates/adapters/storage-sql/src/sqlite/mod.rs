@@ -2,6 +2,7 @@
 
 mod access_token;
 mod account;
+mod ai;
 mod backup;
 mod email;
 mod event_inbox;
@@ -30,6 +31,7 @@ use sqlx::{Row as _, SqlitePool};
 
 pub use access_token::SqliteAccessTokenRepository;
 pub use account::SqliteAccountRepository;
+pub use ai::SqliteAiConnectionStore;
 pub use backup::SqliteBackupError;
 pub use email::SqlitePreferenceRepository;
 pub use event_inbox::SqliteEventInbox;
@@ -125,6 +127,7 @@ const ROLLBACKS: &[(i64, &str)] = &[
     ),
     (38, include_str!("../../rollbacks/sqlite/0038_github.sql")),
     (39, include_str!("../../rollbacks/sqlite/0039_email.sql")),
+    (40, include_str!("../../rollbacks/sqlite/0040_ai.sql")),
 ];
 
 /// Undoes migration `version` if it is the latest one applied and has a
@@ -383,6 +386,11 @@ impl SqliteStorage {
     /// What each person prefers of the emails (E15-3).
     pub fn email_preferences(&self) -> SqlitePreferenceRepository {
         SqlitePreferenceRepository::new(self.pool.clone())
+    }
+
+    /// The provider of artificial intelligence of each organization (E14-2).
+    pub fn ai_connections(&self) -> SqliteAiConnectionStore {
+        SqliteAiConnectionStore::new(self.pool.clone())
     }
 
     /// The repositories of GitHub and what names each issue (E12-1).

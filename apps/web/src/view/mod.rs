@@ -2,6 +2,7 @@
 //! decide nothing (D34).
 
 mod account;
+mod ai;
 mod assistant;
 mod backlog;
 mod bell;

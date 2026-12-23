@@ -13,6 +13,12 @@
 //! limits (D28), 500 internal.
 
 use axum::http::StatusCode;
+use ceiba_ai::application::ports::{ProviderError, StorageError as AiStorageError};
+use ceiba_ai::application::{
+    AskError, ConnectError as ConnectAiError, DisconnectError as DisconnectAiError,
+    ViewError as ViewAiError,
+};
+use ceiba_ai::domain::ConversationViolation;
 use ceiba_email::application::PreferenceError;
 use ceiba_github::application::ports::{GitHubError, StorageError as GitHubStorageError};
 use ceiba_github::application::{
@@ -1153,6 +1159,88 @@ impl From<ServeError> for ApiError {
         match error {
             ServeError::NotChosen => plugin_not_chosen(),
             ServeError::Storage(error) => Self::internal(format!("storage: {}", error.message)),
+        }
+    }
+}
+
+pub(crate) fn unknown_model() -> ApiError {
+    unprocessable("ai_model_unknown")
+}
+
+/// The turns of a conversation are not in order, or an idea in it is none.
+pub(crate) fn invalid_conversation() -> ApiError {
+    unprocessable("ai_conversation_invalid")
+}
+
+impl From<AiStorageError> for ApiError {
+    fn from(error: AiStorageError) -> Self {
+        Self::internal(format!("storage: {}", error.message))
+    }
+}
+
+impl From<ProviderError> for ApiError {
+    fn from(error: ProviderError) -> Self {
+        match error {
+            ProviderError::KeyRefused => unprocessable("ai_key_refused"),
+            ProviderError::NoCredit => conflict("ai_no_credit"),
+            ProviderError::RateLimited => Self::new(StatusCode::BAD_GATEWAY, "ai_rate_limited"),
+            ProviderError::Declined => unprocessable("ai_declined"),
+            ProviderError::Unavailable(detail) => {
+                tracing::warn!(error.message = %detail, "the AI provider did not answer");
+                Self::new(StatusCode::BAD_GATEWAY, "ai_unavailable")
+            }
+        }
+    }
+}
+
+impl From<ViewAiError> for ApiError {
+    fn from(error: ViewAiError) -> Self {
+        match error {
+            ViewAiError::NotAllowed => Self::not_allowed(),
+            ViewAiError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ConnectAiError> for ApiError {
+    fn from(error: ConnectAiError) -> Self {
+        match error {
+            ConnectAiError::NotAllowed => Self::not_allowed(),
+            ConnectAiError::PluginOff => plugin_not_chosen(),
+            ConnectAiError::InvalidKey => unprocessable("ai_key_invalid"),
+            ConnectAiError::NoVaultKey => conflict("ai_no_secret_key"),
+            ConnectAiError::KeyUnreadable => conflict("ai_key_unreadable"),
+            ConnectAiError::Provider(error) => error.into(),
+            ConnectAiError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<DisconnectAiError> for ApiError {
+    fn from(error: DisconnectAiError) -> Self {
+        match error {
+            DisconnectAiError::NotAllowed => Self::not_allowed(),
+            DisconnectAiError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<AskError> for ApiError {
+    fn from(error: AskError) -> Self {
+        match error {
+            AskError::ProjectNotFound => project_not_found(),
+            AskError::PluginOff => plugin_not_chosen(),
+            AskError::NotConnected => conflict("ai_not_connected"),
+            AskError::KeyUnreadable => conflict("ai_key_unreadable"),
+            AskError::Conversation(ConversationViolation::Empty) => {
+                unprocessable("ai_question_empty")
+            }
+            AskError::Conversation(ConversationViolation::TooLong) => {
+                unprocessable("ai_question_too_long")
+            }
+            AskError::Conversation(ConversationViolation::OutOfOrder) => invalid_conversation(),
+            AskError::Provider(error) => error.into(),
+            AskError::Storage(error) => error.into(),
         }
     }
 }

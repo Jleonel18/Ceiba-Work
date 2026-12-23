@@ -10,6 +10,7 @@ use crate::gateway::{
     Sprint, SprintState,
 };
 use crate::screens::account::Loadable;
+use crate::screens::ai::AiTab;
 use crate::screens::board::Board;
 use crate::screens::create::{KeyError, NameError};
 use crate::screens::github::GitHubTab;
@@ -215,6 +216,8 @@ pub enum ProjectTab {
     Members,
     /// Its repositories of GitHub (E12-1), only for its admins.
     GitHub,
+    /// The conversation with the AI (E14-4).
+    Ai,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,6 +249,7 @@ pub struct ProjectPage {
     /// of it whose answer did not come.
     pub(crate) refreshing: Option<Ticket>,
     pub(crate) github: GitHubTab,
+    pub(crate) ai: AiTab,
 }
 
 impl ProjectPage {
@@ -272,6 +276,7 @@ impl ProjectPage {
             saving: None,
             refreshing: None,
             github: GitHubTab::default(),
+            ai: AiTab::default(),
         }
     }
 
@@ -291,6 +296,16 @@ impl ProjectPage {
     /// organization uses the plugin or it is the one on screen.
     pub fn shows_github(&self) -> bool {
         self.manages() && (self.github.is_on() || self.tab == ProjectTab::GitHub)
+    }
+
+    pub fn ai(&self) -> &AiTab {
+        &self.ai
+    }
+
+    /// Whether there is a tab «Asistente»: for whoever sees the project, if
+    /// the organization uses the plugin or it is the one on screen.
+    pub fn shows_ai(&self) -> bool {
+        self.ai.is_on() || self.tab == ProjectTab::Ai
     }
 
     pub fn board(&self) -> &Board {

@@ -2006,6 +2006,7 @@ fn organization_action_from_text(text: &str) -> OrganizationAction {
         "crear proyectos" => OrganizationAction::CreateProjects,
         "trabajar en sus proyectos" => OrganizationAction::UseProjects,
         "elegir los plugins" => OrganizationAction::ManagePlugins,
+        "conectar la IA" => OrganizationAction::ConfigureAi,
         other => panic!("unknown action {other:?}"),
     }
 }

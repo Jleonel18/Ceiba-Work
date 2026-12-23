@@ -2,6 +2,7 @@
 
 mod access_token;
 mod account;
+mod ai;
 mod backup;
 mod email;
 mod event_inbox;
@@ -31,6 +32,7 @@ use time::OffsetDateTime;
 
 pub use access_token::PostgresAccessTokenRepository;
 pub use account::PostgresAccountRepository;
+pub use ai::PostgresAiConnectionStore;
 pub use backup::{BackupError, BackupSummary, check_backup};
 pub use email::PostgresPreferenceRepository;
 pub use event_inbox::PostgresEventInbox;
@@ -155,6 +157,7 @@ const ROLLBACKS: &[(i64, &str)] = &[
     ),
     (38, include_str!("../../rollbacks/postgres/0038_github.sql")),
     (39, include_str!("../../rollbacks/postgres/0039_email.sql")),
+    (40, include_str!("../../rollbacks/postgres/0040_ai.sql")),
 ];
 
 /// Undoes migration `version` if it is the latest one applied and has a
@@ -364,6 +367,11 @@ impl PostgresStorage {
     /// What each person prefers of the emails (E15-3).
     pub fn email_preferences(&self) -> PostgresPreferenceRepository {
         PostgresPreferenceRepository::new(self.pool.clone())
+    }
+
+    /// The provider of artificial intelligence of each organization (E14-2).
+    pub fn ai_connections(&self) -> PostgresAiConnectionStore {
+        PostgresAiConnectionStore::new(self.pool.clone())
     }
 
     /// The repositories of GitHub and what names each issue (E12-1).

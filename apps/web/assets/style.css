@@ -1739,6 +1739,12 @@ dialog .field .help {
   margin-top: 24px;
   border-bottom: 1px solid var(--rule);
 }
+/* with the tabs of several plugins they do not all fit on a phone */
+@media (max-width: 600px) {
+  .ptabs {
+    flex-wrap: wrap;
+  }
+}
 .ptabs a {
   padding: 10px 2px;
   margin-right: 20px;
@@ -2135,6 +2141,7 @@ a.btn {
   grid-template-columns: repeat(5, 1fr);
 }
 .input.area {
+  font-family: inherit;
   height: auto;
   min-height: 96px;
   padding-top: 8px;
@@ -2862,6 +2869,179 @@ dialog.issue-panel .dlg-body {
 }
 .repositories .confirm {
   font-size: 14px;
+}
+
+/* The AI of a project (E14, D76). */
+.ai {
+  max-width: 720px;
+}
+.ai .section-head > div {
+  flex: 1 1 320px;
+}
+.ai .status:not(:empty) {
+  margin-bottom: 20px;
+}
+.ai .formcard h3 {
+  font-size: 17px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.ai-terms {
+  color: var(--ink-2);
+  font-size: 14px;
+  margin-bottom: 24px;
+}
+.ai .foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+.section-head .ai-model {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ai-model .link-act {
+  margin-left: 8px;
+}
+.ai-disconnect {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+  font-size: 14px;
+}
+.ai-disconnect p {
+  flex: 1 1 100%;
+}
+.ai-start {
+  margin-bottom: 28px;
+}
+.ai-start p {
+  margin-bottom: 12px;
+}
+.ai-start div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.ai-said {
+  list-style: none;
+  padding: 0;
+}
+.ai-said > li {
+  display: grid;
+  gap: 14px;
+  padding-bottom: 28px;
+  scroll-margin-top: 16px;
+}
+.ai-question {
+  justify-self: end;
+  max-width: 85%;
+  background: var(--white);
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--rule);
+  padding: 10px 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ai-thinking {
+  color: var(--ink-2);
+}
+.ai-thinking .spin,
+.ai-ideas .state .spin {
+  margin-right: 8px;
+  vertical-align: -2px;
+}
+.ai-answer {
+  line-height: 1.55;
+  min-width: 0;
+}
+.ai .comment-body :is(ul, ol) {
+  margin: 0 0 8px;
+  padding-left: 22px;
+}
+.ai .comment-body ul {
+  list-style: disc;
+}
+.ai .comment-body :is(h1, h2, h3, h4) {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 14px 0 6px;
+}
+.ai .comment-body :is(h1, h2, h3, h4):first-child {
+  margin-top: 0;
+}
+.ai .comment-body table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin-bottom: 8px;
+}
+.ai .comment-body :is(th, td) {
+  text-align: left;
+  padding: 6px 12px 6px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.ai-ideas {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.ai-ideas li {
+  background: var(--white);
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--rule);
+  padding: 14px 16px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.ai-ideas h3 {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ai-ideas .comment-body {
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.ai-ideas .itype {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: var(--panel);
+}
+.ai-ideas .state {
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.ai-ideas .state .dot {
+  display: inline-block;
+  margin-right: 6px;
+}
+.ai-ideas .err {
+  margin-bottom: 8px;
+}
+.ai-ask {
+  display: grid;
+  gap: 8px;
+}
+.ai-ask .foot {
+  margin-top: 4px;
+}
+.ai-ask .help {
+  margin-top: 4px;
+}
+.ai-summarize {
+  justify-self: start;
 }
 .issue-watchers {
   display: grid;

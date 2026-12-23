@@ -73,8 +73,7 @@ impl Plugin {
     /// chosen all the same: the choice waits for it.
     pub fn is_ready(self) -> bool {
         match self {
-            Self::Notifications | Self::Email | Self::GitHub | Self::Mcp => true,
-            Self::Ai => false,
+            Self::Notifications | Self::Email | Self::GitHub | Self::Mcp | Self::Ai => true,
         }
     }
 

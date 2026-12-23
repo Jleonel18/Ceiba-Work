@@ -16,8 +16,8 @@ use ceiba_ui::gateway::{
     ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
-    BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement,
-    StatusGroup, StatusId, Workflow, WorkflowChange,
+    AiIdea, AiModel, AiReply, AiTurn, BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId,
+    IssueType, NewIssue, Placement, ProjectAi, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use ceiba_ui::{Clipboard, Language, Storage};
 
@@ -85,6 +85,10 @@ pub enum Call {
     DisconnectRepository,
     SyncRepository,
     IssueGitHub,
+    Ai,
+    ConnectAi,
+    DisconnectAi,
+    AskAi,
     WatchIssue,
     UnwatchIssue,
     IssueHistory,
@@ -239,6 +243,12 @@ pub struct FakeServer {
     /// The repositories connected, all of the only project that a scenario
     /// of GitHub has (E12-1).
     pub repositories: RefCell<Vec<GitHubRepository>>,
+    /// The key the provider of the AI accepts (E14-2).
+    pub ai_key: RefCell<String>,
+    /// The model the organization is connected with.
+    pub ai_model: RefCell<Option<String>>,
+    /// What came with the last question (E14-4).
+    pub ai_turns: RefCell<Vec<AiTurn>>,
     /// The name of the repository that exists in GitHub, and its token.
     pub in_github: RefCell<Option<(String, String)>>,
     pub token_revoked: Cell<bool>,
@@ -283,6 +293,22 @@ pub struct FakeServer {
 impl FakeServer {
     fn uses_github(&self) -> bool {
         self.plugins.borrow().chosen.iter().any(|id| id == "github")
+    }
+
+    fn ai_of(&self, organization: &OrganizationId) -> Result<ProjectAi, GatewayError> {
+        let on = self.plugins.borrow().chosen.iter().any(|id| id == "ai");
+        let manages = self.acting(organization)?.2.manages_plugins();
+        let model = |id: &str| AiModel {
+            id: id.to_owned(),
+            name: format!("Modelo {id}"),
+        };
+        Ok(ProjectAi {
+            on,
+            model: self.ai_model.borrow().clone().filter(|_| on),
+            may_configure: on && manages,
+            can_connect: on && !self.no_secret_key.get(),
+            models: ["best", "balanced", "fast"].map(model).into(),
+        })
     }
 
     pub fn connected_with(&self, name: &str) -> GitHubRepository {
@@ -681,7 +707,7 @@ impl Gateway for FakeServer {
         self.enter(Call::PluginCatalogue)?;
         let plugin = |id: &str, for_teams, suggested_to_teams, needs: Option<&str>| PluginInfo {
             id: id.to_owned(),
-            ready: matches!(id, "notifications" | "github" | "mcp"),
+            ready: matches!(id, "notifications" | "github" | "mcp" | "ai"),
             for_teams,
             suggested_to_teams,
             needs: needs.map(str::to_owned),
@@ -2107,6 +2133,67 @@ impl Gateway for FakeServer {
             found.synced_at = Some("2026-12-22T15:00:00Z".to_owned());
         }
         Ok(found.clone())
+    }
+
+    async fn ai(&self, organization: &OrganizationId) -> Result<ProjectAi, GatewayError> {
+        self.enter(Call::Ai)?;
+        self.ai_of(organization)
+    }
+
+    async fn connect_ai(
+        &self,
+        organization: &OrganizationId,
+        key: Option<&str>,
+        model: &str,
+    ) -> Result<ProjectAi, GatewayError> {
+        self.enter(Call::ConnectAi)?;
+        if key.is_some_and(|key| key != *self.ai_key.borrow()) {
+            return Err(Self::code("ai_key_refused"));
+        }
+        if key.is_none() && self.ai_model.borrow().is_none() {
+            return Err(Self::code("ai_key_invalid"));
+        }
+        *self.ai_model.borrow_mut() = Some(model.to_owned());
+        self.ai_of(organization)
+    }
+
+    async fn disconnect_ai(&self, _organization: &OrganizationId) -> Result<(), GatewayError> {
+        self.enter(Call::DisconnectAi)?;
+        *self.ai_model.borrow_mut() = None;
+        Ok(())
+    }
+
+    /// It repeats the question; asked for ideas, it gives two.
+    async fn ask_ai(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        turns: &[AiTurn],
+    ) -> Result<AiReply, GatewayError> {
+        self.enter(Call::AskAi)?;
+        self.project_role(organization, project)?;
+        if self.ai_model.borrow().is_none() {
+            return Err(Self::code("ai_not_connected"));
+        }
+        *self.ai_turns.borrow_mut() = turns.to_vec();
+        let Some(AiTurn::Person(question)) = turns.last() else {
+            return Err(Self::code("ai_conversation_invalid"));
+        };
+        let idea = |title: &str| AiIdea {
+            issue_type: IssueType::Story,
+            title: title.to_owned(),
+            description: String::new(),
+        };
+        let ideas = if question.contains("ideas") {
+            vec![idea("Pagar con tarjeta"), idea("Avisar por correo")]
+        } else {
+            Vec::new()
+        };
+        Ok(AiReply {
+            text: format!("Sobre {question}"),
+            ideas,
+            left_out: 0,
+        })
     }
 
     async fn issue_github(

@@ -20,6 +20,7 @@ sqlite = ["sqlx/sqlite-bundled"]
 postgres = ["sqlx/postgres", "sqlx/tls-rustls-ring-webpki", "sqlx/time", "dep:time", "dep:futures-util"]
 
 [dependencies]
+ceiba-ai.workspace = true
 ceiba-email.workspace = true
 ceiba-github.workspace = true
 ceiba-identity.workspace = true
@@ -42,6 +43,7 @@ time = { workspace = true, optional = true }
 [dev-dependencies]
 # Enables both engines for this crate's own tests.
 ceiba-storage-sql = { path = ".", features = ["sqlite", "postgres", "testing"] }
+ceiba-ai = { workspace = true, features = ["testing"] }
 ceiba-email = { workspace = true, features = ["testing"] }
 ceiba-github = { workspace = true, features = ["testing"] }
 ceiba-identity = { workspace = true, features = ["testing"] }

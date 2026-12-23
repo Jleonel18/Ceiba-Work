@@ -1,3 +1,4 @@
+use ceiba_ai::application::ports::ConnectionStore;
 use ceiba_email::application::ports::PreferenceRepository;
 use ceiba_github::application::ports::RepositoryStore;
 use ceiba_identity::application::ports::{
@@ -37,6 +38,7 @@ pub trait Engine: Send + Sync + 'static {
     type PluginChoices: PluginChoiceRepository + Send + Sync + 'static;
     type Notifications: NotificationRepository + Send + Sync + 'static;
     type EmailPreferences: PreferenceRepository + Send + Sync + 'static;
+    type AiConnections: ConnectionStore + Send + Sync + 'static;
     type GitHub: RepositoryStore + Send + Sync + 'static;
     type WriteBudget: ceiba_kernel::WriteBudget + Send + Sync + 'static;
     type Health: ceiba_kernel::StorageHealth + Send + Sync + 'static;
@@ -63,6 +65,7 @@ pub trait Engine: Send + Sync + 'static {
     fn plugin_choices(&self) -> Self::PluginChoices;
     fn notifications(&self) -> Self::Notifications;
     fn email_preferences(&self) -> Self::EmailPreferences;
+    fn ai_connections(&self) -> Self::AiConnections;
     fn github(&self) -> Self::GitHub;
     fn write_budget(&self) -> Self::WriteBudget;
     fn health(&self) -> Self::Health;
@@ -89,6 +92,7 @@ impl Engine for ceiba_storage_sql::postgres::PostgresStorage {
     type PluginChoices = ceiba_storage_sql::postgres::PostgresPluginChoiceRepository;
     type Notifications = ceiba_storage_sql::postgres::PostgresNotificationRepository;
     type EmailPreferences = ceiba_storage_sql::postgres::PostgresPreferenceRepository;
+    type AiConnections = ceiba_storage_sql::postgres::PostgresAiConnectionStore;
     type GitHub = ceiba_storage_sql::postgres::PostgresGitHubStore;
     type WriteBudget = ceiba_storage_sql::postgres::PostgresWriteBudget;
     type Health = ceiba_storage_sql::postgres::PostgresStorageHealth;
@@ -150,6 +154,10 @@ impl Engine for ceiba_storage_sql::postgres::PostgresStorage {
         ceiba_storage_sql::postgres::PostgresStorage::email_preferences(self)
     }
 
+    fn ai_connections(&self) -> Self::AiConnections {
+        ceiba_storage_sql::postgres::PostgresStorage::ai_connections(self)
+    }
+
     fn github(&self) -> Self::GitHub {
         ceiba_storage_sql::postgres::PostgresStorage::github(self)
     }
@@ -187,6 +195,7 @@ impl Engine for ceiba_storage_sql::sqlite::SqliteStorage {
     type PluginChoices = ceiba_storage_sql::sqlite::SqlitePluginChoiceRepository;
     type Notifications = ceiba_storage_sql::sqlite::SqliteNotificationRepository;
     type EmailPreferences = ceiba_storage_sql::sqlite::SqlitePreferenceRepository;
+    type AiConnections = ceiba_storage_sql::sqlite::SqliteAiConnectionStore;
     type GitHub = ceiba_storage_sql::sqlite::SqliteGitHubStore;
     type WriteBudget = ceiba_storage_sql::sqlite::SqliteWriteBudget;
     type Health = ceiba_storage_sql::sqlite::SqliteStorageHealth;
@@ -246,6 +255,10 @@ impl Engine for ceiba_storage_sql::sqlite::SqliteStorage {
 
     fn email_preferences(&self) -> Self::EmailPreferences {
         ceiba_storage_sql::sqlite::SqliteStorage::email_preferences(self)
+    }
+
+    fn ai_connections(&self) -> Self::AiConnections {
+        ceiba_storage_sql::sqlite::SqliteStorage::ai_connections(self)
     }
 
     fn github(&self) -> Self::GitHub {

@@ -36,8 +36,10 @@
 //! - [`McpCore`] is all that the MCP plugin asks of the modules (D73),
 //!   [`GitHubCore`] all that the GitHub plugin does (D74), and
 //!   [`EmailCore`] all that the email plugin does, which includes what the
-//!   notifications plugin has for it (D75).
+//!   notifications plugin has for it (D75). [`AiCore`] is all that the AI
+//!   plugin asks (D76), and reads the projects as [`McpCore`] does.
 
+mod ai;
 mod email;
 mod github;
 mod issues;
@@ -47,6 +49,7 @@ mod planning;
 mod plugins;
 mod workflow;
 
+pub use ai::AiCore;
 pub use email::EmailCore;
 pub use github::GitHubCore;
 pub use issues::{

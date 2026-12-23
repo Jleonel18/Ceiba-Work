@@ -3,6 +3,8 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
+use ceiba_ai::application::ports as ai;
+use ceiba_ai::domain::{ApiKey, SealedKey};
 use ceiba_github::application::ports::{TokenVault, VaultError};
 use ceiba_github::domain::{AccessToken, SealedToken};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
@@ -56,44 +58,95 @@ pub fn new_secret_key() -> Option<String> {
     Some(STANDARD_NO_PAD.encode(bytes))
 }
 
+/// Why a secret was not sealed or opened: each plugin has its own.
+enum Failure {
+    NoKey,
+    Unreadable,
+}
+
+impl SecretVault {
+    fn seal_text(&self, secret: &str, purpose: &str) -> Result<String, Failure> {
+        let key = self.key.as_ref().ok_or(Failure::NoKey)?;
+        // Random: a repeated one would need some four thousand million seals.
+        let mut nonce = [0; NONCE_LEN];
+        getrandom::fill(&mut nonce).map_err(|_| Failure::Unreadable)?;
+        let mut sealed = secret.as_bytes().to_vec();
+        key.seal_in_place_append_tag(
+            Nonce::assume_unique_for_key(nonce),
+            Aad::from(purpose.as_bytes()),
+            &mut sealed,
+        )
+        .map_err(|_| Failure::Unreadable)?;
+        let whole = [&nonce[..], &sealed].concat();
+        Ok(format!("v1.{}", STANDARD_NO_PAD.encode(whole)))
+    }
+
+    /// `read` makes the secret of its text, if it is one.
+    fn open_text<T>(
+        &self,
+        sealed: &str,
+        purpose: &str,
+        read: impl FnOnce(&str) -> Option<T>,
+    ) -> Result<T, Failure> {
+        let key = self.key.as_ref().ok_or(Failure::NoKey)?;
+        let open = || {
+            let mut whole = STANDARD_NO_PAD.decode(sealed.strip_prefix("v1.")?).ok()?;
+            let (nonce, sealed) = whole.split_at_mut_checked(NONCE_LEN)?;
+            let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
+            let opened = key
+                .open_in_place(nonce, Aad::from(purpose.as_bytes()), sealed)
+                .ok()?;
+            read(std::str::from_utf8(opened).ok()?)
+        };
+        open().ok_or(Failure::Unreadable)
+    }
+}
+
+impl From<Failure> for VaultError {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::NoKey => Self::NoKey,
+            Failure::Unreadable => Self::Unreadable,
+        }
+    }
+}
+
 impl TokenVault for SecretVault {
     fn has_key(&self) -> bool {
         self.key.is_some()
     }
 
     fn seal(&self, token: &AccessToken, purpose: &str) -> Result<SealedToken, VaultError> {
-        let key = self.key.as_ref().ok_or(VaultError::NoKey)?;
-        // Random: a repeated one would need some four thousand million seals.
-        let mut nonce = [0; NONCE_LEN];
-        getrandom::fill(&mut nonce).map_err(|_| VaultError::Unreadable)?;
-        let mut sealed = token.expose().as_bytes().to_vec();
-        key.seal_in_place_append_tag(
-            Nonce::assume_unique_for_key(nonce),
-            Aad::from(purpose.as_bytes()),
-            &mut sealed,
-        )
-        .map_err(|_| VaultError::Unreadable)?;
-        let whole = [&nonce[..], &sealed].concat();
-        Ok(SealedToken::from_text(format!(
-            "v1.{}",
-            STANDARD_NO_PAD.encode(whole)
-        )))
+        let sealed = self.seal_text(token.expose(), purpose)?;
+        Ok(SealedToken::from_text(sealed))
     }
 
     fn open(&self, sealed: &SealedToken, purpose: &str) -> Result<AccessToken, VaultError> {
-        let key = self.key.as_ref().ok_or(VaultError::NoKey)?;
-        let open = || {
-            let mut whole = STANDARD_NO_PAD
-                .decode(sealed.as_str().strip_prefix("v1.")?)
-                .ok()?;
-            let (nonce, sealed) = whole.split_at_mut_checked(NONCE_LEN)?;
-            let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
-            let opened = key
-                .open_in_place(nonce, Aad::from(purpose.as_bytes()), sealed)
-                .ok()?;
-            AccessToken::new(std::str::from_utf8(opened).ok()?)
-        };
-        open().ok_or(VaultError::Unreadable)
+        Ok(self.open_text(sealed.as_str(), purpose, AccessToken::new)?)
+    }
+}
+
+impl From<Failure> for ai::VaultError {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::NoKey => Self::NoKey,
+            Failure::Unreadable => Self::Unreadable,
+        }
+    }
+}
+
+impl ai::KeyVault for SecretVault {
+    fn has_key(&self) -> bool {
+        self.key.is_some()
+    }
+
+    fn seal(&self, key: &ApiKey, purpose: &str) -> Result<SealedKey, ai::VaultError> {
+        let sealed = self.seal_text(key.expose(), purpose)?;
+        Ok(SealedKey::from_text(sealed))
+    }
+
+    fn open(&self, sealed: &SealedKey, purpose: &str) -> Result<ApiKey, ai::VaultError> {
+        Ok(self.open_text(sealed.as_str(), purpose, ApiKey::new)?)
     }
 }
 
@@ -123,6 +176,19 @@ mod tests {
             let broken = SealedToken::from_text(text.to_owned());
             assert!(unreadable(&vault, &broken, "one"), "{text}");
         }
+    }
+
+    #[test]
+    fn a_key_of_a_provider_is_sealed_like_a_token() {
+        let vault = SecretVault::with_key(&"k".repeat(32)).unwrap();
+        let key = ApiKey::new("sk-secret").unwrap();
+        let sealed = ai::KeyVault::seal(&vault, &key, "ai/one").unwrap();
+        assert!(!sealed.as_str().contains("secret"));
+        assert!(ai::KeyVault::open(&vault, &sealed, "ai/one").unwrap() == key);
+        let refused = ai::KeyVault::open(&vault, &sealed, "ai/two").err();
+        assert_eq!(refused, Some(ai::VaultError::Unreadable));
+        let refused = ai::KeyVault::seal(&SecretVault::default(), &key, "ai/one").err();
+        assert_eq!(refused, Some(ai::VaultError::NoKey));
     }
 
     #[test]

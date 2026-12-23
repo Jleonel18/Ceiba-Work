@@ -42,9 +42,10 @@ The API is served at `http://127.0.0.1:8080/api/v1` (decision D27). Environment 
 | `CEIBA_LOG`                 | Level of the logs, overall and per module, as in `RUST_LOG`: `warn,ceiba_http=debug` (D64). Modules not named stay at the overall level, `info` if none is given. The desktop reads it too. | `info`           |
 | `CEIBA_LOG_FORMAT`          | Format of the logs: `text`, one line per event, or `json`, one JSON object per line for a log collector (D65). The desktop reads it too. | `text`           |
 | `CEIBA_METRICS_TOKEN`       | Token, at least 32 visible ASCII characters without spaces, that your monitoring tool sends as `Authorization: Bearer <token>` to read `/api/v1/metrics` (D65). A secret in the cloud. | no metrics       |
-| `CEIBA_SECRET_KEY`          | Key, at least 32 characters (`openssl rand -base64 32`), that encrypts the GitHub tokens in the database (D74). Keep it apart from the backups and do not change it. A secret in the cloud. | GitHub cannot be connected |
+| `CEIBA_SECRET_KEY`          | Key, at least 32 characters (`openssl rand -base64 32`), that encrypts the GitHub tokens and the key of the AI in the database (D74, D76). Keep it apart from the backups and do not change it. A secret in the cloud. | neither GitHub nor the AI can be connected |
 | `CEIBA_GITHUB_SYNC_MINUTES` | How often GitHub is asked for each repository, from 1 to 1440 minutes. | `5` |
 | `CEIBA_GITHUB_API_URL`      | API of GitHub; for a GitHub Enterprise Server, `https://<host>/api`. | `https://api.github.com` |
+| `CEIBA_AI_API_URL`          | API of Claude, for the AI plugin (D76); only for a gateway of your own that speaks the same API. | `https://api.anthropic.com` |
 | `CEIBA_SMTP_URL`            | Mail server for the emails (D75): `smtps://user:password@host`, or `smtp://…` for `STARTTLS`. Special characters in the password go percent-encoded. A secret in the cloud. | no emails |
 | `CEIBA_MAIL_FROM`           | Who the emails come from: `Ceiba <avisos@example.com>`. Required with `CEIBA_SMTP_URL`. | none |
 | `CEIBA_PUBLIC_URL`          | Where people open Ceiba, for the links of the emails: `https://ceiba.example.com`. Required with `CEIBA_SMTP_URL`. | none |
@@ -230,6 +231,16 @@ With the plugin «Email», what someone has not read in the bell after 5 minutes
 3. Tick «Email» in «Plugins»; it brings «Notifications» with it.
 
 Each person decides in «My account» whether they get emails and in which language.
+
+## Asking the AI
+
+With the plugin «AI assistant», each project has a tab «Assistant» to ask about it, sum it up and look for ideas (E14-1 to E14-4, D76). On the server and on the desktop.
+
+1. On the server, set `CEIBA_SECRET_KEY` if it is not set yet: the key of the AI is stored encrypted with it.
+2. Tick «AI assistant» in «Plugins».
+3. Open the tab in any project, paste an API key from [Claude Platform](https://platform.claude.com/settings/keys) and choose the model. It serves the whole organization.
+
+When someone asks, the texts of that project are sent to Anthropic, and the cost goes to the account of the key: set a spending limit there.
 
 ## Backups of the desktop
 

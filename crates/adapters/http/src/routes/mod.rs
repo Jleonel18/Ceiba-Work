@@ -10,6 +10,7 @@
 mod access_tokens;
 mod account;
 mod accounts;
+mod ai;
 mod comments;
 mod email;
 mod github;
@@ -48,7 +49,7 @@ use crate::json::MAX_BODY_BYTES;
 use crate::metrics::HttpMetrics;
 use crate::observe;
 use crate::origin;
-use crate::ports::{EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts};
+use crate::ports::{AiPorts, EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts};
 use crate::state::AppState;
 use crate::throttle::{self, ClientAddresses, PasswordChecks};
 
@@ -315,7 +316,23 @@ fn with_actor<P: EmailPorts>() -> Router<AppState<P>> {
             put(workflow::set_default_done::<P>),
         )
         .merge(github::<P>())
+        .merge(ai::<P>())
         .merge(watchers_and_history::<P>())
+}
+
+/// The AI plugin (E14, D76).
+fn ai<P: AiPorts>() -> Router<AppState<P>> {
+    Router::new()
+        .route(
+            "/organizations/{org}/ai",
+            get(ai::show::<P>)
+                .put(ai::connect::<P>)
+                .delete(ai::disconnect::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/ai",
+            post(ai::ask::<P>).layer(DefaultBodyLimit::max(ai::MAX_CONVERSATION_BYTES)),
+        )
 }
 
 /// The GitHub plugin (E12, D74).

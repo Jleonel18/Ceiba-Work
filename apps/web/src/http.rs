@@ -7,14 +7,15 @@
 
 use ceiba_ui::Language;
 use ceiba_ui::gateway::{
-    AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, EmailSettings,
-    Gateway, GatewayError, GitHubItem, GitHubItemKind, GitHubProblem, GitHubRepository,
-    IssueGitHub, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount,
-    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, NotificationReason,
-    OpenedProject, OrganizationId, OrganizationMember, OrganizationRole, PluginChoice, PluginInfo,
-    ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectRole, ProjectSummary,
-    ProjectTemplate, PullChecks, PullReview, PullState, RequestId, ServerInfo, SessionId,
-    SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState, WorkspaceUse,
+    AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, AiIdea, AiModel,
+    AiReply, AiTurn, EmailSettings, Gateway, GatewayError, GitHubItem, GitHubItemKind,
+    GitHubProblem, GitHubRepository, IssueGitHub, IssuedResetCode, Me, Mode, MyOrganization,
+    NewAccessToken, NewAccount, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification,
+    NotificationReason, OpenedProject, OrganizationId, OrganizationMember, OrganizationRole,
+    PluginChoice, PluginInfo, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership,
+    ProjectRole, ProjectSummary, ProjectTemplate, PullChecks, PullReview, PullState, RequestId,
+    ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
+    WorkspaceUse,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueHistoryEntry, IssueHistoryKind,
@@ -267,6 +268,117 @@ struct SessionBody {
     started_at: String,
     expires_at: String,
     current: bool,
+}
+
+#[derive(Deserialize)]
+struct AiBody {
+    on: bool,
+    model: Option<String>,
+    may_configure: bool,
+    can_connect: bool,
+    models: Vec<AiModelBody>,
+}
+
+#[derive(Deserialize)]
+struct AiModelBody {
+    id: String,
+    name: String,
+}
+
+impl AiBody {
+    fn ai(self) -> ProjectAi {
+        let models = self.models.into_iter().map(|model| AiModel {
+            id: model.id,
+            name: model.name,
+        });
+        ProjectAi {
+            on: self.on,
+            model: self.model,
+            may_configure: self.may_configure,
+            can_connect: self.can_connect,
+            models: models.collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct ConnectAiBody<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<&'a str>,
+    model: &'a str,
+}
+
+#[derive(Serialize)]
+struct AskAiBody<'a> {
+    turns: Vec<AiTurnBody<'a>>,
+}
+
+#[derive(Serialize)]
+struct AiTurnBody<'a> {
+    by: &'static str,
+    text: &'a str,
+    ideas: Vec<AiIdeaBody>,
+}
+
+impl<'a> AiTurnBody<'a> {
+    fn of(turn: &'a AiTurn) -> Self {
+        match turn {
+            AiTurn::Person(text) => Self {
+                by: "person",
+                text,
+                ideas: Vec::new(),
+            },
+            AiTurn::Assistant { text, ideas } => Self {
+                by: "assistant",
+                text,
+                ideas: ideas
+                    .iter()
+                    .map(|idea| AiIdeaBody {
+                        r#type: issue_type_text(idea.issue_type).to_owned(),
+                        title: idea.title.clone(),
+                        description: idea.description.clone(),
+                    })
+                    .collect(),
+            },
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct AiIdeaBody {
+    r#type: String,
+    title: String,
+    description: String,
+}
+
+#[derive(Deserialize)]
+struct AiReplyBody {
+    text: String,
+    ideas: Vec<AiIdeaBody>,
+    left_out: usize,
+}
+
+impl AiReplyBody {
+    fn reply(self) -> Result<AiReply, GatewayError> {
+        let ideas = self.ideas.into_iter().map(|idea| {
+            Ok(AiIdea {
+                issue_type: match idea.r#type.as_str() {
+                    "epic" => IssueType::Epic,
+                    "story" => IssueType::Story,
+                    "task" => IssueType::Task,
+                    "bug" => IssueType::Bug,
+                    _ => return Err(unreadable()),
+                },
+                title: idea.title,
+                description: idea.description,
+            })
+        });
+        Ok(AiReply {
+            ideas: ideas.collect::<Result<_, _>>()?,
+            text: self.text,
+            left_out: self.left_out,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -1771,6 +1883,46 @@ impl Gateway for HttpGateway {
         let path = project_path(organization, project, &format!("/github/{repository}/sync"));
         fetch("POST", &path, None, |text| {
             read::<RepositoryBody>(&text)?.repository()
+        })
+        .await
+    }
+
+    async fn ai(&self, organization: &OrganizationId) -> Result<ProjectAi, GatewayError> {
+        let path = format!("/organizations/{}/ai", organization.0);
+        fetch("GET", &path, None, |text| Ok(read::<AiBody>(&text)?.ai())).await
+    }
+
+    async fn connect_ai(
+        &self,
+        organization: &OrganizationId,
+        key: Option<&str>,
+        model: &str,
+    ) -> Result<ProjectAi, GatewayError> {
+        let body = write(&ConnectAiBody { key, model })?;
+        let path = format!("/organizations/{}/ai", organization.0);
+        fetch("PUT", &path, Some(body), |text| {
+            Ok(read::<AiBody>(&text)?.ai())
+        })
+        .await
+    }
+
+    async fn disconnect_ai(&self, organization: &OrganizationId) -> Result<(), GatewayError> {
+        let path = format!("/organizations/{}/ai", organization.0);
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn ask_ai(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        turns: &[AiTurn],
+    ) -> Result<AiReply, GatewayError> {
+        let body = write(&AskAiBody {
+            turns: turns.iter().map(AiTurnBody::of).collect(),
+        })?;
+        let path = project_path(organization, project, "/ai");
+        fetch("POST", &path, Some(body), |text| {
+            read::<AiReplyBody>(&text)?.reply()
         })
         .await
     }

@@ -418,7 +418,11 @@ impl App {
 
     /// Reads the issues again if the board of `project` is open in the
     /// session that sent `ticket`.
-    fn reload_issues_if_open(&mut self, project: &ProjectId, ticket: Ticket) -> Vec<Command> {
+    pub(super) fn reload_issues_if_open(
+        &mut self,
+        project: &ProjectId,
+        ticket: Ticket,
+    ) -> Vec<Command> {
         if ticket.0 <= self.session_began {
             return Vec::new();
         }

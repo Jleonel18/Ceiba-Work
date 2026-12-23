@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use axum::http::HeaderName;
+use ceiba_claude_api::ClaudeApi;
 use ceiba_github_api::GitHubApi;
 use ceiba_http::MetricsToken;
 use ceiba_security::SecretVault;
@@ -29,6 +30,7 @@ pub const METRICS_TOKEN: &str = "CEIBA_METRICS_TOKEN";
 pub const BACKUP_DIR: &str = "CEIBA_BACKUP_DIR";
 pub const BACKUP_KEEP: &str = "CEIBA_BACKUP_KEEP";
 pub const SECRET_KEY: &str = "CEIBA_SECRET_KEY";
+pub const AI_API_URL: &str = "CEIBA_AI_API_URL";
 pub const GITHUB_API_URL: &str = "CEIBA_GITHUB_API_URL";
 pub const GITHUB_SYNC_MINUTES: &str = "CEIBA_GITHUB_SYNC_MINUTES";
 
@@ -105,6 +107,9 @@ pub struct ServerConfig {
     /// tokens and is never shown; `CEIBA_GITHUB_API_URL`, for an Enterprise
     /// Server; and `CEIBA_GITHUB_SYNC_MINUTES`.
     pub github: GitHubSettings,
+    /// Where the AI plugin asks (E14, D76): `CEIBA_AI_API_URL`, for a
+    /// gateway that speaks like the API of Claude.
+    pub ai: ClaudeApi,
     /// The email plugin (E15, D75). `None` without `CEIBA_SMTP_URL`: no
     /// email is sent.
     pub mail: Option<MailConfig>,
@@ -131,6 +136,7 @@ pub enum ConfigError {
     InvalidBackupKeep(String),
     /// The key is too short. The value is not kept because it is a secret.
     WeakSecretKey,
+    InvalidAiApiUrl(String),
     InvalidGitHubApiUrl(String),
     InvalidGitHubSyncMinutes(String),
     /// The value is not kept: it may hold a password.
@@ -190,6 +196,11 @@ impl fmt::Display for ConfigError {
                 formatter,
                 "{SECRET_KEY} must contain at least 32 characters, from a random source \
                  (openssl rand -base64 32)"
+            ),
+            Self::InvalidAiApiUrl(value) => write!(
+                formatter,
+                "{AI_API_URL} must be the address of the API of Claude or of a gateway to it, \
+                 such as https://ai.example.com, not {value:?}"
             ),
             Self::InvalidGitHubApiUrl(value) => write!(
                 formatter,
@@ -370,6 +381,11 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         },
     };
 
+    let ai = match var(AI_API_URL) {
+        None => ClaudeApi::default(),
+        Some(value) => ClaudeApi::at(&value).map_err(|_| ConfigError::InvalidAiApiUrl(value))?,
+    };
+
     let mail = match var(SMTP_URL) {
         None => None,
         Some(url) => {
@@ -404,6 +420,7 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         backup_dir: var(BACKUP_DIR).map(PathBuf::from),
         backup_keep,
         github,
+        ai,
         mail,
     })
 }
@@ -494,6 +511,16 @@ mod tests {
             );
             assert!(error.to_string().contains(GITHUB_SYNC_MINUTES));
         }
+    }
+
+    #[test]
+    fn ai_asks_claude_unless_told_where() {
+        let shown = format!("{:?}", with_url(&[]).unwrap().ai);
+        assert!(shown.contains("https://api.anthropic.com"));
+        let config = with_url(&[(AI_API_URL, "http://localhost:9000/")]).unwrap();
+        assert!(format!("{:?}", config.ai).contains("\"http://localhost:9000\""));
+        let error = with_url(&[(AI_API_URL, "ai.example.com")]).unwrap_err();
+        assert!(error.to_string().contains(AI_API_URL));
     }
 
     #[test]

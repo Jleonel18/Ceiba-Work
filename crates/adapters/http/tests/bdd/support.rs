@@ -7,11 +7,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use ceiba_ai::testing::{FakeKeyVault, FakeProvider, InMemoryConnectionStore};
 use ceiba_email::testing::InMemoryPreferenceRepository;
 use ceiba_github::testing::{FakeGitHub, FakeVault, InMemoryRepositoryStore};
 use ceiba_http::{
-    EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts, PlanningPorts,
-    PluginPorts, ProjectPorts, WorkflowPorts,
+    AiPorts, EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts,
+    PlanningPorts, PluginPorts, ProjectPorts, WorkflowPorts,
 };
 use ceiba_identity::application::ports::{
     AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SecurityError, StorageError,
@@ -26,7 +27,7 @@ use ceiba_identity::testing::{
     InMemoryOrganizationRepository, InMemoryPasswordResetRepository, InMemorySessionRepository,
 };
 use ceiba_integration::{
-    EmailCore, GitHubCore, IdentityOrganizationAccess, IssueNotificationsReaction,
+    AiCore, EmailCore, GitHubCore, IdentityOrganizationAccess, IssueNotificationsReaction,
     IssuesStatusRetirement, McpCore, NotificationsCore, PlanningSprints, ProjectsIssueAccess,
     ProjectsPlanningAccess, ProjectsWorkflowAccess, SprintClosedReaction, WorkflowDoneStatuses,
     WorkflowInitialStatus, WorkflowStatuses,
@@ -220,6 +221,21 @@ pub type TestCore = NotificationsCore<
 /// What the MCP plugin asks of the modules, over the same repositories.
 pub type TestMcpCore = McpCore<
     InMemoryAccountRepository,
+    InMemoryProjectRepository,
+    TestAccess,
+    InMemoryWorkflowRepository,
+    InMemorySprintRepository,
+    InMemoryIssueRepository,
+    InMemoryPluginChoiceRepository,
+    TellsNobody,
+    FixedClock,
+    NewIds,
+>;
+
+/// What the AI plugin asks of the modules, over the same repositories.
+pub type TestAiCore = AiCore<
+    InMemoryAccountRepository,
+    InMemoryOrganizationRepository,
     InMemoryProjectRepository,
     TestAccess,
     InMemoryWorkflowRepository,
@@ -526,6 +542,10 @@ pub struct TestPorts {
     pub email_preferences: InMemoryPreferenceRepository,
     pub email_core: TestEmailCore,
     pub can_send_email: AtomicBool,
+    pub ai_connections: InMemoryConnectionStore,
+    pub ai_core: TestAiCore,
+    pub ai_provider: FakeProvider,
+    pub key_vault: FakeKeyVault,
     pub github_core: TestGitHubCore,
     pub github: FakeGitHub,
     pub vault: FakeVault,
@@ -584,7 +604,7 @@ impl Default for TestPorts {
             ),
         };
         let notifications_core = core();
-        let mcp_core = TestMcpCore {
+        let projects_core = || TestMcpCore {
             accounts: accounts.inner.clone(),
             projects: projects.clone(),
             organizations: access.clone(),
@@ -602,6 +622,11 @@ impl Default for TestPorts {
             clock: clock.clone(),
             ids: NewIds,
         };
+        let ai_core = TestAiCore {
+            organizations: organizations.clone(),
+            projects: projects_core(),
+        };
+        let mcp_core = projects_core();
         let email_core = TestEmailCore {
             accounts: accounts.inner.clone(),
             organizations: organizations.clone(),
@@ -651,6 +676,12 @@ impl Default for TestPorts {
             email_preferences: InMemoryPreferenceRepository::default(),
             email_core,
             can_send_email: AtomicBool::new(false),
+            ai_connections: InMemoryConnectionStore::default(),
+            ai_core,
+            ai_provider: FakeProvider::default(),
+            key_vault: FakeKeyVault {
+                key: Some("key".to_owned()),
+            },
             github_core,
             github: FakeGitHub::default(),
             vault: FakeVault {
@@ -836,6 +867,26 @@ impl NotificationPorts for TestPorts {
     }
     fn notifications_core(&self) -> &Self::NotificationsCore {
         &self.notifications_core
+    }
+}
+
+impl AiPorts for TestPorts {
+    type AiConnections = InMemoryConnectionStore;
+    type AiCore = TestAiCore;
+    type AiProvider = FakeProvider;
+    type KeyVault = FakeKeyVault;
+
+    fn ai_connections(&self) -> &Self::AiConnections {
+        &self.ai_connections
+    }
+    fn ai_core(&self) -> &Self::AiCore {
+        &self.ai_core
+    }
+    fn ai_provider(&self) -> &Self::AiProvider {
+        &self.ai_provider
+    }
+    fn key_vault(&self) -> &Self::KeyVault {
+        &self.key_vault
     }
 }
 
