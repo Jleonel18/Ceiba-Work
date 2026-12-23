@@ -35,6 +35,8 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S10 · Plugins, poco a poco** (D71): E11-4 (hecha): las preguntas al empezar y la página «Plugins». E9-1 y E9-2 (hechas): el plugin de avisos (D72); avisar de adjuntos llega con ellos (E4-6). E1-12 y E14-7 (hechas): conectar un asistente de IA por MCP, con tokens personales (D73). E12-1, E12-2 y E12-3 (hechas): el plugin de GitHub (D74). E15-1, E15-2 y E15-3 (hechas): el plugin de correo (D75). E14-1 a E14-4 (hechas): el plugin de IA (D76). Después, los demás plugins, uno a uno.
 
+**S11 · El proyecto en el tiempo** (D77): E7-3 (hecha): el cronograma, una pestaña del núcleo que no necesita ningún plugin, con las épicas, sus tareas y los sprints sobre los días.
+
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
 ## Núcleo
@@ -115,7 +117,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | ---- | ------ | -------------------------------------------------------------------------- | ----- |
 | E7-1 | —      | Como **miembro**, quiero crear, editar y publicar versiones.               |       |
 | E7-2 | —      | Como **miembro**, quiero que las notas de versión se generen solas.        |       |
-| E7-3 | —      | Como **miembro**, quiero ver las épicas en una hoja de ruta con su avance. |       |
+| E7-3 | S11    | Como **miembro**, quiero ver las épicas en una hoja de ruta con su avance. | ✅    |
 
 ### E8 · Búsqueda, listas y datos en bloque
 

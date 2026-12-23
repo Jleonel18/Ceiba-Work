@@ -1491,6 +1491,20 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Peso (Linux x86-64, release, 2026-12-22):** el binario del servidor pasa de 19,5 MB a 22,8 MB (sin símbolos, de 14,2 MB a 16,4 MB), dentro de los 25 MB de D4. Las preguntas se escriben como JSON simple a través del cliente: con sus mensajes tipados serían 26 MB, por encima de esa meta.
 - **Fuera:** respuestas que aparecen mientras se escriben; guardar conversaciones; que el modelo cambie tareas; preguntar sobre varios proyectos a la vez; un agente con cuenta propia (E14-5); y el servicio propio de Ceiba (E14-6), que será otro adaptador del mismo puerto.
 
+## D77 · El cronograma (E7-3)
+
+- **Decisión (2026-12-23):** un diagrama de Gantt en el núcleo, pedido por el product owner: la pestaña «Cronograma» de cada proyecto, en el servidor y en el escritorio, sin elegir ningún plugin. Es la hoja de ruta de E7-3 con más cosas: las épicas con su avance, sus tareas debajo y los sprints encima.
+- **Es una vista, no otro plan.** Lee lo mismo que el tablero (flujo, tareas y sprints) y no guarda nada propio: las fechas son las de la tarea (E4-2), así que salen en su panel, llegan a su historial y a sus avisos, y las ven los asistentes por MCP y la IA (D73, D76).
+- **Filas:** primero las épicas y después las tareas que no tienen, cada grupo en el orden del proyecto (`Rank`). Las épicas empiezan abiertas y lo demás cerrado. Lo terminado se puede ocultar, sin cambiar el avance. El detalle elegido se conserva mientras el proyecto está abierto.
+- **Dónde va una barra:** en las fechas de la tarea; con una sola, ese día. Sin fechas, en las de su sprint; sin un sprint con fechas, del primer al último día de sus hijas. Las barras cuyas fechas no escribió nadie se dibujan con línea discontinua. Sin nada de eso, la fila no tiene barra.
+- **Avance:** cuántas hijas de una épica están hechas, por número de tareas (la regla de `domain.md`). La barra de una épica se llena en esa proporción; la de cualquier otra tarea, según su estado: vacía, a medias o llena, como las marcas del tablero. Una tarea sin terminar cuyo vencimiento propio ya pasó dice «vencida». Solo tinta: el rojo es para los errores y el naranja para la acción principal (`DESIGN.md`).
+- **Cambiar fechas:** quien escribe en el proyecto arrastra la barra, la estira por sus extremos o dibuja una en una fila vacía; con el teclado, las flechas la mueven, con Mayúsculas su final, e Intro guarda. Mover una épica no mueve a sus hijas: sus fechas son suyas.
+- **Cómo se guarda:** con la misma edición de E4-2, con la revisión y todo lo demás tal como se leyó. Si alguien cambió la tarea mientras tanto, el servidor la rechaza, la barra vuelve y se dice; no se pisa nada. Sin respuesta no se repite sola: se vuelven a leer las tareas. Un cambio a la vez.
+- **El calendario** abarca hoy, los sprints y todas las barras, hasta tres años desde hoy en cada sentido, para que una fecha mal escrita no lo estire sin fin.
+- **API y datos:** nada nuevo; sin migración y sin dependencias nuevas.
+- **Escenarios y pruebas:** `E7-3-cronograma.feature` (interfaz), las pruebas de las cuentas del calendario y el recorrido del navegador `timeline.js`, en computadora y teléfono.
+- **Fuera:** varios proyectos a la vez, el avance por puntos, mover a las hijas con su épica, exportarlo, y ordenar filas arrastrándolas, que sigue en el backlog (D57).
+
 ## Sin decidir
 
 - Gramática del JQL y sus palabras clave en español.

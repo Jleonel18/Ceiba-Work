@@ -1492,6 +1492,20 @@ Date of this round: November 10, 2026.
 - **Weight (Linux x86-64, release, 2026-12-22):** the server binary goes from 19.5 MB to 22.8 MB (stripped, from 14.2 MB to 16.4 MB), within the 25 MB of D4. The questions are written as plain JSON through the client: with its typed messages it would be 26 MB, over that goal.
 - **Left out:** answers that appear as they are written; keeping conversations; the model changing issues; asking about several projects at once; an agent with an account of its own (E14-5); and Ceiba's own service (E14-6), which will be another adapter of the same port.
 
+## D77 · The timeline (E7-3)
+
+- **Decision (2026-12-23):** a Gantt chart in the core, asked for by the product owner: the tab «Timeline» of each project, on the server and on the desktop, with no plugin to choose. It is the roadmap of E7-3 with more in it: the epics with their progress, their issues below them and the sprints above.
+- **It is a view, not another plan.** It reads what the board reads (workflow, issues and sprints) and saves nothing of its own: the dates are those of the issue (E4-2), so they show in its panel, reach its history and its notifications, and the assistants over MCP and the AI see them (D73, D76).
+- **Rows:** the epics first and then the issues without one, each group in the order of the project (`Rank`). Epics start open and the rest closed. What is done can be hidden, without changing the progress. Whoever chose a zoom keeps it while the project is open.
+- **Where a bar goes:** the dates of the issue; with only one, that day. Without dates, those of its sprint; without a sprint with dates, from the first to the last day of its children. Bars whose dates nobody wrote are drawn dashed. Without any of it the row has no bar.
+- **Progress:** how many of the children of an epic are done, by number of issues (the rule of `domain.md`). The bar of an epic is as full as that; that of any other issue, as its status: empty, half or full, like the marks of the board. An issue not done whose own due date has passed says «overdue». Ink only: red is for errors and orange for the main action (`DESIGN.md`).
+- **Changing dates:** whoever writes in the project drags the bar, stretches it by its ends or draws one on an empty row; with the keyboard, the arrows move it, with Shift its end, and Enter saves. Moving an epic does not move its children: its dates are its own.
+- **How it is saved:** the same edit of E4-2, with the revision and everything else as it was read. If someone changed the issue meanwhile, the server refuses it, the bar goes back and it is said; nothing is overwritten. Without an answer it is not sent again by itself: the issues are read again. One change at a time.
+- **The calendar** covers today, the sprints and every bar, up to three years from today in each direction, so that a mistyped date does not stretch it without end.
+- **API and data:** none new; no migration and no new dependency.
+- **Scenarios and tests:** `E7-3-cronograma.feature` (interface), the tests of the calendar arithmetic and the browser walk `timeline.js`, on desktop and phone.
+- **Left out:** several projects at once, progress by points, moving the children with their epic, exporting it, and ordering rows by dragging them, which stays in the backlog (D57).
+
 ## Undecided
 
 - JQL grammar and its keywords in Spanish.
