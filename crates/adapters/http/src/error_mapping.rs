@@ -1049,6 +1049,7 @@ impl From<SyncError> for ApiError {
         match error {
             SyncError::NotAllowed => Self::not_allowed(),
             SyncError::ProjectNotFound => project_not_found(),
+            SyncError::PluginOff => plugin_not_chosen(),
             SyncError::RepositoryNotFound => repository_not_connected(),
             SyncError::Storage(error) => error.into(),
         }

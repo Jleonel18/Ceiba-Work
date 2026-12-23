@@ -186,6 +186,8 @@ where
 pub enum SyncError {
     NotAllowed,
     ProjectNotFound,
+    /// The project does not use the plugin.
+    PluginOff,
     RepositoryNotFound,
     Storage(StorageError),
 }
@@ -226,6 +228,9 @@ where
             Permission::Allowed => {}
             Permission::NotAllowed => return Err(SyncError::NotAllowed),
             Permission::NotFound => return Err(SyncError::ProjectNotFound),
+        }
+        if !core.is_on(organization, project).await? {
+            return Err(SyncError::PluginOff);
         }
         let find = async || -> Result<Repository, SyncError> {
             let connected = repositories.of_project(project).await?;

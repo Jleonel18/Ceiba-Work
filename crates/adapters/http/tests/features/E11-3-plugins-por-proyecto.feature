@@ -44,6 +44,8 @@ Característica: Los plugins de un proyecto por la API
     Entonces la respuesta dice que no hay nada de GitHub
     Cuando "luis" conecta el proyecto "APP" con "acme/tienda" y el token "gh-bueno"
     Entonces el servidor responde 403 con el error "plugin_not_chosen"
+    Cuando "luis" sincroniza el repositorio del proyecto "APP"
+    Entonces el servidor responde 403 con el error "plugin_not_chosen"
 
   Escenario: Con el asistente de IA apagado no se pregunta sobre el proyecto
     Dado que "ana" eligió los plugins "ai"

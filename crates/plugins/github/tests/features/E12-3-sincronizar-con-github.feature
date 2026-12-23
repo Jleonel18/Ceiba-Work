@@ -30,6 +30,14 @@ Característica: Sincronizar con GitHub cada pocos minutos
     Y "ana" pide sincronizar "acme/Tienda"
     Entonces GitHub recibió 2 consultas
 
+  @E11-3
+  Escenario: Con GitHub apagado en el proyecto no se puede pedir
+    Cuando pasa el sistema
+    Y el proyecto apaga el plugin de GitHub
+    Y "ana" intenta sincronizar "acme/Tienda"
+    Entonces se rechaza porque el proyecto no usa el plugin
+    Y GitHub recibió 1 consulta
+
   Esquema del escenario: Un problema se dice y no borra lo que ya se sabía
     Dado que en GitHub hay una rama "feature/TIE-12-pagar"
     Cuando se sincroniza
