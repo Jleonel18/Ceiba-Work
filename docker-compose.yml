@@ -85,6 +85,9 @@ services:
       CEIBA_ALLOWED_ORIGINS: http://localhost:8081
       # No HTTPS on localhost; never in the cloud.
       CEIBA_INSECURE_COOKIES: "1"
+      # Seals the tokens of GitHub and the key of the AI (D74, D76). It comes
+      # from `.env`; without it, neither can be connected.
+      CEIBA_SECRET_KEY: ${CEIBA_SECRET_KEY:-}
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
@@ -112,6 +115,9 @@ services:
       CEIBA_DATABASE_URL: postgres://ceiba:ceiba@postgres:5432/postgres
       # No HTTPS on localhost; never in the cloud.
       CEIBA_INSECURE_COOKIES: "1"
+      # Seals the tokens of GitHub and the key of the AI (D74, D76). It comes
+      # from `.env`; without it, neither can be connected.
+      CEIBA_SECRET_KEY: ${CEIBA_SECRET_KEY:-}
     ports:
       - "127.0.0.1:8082:8080"
     depends_on:

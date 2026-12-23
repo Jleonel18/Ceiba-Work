@@ -187,6 +187,12 @@ docker compose --profile single up -d --build
 
 Queda en `http://localhost:8082`, con el PostgreSQL del repositorio.
 
+Para conectar también GitHub o la IA en cualquiera de las dos pruebas, crea antes la clave que cifra sus secretos. Queda en `.env`, que git ignora; no la cambies después:
+
+```bash
+grep -qs '^CEIBA_SECRET_KEY=' .env || echo "CEIBA_SECRET_KEY=$(openssl rand -base64 32)" >> .env
+```
+
 Con Render, en una instancia gratuita ([`render.sh`](.github/deploy/render.sh)):
 
 1. Un web service del tipo «existing image», `ghcr.io/<propietario>/ceiba:<SHA>`, con las variables `CEIBA_DATABASE_URL` (secreto; con Neon, su conexión directa con `sslmode=verify-full`) y `PORT=8080`. Si el paquete de `ghcr.io` es privado, da a Render una credencial de registro con un token classic de GitHub que solo tenga `read:packages`; cuando ese token caduque, Render no podrá descargar versiones nuevas hasta que lo cambies.
