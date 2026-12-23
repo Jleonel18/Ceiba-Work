@@ -162,6 +162,15 @@ impl App {
         }
     }
 
+    /// A new password stops the personal tokens: the list shows it, and the
+    /// one just created is no longer any use.
+    fn reload_dead_tokens(&mut self) -> Vec<Command> {
+        if let Some(page) = self.account_page_mut() {
+            page.assistant.created = None;
+        }
+        self.reload_access_tokens()
+    }
+
     pub(super) fn password_saved(
         &mut self,
         ticket: Ticket,
@@ -176,7 +185,11 @@ impl App {
             return Vec::new();
         };
         if page.pending != Some(ticket) {
-            return self.left_meanwhile(ticket, answer.is_ok());
+            let mut commands = self.left_meanwhile(ticket, answer.is_ok());
+            if !commands.is_empty() {
+                commands.extend(self.reload_dead_tokens());
+            }
+            return commands;
         }
         page.pending = None;
         match answer {
@@ -184,11 +197,9 @@ impl App {
                 page.current.clear();
                 page.new.clear();
                 page.password_notice = Some(PasswordNotice::Changed);
-                // The other sessions were closed and the personal tokens
-                // stopped working: the lists show it.
-                page.assistant.created = None;
+                // The other sessions were closed: the list shows it.
                 let mut commands = self.reload_sessions();
-                commands.extend(self.reload_access_tokens());
+                commands.extend(self.reload_dead_tokens());
                 commands
             }
             Err(error) => {

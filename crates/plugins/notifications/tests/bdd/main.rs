@@ -272,6 +272,7 @@ async fn uses_plugin(world: &mut NotificationsWorld) {
 }
 
 #[given("que el proyecto tiene apagados los avisos")]
+#[when("el proyecto apaga los avisos")]
 async fn turned_off(world: &mut NotificationsWorld) {
     world.core.off = true;
 }

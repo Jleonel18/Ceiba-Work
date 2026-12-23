@@ -387,10 +387,11 @@ pub struct GitHubRepository {
 /// GitHub in a project, for its admins (E12-1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectGitHub {
-    /// Whether the organization uses the plugin.
+    /// Whether the project uses the plugin.
     pub on: bool,
     /// Whether the installation has a key to seal the tokens with.
     pub can_connect: bool,
+    /// Off, those left connected.
     pub repositories: Vec<GitHubRepository>,
 }
 

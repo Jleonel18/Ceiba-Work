@@ -508,6 +508,8 @@ impl Msg {
                 | Self::OpenPressed(_)
                 | Self::BackToLastOpenedPressed
                 | Self::NotificationPressed(_)
+                // From an issue it leads to another tab.
+                | Self::AskAiAbout(_)
                 | Self::Created(_, Ok(_))
         )
     }

@@ -6,8 +6,8 @@
 
 use crate::app::Ticket;
 use crate::gateway::{
-    AccountId, BoardIssue, Failure, IssueId, OpenedProject, ProjectEdit, ProjectId, ProjectRole,
-    Sprint, SprintState,
+    AccountId, BoardIssue, Failure, GitHubRepository, IssueId, OpenedProject, ProjectEdit,
+    ProjectId, ProjectRole, Sprint, SprintState,
 };
 use crate::screens::account::Loadable;
 use crate::screens::ai::AiTab;
@@ -323,9 +323,34 @@ impl ProjectPage {
     }
 
     /// Whether there is a tab «Plugins»: for who manages the project, if the
-    /// organization uses any or it is the one on screen.
+    /// organization uses any, it is the one on screen, or they could not be
+    /// loaded: it is where to try again.
     pub fn shows_plugins(&self) -> bool {
-        self.manages() && (!self.plugins.list().is_empty() || self.tab == ProjectTab::Plugins)
+        self.manages()
+            && (!self.plugins.list().is_empty()
+                || self.plugins.state == Loadable::Failed
+                || self.tab == ProjectTab::Plugins)
+    }
+
+    /// The repositories left connected in a project that turned GitHub off:
+    /// from the tab «Plugins» they can still be disconnected (D80). None
+    /// while GitHub is on there, or is not known to be off.
+    pub fn kept_repositories(&self) -> Option<&[GitHubRepository]> {
+        let listed = self.plugins.list().iter().any(|one| one.id == "github");
+        let off = listed
+            && !self.plugins.is_on("github")
+            && self.github.state.loaded().is_some_and(|github| !github.on);
+        off.then(|| self.github.repositories())
+    }
+
+    /// Whether a plugin has a tab of its own in the project where this
+    /// person can set it up. The AI is connected for the whole organization.
+    pub fn is_configurable(&self, id: &str) -> bool {
+        match id {
+            "github" => self.plugins.is_saved_on(id),
+            "ai" => self.plugins.is_saved_on(id) && self.ai.may_configure(),
+            _ => false,
+        }
     }
 
     pub fn board(&self) -> &Board {

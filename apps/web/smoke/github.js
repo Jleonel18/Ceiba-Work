@@ -5,7 +5,9 @@
 // It checks what the scenarios cannot: that the tab comes with its plugin,
 // that a repository connected from the page reaches the panel of the issue
 // its pull request names, with links that open apart, that the token is
-// nowhere in what the browser gets, and that nothing scrolls sideways.
+// nowhere in what the browser gets, that with GitHub off in the project what
+// was left connected can still be disconnected, and that nothing scrolls
+// sideways.
 // GitHub is played by this script: nothing leaves the computer.
 //
 // Needs a server on a new, empty database, serving the built interface, that
@@ -20,7 +22,7 @@
 //
 // It founds the organization itself, so it runs once per database.
 //
-// Covers: E12-1, E12-2, E12-3
+// Covers: E11-3, E12-1, E12-2, E12-3
 const http = require('node:http');
 const { chromium } = require('playwright');
 
@@ -182,6 +184,35 @@ const fake = http.createServer((request, response) => {
   await page.getByRole('button', { name: 'Desconectar' }).click();
   await page.getByText('Repositorio desconectado.').waitFor();
   check(await page.locator('.repositories').count() === 0, 'and disconnected');
+
+  // Off in the project, what is left connected goes from the tab «Plugins».
+  github.token = TOKEN;
+  await page.locator('#repository-name').fill(WEB);
+  await page.locator('#repository-token').fill(TOKEN);
+  await connect.click();
+  await page.locator('.repositories .state', { hasText: 'Al día' }).waitFor({ timeout: 15000 });
+  await page.goto(`${BASE}/projects/${project}/plugins`);
+  const toggle = page.getByRole('switch', { name: 'GitHub' });
+  await toggle.click();
+  const left = page.locator('.project-plugins .repositories h3', { hasText: 'acme/tienda' });
+  await left.waitFor();
+  check(await tab.count() === 0, 'off, the tab is gone and the repository is told');
+  check(await page.getByRole('button', { name: 'Sincronizar ahora' }).count() === 0, 'and it cannot be synced');
+  await page.screenshot({ path: `${OUT}/github-apagado.png`, fullPage: true });
+  await phone.goto(`${BASE}/projects/${project}/plugins`);
+  await phone.getByRole('button', { name: 'Disconnect' }).tap();
+  await noSideways(phone, 'what is left, on a phone');
+  await phone.screenshot({ path: `${OUT}/github-apagado-telefono.png`, fullPage: true });
+  await page.getByRole('button', { name: 'Desconectar' }).click();
+  await page.getByText('Se borra su token').waitFor();
+  await page.getByRole('button', { name: 'Desconectar' }).click();
+  await page.getByText('Repositorio desconectado.').waitFor();
+  check(await left.count() === 0, 'disconnected with GitHub off');
+  await page.screenshot({ path: `${OUT}/github-apagado-desconectado.png`, fullPage: true });
+  await toggle.click();
+  await tab.click();
+  await page.locator('#repository-name').waitFor();
+  check(await page.locator('.repositories').count() === 0, 'and it does not come back');
 
   check(received.length > 5 && !received.some((text) => text.includes(TOKEN)), 'the token never comes back');
   check(errors.length === 0, `no page errors (${errors.join('; ')})`);

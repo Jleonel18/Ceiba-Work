@@ -1,10 +1,11 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use ceiba_kernel::Clock;
 
 use super::bell::{BellItem, with_keys};
 use super::ports::{Core, NotificationRepository, StorageError};
-use crate::domain::{AccountId, NotificationId, OrganizationId};
+use crate::domain::{AccountId, Notification, NotificationId, OrganizationId};
 
 /// How long whoever takes what is due has to tell it. If it cannot, it is
 /// taken again then.
@@ -49,9 +50,8 @@ impl<'a, R: NotificationRepository, C: Core, K: Clock> TakeForRelay<'a, R, C, K>
         };
         let (recipient, organization) = (first.recipient_id, first.organization_id);
         let taken = due.iter().map(|one| one.id).collect();
-        let sees = self.core.is_chosen(organization).await?
-            && self.core.belongs(recipient, organization).await?;
-        let items = if sees {
+        let items = if self.core.belongs(recipient, organization).await? {
+            let due = self.of_projects_on(organization, due).await?;
             with_keys(self.core, recipient, organization, due).await?
         } else {
             Vec::new()
@@ -62,5 +62,30 @@ impl<'a, R: NotificationRepository, C: Core, K: Clock> TakeForRelay<'a, R, C, K>
             taken,
             items,
         }))
+    }
+
+    /// Those of the projects that still use the plugin (E11-3).
+    async fn of_projects_on(
+        &self,
+        organization: OrganizationId,
+        due: Vec<Notification>,
+    ) -> Result<Vec<Notification>, StorageError> {
+        let mut known = HashMap::new();
+        let mut kept = Vec::with_capacity(due.len());
+        for one in due {
+            let project = one.project_id;
+            let on = match known.get(&project) {
+                Some(on) => *on,
+                None => {
+                    let on = self.core.is_on(organization, project).await?;
+                    known.insert(project, on);
+                    on
+                }
+            };
+            if on {
+                kept.push(one);
+            }
+        }
+        Ok(kept)
     }
 }

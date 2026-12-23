@@ -133,6 +133,9 @@ fn Told() -> impl IntoView {
             AiNotice::NoCredit => t().no_credit,
             AiNotice::RateLimited => t().rate_limited,
             AiNotice::Declined => t().declined,
+            AiNotice::Rejected => t().rejected,
+            AiNotice::AnswerTooLong => t().answer_too_long,
+            AiNotice::Preparing => t().preparing,
             AiNotice::QuestionTooLong => t().too_long,
             AiNotice::Unavailable | AiNotice::Failed(_) => t().unavailable,
         };
@@ -152,6 +155,7 @@ fn Connection() -> impl IntoView {
     let can_connect = Memo::new(move |_| {
         store.project(|page| page.ai().state().loaded().is_some_and(|ai| ai.can_connect))
     });
+    let connected = Memo::new(move |_| store.project(|page| page.ai().is_connected()));
     let local = move || store.with(|app| app.is_local());
     move || {
         if can_connect.get() {
@@ -164,8 +168,53 @@ fn Connection() -> impl IntoView {
                     t().no_key
                 }
             };
-            view! { <NoticeBox notice=notice dot="dot signal"/> }.into_any()
+            // Without the key it can still be disconnected, or left as it is.
+            view! {
+                <NoticeBox notice=notice dot="dot signal"/>
+                {move || connected.get().then(|| view! {
+                    <div class="ai-disconnect"><Cancel/></div>
+                    <Disconnection/>
+                })}
+            }
+            .into_any()
         }
+    }
+}
+
+/// Leaves the settings as they were.
+#[component]
+fn Cancel() -> impl IntoView {
+    let store = store();
+    view! {
+        <button class="btn second" type="button"
+            on:click=move |_| store.send(Msg::ConfigureAiPressed(false))>{move || store.texts().ai.cancel}</button>
+    }
+}
+
+/// «Desconectar», which asks to be confirmed.
+#[component]
+fn Disconnection() -> impl IntoView {
+    let store = store();
+    let t = move || &store.texts().ai;
+    let confirming = Memo::new(move |_| store.project(|page| page.ai().is_confirming()));
+    let disconnecting = move || store.project(|page| page.ai().is_disconnecting());
+    view! {
+        <div class="ai-disconnect">
+            {move || if confirming.get() {
+                view! {
+                    <p>{t().confirm}</p>
+                    <button class="btn second small" type="button" aria-disabled=move || disconnecting().to_string()
+                        on:click=move |_| store.send(Msg::DisconnectAiConfirmed)>{t().disconnect}</button>
+                    <button class="link-act" type="button"
+                        on:click=move |_| store.send(Msg::DisconnectAiCancelled)>{t().keep}</button>
+                }.into_any()
+            } else {
+                view! {
+                    <button class="link-act" type="button"
+                        on:click=move |_| store.send(Msg::DisconnectAiPressed)>{t().disconnect}</button>
+                }.into_any()
+            }}
+        </div>
     }
 }
 
@@ -175,8 +224,6 @@ fn ConnectionForm() -> impl IntoView {
     let t = move || &store.texts().ai;
     let saving = move || store.project(|page| page.ai().is_saving());
     let connected = Memo::new(move |_| store.project(|page| page.ai().is_connected()));
-    let confirming = Memo::new(move |_| store.project(|page| page.ai().is_confirming()));
-    let disconnecting = move || store.project(|page| page.ai().is_disconnecting());
     let key_error = move || store.project(|page| page.ai().key_error());
     let models = Memo::new(move |_| {
         store.project(|page| {
@@ -242,29 +289,9 @@ fn ConnectionForm() -> impl IntoView {
                         t().connect.into_any()
                     }}
                 </button>
-                {move || connected.get().then(|| view! {
-                    <button class="btn second" type="button"
-                        on:click=move |_| store.send(Msg::ConfigureAiPressed(false))>{t().cancel}</button>
-                })}
+                {move || connected.get().then(|| view! { <Cancel/> })}
             </div>
-            {move || connected.get().then(|| view! {
-                <div class="ai-disconnect">
-                    {move || if confirming.get() {
-                        view! {
-                            <p>{t().confirm}</p>
-                            <button class="btn second small" type="button" aria-disabled=move || disconnecting().to_string()
-                                on:click=move |_| store.send(Msg::DisconnectAiConfirmed)>{t().disconnect}</button>
-                            <button class="link-act" type="button"
-                                on:click=move |_| store.send(Msg::DisconnectAiCancelled)>{t().keep}</button>
-                        }.into_any()
-                    } else {
-                        view! {
-                            <button class="link-act" type="button"
-                                on:click=move |_| store.send(Msg::DisconnectAiPressed)>{t().disconnect}</button>
-                        }.into_any()
-                    }}
-                </div>
-            })}
+            {move || connected.get().then(|| view! { <Disconnection/> })}
         </form>
     }
 }
@@ -447,6 +474,7 @@ pub fn SummarizeIssue(#[prop(into)] key: Signal<String>) -> impl IntoView {
     let t = move || &store.texts().ai;
     let offered =
         Memo::new(move |_| store.project(|page| page.ai().is_on() && page.ai().is_connected()));
+    let asking = Memo::new(move |_| store.project(|page| page.ai().asking().is_some()));
     let ask = move |_| {
         let (before, after) = t().summarize_question;
         let question = format!("{before}{}{after}", key.get_untracked());
@@ -455,7 +483,13 @@ pub fn SummarizeIssue(#[prop(into)] key: Signal<String>) -> impl IntoView {
     move || {
         offered.get().then(|| {
             view! {
-                <button class="btn second small ai-summarize" type="button" on:click=ask>{t().summarize}</button>
+                <button class="btn second small ai-summarize" type="button" disabled=asking on:click=ask>
+                    {move || if asking.get() {
+                        view! { <Spinner/>{t().busy} }.into_any()
+                    } else {
+                        t().summarize.into_any()
+                    }}
+                </button>
             }
         })
     }

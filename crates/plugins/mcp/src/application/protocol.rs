@@ -1,5 +1,5 @@
 //! JSON-RPC as MCP writes it over HTTP, in its two ways: the revisions that
-//! open with `initialize` (2025-03-26 to 2025-11-25) and the one where each
+//! open with `initialize` (2025-06-18 and 2025-11-25) and the one where each
 //! request says its version and is checked against its headers (2026-07-28).
 //! Neither keeps anything between requests here.
 
@@ -9,8 +9,9 @@ use serde_json::{Map, Value, json};
 
 /// The revision without `initialize`.
 const MODERN: &str = "2026-07-28";
-/// The ones with it, the latest first.
-const WITH_HANDSHAKE: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+/// The ones with it, the latest first. 2025-03-26 is not one of them: it
+/// makes servers accept several messages at once.
+const WITH_HANDSHAKE: [&str; 2] = ["2025-11-25", "2025-06-18"];
 
 const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const META_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";

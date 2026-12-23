@@ -1,9 +1,12 @@
 //! The official client over `ureq`, the HTTP client Ceiba already has.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::hash::{BuildHasher, RandomState};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use anthropic::transport::{AttemptOptions, Body, HttpClient, TransportError, http};
+use ceiba_ai::domain::ApiKey;
 use tokio::sync::Semaphore;
 use ureq::Agent;
 
@@ -19,10 +22,25 @@ pub(crate) const TIMEOUT: Duration = Duration::from_secs(180);
 /// of those that also check passwords and read the interface.
 const MAX_AT_ONCE: usize = 32;
 
+/// How many of them may be of one key, which is of one organization: it
+/// cannot leave the others without a place.
+const MAX_OF_A_KEY: usize = 8;
+
 #[derive(Debug, Clone)]
 pub(crate) struct Transport {
     agent: Agent,
     places: Arc<Semaphore>,
+    /// The places of each key in use, by its hash: no key is kept.
+    shares: Arc<Mutex<BTreeMap<u64, Weak<Semaphore>>>>,
+    hasher: RandomState,
+}
+
+/// The transport, for the questions of one key.
+#[derive(Debug, Clone)]
+pub(crate) struct Line {
+    agent: Agent,
+    places: Arc<Semaphore>,
+    share: Arc<Semaphore>,
 }
 
 impl Transport {
@@ -39,11 +57,31 @@ impl Transport {
         Self {
             agent,
             places: Arc::new(Semaphore::new(MAX_AT_ONCE)),
+            shares: Arc::default(),
+            hasher: RandomState::new(),
         }
     }
 
+    pub(crate) fn line(&self, key: &ApiKey) -> Line {
+        let id = self.hasher.hash_one(key.expose());
+        let mut shares = self.shares.lock().unwrap_or_else(PoisonError::into_inner);
+        shares.retain(|_, share| share.strong_count() > 0);
+        let share = shares.get(&id).and_then(Weak::upgrade).unwrap_or_else(|| {
+            let share = Arc::new(Semaphore::new(MAX_OF_A_KEY));
+            shares.insert(id, Arc::downgrade(&share));
+            share
+        });
+        Line {
+            agent: self.agent.clone(),
+            places: Arc::clone(&self.places),
+            share,
+        }
+    }
+}
+
+impl Line {
     pub(crate) fn is_full(&self) -> bool {
-        self.places.available_permits() == 0
+        self.share.available_permits() == 0 || self.places.available_permits() == 0
     }
 }
 
@@ -56,13 +94,16 @@ fn failure(error: ureq::Error) -> TransportError {
     }
 }
 
-impl HttpClient for Transport {
+impl HttpClient for Line {
     async fn send(
         &self,
         request: http::Request<Body>,
         _: AttemptOptions,
     ) -> Result<http::Response<Body>, TransportError> {
         let agent = self.agent.clone();
+        // Its own first: whoever waits for it takes no place of the others.
+        let share = Arc::clone(&self.share).acquire_owned().await;
+        let share = share.map_err(TransportError::other)?;
         let place = Arc::clone(&self.places).acquire_owned().await;
         let place = place.map_err(TransportError::other)?;
         let (parts, body) = request.into_parts();
@@ -71,7 +112,7 @@ impl HttpClient for Transport {
             .map_err(|_| TransportError::other("the request is not in memory"))?;
         let sent = tokio::task::spawn_blocking(move || {
             // Until the answer comes, even if nobody waits for it any more.
-            let _place = place;
+            let _places = (share, place);
             let response = if body.is_empty() {
                 agent.run(http::Request::from_parts(parts, ()))
             } else {

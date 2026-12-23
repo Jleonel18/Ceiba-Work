@@ -49,7 +49,7 @@ Característica: Conectar un asistente por MCP
     Y que "luis" creó el token personal "Claude" con el acceso "write"
     Cuando el asistente con el token "Claude" usa "create_issue" con {"project": "APP", "title": "Revisar el icono", "type": "bug"}
     Entonces el asistente recibe "APP-2"
-    Cuando el asistente con el token "Claude" usa "edit_issue" con {"issue": "APP-2", "assignee": "luis", "priority": "high", "labels": ["diseño"], "due_date": "2027-01-15", "points": 3}
+    Cuando el asistente con el token "Claude" usa "edit_issue" con {"issue": "APP-2", "assignee": "luis", "priority": "high", "revision": 1, "labels": ["diseño"], "due_date": "2027-01-15", "points": 3}
     Entonces el asistente recibe "2027-01-15"
     Cuando el asistente con el token "Claude" usa "move_issue" con {"issue": "APP-2", "status": "en curso"}
     Entonces el asistente recibe "En curso"
@@ -102,6 +102,7 @@ Característica: Conectar un asistente por MCP
     Cuando el asistente con el token "Claude" usa "list_projects" con {}
     Entonces el servidor responde 401 con el error "invalid_access_token"
     Y la respuesta pide un token de acceso
+    Y se registra el evento de seguridad "access_token_refused" con la dirección del cliente
 
   Escenario: La sesión del navegador no sirve para entrar por MCP
     Dado que "ana" eligió los plugins "mcp"
@@ -128,6 +129,32 @@ Característica: Conectar un asistente por MCP
     Entonces el asistente recibe "Hola"
     Cuando el asistente con el token "Claude" usa "comment_on_issue" con {"issue": "APP-1", "text": "Otra vez"}
     Entonces el servidor responde 429 con el error "too_many_requests"
+
+  Escenario: Lo que no se va a hacer no gasta las escrituras de la persona
+    Dado que "luis" creó el token personal "Lector" con el acceso "read"
+    Y que "luis" creó el token personal "Claude" con el acceso "write"
+    Y que el servidor permite 1 escrituras por minuto por cuenta
+    Y que pasan 60 segundos
+    Cuando el asistente con el token "Claude" usa "comment_on_issue" con {"issue": "APP-1", "text": "Hola"}
+    Y el asistente con el token "Claude" usa "comment_on_issue" con {"issue": "APP-1", "text": "Hola"}
+    Entonces el servidor responde 403 con el error "plugin_not_chosen"
+    Dado que "ana" eligió los plugins "mcp"
+    Cuando el asistente con el token "Lector" usa "comment_on_issue" con {"issue": "APP-1", "text": "Hola"}
+    Y el asistente con el token "Lector" usa "comment_on_issue" con {"issue": "APP-1", "text": "Hola"}
+    Entonces el asistente recibe el fallo "only reads"
+    Cuando el asistente con el token "Claude" usa "comment_on_issue" con {"issue": "APP-1", "text": "Hola"}
+    Entonces el asistente recibe "APP-1"
+
+  Escenario: Quien deja el proyecto sigue a la vista en sus tareas
+    Dado que "ana" eligió los plugins "mcp"
+    Y que "luis" añadió a "ana" al proyecto "APP" con el papel "member"
+    Y que "luis" creó el token personal "Claude" con el acceso "write"
+    Cuando el asistente con el token "Claude" usa "edit_issue" con {"issue": "APP-1", "assignee": "ana"}
+    Y "luis" quita a "ana" del proyecto "APP"
+    Y el asistente con el token "Claude" usa "view_issue" con {"issue": "APP-1"}
+    Entonces el asistente recibe '"assignee":"ana"'
+    Cuando el asistente con el token "Claude" usa "edit_issue" con {"issue": "APP-1", "priority": "high"}
+    Entonces el asistente recibe el fallo "ana may not work on the issues"
 
   Escenario: No hay nada que escuchar
     Cuando el asistente abre el canal de escucha

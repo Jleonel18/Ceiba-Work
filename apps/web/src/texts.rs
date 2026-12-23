@@ -138,6 +138,8 @@ pub struct AssistantTexts {
     pub creating: &'static str,
     pub created: Notice,
     pub command_help: &'static str,
+    /// Around the command that removes the earlier connection.
+    pub replace_help: Around,
     pub copy_command: &'static str,
     pub others: &'static str,
     pub address: &'static str,
@@ -192,6 +194,9 @@ pub struct GitHubTexts {
     pub sync: &'static str,
     pub disconnect: &'static str,
     pub confirm: &'static str,
+    /// The two of one left connected with GitHub off in the project.
+    pub confirm_kept: &'static str,
+    pub kept: &'static str,
     pub keep: &'static str,
     pub problem_token: &'static str,
     pub problem_not_found: &'static str,
@@ -265,6 +270,8 @@ pub struct AiTexts {
     pub creating: &'static str,
     pub create_failed: &'static str,
     pub summarize: &'static str,
+    /// In its place, while another question is answered.
+    pub busy: &'static str,
     /// Around how many.
     pub left_out: Around,
     /// Around the key.
@@ -286,6 +293,9 @@ pub struct AiTexts {
     pub no_credit: Notice,
     pub rate_limited: Notice,
     pub declined: Notice,
+    pub rejected: Notice,
+    pub answer_too_long: Notice,
+    pub preparing: Notice,
     pub unavailable: Notice,
     pub too_long: Notice,
 }
@@ -1293,6 +1303,8 @@ static SPANISH: Texts = Texts {
         sync: "Sincronizar ahora",
         disconnect: "Desconectar",
         confirm: "¿Desconectarlo? Las tareas dejarán de mostrar lo suyo.",
+        confirm_kept: "¿Desconectarlo? Se borra su token y no volverá al encender GitHub.",
+        kept: "Siguen conectados, con su token guardado:",
         keep: "Conservar",
         problem_token: "GitHub ya no acepta su token. Conéctalo de nuevo con otro.",
         problem_not_found: "GitHub ya no lo encuentra. Puede haber cambiado de nombre, o el token ya no tiene acceso.",
@@ -1381,7 +1393,7 @@ static SPANISH: Texts = Texts {
         key_missing: "Pega la clave.",
         key_wrong: "Claude no acepta esta clave. Puede estar mal copiada o ya no valer.",
         model: "Modelo",
-        model_help: "Cuanto más capaz, mejor contesta y más gasta.",
+        model_help: "Cuanto más capaz, mejor contesta y más gasta. El más capaz pide que la cuenta de la clave conserve los datos 30 días.",
         model_best: "El más capaz",
         model_balanced: "Equilibrado",
         model_fast: "El más rápido y barato",
@@ -1407,6 +1419,7 @@ static SPANISH: Texts = Texts {
         creating: "Creando…",
         create_failed: "No se pudo crear. Mira el tablero antes de reintentar.",
         summarize: "Resumir con IA",
+        busy: "La IA contesta otra pregunta…",
         left_out: (
             "El proyecto es muy grande: ",
             " tareas quedaron fuera de lo que leyó la IA.",
@@ -1472,6 +1485,18 @@ static SPANISH: Texts = Texts {
             title: "La IA prefirió no contestar.",
             detail: "Prueba a preguntarlo de otra manera.",
         },
+        rejected: Notice {
+            title: "Claude no acepta la pregunta.",
+            detail: "Repetirla no servirá. Puede que la cuenta de la clave no pueda usar este modelo: el más capaz pide que conserve los datos 30 días. Quien administra la organización puede elegir otro en los ajustes de la IA.",
+        },
+        answer_too_long: Notice {
+            title: "La respuesta era demasiado larga y se cortó.",
+            detail: "Pide menos de una vez, por ejemplo unas pocas historias.",
+        },
+        preparing: Notice {
+            title: "Estamos preparando este proyecto.",
+            detail: "Tarda solo un momento. Vuelve a preguntar enseguida.",
+        },
         unavailable: Notice {
             title: "La IA no contesta.",
             detail: "Espera un momento y vuelve a intentarlo.",
@@ -1508,6 +1533,10 @@ static SPANISH: Texts = Texts {
             detail: "Cópialo ahora: no se volverá a mostrar. Quien lo tenga entra como tú; no lo compartas.",
         },
         command_help: "En Claude Code, ejecuta esto en la terminal:",
+        replace_help: (
+            "Si ya lo habías conectado desde esa carpeta, ejecuta antes ",
+            " para que use el token nuevo.",
+        ),
         copy_command: "Copiar comando",
         others: "En otro asistente, añade un servidor MCP por HTTP con estos datos:",
         address: "Dirección",
@@ -2483,6 +2512,8 @@ static ENGLISH: Texts = Texts {
         sync: "Sync now",
         disconnect: "Disconnect",
         confirm: "Disconnect it? Issues will stop showing what it has.",
+        confirm_kept: "Disconnect it? Its token is deleted, and turning GitHub on won't bring it back.",
+        kept: "Still connected, with their token stored:",
         keep: "Keep it",
         problem_token: "GitHub no longer accepts its token. Connect it again with another one.",
         problem_not_found: "GitHub can't find it anymore. It may have been renamed, or the token lost access.",
@@ -2571,7 +2602,7 @@ static ENGLISH: Texts = Texts {
         key_missing: "Paste the key.",
         key_wrong: "Claude doesn't accept this key. It may be miscopied or no longer valid.",
         model: "Model",
-        model_help: "The more capable, the better it answers and the more it costs.",
+        model_help: "The more capable, the better it answers and the more it costs. The most capable needs the key's account to keep data for 30 days.",
         model_best: "Most capable",
         model_balanced: "Balanced",
         model_fast: "Fastest and cheapest",
@@ -2597,6 +2628,7 @@ static ENGLISH: Texts = Texts {
         creating: "Creating…",
         create_failed: "It couldn't be created. Check the board before trying again.",
         summarize: "Sum up with AI",
+        busy: "The AI is on another question…",
         left_out: (
             "The project is very large: ",
             " issues were left out of what the AI read.",
@@ -2662,6 +2694,18 @@ static ENGLISH: Texts = Texts {
             title: "The AI chose not to answer.",
             detail: "Try asking it another way.",
         },
+        rejected: Notice {
+            title: "Claude doesn't accept the question.",
+            detail: "Asking again won't help. The key's account may not be able to use this model: the most capable needs it to keep data for 30 days. Whoever manages the organization can choose another one in the AI settings.",
+        },
+        answer_too_long: Notice {
+            title: "The answer was too long and was cut.",
+            detail: "Ask for less at a time, such as a few stories.",
+        },
+        preparing: Notice {
+            title: "We are preparing this project.",
+            detail: "It only takes a moment. Ask again shortly.",
+        },
         unavailable: Notice {
             title: "The AI isn't answering.",
             detail: "Wait a moment and try again.",
@@ -2698,6 +2742,10 @@ static ENGLISH: Texts = Texts {
             detail: "Copy it now: it won't be shown again. Whoever has it gets in as you, so don't share it.",
         },
         command_help: "In Claude Code, run this in the terminal:",
+        replace_help: (
+            "If you had already connected it from that folder, first run ",
+            " so that it uses the new token.",
+        ),
         copy_command: "Copy command",
         others: "In another assistant, add an MCP server over HTTP with these details:",
         address: "Address",

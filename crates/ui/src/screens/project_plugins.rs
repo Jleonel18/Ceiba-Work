@@ -33,9 +33,10 @@ impl ProjectPluginsTab {
         }
     }
 
-    /// Whether it has a tab of its own in the project, where it is set up.
-    pub fn is_configurable(&self, id: &str) -> bool {
-        matches!(id, "github" | "ai") && self.is_on(id)
+    /// Whether the server has it on, with no change of it on its way.
+    pub(crate) fn is_saved_on(&self, id: &str) -> bool {
+        let saving = matches!(&self.saving, Some((_, change)) if change.id == id);
+        !saving && self.list().iter().any(|one| one.id == id && one.on)
     }
 
     pub fn is_saving(&self) -> bool {

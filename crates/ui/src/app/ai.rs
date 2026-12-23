@@ -81,6 +81,10 @@ impl App {
                 ai.state = Loadable::Loaded(loaded);
                 if on { Vec::new() } else { self.leave_ai() }
             }
+            Err(error) if error.code() == Some("project_not_found") => {
+                self.screen = Screen::Project(ProjectView::NotFound);
+                Vec::new()
+            }
             Err(_) => {
                 // What is on screen stays: it is only out of date.
                 if !matches!(ai.state, Loadable::Loaded(_)) {
@@ -181,10 +185,12 @@ impl App {
                 ai.form = AiForm::default();
                 ai.configuring = false;
                 ai.notice = Some(AiNotice::Connected);
-                // A read still on its way is from before.
-                ai.loading = None;
-                ai.state = Loadable::Loaded(connected);
-                Vec::new()
+                // The answer is of the organization: whether the project
+                // still uses it is asked again.
+                if let Loadable::Loaded(loaded) = &mut ai.state {
+                    loaded.model = connected.model;
+                }
+                self.load_ai()
             }
             Err(error) => {
                 if matches!(error.code(), Some("ai_key_invalid" | "ai_key_refused")) {
@@ -271,6 +277,9 @@ impl App {
             Some("ai_no_credit") => AiNotice::NoCredit,
             Some("ai_rate_limited") => AiNotice::RateLimited,
             Some("ai_declined") => AiNotice::Declined,
+            Some("ai_rejected") => AiNotice::Rejected,
+            Some("ai_answer_too_long") => AiNotice::AnswerTooLong,
+            Some("workflow_not_prepared") => AiNotice::Preparing,
             Some("ai_unavailable") => AiNotice::Unavailable,
             Some("ai_question_too_long") => AiNotice::QuestionTooLong,
             _ => AiNotice::Failed(error.failure()),
@@ -301,20 +310,24 @@ impl App {
     }
 
     /// Asks from anywhere in the project, such as the panel of an issue: it
-    /// leads to the tab, where the answer comes. If it cannot be asked yet,
-    /// the question waits there, written.
+    /// leads to the tab, where the answer comes. If it is not connected, the
+    /// question waits there, written; while another one is answered, nothing
+    /// is asked.
     pub(super) fn ask_ai_from(&mut self, question: String) -> Vec<Command> {
         let Some(page) = self.project_page_mut() else {
             return Vec::new();
         };
-        if !page.shows_ai() {
+        if !page.shows_ai() || page.ai.asking.is_some() {
             return Vec::new();
         }
         let tab = Route::ProjectAi(page.project.id.clone());
-        let ready = page.ai.is_connected() && page.ai.asking.is_none();
-        if !ready && page.ai.asking.is_none() {
+        let ready = page.ai.is_connected();
+        if !ready {
             page.ai.question.clone_from(&question);
         }
+        // Settings left open would hide the answer.
+        page.ai.configuring = false;
+        page.ai.confirming = false;
         self.route = tab.clone();
         let mut commands = self.switch_tab(&tab).unwrap_or_default();
         if ready {
@@ -391,8 +404,11 @@ impl App {
                 Vec::new()
             }
             Err(error) => {
-                // It goes back to its place, to try again.
-                ai.question = question;
+                // It goes back to its place, to try again, unless another one
+                // is being written there.
+                if ai.question.trim().is_empty() {
+                    ai.question = question;
+                }
                 self.ai_failed(&error)
             }
         }
@@ -462,7 +478,11 @@ impl App {
             Err(error) => match error.code() {
                 Some("not_allowed") => self.refresh_project(),
                 Some("project_not_found") => {
-                    self.screen = Screen::Project(ProjectView::NotFound);
+                    // Unless another project was opened meanwhile.
+                    let open = self.project_page_mut().map(|page| &page.project.id);
+                    if open == Some(project) {
+                        self.screen = Screen::Project(ProjectView::NotFound);
+                    }
                     Vec::new()
                 }
                 _ => Vec::new(),

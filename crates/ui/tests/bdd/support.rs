@@ -317,8 +317,9 @@ impl FakeServer {
             .collect()
     }
 
-    fn ai_of(&self, organization: &OrganizationId) -> Result<ProjectAi, GatewayError> {
-        let on = self.uses("ai");
+    /// `on`: whether whoever is asked about, the project or the organization,
+    /// uses it.
+    fn ai_of(&self, organization: &OrganizationId, on: bool) -> Result<ProjectAi, GatewayError> {
         let manages = self.acting(organization)?.2.manages_plugins();
         let model = |id: &str| AiModel {
             id: id.to_owned(),
@@ -2170,6 +2171,9 @@ impl Gateway for FakeServer {
     ) -> Result<GitHubRepository, GatewayError> {
         self.enter(Call::SyncRepository)?;
         self.managing_project(organization, project)?;
+        if !self.uses("github") {
+            return Err(Self::code("plugin_not_chosen"));
+        }
         let mut repositories = self.repositories.borrow_mut();
         let found = repositories
             .iter_mut()
@@ -2220,7 +2224,7 @@ impl Gateway for FakeServer {
     ) -> Result<ProjectAi, GatewayError> {
         self.project_role(organization, project)?;
         self.enter(Call::Ai)?;
-        self.ai_of(organization)
+        self.ai_of(organization, self.uses("ai"))
     }
 
     async fn connect_ai(
@@ -2237,7 +2241,9 @@ impl Gateway for FakeServer {
             return Err(Self::code("ai_key_invalid"));
         }
         *self.ai_model.borrow_mut() = Some(model.to_owned());
-        self.ai_of(organization)
+        // The answer is of the organization: it knows nothing of projects.
+        let chosen = self.plugins.borrow().chosen.iter().any(|id| id == "ai");
+        self.ai_of(organization, chosen)
     }
 
     async fn disconnect_ai(&self, _organization: &OrganizationId) -> Result<(), GatewayError> {
@@ -2786,6 +2792,7 @@ pub fn refusal(code: impl Into<String>) -> GatewayError {
         | "sprint_not_active"
         | "another_sprint_active"
         | "issue_has_children"
+        | "ai_rejected"
         | "rank_exhausted" => 409,
         taken if taken.ends_with("_taken") => 409,
         already if already.starts_with("already_") || already.starts_with("same_") => 409,

@@ -7,8 +7,8 @@ mod references;
 
 pub use connection::{AiConnected, AiDisconnected, ApiKey, Connection, ModelTier, SealedKey};
 pub use conversation::{
-    Conversation, ConversationViolation, Idea, IdeaKind, MAX_QUESTION_LENGTH, MAX_TURNS, Reply,
-    Turn,
+    Conversation, ConversationViolation, Idea, IdeaKind, MAX_QUESTION_LENGTH, MAX_TITLE_LENGTH,
+    MAX_TURNS, Reply, Turn,
 };
 pub use project::{Comment, Issue, Project, Sprint};
 pub use references::{AccountId, OrganizationId, ProjectId};

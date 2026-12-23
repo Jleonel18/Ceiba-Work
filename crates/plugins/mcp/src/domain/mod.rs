@@ -1,6 +1,7 @@
 //! What the plugin shows of the projects of a person, and who asks. The
 //! identifiers are only to ask again: an assistant names things by their
-//! keys and names, as people do.
+//! keys and names, as people do. Only a sprint may need its identifier,
+//! because its name can be repeated.
 
 use ceiba_kernel::Id;
 

@@ -8,7 +8,7 @@ use ceiba_kernel::{Id, IdGenerator, SystemClock, UuidV7Generator};
 use ceiba_mcp::application::ports::{Core, CoreError, StorageError};
 use ceiba_mcp::application::{Answer, AnswerStatus, Incoming, Serve, ServeError};
 use ceiba_mcp::domain::{
-    Caller, Comment, Issue, Member, NewIssue, Project, ProjectSummary, Status,
+    Caller, Comment, Issue, Member, NewIssue, Project, ProjectSummary, Sprint, Status,
 };
 use cucumber::{World, given, then, when};
 use serde_json::{Value, json};
@@ -24,6 +24,10 @@ struct FakeCore {
     /// The project turned it off (E11-3).
     off: bool,
     project: Option<Project>,
+    /// The key it had before (E2-4).
+    old_key: Option<String>,
+    /// Who left the project.
+    left: Vec<(Id, String)>,
     issues: Mutex<Vec<Issue>>,
     comments: Mutex<Vec<(Id, Comment)>>,
 }
@@ -60,7 +64,9 @@ impl Core for FakeCore {
     async fn project(&self, _: &Caller, key: &str) -> Result<Project, CoreError> {
         let project = self.project.clone();
         project
-            .filter(|project| project.key.eq_ignore_ascii_case(key))
+            .filter(|project| {
+                project.key.eq_ignore_ascii_case(key) || self.old_key.as_deref() == Some(key)
+            })
             .ok_or_else(|| CoreError::Refused(format!("There is no project {key}.")))
     }
 
@@ -77,6 +83,11 @@ impl Core for FakeCore {
         let comments = self.comments.lock().unwrap();
         let of_issue = comments.iter().filter(|(id, _)| *id == issue.id);
         Ok(of_issue.map(|(_, comment)| comment.clone()).collect())
+    }
+
+    async fn username(&self, account: Id) -> Result<Option<String>, CoreError> {
+        let left = self.left.iter().find(|(id, _)| *id == account);
+        Ok(left.map(|(_, name)| name.clone()))
     }
 
     async fn create(
@@ -359,6 +370,95 @@ async fn issue_assigned(
     world
         .core
         .change(id, |issue| issue.assignee = Some(assignee));
+}
+
+#[given(expr = "la tarea {int} {string} en {string} de tipo {string}")]
+async fn issue_of_type(
+    world: &mut McpWorld,
+    number: u32,
+    title: String,
+    status: String,
+    issue_type: String,
+) {
+    issue_in(world, number, title, status).await;
+    let id = world.numbered(number).id;
+    world.core.change(id, |issue| {
+        issue.issue_type = ["epic", "subtask"]
+            .into_iter()
+            .find(|known| *known == issue_type)
+            .unwrap();
+    });
+}
+
+#[given(expr = "que la tarea {int} está en un sprint ya cerrado")]
+async fn in_closed_sprint(world: &mut McpWorld, number: u32) {
+    let id = world.numbered(number).id;
+    world.core.change(id, |issue| issue.sprint = Some(new_id()));
+}
+
+#[given(expr = "que el proyecto tiene dos sprints abiertos llamados {string}")]
+async fn two_sprints(world: &mut McpWorld, name: String) {
+    let sprint = |state| Sprint {
+        id: new_id(),
+        name: name.clone(),
+        state,
+        goal: None,
+        start_date: None,
+        end_date: None,
+    };
+    world.core.project.as_mut().unwrap().sprints = vec![sprint("active"), sprint("planned")];
+}
+
+#[when(expr = "el asistente pone la tarea {int} en el segundo sprint por su identificador")]
+async fn plans_by_id(world: &mut McpWorld, number: u32) {
+    let sprint = world.project().sprints[1].id.to_string();
+    let issue = format!("TIE-{number}");
+    let params = json!({ "name": "edit_issue", "arguments": { "issue": issue, "sprint": sprint } });
+    world.request("tools/call", params).await;
+}
+
+#[then(expr = "la tarea {int} está en el segundo sprint")]
+async fn in_second_sprint(world: &mut McpWorld, number: u32) {
+    let second = world.project().sprints[1].id;
+    assert_eq!(world.numbered(number).sprint, Some(second));
+}
+
+#[given(expr = "que la tarea {int} está asignada a {string}, que ya no está en el proyecto")]
+async fn assigned_to_who_left(world: &mut McpWorld, number: u32, name: String) {
+    let left = new_id();
+    world.core.left.push((left, name));
+    let id = world.numbered(number).id;
+    world.core.change(id, |issue| issue.assignee = Some(left));
+}
+
+#[given(expr = "que otra persona cambia la descripción de la tarea {int} a {string}")]
+async fn someone_describes(world: &mut McpWorld, number: u32, description: String) {
+    let id = world.numbered(number).id;
+    world
+        .core
+        .change(id, |issue| issue.description = Some(description));
+}
+
+#[then(expr = "la tarea {int} tiene la descripción {string}")]
+async fn has_description(world: &mut McpWorld, number: u32, description: String) {
+    assert_eq!(world.numbered(number).description, Some(description));
+}
+
+#[given(expr = "que el proyecto tuvo antes la clave {string}")]
+async fn had_key(world: &mut McpWorld, key: String) {
+    world.core.old_key = Some(key);
+}
+
+#[then(expr = "solo la herramienta {string} se anuncia como destructiva")]
+async fn only_destructive(world: &mut McpWorld, expected: String) {
+    world.request("tools/list", json!({})).await;
+    let (_, message) = world.message();
+    let tools = message["result"]["tools"].as_array().unwrap().iter();
+    let destructive: Vec<_> = tools
+        .filter(|tool| tool["annotations"]["destructiveHint"] == true)
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(destructive, [expected]);
 }
 
 #[given(expr = "que {string} comentó en la tarea {int} {string}")]

@@ -72,6 +72,12 @@ pub trait Core {
         issue: &Issue,
     ) -> impl Future<Output = Result<Vec<Comment>, CoreError>> + Send;
 
+    /// The username of someone an issue names, also if they left the project.
+    fn username(
+        &self,
+        account: Id,
+    ) -> impl Future<Output = Result<Option<String>, CoreError>> + Send;
+
     fn create(
         &self,
         caller: &Caller,

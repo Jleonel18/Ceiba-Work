@@ -39,7 +39,10 @@ impl App {
         {
             assistant.loading = None;
             assistant.tokens = match answer {
-                Ok(tokens) => Loadable::Loaded(tokens),
+                Ok(tokens) => {
+                    assistant.address = Some(tokens.address.clone());
+                    Loadable::Loaded(tokens)
+                }
                 Err(_) => Loadable::Failed,
             };
         }

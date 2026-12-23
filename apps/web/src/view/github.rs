@@ -117,15 +117,40 @@ fn Repositories() -> impl IntoView {
         (!repositories.is_empty()).then(|| {
             view! {
                 <ul class="repositories">
-                    {repositories.into_iter().map(|repository| view! { <RepositoryRow repository/> }).collect_view()}
+                    {repositories.into_iter().map(|repository| view! { <RepositoryRow repository kept=false/> }).collect_view()}
                 </ul>
             }
         })
     }
 }
 
+/// In the tab «Plugins», what GitHub left connected in a project that turned
+/// it off (D80).
 #[component]
-fn RepositoryRow(repository: GitHubRepository) -> impl IntoView {
+pub fn KeptRepositories() -> impl IntoView {
+    let store = store();
+    let t = move || &store.texts().github;
+    let kept = Memo::new(move |_| {
+        store.project(|page| page.kept_repositories().map(<[GitHubRepository]>::to_vec))
+    });
+    move || {
+        kept.get().map(|kept| {
+            let list = (!kept.is_empty()).then(|| {
+                view! {
+                    <p class="what">{t().kept}</p>
+                    <ul class="repositories" role="list">
+                        {kept.into_iter().map(|repository| view! { <RepositoryRow repository kept=true/> }).collect_view()}
+                    </ul>
+                }
+            });
+            view! { <div class="left">{list}<Told/></div> }
+        })
+    }
+}
+
+/// `kept`: GitHub is off in the project, and it can only be disconnected.
+#[component]
+fn RepositoryRow(repository: GitHubRepository, kept: bool) -> impl IntoView {
     let store = store();
     let t = move || &store.texts().github;
     let GitHubRepository {
@@ -159,7 +184,7 @@ fn RepositoryRow(repository: GitHubRepository) -> impl IntoView {
     let actions = move || {
         if confirming.get() {
             view! {
-                <p class="confirm">{t().confirm}</p>
+                <p class="confirm">{if kept { t().confirm_kept } else { t().confirm }}</p>
                 <button class="btn second small" type="button" aria-disabled=move || disconnecting().to_string()
                     on:click=move |_| store.send(Msg::DisconnectRepositoryConfirmed)>{t().disconnect}</button>
                 <button class="link-act" type="button"
@@ -168,8 +193,10 @@ fn RepositoryRow(repository: GitHubRepository) -> impl IntoView {
             .into_any()
         } else {
             view! {
-                <button class="link-act" type="button" aria-disabled=move || syncing.get().to_string()
-                    on:click=move |_| store.send(Msg::SyncRepositoryPressed(id.get_value()))>{t().sync}</button>
+                {(!kept).then(|| view! {
+                    <button class="link-act" type="button" aria-disabled=move || syncing.get().to_string()
+                        on:click=move |_| store.send(Msg::SyncRepositoryPressed(id.get_value()))>{t().sync}</button>
+                })}
                 <button class="link-act" type="button"
                     on:click=move |_| store.send(Msg::DisconnectRepositoryPressed(id.get_value()))>{t().disconnect}</button>
             }
@@ -178,7 +205,7 @@ fn RepositoryRow(repository: GitHubRepository) -> impl IntoView {
     };
     view! {
         <li>
-            <div><h3>{name}</h3><p class="state" role="status">{state}</p></div>
+            <div><h3>{name}</h3>{(!kept).then(|| view! { <p class="state" role="status">{state}</p> })}</div>
             <div class="acts">{actions}</div>
         </li>
     }

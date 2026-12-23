@@ -7,4 +7,4 @@ mod serve;
 mod tools;
 
 pub use protocol::{Answer, AnswerStatus, Incoming};
-pub use serve::{Serve, ServeError, changes_something};
+pub use serve::{Serve, ServeError};

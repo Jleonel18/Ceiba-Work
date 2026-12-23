@@ -12,7 +12,7 @@ use ceiba_github::application::ports::{
 use ceiba_github::application::{
     ConnectError, ConnectRepository, DisconnectError, DisconnectRepository, IssueGitHub,
     IssueGitHubError, LinkedItem, ListError, ListRepositories, ProjectRepositories, SyncDue,
-    SyncNow, ViewIssueGitHub,
+    SyncError, SyncNow, ViewIssueGitHub,
 };
 use ceiba_github::domain::{
     AccountId, Branch, Checks, Commit, IssueId, LinkKind, OrganizationId, Problem, ProjectId, Pull,
@@ -103,6 +103,7 @@ impl Clock for SetClock {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Refusal {
     Connect(ConnectError),
+    Sync(SyncError),
     NotAllowed,
 }
 
@@ -279,8 +280,8 @@ fn turned_on(world: &mut GitHubWorld) {
     world.core.off = false;
 }
 
-#[then(expr = "{string} no ve nada de GitHub en el proyecto")]
-async fn sees_no_repositories(world: &mut GitHubWorld, name: String) {
+#[then(expr = "{string} ve que sigue conectado {string} con GitHub apagado")]
+async fn sees_what_was_left(world: &mut GitHubWorld, name: String, repository: String) {
     let actor = world.account(&name);
     let answer = ListRepositories {
         repositories: &world.repositories,
@@ -289,7 +290,14 @@ async fn sees_no_repositories(world: &mut GitHubWorld, name: String) {
     }
     .execute(actor, world.organization, world.project)
     .await;
-    assert_eq!(answer, Ok(ProjectRepositories::Off));
+    let Ok(ProjectRepositories::Off { repositories }) = answer else {
+        panic!("{answer:?}");
+    };
+    let names: Vec<_> = repositories
+        .iter()
+        .map(|one| one.name.to_string())
+        .collect();
+    assert_eq!(names, [repository]);
 }
 
 #[given(expr = "que {string} es admin del proyecto {string}")]
@@ -419,7 +427,7 @@ async fn lists(world: &mut GitHubWorld, name: String) {
     .execute(actor, world.organization, world.project)
     .await;
     world.refusal = match answer {
-        Ok(ProjectRepositories::On { .. } | ProjectRepositories::Off) => None,
+        Ok(ProjectRepositories::On { .. } | ProjectRepositories::Off { .. }) => None,
         Err(ListError::NotAllowed) => Some(Refusal::NotAllowed),
         Err(other) => panic!("{other:?}"),
     };
@@ -538,6 +546,16 @@ async fn asks_to_sync(world: &mut GitHubWorld, name: String, repository: String)
     assert_eq!(synced.synced_at, Some(world.clock.0));
 }
 
+#[when(expr = "{string} intenta sincronizar {string}")]
+async fn tries_to_sync(world: &mut GitHubWorld, name: String, repository: String) {
+    let actor = world.account(&name);
+    let id = world.repository(&repository).await.id;
+    let answer = SyncNow(world.due())
+        .execute(actor, world.organization, world.project, id)
+        .await;
+    world.refusal = answer.err().map(Refusal::Sync);
+}
+
 #[then(expr = "el proyecto tiene conectado {string}")]
 async fn has_connected(world: &mut GitHubWorld, name: String) {
     assert_eq!(world.refusal, None);
@@ -617,6 +635,10 @@ fn refused(world: &mut GitHubWorld, reason: String) {
                 refusal,
                 Connect(E::GitHub(GitHubError::Unreachable(_)))
             ));
+            return;
+        }
+        "el proyecto no usa el plugin" => {
+            assert_eq!(refusal, Refusal::Sync(SyncError::PluginOff));
             return;
         }
         "el nombre no es de un repositorio" => E::InvalidName,

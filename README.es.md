@@ -208,6 +208,8 @@ Con el plugin «Conectar con IA», tu asistente lee, crea, edita, mueve y coment
    claude mcp add --transport http ceiba https://ceiba.example.com/api/v1/mcp --header "Authorization: Bearer ceiba_…"
    ```
 
+Si ya lo habías conectado desde esa carpeta, por ejemplo con un token que ya no vale, ejecuta antes `claude mcp remove ceiba`: Claude Code no reemplaza un servidor que tenga el mismo nombre.
+
 Cualquier otro asistente que permita añadir un servidor MCP por HTTP con una cabecera funciona con la misma dirección y el mismo token. claude.ai en la web todavía no, porque pide OAuth.
 
 El token actúa como tú: no lo compartas. Dura un año y deja de valer si lo revocas o cambias tu contraseña.

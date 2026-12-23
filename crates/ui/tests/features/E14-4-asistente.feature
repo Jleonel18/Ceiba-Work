@@ -106,6 +106,16 @@ Característica: La pestaña «Asistente» del proyecto
     Entonces la IA sigue sin conectar
     Y no se intenta conectar la IA
 
+  Escenario: Sin clave en la instalación aún se puede desconectar
+    Dado que la organización usa el plugin "ai"
+    Y que la IA está conectada con el modelo "best"
+    Y que la instalación no tiene clave para los tokens
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre la dirección del asistente del proyecto "PC"
+    Y abre los ajustes de la IA
+    Y pulsa «Desconectar» en la IA y lo confirma
+    Entonces la IA sigue sin conectar
+
   # --- Preguntar (E14-3, E14-4) ---
 
   Escenario: Preguntar, y seguir la conversación
@@ -140,6 +150,46 @@ Característica: La pestaña «Asistente» del proyecto
     Entonces está en la pestaña «Asistente»
     Y la IA ha contestado "Sobre Resume PC-1"
 
+  Escenario: Resumir una tarea cierra los ajustes que quedaron abiertos
+    Dado que la organización usa el plugin "ai"
+    Y que la IA está conectada con el modelo "best"
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre la dirección del asistente del proyecto "PC"
+    Y abre los ajustes de la IA
+    Y vuelve al tablero desde el asistente
+    Y abre la tarea "PC-1"
+    Y pide a la IA desde la tarea "Resume PC-1"
+    Entonces los ajustes de la IA están cerrados
+    Y la IA ha contestado "Sobre Resume PC-1"
+
+  Escenario: Mientras contesta una pregunta no se pide otro resumen
+    Dado que la organización usa el plugin "ai"
+    Y que la IA está conectada con el modelo "best"
+    Y que "pedro.r" ya inició sesión en el navegador
+    Cuando abre la dirección del asistente del proyecto "PC"
+    Y el servidor tarda en responder
+    Y pregunta a la IA "¿Qué falta?"
+    Y vuelve al tablero desde el asistente
+    Y abre la tarea "PC-1"
+    Y pide a la IA desde la tarea "Resume PC-1"
+    Entonces ve el tablero en lugar del asistente
+    Cuando llegan las respuestas del servidor
+    Y pide a la IA desde la tarea "Resume PC-1"
+    Entonces la IA ha contestado "Sobre ¿Qué falta?, Sobre Resume PC-1"
+
+  Escenario: Si el resumen falla no se pierde lo que se estaba escribiendo
+    Dado que la organización usa el plugin "ai"
+    Y que la IA está conectada con el modelo "best"
+    Y que "pedro.r" ya inició sesión en el navegador
+    Cuando abre la dirección del asistente del proyecto "PC"
+    Y escribe la pregunta "Una pregunta larga" sin enviarla
+    Y vuelve al tablero desde el asistente
+    Y abre la tarea "PC-1"
+    Y el servidor contesta "ai_rate_limited" a la pregunta
+    Y pide a la IA desde la tarea "Resume PC-1"
+    Entonces ve el aviso de la IA "rate"
+    Y la pregunta escrita es "Una pregunta larga"
+
   Escenario: Resumir una tarea sin la IA conectada deja la pregunta escrita
     Dado que la organización usa el plugin "ai"
     Y que "lucia.m" ya inició sesión en el navegador
@@ -164,14 +214,17 @@ Característica: La pestaña «Asistente» del proyecto
     Entonces la IA ha contestado "Sobre ¿Qué falta?"
 
     Ejemplos:
-      | código               | aviso       |
-      | ai_key_refused       | key         |
-      | ai_key_unreadable    | key         |
-      | ai_no_credit         | no_credit   |
-      | ai_rate_limited      | rate        |
-      | ai_declined          | declined    |
-      | ai_unavailable       | unavailable |
-      | ai_question_too_long | too_long    |
+      | código                | aviso           |
+      | ai_key_refused        | key             |
+      | ai_key_unreadable     | key             |
+      | ai_no_credit          | no_credit       |
+      | ai_rate_limited       | rate            |
+      | ai_declined           | declined        |
+      | ai_rejected           | rejected        |
+      | ai_answer_too_long    | answer_too_long |
+      | workflow_not_prepared | preparing       |
+      | ai_unavailable        | unavailable     |
+      | ai_question_too_long  | too_long        |
 
   Escenario: Si alguien la desconecta mientras tanto, se ve
     Dado que la organización usa el plugin "ai"
@@ -234,3 +287,42 @@ Característica: La pestaña «Asistente» del proyecto
     Entonces la idea "Pagar con tarjeta" dice que no se pudo crear
     Cuando crea la idea "Pagar con tarjeta"
     Entonces la idea "Pagar con tarjeta" es ya la tarea "PC-2"
+
+  Escenario: Una idea que falla en otro proyecto no cambia el que está abierto
+    Dado que en "Taller Norte" existe el proyecto "PV" · "Punto de venta" con estos miembros:
+      | usuario | papel en el proyecto |
+      | pedro.r | miembro              |
+    Y que la organización usa el plugin "ai"
+    Y que la IA está conectada con el modelo "best"
+    Y que "pedro.r" ya inició sesión en el navegador
+    Cuando abre la dirección del asistente del proyecto "PC"
+    Y pregunta a la IA "Dame ideas"
+    Y el servidor tarda en responder
+    Y crea la idea "Pagar con tarjeta"
+    Y abre el proyecto "PV"
+    Y el servidor contesta "project_not_found" al crear una tarea de la IA
+    Y llegan las respuestas del servidor
+    Entonces el proyecto "PV" sigue en pantalla
+
+  # --- El proyecto la apagó (E11-3) ---
+
+  @E11-3
+  Escenario: Guardar la conexión no la enciende en un proyecto que la apagó
+    Dado que la organización usa el plugin "ai"
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre la dirección del asistente del proyecto "PC"
+    Y otro admin apaga "ai" en el proyecto
+    Y escribe la clave de la IA "sk-buena"
+    Y guarda la conexión de la IA
+    Entonces ve el tablero en lugar del asistente
+    Y no ve la pestaña «Asistente»
+
+  @E11-3
+  Escenario: Quien ya no está en el proyecto deja de ver su asistente
+    Dado que la organización usa el plugin "ai"
+    Y que la IA está conectada con el modelo "best"
+    Y que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y otro admin quita a "pedro.r" del proyecto "PC"
+    Y pulsa la pestaña «Asistente»
+    Entonces ve que el proyecto ya no existe para esa persona

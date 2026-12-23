@@ -1049,6 +1049,7 @@ impl From<SyncError> for ApiError {
         match error {
             SyncError::NotAllowed => Self::not_allowed(),
             SyncError::ProjectNotFound => project_not_found(),
+            SyncError::PluginOff => plugin_not_chosen(),
             SyncError::RepositoryNotFound => repository_not_connected(),
             SyncError::Storage(error) => error.into(),
         }
@@ -1228,6 +1229,11 @@ impl From<ProviderError> for ApiError {
             ProviderError::NoCredit => conflict("ai_no_credit"),
             ProviderError::RateLimited => Self::new(StatusCode::BAD_GATEWAY, "ai_rate_limited"),
             ProviderError::Declined => unprocessable("ai_declined"),
+            ProviderError::AnswerTooLong => unprocessable("ai_answer_too_long"),
+            ProviderError::Rejected(detail) => {
+                tracing::warn!(error.message = %detail, "the AI provider rejected the question");
+                conflict("ai_rejected")
+            }
             ProviderError::Unavailable(detail) => {
                 tracing::warn!(error.message = %detail, "the AI provider did not answer");
                 Self::new(StatusCode::BAD_GATEWAY, "ai_unavailable")
@@ -1274,6 +1280,7 @@ impl From<AskError> for ApiError {
         match error {
             AskError::ProjectNotFound => project_not_found(),
             AskError::PluginOff => plugin_not_chosen(),
+            AskError::NotPrepared => workflow_not_prepared(),
             AskError::NotConnected => conflict("ai_not_connected"),
             AskError::KeyUnreadable => conflict("ai_key_unreadable"),
             AskError::Conversation(ConversationViolation::Empty) => {
