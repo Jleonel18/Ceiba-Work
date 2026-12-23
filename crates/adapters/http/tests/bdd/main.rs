@@ -196,6 +196,12 @@ impl HttpWorld {
 
     /// Rebuilds the router with `config`, on the same storage. The limits
     /// of the router start again.
+    /// The API over other ports, with nothing stored.
+    pub fn reinstall(&mut self, ports: TestPorts) {
+        self.ports = Arc::new(ports);
+        self.reconfigure(self.config.clone());
+    }
+
     pub fn reconfigure(&mut self, config: HttpConfig) {
         self.app = logs::capturing(
             ceiba_http::router(Arc::clone(&self.ports), config.clone()),

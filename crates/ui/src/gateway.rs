@@ -227,6 +227,15 @@ pub struct PluginChoice {
     pub revision: u32,
 }
 
+/// What an organization chose, and the plugins out of it that still have
+/// data of the organization (E11-2, D79): installed or not, so perhaps not
+/// in the catalogue.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OrganizationPlugins {
+    pub choice: PluginChoice,
+    pub kept: Vec<String>,
+}
+
 /// Why someone is notified (E9-1, D72).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotificationReason {
@@ -991,11 +1000,19 @@ pub trait Gateway {
     /// `GET /plugins` (E11-4): the catalogue. No session needed.
     async fn plugin_catalogue(&self) -> Result<Vec<PluginInfo>, GatewayError>;
 
-    /// `GET /organizations/{org}/plugins` (E11-4).
-    async fn plugin_choice(
+    /// `GET /organizations/{org}/plugins` (E11-4, E11-2).
+    async fn organization_plugins(
         &self,
         organization: &OrganizationId,
-    ) -> Result<PluginChoice, GatewayError>;
+    ) -> Result<OrganizationPlugins, GatewayError>;
+
+    /// `DELETE /organizations/{org}/plugins/{plugin}/data` (E11-2):
+    /// everything a plugin not chosen had stored.
+    async fn erase_plugin_data(
+        &self,
+        organization: &OrganizationId,
+        plugin: &str,
+    ) -> Result<(), GatewayError>;
 
     /// `PUT /organizations/{org}/plugins` (E11-4), over the revision seen.
     async fn choose_plugins(

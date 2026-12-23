@@ -27,9 +27,9 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::LoadPlugins(ticket, organization) => {
             let answer = match gateway.plugin_catalogue().await {
                 Ok(catalogue) => gateway
-                    .plugin_choice(&organization)
+                    .organization_plugins(&organization)
                     .await
-                    .map(|choice| (catalogue, choice)),
+                    .map(|plugins| (catalogue, plugins)),
                 Err(error) => Err(error),
             };
             Msg::PluginsLoaded(ticket, answer)
@@ -37,6 +37,13 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::SavePlugins(ticket, organization, choice) => {
             Msg::PluginsSaved(ticket, gateway.choose_plugins(&organization, &choice).await)
         }
+        Command::LoadKeptPlugins(ticket, organization) => {
+            Msg::KeptPluginsLoaded(ticket, gateway.organization_plugins(&organization).await)
+        }
+        Command::ErasePluginData(ticket, organization, plugin) => Msg::PluginDataErased(
+            ticket,
+            gateway.erase_plugin_data(&organization, &plugin).await,
+        ),
         Command::LoadBell(ticket, organization) => {
             Msg::BellLoaded(ticket, gateway.notifications(&organization).await)
         }

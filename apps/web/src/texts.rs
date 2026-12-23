@@ -86,6 +86,19 @@ pub struct PluginTexts {
     pub changed_meanwhile: Notice,
     pub load_failed: Notice,
     pub answers_not_saved: Notice,
+    // What a plugin out of the choice had stored (E11-2).
+    pub kept_title: &'static str,
+    pub kept_lead: &'static str,
+    pub erase: &'static str,
+    pub erase_confirm: &'static str,
+    pub erase_keep: &'static str,
+    pub erased: Notice,
+    /// What is lost with the data of each one.
+    pub loses_notifications: &'static str,
+    pub loses_email: &'static str,
+    pub loses_github: &'static str,
+    pub loses_mcp: &'static str,
+    pub loses_ai: &'static str,
     /// On the desktop: a team needs a server.
     pub server_title: &'static str,
     pub server_sub: &'static str,
@@ -283,6 +296,18 @@ impl PluginTexts {
             "github" => Some(self.github),
             "mcp" => Some(self.mcp),
             "ai" => Some(self.ai),
+            _ => None,
+        }
+    }
+
+    /// What erasing the data of a plugin loses.
+    pub fn loses(&self, id: &str) -> Option<&'static str> {
+        match id {
+            "notifications" => Some(self.loses_notifications),
+            "email" => Some(self.loses_email),
+            "github" => Some(self.loses_github),
+            "mcp" => Some(self.loses_mcp),
+            "ai" => Some(self.loses_ai),
             _ => None,
         }
     }
@@ -1196,6 +1221,20 @@ static SPANISH: Texts = Texts {
             title: "No pudimos guardar los plugins que elegiste.",
             detail: "Todo lo demás está listo. Elígelos otra vez en la pestaña «Plugins».",
         },
+        kept_title: "Datos de plugins quitados",
+        kept_lead: "Ya no funcionan, pero guardamos lo que tenían por si vuelves a ponerlos.",
+        erase: "Borrar sus datos",
+        erase_confirm: "Borrar para siempre",
+        erase_keep: "Conservarlos",
+        erased: Notice {
+            title: "Datos borrados.",
+            detail: "Si vuelves a poner el plugin, empezará de cero.",
+        },
+        loses_notifications: "Se borran los avisos de todas las personas. No se puede deshacer.",
+        loses_email: "Se borra lo que cada persona eligió sobre sus correos. No se puede deshacer.",
+        loses_github: "Se olvidan los repositorios conectados y sus tokens. En GitHub no cambia nada. No se puede deshacer.",
+        loses_mcp: "Todos los asistentes se desconectan y cada persona tendrá que conectar el suyo otra vez. No se puede deshacer.",
+        loses_ai: "Se borra la conexión con su clave. No se puede deshacer.",
         server_title: "Un equipo necesita un servidor",
         server_sub: "Esta aplicación guarda todo en tu computadora y es para una sola persona. Para trabajar con más gente, instala Ceiba en un servidor tuyo: cada quien entrará desde su navegador.",
         server_guide: "La guía de despliegue está en:",
@@ -2366,6 +2405,20 @@ static ENGLISH: Texts = Texts {
             title: "We could not save the plugins you chose.",
             detail: "Everything else is ready. Choose them again in the “Plugins” tab.",
         },
+        kept_title: "Data of removed plugins",
+        kept_lead: "They no longer work, but we keep what they had in case you add them again.",
+        erase: "Erase its data",
+        erase_confirm: "Erase forever",
+        erase_keep: "Keep it",
+        erased: Notice {
+            title: "Data erased.",
+            detail: "If you add the plugin again, it starts from scratch.",
+        },
+        loses_notifications: "Everyone’s notifications are erased. This cannot be undone.",
+        loses_email: "What each person chose about their emails is erased. This cannot be undone.",
+        loses_github: "The connected repositories and their tokens are forgotten. Nothing changes on GitHub. This cannot be undone.",
+        loses_mcp: "Every assistant is disconnected and each person will have to connect theirs again. This cannot be undone.",
+        loses_ai: "The connection and its key are erased. This cannot be undone.",
         server_title: "A team needs a server",
         server_sub: "This app keeps everything on this computer and is for one person. To work with more people, install Ceiba on a server of yours and everyone signs in from the browser.",
         server_guide: "The deployment guide is at:",

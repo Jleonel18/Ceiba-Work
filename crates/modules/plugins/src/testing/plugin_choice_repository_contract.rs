@@ -4,8 +4,10 @@
 
 use ceiba_kernel::{Id, Timestamp};
 
-use crate::application::ports::{PluginChoiceRepository, SaveOutcome};
-use crate::domain::{AccountId, OrganizationId, Plugin, PluginChoice, Selection, WorkspaceUse};
+use crate::application::ports::{EraseOutcome, PluginChoiceRepository, SaveOutcome};
+use crate::domain::{
+    AccountId, OrganizationId, Plugin, PluginChoice, PluginDataErased, Selection, WorkspaceUse,
+};
 
 /// `organization` exists and has no choice yet; `ids` gives new ids. The
 /// ids of the events that must be stored come back, in order.
@@ -81,5 +83,70 @@ pub async fn three_events<R: PluginChoiceRepository>(
         choice = next;
         *event = changed.event_id;
     }
+    events
+}
+
+/// `choices` carries every plugin and `without` is the same storage where
+/// GitHub is not installed. `store` makes a plugin keep something of an
+/// organization. The identifiers of the events of erasure come back.
+pub async fn only_the_data_of_a_plugin_not_in_use_is_erased<R: PluginChoiceRepository>(
+    choices: &R,
+    without: &R,
+    [organization, other]: [OrganizationId; 2],
+    store: impl AsyncFn(OrganizationId, Plugin),
+) -> Vec<Id> {
+    let id = || Id::new_v7(Timestamp::UNIX_EPOCH);
+    let account = AccountId::new(id());
+    let erasure = |plugin| PluginDataErased {
+        event_id: id(),
+        organization_id: organization,
+        plugin,
+        account_id: account,
+        occurred_at: Timestamp::UNIX_EPOCH,
+    };
+    let github = Selection::new(WorkspaceUse::Team, [Plugin::GitHub, Plugin::Ai]).unwrap();
+    let now = Timestamp::UNIX_EPOCH;
+    let (choice, chosen) = PluginChoice::first(organization, github, account, id(), now);
+    choices.save(&choice, &chosen).await.unwrap();
+
+    assert_eq!(choices.with_data(organization).await.unwrap(), []);
+    assert_eq!(
+        choices.erase_data(&erasure(Plugin::Mcp)).await.unwrap(),
+        EraseOutcome::Nothing
+    );
+    for plugin in Plugin::ALL {
+        store(organization, plugin).await;
+        store(other, plugin).await;
+    }
+    assert_eq!(choices.with_data(organization).await.unwrap(), Plugin::ALL);
+
+    // Chosen and installed: it stays.
+    assert_eq!(
+        choices.erase_data(&erasure(Plugin::GitHub)).await.unwrap(),
+        EraseOutcome::InUse
+    );
+    assert_eq!(choices.with_data(organization).await.unwrap(), Plugin::ALL);
+    // Not installed, it works for nobody, whatever was chosen.
+    let shown = without.find(organization).await.unwrap().unwrap();
+    assert_eq!(
+        shown.selection().plugins().collect::<Vec<_>>(),
+        [Plugin::Ai]
+    );
+    let mut events = Vec::new();
+    let mut erase = async |repository: &R, plugin| {
+        let event = erasure(plugin);
+        assert_eq!(
+            repository.erase_data(&event).await.unwrap(),
+            EraseOutcome::Erased
+        );
+        events.push(event.event_id);
+    };
+    erase(without, Plugin::GitHub).await;
+    for plugin in [Plugin::Notifications, Plugin::Email, Plugin::Mcp] {
+        erase(choices, plugin).await;
+    }
+    assert_eq!(choices.with_data(organization).await.unwrap(), [Plugin::Ai]);
+    // What the other organization has is its own.
+    assert_eq!(choices.with_data(other).await.unwrap(), Plugin::ALL);
     events
 }

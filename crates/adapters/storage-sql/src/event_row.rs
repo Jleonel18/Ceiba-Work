@@ -13,7 +13,7 @@ use ceiba_issues::domain::{
 };
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_planning::domain::SprintEvent;
-use ceiba_plugins::domain::PluginsChosen;
+use ceiba_plugins::domain::{PluginDataErased, PluginsChosen};
 use ceiba_projects::domain::{ProjectDescription, ProjectEvent};
 use ceiba_workflow::domain::{Status, WorkflowEvent};
 use serde_json::json;
@@ -651,6 +651,20 @@ pub(crate) fn plugins_event_row(event: &PluginsChosen) -> EventRow {
     EventRow {
         id: event.event_id.to_string(),
         kind: PluginsChosen::NAME,
+        payload: payload.to_string(),
+        occurred_at: event.occurred_at,
+    }
+}
+
+pub(crate) fn plugin_data_event_row(event: &PluginDataErased) -> EventRow {
+    let payload = json!({
+        "organization_id": event.organization_id.as_id().to_string(),
+        "plugin": event.plugin.id(),
+        "account_id": event.account_id.as_id().to_string(),
+    });
+    EventRow {
+        id: event.event_id.to_string(),
+        kind: PluginDataErased::NAME,
         payload: payload.to_string(),
         occurred_at: event.occurred_at,
     }

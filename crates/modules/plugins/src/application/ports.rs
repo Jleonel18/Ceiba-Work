@@ -2,7 +2,10 @@
 
 use std::future::Future;
 
-use crate::domain::{AccountId, OrganizationId, PluginChoice, PluginsChosen};
+use crate::domain::{
+    AccountId, InstalledPlugins, OrganizationId, Plugin, PluginChoice, PluginDataErased,
+    PluginsChosen,
+};
 
 /// Failure of the storage behind a port.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,8 +21,24 @@ pub enum SaveOutcome {
     Stale,
 }
 
-/// Persistence of the choice of each organization.
+/// What happened when trying to erase the data of a plugin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EraseOutcome {
+    Erased,
+    /// It had stored nothing: no event either.
+    Nothing,
+    /// It is chosen, and installed: nothing was erased.
+    InUse,
+}
+
+/// Persistence of the choice of each organization, on an installation with
+/// some plugins, and of what those that work had stored for it.
 pub trait PluginChoiceRepository {
+    /// The plugins of this installation (E11-1).
+    fn installed(&self) -> &InstalledPlugins;
+
+    /// The choice, with only the plugins installed: the others do not work
+    /// for anybody.
     fn find(
         &self,
         organization: OrganizationId,
@@ -33,6 +52,21 @@ pub trait PluginChoiceRepository {
         choice: &PluginChoice,
         event: &PluginsChosen,
     ) -> impl Future<Output = Result<SaveOutcome, StorageError>> + Send;
+
+    /// The plugins, installed or not, that have something stored for the
+    /// organization, in the order of the catalogue (E11-2).
+    fn with_data(
+        &self,
+        organization: OrganizationId,
+    ) -> impl Future<Output = Result<Vec<Plugin>, StorageError>> + Send;
+
+    /// Erases everything the plugin of `event` stored for its organization,
+    /// and saves the event, in one transaction; nothing if the organization
+    /// uses it. No choice is saved at the same time.
+    fn erase_data(
+        &self,
+        event: &PluginDataErased,
+    ) -> impl Future<Output = Result<EraseOutcome, StorageError>> + Send;
 }
 
 /// Who may see and choose the plugins of an organization. The composition

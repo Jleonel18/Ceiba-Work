@@ -131,6 +131,7 @@ node apps/web/smoke/local.js <carpeta para las capturas>
 | `backlog.js` | Ordenar el backlog (E6-4).                                                                                                                      |
 | `timeline.js` | El cronograma: mover, estirar y dibujar barras con el ratón, el teclado y el dedo, y los tres detalles, en computadora y teléfono (E7-3). |
 | `dependencies.js` | Qué bloquea a cada tarea: el formulario, la tarjeta, el panel, el historial y las flechas del cronograma, en computadora y teléfono (E4-9). |
+| `plugins.js` | Los plugins que lleva un servidor, y borrar lo que guardó uno apagado, en computadora y teléfono (E11-1, E11-2). Arranca el servidor con `CEIBA_PLUGINS=notifications,email,github,mcp`. |
 | `avisos.js`  | El plugin de avisos: la campana, su menú y abrir la tarea, en computadora y teléfono (E9-1, E9-2).                                              |
 | `mcp.js`     | Conectar un asistente de IA: el token desde «Mi cuenta», el asistente usándolo y revocarlo, en computadora y teléfono (E1-12, E14-7).           |
 | `github.js`  | El plugin de GitHub: conectar un repositorio, lo que muestra la tarea, un token que deja de valer y desconectar, en computadora y teléfono (E12-1 a E12-3). Hace él mismo de GitHub: su comentario inicial tiene las dos variables que necesita el servidor. |

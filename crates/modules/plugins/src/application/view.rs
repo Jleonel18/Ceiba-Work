@@ -1,5 +1,5 @@
 use super::ports::{PluginAccess, PluginChoiceRepository, StorageError};
-use crate::domain::{AccountId, OrganizationId, PluginChoice};
+use crate::domain::{AccountId, OrganizationId, Plugin, PluginChoice};
 
 /// Why the choice was not shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,8 +14,17 @@ impl From<StorageError> for ViewPluginsError {
     }
 }
 
+/// What [`ViewPlugins`] answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginsView {
+    /// None yet if the organization never chose.
+    pub choice: Option<PluginChoice>,
+    /// The plugins it does not use that still have data of it (E11-2).
+    pub kept: Vec<Plugin>,
+}
+
 /// Use case: whoever manages the organization sees which plugins it chose
-/// (E11-4); none yet if it never did.
+/// (E11-4), and which of the others keep data of it.
 pub struct ViewPlugins<'a, R, A> {
     choices: &'a R,
     access: &'a A,
@@ -30,10 +39,15 @@ impl<'a, R: PluginChoiceRepository, A: PluginAccess> ViewPlugins<'a, R, A> {
         &self,
         actor: AccountId,
         organization: OrganizationId,
-    ) -> Result<Option<PluginChoice>, ViewPluginsError> {
+    ) -> Result<PluginsView, ViewPluginsError> {
         if !self.access.may_manage_plugins(actor, organization).await? {
             return Err(ViewPluginsError::NotAllowed);
         }
-        Ok(self.choices.find(organization).await?)
+        let choice = self.choices.find(organization).await?;
+        let mut kept = self.choices.with_data(organization).await?;
+        if let Some(choice) = &choice {
+            kept.retain(|plugin| !choice.selection().has(*plugin));
+        }
+        Ok(PluginsView { choice, kept })
     }
 }

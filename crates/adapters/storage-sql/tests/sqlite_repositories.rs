@@ -2961,6 +2961,80 @@ async fn plugin_choices_are_saved_one_after_the_other() {
     assert_eq!(stored, expected);
 }
 
+/// What makes a plugin keep something of an organization: `1` is a new
+/// identifier, `2` an account and `3` the organization.
+fn something_of(plugin: ceiba_plugins::domain::Plugin) -> &'static str {
+    match plugin {
+        ceiba_plugins::domain::Plugin::Notifications => {
+            "INSERT INTO notification (id, recipient_id, event_id, organization_id, project_id,
+                     issue_id, issue_number, issue_title, actor_name, reason, occurred_at)
+                 VALUES (?1, ?2, (SELECT id FROM change_event LIMIT 1), ?3, ?1,
+                     ?1, 1, 'Una', 'ana', 'assigned', '2026-12-23T00:00:00.000000Z')"
+        }
+        ceiba_plugins::domain::Plugin::Email => {
+            "INSERT INTO email_preference (account_id, organization_id, wanted, language)
+                 SELECT ?2, ?3, 1, 'es' WHERE ?1 IS NOT NULL"
+        }
+        ceiba_plugins::domain::Plugin::GitHub => {
+            "INSERT INTO github_repository (id, organization_id, project_id, name, canonical_name,
+                     token, connected_by, connected_at, next_sync_at)
+                 VALUES (?1, ?3, ?1, 'a/b', 'a/b', 'sealed', ?2, '2026-12-23T00:00:00.000000Z', '2026-12-23T00:00:00.000000Z')"
+        }
+        ceiba_plugins::domain::Plugin::Mcp => {
+            "INSERT INTO access_token (id, account_id, organization_id, name, access, token_hash,
+                     credential_version, created_at, expires_at)
+                 VALUES (?1, ?2, ?3, 'Claude', 'write', ?1, 1, '2026-12-23T00:00:00.000000Z', '2026-12-23T00:00:00.000000Z')"
+        }
+        ceiba_plugins::domain::Plugin::Ai => {
+            "INSERT INTO ai_connection (organization_id, api_key, model, connected_by, connected_at)
+                 SELECT ?3, 'sealed', 'best', ?2, '2026-12-23T00:00:00.000000Z' WHERE ?1 IS NOT NULL"
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_data_of_a_plugin_not_in_use_is_erased() {
+    let database = TestDatabase::create().await;
+    let create = database.organization_with_member();
+    let members = [create().await, create().await];
+    let pool = SqlitePool::connect_with(
+        SqliteConnectOptions::new().filename(database.directory.path().join("ceiba.db")),
+    )
+    .await
+    .unwrap();
+    let without =
+        ceiba_plugins::domain::InstalledPlugins::only([ceiba_plugins::domain::Plugin::Ai]).unwrap();
+    let expected = plugin_contract::only_the_data_of_a_plugin_not_in_use_is_erased(
+        &database.storage.plugin_choices(),
+        &database
+            .storage
+            .clone()
+            .with_plugins(without)
+            .plugin_choices(),
+        members.map(|(organization, _)| {
+            ceiba_plugins::domain::OrganizationId::new(organization.as_id())
+        }),
+        async |organization, plugin| {
+            let (_, account) = members
+                .iter()
+                .find(|(known, _)| known.as_id() == organization.as_id())
+                .unwrap();
+            sqlx::query(something_of(plugin))
+                .bind(Id::new_v7(Timestamp::UNIX_EPOCH).to_string())
+                .bind(account.as_id().to_string())
+                .bind(organization.as_id().to_string())
+                .execute(&pool)
+                .await
+                .unwrap();
+        },
+    )
+    .await;
+    let stored = database.stored_event_ids()().await;
+    // With the choice before them.
+    assert_eq!(stored.len(), expected.len() + 1);
+    assert!(expected.iter().all(|event| stored.contains(event)));
+}
+
 // The notifications (E9-1).
 
 #[tokio::test(flavor = "multi_thread")]

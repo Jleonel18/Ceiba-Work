@@ -1,9 +1,13 @@
 //! The in-memory adapter keeps the contract of its port.
 
+#![allow(clippy::expect_used)]
+
 use ceiba_kernel::{Clock as _, IdGenerator as _, SystemClock, UuidV7Generator};
-use ceiba_plugins::domain::{OrganizationId, PluginsChosen};
+use ceiba_plugins::domain::{InstalledPlugins, OrganizationId, Plugin, PluginsChosen};
 use ceiba_plugins::testing::InMemoryPluginChoiceRepository;
-use ceiba_plugins::testing::plugin_choice_repository_contract::choices_are_saved_one_after_the_other;
+use ceiba_plugins::testing::plugin_choice_repository_contract::{
+    choices_are_saved_one_after_the_other, only_the_data_of_a_plugin_not_in_use_is_erased,
+};
 
 #[test]
 fn choices_are_saved_one_after_the_other_in_memory() {
@@ -21,4 +25,23 @@ fn choices_are_saved_one_after_the_other_in_memory() {
         .map(|event: &PluginsChosen| event.event_id)
         .collect();
     assert_eq!(stored, expected);
+}
+
+#[test]
+fn only_the_data_of_a_plugin_not_in_use_is_erased_in_memory() {
+    let choices = InMemoryPluginChoiceRepository::new();
+    let without = InstalledPlugins::only([Plugin::Ai]).expect("a valid installation");
+    let ids = UuidV7Generator::new(SystemClock);
+    let expected = futures::executor::block_on(only_the_data_of_a_plugin_not_in_use_is_erased(
+        &choices,
+        &choices.on(without),
+        [(); 2].map(|()| OrganizationId::new(ids.generate())),
+        async |organization, plugin| choices.store_data(organization, plugin),
+    ));
+    let erased: Vec<_> = choices
+        .erased_events()
+        .iter()
+        .map(|event| event.event_id)
+        .collect();
+    assert_eq!(erased, expected);
 }

@@ -1,17 +1,18 @@
-//! Scenarios of the plugins module (E11-4).
+//! Scenarios of the plugins module (E11-1, E11-2, E11-4).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::HashMap;
 
 use ceiba_kernel::{IdGenerator, SystemClock, UuidV7Generator};
-use ceiba_plugins::application::ports::{PluginAccess, StorageError};
+use ceiba_plugins::application::ports::{PluginAccess, PluginChoiceRepository as _, StorageError};
 use ceiba_plugins::application::{
-    ChoosePlugins, ChoosePluginsCommand, ChoosePluginsError, ViewPlugins, ViewPluginsError,
+    ChoosePlugins, ChoosePluginsCommand, ChoosePluginsError, ErasePluginData, ErasePluginDataError,
+    IsPluginChosen, ViewPlugins, ViewPluginsError,
 };
 use ceiba_plugins::domain::{
-    AccountId, OrganizationId, Plugin, PluginChoice, PluginsChosen, Selection, SelectionViolation,
-    WorkspaceUse,
+    AccountId, InstalledPlugins, MissingPlugin, OrganizationId, Plugin, PluginChoice,
+    PluginsChosen, Selection, SelectionViolation, WorkspaceUse,
 };
 use ceiba_plugins::testing::InMemoryPluginChoiceRepository;
 use cucumber::{World, given, then, when};
@@ -20,6 +21,8 @@ use cucumber::{World, given, then, when};
 enum Refusal {
     Violation(SelectionViolation),
     NotAllowed,
+    NotInstalled(Plugin),
+    InUse,
     ChangedMeanwhile,
 }
 
@@ -44,6 +47,7 @@ struct PluginsWorld {
     accounts: HashMap<String, AccountId>,
     seen: u32,
     shown: Option<PluginChoice>,
+    kept: Vec<Plugin>,
     refused: Option<Refusal>,
 }
 
@@ -92,6 +96,7 @@ impl PluginsWorld {
                 None
             }
             Err(ChoosePluginsError::NotAllowed) => Some(Refusal::NotAllowed),
+            Err(ChoosePluginsError::NotInstalled(plugin)) => Some(Refusal::NotInstalled(plugin)),
             Err(ChoosePluginsError::ChangedMeanwhile) => Some(Refusal::ChangedMeanwhile),
             Err(ChoosePluginsError::Storage(error)) => panic!("{error:?}"),
         };
@@ -103,7 +108,10 @@ impl PluginsWorld {
             .execute(actor, self.organization())
             .await;
         match answer {
-            Ok(choice) => self.shown = choice,
+            Ok(view) => {
+                self.shown = view.choice;
+                self.kept = view.kept;
+            }
             Err(ViewPluginsError::NotAllowed) => self.refused = Some(Refusal::NotAllowed),
             Err(ViewPluginsError::Storage(error)) => panic!("{error:?}"),
         }
@@ -115,6 +123,7 @@ impl PluginsWorld {
             .execute(owner, self.organization())
             .await
             .unwrap()
+            .choice
     }
 
     async fn assert_choice(&mut self, workspace_use: &str, plugins: Vec<Plugin>) {
@@ -215,6 +224,114 @@ fn refused_not_allowed(world: &mut PluginsWorld) {
 #[then("se rechaza porque cambió mientras tanto")]
 fn refused_changed(world: &mut PluginsWorld) {
     assert_eq!(world.refused, Some(Refusal::ChangedMeanwhile));
+}
+
+#[then(expr = "la instalación lleva los plugins {string}")]
+fn carries(world: &mut PluginsWorld, list: String) {
+    let installed: Vec<_> = world.choices.installed().iter().collect();
+    assert_eq!(installed, plugins(&list));
+}
+
+#[given(expr = "que la instalación solo lleva los plugins {string}")]
+#[when(expr = "la instalación se queda solo con los plugins {string}")]
+fn carries_only(world: &mut PluginsWorld, list: String) {
+    let installed = InstalledPlugins::only(plugins(&list)).unwrap();
+    world.choices = world.choices.on(installed);
+}
+
+#[given("que la instalación no lleva ningún plugin")]
+fn carries_none(world: &mut PluginsWorld) {
+    world.choices = world.choices.on(InstalledPlugins::only([]).unwrap());
+}
+
+#[when("la instalación vuelve a llevar todos los plugins")]
+fn carries_all(world: &mut PluginsWorld) {
+    world.choices = world.choices.on(InstalledPlugins::default());
+}
+
+#[then(expr = "una instalación solo con {string} no vale porque necesita {string}")]
+fn installation_needs(_world: &mut PluginsWorld, list: String, needed: String) {
+    assert_eq!(
+        InstalledPlugins::only(plugins(&list)),
+        Err(MissingPlugin {
+            plugin: plugin(&list),
+            needed: plugin(&needed),
+        })
+    );
+}
+
+#[then(expr = "se rechaza porque {string} no está instalado")]
+fn refused_not_installed(world: &mut PluginsWorld, id: String) {
+    assert_eq!(world.refused, Some(Refusal::NotInstalled(plugin(&id))));
+}
+
+async fn works(world: &PluginsWorld, id: &str) -> bool {
+    IsPluginChosen::new(&world.choices)
+        .execute(world.organization(), plugin(id))
+        .await
+        .unwrap()
+}
+
+#[then(expr = "el plugin {string} funciona para la organización")]
+async fn is_working(world: &mut PluginsWorld, id: String) {
+    assert!(works(world, &id).await);
+}
+
+#[then(expr = "el plugin {string} no funciona para la organización")]
+async fn is_not_working(world: &mut PluginsWorld, id: String) {
+    assert!(!works(world, &id).await);
+}
+
+#[given(expr = "que el plugin {string} guardó datos")]
+fn stored_data(world: &mut PluginsWorld, id: String) {
+    world.choices.store_data(world.organization(), plugin(&id));
+}
+
+#[when(expr = "{string} borra los datos del plugin {string}")]
+async fn erases(world: &mut PluginsWorld, name: String, id: String) {
+    let actor = world.account(&name);
+    let ids = UuidV7Generator::new(SystemClock);
+    let answer = ErasePluginData::new(&world.choices, &world.access, &SystemClock, &ids)
+        .execute(actor, world.organization(), plugin(&id))
+        .await;
+    world.refused = match answer {
+        Ok(()) => None,
+        Err(ErasePluginDataError::NotAllowed) => Some(Refusal::NotAllowed),
+        Err(ErasePluginDataError::InUse) => Some(Refusal::InUse),
+        Err(ErasePluginDataError::Storage(error)) => panic!("{error:?}"),
+    };
+}
+
+#[then(expr = "se conservan los datos de {string}")]
+fn data_kept(world: &mut PluginsWorld, list: String) {
+    assert_eq!(world.kept, plugins(&list));
+}
+
+#[then("no se conservan datos de plugins apagados")]
+fn no_data_kept(world: &mut PluginsWorld) {
+    assert_eq!(world.refused, None);
+    assert_eq!(world.kept, []);
+}
+
+#[then("se rechaza porque el plugin está en uso")]
+fn refused_in_use(world: &mut PluginsWorld) {
+    assert_eq!(world.refused, Some(Refusal::InUse));
+}
+
+#[then(expr = "queda anotado que {string} borró los datos de {string}")]
+fn erasure_noted(world: &mut PluginsWorld, name: String, id: String) {
+    let account = world.account(&name);
+    let events = world.choices.erased_events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        (events[0].account_id, events[0].plugin),
+        (account, plugin(&id))
+    );
+}
+
+#[then("no queda anotado ningún borrado")]
+fn no_erasure_noted(world: &mut PluginsWorld) {
+    assert!(world.choices.erased_events().is_empty());
 }
 
 fn main() {

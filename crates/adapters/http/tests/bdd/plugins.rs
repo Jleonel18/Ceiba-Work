@@ -1,11 +1,13 @@
-//! Steps of the plugins of an organization (E11-4).
+//! Steps of the plugins of an organization (E11-1, E11-2, E11-4).
 
 use axum::http::Method;
-use cucumber::{then, when};
+use ceiba_plugins::domain::{InstalledPlugins, Plugin};
+use cucumber::{given, then, when};
 use serde_json::{Value, json};
 
 use crate::HttpWorld;
 use crate::steps::{last_json, send_json, send_without_body};
+use crate::support::TestPorts;
 
 fn path(world: &HttpWorld) -> String {
     let organization = world.organization.as_ref().expect("an organization");
@@ -79,12 +81,50 @@ async fn catalogue_needs(world: &mut HttpWorld, id: String, needed: String) {
 
 #[then("la respuesta dice que no se ha elegido nada")]
 async fn nothing_chosen(world: &mut HttpWorld) {
-    let expected = json!({ "use": null, "chosen": [], "revision": 0 });
+    let expected = json!({ "use": null, "chosen": [], "revision": 0, "kept": [] });
     assert_eq!(*last_json(world), expected);
 }
 
 #[then(expr = "la respuesta trae el uso {string}, los plugins {string} y la revisión {int}")]
 async fn answers_choice(world: &mut HttpWorld, workspace_use: String, list: String, revision: u32) {
     let expected = json!({ "use": workspace_use, "chosen": ids(&list), "revision": revision });
-    assert_eq!(*last_json(world), expected);
+    // `GET` also says which plugins keep data; choosing does not.
+    let mut answer = last_json(world).clone();
+    answer.as_object_mut().unwrap().remove("kept");
+    assert_eq!(answer, expected);
+}
+
+#[given(expr = "que el servidor solo lleva los plugins {string}")]
+async fn carries_only(world: &mut HttpWorld, list: String) {
+    let plugins = ids(&list)
+        .into_iter()
+        .map(|id| Plugin::from_id(id).unwrap());
+    let installed = InstalledPlugins::only(plugins).unwrap();
+    world.reinstall(TestPorts::with_plugins(installed));
+}
+
+#[given(expr = "que el plugin {string} guardó datos de la organización")]
+async fn stored_data(world: &mut HttpWorld, id: String) {
+    let organization = world.organization.as_ref().expect("an organization");
+    let organization = organization.parse().unwrap();
+    world.ports.plugin_choices.store_data(
+        ceiba_plugins::domain::OrganizationId::new(organization),
+        Plugin::from_id(&id).unwrap(),
+    );
+}
+
+#[when(expr = "{string} borra los datos del plugin {string}")]
+async fn erases(world: &mut HttpWorld, browser: String, id: String) {
+    let path = format!("{}/{id}/data", path(world));
+    world.last = Some(send_without_body(world, &browser, Method::DELETE, path).await);
+}
+
+#[then(expr = "la respuesta dice que conservan datos {string}")]
+async fn keep_data(world: &mut HttpWorld, list: String) {
+    assert_eq!(last_json(world)["kept"], json!(ids(&list)));
+}
+
+#[then("la respuesta dice que ninguno conserva datos")]
+async fn none_keeps_data(world: &mut HttpWorld) {
+    assert_eq!(last_json(world)["kept"], json!([]));
 }

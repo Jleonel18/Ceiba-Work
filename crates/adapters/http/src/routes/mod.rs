@@ -49,7 +49,9 @@ use crate::json::MAX_BODY_BYTES;
 use crate::metrics::HttpMetrics;
 use crate::observe;
 use crate::origin;
-use crate::ports::{AiPorts, EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts};
+use crate::ports::{
+    AiPorts, EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, PluginPorts,
+};
 use crate::state::AppState;
 use crate::throttle::{self, ClientAddresses, PasswordChecks};
 
@@ -132,7 +134,7 @@ pub fn router<P: EmailPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
 
 /// The routes anyone may call that check no password and no secret: they
 /// spend no budget of the client address.
-fn open<P: IdentityPorts>() -> Router<AppState<P>> {
+fn open<P: PluginPorts>() -> Router<AppState<P>> {
     Router::new()
         .route("/server", get(server::show::<P>))
         .route("/plugins", get(plugins::catalogue::<P>))
@@ -228,6 +230,10 @@ fn with_actor<P: EmailPorts>() -> Router<AppState<P>> {
         .route(
             "/organizations/{org}/plugins",
             get(plugins::show::<P>).put(plugins::choose::<P>),
+        )
+        .route(
+            "/organizations/{org}/plugins/{plugin}/data",
+            delete(plugins::erase_data::<P>),
         )
         .route(
             "/organizations/{org}/email",

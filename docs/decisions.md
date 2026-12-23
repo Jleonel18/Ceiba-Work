@@ -1522,6 +1522,23 @@ Date of this round: November 10, 2026.
 - **Weight (Linux x86-64, release, 2026-12-23):** `ceiba-server` is 22,974,344 bytes, within the 25 MB of D4.
 - **Out:** moving on its own the dates of those that wait, the critical path, dependencies between projects, and drawing an arrow by dragging from a bar.
 
+## D79 · The plugins of the installation, and erasing one for good (E11-1, E11-2)
+
+- **Decision (2026-12-23):** there are two switches, one on top of the other. Whoever runs the server says which plugins it carries; and the organization chooses among those (D71). Enabling them by project (E11-3) comes on top of both.
+- **On the server, one variable:** `CEIBA_PLUGINS=notifications,github`. Unset, all of them, as until now; `none`, none. A name that does not exist, or `email` without `notifications`, stops the start and says why: a typing mistake never leaves an installation with fewer plugins without a word.
+- **On the desktop,** whoever uses it is whoever installs it, so its page «Plugins» is already the installer: nothing is added.
+- **One that is not installed does not exist for anybody:** it is not in the catalogue, choosing it is refused, and it stops working at once for an organization that had chosen it. The choice is kept until someone changes it: if it comes back before that, it works again. It is checked in one place, the repository of choices, which returns the choice without the plugins that are missing; that way every plugin respects it without knowing it.
+- **It saves no weight.** The plugins are still compiled in the binary (D4): it decides what is offered and what works, not the size.
+- **Uninstalling has two steps.** Taking a plugin out turns it off and keeps its data, because it is easy to change one's mind. Erasing them is apart: the page «Plugins» lists those that are off and still have something, installed or not, and says what is lost before asking to confirm. It cannot be undone, except from a backup.
+- **What is erased,** always only of that organization: notifications, those of everyone; email, what each person chose; GitHub, the repositories connected with their tokens and what they knew of each issue; MCP, the personal tokens; AI, the connection with its key. The issues and their history are never touched. The backups made before still have it.
+- **It is checked in the same transaction** that the plugin is not in use, so nobody loses the data of one that was just chosen again. It emits `PluginDataErased`; if there was nothing to erase, it emits nothing.
+- **API:** `GET …/organizations/{organization}/plugins` also returns `kept`, and `DELETE …/plugins/{plugin}/data` erases. Same permission, `ManagePlugins`. New codes: `plugin_not_installed` (422) and `plugin_in_use` (409).
+- **To add a plugin,** besides what D71 says: its tables in `erasure` and `WITH_DATA` of both engines. The compiler asks for the first, and the contract of the repository fails without the second.
+- **No migration.**
+- **Scenarios and tests:** `E11-1-plugins-instalados.feature` and `E11-2-desinstalar-plugins.feature` (use cases and API), `E11-2-borrar-datos-de-plugins.feature` (interface), the contract of the repository in memory and in both engines, the tests of the configuration, and the browser walk `plugins.js`, on desktop and phone.
+- **Weight (Linux x86-64, release, 2026-12-23):** `ceiba-server` is 22,987,192 bytes, within the 25 MB of D4.
+- **Out:** loading plugins of other people, which is phase 2 of the architecture; and changing the installed ones without restarting.
+
 ## Undecided
 
 - JQL grammar and its keywords in Spanish.

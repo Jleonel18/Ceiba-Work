@@ -1521,6 +1521,23 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Peso (Linux x86-64, release, 2026-12-23):** `ceiba-server` mide 22.974.344 bytes, dentro de los 25 MB de D4.
 - **Fuera:** mover solas las fechas de las que esperan, la ruta crítica, dependencias entre proyectos, y crear una flecha arrastrando desde una barra.
 
+## D79 · Los plugins de la instalación, y borrar uno del todo (E11-1, E11-2)
+
+- **Decisión (2026-12-23):** hay dos interruptores, uno encima del otro. Quien opera el servidor dice qué plugins lleva; y la organización elige entre esos (D71). Activarlos por proyecto (E11-3) irá encima de los dos.
+- **En el servidor, una variable:** `CEIBA_PLUGINS=notifications,github`. Sin ella, todos, como hasta ahora; `none`, ninguno. Un nombre que no existe, o `email` sin `notifications`, detiene el arranque y dice por qué: un error al escribir nunca deja una instalación con menos plugins sin avisar.
+- **En el escritorio,** quien lo usa es quien lo instala, así que su página «Plugins» ya es el instalador: no se añade nada.
+- **Uno que no está instalado no existe para nadie:** no sale en el catálogo, elegirlo se rechaza, y deja de funcionar al momento para la organización que lo hubiera elegido. La elección se conserva hasta que alguien la cambie: si vuelve antes, funciona otra vez. Se comprueba en un solo sitio, el repositorio de elecciones, que devuelve la elección sin los plugins que faltan; así todos los plugins lo respetan sin saberlo.
+- **No ahorra peso.** Los plugins siguen compilados dentro del binario (D4): decide qué se ofrece y qué funciona, no el tamaño.
+- **Desinstalar tiene dos pasos.** Quitar un plugin lo apaga y conserva sus datos, porque es fácil cambiar de idea. Borrarlos va aparte: la página «Plugins» enumera los que están apagados y todavía tienen algo, instalados o no, y dice qué se pierde antes de pedir que se confirme. No se puede deshacer, salvo desde una copia.
+- **Qué se borra,** siempre solo de esa organización: avisos, los de todas las personas; correo, lo que eligió cada quien; GitHub, los repositorios conectados con sus tokens y lo que sabían de cada tarea; MCP, los tokens personales; IA, la conexión con su clave. Las tareas y su historial no se tocan nunca. Las copias hechas antes lo siguen teniendo.
+- **Se comprueba en la misma transacción** que el plugin no esté en uso, para que nadie pierda los datos de uno que se acaba de volver a elegir. Emite `PluginDataErased`; si no había nada que borrar, no emite nada.
+- **API:** `GET …/organizations/{organización}/plugins` devuelve también `kept`, y `DELETE …/plugins/{plugin}/data` borra. El mismo permiso, `ManagePlugins`. Códigos nuevos: `plugin_not_installed` (422) y `plugin_in_use` (409).
+- **Para añadir un plugin,** además de lo que dice D71: sus tablas en `erasure` y `WITH_DATA` de los dos motores. El compilador pide la primera, y el contrato del repositorio falla sin la segunda.
+- **Sin migración.**
+- **Escenarios y pruebas:** `E11-1-plugins-instalados.feature` y `E11-2-desinstalar-plugins.feature` (casos de uso y API), `E11-2-borrar-datos-de-plugins.feature` (interfaz), el contrato del repositorio en memoria y en los dos motores, las pruebas de la configuración, y el recorrido en el navegador `plugins.js`, en computadora y teléfono.
+- **Peso (Linux x86-64, release, 2026-12-23):** `ceiba-server` ocupa 22.987.192 bytes, dentro de los 25 MB de D4.
+- **Fuera:** cargar plugins de otras personas, que es la fase 2 de la arquitectura; y cambiar los instalados sin reiniciar.
+
 ## Sin decidir
 
 - Gramática del JQL y sus palabras clave en español.

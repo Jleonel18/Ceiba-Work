@@ -3791,6 +3791,39 @@ dialog.issue-panel .dlg-body {
 .plugins-page .choices {
   grid-template-columns: 1fr 1fr;
 }
+.plugins-page .kept {
+  margin-top: 48px;
+}
+.plugins-page .kept h2 {
+  margin-bottom: 0;
+}
+.kept .plugins-note {
+  margin: 6px 0 12px;
+  font-size: 14px;
+}
+.kept ul {
+  list-style: none;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+.kept li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 14px;
+}
+.kept li b {
+  flex: 1;
+  font-weight: 600;
+}
+.kept li p {
+  flex: 1 1 100%;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
 .btn.go.idle {
   cursor: default;
 }

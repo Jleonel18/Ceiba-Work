@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use ceiba_kernel::{Id, Timestamp};
 
+use super::installed::InstalledPlugins;
 use super::plugin::{Plugin, WorkspaceUse};
 use super::references::{AccountId, OrganizationId};
 
@@ -54,6 +55,18 @@ impl Selection {
     pub fn plugins(&self) -> impl Iterator<Item = Plugin> + '_ {
         self.plugins.iter().copied()
     }
+
+    pub fn has(&self, plugin: Plugin) -> bool {
+        self.plugins.contains(&plugin)
+    }
+
+    /// What of it works on an installation that carries only `installed`
+    /// (E11-1). Still valid: none is installed without the one it needs.
+    #[must_use]
+    pub fn on(mut self, installed: &InstalledPlugins) -> Self {
+        self.plugins.retain(|plugin| installed.has(*plugin));
+        self
+    }
 }
 
 /// The plugins of an organization were chosen, or chosen again.
@@ -69,6 +82,21 @@ pub struct PluginsChosen {
 impl PluginsChosen {
     /// The name of the event, as it is stored.
     pub const NAME: &'static str = "PluginsChosen";
+}
+
+/// What a plugin had stored for an organization was erased (E11-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginDataErased {
+    pub event_id: Id,
+    pub organization_id: OrganizationId,
+    pub plugin: Plugin,
+    pub account_id: AccountId,
+    pub occurred_at: Timestamp,
+}
+
+impl PluginDataErased {
+    /// The name of the event, as it is stored.
+    pub const NAME: &'static str = "PluginDataErased";
 }
 
 /// The choice of an organization: one, that changes.
@@ -145,6 +173,15 @@ impl PluginChoice {
             selection,
             revision,
             updated_at,
+        }
+    }
+
+    /// As it works on an installation with those plugins (E11-1).
+    #[must_use]
+    pub fn on(self, installed: &InstalledPlugins) -> Self {
+        Self {
+            selection: self.selection.on(installed),
+            ..self
         }
     }
 

@@ -1,7 +1,8 @@
-//! The questions of the first launch and the page «Plugins» (E11-4, D71).
+//! The questions of the first launch and the page «Plugins» (E11-4, D71), which
+//! also erases what a plugin out of the choice had stored (E11-2, D79).
 
 use super::{App, Command, Screen, Ticket};
-use crate::gateway::{GatewayError, PluginChoice, PluginInfo, WorkspaceUse};
+use crate::gateway::{GatewayError, OrganizationPlugins, PluginChoice, PluginInfo, WorkspaceUse};
 use crate::screens::account::Loadable;
 use crate::screens::entry::{EntryForm, EntryKind};
 use crate::screens::plugins::{PluginPicker, PluginsNotice, PluginsPage, Questions, Step};
@@ -219,7 +220,7 @@ impl App {
     pub(super) fn plugins_loaded(
         &mut self,
         ticket: Ticket,
-        answer: Result<(Vec<PluginInfo>, PluginChoice), GatewayError>,
+        answer: Result<(Vec<PluginInfo>, OrganizationPlugins), GatewayError>,
     ) -> Vec<Command> {
         if !matches!(&self.screen, Screen::Plugins(page) if page.loading == Some(ticket)) {
             return Vec::new();
@@ -235,7 +236,7 @@ impl App {
         };
         page.loading = None;
         match answer {
-            Ok((catalogue, choice)) => {
+            Ok((catalogue, OrganizationPlugins { choice, kept })) => {
                 page.picker = PluginPicker {
                     catalogue: Loadable::Loaded(catalogue),
                     // The desktop is of one person, asked or not.
@@ -245,6 +246,8 @@ impl App {
                     chosen: choice.chosen.clone(),
                 };
                 page.saved = choice;
+                page.kept = kept;
+                page.confirming = None;
             }
             Err(_) => page.picker.catalogue = Loadable::Failed,
         }
@@ -259,9 +262,10 @@ impl App {
         let Some(page) = self.plugins_page_mut() else {
             return Vec::new();
         };
-        if page.is_saving() || page.loading.is_some() || !page.has_changes() {
+        if page.is_saving() || page.is_erasing() || page.loading.is_some() || !page.has_changes() {
             return Vec::new();
         }
+        page.confirming = None;
         page.pending = Some(ticket);
         page.notice = None;
         vec![Command::SavePlugins(
@@ -309,10 +313,111 @@ impl App {
                 page.picker.chosen.clone_from(&choice.chosen);
                 page.saved = choice;
                 page.notice = Some(PluginsNotice::Saved);
-                // The bell comes or goes with its plugin (E9-2).
-                self.load_bell()
+                // The bell comes or goes with its plugin (E9-2), and the data
+                // of one just taken out is kept.
+                let mut commands = self.load_bell();
+                commands.extend(self.load_kept_plugins());
+                commands
             }
             Err(error) if error.code() == Some("changed_meanwhile") => {
+                page.notice = Some(PluginsNotice::ChangedMeanwhile);
+                self.load_plugins()
+            }
+            Err(error) => {
+                page.notice = Some(PluginsNotice::Failed(error.failure()));
+                Vec::new()
+            }
+        }
+    }
+
+    fn load_kept_plugins(&mut self) -> Option<Command> {
+        let organization = self.organization()?;
+        let ticket = self.ticket();
+        self.plugins_page_mut()?.loading_kept = Some(ticket);
+        Some(Command::LoadKeptPlugins(ticket, organization))
+    }
+
+    /// Only the plugins that keep data: what is being ticked stays. If it
+    /// fails, those shown are the ones known before.
+    pub(super) fn kept_plugins_loaded(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<OrganizationPlugins, GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        if let Some(page) = self.plugins_page_mut()
+            && page.loading_kept == Some(ticket)
+        {
+            page.loading_kept = None;
+            if let Ok(plugins) = answer {
+                page.kept = plugins.kept;
+            }
+        }
+        Vec::new()
+    }
+
+    /// Asks before erasing the data of a plugin, or takes the question back.
+    pub(super) fn ask_erase_plugin_data(&mut self, plugin: Option<String>) -> Vec<Command> {
+        if let Some(page) = self.plugins_page_mut()
+            && !page.is_erasing()
+            && !page.is_saving()
+        {
+            page.notice = None;
+            page.confirming = plugin.filter(|id| page.kept.contains(id));
+        }
+        Vec::new()
+    }
+
+    pub(super) fn erase_plugin_data(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.plugins_page_mut() else {
+            return Vec::new();
+        };
+        let Some(plugin) = page.confirming.clone() else {
+            return Vec::new();
+        };
+        if page.is_erasing() || page.is_saving() {
+            return Vec::new();
+        }
+        page.erasing = Some(ticket);
+        // A list asked before would bring it back.
+        page.loading_kept = None;
+        vec![Command::ErasePluginData(ticket, organization, plugin)]
+    }
+
+    pub(super) fn plugin_data_erased(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<(), GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let Some(page) = self.plugins_page_mut() else {
+            return Vec::new();
+        };
+        if page.erasing != Some(ticket) {
+            return Vec::new();
+        }
+        page.erasing = None;
+        let plugin = page.confirming.take();
+        match answer {
+            Ok(()) => {
+                page.kept.retain(|id| Some(id) != plugin.as_ref());
+                page.notice = Some(PluginsNotice::Erased);
+                Vec::new()
+            }
+            // Someone chose it meanwhile.
+            Err(error) if error.code() == Some("plugin_in_use") => {
                 page.notice = Some(PluginsNotice::ChangedMeanwhile);
                 self.load_plugins()
             }

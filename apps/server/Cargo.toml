@@ -20,6 +20,7 @@ ceiba-integration.workspace = true
 ceiba-issues.workspace = true
 ceiba-kernel.workspace = true
 ceiba-planning.workspace = true
+ceiba-plugins.workspace = true
 ceiba-projects.workspace = true
 ceiba-security.workspace = true
 ceiba-smtp.workspace = true

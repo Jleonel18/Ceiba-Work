@@ -15,6 +15,7 @@ use axum::http::HeaderName;
 use ceiba_claude_api::ClaudeApi;
 use ceiba_github_api::GitHubApi;
 use ceiba_http::MetricsToken;
+use ceiba_plugins::domain::{InstalledPlugins, Plugin};
 use ceiba_security::SecretVault;
 use ceiba_smtp::{InvalidMailSettings, SmtpMailer};
 use ceiba_wiring::{DEFAULT_BACKUP_KEEP, DEFAULT_GITHUB_SYNC, GitHubSettings};
@@ -30,6 +31,7 @@ pub const METRICS_TOKEN: &str = "CEIBA_METRICS_TOKEN";
 pub const BACKUP_DIR: &str = "CEIBA_BACKUP_DIR";
 pub const BACKUP_KEEP: &str = "CEIBA_BACKUP_KEEP";
 pub const SECRET_KEY: &str = "CEIBA_SECRET_KEY";
+pub const PLUGINS: &str = "CEIBA_PLUGINS";
 pub const AI_API_URL: &str = "CEIBA_AI_API_URL";
 pub const GITHUB_API_URL: &str = "CEIBA_GITHUB_API_URL";
 pub const GITHUB_SYNC_MINUTES: &str = "CEIBA_GITHUB_SYNC_MINUTES";
@@ -103,6 +105,9 @@ pub struct ServerConfig {
     pub backup_dir: Option<PathBuf>,
     /// `CEIBA_BACKUP_KEEP`: how many daily backups are kept.
     pub backup_keep: NonZeroUsize,
+    /// The plugins of this installation (E11-1, D79): `CEIBA_PLUGINS`.
+    /// Unset, all of them.
+    pub plugins: InstalledPlugins,
     /// The GitHub plugin (E12, D74): `CEIBA_SECRET_KEY`, which seals the
     /// tokens and is never shown; `CEIBA_GITHUB_API_URL`, for an Enterprise
     /// Server; and `CEIBA_GITHUB_SYNC_MINUTES`.
@@ -134,6 +139,9 @@ pub enum ConfigError {
     InvalidClientIpHeader(String),
     InvalidMaxPasswordChecks(String),
     InvalidBackupKeep(String),
+    UnknownPlugin(String),
+    /// The first needs the second, which is not in the list.
+    PluginNeeds(&'static str, &'static str),
     /// The key is too short. The value is not kept because it is a secret.
     WeakSecretKey,
     InvalidAiApiUrl(String),
@@ -192,6 +200,18 @@ impl fmt::Display for ConfigError {
                 formatter,
                 "{BACKUP_KEEP} must be a positive whole number, not {value:?}"
             ),
+            Self::UnknownPlugin(value) => {
+                let known = Plugin::ALL.map(Plugin::id).join(",");
+                write!(
+                    formatter,
+                    "{PLUGINS} must list plugins of Ceiba separated by commas ({known}), \
+                     or be {NO_PLUGINS}, not {value:?}"
+                )
+            }
+            Self::PluginNeeds(plugin, needed) => write!(
+                formatter,
+                "{PLUGINS} has {plugin}, which needs {needed}: add it"
+            ),
             Self::WeakSecretKey => write!(
                 formatter,
                 "{SECRET_KEY} must contain at least 32 characters, from a random source \
@@ -249,6 +269,26 @@ impl fmt::Display for ConfigError {
 }
 
 impl std::error::Error for ConfigError {}
+
+/// What `CEIBA_PLUGINS` says for none, since the empty text is unset.
+const NO_PLUGINS: &str = "none";
+
+/// The plugins of a list such as `notifications,github`, or of `none`.
+fn plugins_from(list: &str) -> Result<InstalledPlugins, ConfigError> {
+    let mut plugins = Vec::new();
+    if list.trim() != NO_PLUGINS {
+        let names = list.split(',').map(str::trim);
+        for name in names.filter(|name| !name.is_empty()) {
+            let plugin = Plugin::from_id(name);
+            plugins.push(plugin.ok_or_else(|| ConfigError::UnknownPlugin(name.to_owned()))?);
+        }
+        if plugins.is_empty() {
+            return Err(ConfigError::UnknownPlugin(list.to_owned()));
+        }
+    }
+    InstalledPlugins::only(plugins)
+        .map_err(|missing| ConfigError::PluginNeeds(missing.plugin.id(), missing.needed.id()))
+}
 
 /// Whether `text` is a serialized origin (RFC 6454): `http` or `https`, a
 /// host and an optional port, and nothing else. A browser sends exactly
@@ -342,6 +382,11 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         },
     };
 
+    let plugins = match var(PLUGINS) {
+        None => InstalledPlugins::default(),
+        Some(list) => plugins_from(&list)?,
+    };
+
     let max_password_checks = match var(MAX_PASSWORD_CHECKS) {
         None => None,
         Some(value) => match value.parse::<NonZeroUsize>() {
@@ -419,6 +464,7 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         web_dir: var(WEB_DIR).map(PathBuf::from),
         backup_dir: var(BACKUP_DIR).map(PathBuf::from),
         backup_keep,
+        plugins,
         github,
         ai,
         mail,
@@ -464,6 +510,34 @@ mod tests {
         assert_eq!(config.metrics_token, None);
         assert_eq!(config.backup_dir, None);
         assert_eq!(config.backup_keep.get(), 7);
+    }
+
+    #[test]
+    fn the_plugins_are_all_or_those_listed() {
+        let plugins = |list| {
+            with_url(&[(PLUGINS, list)])
+                .map(|config| config.plugins.iter().map(Plugin::id).collect::<Vec<_>>())
+        };
+        let all = ["notifications", "email", "github", "mcp", "ai"];
+        assert_eq!(plugins(""), Ok(all.to_vec()));
+        assert_eq!(plugins("none"), Ok(Vec::new()));
+        assert_eq!(
+            plugins(" github, notifications,"),
+            Ok(vec!["notifications", "github"])
+        );
+        // A list of nothing is a mistake, not an installation without plugins.
+        for wrong in ["slack", "github,none", ",", " "] {
+            let error = plugins(wrong).unwrap_err();
+            assert!(matches!(error, ConfigError::UnknownPlugin(_)), "{wrong:?}");
+            assert!(
+                error
+                    .to_string()
+                    .contains("notifications,email,github,mcp,ai")
+            );
+        }
+        let error = plugins("email").unwrap_err();
+        assert_eq!(error, ConfigError::PluginNeeds("email", "notifications"));
+        assert!(error.to_string().contains(PLUGINS));
     }
 
     #[test]

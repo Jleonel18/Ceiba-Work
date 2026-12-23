@@ -2,7 +2,7 @@ use super::ports::{PluginChoiceRepository, StorageError};
 use crate::domain::{OrganizationId, Plugin};
 
 /// Query use case for the plugins themselves (D72): whether an organization
-/// chose one, so it works for it. No actor: the plugin asks, not a person,
+/// chose one that is installed, so it works for it. No actor: the plugin asks, not a person,
 /// and it only says yes or no.
 pub struct IsPluginChosen<'a, R> {
     choices: &'a R,
@@ -19,9 +19,6 @@ impl<'a, R: PluginChoiceRepository> IsPluginChosen<'a, R> {
         plugin: Plugin,
     ) -> Result<bool, StorageError> {
         let choice = self.choices.find(organization).await?;
-        Ok(choice.is_some_and(|choice| {
-            let mut chosen = choice.selection().plugins();
-            chosen.any(|chosen| chosen == plugin)
-        }))
+        Ok(choice.is_some_and(|choice| choice.selection().has(plugin)))
     }
 }
