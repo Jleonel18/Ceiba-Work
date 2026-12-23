@@ -32,7 +32,7 @@ fn Row(id: String) -> impl IntoView {
     let configure = Memo::new(move |_| {
         store.project(|page| {
             let id = id.read_value();
-            let configurable = page.plugins().is_configurable(&id);
+            let configurable = page.is_configurable(&id);
             configurable
                 .then(|| own_tab(&id, page.project().id.clone()))
                 .flatten()

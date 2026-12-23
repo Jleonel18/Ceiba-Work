@@ -79,11 +79,11 @@ impl App {
                 // The answer to the change was lost, but not the change.
                 plugins.failed.take_if(|(change, _)| list.contains(change));
                 plugins.state = Loadable::Loaded(list);
+                let mut commands = self.follow_plugins();
                 if none {
-                    self.leave_project_plugins()
-                } else {
-                    Vec::new()
+                    commands.extend(self.leave_project_plugins());
                 }
+                commands
             }
             Err(error) => {
                 // What is on screen stays: it is only out of date.
@@ -93,6 +93,31 @@ impl App {
                 self.managed_under(&error).unwrap_or_default()
             }
         }
+    }
+
+    /// What the list says of GitHub and of the AI goes before what the page
+    /// knew of them: someone else may have turned them on or off. One that
+    /// could not be loaded keeps saying so.
+    fn follow_plugins(&mut self) -> Vec<Command> {
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let (plugins, tab, assistant) = (&page.plugins, &page.github, &page.ai);
+        let github = tab.loading.is_none()
+            && matches!(&tab.state, Loadable::Loaded(_))
+            && plugins.is_saved_on("github") != tab.is_on();
+        let ai = assistant.loading.is_none()
+            && matches!(&assistant.state, Loadable::Loaded(_))
+            && plugins.is_saved_on("ai") != assistant.is_on();
+        let mut commands = Vec::new();
+        if github {
+            commands.extend(self.load_github());
+            commands.extend(self.load_issue_github());
+        }
+        if ai {
+            commands.extend(self.load_ai());
+        }
+        commands
     }
 
     /// An answer that says the project is gone, or that the person no longer
@@ -169,16 +194,15 @@ impl App {
                 if let Some(commands) = self.managed_under(&error) {
                     return commands;
                 }
-                // The organization no longer uses it, or it is not known
-                // whether the change was saved: the list says.
-                if error.code() != Some("plugin_not_chosen") && !error.outcome_unknown() {
-                    return Vec::new();
-                }
+                // The organization may no longer use it, and the change may
+                // have been saved even so: the list says.
                 commands.extend(self.load_project_plugins());
             }
         }
-        // Their tabs come and go with them.
+        // Their tabs come and go with them, and so does what the issue open
+        // shows of GitHub.
         commands.extend(self.load_github());
+        commands.extend(self.load_issue_github());
         commands.extend(self.load_ai());
         commands
     }

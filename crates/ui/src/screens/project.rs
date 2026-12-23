@@ -323,9 +323,23 @@ impl ProjectPage {
     }
 
     /// Whether there is a tab «Plugins»: for who manages the project, if the
-    /// organization uses any or it is the one on screen.
+    /// organization uses any, it is the one on screen, or they could not be
+    /// loaded: it is where to try again.
     pub fn shows_plugins(&self) -> bool {
-        self.manages() && (!self.plugins.list().is_empty() || self.tab == ProjectTab::Plugins)
+        self.manages()
+            && (!self.plugins.list().is_empty()
+                || self.plugins.state == Loadable::Failed
+                || self.tab == ProjectTab::Plugins)
+    }
+
+    /// Whether a plugin has a tab of its own in the project where this
+    /// person can set it up. The AI is connected for the whole organization.
+    pub fn is_configurable(&self, id: &str) -> bool {
+        match id {
+            "github" => self.plugins.is_saved_on(id),
+            "ai" => self.plugins.is_saved_on(id) && self.ai.may_configure(),
+            _ => false,
+        }
     }
 
     pub fn board(&self) -> &Board {

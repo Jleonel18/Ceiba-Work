@@ -303,3 +303,26 @@ Característica: La pestaña «Asistente» del proyecto
     Y el servidor contesta "project_not_found" al crear una tarea de la IA
     Y llegan las respuestas del servidor
     Entonces el proyecto "PV" sigue en pantalla
+
+  # --- El proyecto la apagó (E11-3) ---
+
+  @E11-3
+  Escenario: Guardar la conexión no la enciende en un proyecto que la apagó
+    Dado que la organización usa el plugin "ai"
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre la dirección del asistente del proyecto "PC"
+    Y otro admin apaga "ai" en el proyecto
+    Y escribe la clave de la IA "sk-buena"
+    Y guarda la conexión de la IA
+    Entonces ve el tablero en lugar del asistente
+    Y no ve la pestaña «Asistente»
+
+  @E11-3
+  Escenario: Quien ya no está en el proyecto deja de ver su asistente
+    Dado que la organización usa el plugin "ai"
+    Y que la IA está conectada con el modelo "best"
+    Y que "pedro.r" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y otro admin quita a "pedro.r" del proyecto "PC"
+    Y pulsa la pestaña «Asistente»
+    Entonces ve que el proyecto ya no existe para esa persona

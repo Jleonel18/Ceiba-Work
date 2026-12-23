@@ -140,8 +140,11 @@ impl App {
         // Nor does how the timeline is looked at; its notice says why the
         // role is asked for again (D77).
         let timeline = std::mem::take(&mut page.timeline);
+        // A change of a plugin may be on its way (D80).
+        let plugins = std::mem::take(&mut page.plugins);
         *page = ProjectPage::new(project, tab);
         page.ai = ai;
+        page.plugins = plugins;
         page.timeline = timeline;
         page.notice = notice;
         page.board.notice = board_notice;

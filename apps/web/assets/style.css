@@ -1733,17 +1733,13 @@ dialog .field .help {
   letter-spacing: 0.04em;
   color: var(--ink);
 }
+/* with the tabs of several plugins they do not all fit on a narrow window */
 .ptabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   margin-top: 24px;
   border-bottom: 1px solid var(--rule);
-}
-/* with the tabs of several plugins they do not all fit on a phone */
-@media (max-width: 600px) {
-  .ptabs {
-    flex-wrap: wrap;
-  }
 }
 .ptabs a {
   padding: 10px 2px;
@@ -3396,6 +3392,11 @@ dialog.issue-panel .dlg-body {
   border: 0;
   background: none;
   cursor: pointer;
+}
+/* one change at a time: while it is saved, no switch answers */
+.switch[aria-disabled="true"] {
+  cursor: progress;
+  opacity: 0.5;
 }
 .switch::before {
   content: "";

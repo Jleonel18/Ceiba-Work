@@ -81,6 +81,10 @@ impl App {
                 ai.state = Loadable::Loaded(loaded);
                 if on { Vec::new() } else { self.leave_ai() }
             }
+            Err(error) if error.code() == Some("project_not_found") => {
+                self.screen = Screen::Project(ProjectView::NotFound);
+                Vec::new()
+            }
             Err(_) => {
                 // What is on screen stays: it is only out of date.
                 if !matches!(ai.state, Loadable::Loaded(_)) {
@@ -181,10 +185,12 @@ impl App {
                 ai.form = AiForm::default();
                 ai.configuring = false;
                 ai.notice = Some(AiNotice::Connected);
-                // A read still on its way is from before.
-                ai.loading = None;
-                ai.state = Loadable::Loaded(connected);
-                Vec::new()
+                // The answer is of the organization: whether the project
+                // still uses it is asked again.
+                if let Loadable::Loaded(loaded) = &mut ai.state {
+                    loaded.model = connected.model;
+                }
+                self.load_ai()
             }
             Err(error) => {
                 if matches!(error.code(), Some("ai_key_invalid" | "ai_key_refused")) {

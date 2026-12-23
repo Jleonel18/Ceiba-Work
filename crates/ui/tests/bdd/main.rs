@@ -193,6 +193,7 @@ impl UiWorld {
                     | Command::DeleteIssue(..)
                     | Command::AskAi(..)
                     | Command::CreateIdea(..)
+                    | Command::TurnProjectPlugin(..)
             );
             if let Command::Wait(..) = command {
                 self.waits.push_back(command);
