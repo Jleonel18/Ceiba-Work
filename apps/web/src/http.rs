@@ -11,11 +11,11 @@ use ceiba_ui::gateway::{
     AiReply, AiTurn, EmailSettings, Gateway, GatewayError, GitHubItem, GitHubItemKind,
     GitHubProblem, GitHubRepository, IssueGitHub, IssuedResetCode, Me, Mode, MyOrganization,
     NewAccessToken, NewAccount, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification,
-    NotificationReason, OpenedProject, OrganizationId, OrganizationMember, OrganizationRole,
-    PluginChoice, PluginInfo, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership,
-    ProjectRole, ProjectSummary, ProjectTemplate, PullChecks, PullReview, PullState, RequestId,
-    ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
-    WorkspaceUse,
+    NotificationReason, OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins,
+    OrganizationRole, PluginChoice, PluginInfo, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId,
+    ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate, PullChecks, PullReview,
+    PullState, RequestId, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit,
+    SprintState, WorkspaceUse,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueHistoryEntry, IssueHistoryKind,
@@ -142,18 +142,25 @@ struct PluginChoiceBody {
     revision: u32,
 }
 
-fn plugin_choice(text: String) -> Result<PluginChoice, GatewayError> {
-    let body: PluginChoiceBody = read(&text)?;
+/// What `GET` answers: the choice and which others keep data (E11-2).
+#[derive(Deserialize)]
+struct OrganizationPluginsBody {
+    #[serde(flatten)]
+    choice: PluginChoiceBody,
+    kept: Vec<String>,
+}
+
+fn plugin_choice(body: PluginChoiceBody) -> PluginChoice {
     let workspace_use = match body.r#use.as_deref() {
         Some("personal") => Some(WorkspaceUse::Personal),
         Some("team") => Some(WorkspaceUse::Team),
         _ => None,
     };
-    Ok(PluginChoice {
+    PluginChoice {
         workspace_use,
         chosen: body.chosen,
         revision: body.revision,
-    })
+    }
 }
 
 #[derive(Deserialize)]
@@ -989,12 +996,28 @@ impl Gateway for HttpGateway {
         .await
     }
 
-    async fn plugin_choice(
+    async fn organization_plugins(
         &self,
         organization: &OrganizationId,
-    ) -> Result<PluginChoice, GatewayError> {
+    ) -> Result<OrganizationPlugins, GatewayError> {
         let path = organization_path(organization, "/plugins");
-        fetch("GET", &path, None, plugin_choice).await
+        fetch("GET", &path, None, |text| {
+            let body: OrganizationPluginsBody = read(&text)?;
+            Ok(OrganizationPlugins {
+                choice: plugin_choice(body.choice),
+                kept: body.kept,
+            })
+        })
+        .await
+    }
+
+    async fn erase_plugin_data(
+        &self,
+        organization: &OrganizationId,
+        plugin: &str,
+    ) -> Result<(), GatewayError> {
+        let path = organization_path(organization, &format!("/plugins/{plugin}/data"));
+        send("DELETE", &path, None).await.map(|_| ())
     }
 
     async fn choose_plugins(
@@ -1014,7 +1037,10 @@ impl Gateway for HttpGateway {
             chosen: choice.chosen.clone(),
             revision: choice.revision,
         })?;
-        fetch("PUT", &path, Some(body), plugin_choice).await
+        fetch("PUT", &path, Some(body), |text| {
+            read(&text).map(plugin_choice)
+        })
+        .await
     }
 
     async fn notifications(

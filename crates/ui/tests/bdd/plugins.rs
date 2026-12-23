@@ -1,5 +1,5 @@
 //! Steps of the questions of the first launch and the page «Plugins»
-//! (E11-4, D71).
+//! (E11-4, D71), with the data of the plugins out of the choice (E11-2, D79).
 
 use ceiba_ui::gateway::{GatewayError, OrganizationRole, PluginChoice, WorkspaceUse};
 use ceiba_ui::screens::account::Loadable;
@@ -152,11 +152,13 @@ fn chosen_elsewhere(world: &mut UiWorld, workspace_use: String, plugins: String)
 }
 
 #[given(
-    regex = "^que el servidor falla una vez al (dar el catálogo de plugins|guardar los plugins)$"
+    regex = "^que el servidor falla una vez al (dar el catálogo de plugins|guardar los plugins|borrar los datos de un plugin)$"
 )]
 fn fails_once(world: &mut UiWorld, what: String) {
     let call = if what.starts_with("dar") {
         Call::PluginCatalogue
+    } else if what.starts_with("borrar") {
+        Call::ErasePluginData
     } else {
         Call::ChoosePlugins
     };
@@ -246,4 +248,50 @@ fn no_changes(world: &mut UiWorld) {
 fn page_unanswered(world: &mut UiWorld) {
     assert_eq!(page(world).picker().workspace_use(), None);
     assert_eq!(page(world).picker().offered().count(), 0);
+}
+
+#[given(expr = "que los plugins {string} guardaron datos")]
+fn stored_data(world: &mut UiWorld, list: String) {
+    *world.server.plugin_data.borrow_mut() = ids(&list);
+}
+
+#[when(expr = "pide borrar los datos de {string}")]
+async fn asks_erase(world: &mut UiWorld, id: String) {
+    world.send(Msg::ErasePluginDataPressed(id.clone())).await;
+    assert!(page(world).is_confirming(&id));
+}
+
+#[when("confirma que se borren")]
+async fn confirms_erase(world: &mut UiWorld) {
+    world.send(Msg::ErasePluginDataConfirmed).await;
+}
+
+#[when("se arrepiente de borrarlos")]
+async fn keeps_data(world: &mut UiWorld) {
+    world.send(Msg::ErasePluginDataCancelled).await;
+    world.send(Msg::ErasePluginDataConfirmed).await;
+    assert_eq!(world.server.count(Call::ErasePluginData), 0);
+}
+
+#[then(expr = "ve que conservan datos los plugins {string}")]
+fn sees_kept(world: &mut UiWorld, list: String) {
+    assert_eq!(page(world).kept(), ids(&list));
+}
+
+#[then("no ve plugins que conserven datos")]
+fn sees_none_kept(world: &mut UiWorld) {
+    assert!(page(world).kept().is_empty());
+}
+
+#[then("ve el aviso de que los datos se borraron")]
+fn sees_erased(world: &mut UiWorld) {
+    assert_eq!(page(world).notice(), Some(PluginsNotice::Erased));
+}
+
+#[then("ve el aviso de que los datos no se borraron")]
+fn sees_not_erased(world: &mut UiWorld) {
+    assert!(matches!(
+        page(world).notice(),
+        Some(PluginsNotice::Failed(_))
+    ));
 }

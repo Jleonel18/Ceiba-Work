@@ -1,5 +1,6 @@
 //! The questions before founding the organization or opening the local
-//! workspace, and the page «Plugins» (E11-4, D71).
+//! workspace, and the page «Plugins» (E11-4, D71), which also erases what a
+//! plugin out of the choice had stored (E11-2, D79).
 
 use ceiba_ui::Msg;
 use ceiba_ui::gateway::{PluginInfo, WorkspaceUse};
@@ -182,6 +183,55 @@ pub fn QuestionsScreen() -> impl IntoView {
     }
 }
 
+/// The plugins out of the choice that still have data, to erase it.
+#[component]
+fn KeptData() -> impl IntoView {
+    let store = store();
+    let t = move || &store.texts().plugins;
+    let kept = Memo::new(move |_| store.plugins(|page| page.kept().to_vec()));
+    let erasing = move || store.plugins(|page| page.is_erasing());
+    let row = move |id: String| {
+        let id = StoredValue::new(id);
+        let name = move || {
+            let words = t().plugin(&id.read_value());
+            words.map_or_else(|| id.get_value(), |words| words.title.to_owned())
+        };
+        let confirming =
+            Memo::new(move |_| store.plugins(|page| page.is_confirming(&id.read_value())));
+        view! {
+            <li>
+                <b>{name}</b>
+                {move || if confirming.get() {
+                    view! {
+                        <p>{move || t().loses(&id.read_value())}</p>
+                        <button class="btn second small" type="button" aria-disabled=move || erasing().to_string()
+                            on:click=move |_| store.send(Msg::ErasePluginDataConfirmed)>{move || t().erase_confirm}</button>
+                        <button class="link-act" type="button" aria-disabled=move || erasing().to_string()
+                            on:click=move |_| store.send(Msg::ErasePluginDataCancelled)>{move || t().erase_keep}</button>
+                    }.into_any()
+                } else {
+                    view! {
+                        <button class="link-act" type="button" aria-label=move || format!("{}: {}", t().erase, name())
+                            on:click=move |_| store.send(Msg::ErasePluginDataPressed(id.get_value()))>{move || t().erase}</button>
+                    }.into_any()
+                }}
+            </li>
+        }
+    };
+    move || {
+        let kept = kept.get();
+        (!kept.is_empty()).then(|| {
+            view! {
+                <section class="kept">
+                    <h2>{move || t().kept_title}</h2>
+                    <p class="plugins-note">{move || t().kept_lead}</p>
+                    <ul role="list">{kept.into_iter().map(row).collect_view()}</ul>
+                </section>
+            }
+        })
+    }
+}
+
 /// The page «Plugins»: the same questions, to change the answers.
 #[component]
 pub fn PluginsScreen() -> impl IntoView {
@@ -205,6 +255,9 @@ pub fn PluginsScreen() -> impl IntoView {
             .map(|notice| match notice {
                 PluginsNotice::Saved => {
                     view! { <NoticeBox notice=move || t().saved dot="dot member"/> }.into_any()
+                }
+                PluginsNotice::Erased => {
+                    view! { <NoticeBox notice=move || t().erased dot="dot ro"/> }.into_any()
                 }
                 PluginsNotice::ChangedMeanwhile => {
                     view! { <NoticeBox notice=move || t().changed_meanwhile dot="dot signal"/> }
@@ -246,6 +299,7 @@ pub fn PluginsScreen() -> impl IntoView {
                         }}
                     </button>
                 })}
+                <KeptData/>
             </main>
         </div>
     }

@@ -11,9 +11,10 @@ use ceiba_ui::gateway::{
     IssueGitHub, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueWatcher,
     IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewOrganization,
     NewProject, NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId,
-    OrganizationMember, OrganizationRole, PluginChoice, PluginInfo, ProjectEdit, ProjectGitHub,
-    ProjectId, ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate, PullState,
-    ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
+    OrganizationMember, OrganizationPlugins, OrganizationRole, PluginChoice, PluginInfo,
+    ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectRole, ProjectSummary,
+    ProjectTemplate, PullState, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint,
+    SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
     AiIdea, AiModel, AiReply, AiTurn, BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId,
@@ -37,6 +38,7 @@ pub enum Call {
     PluginCatalogue,
     PluginChoice,
     ChoosePlugins,
+    ErasePluginData,
     Notifications,
     MarkNotificationsRead,
     CompleteReset,
@@ -196,6 +198,8 @@ pub struct FakeServer {
     pub local_account: RefCell<Option<String>>,
     /// What the organization chose (E11-4).
     pub plugins: RefCell<ceiba_ui::gateway::PluginChoice>,
+    /// The plugins that stored something of it (E11-2).
+    pub plugin_data: RefCell<Vec<String>>,
     /// The notifications of the person of this browser (E9-1), newest first.
     pub notifications: RefCell<Vec<Notification>>,
     /// What the person of this browser chose of the emails (E15-3).
@@ -725,13 +729,30 @@ impl Gateway for FakeServer {
         Ok(plugins)
     }
 
-    async fn plugin_choice(
+    async fn organization_plugins(
         &self,
         organization: &OrganizationId,
-    ) -> Result<PluginChoice, GatewayError> {
+    ) -> Result<OrganizationPlugins, GatewayError> {
         self.enter(Call::PluginChoice)?;
         self.managing(organization)?;
-        Ok(self.plugins.borrow().clone())
+        let choice = self.plugins.borrow().clone();
+        let mut kept = self.plugin_data.borrow().clone();
+        kept.retain(|id| !choice.chosen.contains(id));
+        Ok(OrganizationPlugins { choice, kept })
+    }
+
+    async fn erase_plugin_data(
+        &self,
+        organization: &OrganizationId,
+        plugin: &str,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::ErasePluginData)?;
+        self.managing(organization)?;
+        if self.plugins.borrow().chosen.iter().any(|id| id == plugin) {
+            return Err(Self::code("plugin_in_use"));
+        }
+        self.plugin_data.borrow_mut().retain(|id| id != plugin);
+        Ok(())
     }
 
     async fn choose_plugins(

@@ -1,5 +1,6 @@
 //! What Ceiba is used for and which plugins it carries (E11-4, D71): the
-//! questions of the first launch and the page «Plugins».
+//! questions of the first launch and the page «Plugins», which also erases
+//! what a plugin out of the choice had stored (E11-2, D79).
 
 use crate::app::Ticket;
 use crate::gateway::{Failure, PluginChoice, PluginInfo, WorkspaceUse};
@@ -142,6 +143,8 @@ impl Questions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginsNotice {
     Saved,
+    /// The data of a plugin is gone.
+    Erased,
     ChangedMeanwhile,
     Failed(Failure),
 }
@@ -154,6 +157,12 @@ pub struct PluginsPage {
     pub(crate) loading: Option<Ticket>,
     pub(crate) pending: Option<Ticket>,
     pub(crate) notice: Option<PluginsNotice>,
+    /// The plugins out of the saved choice that still have data.
+    pub(crate) kept: Vec<String>,
+    pub(crate) loading_kept: Option<Ticket>,
+    /// The one whose data would be erased, while it is asked.
+    pub(crate) confirming: Option<String>,
+    pub(crate) erasing: Option<Ticket>,
 }
 
 impl PluginsPage {
@@ -174,5 +183,17 @@ impl PluginsPage {
 
     pub fn notice(&self) -> Option<PluginsNotice> {
         self.notice
+    }
+
+    pub fn kept(&self) -> &[String] {
+        &self.kept
+    }
+
+    pub fn is_confirming(&self, id: &str) -> bool {
+        self.confirming.as_deref() == Some(id)
+    }
+
+    pub fn is_erasing(&self) -> bool {
+        self.erasing.is_some()
     }
 }

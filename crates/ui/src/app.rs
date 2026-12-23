@@ -21,10 +21,10 @@ use crate::gateway::{
     GatewayError, GitHubRepository, IssueComment, IssueEdit, IssueGitHub, IssueHistoryPage,
     IssueId, IssueType, IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken,
     NewAccount, NewIssue, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification,
-    OpenedProject, OrganizationId, OrganizationMember, Placement, PluginChoice, PluginInfo,
-    Priority, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectRole,
-    ProjectSummary, RequestId, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup,
-    StatusId, Workflow, WorkflowChange, WorkspaceUse,
+    OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins, Placement,
+    PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId,
+    ProjectMembership, ProjectRole, ProjectSummary, RequestId, ServerInfo, SessionId, SessionInfo,
+    Sprint, SprintEdit, StatusGroup, StatusId, Workflow, WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -157,6 +157,11 @@ pub enum Msg {
     SetupBackPressed,
     RetryPluginsPressed,
     SavePluginsPressed,
+    /// The data of a plugin out of the choice (E11-2): asked, taken back
+    /// and confirmed.
+    ErasePluginDataPressed(String),
+    ErasePluginDataCancelled,
+    ErasePluginDataConfirmed,
 
     // The person's menu (E1-3).
     LogOutPressed,
@@ -382,9 +387,11 @@ pub enum Msg {
     CatalogueLoaded(Ticket, Result<Vec<PluginInfo>, GatewayError>),
     PluginsLoaded(
         Ticket,
-        Result<(Vec<PluginInfo>, PluginChoice), GatewayError>,
+        Result<(Vec<PluginInfo>, OrganizationPlugins), GatewayError>,
     ),
     PluginsSaved(Ticket, Result<PluginChoice, GatewayError>),
+    KeptPluginsLoaded(Ticket, Result<OrganizationPlugins, GatewayError>),
+    PluginDataErased(Ticket, Result<(), GatewayError>),
     /// The person looks at the bell (E9-2).
     BellOpened,
     BellLoaded(Ticket, Result<Option<Vec<Notification>>, GatewayError>),
@@ -505,6 +512,9 @@ pub enum Command {
     LoadCatalogue(Ticket),
     LoadPlugins(Ticket, OrganizationId),
     SavePlugins(Ticket, OrganizationId, PluginChoice),
+    /// Which plugins out of the choice keep data, after saving it.
+    LoadKeptPlugins(Ticket, OrganizationId),
+    ErasePluginData(Ticket, OrganizationId, String),
     LoadBell(Ticket, OrganizationId),
     MarkNotificationsRead(Ticket, OrganizationId, Vec<String>),
     Register(Ticket, NewAccount),
@@ -927,6 +937,11 @@ impl App {
             Msg::CatalogueLoaded(ticket, answer) => self.catalogue_loaded(ticket, answer),
             Msg::PluginsLoaded(ticket, answer) => self.plugins_loaded(ticket, answer),
             Msg::PluginsSaved(ticket, answer) => self.plugins_saved(ticket, answer),
+            Msg::KeptPluginsLoaded(ticket, answer) => self.kept_plugins_loaded(ticket, answer),
+            Msg::ErasePluginDataPressed(id) => self.ask_erase_plugin_data(Some(id)),
+            Msg::ErasePluginDataCancelled => self.ask_erase_plugin_data(None),
+            Msg::ErasePluginDataConfirmed => self.erase_plugin_data(),
+            Msg::PluginDataErased(ticket, answer) => self.plugin_data_erased(ticket, answer),
             Msg::BellOpened => self.load_bell(),
             Msg::BellLoaded(ticket, answer) => self.bell_loaded(ticket, answer),
             Msg::NotificationPressed(id) => self.notification_pressed(&id),
