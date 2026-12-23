@@ -280,8 +280,8 @@ fn turned_on(world: &mut GitHubWorld) {
     world.core.off = false;
 }
 
-#[then(expr = "{string} no ve nada de GitHub en el proyecto")]
-async fn sees_no_repositories(world: &mut GitHubWorld, name: String) {
+#[then(expr = "{string} ve que sigue conectado {string} con GitHub apagado")]
+async fn sees_what_was_left(world: &mut GitHubWorld, name: String, repository: String) {
     let actor = world.account(&name);
     let answer = ListRepositories {
         repositories: &world.repositories,
@@ -290,7 +290,14 @@ async fn sees_no_repositories(world: &mut GitHubWorld, name: String) {
     }
     .execute(actor, world.organization, world.project)
     .await;
-    assert_eq!(answer, Ok(ProjectRepositories::Off));
+    let Ok(ProjectRepositories::Off { repositories }) = answer else {
+        panic!("{answer:?}");
+    };
+    let names: Vec<_> = repositories
+        .iter()
+        .map(|one| one.name.to_string())
+        .collect();
+    assert_eq!(names, [repository]);
 }
 
 #[given(expr = "que {string} es admin del proyecto {string}")]
@@ -420,7 +427,7 @@ async fn lists(world: &mut GitHubWorld, name: String) {
     .execute(actor, world.organization, world.project)
     .await;
     world.refusal = match answer {
-        Ok(ProjectRepositories::On { .. } | ProjectRepositories::Off) => None,
+        Ok(ProjectRepositories::On { .. } | ProjectRepositories::Off { .. }) => None,
         Err(ListError::NotAllowed) => Some(Refusal::NotAllowed),
         Err(other) => panic!("{other:?}"),
     };

@@ -136,6 +136,22 @@ async fn plugin_off(world: &mut HttpWorld) {
     assert_eq!(*last_json(world), expected);
 }
 
+#[then(expr = "la respuesta dice que GitHub está apagado y sigue conectado {string}")]
+async fn off_but_connected(world: &mut HttpWorld, name: String) {
+    let answer = last_json(world);
+    assert_eq!(
+        (&answer["on"], &answer["can_connect"]),
+        (&json!(false), &json!(false))
+    );
+    let names: Vec<_> = answer["repositories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| &one["name"])
+        .collect();
+    assert_eq!(names, [&json!(name)]);
+}
+
 #[then("la respuesta dice que no hay nada de GitHub")]
 async fn nothing(world: &mut HttpWorld) {
     assert_eq!(*last_json(world), json!({ "on": false, "items": [] }));

@@ -116,7 +116,7 @@ Característica: Conectar un proyecto con sus repositorios de GitHub
     Y que "ana" conectó "acme/tienda" con el token "gh-bueno"
     Cuando se sincroniza
     Y el proyecto apaga el plugin de GitHub
-    Entonces "ana" no ve nada de GitHub en el proyecto
+    Entonces "ana" ve que sigue conectado "acme/Tienda" con GitHub apagado
     Y "luis" no ve nada de GitHub en la tarea 12
     Cuando "ana" conecta "acme/tienda" con el token "gh-bueno"
     Entonces se rechaza porque la organización no usa el plugin
@@ -124,3 +124,11 @@ Característica: Conectar un proyecto con sus repositorios de GitHub
     Entonces GitHub recibió 1 consulta
     Cuando el proyecto vuelve a encender el plugin de GitHub
     Entonces "luis" ve algo en la tarea 12
+
+  @E11-3
+  Escenario: Con GitHub apagado un admin ve lo que sigue conectado y lo desconecta
+    Dado que "ana" conectó "acme/tienda" con el token "gh-bueno"
+    Cuando el proyecto apaga el plugin de GitHub
+    Entonces "ana" ve que sigue conectado "acme/Tienda" con GitHub apagado
+    Cuando "ana" desconecta "acme/Tienda"
+    Entonces no queda guardado ningún repositorio

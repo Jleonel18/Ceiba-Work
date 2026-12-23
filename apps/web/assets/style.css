@@ -3350,12 +3350,12 @@ dialog.issue-panel .dlg-body {
 .project-plugins {
   max-width: 720px;
 }
-.project-plugins ul {
+.project-plugins > ul {
   list-style: none;
   padding: 0;
   border-top: 1px solid var(--rule);
 }
-.project-plugins li {
+.project-plugins > ul > li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 4px 20px;
@@ -3383,6 +3383,16 @@ dialog.issue-panel .dlg-body {
 }
 .project-plugins li .status:not(:empty) {
   margin-top: 8px;
+}
+/* what GitHub left connected in a project that turned it off */
+.project-plugins .left {
+  grid-column: 1 / -1;
+}
+.project-plugins .left .repositories {
+  margin: 8px 0 0;
+}
+.project-plugins .left .repositories li:last-child {
+  border-bottom: 0;
 }
 /* the thumb is on the right, over ink, when it is on */
 .switch {

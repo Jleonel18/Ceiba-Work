@@ -148,6 +148,13 @@ impl App {
         }
         let on = !plugins.is_on(id);
         plugins.failed = None;
+        // What was said or asked of its repositories was of before.
+        if id == "github" {
+            page.github.notice = None;
+            if !page.github.is_disconnecting() {
+                page.github.confirming = None;
+            }
+        }
         // A list asked for before the change would undo it on screen.
         plugins.loading = None;
         let change = ProjectPlugin {

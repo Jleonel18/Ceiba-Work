@@ -6,8 +6,8 @@
 
 use crate::app::Ticket;
 use crate::gateway::{
-    AccountId, BoardIssue, Failure, IssueId, OpenedProject, ProjectEdit, ProjectId, ProjectRole,
-    Sprint, SprintState,
+    AccountId, BoardIssue, Failure, GitHubRepository, IssueId, OpenedProject, ProjectEdit,
+    ProjectId, ProjectRole, Sprint, SprintState,
 };
 use crate::screens::account::Loadable;
 use crate::screens::ai::AiTab;
@@ -330,6 +330,17 @@ impl ProjectPage {
             && (!self.plugins.list().is_empty()
                 || self.plugins.state == Loadable::Failed
                 || self.tab == ProjectTab::Plugins)
+    }
+
+    /// The repositories left connected in a project that turned GitHub off:
+    /// from the tab «Plugins» they can still be disconnected (D80). None
+    /// while GitHub is on there, or is not known to be off.
+    pub fn kept_repositories(&self) -> Option<&[GitHubRepository]> {
+        let listed = self.plugins.list().iter().any(|one| one.id == "github");
+        let off = listed
+            && !self.plugins.is_on("github")
+            && self.github.state.loaded().is_some_and(|github| !github.on);
+        off.then(|| self.github.repositories())
     }
 
     /// Whether a plugin has a tab of its own in the project where this

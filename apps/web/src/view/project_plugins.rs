@@ -6,6 +6,7 @@ use ceiba_ui::{Msg, Route};
 use leptos::ev;
 use leptos::prelude::*;
 
+use super::github::KeptRepositories;
 use super::{FailureNotice, NoticeBox, store};
 use crate::address;
 
@@ -62,6 +63,7 @@ fn Row(id: String) -> impl IntoView {
             <div class="status" role="status">
                 {move || failure.get().map(|failure| view! { <FailureNotice failure=failure/> })}
             </div>
+            {(*id.read_value() == "github").then(|| view! { <KeptRepositories/> })}
         </li>
     }
 }

@@ -93,10 +93,10 @@ pub(crate) async fn list<P: GitHubPorts>(
     .execute(actor, organization, project)
     .await?;
     let response = match answer {
-        ProjectRepositories::Off => RepositoriesResponse {
+        ProjectRepositories::Off { repositories } => RepositoriesResponse {
             on: false,
             can_connect: false,
-            repositories: Vec::new(),
+            repositories: repositories.into_iter().map(Into::into).collect(),
         },
         ProjectRepositories::On {
             can_connect,

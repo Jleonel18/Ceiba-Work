@@ -198,3 +198,22 @@ Característica: La pestaña «Plugins» de un proyecto
     Y otro admin apaga "github" en el proyecto
     Y sincroniza el repositorio "acme/tienda"
     Entonces ve el tablero en lugar de GitHub
+
+  Escenario: Con GitHub apagado se desconecta desde ahí lo que quedó
+    Dado que la organización usa el plugin "github"
+    Y que en el GitHub de prueba existe "acme/tienda" y lo abre el token "gh-bueno"
+    Y que el proyecto "PC" está conectado con "acme/tienda"
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre los plugins del proyecto "PC"
+    Entonces los plugins no muestran repositorios
+    Cuando apaga "github" en el proyecto
+    Entonces los plugins muestran que sigue conectado "acme/tienda"
+    Cuando pulsa «Desconectar» en "acme/tienda"
+    Y se arrepiente de desconectarlo
+    Entonces los plugins muestran que sigue conectado "acme/tienda"
+    Cuando pulsa «Desconectar» en "acme/tienda"
+    Y confirma que lo desconecta
+    Entonces los plugins muestran que sigue conectado ""
+    Y ve el aviso de que "acme/tienda" ya no está conectado
+    Cuando enciende "github" en el proyecto
+    Entonces los plugins no muestran repositorios

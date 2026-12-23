@@ -25,7 +25,11 @@ impl From<StorageError> for ListError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectRepositories {
     /// The project does not use the plugin.
-    Off,
+    Off {
+        /// What it was left connected with, by name: it can still be
+        /// disconnected (D80).
+        repositories: Vec<Repository>,
+    },
     On {
         /// Whether the installation has a key to seal a token with: without
         /// it none can be connected.
@@ -54,12 +58,13 @@ impl<R: RepositoryStore, K: Core, V: TokenVault> ListRepositories<'_, R, K, V> {
             Permission::NotAllowed => return Err(ListError::NotAllowed),
             Permission::NotFound => return Err(ListError::ProjectNotFound),
         }
+        let repositories = self.repositories.of_project(project).await?;
         if !self.core.is_on(organization, project).await? {
-            return Ok(ProjectRepositories::Off);
+            return Ok(ProjectRepositories::Off { repositories });
         }
         Ok(ProjectRepositories::On {
             can_connect: self.vault.has_key(),
-            repositories: self.repositories.of_project(project).await?,
+            repositories,
         })
     }
 }

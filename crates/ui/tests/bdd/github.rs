@@ -223,6 +223,20 @@ fn disconnected(world: &mut UiWorld, name: String) {
     assert_eq!(github(world).notice(), Some(&expected));
 }
 
+#[then("los plugins no muestran repositorios")]
+fn none_kept(world: &mut UiWorld) {
+    assert_eq!(page(world).tab(), ProjectTab::Plugins);
+    assert_eq!(page(world).kept_repositories(), None);
+}
+
+#[then(expr = "los plugins muestran que sigue conectado {string}")]
+fn kept(world: &mut UiWorld, expected: String) {
+    assert_eq!(page(world).tab(), ProjectTab::Plugins);
+    let kept = page(world).kept_repositories().expect("GitHub off");
+    let names: Vec<_> = kept.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(names.join(", "), expected);
+}
+
 #[then("ve que falta la clave de la instalación")]
 fn key_missing(world: &mut UiWorld) {
     assert!(github(world).is_on());

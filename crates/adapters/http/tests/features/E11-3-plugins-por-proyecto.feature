@@ -47,6 +47,20 @@ Característica: Los plugins de un proyecto por la API
     Cuando "luis" sincroniza el repositorio del proyecto "APP"
     Entonces el servidor responde 403 con el error "plugin_not_chosen"
 
+  Escenario: Con GitHub apagado se puede desconectar lo que quedó
+    Dado que "ana" eligió los plugins "github"
+    Y que en GitHub el token "gh-bueno" abre "acme/Tienda", con un PR 7 "APP-1 Publicar" fusionado
+    Y que "luis" conectó y sincronizó el proyecto "APP" con "acme/tienda" y el token "gh-bueno"
+    Y que "luis" apagó el plugin "github" en el proyecto "APP"
+    Cuando "luis" pide los repositorios del proyecto "APP"
+    Entonces la respuesta dice que GitHub está apagado y sigue conectado "acme/Tienda"
+    Y la respuesta no contiene "gh-bueno"
+    Cuando "sara" pide los repositorios del proyecto "APP"
+    Entonces el servidor responde 403 con el error "not_allowed"
+    Cuando "luis" desconecta el repositorio del proyecto "APP"
+    Y "luis" pide los repositorios del proyecto "APP"
+    Entonces la respuesta dice que el plugin de GitHub no está
+
   Escenario: Con el asistente de IA apagado no se pregunta sobre el proyecto
     Dado que "ana" eligió los plugins "ai"
     Y que el proveedor de IA acepta la clave "sk-buena"
