@@ -90,7 +90,7 @@ crates/
     blobs-fs/             adjuntos en disco
     http/                 API REST + WebSocket
     github-api/           cliente de la API GraphQL de GitHub (D74)
-    claude-api/           cliente de la API de Claude, para el plugin de IA (D76)
+    ai-providers/         clientes de las API de los proveedores de IA, para el plugin de IA (D76, D81)
     smtp/                 cliente SMTP para los correos (D75)
   plugins/
     notifications/  mcp/  github/  ai/  email/
@@ -240,7 +240,7 @@ Mediciones de las partes 4 y 6 (macOS arm64): el binario `ceiba-desktop` en rele
 
 El plugin de IA define un puerto `AiProvider` (comprobar una clave, contestar con el proyecto a la vista; D76). Adaptadores:
 
-- **Ahora:** proveedor con la API key propia de cada organización (E14-2): Claude, en `crates/adapters/claude-api`.
+- **Ahora:** proveedor con la API key propia de cada organización (E14-2): Claude, OpenAI, Gemini o DeepSeek (E14-8, D81), en `crates/adapters/ai-providers`.
 - **Futuro:** servicio de IA gestionado por Ceiba (E14-6), que es la línea de negocio prevista. Será otro adaptador del mismo puerto; la facturación vive en ese servicio, no en el núcleo.
 
 El chat integrado (E14-4) consulta el proyecto con los permisos del usuario que pregunta. Los agentes externos (E14-5) entran por la API pública con el token de una cuenta de servicio, que es una cuenta normal con membresías y rol.

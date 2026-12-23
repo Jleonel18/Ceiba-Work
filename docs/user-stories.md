@@ -4,7 +4,7 @@ English · [Español](user-stories.es.md)
 
 Working copy of the user stories. This English file is a translation of the Spanish working copy, [user-stories.es.md](user-stories.es.md). **The source of truth is Notion** (in Spanish): the [Historias de Usuario](https://app.notion.com/p/4104345fddd98036971fda297db1437b) page, inside “Jira Open Source”. If the two differ, Notion wins: update this file in the same change in which you notice it.
 
-Last synced with Notion: December 22, 2026.
+Last synced with Notion: December 23, 2026.
 
 - Always cite the story ID (`E4-3`) in branches, commits, pull requests and scenarios.
 - The “Done” column marks the stories merged into `develop` with all their scenarios green.
@@ -37,7 +37,7 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S11 · The project in time** (D77): E7-3 (done): the timeline, a tab of the core that needs no plugin, with the epics, their issues and the sprints over the days. And E4-9 (done, D78): which issues block another, with arrows between their bars.
 
-**S12 · Managing the plugins** (D79): E11-1 and E11-2 (done): the plugins the server carries, and erasing what one that is off had stored. And E11-3 (done, D80): the plugins each project uses.
+**S12 · Managing the plugins** (D79): E11-1 and E11-2 (done): the plugins the server carries, and erasing what one that is off had stored. And E11-3 (done, D80): the plugins each project uses. E14-8 (done, D81): choosing the provider of the AI.
 
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
@@ -221,6 +221,7 @@ They will be the first plugin, together with the least of E11 (D69).
 | E14-5 | —      | As an **external AI agent**, I want to sign in with a service account's token (E1-9) to have observability only of the assigned projects.                                |      |
 | E14-6 | —      | (Future) As the **organization's owner or an admin**, I want to subscribe to Ceiba's AI service instead of bringing our own API key.                                     |      |
 | E14-7 | S10    | As a **member**, I want to connect my AI assistant (such as Claude Code) over MCP so that it reads, creates, edits, moves and comments on issues with my permissions.    | ✅   |
+| E14-8 | S12    | As the **organization's owner or an admin**, I want to choose the provider of the AI assistant (Claude, OpenAI, Gemini or DeepSeek) and connect the API key I already have there, to use the one that suits me best in price or capability. | ✅    |
 
 ### E15 · Email
 

@@ -438,19 +438,31 @@ pub struct AiModel {
     pub name: String,
 }
 
+/// Who has the models, with the key of the organization (E14-8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiProvider {
+    /// `claude`, `openai`, `gemini` or `deepseek`.
+    pub id: String,
+    /// The most capable first.
+    pub models: Vec<AiModel>,
+}
+
 /// The AI of the organization, as whoever asks may see it (E14-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectAi {
     /// Whether the organization uses the plugin.
     pub on: bool,
+    /// The identifier of whose model answers; none while it is not
+    /// connected.
+    pub provider: Option<String>,
     /// The identifier of the model that answers; none while it is not
     /// connected.
     pub model: Option<String>,
     pub may_configure: bool,
     /// Whether the installation has a key to seal the provider's with.
     pub can_connect: bool,
-    /// The most capable first.
-    pub models: Vec<AiModel>,
+    /// The ones to choose from.
+    pub providers: Vec<AiProvider>,
 }
 
 /// An issue the model proposes (E14-1): it does not exist.
@@ -1446,10 +1458,11 @@ pub trait Gateway {
     ) -> Result<ProjectAi, GatewayError>;
 
     /// `PUT /organizations/{org}/ai` (E14-2): without a key, the one it has
-    /// stays.
+    /// stays, if it is of that provider.
     async fn connect_ai(
         &self,
         organization: &OrganizationId,
+        provider: &str,
         key: Option<&str>,
         model: &str,
     ) -> Result<ProjectAi, GatewayError>;

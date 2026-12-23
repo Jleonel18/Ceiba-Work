@@ -612,7 +612,8 @@ pub(crate) fn ai_connected_event_row(event: &AiConnected) -> EventRow {
     let connection = &event.connection;
     let payload = json!({
         "organization_id": connection.organization_id.as_id().to_string(),
-        "model": connection.model.id(),
+        "provider": connection.model.provider.id(),
+        "model": connection.model.tier.id(),
         "account_id": connection.connected_by.as_id().to_string(),
     });
     EventRow {

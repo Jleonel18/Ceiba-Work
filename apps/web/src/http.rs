@@ -8,7 +8,7 @@
 use ceiba_ui::Language;
 use ceiba_ui::gateway::{
     AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, AiIdea, AiModel,
-    AiReply, AiTurn, EmailSettings, Gateway, GatewayError, GitHubItem, GitHubItemKind,
+    AiProvider, AiReply, AiTurn, EmailSettings, Gateway, GatewayError, GitHubItem, GitHubItemKind,
     GitHubProblem, GitHubRepository, IssueGitHub, IssuedResetCode, Me, Mode, MyOrganization,
     NewAccessToken, NewAccount, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification,
     NotificationReason, OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins,
@@ -280,9 +280,16 @@ struct SessionBody {
 #[derive(Deserialize)]
 struct AiBody {
     on: bool,
+    provider: Option<String>,
     model: Option<String>,
     may_configure: bool,
     can_connect: bool,
+    providers: Vec<AiProviderBody>,
+}
+
+#[derive(Deserialize)]
+struct AiProviderBody {
+    id: String,
     models: Vec<AiModelBody>,
 }
 
@@ -294,22 +301,28 @@ struct AiModelBody {
 
 impl AiBody {
     fn ai(self) -> ProjectAi {
-        let models = self.models.into_iter().map(|model| AiModel {
+        let model = |model: AiModelBody| AiModel {
             id: model.id,
             name: model.name,
+        };
+        let providers = self.providers.into_iter().map(|provider| AiProvider {
+            id: provider.id,
+            models: provider.models.into_iter().map(model).collect(),
         });
         ProjectAi {
             on: self.on,
+            provider: self.provider,
             model: self.model,
             may_configure: self.may_configure,
             can_connect: self.can_connect,
-            models: models.collect(),
+            providers: providers.collect(),
         }
     }
 }
 
 #[derive(Serialize)]
 struct ConnectAiBody<'a> {
+    provider: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     key: Option<&'a str>,
     model: &'a str,
@@ -1983,10 +1996,15 @@ impl Gateway for HttpGateway {
     async fn connect_ai(
         &self,
         organization: &OrganizationId,
+        provider: &str,
         key: Option<&str>,
         model: &str,
     ) -> Result<ProjectAi, GatewayError> {
-        let body = write(&ConnectAiBody { key, model })?;
+        let body = write(&ConnectAiBody {
+            provider,
+            key,
+            model,
+        })?;
         let path = format!("/organizations/{}/ai", organization.0);
         fetch("PUT", &path, Some(body), |text| {
             Ok(read::<AiBody>(&text)?.ai())

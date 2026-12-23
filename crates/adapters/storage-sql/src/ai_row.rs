@@ -2,7 +2,9 @@
 //! intelligence is read from its row, shared by both engines (E14-2).
 
 use ceiba_ai::application::ports::StorageError;
-use ceiba_ai::domain::{AccountId, Connection, ModelTier, OrganizationId, SealedKey};
+use ceiba_ai::domain::{
+    AccountId, Connection, Model, ModelTier, OrganizationId, Provider, SealedKey,
+};
 use ceiba_kernel::Timestamp;
 
 use crate::error::ai_storage_error;
@@ -10,7 +12,7 @@ use crate::error::ai_storage_error;
 pub(crate) fn connection_from_columns(
     organization_id: OrganizationId,
     key: String,
-    model: &str,
+    (provider, tier): (&str, &str),
     connected_by: &str,
     connected_at: Timestamp,
 ) -> Result<Connection, StorageError> {
@@ -18,7 +20,10 @@ pub(crate) fn connection_from_columns(
     Ok(Connection {
         organization_id,
         key: SealedKey::from_text(key),
-        model: ModelTier::from_id(model).ok_or_else(|| invalid("model", model))?,
+        model: Model {
+            provider: Provider::from_id(provider).ok_or_else(|| invalid("provider", provider))?,
+            tier: ModelTier::from_id(tier).ok_or_else(|| invalid("model", tier))?,
+        },
         connected_by: AccountId::new(
             connected_by
                 .parse()

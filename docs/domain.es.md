@@ -194,9 +194,9 @@ El cuarto plugin, en `crates/plugins/email` (E15-1 a E15-3, D75): los avisos que
 
 ### ai
 
-El quinto plugin, en `crates/plugins/ai` (E14-1 a E14-4, D76): preguntar a una inteligencia artificial sobre un proyecto.
+El quinto plugin, en `crates/plugins/ai` (E14-1 a E14-4, E14-8, D76, D81): preguntar a una inteligencia artificial sobre un proyecto.
 
-- **`Connection`** — el proveedor con el que está conectada una organización: su clave sellada y el `ModelTier` que contesta (`best`, `balanced`, `fast`). Una por organización como mucho. Conectarla, cambiarla y desconectarla emiten `AiConnected` y `AiDisconnected`.
+- **`Connection`** — el proveedor con el que está conectada una organización: su clave sellada y el `Model` que contesta: el `Provider` (`claude`, `openai`, `gemini`, `deepseek`) y su `ModelTier` (`best`, `balanced`, `fast`). Una por organización como mucho. Conectarla, cambiarla y desconectarla emiten `AiConnected` y `AiDisconnected`.
 - **`Conversation`** — lo que se ha dicho, que empieza y acaba con la persona. No se guarda.
 - **`Idea`** — una tarea que propone el modelo, nunca una subtarea. No es una `Issue` hasta que una persona la crea.
 

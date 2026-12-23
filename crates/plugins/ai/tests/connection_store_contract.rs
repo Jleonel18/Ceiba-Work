@@ -16,5 +16,5 @@ fn an_organization_has_one_connection_at_most() {
         OrganizationId::new(id()),
     ));
     let (on, off) = (AiConnected::NAME, AiDisconnected::NAME);
-    assert_eq!(store.events(), [on, on, on, off]);
+    assert_eq!(store.events(), [on, on, on, on, on, on, on, off]);
 }

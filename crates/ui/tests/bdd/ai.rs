@@ -1,4 +1,4 @@
-//! Steps of the tab «Asistente» (E14-1 to E14-4).
+//! Steps of the tab «Asistente» (E14-1 to E14-4, E14-8).
 
 use ceiba_ui::gateway::{AiTurn, GatewayError};
 use ceiba_ui::screens::account::Loadable;
@@ -34,11 +34,18 @@ fn idea<'a>(world: &'a UiWorld, title: &str) -> (usize, usize, &'a IdeaCard) {
 
 #[given(expr = "que la clave de la IA de prueba es {string}")]
 fn good_key(world: &mut UiWorld, key: String) {
-    *world.server.ai_key.borrow_mut() = key;
+    let mut keys = world.server.ai_keys.borrow_mut();
+    keys.push(("claude".to_owned(), key));
+}
+
+#[given(expr = "que la clave de la IA de prueba en {string} es {string}")]
+fn good_key_at(world: &mut UiWorld, provider: String, key: String) {
+    world.server.ai_keys.borrow_mut().push((provider, key));
 }
 
 #[given(expr = "que la IA está conectada con el modelo {string}")]
 fn is_connected(world: &mut UiWorld, model: String) {
+    "claude".clone_into(&mut world.server.ai_provider.borrow_mut());
     *world.server.ai_model.borrow_mut() = Some(model);
 }
 
@@ -104,6 +111,38 @@ async fn back_to_board(world: &mut UiWorld) {
 #[when(expr = "escribe la clave de la IA {string}")]
 async fn types_key(world: &mut UiWorld, key: String) {
     world.send(Msg::AiKeyTyped(key)).await;
+}
+
+#[when(expr = "elige el proveedor de la IA {string}")]
+async fn chooses_provider(world: &mut UiWorld, provider: String) {
+    world.send(Msg::AiProviderChosen(provider)).await;
+}
+
+#[then(expr = "ve elegido el proveedor {string} con el modelo {string}")]
+fn sees_provider(world: &mut UiWorld, provider: String, model: String) {
+    let chosen = ai(world).chosen_provider().expect("a provider");
+    assert_eq!(chosen.id, provider);
+    assert_eq!(ai(world).chosen_model().expect("a model").name, model);
+}
+
+#[then(expr = "contesta el modelo {string}")]
+fn answers_model(world: &mut UiWorld, name: String) {
+    assert_eq!(ai(world).model().expect("a model").name, name);
+}
+
+#[then("puede dejar la clave de la IA en blanco")]
+fn key_stays(world: &mut UiWorld) {
+    assert!(ai(world).keeps_key());
+}
+
+#[then("tiene que escribir la clave de la IA")]
+fn key_needed(world: &mut UiWorld) {
+    assert!(!ai(world).keeps_key());
+}
+
+#[then("la clave de la IA no tiene error")]
+fn no_key_error(world: &mut UiWorld) {
+    assert_eq!(ai(world).key_error(), None);
 }
 
 #[when(expr = "elige el modelo de la IA {string}")]
@@ -195,7 +234,10 @@ fn board_instead(world: &mut UiWorld) {
 #[then(expr = "ve el formulario para conectar la IA con el modelo {string}")]
 fn sees_form(world: &mut UiWorld, model: String) {
     assert!(ai(world).is_configuring());
-    assert_eq!(ai(world).chosen_model(), Some(model.as_str()));
+    assert_eq!(
+        ai(world).chosen_model().map(|chosen| &chosen.id),
+        Some(&model)
+    );
     assert_eq!(ai(world).key(), "");
 }
 

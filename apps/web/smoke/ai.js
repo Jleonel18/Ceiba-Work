@@ -1,4 +1,4 @@
-// Browser smoke test of the AI plugin (E14-1 to E14-4, D76), on the mounted
+// Browser smoke test of the AI plugin (E14-1 to E14-4, E14-8, D76, D81), on the mounted
 // page against the real server, at the width of a computer (1280 × 800) and
 // of a phone (390 × 844).
 //
@@ -22,7 +22,7 @@
 //
 // It founds the organization itself, so it runs once per database.
 //
-// Covers: E14-1, E14-2, E14-3, E14-4
+// Covers: E14-1, E14-2, E14-3, E14-4, E14-8
 const http = require('node:http');
 const { chromium } = require('playwright');
 
@@ -183,7 +183,7 @@ const fake = http.createServer((request, response) => {
   provider.out = [402, { type: 'error', request_id: 'req_1', error: { type: 'billing_error', message: 'pay' } }];
   await page.locator('#ai-question').fill('¿Y ahora?');
   await page.getByRole('button', { name: 'Preguntar', exact: true }).click();
-  await page.getByText('La cuenta de Claude no tiene saldo.').waitFor();
+  await page.getByText('La cuenta de la IA no tiene saldo.').waitFor();
   check(await page.locator('#ai-question').inputValue() === '¿Y ahora?', 'the question is not lost');
   await page.screenshot({ path: `${OUT}/ai-sin-saldo.png` });
   provider.out = null;
@@ -201,8 +201,39 @@ const fake = http.createServer((request, response) => {
   await page.locator('#ai-model').selectOption('fast');
   await noSideways(page, 'the settings');
   await page.screenshot({ path: `${OUT}/ai-ajustes.png`, fullPage: true });
+  // Another provider asks for its own key: the one stored goes to no other.
+  const help = page.locator('#ai-key-msg');
+  const label = page.locator('label[for="ai-key"]');
+  check(/en blanco/.test(await help.innerText()), 'the key it has may stay');
+  await page.locator('#ai-key').fill('sk-ant-a-medias');
+  for (const [id, name, company, model, site] of [
+    ['openai', 'OpenAI', 'OpenAI', 'GPT-6 Luna', 'https://platform.openai.com/api-keys'],
+    ['gemini', 'Gemini', 'Google', 'Gemini 3.5 Flash-Lite', 'https://aistudio.google.com/apikey'],
+    ['deepseek', 'DeepSeek', 'DeepSeek', 'DeepSeek Flash', 'https://platform.deepseek.com/api_keys'],
+  ]) {
+    await page.locator('#ai-provider').selectOption(id);
+    check(await label.textContent() === `Clave de API de ${name}`, `${name}: it asks for its key`);
+    check(await page.locator('#ai-key').inputValue() === '', `${name}: without what was typed for another`);
+    check((await page.locator('#ai-terms').innerText()).includes(`se envían a ${company},`), `${name}: it says who receives it`);
+    check((await page.locator('#ai-model option:checked').innerText()).includes(`(${model})`), `${name}: with its models`);
+    check(await page.locator('.ai .new-token').getAttribute('href') === site, `${name}: and where its keys are`);
+    await noSideways(page, `the settings with ${name}`);
+    await page.screenshot({ path: `${OUT}/ai-${id}.png`, fullPage: true });
+  }
+  const wide = page.viewportSize();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await noSideways(page, 'the providers on a phone');
+  await page.screenshot({ path: `${OUT}/ai-proveedor-telefono.png`, fullPage: true });
+  await page.setViewportSize(wide);
+  const connects = [];
+  page.on('request', (r) => { if (r.method() === 'PUT' && /\/ai$/.test(r.url())) connects.push(r.postDataJSON()); });
+  await page.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await page.locator('#ai-key-msg .err').waitFor();
+  check(connects.length === 0, 'without its key nothing is sent');
+  await page.locator('#ai-provider').selectOption('claude');
   await page.getByRole('button', { name: 'Guardar', exact: true }).click();
   await page.locator('.ai-model', { hasText: 'Claude Haiku 5.5' }).waitFor();
+  check(connects.length === 1 && connects[0].provider === 'claude' && !('key' in connects[0]), 'the provider goes with the model');
   check(await page.locator('.ai-said > li').count() === 3, 'the conversation goes on');
   await page.getByRole('button', { name: 'Ajustes de la IA' }).click();
   await page.getByRole('button', { name: 'Desconectar', exact: true }).click();
@@ -210,7 +241,7 @@ const fake = http.createServer((request, response) => {
   await page.getByRole('button', { name: 'Desconectar', exact: true }).click();
   await page.getByText('IA desconectada.').waitFor();
   const now = await (await request.get(`${org}/ai`)).json();
-  check(now.on && now.model === null, 'and disconnected');
+  check(now.on && now.model === null && now.provider === null, 'and disconnected');
 
   check(received.length > 5 && !received.some((text) => text.includes(KEY)), 'the key never comes back');
   check(outside.length === 0, `the page asks nothing outside (${outside.join('; ')})`);

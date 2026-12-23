@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ceiba_claude_api::ClaudeApi;
+use ceiba_ai_providers::AiProviders;
 use ceiba_github_api::GitHubApi;
 use ceiba_http::{
     AiPorts, EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts,
@@ -300,7 +300,7 @@ pub struct Ports<E: Engine> {
     mcp_core: EngineMcpCore<E>,
     ai_connections: E::AiConnections,
     ai_core: EngineAiCore<E>,
-    ai: ClaudeApi,
+    ai: AiProviders,
     repositories: E::GitHub,
     github_core: EngineGitHubCore<E>,
     github: GitHubSettings,
@@ -390,7 +390,7 @@ impl<E: Engine> Ports<E> {
                 organizations: storage.organizations(),
                 projects: mcp_core(storage, &asking, waker.clone()),
             },
-            ai: ClaudeApi::default(),
+            ai: AiProviders::default(),
             repositories: storage.github(),
             github_core: github_core(storage),
             github,
@@ -412,10 +412,10 @@ impl<E: Engine> Ports<E> {
         }
     }
 
-    /// Where the AI plugin asks Claude. Unless told, at Anthropic. The keys
+    /// Where the AI plugin asks. Unless told, at each provider. The keys
     /// of the organizations are sealed with the vault of [`GitHubSettings`].
     #[must_use]
-    pub fn asking_ai_at(mut self, api: ClaudeApi) -> Self {
+    pub fn asking_ai_at(mut self, api: AiProviders) -> Self {
         self.ai = api;
         self
     }
@@ -626,7 +626,7 @@ impl<E: Engine> McpPorts for Ports<E> {
 impl<E: Engine> AiPorts for Ports<E> {
     type AiConnections = E::AiConnections;
     type AiCore = EngineAiCore<E>;
-    type AiProvider = ClaudeApi;
+    type AiProvider = AiProviders;
     type KeyVault = SecretVault;
 
     fn ai_connections(&self) -> &Self::AiConnections {

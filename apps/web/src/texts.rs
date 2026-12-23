@@ -238,15 +238,24 @@ pub struct AiTexts {
     pub tab: &'static str,
     pub help: &'static str,
     pub connect_title: &'static str,
-    pub terms: &'static str,
-    pub key: &'static str,
+    /// Around whom the data is sent to.
+    pub terms: Around,
+    /// What else has to be known of Gemini.
+    pub terms_gemini: &'static str,
+    pub provider: &'static str,
+    /// Around the provider.
+    pub key: Around,
     pub key_help: &'static str,
     pub key_stays: &'static str,
-    pub key_link: &'static str,
+    /// Around where the provider gives them.
+    pub key_link: Around,
     pub key_missing: &'static str,
-    pub key_wrong: &'static str,
+    /// Around the provider.
+    pub key_wrong: Around,
     pub model: &'static str,
     pub model_help: &'static str,
+    /// What else has to be known of the most capable of Claude.
+    pub model_help_claude: &'static str,
     pub model_best: &'static str,
     pub model_balanced: &'static str,
     pub model_fast: &'static str,
@@ -1279,7 +1288,7 @@ static SPANISH: Texts = Texts {
         },
         ai: Notice {
             title: "Asistente de IA",
-            detail: "Resume tareas y sprints, y responde preguntas sobre tus proyectos.",
+            detail: "Dentro de Ceiba: resume tareas y sprints, y responde preguntas sobre tus proyectos. Usa una clave de API de tu organización, de Claude, OpenAI, Gemini o DeepSeek.",
         },
     },
     github: GitHubTexts {
@@ -1387,15 +1396,24 @@ static SPANISH: Texts = Texts {
         tab: "Asistente",
         help: "Pregunta sobre el proyecto, pide un resumen o busca ideas. Solo lee: nada cambia si no lo creas tú.",
         connect_title: "Conecta la IA",
-        terms: "Contesta Claude, de Anthropic, con la clave de API de tu organización: vale para todos sus proyectos. Al preguntar, las tareas y los comentarios del proyecto se envían a Anthropic, y el gasto va a la cuenta de la clave: allí puedes ponerle un límite.",
-        key: "Clave de API de Claude",
+        terms: (
+            "Contesta el proveedor que elijas, con la clave de API de tu organización: vale para todos sus proyectos. Al preguntar, las tareas y los comentarios del proyecto se envían a ",
+            ", y el gasto va a la cuenta de la clave: allí puedes ponerle un límite.",
+        ),
+        terms_gemini: "Si la clave es del plan gratuito, Google puede usar lo que recibe para mejorar sus productos.",
+        provider: "Proveedor",
+        key: ("Clave de API de ", ""),
         key_help: "Se guarda cifrada y no se vuelve a mostrar.",
         key_stays: "Déjala en blanco para seguir con la que hay.",
-        key_link: "Crear una clave en Claude Platform",
+        key_link: ("Crear una clave en ", ""),
         key_missing: "Pega la clave.",
-        key_wrong: "Claude no acepta esta clave. Puede estar mal copiada o ya no valer.",
+        key_wrong: (
+            "",
+            " no acepta esta clave. Puede estar mal copiada, ya no valer o no dar acceso a ese modelo.",
+        ),
         model: "Modelo",
-        model_help: "Cuanto más capaz, mejor contesta y más gasta. El más capaz pide que la cuenta de la clave conserve los datos 30 días.",
+        model_help: "Cuanto más capaz, mejor contesta y más gasta.",
+        model_help_claude: "El más capaz pide que la cuenta de la clave conserve los datos 30 días.",
         model_best: "El más capaz",
         model_balanced: "Equilibrado",
         model_fast: "El más rápido y barato",
@@ -1449,7 +1467,7 @@ static SPANISH: Texts = Texts {
         },
         disconnected: Notice {
             title: "IA desconectada.",
-            detail: "Su clave ya no está guardada. Si no la usas para otra cosa, bórrala también en Claude Platform.",
+            detail: "Su clave ya no está guardada. Si no la usas para otra cosa, bórrala también donde la creaste.",
         },
         not_connected: Notice {
             title: "La IA aún no está conectada.",
@@ -1476,8 +1494,8 @@ static SPANISH: Texts = Texts {
             detail: "Pide a quien administra la organización que ponga otra.",
         },
         no_credit: Notice {
-            title: "La cuenta de Claude no tiene saldo.",
-            detail: "Hay que añadirlo, o subir su límite de gasto, en Claude Platform.",
+            title: "La cuenta de la IA no tiene saldo.",
+            detail: "Hay que añadirlo, o subir su límite de gasto, en la web del proveedor.",
         },
         rate_limited: Notice {
             title: "La IA pide esperar.",
@@ -2489,7 +2507,7 @@ static ENGLISH: Texts = Texts {
         },
         ai: Notice {
             title: "AI assistant",
-            detail: "Sums up issues and sprints, and answers questions about your projects.",
+            detail: "Inside Ceiba: sums up issues and sprints, and answers questions about your projects. It uses an API key of your organization, from Claude, OpenAI, Gemini or DeepSeek.",
         },
     },
     github: GitHubTexts {
@@ -2597,15 +2615,24 @@ static ENGLISH: Texts = Texts {
         tab: "Assistant",
         help: "Ask about the project, get a summary or look for ideas. It only reads: nothing changes unless you create it.",
         connect_title: "Connect the AI",
-        terms: "Claude, by Anthropic, answers with your organization's API key, for all its projects. When someone asks, the project's issues and comments are sent to Anthropic, and the cost goes to the key's account: you can set a limit there.",
-        key: "Claude API key",
+        terms: (
+            "The provider you choose answers with your organization's API key, for all its projects. When someone asks, the project's issues and comments are sent to ",
+            ", and the cost goes to the key's account: you can set a limit there.",
+        ),
+        terms_gemini: "If the key is on the free tier, Google may use what it receives to improve its products.",
+        provider: "Provider",
+        key: ("", " API key"),
         key_help: "It is stored encrypted and never shown again.",
         key_stays: "Leave it blank to keep the current one.",
-        key_link: "Create a key on Claude Platform",
+        key_link: ("Create a key on ", ""),
         key_missing: "Paste the key.",
-        key_wrong: "Claude doesn't accept this key. It may be miscopied or no longer valid.",
+        key_wrong: (
+            "",
+            " doesn't accept this key. It may be miscopied, no longer valid or without access to that model.",
+        ),
         model: "Model",
-        model_help: "The more capable, the better it answers and the more it costs. The most capable needs the key's account to keep data for 30 days.",
+        model_help: "The more capable, the better it answers and the more it costs.",
+        model_help_claude: "The most capable needs the key's account to keep data for 30 days.",
         model_best: "Most capable",
         model_balanced: "Balanced",
         model_fast: "Fastest and cheapest",
@@ -2659,7 +2686,7 @@ static ENGLISH: Texts = Texts {
         },
         disconnected: Notice {
             title: "AI disconnected.",
-            detail: "Its key is no longer stored. If nothing else uses it, delete it on Claude Platform too.",
+            detail: "Its key is no longer stored. If nothing else uses it, delete it where you created it too.",
         },
         not_connected: Notice {
             title: "The AI isn't connected yet.",
@@ -2686,8 +2713,8 @@ static ENGLISH: Texts = Texts {
             detail: "Ask whoever manages the organization to set another one.",
         },
         no_credit: Notice {
-            title: "The Claude account has no credit.",
-            detail: "Add some, or raise its spending limit, on Claude Platform.",
+            title: "The AI account has no credit.",
+            detail: "Add some, or raise its spending limit, on the provider's website.",
         },
         rate_limited: Notice {
             title: "The AI asks us to wait.",

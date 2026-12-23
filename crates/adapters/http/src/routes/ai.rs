@@ -1,4 +1,4 @@
-//! The AI plugin (E14, D76): the provider an organization is connected with
+//! The AI plugin (E14, D76, D81): the provider an organization is connected with
 //! (`/organizations/{org}/ai`), for its owner and admins, and the questions
 //! about a project (`/organizations/{org}/projects/{project}/ai`), for
 //! whoever sees it.
@@ -9,7 +9,7 @@ use axum::http::{HeaderName, StatusCode};
 use ceiba_ai::application::ports::AiProvider;
 use ceiba_ai::application::{AiView, Answer, AskAboutProject, ConnectAi, DisconnectAi, ViewAi};
 use ceiba_ai::domain::{
-    AccountId, Idea, IdeaKind, ModelTier, OrganizationId, ProjectId, Reply, Turn,
+    AccountId, Idea, IdeaKind, Model, ModelTier, OrganizationId, ProjectId, Provider, Reply, Turn,
 };
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +32,8 @@ pub(crate) const MAX_CONVERSATION_BYTES: usize = 1024 * 1024;
 pub(crate) struct AiResponse {
     /// Whether the organization, or the project, uses the plugin.
     on: bool,
+    /// Whose model answers; `null` while it is not connected.
+    provider: Option<&'static str>,
     /// The model that answers; `null` while it is not connected.
     model: Option<&'static str>,
     /// Whether whoever asks may connect it and disconnect it.
@@ -39,7 +41,15 @@ pub(crate) struct AiResponse {
     /// Whether the installation has a key to seal the provider's with:
     /// without it nothing can be connected.
     can_connect: bool,
-    /// The ones to choose from, the most capable first.
+    /// The ones to choose from.
+    providers: Vec<ProviderResponse>,
+}
+
+#[derive(Serialize)]
+struct ProviderResponse {
+    /// `claude`, `openai`, `gemini` or `deepseek`.
+    id: &'static str,
+    /// The most capable first.
     models: Vec<ModelResponse>,
 }
 
@@ -71,10 +81,11 @@ fn shown<P: AiPorts>(ports: &P, view: AiView) -> (NoStore, Json<AiResponse>) {
     let response = match view {
         AiView::Off => AiResponse {
             on: false,
+            provider: None,
             model: None,
             may_configure: false,
             can_connect: false,
-            models: Vec::new(),
+            providers: Vec::new(),
         },
         AiView::On {
             model,
@@ -82,13 +93,19 @@ fn shown<P: AiPorts>(ports: &P, view: AiView) -> (NoStore, Json<AiResponse>) {
             can_connect,
         } => AiResponse {
             on: true,
-            model: model.map(ModelTier::id),
+            provider: model.map(|model| model.provider.id()),
+            model: model.map(|model| model.tier.id()),
             may_configure,
             can_connect,
-            models: ModelTier::ALL
-                .map(|tier| ModelResponse {
-                    id: tier.id(),
-                    name: ports.ai_provider().model_name(tier),
+            providers: Provider::ALL
+                .map(|provider| ProviderResponse {
+                    id: provider.id(),
+                    models: ModelTier::ALL
+                        .map(|tier| ModelResponse {
+                            id: tier.id(),
+                            name: ports.ai_provider().model_name(Model { provider, tier }),
+                        })
+                        .into(),
                 })
                 .into(),
         },
@@ -127,13 +144,14 @@ pub(crate) async fn show_in_project<P: AiPorts>(
 /// It has no `Debug`: it holds the key.
 #[derive(Deserialize)]
 pub(crate) struct ConnectRequest {
-    /// Without it, the one already stored stays.
+    provider: String,
+    /// Without it, the one already stored stays, if it is of that provider.
     key: Option<String>,
     model: String,
 }
 
-/// `PUT /organizations/{org}/ai`: connects it, or changes its key, its
-/// model or both.
+/// `PUT /organizations/{org}/ai`: connects it, or changes its
+/// provider, its key or its model.
 pub(crate) async fn connect<P: AiPorts>(
     State(state): State<AppState<P>>,
     actor: Actor,
@@ -141,7 +159,11 @@ pub(crate) async fn connect<P: AiPorts>(
     JsonBody(request): JsonBody<ConnectRequest>,
 ) -> Result<(NoStore, Json<AiResponse>), ApiError> {
     let organization = organization_id(&organization)?;
-    let model = ModelTier::from_id(&request.model).ok_or_else(error_mapping::unknown_model)?;
+    let provider = Provider::from_id(&request.provider);
+    let model = Model {
+        provider: provider.ok_or_else(error_mapping::unknown_provider)?,
+        tier: ModelTier::from_id(&request.model).ok_or_else(error_mapping::unknown_model)?,
+    };
     let ports = &*state.ports;
     ConnectAi {
         connections: ports.ai_connections(),

@@ -542,7 +542,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ceiba-claude-api"
+name = "ceiba-ai-providers"
 version = "0.1.0"
 dependencies = [
  "anthropic",
@@ -759,7 +759,7 @@ name = "ceiba-server"
 version = "0.1.0"
 dependencies = [
  "axum",
- "ceiba-claude-api",
+ "ceiba-ai-providers",
  "ceiba-email",
  "ceiba-github",
  "ceiba-github-api",
@@ -852,7 +852,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "ceiba-ai",
- "ceiba-claude-api",
+ "ceiba-ai-providers",
  "ceiba-email",
  "ceiba-github",
  "ceiba-github-api",

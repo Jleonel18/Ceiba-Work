@@ -75,17 +75,54 @@ impl ModelTier {
     }
 }
 
+/// Who has the models: each organization connects the one whose key it has
+/// (E14-8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Provider {
+    Claude,
+    OpenAi,
+    Gemini,
+    DeepSeek,
+}
+
+impl Provider {
+    /// In the order they are offered.
+    pub const ALL: [Self; 4] = [Self::Claude, Self::OpenAi, Self::Gemini, Self::DeepSeek];
+
+    /// The name it is stored and sent with.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::OpenAi => "openai",
+            Self::Gemini => "gemini",
+            Self::DeepSeek => "deepseek",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|known| known.id() == id)
+    }
+}
+
+/// What answers: a model of a provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Model {
+    pub provider: Provider,
+    pub tier: ModelTier,
+}
+
 /// The provider an organization is connected with: one at most.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connection {
     pub organization_id: OrganizationId,
     pub key: SealedKey,
-    pub model: ModelTier,
+    pub model: Model,
     pub connected_by: AccountId,
     pub connected_at: Timestamp,
 }
 
-/// An organization was connected, or its key or its model was changed.
+/// An organization was connected, or its provider, its key or its model
+/// was changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiConnected {
     pub event_id: Id,

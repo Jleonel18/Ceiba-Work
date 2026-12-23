@@ -1,4 +1,4 @@
-//! The tab «Asistente» of a project (E14-1 to E14-4, D76): connecting the
+//! The tab «Asistente» of a project (E14-1 to E14-4, E14-8, D76, D81): connecting the
 //! AI, for who configures it, and the conversation with it.
 
 use ceiba_ui::Msg;
@@ -9,10 +9,59 @@ use leptos::prelude::*;
 
 use super::board::{type_class, type_name};
 use super::{FailureNotice, NoticeBox, Spinner, store};
-use crate::texts::AiTexts;
+use crate::texts::{AiTexts, Around};
 
-/// Where the provider gives the keys.
-const NEW_KEY: &str = "https://platform.claude.com/settings/keys";
+/// What a person has to know of a provider. Names, the same in every
+/// language.
+#[derive(Clone, Copy, PartialEq)]
+struct ProviderFacts {
+    name: &'static str,
+    /// Who receives what is sent.
+    company: &'static str,
+    /// Where it gives the keys.
+    site: &'static str,
+    keys: &'static str,
+}
+
+fn provider_facts(id: &str) -> Option<ProviderFacts> {
+    let (name, company, site, keys) = match id {
+        "claude" => (
+            "Claude",
+            "Anthropic",
+            "Claude Platform",
+            "https://platform.claude.com/settings/keys",
+        ),
+        "openai" => (
+            "OpenAI",
+            "OpenAI",
+            "OpenAI Platform",
+            "https://platform.openai.com/api-keys",
+        ),
+        "gemini" => (
+            "Gemini",
+            "Google",
+            "Google AI Studio",
+            "https://aistudio.google.com/apikey",
+        ),
+        "deepseek" => (
+            "DeepSeek",
+            "DeepSeek",
+            "DeepSeek Platform",
+            "https://platform.deepseek.com/api_keys",
+        ),
+        _ => return None,
+    };
+    Some(ProviderFacts {
+        name,
+        company,
+        site,
+        keys,
+    })
+}
+
+fn around(words: Around, value: &str) -> String {
+    format!("{}{value}{}", words.0, words.1)
+}
 
 /// The words of a model: by what it is good for, and its name today.
 fn model_text(texts: &AiTexts, id: &str, name: &str) -> String {
@@ -86,14 +135,7 @@ pub fn AiTab() -> impl IntoView {
 fn Model() -> impl IntoView {
     let store = store();
     let t = move || &store.texts().ai;
-    let name = move || {
-        store.project(|page| {
-            let ai = page.ai().state().loaded()?;
-            let mut models = ai.models.iter();
-            let found = models.find(|model| Some(&model.id) == ai.model.as_ref())?;
-            Some(found.name.clone())
-        })
-    };
+    let name = move || store.project(|page| page.ai().model().map(|model| model.name.clone()));
     let may_configure = Memo::new(move |_| store.project(|page| page.ai().may_configure()));
     view! {
         <p class="ai-model">
@@ -227,24 +269,76 @@ fn ConnectionForm() -> impl IntoView {
     let key_error = move || store.project(|page| page.ai().key_error());
     let models = Memo::new(move |_| {
         store.project(|page| {
-            let ai = page.ai().state().loaded();
-            ai.map(|ai| ai.models.clone()).unwrap_or_default()
+            let provider = page.ai().chosen_provider();
+            provider
+                .map(|provider| provider.models.clone())
+                .unwrap_or_default()
         })
     });
-    let chosen = Memo::new(move |_| {
-        store.project(|page| page.ai().chosen_model().unwrap_or_default().to_owned())
+    let providers = Memo::new(move |_| {
+        store.project(|page| {
+            let ai = page.ai().state().loaded();
+            let providers = ai.into_iter().flat_map(|ai| &ai.providers);
+            providers
+                .map(|provider| provider.id.clone())
+                .collect::<Vec<_>>()
+        })
     });
-    let wrong =
-        |text: &'static str| view! { <p class="err"><i class="dot sm signal"></i>{text}</p> };
+    let provider = Memo::new(move |_| {
+        store.project(|page| {
+            let provider = page.ai().chosen_provider();
+            provider
+                .map(|provider| provider.id.clone())
+                .unwrap_or_default()
+        })
+    });
+    // One the interface does not know yet has no words of its own.
+    let facts = Memo::new(move |_| provider.with(|id| provider_facts(id)));
+    let name = move || {
+        facts
+            .get()
+            .map_or_else(|| provider.get(), |facts| facts.name.to_owned())
+    };
+    let company = move || {
+        facts
+            .get()
+            .map_or_else(|| provider.get(), |facts| facts.company.to_owned())
+    };
+    let keeps_key = Memo::new(move |_| store.project(|page| page.ai().keeps_key()));
+    let chosen = Memo::new(move |_| {
+        store.project(|page| {
+            page.ai()
+                .chosen_model()
+                .map(|model| model.id.clone())
+                .unwrap_or_default()
+        })
+    });
+    let wrong = |text: String| view! { <p class="err"><i class="dot sm signal"></i>{text}</p> };
     view! {
         <form class="formcard" novalidate on:submit=move |ev: ev::SubmitEvent| {
             ev.prevent_default();
             store.send(Msg::SaveAiPressed);
         }>
             <h3>{move || if connected.get() { t().settings } else { t().connect_title }}</h3>
-            <p class="ai-terms">{move || t().terms}</p>
             <div class="field">
-                <label class="label" for="ai-key">{move || t().key}</label>
+                <label class="label" for="ai-provider">{move || t().provider}</label>
+                <select class="input" id="ai-provider" aria-describedby="ai-terms" disabled=saving
+                    on:change=move |ev| store.send(Msg::AiProviderChosen(event_target_value(&ev)))>
+                    {move || providers.get().into_iter().map(|id| {
+                        let name = provider_facts(&id).map_or_else(|| id.clone(), |facts| facts.name.to_owned());
+                        let id = StoredValue::new(id);
+                        view! {
+                            <option value=id.get_value() selected=move || provider.get() == *id.read_value()>{name}</option>
+                        }
+                    }).collect_view()}
+                </select>
+            </div>
+            <p class="ai-terms" id="ai-terms">
+                {move || around(t().terms, &company())}
+                {move || (provider.get() == "gemini").then(|| format!(" {}", t().terms_gemini))}
+            </p>
+            <div class="field">
+                <label class="label" for="ai-key">{move || around(t().key, &name())}</label>
                 <input class="input" id="ai-key" type="password" autocomplete="off"
                     aria-invalid=move || key_error().is_some().to_string()
                     aria-describedby="ai-key-msg"
@@ -253,16 +347,18 @@ fn ConnectionForm() -> impl IntoView {
                     on:input=move |ev| store.send(Msg::AiKeyTyped(event_target_value(&ev)))/>
                 <div id="ai-key-msg">
                     {move || match key_error() {
-                        Some(AiKeyError::Missing) => wrong(t().key_missing).into_any(),
-                        Some(AiKeyError::Refused) => wrong(t().key_wrong).into_any(),
+                        Some(AiKeyError::Missing) => wrong(t().key_missing.to_owned()).into_any(),
+                        Some(AiKeyError::Refused) => wrong(around(t().key_wrong, &name())).into_any(),
                         None => view! {
-                            <p class="help">{if connected.get() { t().key_stays } else { t().key_help }}</p>
+                            <p class="help">{if keeps_key.get() { t().key_stays } else { t().key_help }}</p>
                         }.into_any(),
                     }}
                 </div>
-                <a class="new-token" href=NEW_KEY target="_blank" rel="noopener noreferrer">
-                    {move || t().key_link}<span class="sr-only">" "{move || store.texts().github.new_tab}</span>
-                </a>
+                {move || facts.get().map(|facts| view! {
+                    <a class="new-token" href=facts.keys target="_blank" rel="noopener noreferrer">
+                        {around(t().key_link, facts.site)}<span class="sr-only">" "{store.texts().github.new_tab}</span>
+                    </a>
+                })}
             </div>
             <div class="field">
                 <label class="label" for="ai-model">{move || t().model}</label>
@@ -277,7 +373,10 @@ fn ConnectionForm() -> impl IntoView {
                         }
                     }).collect_view()}
                 </select>
-                <p class="help" id="ai-model-msg">{move || t().model_help}</p>
+                <p class="help" id="ai-model-msg">
+                    {move || t().model_help}
+                    {move || (provider.get() == "claude").then(|| format!(" {}", t().model_help_claude))}
+                </p>
             </div>
             <div class="foot">
                 <button class="btn go" type="submit" aria-disabled=move || saving().to_string()>

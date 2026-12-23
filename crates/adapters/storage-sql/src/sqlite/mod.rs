@@ -137,6 +137,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
         42,
         include_str!("../../rollbacks/sqlite/0042_project_plugin_off.sql"),
     ),
+    (
+        43,
+        include_str!("../../rollbacks/sqlite/0043_ai_provider.sql"),
+    ),
 ];
 
 /// Undoes migration `version` if it is the latest one applied and has a

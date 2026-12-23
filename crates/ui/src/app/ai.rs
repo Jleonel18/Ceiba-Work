@@ -107,6 +107,18 @@ impl App {
         Vec::new()
     }
 
+    /// What was typed was a key of the other one: it must not reach this.
+    pub(super) fn ai_provider_chosen(&mut self, provider: String) -> Vec<Command> {
+        if let Some(ai) = self.ai_mut()
+            && !ai.is_saving()
+        {
+            ai.form.provider = Some(provider);
+            ai.form.key.clear();
+            ai.form.key_error = None;
+        }
+        Vec::new()
+    }
+
     pub(super) fn ai_model_chosen(&mut self, model: String) -> Vec<Command> {
         if let Some(ai) = self.ai_mut()
             && !ai.is_saving()
@@ -142,14 +154,16 @@ impl App {
         if !can_connect || !ai.is_configuring() || ai.is_saving() || ai.is_disconnecting() {
             return Vec::new();
         }
-        let Some(model) = ai.chosen_model().map(str::to_owned) else {
+        let provider = ai.chosen_provider().map(|provider| provider.id.clone());
+        let model = ai.chosen_model().map(|model| model.id.clone());
+        let (Some(provider), Some(model)) = (provider, model) else {
             return Vec::new();
         };
         ai.notice = None;
         ai.confirming = false;
         let key = ai.form.key.trim().to_owned();
-        // Connected, the key it has stays unless another one is typed.
-        if key.is_empty() && !ai.is_connected() {
+        // The key it has stays unless another one is typed.
+        if key.is_empty() && !ai.keeps_key() {
             ai.form.key_error = Some(AiKeyError::Missing);
             return Vec::new();
         }
@@ -158,6 +172,7 @@ impl App {
         vec![Command::ConnectAi {
             ticket,
             organization,
+            provider,
             key: (!key.is_empty()).then_some(key),
             model,
         }]
@@ -188,6 +203,7 @@ impl App {
                 // The answer is of the organization: whether the project
                 // still uses it is asked again.
                 if let Loadable::Loaded(loaded) = &mut ai.state {
+                    loaded.provider = connected.provider;
                     loaded.model = connected.model;
                 }
                 self.load_ai()
@@ -250,6 +266,7 @@ impl App {
         match answer {
             Ok(()) => {
                 if let Loadable::Loaded(loaded) = &mut ai.state {
+                    loaded.provider = None;
                     loaded.model = None;
                     ai.loading = None;
                 }

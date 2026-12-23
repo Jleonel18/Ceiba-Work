@@ -90,7 +90,7 @@ crates/
     blobs-fs/             attachments on disk
     http/                 REST API + WebSocket
     github-api/           GitHub GraphQL API client (D74)
-    claude-api/           Claude API client, for the AI plugin (D76)
+    ai-providers/         clients of the APIs of the AI providers, for the AI plugin (D76, D81)
     smtp/                 SMTP client for the emails (D75)
   plugins/
     notifications/  mcp/  github/  ai/  email/
@@ -240,7 +240,7 @@ Part 4 and 6 measurements (macOS arm64): the release `ceiba-desktop` binary, aft
 
 The AI plugin defines an `AiProvider` port (check a key, answer with the project in view; D76). Adapters:
 
-- **Now:** a provider with each organization's own API key (E14-2): Claude, in `crates/adapters/claude-api`.
+- **Now:** a provider with each organization's own API key (E14-2): Claude, OpenAI, Gemini or DeepSeek (E14-8, D81), in `crates/adapters/ai-providers`.
 - **Future:** an AI service managed by Ceiba (E14-6), which is the planned line of business. It will be another adapter of the same port; billing lives in that service, not in the core.
 
 The built-in chat (E14-4) queries the project with the permissions of the user who asks. External agents (E14-5) come in through the public API with a service account's token, which is an ordinary account with memberships and a role.

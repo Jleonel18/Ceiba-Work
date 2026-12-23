@@ -84,6 +84,51 @@ Característica: La pestaña «Asistente» del proyecto
     Entonces la IA queda conectada con el modelo "balanced"
     Y ve la conversación vacía
 
+  # --- Elegir el proveedor (E14-8) ---
+
+  @E14-8
+  Escenario: Se elige el proveedor cuya clave se tiene
+    Dado que la organización usa el plugin "ai"
+    Y que la clave de la IA de prueba en "deepseek" es "sk-ds"
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre la dirección del asistente del proyecto "PC"
+    Entonces ve elegido el proveedor "claude" con el modelo "claude best"
+    Cuando elige el proveedor de la IA "deepseek"
+    Entonces ve elegido el proveedor "deepseek" con el modelo "deepseek best"
+    Cuando elige el modelo de la IA "fast"
+    Y escribe la clave de la IA "sk-ds"
+    Y guarda la conexión de la IA
+    Entonces la IA queda conectada con el modelo "fast"
+    Y contesta el modelo "deepseek fast"
+
+  @E14-8
+  Escenario: Cambiar de proveedor pide su clave
+    Dado que la organización usa el plugin "ai"
+    Y que la IA está conectada con el modelo "balanced"
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre la dirección del asistente del proyecto "PC"
+    Y abre los ajustes de la IA
+    Entonces puede dejar la clave de la IA en blanco
+    Cuando elige el proveedor de la IA "openai"
+    Entonces tiene que escribir la clave de la IA
+    Cuando guarda la conexión de la IA
+    Entonces ve en la clave de la IA el error "missing"
+    Y no se intenta conectar la IA
+    Cuando elige el proveedor de la IA "claude"
+    Entonces puede dejar la clave de la IA en blanco
+    Y la clave de la IA no tiene error
+
+  @E14-8
+  Escenario: Una clave escrita para un proveedor no se manda a otro
+    Dado que la organización usa el plugin "ai"
+    Y que "lucia.m" ya inició sesión en el navegador
+    Cuando abre la dirección del asistente del proyecto "PC"
+    Y escribe la clave de la IA "sk-buena"
+    Y elige el proveedor de la IA "gemini"
+    Entonces la clave escrita ya no está en el formulario
+    Cuando guarda la conexión de la IA
+    Entonces no se intenta conectar la IA
+
   Escenario: Desconectarla pide confirmación
     Dado que la organización usa el plugin "ai"
     Y que la IA está conectada con el modelo "best"

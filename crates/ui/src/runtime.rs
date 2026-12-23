@@ -346,12 +346,13 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::ConnectAi {
             ticket,
             organization,
+            provider,
             key,
             model,
         } => Msg::AiConnected(
             ticket,
             gateway
-                .connect_ai(&organization, key.as_deref(), &model)
+                .connect_ai(&organization, &provider, key.as_deref(), &model)
                 .await,
         ),
         Command::DisconnectAi(ticket, organization) => {
