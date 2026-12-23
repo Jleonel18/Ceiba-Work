@@ -282,12 +282,13 @@ fn change_unreachable(world: &mut UiWorld) {
 
 // ---------- tabs ----------
 
-#[when(regex = r"^pulsa la pestaña «(Tablero|Backlog|Miembros|Sprints)»$")]
+#[when(regex = r"^pulsa la pestaña «(Tablero|Backlog|Cronograma|Miembros|Sprints)»$")]
 async fn press_tab(world: &mut UiWorld, tab: String) {
     let project = page(world).project().id.clone();
     let route = match tab.as_str() {
         "Tablero" => Route::Project(project),
         "Backlog" => Route::ProjectBacklog(project),
+        "Cronograma" => Route::ProjectTimeline(project),
         "Sprints" => Route::ProjectSprints(project),
         _ => Route::ProjectMembers(project),
     };
@@ -306,6 +307,7 @@ fn sees_tab(world: &mut UiWorld, tab: String) {
     let route = match expected {
         ProjectTab::Board => Route::Project(project),
         ProjectTab::Backlog => Route::ProjectBacklog(project),
+        ProjectTab::Timeline => Route::ProjectTimeline(project),
         ProjectTab::Sprints => Route::ProjectSprints(project),
         ProjectTab::Members => Route::ProjectMembers(project),
         ProjectTab::GitHub => Route::ProjectGitHub(project),

@@ -14,6 +14,7 @@ mod members;
 mod organization;
 mod plugins;
 mod sprints;
+mod timeline;
 
 use crate::gateway::{
     AccessLevel, AccessTokens, AccountId, AiReply, AiTurn, BoardIssue, EmailSettings, Failure,
@@ -38,6 +39,7 @@ use crate::screens::plugins::{PluginsPage, Questions};
 use crate::screens::project::{ProjectDialog, ProjectPage, ProjectView};
 use crate::screens::projects::{Dialog, ListStatus, ProjectList, RoleFilter};
 use crate::screens::sprints::SprintFormError;
+use crate::screens::timeline::{Day, Zoom};
 
 /// Where the person asked to go: what the address bar says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +60,8 @@ pub enum Route {
     ProjectSprints(ProjectId),
     /// A project, on its backlog view (E6-4, D57).
     ProjectBacklog(ProjectId),
+    /// A project, on its timeline (E7-3, D77).
+    ProjectTimeline(ProjectId),
     /// A project, on its repositories of GitHub (E12-1).
     ProjectGitHub(ProjectId),
     /// A project, on its conversation with the AI (E14-4).
@@ -89,6 +93,7 @@ impl Route {
         | Self::ProjectMembers(id)
         | Self::ProjectSprints(id)
         | Self::ProjectBacklog(id)
+        | Self::ProjectTimeline(id)
         | Self::ProjectGitHub(id)
         | Self::ProjectAi(id) = self
         {
@@ -270,6 +275,19 @@ pub enum Msg {
     /// «Subir» and «Bajar» of a row of the backlog view (E6-4, D57).
     BacklogMoveUpPressed(IssueId),
     BacklogMoveDownPressed(IssueId),
+    /// How much detail the timeline shows (E7-3, D77).
+    TimelineZoomChosen(Zoom),
+    /// The children of a row of the timeline, shown or hidden.
+    TimelineRowToggled(IssueId),
+    /// «Ocultar lo terminado» in the timeline.
+    TimelineDoneToggled,
+    /// A bar of the timeline moved, stretched or drawn: the days it takes
+    /// now, both included.
+    BarDropped {
+        issue: IssueId,
+        start: Day,
+        due: Day,
+    },
     /// «Eliminar» in the panel, its confirmation and its cancel (E4-8).
     IssueDeletePressed,
     IssueDeleteConfirmed,
@@ -1162,6 +1180,14 @@ impl App {
             Msg::BacklogRowDropped { issue, gap } => self.drop_backlog_row(issue, gap),
             Msg::BacklogMoveUpPressed(issue) => self.move_backlog_row(issue, false),
             Msg::BacklogMoveDownPressed(issue) => self.move_backlog_row(issue, true),
+            Msg::TimelineZoomChosen(zoom) => self.look_at_timeline(|timeline| timeline.zoom = zoom),
+            Msg::TimelineRowToggled(issue) => {
+                self.look_at_timeline(|timeline| timeline.toggle(issue))
+            }
+            Msg::TimelineDoneToggled => {
+                self.look_at_timeline(|timeline| timeline.hides_done = !timeline.hides_done)
+            }
+            Msg::BarDropped { issue, start, due } => self.drop_bar(issue, start, due),
             Msg::MoveUpPressed => self.move_issue_within(false),
             Msg::MoveDownPressed => self.move_issue_within(true),
             Msg::IssueDeletePressed => self.ask_to_delete_issue(),
@@ -1427,6 +1453,7 @@ impl App {
             | Route::ProjectMembers(project)
             | Route::ProjectSprints(project)
             | Route::ProjectBacklog(project)
+            | Route::ProjectTimeline(project)
             | Route::ProjectGitHub(project)
             | Route::ProjectAi(project) => {
                 let ticket = self.ticket();

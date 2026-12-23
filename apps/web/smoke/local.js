@@ -92,6 +92,7 @@ const TEXTS = {
     board: "Tablero",
     backlog: "Backlog",
     sprints: "Sprints",
+    timeline: "Cronograma",
     members: "Miembros",
     createSprint: "Crear sprint",
     startSprintButton: "Iniciar",
@@ -129,6 +130,7 @@ const TEXTS = {
     board: "Board",
     backlog: "Backlog",
     sprints: "Sprints",
+    timeline: "Timeline",
     members: "Members",
     createSprint: "Create sprint",
     startSprintButton: "Start",
@@ -607,7 +609,7 @@ async function walk(browser, pass) {
       text.trim(),
     );
     check(
-      same(tabs, [T.board, T.backlog, T.sprints, T.assistant]),
+      same(tabs, [T.board, T.backlog, T.sprints, T.timeline, T.assistant]),
       `${tag}: Scrum tabs are board, backlog, sprints and the plugin chosen (${tabs})`,
     );
     check(!tabs.includes(T.members), `${tag}: project has no members tab`);

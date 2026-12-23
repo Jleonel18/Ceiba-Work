@@ -35,6 +35,8 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S10 · Plugins, little by little** (D71): E11-4 (done): the questions to begin and the page «Plugins». E9-1 and E9-2 (done): the notifications plugin (D72); telling about attachments comes with them (E4-6). E1-12 and E14-7 (done): connecting an AI assistant over MCP, with personal tokens (D73). E12-1, E12-2 and E12-3 (done): the GitHub plugin (D74). E15-1, E15-2 and E15-3 (done): the email plugin (D75). E14-1 to E14-4 (done): the AI plugin (D76). Then the rest of the plugins, one by one.
 
+**S11 · The project in time** (D77): E7-3 (done): the timeline, a tab of the core that needs no plugin, with the epics, their issues and the sprints over the days.
+
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
 ## Core
@@ -115,7 +117,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | ---- | ------ | -------------------------------------------------------------------------- | ---- |
 | E7-1 | —      | As a **member**, I want to create, edit and release versions.              |      |
 | E7-2 | —      | As a **member**, I want release notes to be generated automatically.       |      |
-| E7-3 | —      | As a **member**, I want to see the epics on a roadmap with their progress. |      |
+| E7-3 | S11    | As a **member**, I want to see the epics on a roadmap with their progress. | ✅   |
 
 ### E8 · Search, lists and bulk data
 

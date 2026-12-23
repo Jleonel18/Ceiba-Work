@@ -614,6 +614,7 @@ pub struct Texts {
     pub sprints: SprintsTexts,
     // The backlog view of a project (E6-4, D57).
     pub backlog: BacklogTexts,
+    pub timeline: TimelineTexts,
 }
 
 /// The words of the board of a project (E5-1, D39).
@@ -888,6 +889,41 @@ pub struct BacklogTexts {
     pub row_outcome_unknown: Notice,
     pub row_not_allowed: Notice,
     pub row_issue_gone: Notice,
+}
+
+/// The timeline (E7-3, D77).
+#[derive(Debug)]
+pub struct TimelineTexts {
+    pub tab: &'static str,
+    pub label: &'static str,
+    pub loading: &'static str,
+    pub zoom_label: &'static str,
+    pub weeks: &'static str,
+    pub months: &'static str,
+    pub quarters: &'static str,
+    /// Around the number of a quarter: «T1».
+    pub quarter: Around,
+    pub hide_done: &'static str,
+    pub today: &'static str,
+    pub sprints: &'static str,
+    /// Said to whoever may move bars.
+    pub hint: &'static str,
+    pub bar_help: &'static str,
+    pub empty: &'static str,
+    pub all_done: &'static str,
+    /// Around the key of the parent.
+    pub children_of: Around,
+    /// Around how many children are done, and of how many.
+    pub progress: (&'static str, &'static str, &'static str),
+    pub from_sprint: &'static str,
+    pub from_children: &'static str,
+    pub late: &'static str,
+    pub sprints_failed: Notice,
+    /// What a bar moved answered.
+    pub changed_meanwhile: Notice,
+    pub unsure: Notice,
+    pub not_allowed: Notice,
+    pub issue_gone: Notice,
 }
 
 /// The words of `language`.
@@ -2124,6 +2160,48 @@ static SPANISH: Texts = Texts {
             detail: "Volvimos a cargar la lista; elige otro.",
         },
     },
+    timeline: TimelineTexts {
+        tab: "Cronograma",
+        label: "Cronograma del proyecto",
+        loading: "Cargando el cronograma…",
+        zoom_label: "Cuánto detalle se ve",
+        weeks: "Semanas",
+        months: "Meses",
+        quarters: "Trimestres",
+        quarter: ("T", ""),
+        hide_done: "Ocultar lo terminado",
+        today: "Hoy",
+        sprints: "Sprints",
+        hint: "Arrastra una barra para moverla, o sus extremos para estirarla. En una fila vacía, arrastra para ponerle fechas.",
+        bar_help: "Con las flechas izquierda y derecha mueves la barra un día; con Mayúsculas, su final. Intro guarda y Escape la devuelve.",
+        empty: "Todavía no hay tareas en el proyecto.",
+        all_done: "Todo está terminado.",
+        children_of: ("Lo que contiene ", ""),
+        progress: ("", " de ", " terminadas"),
+        from_sprint: "según su sprint",
+        from_children: "según lo que contiene",
+        late: "vencida",
+        sprints_failed: Notice {
+            title: "No pudimos cargar los sprints.",
+            detail: "Sin ellos no sabemos cuándo van sus tareas.",
+        },
+        changed_meanwhile: Notice {
+            title: "Esa tarea cambió mientras tanto.",
+            detail: "La barra volvió a su sitio y las tareas se han vuelto a leer; muévela otra vez si todavía hace falta.",
+        },
+        unsure: Notice {
+            title: "No sabemos si las fechas se guardaron: no hubo respuesta.",
+            detail: "Las tareas se han vuelto a leer; revisa la barra antes de moverla otra vez.",
+        },
+        not_allowed: Notice {
+            title: "Tu papel ya no te deja cambiar fechas.",
+            detail: "La barra volvió a su sitio. Puede que te lo hayan cambiado; volvimos a cargar el proyecto.",
+        },
+        issue_gone: Notice {
+            title: "Esa tarea ya no existe.",
+            detail: "Alguien la eliminó mientras tanto; las tareas se han vuelto a leer.",
+        },
+    },
     backlog: BacklogTexts {
         tab: "Backlog",
         loading: "Cargando el backlog…",
@@ -3239,6 +3317,48 @@ static ENGLISH: Texts = Texts {
         destination_not_planned: Notice {
             title: "The sprint chosen for unfinished issues is no longer planned.",
             detail: "We reloaded the list; choose another.",
+        },
+    },
+    timeline: TimelineTexts {
+        tab: "Timeline",
+        label: "Timeline of the project",
+        loading: "Loading the timeline…",
+        zoom_label: "How much detail is shown",
+        weeks: "Weeks",
+        months: "Months",
+        quarters: "Quarters",
+        quarter: ("Q", ""),
+        hide_done: "Hide what is done",
+        today: "Today",
+        sprints: "Sprints",
+        hint: "Drag a bar to move it, or its ends to stretch it. On an empty row, drag to give it dates.",
+        bar_help: "The left and right arrows move the bar one day; with Shift, its end. Enter saves and Escape puts it back.",
+        empty: "There are no issues in the project yet.",
+        all_done: "Everything is done.",
+        children_of: ("What ", " contains"),
+        progress: ("", " of ", " done"),
+        from_sprint: "from its sprint",
+        from_children: "from what it contains",
+        late: "overdue",
+        sprints_failed: Notice {
+            title: "We could not load the sprints.",
+            detail: "Without them we cannot tell when their issues go.",
+        },
+        changed_meanwhile: Notice {
+            title: "That issue changed meanwhile.",
+            detail: "The bar went back to its place and the issues were read again; move it again if it is still needed.",
+        },
+        unsure: Notice {
+            title: "We do not know whether the dates were saved: there was no answer.",
+            detail: "The issues were read again; check the bar before moving it again.",
+        },
+        not_allowed: Notice {
+            title: "Your role no longer lets you change dates.",
+            detail: "The bar went back to its place. It may have been changed; we reloaded the project.",
+        },
+        issue_gone: Notice {
+            title: "That issue no longer exists.",
+            detail: "Someone deleted it meanwhile; the issues were read again.",
         },
     },
     backlog: BacklogTexts {

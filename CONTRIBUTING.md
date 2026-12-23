@@ -129,6 +129,7 @@ node apps/web/smoke/local.js <folder for the screenshots>
 | `board.js`   | The board: columns, dragged cards, sprints (E5-1, E5-4, E6-1).                                                                                            |
 | `sprints.js` | Planning, starting and closing a sprint, with the reaction that moves what is pending (E6-2, E6-3).                                                       |
 | `backlog.js` | Ordering the backlog (E6-4).                                                                                                                              |
+| `timeline.js` | The timeline: moving, stretching and drawing bars with the mouse, the keyboard and a finger, and the three zooms, on desktop and phone (E7-3). |
 | `avisos.js`  | The notifications plugin: the bell, its menu and opening the issue, on desktop and phone (E9-1, E9-2).                                                    |
 | `mcp.js`     | Connecting an AI assistant: the token from «My account», the assistant using it and revoking it, on desktop and phone (E1-12, E14-7).                     |
 | `github.js`  | The GitHub plugin: connecting a repository, what the issue shows, a token that stops working and disconnecting, on desktop and phone (E12-1 to E12-3). It plays GitHub itself: its opening comment has the two variables the server needs. |

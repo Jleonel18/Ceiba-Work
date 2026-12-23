@@ -16,3 +16,4 @@ pub mod plugins;
 pub mod project;
 pub mod projects;
 pub mod sprints;
+pub mod timeline;

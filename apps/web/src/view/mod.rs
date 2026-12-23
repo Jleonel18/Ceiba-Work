@@ -18,6 +18,7 @@ mod plugins;
 mod project;
 mod projects;
 mod sprints;
+mod timeline;
 
 use ceiba_ui::gateway::Failure;
 use ceiba_ui::screens::organization::CopyTarget;
