@@ -40,6 +40,8 @@ pub(crate) struct IssueResponse {
     /// The sprint of a story, a task or a bug (E6-2, D55); a subtask is
     /// where its parent is.
     sprint_id: Option<String>,
+    /// The issues of the project that must be done before it (E4-9, D78).
+    blocked_by: Vec<String>,
     reporter_id: String,
     revision: u64,
     created_at: String,
@@ -70,6 +72,11 @@ impl From<&KeyedIssue> for IssueResponse {
             start_date: issue.start_date().map(|date| date.to_string()),
             due_date: issue.due_date().map(|date| date.to_string()),
             sprint_id: issue.sprint_id().map(|sprint| wire::id(sprint.as_id())),
+            blocked_by: issue
+                .blockers()
+                .iter()
+                .map(|blocker| wire::id(blocker.as_id()))
+                .collect(),
             reporter_id: wire::id(issue.reporter_id().as_id()),
             revision: issue.revision(),
             created_at: wire::instant(issue.created_at()),
@@ -186,6 +193,11 @@ pub(crate) struct EditIssueRequest {
     /// `sprint_not_found`.
     #[serde(default, deserialize_with = "present")]
     sprint_id: Option<Option<String>>,
+    /// The issues that must be done before it (E4-9, D78): all of them. A
+    /// body without the field, or with `null`, keeps the ones the issue
+    /// has. Read as text so that one that is not a UUID is
+    /// `blocker_not_found`.
+    blocked_by: Option<Vec<String>>,
 }
 
 /// A field that is in the body, even as `null`: `Some(None)`. One that is
@@ -243,6 +255,12 @@ pub(crate) async fn edit<P: IssuePorts>(
                 None => SprintChoice::Keep,
                 Some(sprint) => SprintChoice::of(sprint.as_deref().map(wire::issue_sprint_id)),
             },
+            blocked_by: request.blocked_by.map(|blockers| {
+                blockers
+                    .iter()
+                    .map(|blocker| wire::blocking_issue_id(blocker))
+                    .collect()
+            }),
         },
     )
     .await?;

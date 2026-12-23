@@ -775,6 +775,13 @@ impl From<IssueViolation> for ApiError {
             IssueViolation::EpicWithSprint => unprocessable("epic_with_sprint"),
             IssueViolation::SubtaskWithSprint => unprocessable("subtask_with_sprint"),
             IssueViolation::SprintNotFound => sprint_not_found(),
+            // E4-9, D78.
+            IssueViolation::BlockedByItself => unprocessable("blocked_by_itself"),
+            IssueViolation::BlockerNotFound => {
+                Self::new(StatusCode::NOT_FOUND, "blocker_not_found")
+            }
+            IssueViolation::TooManyBlockers => unprocessable("too_many_blockers"),
+            IssueViolation::BlockedInCircle => unprocessable("blocked_in_circle"),
             IssueViolation::Label(LabelViolation::Empty) => unprocessable("label_empty"),
             IssueViolation::Label(LabelViolation::TooLong) => unprocessable("label_too_long"),
             IssueViolation::Label(LabelViolation::TooMany) => unprocessable("too_many_labels"),

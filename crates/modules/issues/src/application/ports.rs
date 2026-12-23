@@ -58,6 +58,12 @@ pub enum SavedEdit {
     /// The sprint the issue goes to was closed meanwhile (E6-3, D56): its
     /// closing is recorded in this store. Nothing was stored.
     SprintClosed,
+    /// An issue that blocks it is no longer seen: it was deleted since it
+    /// was read (E4-9, D78). Nothing was stored.
+    BlockerGone,
+    /// The issues that would block it wait for it, directly or through
+    /// others (E4-9, D78). Nothing was stored.
+    BlockedInCircle,
 }
 
 /// What releasing a closed sprint did (E6-3, D56).
@@ -206,6 +212,12 @@ pub trait IssueRepository {
     /// project (D46): if it knows that one of `writers` may not write in
     /// it, nothing is stored and it answers [`SavedEdit::NotAWriter`] with
     /// the first such account. A stale revision is answered first.
+    ///
+    /// When the issues that block it change (E4-9, D78), it checks in the
+    /// same transaction that they are seen and, with
+    /// [`waits_in_circle`](crate::domain::waits_in_circle), that none waits
+    /// for it: two edits of the same project that change blockers never run
+    /// at the same time, nor with a deletion.
     fn edit(
         &self,
         issue: Issue,
@@ -246,7 +258,9 @@ pub trait IssueRepository {
     /// it marks it as deleted at [`IssueDeletion::occurred_at`] and stores
     /// its event. Otherwise nothing changes and it answers
     /// [`SavedDeletion::Gone`] or [`SavedDeletion::HasChildren`]. It looks
-    /// at the copy of the writers of the project as an edit does (D46).
+    /// at the copy of the writers of the project as an edit does (D46). The
+    /// issue no longer blocks any other, nor is blocked (E4-9, D78); the
+    /// revision of the others does not change.
     fn delete(
         &self,
         deletion: IssueDeletion,

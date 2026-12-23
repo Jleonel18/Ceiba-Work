@@ -158,6 +158,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
     (38, include_str!("../../rollbacks/postgres/0038_github.sql")),
     (39, include_str!("../../rollbacks/postgres/0039_email.sql")),
     (40, include_str!("../../rollbacks/postgres/0040_ai.sql")),
+    (
+        41,
+        include_str!("../../rollbacks/postgres/0041_issue_dependency.sql"),
+    ),
 ];
 
 /// Undoes migration `version` if it is the latest one applied and has a

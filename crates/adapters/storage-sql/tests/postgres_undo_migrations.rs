@@ -1,5 +1,5 @@
 //! Undoing migrations on PostgreSQL: each one with a script
-//! (`0040_ai`, `0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
+//! (`0041_issue_dependency`, `0040_ai`, `0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
 //! `0033_ordered_dates`, `0032_local_account`, `0031_issue_closed_sprint`,
 //! `0030_issue_sprint`,
 //! `0029_issue_rank`, `0028_one_active_sprint`, `0027_sprints`,
@@ -42,8 +42,10 @@ const ACCESS_TOKEN: i64 = 37;
 const GITHUB: i64 = 38;
 const EMAIL: i64 = 39;
 const AI: i64 = 40;
+const ISSUE_DEPENDENCY: i64 = 41;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 20] = [
+const UNDOABLE: [i64; 21] = [
+    ISSUE_DEPENDENCY,
     AI,
     EMAIL,
     GITHUB,
@@ -288,7 +290,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
 
     // The current release migrates it again: the fields come back empty.
     PostgresStorage::connect(&url).await.unwrap().close().await;
-    assert_eq!(latest(&pool).await, AI);
+    assert_eq!(latest(&pool).await, ISSUE_DEPENDENCY);
     let priority: Option<String> =
         sqlx::query_scalar("SELECT priority FROM issue WHERE id = $1::uuid")
             .bind(ISSUE)
@@ -318,9 +320,12 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         PostgresStorage::undo_migration(&url, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: AI
+            latest: ISSUE_DEPENDENCY
         })
     );
+    PostgresStorage::undo_migration(&url, ISSUE_DEPENDENCY)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, AI).await.unwrap();
     PostgresStorage::undo_migration(&url, EMAIL).await.unwrap();
     PostgresStorage::undo_migration(&url, GITHUB).await.unwrap();
@@ -378,18 +383,21 @@ async fn nothing_is_undone_while_anything_uses_the_database() {
     // Any other connection, not only a server: here, a plain pool, as an
     // older server or a console would have.
     sqlx::query("SELECT 1").execute(&other).await.unwrap();
-    match PostgresStorage::undo_migration(&url, AI).await {
+    match PostgresStorage::undo_migration(&url, ISSUE_DEPENDENCY).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     other.close().await;
     // A server connected to the database, as `ceiba-server` connects.
     let server = PostgresStorage::connect(&url).await.unwrap();
-    match PostgresStorage::undo_migration(&url, AI).await {
+    match PostgresStorage::undo_migration(&url, ISSUE_DEPENDENCY).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     server.close().await;
+    PostgresStorage::undo_migration(&url, ISSUE_DEPENDENCY)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, AI).await.unwrap();
     PostgresStorage::undo_migration(&url, EMAIL).await.unwrap();
     PostgresStorage::undo_migration(&url, GITHUB).await.unwrap();
@@ -471,6 +479,9 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, ISSUE_DEPENDENCY)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, AI).await.unwrap();
     PostgresStorage::undo_migration(&url, EMAIL).await.unwrap();
     PostgresStorage::undo_migration(&url, GITHUB).await.unwrap();
@@ -586,6 +597,9 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, ISSUE_DEPENDENCY)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, AI).await.unwrap();
     PostgresStorage::undo_migration(&url, EMAIL).await.unwrap();
     PostgresStorage::undo_migration(&url, GITHUB).await.unwrap();
@@ -694,5 +708,50 @@ async fn dates_in_reverse_order_are_refused() {
         assert!(reversed.contains(constraint), "{reversed}");
     }
     pool.close().await;
+    drop_database(&url).await;
+}
+
+/// The release before D78 does not know the field: its entries are put
+/// aside when it is undone, and come back when it is migrated again.
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_the_dependencies_puts_their_history_aside() {
+    let Some((pool, url)) = fresh_database("undo_dependencies").await else {
+        return;
+    };
+    pool.close().await;
+    PostgresStorage::connect(&url).await.unwrap().close().await;
+    let fields = async || -> Vec<String> {
+        let pool = PgPool::connect(&url).await.unwrap();
+        let fields = sqlx::query_scalar(
+            "SELECT payload ->> 'field' FROM change_event
+             WHERE kind = 'IssueFieldChanged' ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        fields
+    };
+    let pool = PgPool::connect(&url).await.unwrap();
+    for field in ["blocked_by", "title"] {
+        sqlx::query(
+            "INSERT INTO change_event (id, kind, payload, occurred_at, created_at, updated_at)
+             VALUES (CASE $1 WHEN 'title' THEN '0193a9a0-0000-7000-8000-0000000000e2'::uuid
+                             ELSE '0193a9a0-0000-7000-8000-0000000000e1'::uuid END,
+                     'IssueFieldChanged', jsonb_build_object('field', $1::text), now(), now(), now())",
+        )
+        .bind(field)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    pool.close().await;
+
+    PostgresStorage::undo_migration(&url, ISSUE_DEPENDENCY)
+        .await
+        .unwrap();
+    assert_eq!(fields().await, ["title"]);
+    PostgresStorage::connect(&url).await.unwrap().close().await;
+    assert_eq!(fields().await, ["blocked_by", "title"]);
     drop_database(&url).await;
 }

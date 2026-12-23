@@ -79,6 +79,8 @@ pub struct Issue {
     pub start_date: Option<String>,
     pub due_date: Option<String>,
     pub sprint: Option<Id>,
+    /// The issues that must be done before it (E4-9).
+    pub blocked_by: Vec<Id>,
     pub revision: u64,
     pub created_at: String,
     pub updated_at: String,

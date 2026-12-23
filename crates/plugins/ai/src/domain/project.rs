@@ -46,6 +46,8 @@ pub struct Issue {
     pub due_date: Option<String>,
     /// The name of its sprint, if it is planned or active.
     pub sprint: Option<String>,
+    /// The numbers of the issues that must be done before it (E4-9).
+    pub blocked_by: Vec<u32>,
     /// RFC 3339, in UTC.
     pub updated_at: String,
 }

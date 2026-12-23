@@ -31,6 +31,12 @@ Característica: Preguntar a la IA sobre el proyecto
     Y el modelo leyó "Publicar la página"
     Y se usó el modelo "balanced" con la clave "sk-buena"
 
+  @E14-4 @E4-9
+  Escenario: Sabe qué tareas esperan a otras
+    Dado que a la tarea 1 la bloquea la tarea 2
+    Cuando "luis" pregunta "¿Qué va primero?"
+    Entonces el modelo leyó "blocked by: APP-2"
+
   @E14-4
   Escenario: Quien no ve el proyecto no pregunta sobre él
     Cuando "eva" pregunta "¿Cómo vamos?"

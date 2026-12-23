@@ -136,6 +136,7 @@ impl Tool {
                     "start_date": { "type": ["string", "null"], "description": "YYYY-MM-DD" },
                     "due_date": { "type": ["string", "null"], "description": "YYYY-MM-DD" },
                     "sprint": { "type": ["string", "null"], "description": "The name of a planned or active sprint, or null for the backlog" },
+                    "blocked_by": { "type": "array", "items": { "type": "string" }, "description": "The keys of all the issues that must be done before it; an empty list for none" },
                 }),
                 &["issue"],
             ),
@@ -252,6 +253,12 @@ fn brief(project: &Project, issues: &[Issue], issue: &Issue) -> Value {
         .sprint
         .and_then(|id| project.sprints.iter().find(|sprint| sprint.id == id))
         .map(|sprint| sprint.name.as_str());
+    let blocked_by: Vec<_> = issue
+        .blocked_by
+        .iter()
+        .filter_map(|id| issues.iter().find(|other| other.id == *id))
+        .map(|blocker| key(project, blocker.number))
+        .collect();
     json!({
         "key": key(project, issue.number),
         "type": issue.issue_type,
@@ -266,6 +273,7 @@ fn brief(project: &Project, issues: &[Issue], issue: &Issue) -> Value {
         "start_date": issue.start_date,
         "due_date": issue.due_date,
         "sprint": sprint,
+        "blocked_by": blocked_by,
         "updated_at": issue.updated_at,
     })
 }
@@ -436,11 +444,11 @@ where
     }
 
     /// Another issue of the project, named by its key.
-    fn parent(project: &Project, issues: &[Issue], text: &str) -> Result<Id, CoreError> {
+    fn other(project: &Project, issues: &[Issue], text: &str) -> Result<Id, CoreError> {
         let (of, number) = split_key(text)?;
         let mut issues = issues.iter();
         match issues.find(|issue| same(of, &project.key) && issue.number == number) {
-            Some(parent) => Ok(parent.id),
+            Some(other) => Ok(other.id),
             None => refused(format!("There is no issue {text} in {}.", project.key)),
         }
     }
@@ -464,10 +472,16 @@ where
             .filter(|other| other.parent == Some(issue.id))
             .map(|child| brief(&project, &issues, child))
             .collect();
+        let blocks: Vec<_> = issues
+            .iter()
+            .filter(|other| other.blocked_by.contains(&issue.id))
+            .map(|other| key(&project, other.number))
+            .collect();
         let mut shown = brief(&project, &issues, &issue);
         if let Some(shown) = shown.as_object_mut() {
             shown.insert("description".to_owned(), json!(issue.description));
             shown.insert("created_at".to_owned(), json!(issue.created_at));
+            shown.insert("blocks".to_owned(), json!(blocks));
             shown.insert("children".to_owned(), json!(children));
             shown.insert("comments".to_owned(), json!(latest));
             shown.insert("comments_in_total".to_owned(), json!(comments.len()));
@@ -486,7 +500,7 @@ where
             None => None,
             Some(parent) => {
                 issues = self.core.issues(self.caller, &project).await?;
-                Some(Self::parent(&project, &issues, &parent)?)
+                Some(Self::other(&project, &issues, &parent)?)
             }
         };
         let new = NewIssue {
@@ -512,7 +526,7 @@ where
         }
         if let Some(parent) = arguments.clearable_text("parent")? {
             issue.parent = parent
-                .map(|parent| Self::parent(&project, &issues, &parent))
+                .map(|parent| Self::other(&project, &issues, &parent))
                 .transpose()?;
         }
         if let Some(assignee) = arguments.clearable_text("assignee")? {
@@ -539,6 +553,12 @@ where
             issue.sprint = sprint
                 .map(|name| sprint_named(&project, &name).map(|sprint| sprint.id))
                 .transpose()?;
+        }
+        if let Some(blockers) = arguments.texts("blocked_by")? {
+            issue.blocked_by = blockers
+                .iter()
+                .map(|blocker| Self::other(&project, &issues, blocker))
+                .collect::<Result<_, _>>()?;
         }
         let edited = self.core.edit(self.caller, &project, issue).await?;
         Ok(brief(&project, &issues, &edited))

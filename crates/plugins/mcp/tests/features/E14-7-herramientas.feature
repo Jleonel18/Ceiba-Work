@@ -61,6 +61,15 @@ Característica: Las herramientas del asistente
     Entonces la tarea 2 no está asignada
     Y la tarea 2 tiene la prioridad "high"
 
+  @E4-9
+  Escenario: Dice qué tareas hay que terminar antes, y las dos lo cuentan
+    Cuando el asistente usa "edit_issue" con {"issue": "TIE-2", "blocked_by": ["tie-1"]}
+    Entonces a la tarea 2 la bloquea la tarea 1
+    Cuando el asistente usa "view_issue" con {"issue": "TIE-2"}
+    Entonces la respuesta contiene '"blocked_by":["TIE-1"]'
+    Cuando el asistente usa "view_issue" con {"issue": "TIE-1"}
+    Entonces la respuesta contiene '"blocks":["TIE-2"]'
+
   Escenario: Pasa una tarea a otro estado por su nombre
     Cuando el asistente usa "move_issue" con {"issue": "TIE-1", "status": "hecho"}
     Entonces la tarea 1 está en "Hecho"
@@ -83,6 +92,7 @@ Característica: Las herramientas del asistente
       | move_issue       | {"issue": "TIE-1", "status": "Pausa"}      | Por hacer, En curso, Hecho     |
       | edit_issue       | {"issue": "TIE-1", "assignee": "marta"}    | ana, luis                      |
       | edit_issue       | {"issue": "TIE-1", "asignee": "luis"}      | asignee is not a field         |
+      | edit_issue       | {"issue": "TIE-1", "blocked_by": ["TIE-9"]} | There is no issue TIE-9   |
       | edit_issue       | {"issue": "TIE-1"}                         | Nothing to change              |
       | edit_issue       | {"issue": "TIE-1", "title": null}          | title must be text             |
       | create_issue     | {"project": "TIE", "title": ""}            | rechazado por Ceiba            |
