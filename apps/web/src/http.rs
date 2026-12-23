@@ -1704,7 +1704,7 @@ impl Gateway for HttpGateway {
             project_path(organization, project, "/issues"),
             issue.0
         );
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "revision": edit.revision,
             "title": edit.title,
             "description": edit.description,
@@ -1717,6 +1717,14 @@ impl Gateway for HttpGateway {
             "due_date": edit.due_date,
             "sprint_id": edit.sprint,
         });
+        // Without the field, what blocks it stays as it is (D78).
+        if let Some(blockers) = &edit.blocked_by {
+            body["blocked_by"] = blockers
+                .iter()
+                .map(|blocker| blocker.0.as_str())
+                .collect::<Vec<_>>()
+                .into();
+        }
         fetch("PUT", &path, Some(body.to_string()), |text| {
             read::<IssueBody>(&text)?.issue()
         })
@@ -2279,6 +2287,9 @@ struct IssueBody {
     /// E6-2, D55: absent from an older server is no sprint.
     #[serde(default)]
     sprint_id: Option<String>,
+    /// E4-9, D78: absent from an older server is none.
+    #[serde(default)]
+    blocked_by: Vec<String>,
     revision: u64,
     rank: String,
 }
@@ -2298,6 +2309,9 @@ impl IssueBody {
             .as_deref()
             .map(|word| Priority::parse(word).ok_or_else(unreadable))
             .transpose()?;
+        // Sorted, so that the form tells whether they changed.
+        let mut blocked_by: Vec<IssueId> = self.blocked_by.into_iter().map(IssueId).collect();
+        blocked_by.sort_unstable();
         Ok(BoardIssue {
             id: IssueId(self.issue_id),
             key: self.key,
@@ -2314,6 +2328,7 @@ impl IssueBody {
             start_date: self.start_date,
             due_date: self.due_date,
             sprint: self.sprint_id,
+            blocked_by,
             revision: self.revision,
             rank: self.rank,
         })

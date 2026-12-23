@@ -159,6 +159,19 @@ pub struct TimelineRow {
     pub open: bool,
     /// None while its column is not read.
     pub group: Option<StatusGroup>,
+    /// The keys of the issues it waits for that end after it starts (E4-9,
+    /// D78): only by days somebody wrote on both.
+    pub too_soon: Vec<String>,
+}
+
+/// An issue that must be done before another (E4-9, D78), both with a bar
+/// on a row that is shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimelineLink {
+    pub blocker: IssueId,
+    pub blocked: IssueId,
+    /// The blocked one starts before the blocker ends.
+    pub clashes: bool,
 }
 
 /// New dates of an issue on their way to the server.
@@ -377,6 +390,40 @@ impl<'a> Plan<'a> {
                 .all(|child| self.hidden(child))
     }
 
+    /// Whether `issue` starts before `blocker`, still to be done, ends. The
+    /// days of a sprint or of the children are of many issues, and say
+    /// nothing of the order of two of them.
+    fn clashes(&self, blocker: &BoardIssue, issue: &BoardIssue) -> bool {
+        let own = |issue| self.bar(issue).filter(|bar| bar.source == BarSource::Own);
+        match (own(blocker), own(issue)) {
+            (Some(blocker), Some(blocked)) => blocked.start < blocker.end,
+            _ => false,
+        }
+    }
+
+    /// From the rows, from top to bottom.
+    pub(crate) fn links(&self) -> Vec<TimelineLink> {
+        let rows = self.rows();
+        let barred: HashMap<&IssueId, &TimelineRow> = rows
+            .iter()
+            .filter(|row| row.bar.is_some())
+            .map(|row| (&row.issue.id, row))
+            .collect();
+        let mut links = Vec::new();
+        for row in rows.iter().filter(|row| row.bar.is_some()) {
+            for blocker in &row.issue.blocked_by {
+                if let Some(blocker) = barred.get(blocker) {
+                    links.push(TimelineLink {
+                        blocker: blocker.issue.id.clone(),
+                        blocked: row.issue.id.clone(),
+                        clashes: row.too_soon.contains(&blocker.issue.key),
+                    });
+                }
+            }
+        }
+        links
+    }
+
     pub(crate) fn rows(&self) -> Vec<TimelineRow> {
         let mut rows = Vec::new();
         self.add_rows(&self.roots, 0, &mut rows);
@@ -393,6 +440,13 @@ impl<'a> Plan<'a> {
                 progress: self.progress(issue),
                 open,
                 group: self.group(issue),
+                too_soon: self
+                    .board
+                    .waits_for(issue)
+                    .into_iter()
+                    .filter(|blocker| self.clashes(blocker, issue))
+                    .map(|blocker| blocker.key.clone())
+                    .collect(),
             });
             if open {
                 self.add_rows(self.children_of(issue), level + 1, rows);

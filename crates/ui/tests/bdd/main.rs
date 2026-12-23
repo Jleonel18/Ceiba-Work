@@ -12,6 +12,7 @@ mod assistant;
 mod backlog;
 mod board;
 mod comments;
+mod dependencies;
 mod details;
 mod drag;
 mod email;

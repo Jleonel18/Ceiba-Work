@@ -251,6 +251,9 @@ pub enum Msg {
     IssueDueDateTyped(String),
     /// The sprint chosen in the edit form (E6-2, D55); none is the backlog.
     IssueSprintChosen(Option<String>),
+    /// An issue added to the ones that must be done before (E4-9, D78).
+    IssueBlockerAdded(IssueId),
+    IssueBlockerRemoved(IssueId),
     IssueEditSubmitted,
     /// A status chosen in the selector of the panel (E4-3).
     IssueStatusChosen(StatusId),
@@ -1164,6 +1167,16 @@ impl App {
             }),
             Msg::IssueSprintChosen(sprint) => self.edit_issue_form(|form| {
                 form.sprint = sprint;
+                form.error = None;
+            }),
+            Msg::IssueBlockerAdded(blocker) => self.edit_issue_form(|form| {
+                if let Err(at) = form.blocked_by.binary_search(&blocker) {
+                    form.blocked_by.insert(at, blocker);
+                }
+                form.error = None;
+            }),
+            Msg::IssueBlockerRemoved(blocker) => self.edit_issue_form(|form| {
+                form.blocked_by.retain(|known| *known != blocker);
                 form.error = None;
             }),
             Msg::BoardScopeChosen(scope) => {

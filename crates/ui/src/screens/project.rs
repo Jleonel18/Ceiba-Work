@@ -18,7 +18,7 @@ use crate::screens::organization::CopyTarget;
 use crate::screens::sprints::{
     SprintCloseConfirmation, SprintForm, SprintStartConfirmation, SprintStartNotice,
 };
-use crate::screens::timeline::{Day, Plan, Timeline, TimelineRow};
+use crate::screens::timeline::{Day, Plan, Timeline, TimelineLink, TimelineRow};
 
 /// A section of the backlog view (E6-4, D57): a sprint, active or planned,
 /// or the backlog, with its rows in order.
@@ -522,6 +522,11 @@ impl ProjectPage {
     /// The rows of the timeline, from top to bottom.
     pub fn timeline_rows(&self) -> Option<Vec<TimelineRow>> {
         self.plan().map(|plan| plan.rows())
+    }
+
+    /// What must be done before what, among the bars shown (E4-9, D78).
+    pub fn timeline_links(&self) -> Option<Vec<TimelineLink>> {
+        self.plan().map(|plan| plan.links())
     }
 
     /// The first and last day the timeline shows, if today is `today`.

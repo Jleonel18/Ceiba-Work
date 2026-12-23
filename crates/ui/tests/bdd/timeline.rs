@@ -239,6 +239,7 @@ fn keeps_the_rest(world: &mut UiWorld, key: String) {
         start_date: issue.start_date,
         due_date: issue.due_date,
         sprint: issue.sprint,
+        blocked_by: None,
     };
     assert_eq!(edit, expected);
 }

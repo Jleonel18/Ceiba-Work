@@ -1780,6 +1780,7 @@ impl Gateway for FakeServer {
                 start_date: None,
                 due_date: None,
                 sprint: None,
+                blocked_by: Vec::new(),
                 revision: 1,
                 rank: rank_after_last(&found.issues),
             };
@@ -1808,6 +1809,7 @@ impl Gateway for FakeServer {
             return Err(Self::code("not_allowed"));
         }
         let updated = self.with_project_id(project, |found| {
+            let known: Vec<IssueId> = found.issues.iter().map(|issue| issue.id.clone()).collect();
             let stored = found
                 .issues
                 .iter_mut()
@@ -1838,6 +1840,13 @@ impl Gateway for FakeServer {
             }
             let mut edited = stored.clone();
             edited.sprint = edit.sprint.clone();
+            // What must be done before, as the server checks it (D78).
+            if let Some(blockers) = &edit.blocked_by {
+                if blockers.iter().any(|blocker| !known.contains(blocker)) {
+                    return Err(Self::code("blocker_not_found"));
+                }
+                edited.blocked_by = blockers.clone();
+            }
             edited.title = edit.title.trim().to_owned();
             edited.description = edit.description.clone();
             edited.parent = edit.parent.clone();
