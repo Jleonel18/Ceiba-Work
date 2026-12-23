@@ -441,7 +441,8 @@ pub async fn run(config: ServerConfig) -> Result<(), ServerError> {
     }
     let storage = PostgresStorage::connect(config.database_url.expose())
         .await
-        .map_err(ServerError::Database)?;
+        .map_err(ServerError::Database)?
+        .with_plugins(config.plugins.clone());
     let listener = TcpListener::bind(config.listen)
         .await
         .map_err(|error| ServerError::Listen {

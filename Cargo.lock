@@ -769,6 +769,7 @@ dependencies = [
  "ceiba-issues",
  "ceiba-kernel",
  "ceiba-planning",
+ "ceiba-plugins",
  "ceiba-projects",
  "ceiba-security",
  "ceiba-smtp",

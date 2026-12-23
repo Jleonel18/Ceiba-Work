@@ -54,7 +54,7 @@ use ceiba_planning::application::{
 };
 use ceiba_planning::domain::SprintViolation;
 use ceiba_plugins::application::ports::StorageError as PluginsStorageError;
-use ceiba_plugins::application::{ChoosePluginsError, ViewPluginsError};
+use ceiba_plugins::application::{ChoosePluginsError, ErasePluginDataError, ViewPluginsError};
 use ceiba_plugins::domain::SelectionViolation;
 use ceiba_projects::application::ports::{
     CodeGenerationError, StorageError as ProjectsStorageError,
@@ -1115,8 +1115,19 @@ impl From<ChoosePluginsError> for ApiError {
     fn from(error: ChoosePluginsError) -> Self {
         match error {
             ChoosePluginsError::NotAllowed => Self::not_allowed(),
+            ChoosePluginsError::NotInstalled(_) => unprocessable("plugin_not_installed"),
             ChoosePluginsError::ChangedMeanwhile => changed_meanwhile(),
             ChoosePluginsError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ErasePluginDataError> for ApiError {
+    fn from(error: ErasePluginDataError) -> Self {
+        match error {
+            ErasePluginDataError::NotAllowed => Self::not_allowed(),
+            ErasePluginDataError::InUse => Self::new(StatusCode::CONFLICT, "plugin_in_use"),
+            ErasePluginDataError::Storage(error) => error.into(),
         }
     }
 }

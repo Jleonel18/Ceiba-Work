@@ -40,6 +40,7 @@ use ceiba_issues::testing::InMemoryIssueRepository;
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
 use ceiba_notifications::testing::InMemoryNotificationRepository;
 use ceiba_planning::testing::InMemorySprintRepository;
+use ceiba_plugins::domain::InstalledPlugins;
 use ceiba_plugins::testing::InMemoryPluginChoiceRepository;
 use ceiba_projects::application::ports::{
     CodeGenerationError, EventPublisher as ProjectEventPublisher, ProjectCodeGenerator,
@@ -559,6 +560,13 @@ pub struct TestPorts {
 
 impl Default for TestPorts {
     fn default() -> Self {
+        Self::with_plugins(InstalledPlugins::default())
+    }
+}
+
+impl TestPorts {
+    /// Those of an installation with only these plugins (E11-1).
+    pub fn with_plugins(installed: InstalledPlugins) -> Self {
         let accounts = FailingAccounts::default();
         let organizations = accounts.inner.organizations();
         let password_resets = accounts.inner.password_resets();
@@ -583,7 +591,7 @@ impl Default for TestPorts {
                 NewIds,
             ),
         };
-        let plugin_choices = InMemoryPluginChoiceRepository::new();
+        let plugin_choices = InMemoryPluginChoiceRepository::new().on(installed);
         let notifications = InMemoryNotificationRepository::new();
         let core = || TestCore {
             accounts: accounts.inner.clone(),
