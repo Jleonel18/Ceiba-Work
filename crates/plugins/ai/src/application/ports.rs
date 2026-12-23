@@ -5,7 +5,7 @@ use std::future::Future;
 use ceiba_kernel::Id;
 
 use crate::domain::{
-    AccountId, AiConnected, AiDisconnected, ApiKey, Comment, Connection, ModelTier, OrganizationId,
+    AccountId, AiConnected, AiDisconnected, ApiKey, Comment, Connection, Model, OrganizationId,
     Project, ProjectId, Reply, SealedKey, Turn,
 };
 
@@ -135,24 +135,24 @@ pub enum ProviderError {
     Unavailable(String),
 }
 
-/// A provider of artificial intelligence (D13). Today, one with the key of
-/// each organization; the service of Ceiba will be another (E14-6).
+/// The providers of artificial intelligence (D13), each with the key of the
+/// organization that chose it (E14-8).
 pub trait AiProvider {
-    /// The name of its model of that tier, for people.
-    fn model_name(&self, tier: ModelTier) -> &'static str;
+    /// The name of that model today, for people.
+    fn model_name(&self, model: Model) -> &'static str;
 
     /// Whether that model answers with that key: it asks it the least there
     /// is, which costs next to nothing.
     fn check(
         &self,
         key: &ApiKey,
-        tier: ModelTier,
+        model: Model,
     ) -> impl Future<Output = Result<(), ProviderError>> + Send;
 
     fn answer(
         &self,
         key: &ApiKey,
-        tier: ModelTier,
+        model: Model,
         prompt: &Prompt,
     ) -> impl Future<Output = Result<Reply, ProviderError>> + Send;
 }
@@ -186,8 +186,8 @@ pub trait ConnectionStore {
 
     /// Stores the connection, in the place of the one there was, and the
     /// event, in one transaction. If it `keeps_key`, only while that key is
-    /// still the one stored: `false`, and nothing stored, if meanwhile it
-    /// was deleted or replaced.
+    /// still the one stored, of that provider: `false`, and nothing stored,
+    /// if meanwhile it was deleted or replaced.
     fn connect(
         &self,
         event: &AiConnected,

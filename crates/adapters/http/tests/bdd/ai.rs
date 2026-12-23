@@ -1,8 +1,8 @@
-//! Steps of the AI plugin (E14-1, E14-2, E14-3, E14-4).
+//! Steps of the AI plugin (E14-1, E14-2, E14-3, E14-4, E14-8).
 
 use axum::http::Method;
 use ceiba_ai::application::ports::ProviderError;
-use ceiba_ai::domain::{Idea, IdeaKind, Reply};
+use ceiba_ai::domain::{Idea, IdeaKind, Provider, Reply};
 use cucumber::{given, then, when};
 use serde_json::{Value, json};
 
@@ -58,7 +58,7 @@ async fn has_read_details(world: &mut HttpWorld, text: String) {
 
 #[when(expr = "{string} conecta la IA con la clave {string} y el modelo {string}")]
 async fn connects(world: &mut HttpWorld, browser: String, key: String, model: String) {
-    let body = json!({ "key": key, "model": model });
+    let body = json!({ "provider": "claude", "key": key, "model": model });
     let path = path(world);
     world.last = Some(send_json(world, &browser, Method::PUT, path, body).await);
 }
@@ -66,8 +66,55 @@ async fn connects(world: &mut HttpWorld, browser: String, key: String, model: St
 #[when(expr = "{string} cambia el modelo de la IA a {string}")]
 async fn changes_model(world: &mut HttpWorld, browser: String, model: String) {
     let path = path(world);
-    let body = json!({ "model": model });
+    let body = json!({ "provider": "claude", "model": model });
     world.last = Some(send_json(world, &browser, Method::PUT, path, body).await);
+}
+
+#[given(expr = "que {string} acepta la clave de IA {string}")]
+async fn accepts_at(world: &mut HttpWorld, provider: String, key: String) {
+    let provider = Provider::from_id(&provider).unwrap();
+    world.ports.ai_provider.accepts_at(provider, &key);
+}
+
+#[when(expr = "{string} conecta la IA de {string} con la clave {string} y el modelo {string}")]
+async fn connects_with(
+    world: &mut HttpWorld,
+    browser: String,
+    provider: String,
+    key: String,
+    model: String,
+) {
+    let body = json!({ "provider": provider, "key": key, "model": model });
+    let path = path(world);
+    world.last = Some(send_json(world, &browser, Method::PUT, path, body).await);
+}
+
+#[when(expr = "{string} cambia la IA a {string} sin escribir otra clave")]
+async fn changes_provider(world: &mut HttpWorld, browser: String, provider: String) {
+    let body = json!({ "provider": provider, "model": "best" });
+    let path = path(world);
+    world.last = Some(send_json(world, &browser, Method::PUT, path, body).await);
+}
+
+#[then(expr = "la respuesta dice que contesta {string} con el modelo {string}")]
+async fn provider_is(world: &mut HttpWorld, provider: String, model: String) {
+    let answer = last_json(world);
+    assert_eq!(answer["provider"], json!(provider));
+    assert_eq!(answer["model"], json!(model));
+}
+
+#[then(expr = "la respuesta ofrece los proveedores {string}")]
+async fn providers_are(world: &mut HttpWorld, expected: String) {
+    let answer = last_json(world);
+    let offered = answer["providers"].as_array().unwrap();
+    let ids: Vec<_> = offered
+        .iter()
+        .map(|provider| provider["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.join(", "), expected);
+    for provider in offered {
+        assert_eq!(provider["models"].as_array().unwrap().len(), 3);
+    }
 }
 
 #[when(expr = "{string} desconecta la IA")]
@@ -111,7 +158,7 @@ async fn model_is(world: &mut HttpWorld, model: String) {
     assert_eq!(answer["on"], json!(true));
     assert_eq!(answer["model"], json!(model));
     assert_eq!(
-        answer["models"][0],
+        answer["providers"][0]["models"][0],
         json!({ "id": "best", "name": "Fake Best" })
     );
 }

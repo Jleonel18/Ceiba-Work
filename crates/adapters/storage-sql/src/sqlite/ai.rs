@@ -8,6 +8,9 @@ use crate::ai_row::connection_from_columns;
 use crate::error::ai_storage_error;
 use crate::event_row::{ai_connected_event_row, ai_disconnected_event_row};
 
+/// The key, the provider, the model, who connected it and when.
+type StoredConnection = (String, String, String, String, String);
+
 /// The provider of artificial intelligence of each organization, in the
 /// `ai_connection` table of a SQLite database, and its events in
 /// `change_event` (E14-2).
@@ -24,20 +27,27 @@ impl SqliteAiConnectionStore {
 
 impl ConnectionStore for SqliteAiConnectionStore {
     async fn find(&self, organization: OrganizationId) -> Result<Option<Connection>, StorageError> {
-        let stored: Option<(String, String, String, String)> = sqlx::query_as(
-            "SELECT api_key, model, connected_by, connected_at FROM ai_connection
+        let stored: Option<StoredConnection> = sqlx::query_as(
+            "SELECT api_key, provider, model, connected_by, connected_at FROM ai_connection
              WHERE organization_id = ?1",
         )
         .bind(organization.as_id().to_string())
         .fetch_optional(&self.pool)
         .await
         .map_err(ai_storage_error)?;
-        let Some((key, model, connected_by, connected_at)) = stored else {
+        let Some((key, provider, model, connected_by, connected_at)) = stored else {
             return Ok(None);
         };
         let connected_at =
             timestamp_from_text(&connected_at).map_err(|error| ai_storage_error(error.message))?;
-        connection_from_columns(organization, key, &model, &connected_by, connected_at).map(Some)
+        connection_from_columns(
+            organization,
+            key,
+            (&provider, &model),
+            &connected_by,
+            connected_at,
+        )
+        .map(Some)
     }
 
     async fn connect(&self, event: &AiConnected, keeps_key: bool) -> Result<bool, StorageError> {
@@ -47,20 +57,23 @@ impl ConnectionStore for SqliteAiConnectionStore {
         // Each one is a single sentence, so two at once do not mix.
         let statement = if keeps_key {
             "UPDATE ai_connection SET model = ?3, connected_by = ?4, connected_at = ?5
-             WHERE organization_id = ?1 AND api_key = ?2"
+             WHERE organization_id = ?1 AND api_key = ?2 AND provider = ?6"
         } else {
-            "INSERT INTO ai_connection (organization_id, api_key, model, connected_by, connected_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO ai_connection (organization_id, api_key, model, connected_by, connected_at,
+                                        provider)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (organization_id) DO UPDATE
-             SET api_key = excluded.api_key, model = excluded.model,
+             SET api_key = excluded.api_key, provider = excluded.provider,
+                 model = excluded.model,
                  connected_by = excluded.connected_by, connected_at = excluded.connected_at"
         };
         let stored = sqlx::query(statement)
             .bind(new.organization_id.as_id().to_string())
             .bind(new.key.as_str())
-            .bind(new.model.id())
+            .bind(new.model.tier.id())
             .bind(new.connected_by.as_id().to_string())
             .bind(timestamp_to_text(new.connected_at))
+            .bind(new.model.provider.id())
             .execute(&mut *transaction)
             .await
             .map_err(ai_storage_error)?;

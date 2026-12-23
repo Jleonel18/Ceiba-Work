@@ -15,7 +15,7 @@ members = [
     "crates/plugins/github",
     "crates/plugins/mcp",
     "crates/plugins/notifications",
-    "crates/adapters/claude-api",
+    "crates/adapters/ai-providers",
     "crates/adapters/github-api",
     "crates/adapters/http",
     "crates/adapters/security",
@@ -63,7 +63,7 @@ tauri-build = "2.8.0"
 tauri-plugin-dialog = "2.9.0"
 sys-locale = "0.3"
 ceiba-ai = { path = "crates/plugins/ai" }
-ceiba-claude-api = { path = "crates/adapters/claude-api" }
+ceiba-ai-providers = { path = "crates/adapters/ai-providers" }
 ceiba-email = { path = "crates/plugins/email" }
 ceiba-github = { path = "crates/plugins/github" }
 ceiba-github-api = { path = "crates/adapters/github-api" }

@@ -4,7 +4,7 @@ use super::ports::{
     AiProvider, ConnectionStore, Core, KeyVault, ProviderError, Standing, StorageError, VaultError,
 };
 use crate::domain::{
-    AccountId, AiConnected, AiDisconnected, ApiKey, Connection, ModelTier, OrganizationId,
+    AccountId, AiConnected, AiDisconnected, ApiKey, Connection, Model, OrganizationId,
 };
 
 /// What the key of that organization is sealed for: it does not open in the
@@ -34,7 +34,7 @@ impl From<StorageError> for ConnectError {
 }
 
 /// Connects an organization with the provider (E14-2). Connecting it again
-/// changes the key, the model or both.
+/// changes the provider, the key or the model.
 pub struct ConnectAi<'a, S, K, P, V, C, G> {
     pub connections: &'a S,
     pub core: &'a K,
@@ -53,13 +53,14 @@ where
     C: Clock,
     G: IdGenerator,
 {
-    /// Without a `key`, the one already stored stays.
+    /// Without a `key`, the one already stored stays: it only works for the
+    /// provider it is of, and goes to no other (E14-8).
     pub async fn execute(
         &self,
         actor: AccountId,
         organization: OrganizationId,
         key: Option<&str>,
-        model: ModelTier,
+        model: Model,
     ) -> Result<Connection, ConnectError> {
         if self.core.standing(actor, organization).await? != Standing::Configures {
             return Err(ConnectError::NotAllowed);
@@ -75,7 +76,9 @@ where
             Some(text) => (ApiKey::new(text).ok_or(ConnectError::InvalidKey)?, None),
             None => {
                 let stored = self.connections.find(organization).await?;
-                let stored = stored.ok_or(ConnectError::InvalidKey)?;
+                let stored = stored
+                    .filter(|stored| stored.model.provider == model.provider)
+                    .ok_or(ConnectError::InvalidKey)?;
                 let key = self.vault.open(&stored.key, &purpose);
                 let key = key.map_err(|_| ConnectError::KeyUnreadable)?;
                 (key, Some(stored.key))

@@ -36,7 +36,10 @@ impl ConnectionStore for InMemoryConnectionStore {
         let mut state = self.state();
         let connection = event.connection.clone();
         let known = state.connections.get(&connection.organization_id);
-        if keeps_key && known.is_none_or(|known| known.key != connection.key) {
+        let kept = known.is_some_and(|known| {
+            known.key == connection.key && known.model.provider == connection.model.provider
+        });
+        if keeps_key && !kept {
             return Ok(false);
         }
         state

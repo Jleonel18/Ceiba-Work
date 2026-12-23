@@ -1,100 +1,35 @@
-//! The adapter against a server that speaks like the API.
+//! Claude, against a server that speaks like its API.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::io::{Read, Write};
+mod common;
+
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ceiba_ai::application::ports::{AiProvider, Prompt, ProviderError};
-use ceiba_ai::domain::{ApiKey, Idea, IdeaKind, ModelTier, Reply, Turn};
-use ceiba_claude_api::{ClaudeApi, InvalidApi};
+use ceiba_ai::application::ports::{AiProvider, ProviderError};
+use ceiba_ai::domain::{ApiKey, Idea, IdeaKind, Model, ModelTier, Provider, Reply};
+use ceiba_ai_providers::{AiProviders, InvalidApi};
+use common::{key, prompt, server};
 use serde_json::{Value, json};
 
-/// Gives the answers in order, and keeps what it was sent: the head and the
-/// body of each request.
-struct Server {
-    api: ClaudeApi,
-    asked: Arc<Mutex<Vec<(String, String)>>>,
+/// The API at that address, and its three models.
+fn api(address: &str) -> AiProviders {
+    let api = AiProviders::default();
+    api.with(Provider::Claude, address).unwrap()
 }
 
-fn server(answers: Vec<(u16, Value)>) -> Server {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    let asked = Arc::new(Mutex::new(Vec::new()));
-    let kept = Arc::clone(&asked);
-    std::thread::spawn(move || {
-        for (status, answer) in answers {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut bytes = Vec::new();
-            let (head, length) = loop {
-                let mut piece = [0; 4096];
-                let read = stream.read(&mut piece).unwrap();
-                bytes.extend_from_slice(&piece[..read]);
-                let end = bytes.windows(4).position(|four| four == b"\r\n\r\n");
-                if let Some(end) = end {
-                    let head = String::from_utf8(bytes.drain(..end + 4).collect()).unwrap();
-                    let head = head.to_lowercase();
-                    let length = head
-                        .lines()
-                        .find_map(|line| line.strip_prefix("content-length: "))
-                        .map_or(0, |length| length.parse().unwrap());
-                    break (head, length);
-                }
-            };
-            while bytes.len() < length {
-                let mut piece = [0; 4096];
-                let read = stream.read(&mut piece).unwrap();
-                bytes.extend_from_slice(&piece[..read]);
-            }
-            let body = String::from_utf8(bytes).unwrap();
-            kept.lock().unwrap().push((head, body));
-            let wait = answer["retry_after"].as_u64();
-            let wait = wait.map_or_else(String::new, |wait| format!("retry-after: {wait}\r\n"));
-            let answer = answer.to_string();
-            write!(
-                stream,
-                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\n\
-                 content-length: {}\r\nconnection: close\r\n{wait}\
-                 location: https://elsewhere.example/\r\n\r\n{answer}",
-                answer.len()
-            )
-            .unwrap();
-        }
-    });
-    Server {
-        api: ClaudeApi::at(&address).unwrap(),
-        asked,
+const fn claude(tier: ModelTier) -> Model {
+    Model {
+        provider: Provider::Claude,
+        tier,
     }
 }
 
-impl Server {
-    fn asked(&self) -> Vec<(String, String)> {
-        self.asked.lock().unwrap().clone()
-    }
-}
-
-fn key() -> ApiKey {
-    ApiKey::new("sk-ant-secret").unwrap()
-}
-
-fn prompt() -> Prompt {
-    let idea = Idea::new(IdeaKind::Story, "Entrar", "Con correo").unwrap();
-    Prompt {
-        instructions: "Be brief.",
-        project: "Project APP\n".to_owned(),
-        before: vec![
-            Turn::Person("Dame ideas".to_owned()),
-            Turn::Assistant(Reply {
-                text: "Una:".to_owned(),
-                ideas: vec![idea],
-            }),
-        ],
-        details: "Now it is today.\n".to_owned(),
-        question: "¿Otra?".to_owned(),
-    }
-}
+const BEST: Model = claude(ModelTier::Best);
+const BALANCED: Model = claude(ModelTier::Balanced);
+const FAST: Model = claude(ModelTier::Fast);
 
 fn message(stop: &str, text: &str) -> Value {
     json!({
@@ -125,7 +60,7 @@ async fn it_asks_with_the_key_and_reads_the_answer_and_the_ideas() {
         ],
     });
     let server = server(vec![(200, message("end_turn", &written.to_string()))]);
-    let reply = server.api.answer(&key(), ModelTier::Best, &prompt()).await;
+    let reply = api(&server.address).answer(&key(), BEST, &prompt()).await;
     let expected = Reply {
         text: "Otra:".to_owned(),
         ideas: vec![Idea::new(IdeaKind::Bug, "El icono se corta", "Así.").unwrap()],
@@ -136,7 +71,7 @@ async fn it_asks_with_the_key_and_reads_the_answer_and_the_ideas() {
     let (head, body) = &asked[0];
     assert!(head.starts_with("post /v1/messages"), "{head}");
     assert!(
-        head.contains("authorization: bearer sk-ant-secret\r\n"),
+        head.contains("authorization: bearer sk-secret\r\n"),
         "{head}"
     );
     assert!(head.contains("server-side-fallback-2026-07-01"), "{head}");
@@ -160,7 +95,7 @@ async fn it_asks_with_the_key_and_reads_the_answer_and_the_ideas() {
 async fn the_fast_model_has_no_other_to_fall_back_to() {
     let written = r#"{"text":"Sí.","ideas":[]}"#;
     let server = server(vec![(200, message("end_turn", written))]);
-    let reply = server.api.answer(&key(), ModelTier::Fast, &prompt()).await;
+    let reply = api(&server.address).answer(&key(), FAST, &prompt()).await;
     assert_eq!(reply.unwrap().text, "Sí.");
     let (head, body) = &server.asked()[0];
     assert!(!head.contains("fallback"));
@@ -176,7 +111,7 @@ async fn an_answer_without_its_shape_is_asked_once_more() {
         (200, message("schema_enforcement_failed", r#"{"text":"#)),
         (200, message("end_turn", written)),
     ]);
-    let reply = server.api.answer(&key(), ModelTier::Best, &prompt()).await;
+    let reply = api(&server.address).answer(&key(), BEST, &prompt()).await;
     assert_eq!(reply.unwrap().text, "Sí.");
     assert_eq!(server.asked().len(), 2);
 }
@@ -201,7 +136,7 @@ async fn it_tells_why_there_is_no_answer() {
         ),
     ] {
         let server = server(vec![(status, answer)]);
-        let reply = server.api.answer(&key(), ModelTier::Best, &prompt()).await;
+        let reply = api(&server.address).answer(&key(), BEST, &prompt()).await;
         assert_eq!(reply, expected, "{status}");
     }
 }
@@ -215,7 +150,7 @@ async fn a_failure_is_told_without_what_was_sent() {
         (200, json!("Entrar")),
     ] {
         let server = server(vec![(status, answer)]);
-        let reply = server.api.answer(&key(), ModelTier::Best, &prompt()).await;
+        let reply = api(&server.address).answer(&key(), BEST, &prompt()).await;
         // Only a bad request will never be accepted.
         let detail = match reply {
             Err(ProviderError::Rejected(detail)) if status == 400 => detail,
@@ -231,7 +166,7 @@ async fn a_failure_is_told_without_what_was_sent() {
 async fn too_many_questions_are_tried_once_more_and_told() {
     let busy = || (429, error("rate_limit_error", "slow down"));
     let server = server(vec![busy(), busy()]);
-    let reply = server.api.answer(&key(), ModelTier::Best, &prompt()).await;
+    let reply = api(&server.address).answer(&key(), BEST, &prompt()).await;
     assert_eq!(reply, Err(ProviderError::RateLimited));
 }
 
@@ -242,7 +177,8 @@ async fn it_does_not_wait_longer_than_an_answer_may_take() {
     let server = server(vec![(429, busy)]);
     let key = key();
     let prompt = prompt();
-    let asked = server.api.answer(&key, ModelTier::Best, &prompt);
+    let api = api(&server.address);
+    let asked = api.answer(&key, BEST, &prompt);
     let reply = tokio::time::timeout(Duration::from_secs(10), asked).await;
     assert_eq!(reply, Ok(Err(ProviderError::RateLimited)));
 }
@@ -254,11 +190,11 @@ async fn the_key_is_checked_with_the_least_question() {
         (401, error("authentication_error", "invalid x-api-key")),
         (400, error("invalid_request_error", "data retention")),
     ]);
-    let checked = server.api.check(&key(), ModelTier::Balanced).await;
+    let checked = api(&server.address).check(&key(), BALANCED).await;
     assert_eq!(checked, Ok(()));
-    let checked = server.api.check(&key(), ModelTier::Balanced).await;
+    let checked = api(&server.address).check(&key(), BALANCED).await;
     assert_eq!(checked, Err(ProviderError::KeyRefused));
-    let checked = server.api.check(&key(), ModelTier::Best).await;
+    let checked = api(&server.address).check(&key(), BEST).await;
     assert!(matches!(checked, Err(ProviderError::Rejected(_))));
     let (head, body) = &server.asked()[0];
     assert!(head.starts_with("post /v1/messages"));
@@ -272,7 +208,7 @@ type Open = Arc<Mutex<Option<Vec<TcpStream>>>>;
 
 /// Accepts every question and answers none, until its connections are
 /// taken away.
-fn silent() -> (ClaudeApi, Open) {
+fn silent() -> (AiProviders, Open) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     let open: Open = Arc::new(Mutex::new(Some(Vec::new())));
@@ -284,7 +220,7 @@ fn silent() -> (ClaudeApi, Open) {
             }
         }
     });
-    (ClaudeApi::at(&address).unwrap(), open)
+    (api(&address), open)
 }
 
 #[tokio::test]
@@ -293,7 +229,7 @@ async fn one_key_does_not_take_the_places_of_the_others() {
     let count = || open.lock().unwrap().as_ref().unwrap().len();
     let ask = |key: ApiKey| {
         let api = api.clone();
-        tokio::spawn(async move { api.answer(&key, ModelTier::Best, &prompt()).await })
+        tokio::spawn(async move { api.answer(&key, BEST, &prompt()).await })
     };
     let asked: Vec<_> = (0..40).map(|_| ask(key())).collect();
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -315,15 +251,16 @@ async fn one_key_does_not_take_the_places_of_the_others() {
 
 #[tokio::test]
 async fn nobody_there_is_not_a_refused_key() {
-    let api = ClaudeApi::at("http://127.0.0.1:1").unwrap();
-    let checked = api.check(&key(), ModelTier::Best).await;
+    let api = api("http://127.0.0.1:1");
+    let checked = api.check(&key(), BEST).await;
     assert!(matches!(checked, Err(ProviderError::Unavailable(_))));
 }
 
 #[test]
 fn only_an_address_is_an_api() {
     for address in ["", "api.anthropic.com", "ftp://a.example", "https://a?b=c"] {
-        assert_eq!(ClaudeApi::at(address).err(), Some(InvalidApi), "{address}");
+        let api = AiProviders::default().with(Provider::Claude, address);
+        assert_eq!(api.err(), Some(InvalidApi), "{address}");
     }
-    assert!(ClaudeApi::at("https://gateway.example/claude/").is_ok());
+    api("https://gateway.example/claude/");
 }

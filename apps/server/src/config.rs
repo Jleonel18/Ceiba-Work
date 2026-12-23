@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use axum::http::HeaderName;
-use ceiba_claude_api::ClaudeApi;
+use ceiba_ai_providers::{AiProviders, Provider};
 use ceiba_github_api::GitHubApi;
 use ceiba_http::MetricsToken;
 use ceiba_plugins::domain::{InstalledPlugins, Plugin};
@@ -114,7 +114,7 @@ pub struct ServerConfig {
     pub github: GitHubSettings,
     /// Where the AI plugin asks (E14, D76): `CEIBA_AI_API_URL`, for a
     /// gateway that speaks like the API of Claude.
-    pub ai: ClaudeApi,
+    pub ai: AiProviders,
     /// The email plugin (E15, D75). `None` without `CEIBA_SMTP_URL`: no
     /// email is sent.
     pub mail: Option<MailConfig>,
@@ -427,8 +427,10 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
     };
 
     let ai = match var(AI_API_URL) {
-        None => ClaudeApi::default(),
-        Some(value) => ClaudeApi::at(&value).map_err(|_| ConfigError::InvalidAiApiUrl(value))?,
+        None => AiProviders::default(),
+        Some(value) => AiProviders::default()
+            .with(Provider::Claude, &value)
+            .map_err(|_| ConfigError::InvalidAiApiUrl(value))?,
     };
 
     let mail = match var(SMTP_URL) {

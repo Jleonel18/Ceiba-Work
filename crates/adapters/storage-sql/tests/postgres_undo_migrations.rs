@@ -1,5 +1,5 @@
 //! Undoing migrations on PostgreSQL: each one with a script
-//! (`0042_project_plugin_off`, `0041_issue_dependency`, `0040_ai`, `0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
+//! (`0043_ai_provider`, `0042_project_plugin_off`, `0041_issue_dependency`, `0040_ai`, `0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
 //! `0033_ordered_dates`, `0032_local_account`, `0031_issue_closed_sprint`,
 //! `0030_issue_sprint`,
 //! `0029_issue_rank`, `0028_one_active_sprint`, `0027_sprints`,
@@ -44,8 +44,10 @@ const EMAIL: i64 = 39;
 const AI: i64 = 40;
 const ISSUE_DEPENDENCY: i64 = 41;
 const PROJECT_PLUGIN_OFF: i64 = 42;
+const AI_PROVIDER: i64 = 43;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 22] = [
+const UNDOABLE: [i64; 23] = [
+    AI_PROVIDER,
     PROJECT_PLUGIN_OFF,
     ISSUE_DEPENDENCY,
     AI,
@@ -292,7 +294,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
 
     // The current release migrates it again: the fields come back empty.
     PostgresStorage::connect(&url).await.unwrap().close().await;
-    assert_eq!(latest(&pool).await, PROJECT_PLUGIN_OFF);
+    assert_eq!(latest(&pool).await, AI_PROVIDER);
     let priority: Option<String> =
         sqlx::query_scalar("SELECT priority FROM issue WHERE id = $1::uuid")
             .bind(ISSUE)
@@ -322,9 +324,12 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         PostgresStorage::undo_migration(&url, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: PROJECT_PLUGIN_OFF
+            latest: AI_PROVIDER
         })
     );
+    PostgresStorage::undo_migration(&url, AI_PROVIDER)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, PROJECT_PLUGIN_OFF)
         .await
         .unwrap();
@@ -388,18 +393,21 @@ async fn nothing_is_undone_while_anything_uses_the_database() {
     // Any other connection, not only a server: here, a plain pool, as an
     // older server or a console would have.
     sqlx::query("SELECT 1").execute(&other).await.unwrap();
-    match PostgresStorage::undo_migration(&url, PROJECT_PLUGIN_OFF).await {
+    match PostgresStorage::undo_migration(&url, AI_PROVIDER).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     other.close().await;
     // A server connected to the database, as `ceiba-server` connects.
     let server = PostgresStorage::connect(&url).await.unwrap();
-    match PostgresStorage::undo_migration(&url, PROJECT_PLUGIN_OFF).await {
+    match PostgresStorage::undo_migration(&url, AI_PROVIDER).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     server.close().await;
+    PostgresStorage::undo_migration(&url, AI_PROVIDER)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, PROJECT_PLUGIN_OFF)
         .await
         .unwrap();
@@ -487,6 +495,9 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, AI_PROVIDER)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, PROJECT_PLUGIN_OFF)
         .await
         .unwrap();
@@ -608,6 +619,9 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, AI_PROVIDER)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, PROJECT_PLUGIN_OFF)
         .await
         .unwrap();
@@ -761,6 +775,9 @@ async fn undoing_the_dependencies_puts_their_history_aside() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, AI_PROVIDER)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, PROJECT_PLUGIN_OFF)
         .await
         .unwrap();
@@ -770,5 +787,61 @@ async fn undoing_the_dependencies_puts_their_history_aside() {
     assert_eq!(fields().await, ["title"]);
     PostgresStorage::connect(&url).await.unwrap().close().await;
     assert_eq!(fields().await, ["blocked_by", "title"]);
+    drop_database(&url).await;
+}
+
+/// The release before E14-8 only knows Claude: it must not show it the key
+/// of another provider.
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_the_providers_keeps_only_the_keys_of_claude() {
+    let Some((pool, url)) = fresh_database("undo_providers").await else {
+        return;
+    };
+    pool.close().await;
+    PostgresStorage::connect(&url).await.unwrap().close().await;
+    let pool = PgPool::connect(&url).await.unwrap();
+    sqlx::query(
+        "INSERT INTO account (id, username, password_hash, credential_version, active,
+                              created_at, updated_at)
+         VALUES ('0193a9a0-0000-7000-8000-0000000000a1', 'ana', 'x', 1, true, now(), now())",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (number, provider) in [(1, "claude"), (2, "deepseek")] {
+        let id = format!("0193a9a0-0000-7000-8000-0000000000b{number}");
+        sqlx::query(
+            "INSERT INTO organization (id, name, team_code, created_at, updated_at)
+             VALUES ($1::uuid, $2, $2, now(), now())",
+        )
+        .bind(&id)
+        .bind(provider)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO ai_connection
+                 (organization_id, api_key, provider, model, connected_by, connected_at)
+             VALUES ($1::uuid, $2, $2, 'best', '0193a9a0-0000-7000-8000-0000000000a1', now())",
+        )
+        .bind(&id)
+        .bind(provider)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    pool.close().await;
+
+    PostgresStorage::undo_migration(&url, AI_PROVIDER)
+        .await
+        .unwrap();
+    PostgresStorage::connect(&url).await.unwrap().close().await;
+    let pool = PgPool::connect(&url).await.unwrap();
+    let kept: Vec<(String, String)> = sqlx::query_as("SELECT api_key, provider FROM ai_connection")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, [("claude".to_owned(), "claude".to_owned())]);
+    pool.close().await;
     drop_database(&url).await;
 }

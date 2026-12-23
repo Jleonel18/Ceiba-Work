@@ -1,22 +1,19 @@
-//! Asks Claude what the AI plugin needs (E14, D76), with the official
-//! client of its API and the key of each organization.
+//! Claude, with the official client of its API (E14, D76).
 
-mod transport;
-
-use std::fmt;
 use std::time::Instant;
 
 use anthropic::error::{ApiErrorKind, ErrorCode};
 use anthropic::{ApiError, CallError, Client};
-use ceiba_ai::application::ports::{AiProvider, Prompt, ProviderError};
-use ceiba_ai::domain::{ApiKey, Idea, IdeaKind, MAX_TITLE_LENGTH, ModelTier, Reply, Turn};
+use ceiba_ai::application::ports::{Prompt, ProviderError};
+use ceiba_ai::domain::{ApiKey, ModelTier, Reply};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use transport::{Line, Transport};
+use crate::shape;
+use crate::transport::{self, Line, Transport};
 
 /// The API of Anthropic.
-pub const CLAUDE_API: &str = "https://api.anthropic.com";
+pub(crate) const ADDRESS: &str = "https://api.anthropic.com";
 
 /// What a model may write for one answer, with what it thinks before.
 const MAX_TOKENS: u32 = 16_000;
@@ -25,30 +22,11 @@ const MAX_TOKENS: u32 = 16_000;
 /// the API picks.
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 
-/// The address of an API cannot be one.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InvalidApi;
-
 /// The API of Claude, or a gateway that speaks like it.
 #[derive(Clone)]
-pub struct ClaudeApi {
-    address: String,
-    transport: Transport,
-}
-
-impl fmt::Debug for ClaudeApi {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ClaudeApi")
-            .field("address", &self.address)
-            .finish_non_exhaustive()
-    }
-}
-
-impl Default for ClaudeApi {
-    fn default() -> Self {
-        Self::with_address(CLAUDE_API.to_owned())
-    }
+pub(crate) struct ClaudeApi {
+    pub(crate) address: String,
+    pub(crate) transport: Transport,
 }
 
 /// The model of each tier: when a better one comes out, it changes here.
@@ -61,24 +39,6 @@ fn model(tier: ModelTier) -> &'static str {
 }
 
 impl ClaudeApi {
-    /// The API at that address, such as `https://api.anthropic.com`.
-    pub fn at(address: &str) -> Result<Self, InvalidApi> {
-        let address = address.trim_end_matches('/');
-        let uri: ureq::http::Uri = address.parse().map_err(|_| InvalidApi)?;
-        let known = matches!(uri.scheme_str(), Some("https" | "http"));
-        if !known || uri.host().is_none_or(str::is_empty) || uri.query().is_some() {
-            return Err(InvalidApi);
-        }
-        Ok(Self::with_address(address.to_owned()))
-    }
-
-    fn with_address(address: String) -> Self {
-        Self {
-            address,
-            transport: Transport::new(),
-        }
-    }
-
     /// The client with that key, and with nothing of the environment: a key
     /// of whoever runs the server is never used for an organization.
     fn client(&self, key: &ApiKey, line: Line) -> Result<Client, ProviderError> {
@@ -139,63 +99,10 @@ fn failure(error: &CallError) -> ProviderError {
     }
 }
 
-fn schema() -> Value {
-    let kinds = IdeaKind::ALL.map(IdeaKind::id);
-    let title = format!("One short line, of {MAX_TITLE_LENGTH} characters at most");
-    json!({
-        "type": "object",
-        "properties": {
-            "text": { "type": "string", "description": "The answer, in Markdown" },
-            "ideas": {
-                "type": "array",
-                "description": "The issues you propose to create; empty if none was asked for",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "type": { "type": "string", "enum": kinds },
-                        "title": { "type": "string", "description": title },
-                        "description": { "type": "string", "description": "In Markdown" },
-                    },
-                    "required": ["type", "title", "description"],
-                    "additionalProperties": false,
-                },
-            },
-        },
-        "required": ["text", "ideas"],
-        "additionalProperties": false,
-    })
-}
-
-/// An earlier answer, in the shape the model gives them.
-fn said(reply: &Reply) -> String {
-    let ideas = reply.ideas.iter().map(|idea| {
-        json!({
-            "type": idea.kind.id(),
-            "title": idea.title,
-            "description": idea.description,
-        })
-    });
-    json!({ "text": reply.text, "ideas": ideas.collect::<Vec<_>>() }).to_string()
-}
-
 /// The body of a question. It is written here, and not with the types of
 /// the client: they know every feature of the API, and only reading them
 /// weighs several megabytes (D76).
 fn question(tier: ModelTier, prompt: &Prompt) -> Value {
-    let mut messages: Vec<_> = prompt
-        .before
-        .iter()
-        .map(|turn| match turn {
-            Turn::Person(text) => json!({ "role": "user", "content": text }),
-            Turn::Assistant(reply) => json!({ "role": "assistant", "content": said(reply) }),
-        })
-        .collect();
-    let last = format!(
-        "<details>\n{}</details>\n\n{}",
-        prompt.details, prompt.question
-    );
-    messages.push(json!({ "role": "user", "content": last }));
-    let project = format!("<project>\n{}</project>", prompt.project);
     let mut body = json!({
         "model": model(tier),
         "max_tokens": MAX_TOKENS,
@@ -203,12 +110,12 @@ fn question(tier: ModelTier, prompt: &Prompt) -> Value {
         // the next one pays less for it.
         "system": [
             { "type": "text", "text": prompt.instructions },
-            { "type": "text", "text": project, "cache_control": { "type": "ephemeral" } },
+            { "type": "text", "text": shape::project(prompt), "cache_control": { "type": "ephemeral" } },
         ],
-        "messages": messages,
+        "messages": shape::conversation(prompt),
         "output_config": {
             "effort": "medium",
-            "format": { "type": "json_schema", "schema": schema() },
+            "format": { "type": "json_schema", "schema": shape::schema() },
         },
     });
     if falls_back(tier) {
@@ -240,19 +147,6 @@ struct Block {
     text: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct Written {
-    text: String,
-    ideas: Vec<WrittenIdea>,
-}
-
-#[derive(Deserialize)]
-struct WrittenIdea {
-    r#type: String,
-    title: String,
-    description: String,
-}
-
 /// `Ok(None)` if the model did not manage to answer in the shape asked for.
 fn read(message: &Message) -> Result<Option<Reply>, ProviderError> {
     match message.stop_reason.as_deref() {
@@ -269,33 +163,19 @@ fn read(message: &Message) -> Result<Option<Reply>, ProviderError> {
     let text = blocks
         .find(|block| block.r#type == "text")
         .and_then(|block| block.text.as_deref());
-    let written: Option<Written> = text.and_then(|text| serde_json::from_str(text).ok());
-    Ok(written.map(|written| Reply {
-        text: written.text,
-        ideas: written
-            .ideas
-            .iter()
-            .filter_map(|idea| {
-                Idea::new(
-                    IdeaKind::from_id(&idea.r#type)?,
-                    &idea.title,
-                    &idea.description,
-                )
-            })
-            .collect(),
-    }))
+    Ok(text.and_then(shape::read))
 }
 
-impl AiProvider for ClaudeApi {
-    fn model_name(&self, tier: ModelTier) -> &'static str {
-        match tier {
-            ModelTier::Best => "Claude Opus 5.6",
-            ModelTier::Balanced => "Claude Sonnet 5.6",
-            ModelTier::Fast => "Claude Haiku 5.5",
-        }
+pub(crate) fn model_name(tier: ModelTier) -> &'static str {
+    match tier {
+        ModelTier::Best => "Claude Opus 5.6",
+        ModelTier::Balanced => "Claude Sonnet 5.6",
+        ModelTier::Fast => "Claude Haiku 5.5",
     }
+}
 
-    async fn check(&self, key: &ApiKey, tier: ModelTier) -> Result<(), ProviderError> {
+impl ClaudeApi {
+    pub(crate) async fn check(&self, key: &ApiKey, tier: ModelTier) -> Result<(), ProviderError> {
         // Reading what the model is would not tell whether it answers this
         // account.
         let least = json!({
@@ -308,7 +188,7 @@ impl AiProvider for ClaudeApi {
         asked.map(drop).map_err(|error| failure(&error))
     }
 
-    async fn answer(
+    pub(crate) async fn answer(
         &self,
         key: &ApiKey,
         tier: ModelTier,

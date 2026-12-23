@@ -1,4 +1,4 @@
-//! Scenarios of the AI plugin (E14-1, E14-2, E14-3, E14-4).
+//! Scenarios of the AI plugin (E14-1, E14-2, E14-3, E14-4, E14-8).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -12,13 +12,25 @@ use ceiba_ai::application::{
     DisconnectError, MAX_BRIEF_LENGTH, ViewAi, ViewError,
 };
 use ceiba_ai::domain::{
-    AccountId, Comment, ConversationViolation, Idea, IdeaKind, Issue, ModelTier, OrganizationId,
-    Project, ProjectId, Reply, Turn,
+    AccountId, Comment, ConversationViolation, Idea, IdeaKind, Issue, Model, ModelTier,
+    OrganizationId, Project, ProjectId, Provider, Reply, Turn,
 };
 use ceiba_ai::testing::{FakeKeyVault, FakeProvider, InMemoryConnectionStore};
 use ceiba_kernel::{Id, IdGenerator, SystemClock, UuidV7Generator};
 use cucumber::gherkin::Step;
 use cucumber::{World, given, then, when};
+
+/// Of Claude, unless a scenario says another.
+fn claude(tier: &str) -> Model {
+    model("claude", tier)
+}
+
+fn model(provider: &str, tier: &str) -> Model {
+    Model {
+        provider: Provider::from_id(provider).unwrap(),
+        tier: ModelTier::from_id(tier).unwrap(),
+    }
+}
 
 fn new_id() -> Id {
     UuidV7Generator::new(SystemClock).generate()
@@ -156,9 +168,8 @@ impl AiWorld {
         *self.accounts.entry(name.to_owned()).or_insert_with(new)
     }
 
-    async fn connect(&mut self, name: &str, key: Option<&str>, model: &str) {
+    async fn connect(&mut self, name: &str, key: Option<&str>, model: Model) {
         let actor = self.account(name);
-        let model = ModelTier::from_id(model).unwrap();
         let answer = ConnectAi {
             connections: &self.connections,
             core: &self.core,
@@ -321,7 +332,7 @@ async fn sees_it_off(world: &mut AiWorld, name: String) {
 #[then(expr = "{string} ve la IA en el proyecto con el modelo {string}")]
 async fn sees_it_in_project(world: &mut AiWorld, name: String, model: String) {
     let expected = AiView::On {
-        model: ModelTier::from_id(&model),
+        model: Some(claude(&model)),
         may_configure: false,
         can_connect: true,
     };
@@ -382,7 +393,7 @@ fn other_vault_key(world: &mut AiWorld) {
 
 #[given(expr = "que {string} conectó la IA con la clave {string} y el modelo {string}")]
 async fn was_connected(world: &mut AiWorld, name: String, key: String, model: String) {
-    world.connect(&name, Some(&key), &model).await;
+    world.connect(&name, Some(&key), claude(&model)).await;
     assert_eq!(world.refusal, None);
 }
 
@@ -394,12 +405,12 @@ async fn was_disconnected(world: &mut AiWorld, name: String) {
 
 #[when(expr = "{string} conecta la IA con la clave {string} y el modelo {string}")]
 async fn connects(world: &mut AiWorld, name: String, key: String, model: String) {
-    world.connect(&name, Some(&key), &model).await;
+    world.connect(&name, Some(&key), claude(&model)).await;
 }
 
 #[when(expr = "{string} cambia el modelo a {string}")]
 async fn changes_model(world: &mut AiWorld, name: String, model: String) {
-    world.connect(&name, None, &model).await;
+    world.connect(&name, None, claude(&model)).await;
 }
 
 #[when(expr = "{string} desconecta la IA")]
@@ -420,7 +431,7 @@ async fn looks(world: &mut AiWorld, name: String) {
 async fn is_connected(world: &mut AiWorld, model: String) {
     let seen = world.view("ana").await.unwrap();
     let expected = AiView::On {
-        model: ModelTier::from_id(&model),
+        model: Some(claude(&model)),
         may_configure: true,
         can_connect: true,
     };
@@ -631,8 +642,8 @@ fn has_not_read(world: &mut AiWorld, text: String) {
 
 #[then(expr = "se usó el modelo {string} con la clave {string}")]
 fn used(world: &mut AiWorld, model: String, key: String) {
-    let (used, tier, _) = world.provider.asked().pop().unwrap();
-    assert_eq!((used, tier.id()), (key, model.as_str()));
+    let (used, by, _) = world.provider.asked().pop().unwrap();
+    assert_eq!((used, by.tier.id()), (key, model.as_str()));
 }
 
 #[then(expr = "se proponen las ideas {string}")]
@@ -662,6 +673,69 @@ fn some_left_out(world: &mut AiWorld) {
 fn fits(world: &mut AiWorld) {
     let length = world.prompt().project.chars().count();
     assert!(length <= MAX_BRIEF_LENGTH, "{length}");
+}
+
+// ---------- choosing the provider (E14-8) ----------
+
+#[given(expr = "que {string} acepta la clave {string}")]
+fn accepts_at(world: &mut AiWorld, provider: String, key: String) {
+    let provider = Provider::from_id(&provider).unwrap();
+    world.provider.accepts_at(provider, &key);
+}
+
+#[given(expr = "que {string} conectó {string} con la clave {string} y el modelo {string}")]
+async fn was_connected_with(
+    world: &mut AiWorld,
+    name: String,
+    provider: String,
+    key: String,
+    tier: String,
+) {
+    let model = model(&provider, &tier);
+    world.connect(&name, Some(&key), model).await;
+    assert_eq!(world.refusal, None);
+}
+
+#[when(expr = "{string} conecta {string} con la clave {string} y el modelo {string}")]
+async fn connects_with(
+    world: &mut AiWorld,
+    name: String,
+    provider: String,
+    key: String,
+    tier: String,
+) {
+    let model = model(&provider, &tier);
+    world.connect(&name, Some(&key), model).await;
+}
+
+#[when(expr = "{string} cambia a {string} sin escribir otra clave")]
+async fn changes_provider(world: &mut AiWorld, name: String, provider: String) {
+    world.connect(&name, None, model(&provider, "best")).await;
+}
+
+#[then(expr = "la IA queda conectada con {string} y el modelo {string}")]
+async fn is_connected_with(world: &mut AiWorld, provider: String, tier: String) {
+    let seen = world.view("ana").await.unwrap();
+    let expected = AiView::On {
+        model: Some(model(&provider, &tier)),
+        may_configure: true,
+        can_connect: true,
+    };
+    assert_eq!(seen, expected);
+}
+
+#[then(expr = "la clave de {string} no llegó a ningún otro proveedor")]
+fn key_stayed(world: &mut AiWorld, provider: String) {
+    let provider = Provider::from_id(&provider).unwrap();
+    let seen = world.provider.seen();
+    assert!(!seen.is_empty());
+    assert!(seen.iter().all(|(to, _)| *to == provider), "{seen:?}");
+}
+
+#[then(expr = "contestó {string} con el modelo {string} y la clave {string}")]
+fn answered_by(world: &mut AiWorld, provider: String, tier: String, key: String) {
+    let (used, by, _) = world.provider.asked().pop().unwrap();
+    assert_eq!((used, by), (key, model(&provider, &tier)));
 }
 
 fn main() {

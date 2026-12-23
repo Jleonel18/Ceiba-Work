@@ -5,7 +5,9 @@ mod conversation;
 mod project;
 mod references;
 
-pub use connection::{AiConnected, AiDisconnected, ApiKey, Connection, ModelTier, SealedKey};
+pub use connection::{
+    AiConnected, AiDisconnected, ApiKey, Connection, Model, ModelTier, Provider, SealedKey,
+};
 pub use conversation::{
     Conversation, ConversationViolation, Idea, IdeaKind, MAX_QUESTION_LENGTH, MAX_TITLE_LENGTH,
     MAX_TURNS, Reply, Turn,

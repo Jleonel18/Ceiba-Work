@@ -125,3 +125,20 @@ Característica: El asistente de IA por la API
     Entonces el servidor responde 403 con el error "plugin_not_chosen"
     Cuando "luis" pregunta a la IA "¿Qué falta?" sobre el proyecto "APP"
     Entonces el servidor responde 403 con el error "plugin_not_chosen"
+
+  @E14-8
+  Escenario: La dueña elige el proveedor cuya clave tiene
+    Dado que "ana" eligió los plugins "ai"
+    Y que "deepseek" acepta la clave de IA "sk-ds"
+    Cuando "ana" pide la IA de la organización
+    Entonces la respuesta ofrece los proveedores "claude, openai, gemini, deepseek"
+    Cuando "ana" conecta la IA de "deepseek" con la clave "sk-ds" y el modelo "fast"
+    Entonces el servidor responde 200
+    Y la respuesta no contiene "sk-ds"
+    Y la respuesta dice que contesta "deepseek" con el modelo "fast"
+    Cuando "luis" pregunta a la IA "¿Qué falta?" sobre el proyecto "APP"
+    Entonces el servidor responde 200
+    Cuando "ana" cambia la IA a "openai" sin escribir otra clave
+    Entonces el servidor responde 422 con el error "ai_key_invalid"
+    Cuando "ana" conecta la IA de "llama" con la clave "sk-ds" y el modelo "fast"
+    Entonces el servidor responde 422 con el error "ai_provider_unknown"

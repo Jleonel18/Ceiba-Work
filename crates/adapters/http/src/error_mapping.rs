@@ -1207,6 +1207,10 @@ impl From<ServeError> for ApiError {
     }
 }
 
+pub(crate) fn unknown_provider() -> ApiError {
+    unprocessable("ai_provider_unknown")
+}
+
 pub(crate) fn unknown_model() -> ApiError {
     unprocessable("ai_model_unknown")
 }

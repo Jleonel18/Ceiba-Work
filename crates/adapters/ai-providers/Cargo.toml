@@ -1,6 +1,6 @@
 [package]
-name = "ceiba-claude-api"
-description = "Adapter to the Claude API, for the AI plugin."
+name = "ceiba-ai-providers"
+description = "Adapters to the APIs of the AI providers, for the AI plugin."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

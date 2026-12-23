@@ -1,4 +1,5 @@
-//! The official client over `ureq`, the HTTP client Ceiba already has.
+//! How the providers are reached: over `ureq`, the HTTP client Ceiba already
+//! has, with the same few places for all of them.
 
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, RandomState};
@@ -94,12 +95,14 @@ fn failure(error: ureq::Error) -> TransportError {
     }
 }
 
-impl HttpClient for Line {
-    async fn send(
+impl Line {
+    /// Sends it once there is a place, on a thread of its own, and reads the
+    /// whole answer. It takes `timeout` at most, from then.
+    pub(crate) async fn run(
         &self,
-        request: http::Request<Body>,
-        _: AttemptOptions,
-    ) -> Result<http::Response<Body>, TransportError> {
+        request: http::Request<Vec<u8>>,
+        timeout: Duration,
+    ) -> Result<http::Response<Vec<u8>>, TransportError> {
         let agent = self.agent.clone();
         // Its own first: whoever waits for it takes no place of the others.
         let share = Arc::clone(&self.share).acquire_owned().await;
@@ -107,16 +110,15 @@ impl HttpClient for Line {
         let place = Arc::clone(&self.places).acquire_owned().await;
         let place = place.map_err(TransportError::other)?;
         let (parts, body) = request.into_parts();
-        let body = body
-            .try_into_bytes()
-            .map_err(|_| TransportError::other("the request is not in memory"))?;
         let sent = tokio::task::spawn_blocking(move || {
             // Until the answer comes, even if nobody waits for it any more.
             let _places = (share, place);
             let response = if body.is_empty() {
-                agent.run(http::Request::from_parts(parts, ()))
+                let request = agent.configure_request(http::Request::from_parts(parts, ()));
+                agent.run(request.timeout_global(Some(timeout)).build())
             } else {
-                agent.run(http::Request::from_parts(parts, body.to_vec()))
+                let request = agent.configure_request(http::Request::from_parts(parts, body));
+                agent.run(request.timeout_global(Some(timeout)).build())
             };
             let (parts, mut body) = response.map_err(failure)?.into_parts();
             let body = body
@@ -124,8 +126,23 @@ impl HttpClient for Line {
                 .limit(MAX_ANSWER_BYTES)
                 .read_to_vec()
                 .map_err(failure)?;
-            Ok(http::Response::from_parts(parts, Body::from(body)))
+            Ok(http::Response::from_parts(parts, body))
         });
         sent.await.map_err(TransportError::other)?
+    }
+}
+
+impl HttpClient for Line {
+    async fn send(
+        &self,
+        request: http::Request<Body>,
+        _: AttemptOptions,
+    ) -> Result<http::Response<Body>, TransportError> {
+        let (parts, body) = request.into_parts();
+        let body = body
+            .try_into_bytes()
+            .map_err(|_| TransportError::other("the request is not in memory"))?;
+        let request = http::Request::from_parts(parts, body.to_vec());
+        Ok(self.run(request, TIMEOUT).await?.map(Body::from))
     }
 }

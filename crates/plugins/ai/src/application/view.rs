@@ -1,5 +1,5 @@
 use super::ports::{ConnectionStore, Core, KeyVault, Standing, StorageError};
-use crate::domain::{AccountId, ModelTier, OrganizationId, ProjectId};
+use crate::domain::{AccountId, Model, OrganizationId, ProjectId};
 
 /// The AI of an organization, or in one of its projects, for one of its
 /// members.
@@ -9,7 +9,7 @@ pub enum AiView {
     Off,
     On {
         /// The model that answers, if it is connected.
-        model: Option<ModelTier>,
+        model: Option<Model>,
         /// Whether the person connects and disconnects it.
         may_configure: bool,
         /// Whether the installation has a key to seal the provider's with:
