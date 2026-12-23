@@ -33,6 +33,9 @@ services:
       CEIBA_DATABASE_URL: postgres://ceiba:${POSTGRES_PASSWORD}@postgres:5432/ceiba
       # Caddy writes it, and nobody else reaches the server.
       CEIBA_CLIENT_IP_HEADER: X-Forwarded-For
+      # Seals the tokens of GitHub and the key of the AI (D74, D76). Without
+      # it, neither can be connected.
+      CEIBA_SECRET_KEY: ${CEIBA_SECRET_KEY:-}
       CEIBA_BACKUP_DIR: /var/lib/ceiba/backups
       CEIBA_BACKUP_KEEP: ${CEIBA_BACKUP_KEEP:-7}
     volumes:

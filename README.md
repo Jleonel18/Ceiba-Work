@@ -147,7 +147,7 @@ The interface is at `http://localhost:8081` and the API at `http://localhost:808
 
 ```bash
 cd deploy
-cp .env.example .env    # the domain and the password of the database
+cp .env.example .env    # the domain, the password of the database and the key of GitHub and the AI
 docker compose up -d --build
 ```
 
@@ -173,7 +173,7 @@ docker compose run --rm app restore /var/lib/ceiba/backups/<file>
 docker compose up -d
 ```
 
-On a new machine, start only `postgres` first (`docker compose up -d postgres`, whose database is born empty) and give the file to the command with `-v "$PWD/backups:/restore:ro"` after `--rm`; only its owner can read it, so allow the container's user (`chmod a+r`) while you restore it.
+On a new machine, start only `postgres` first (`docker compose up -d postgres`, whose database is born empty) and give the file to the command with `-v "$PWD/backups:/restore:ro"` after `--rm`; only its owner can read it, so allow the container's user (`chmod a+r`) while you restore it. Use the same `CEIBA_SECRET_KEY` too: with another one, GitHub and the AI have to be connected again.
 
 ### Continuous deployment
 
