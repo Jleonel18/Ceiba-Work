@@ -2,7 +2,7 @@
 //! with the AI, and its connection, for who configures it.
 
 use crate::app::Ticket;
-use crate::gateway::{AiIdea, Failure, ProjectAi};
+use crate::gateway::{AiIdea, AiModel, AiProvider, Failure, ProjectAi};
 use crate::screens::account::Loadable;
 
 /// What is wrong with the key of the provider.
@@ -98,6 +98,8 @@ impl Exchange {
 /// connected once saved.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AiForm {
+    /// None until one is chosen: the one in use or the first one goes.
+    pub(crate) provider: Option<String>,
     pub(crate) key: String,
     /// None until one is chosen: the first one offered goes.
     pub(crate) model: Option<String>,
@@ -154,12 +156,39 @@ impl AiTab {
         self.form.key_error
     }
 
+    /// The provider the form has: the one chosen, the one in use or the
+    /// first one offered.
+    pub fn chosen_provider(&self) -> Option<&AiProvider> {
+        let ai = self.state.loaded()?;
+        let chosen = self.form.provider.as_ref().or(ai.provider.as_ref());
+        let known = ai.providers.iter().find(|known| Some(&known.id) == chosen);
+        known.or(ai.providers.first())
+    }
+
     /// The model the form has: the one chosen, the one in use or the first
     /// one offered.
-    pub fn chosen_model(&self) -> Option<&str> {
+    pub fn chosen_model(&self) -> Option<&AiModel> {
         let ai = self.state.loaded()?;
-        let chosen = self.form.model.as_deref().or(ai.model.as_deref());
-        chosen.or(ai.models.first().map(|model| model.id.as_str()))
+        let models = &self.chosen_provider()?.models;
+        let chosen = self.form.model.as_ref().or(ai.model.as_ref());
+        let known = models.iter().find(|known| Some(&known.id) == chosen);
+        known.or(models.first())
+    }
+
+    /// The model that answers.
+    pub fn model(&self) -> Option<&AiModel> {
+        let ai = self.state.loaded()?;
+        let mut providers = ai.providers.iter();
+        let provider = providers.find(|known| Some(&known.id) == ai.provider.as_ref())?;
+        let mut models = provider.models.iter();
+        models.find(|known| Some(&known.id) == ai.model.as_ref())
+    }
+
+    /// Whether the key it has serves for what is chosen: it only does for
+    /// the provider it is of.
+    pub fn keeps_key(&self) -> bool {
+        let used = self.state.loaded().and_then(|ai| ai.provider.as_ref());
+        used.is_some() && used == self.chosen_provider().map(|provider| &provider.id)
     }
 
     pub fn is_saving(&self) -> bool {

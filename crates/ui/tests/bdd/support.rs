@@ -17,8 +17,9 @@ use ceiba_ui::gateway::{
     Sprint, SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
-    AiIdea, AiModel, AiReply, AiTurn, BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId,
-    IssueType, NewIssue, Placement, ProjectAi, StatusGroup, StatusId, Workflow, WorkflowChange,
+    AiIdea, AiModel, AiProvider, AiReply, AiTurn, BoardIssue, BoardStatus, IssueComment, IssueEdit,
+    IssueId, IssueType, NewIssue, Placement, ProjectAi, StatusGroup, StatusId, Workflow,
+    WorkflowChange,
 };
 use ceiba_ui::{Clipboard, Language, Storage};
 
@@ -251,8 +252,9 @@ pub struct FakeServer {
     /// The repositories connected, all of the only project that a scenario
     /// of GitHub has (E12-1).
     pub repositories: RefCell<Vec<GitHubRepository>>,
-    /// The key the provider of the AI accepts (E14-2).
-    pub ai_key: RefCell<String>,
+    /// The key each provider of the AI accepts (E14-2, E14-8).
+    pub ai_keys: RefCell<Vec<(String, String)>>,
+    pub ai_provider: RefCell<String>,
     /// The model the organization is connected with.
     pub ai_model: RefCell<Option<String>>,
     /// What came with the last question (E14-4).
@@ -321,16 +323,25 @@ impl FakeServer {
     /// uses it.
     fn ai_of(&self, organization: &OrganizationId, on: bool) -> Result<ProjectAi, GatewayError> {
         let manages = self.acting(organization)?.2.manages_plugins();
-        let model = |id: &str| AiModel {
+        let provider = |id: &str| AiProvider {
             id: id.to_owned(),
-            name: format!("Modelo {id}"),
+            models: ["best", "balanced", "fast"]
+                .map(|model| AiModel {
+                    id: model.to_owned(),
+                    name: format!("{id} {model}"),
+                })
+                .into(),
         };
+        let model = self.ai_model.borrow().clone().filter(|_| on);
         Ok(ProjectAi {
             on,
-            model: self.ai_model.borrow().clone().filter(|_| on),
+            provider: model.as_ref().map(|_| self.ai_provider.borrow().clone()),
+            model,
             may_configure: on && manages,
             can_connect: on && !self.no_secret_key.get(),
-            models: ["best", "balanced", "fast"].map(model).into(),
+            providers: ["claude", "openai", "gemini", "deepseek"]
+                .map(provider)
+                .into(),
         })
     }
 
@@ -2230,16 +2241,23 @@ impl Gateway for FakeServer {
     async fn connect_ai(
         &self,
         organization: &OrganizationId,
+        provider: &str,
         key: Option<&str>,
         model: &str,
     ) -> Result<ProjectAi, GatewayError> {
         self.enter(Call::ConnectAi)?;
-        if key.is_some_and(|key| key != *self.ai_key.borrow()) {
+        let known = |key: &str| {
+            let keys = self.ai_keys.borrow();
+            keys.iter().any(|(of, good)| of == provider && good == key)
+        };
+        if key.is_some_and(|key| !known(key)) {
             return Err(Self::code("ai_key_refused"));
         }
-        if key.is_none() && self.ai_model.borrow().is_none() {
+        let connected = self.ai_model.borrow().is_some() && *self.ai_provider.borrow() == provider;
+        if key.is_none() && !connected {
             return Err(Self::code("ai_key_invalid"));
         }
+        *self.ai_provider.borrow_mut() = provider.to_owned();
         *self.ai_model.borrow_mut() = Some(model.to_owned());
         // The answer is of the organization: it knows nothing of projects.
         let chosen = self.plugins.borrow().chosen.iter().any(|id| id == "ai");

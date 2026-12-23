@@ -331,6 +331,7 @@ pub enum Msg {
 
     // The AI (E14).
     AiKeyTyped(String),
+    AiProviderChosen(String),
     AiModelChosen(String),
     /// «Ajustes» of its connection, or their «Cancelar».
     ConfigureAiPressed(bool),
@@ -653,6 +654,7 @@ pub enum Command {
     ConnectAi {
         ticket: Ticket,
         organization: OrganizationId,
+        provider: String,
         /// Without it, the one it has stays.
         key: Option<String>,
         model: String,
@@ -1274,6 +1276,7 @@ impl App {
             }
             Msg::ProjectPluginTurned(ticket, answer) => self.project_plugin_turned(ticket, answer),
             Msg::AiKeyTyped(key) => self.ai_key_typed(key),
+            Msg::AiProviderChosen(provider) => self.ai_provider_chosen(provider),
             Msg::AiModelChosen(model) => self.ai_model_chosen(model),
             Msg::ConfigureAiPressed(open) => self.configure_ai(open),
             Msg::SaveAiPressed => self.save_ai(),
