@@ -3787,6 +3787,33 @@ async fn issue_an_edit_under_a_deleted_parent_is_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn issue_blockers_never_wait_in_circle() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::blockers_never_wait_in_circle(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_edit_blocked_by_a_deleted_issue_is_refused() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::an_edit_blocked_by_a_deleted_issue_is_refused(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_the_blockers_of_an_issue_are_stored_with_it() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::the_blockers_of_an_issue_are_stored_with_it(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn issue_a_deletion_and_a_new_child_at_the_same_time_never_both_win() {
     let Some(database) = TestDatabase::create().await else {
         return;

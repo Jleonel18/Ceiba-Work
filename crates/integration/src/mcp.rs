@@ -135,6 +135,11 @@ fn shown(keyed: &KeyedIssue) -> Issue {
         start_date: issue.start_date().map(|date| date.to_string()),
         due_date: issue.due_date().map(|date| date.to_string()),
         sprint: issue.sprint_id().map(|sprint| sprint.as_id()),
+        blocked_by: issue
+            .blockers()
+            .iter()
+            .map(|blocker| blocker.as_id())
+            .collect(),
         revision: issue.revision(),
         created_at: issue.created_at().to_string(),
         updated_at: issue.updated_at().to_string(),
@@ -166,6 +171,12 @@ fn broken(violation: &IssueViolation) -> CoreError {
             "A subtask does not go in a sprint: it goes with its parent."
         }
         IssueViolation::SprintNotFound => "The sprint is not of this project.",
+        IssueViolation::BlockedByItself => "An issue does not block itself.",
+        IssueViolation::BlockerNotFound => "An issue in blocked_by is not of this project.",
+        IssueViolation::TooManyBlockers => "Too many issues block it.",
+        IssueViolation::BlockedInCircle => {
+            "Those issues already wait for this one, directly or through others."
+        }
         IssueViolation::Label(LabelViolation::Empty) => "A label is empty.",
         IssueViolation::Label(LabelViolation::TooLong) => "A label is too long.",
         IssueViolation::Label(LabelViolation::TooMany) => "There are too many labels.",
@@ -464,6 +475,7 @@ where
                 start_date: issue.start_date,
                 due_date: issue.due_date,
                 sprint: SprintChoice::of(issue.sprint.map(SprintId::new)),
+                blocked_by: Some(issue.blocked_by.into_iter().map(IssueId::new).collect()),
             },
         )
         .await

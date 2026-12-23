@@ -2,6 +2,7 @@ use std::fmt;
 
 use ceiba_kernel::{Id, Timestamp, is_storable};
 
+use super::dependency::Blockers;
 use super::events::IssueEvent;
 use super::fields::{
     DateViolation, FieldChange, IssueDate, IssueField, IssuePoints, LabelViolation, Labels,
@@ -144,6 +145,15 @@ pub enum IssueViolation {
     /// No sprint of the project has that identifier (E6-2, D55). One of
     /// another project is not found either.
     SprintNotFound,
+    /// An issue does not block itself (E4-9, D78).
+    BlockedByItself,
+    /// No issue of the project has the identifier of one that blocks it
+    /// (E4-9, D78). One of another project is not found either.
+    BlockerNotFound,
+    /// More than [`super::MAX_BLOCKERS`] issues block it (E4-9, D78).
+    TooManyBlockers,
+    /// Its blockers wait for it, directly or through others (E4-9, D78).
+    BlockedInCircle,
     Label(LabelViolation),
     Date(DateViolation),
 }
@@ -210,6 +220,10 @@ pub struct IssueEdit<'a> {
     /// The sprint of a story, a task or a bug (E6-2, D55). The use case
     /// checks first that it is a sprint of the project that is not closed.
     pub sprint: Option<SprintId>,
+    /// The issues that must be done before it, already read (E4-9, D78);
+    /// `None` keeps the ones it has. That they do not wait for it is
+    /// checked where they are stored ([`super::waits_in_circle`]).
+    pub blockers: Option<&'a [Issue]>,
 }
 
 /// An issue after an edit, with the fields that changed (E4-2). An edit
@@ -298,6 +312,7 @@ impl IssueDraft {
             updated_at: self.creation.now,
             revision: 1,
             rank,
+            blockers: Blockers::default(),
         };
         (issue, event)
     }
@@ -336,6 +351,8 @@ pub struct Issue {
     /// Starts at 1 and grows with every edit (E4-2).
     revision: u64,
     rank: Rank,
+    /// The issues of its project that must be done before it (E4-9, D78).
+    blockers: Blockers,
 }
 
 impl Issue {
@@ -384,6 +401,10 @@ impl Issue {
         if edit.sprint.is_some() {
             self.check_sprint()?;
         }
+        let blockers = match edit.blockers {
+            Some(blockers) => self.check_blockers(blockers)?,
+            None => self.blockers.clone(),
+        };
 
         let mut changes = Vec::new();
         let mut change = |field: IssueField, old: Option<String>, new: Option<String>| {
@@ -450,6 +471,7 @@ impl Issue {
                 new: labels.joined(),
             });
         }
+        change_of_blockers(&mut changes, &self.blockers, &blockers);
 
         if changes.is_empty() {
             return Ok(EditOutcome {
@@ -468,6 +490,7 @@ impl Issue {
             start_date,
             due_date,
             sprint_id: edit.sprint,
+            blockers,
             // Never back in time, even if the clock was set back.
             updated_at: now.max(self.updated_at),
             revision: self.revision + 1,
@@ -483,6 +506,20 @@ impl Issue {
         } else {
             Err(IssueViolation::DescriptionInvalidCharacter)
         }
+    }
+
+    /// The issues that block it are others of its project (E4-9, D78).
+    fn check_blockers(&self, blockers: &[Issue]) -> Result<Blockers, IssueViolation> {
+        if blockers.iter().any(|blocker| blocker.id == self.id) {
+            return Err(IssueViolation::BlockedByItself);
+        }
+        if blockers
+            .iter()
+            .any(|blocker| blocker.project_id != self.project_id)
+        {
+            return Err(IssueViolation::BlockerNotFound);
+        }
+        Blockers::new(blockers.iter().map(Issue::id).collect())
     }
 
     /// The hierarchy: epic → story, task or bug → subtask.
@@ -605,7 +642,15 @@ impl Issue {
             updated_at,
             revision,
             rank,
+            blockers: Blockers::default(),
         }
+    }
+
+    /// The issue read from the storage, with the issues that block it as
+    /// they were stored (E4-9, D78).
+    #[must_use]
+    pub fn with_blockers(self, blockers: Blockers) -> Self {
+        Self { blockers, ..self }
     }
 
     pub fn id(&self) -> IssueId {
@@ -700,6 +745,23 @@ impl Issue {
 
     pub fn rank(&self) -> &Rank {
         &self.rank
+    }
+
+    /// The issues that must be done before it, in the order they were
+    /// created (E4-9, D78).
+    pub fn blockers(&self) -> &[IssueId] {
+        self.blockers.as_slice()
+    }
+}
+
+/// The change of the issues that block another, if they are others.
+fn change_of_blockers(changes: &mut Vec<FieldChange>, old: &Blockers, new: &Blockers) {
+    if old != new {
+        changes.push(FieldChange {
+            field: IssueField::BlockedBy,
+            old: old.joined(),
+            new: new.joined(),
+        });
     }
 }
 
@@ -843,6 +905,7 @@ mod tests {
             start_date: None,
             due_date: None,
             sprint: issue.sprint_id(),
+            blockers: None,
         }
     }
 
@@ -886,6 +949,7 @@ mod tests {
                     start_date: Some("2026-12-01"),
                     due_date: Some("2026-12-31"),
                     sprint: Some(sprint),
+                    blockers: None,
                 },
                 later(),
             )

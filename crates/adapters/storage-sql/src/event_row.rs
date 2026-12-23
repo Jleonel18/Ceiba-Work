@@ -868,6 +868,7 @@ pub(crate) fn decode_issue_event(
                 "start_date" => IssueField::StartDate,
                 "due_date" => IssueField::DueDate,
                 "sprint" => IssueField::Sprint,
+                "blocked_by" => IssueField::BlockedBy,
                 other => {
                     return Err(issue_storage_error(format!(
                         "stored issue field {other:?} is not known"

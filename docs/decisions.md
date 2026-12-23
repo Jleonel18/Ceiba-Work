@@ -1506,6 +1506,22 @@ Date of this round: November 10, 2026.
 - **Scenarios and tests:** `E7-3-cronograma.feature` (interface), the tests of the calendar arithmetic and the browser walk `timeline.js`, on desktop and phone.
 - **Left out:** several projects at once, progress by points, moving the children with their epic, exporting it, and ordering rows by dragging them, which stays in the backlog (D57).
 
+## D78 · What blocks each issue (E4-9)
+
+- **Decision (2026-12-23):** the timeline (D77) was asked to "connect with the rest", and what joins two bars is what must be done before. Each issue may say it is «Blocked by» others. A new story, E4-9, in the core.
+- **One kind of relation only:** blocks / blocked by, finish to start. "Relates to", "duplicates" and the other links of Jira stay out until they are needed.
+- **It is a warning, not a lock.** A blocked issue can be moved, finished and planned all the same: whoever does the work knows more than the tool. It stops being blocked when those that block it are in a status of the done group.
+- **It is one more field of the edit of E4-2:** the same route, the same revision and the same permission (`WriteIssues`). It emits `IssueFieldChanged` with the field `blocked_by`, whose values are the identifiers separated by commas, so the history, the notifications and the assistants get it with nothing of their own. The blocked issue keeps it; the one that blocks does not change.
+- **Rules of the domain:** of the same project, of any type, up to 20, none repeated, never itself, and without circles, direct or through others. The circle is checked inside the transaction that saves, with the lock of the project (D48): two edits at the same time do not close it.
+- **When an issue is deleted** it no longer blocks nor is blocked. The others do not go up a revision: nobody edited them.
+- **Where it is seen:** the form offers the issues still to be done that do not wait for it already; the panel says what blocks it and what it blocks, with links; the card of the board says «Blocked by APP-3» while one is missing; and the timeline draws an arrow from the end of one bar to the start of the other. If both have their own dates and one starts before the end of what blocks it, the arrow is dashed and the bar says it in words. Starting on the same day is no clash. With the dates of the sprint or of the children nothing is said: they tell nothing of the order of two issues.
+- **Assistants:** `edit_issue` of MCP (D73) takes `blocked_by` with keys, `view_issue` tells `blocks` too, and the AI (D76) reads what waits for what.
+- **API:** `blocked_by` in the issue and in its `PUT`: the whole list; without the field it keeps the one it has. Codes: `blocker_not_found` (404), `blocked_by_itself`, `too_many_blockers` and `blocked_in_circle` (422).
+- **Migration `0041_issue_dependency`:** creates `issue_dependency`. Undoing it loses what blocks each issue; its entries of the history are put aside, because the release before could not read them, and come back when migrating again.
+- **Scenarios and tests:** `E4-9-dependencias.feature` (domain and interface), `E4-9-api-dependencias.feature` (API), scenarios in those of MCP and AI, the contract of the repository in memory and in both engines, and the browser walk `dependencies.js`, on desktop and phone.
+- **Weight (Linux x86-64, release, 2026-12-23):** `ceiba-server` is 22,974,344 bytes, within the 25 MB of D4.
+- **Out:** moving on its own the dates of those that wait, the critical path, dependencies between projects, and drawing an arrow by dragging from a bar.
+
 ## Undecided
 
 - JQL grammar and its keywords in Spanish.

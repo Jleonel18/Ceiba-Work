@@ -538,6 +538,12 @@ impl App {
         let Some(issue) = page.board.issue(&issue_id).cloned() else {
             return Vec::new();
         };
+        let listed: Vec<IssueId> = page
+            .board
+            .issues()
+            .iter()
+            .map(|issue| issue.id.clone())
+            .collect();
         let Some(form) = page
             .board
             .panel
@@ -564,6 +570,9 @@ impl App {
             return Vec::new();
         }
         let points = form.points_value().ok().flatten();
+        // One deleted meanwhile blocks nothing: the server refused it, and
+        // the issues were read again (E4-9).
+        form.blocked_by.retain(|blocker| listed.contains(blocker));
         // The revision the form opened from, not the one a later read put on
         // the board: with the latter, the values typed would overwrite what
         // changed in between (E4-2).
@@ -579,6 +588,8 @@ impl App {
             start_date: IssueEditForm::date_value(&form.start_date),
             due_date: IssueEditForm::date_value(&form.due_date),
             sprint: form.sprint.clone(),
+            blocked_by: (form.blocked_by != form.opened.blocked_by)
+                .then(|| form.blocked_by.clone()),
         };
         form.pending = Some(ticket);
         self.sent_edits
@@ -691,6 +702,13 @@ impl App {
                 form.error = IssueEditError::of(code);
                 if form.error == Some(IssueEditError::ParentNoLongerFits) {
                     form.parent = None;
+                    return self.load_issues();
+                }
+                if matches!(
+                    form.error,
+                    Some(IssueEditError::BlockerGone | IssueEditError::BlockedInCircle)
+                ) {
+                    // What the board knows of the others is old (E4-9).
                     return self.load_issues();
                 }
                 if form.error == Some(IssueEditError::SprintUnavailable) {

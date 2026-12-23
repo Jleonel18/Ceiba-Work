@@ -541,3 +541,24 @@ fn a_backlog_reordering_with_an_exhausted_rank_is_refused() {
         ),
     );
 }
+
+#[test]
+fn the_blockers_of_an_issue_are_stored_with_it() {
+    block_on(contract::the_blockers_of_an_issue_are_stored_with_it(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn an_edit_blocked_by_a_deleted_issue_is_refused() {
+    block_on(contract::an_edit_blocked_by_a_deleted_issue_is_refused(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn blockers_never_wait_in_circle() {
+    block_on(contract::blockers_never_wait_in_circle(
+        &InMemoryIssueRepository::new(),
+    ));
+}

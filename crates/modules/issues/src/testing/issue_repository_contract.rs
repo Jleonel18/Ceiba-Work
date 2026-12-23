@@ -123,6 +123,7 @@ fn edited(issue: &Issue, labels: &[String]) -> Issue {
                 due_date: Some("2026-12-31"),
                 // Stored and read back with the rest of the fields (D55).
                 sprint: Some(SprintId::new(new_id())),
+                blockers: None,
             },
             later(),
         )
@@ -1339,6 +1340,7 @@ pub async fn an_edit_under_a_deleted_parent_is_refused<R: IssueRepository>(repos
                 start_date: None,
                 due_date: None,
                 sprint: None,
+                blockers: None,
             },
             later(),
         )
@@ -1391,6 +1393,149 @@ pub async fn a_deletion_by_someone_who_may_not_write_is_refused<R: IssueReposito
         SavedDeletion::NotAWriter(actor)
     );
     assert!(repository.find(issue.id()).await.unwrap().is_some());
+}
+
+// The issues that block another (E4-9, D78).
+
+/// The issue blocked by those, and nothing else changed.
+fn blocked_by(issue: &Issue, blockers: &[&Issue]) -> Issue {
+    let blockers: Vec<Issue> = blockers.iter().map(|issue| (*issue).clone()).collect();
+    let labels: Vec<String> = Vec::new();
+    issue
+        .edit(
+            IssueEdit {
+                title: issue.title().as_str(),
+                description: None,
+                assignee: None,
+                priority: None,
+                points: None,
+                parent: None,
+                labels: &labels,
+                start_date: None,
+                due_date: None,
+                sprint: None,
+                blockers: Some(&blockers),
+            },
+            later(),
+        )
+        .unwrap()
+        .issue
+}
+
+async fn save<R: IssueRepository>(repository: &R, issue: &Issue) -> SavedEdit {
+    repository
+        .edit(issue.clone(), issue.revision() - 1, &[], &[])
+        .await
+        .unwrap()
+}
+
+/// What blocks an issue is read back by every read, replaced by an edit and
+/// kept by a move; a deleted issue blocks no other.
+pub async fn the_blockers_of_an_issue_are_stored_with_it<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (one, _) = created(repository, project.draft(IssueType::Task, "Una", None)).await;
+    let (two, _) = created(repository, project.draft(IssueType::Epic, "Dos", None)).await;
+    let (last, _) = created(repository, project.draft(IssueType::Task, "Última", None)).await;
+
+    let blocked = blocked_by(&last, &[&two, &one]);
+    assert_eq!(blocked.blockers().len(), 2);
+    assert_eq!(
+        save(repository, &blocked).await,
+        SavedEdit::Saved(Box::new(blocked.clone()))
+    );
+    assert_eq!(
+        repository.find(last.id()).await.unwrap(),
+        Some(blocked.clone())
+    );
+    assert_eq!(
+        repository.list(project.id).await.unwrap(),
+        vec![one.clone(), two.clone(), blocked.clone()]
+    );
+
+    let SavedTransition::Moved(moved) = repository
+        .transition(transition(&project, &blocked, &doing()), &[])
+        .await
+        .unwrap()
+    else {
+        panic!("the issue was not moved");
+    };
+    assert_eq!(moved.0.blockers(), blocked.blockers());
+
+    let left = blocked_by(&moved.0, &[&one]);
+    assert!(matches!(
+        save(repository, &left).await,
+        SavedEdit::Saved(..)
+    ));
+    assert_eq!(
+        repository.find(last.id()).await.unwrap(),
+        Some(left.clone())
+    );
+
+    assert!(matches!(
+        repository.delete(deletion(&one), &[]).await.unwrap(),
+        SavedDeletion::Deleted(..)
+    ));
+    let found = repository.find(last.id()).await.unwrap().unwrap();
+    assert_eq!(found.blockers(), []);
+    // Losing a blocker is not an edit of the issue.
+    assert_eq!(found.revision(), left.revision());
+}
+
+/// An issue deleted meanwhile blocks no other: nothing is stored.
+pub async fn an_edit_blocked_by_a_deleted_issue_is_refused<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (one, _) = created(repository, project.draft(IssueType::Task, "Una", None)).await;
+    let (other, _) = created(repository, project.draft(IssueType::Task, "Otra", None)).await;
+    assert!(matches!(
+        repository.delete(deletion(&one), &[]).await.unwrap(),
+        SavedDeletion::Deleted(..)
+    ));
+    assert_eq!(
+        save(repository, &blocked_by(&other, &[&one])).await,
+        SavedEdit::BlockerGone
+    );
+    assert_eq!(repository.find(other.id()).await.unwrap(), Some(other));
+}
+
+/// Issues never wait for each other, not even when both edits come at the
+/// same time.
+pub async fn blockers_never_wait_in_circle<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (one, _) = created(repository, project.draft(IssueType::Task, "Una", None)).await;
+    let (two, _) = created(repository, project.draft(IssueType::Task, "Dos", None)).await;
+    let (three, _) = created(repository, project.draft(IssueType::Task, "Tres", None)).await;
+    let (two_waits, one_waits) = (blocked_by(&two, &[&one]), blocked_by(&one, &[&two]));
+    let (first, second) =
+        futures::join!(save(repository, &two_waits), save(repository, &one_waits));
+    let answers = [first, second];
+    assert_eq!(
+        answers
+            .iter()
+            .filter(|answer| matches!(answer, SavedEdit::Saved(..)))
+            .count(),
+        1,
+        "{answers:?}"
+    );
+    assert!(answers.contains(&SavedEdit::BlockedInCircle), "{answers:?}");
+
+    // Nor through a third one, whichever of both was stored.
+    let (blocker, blocked) = if matches!(answers[0], SavedEdit::Saved(..)) {
+        (&one, &two)
+    } else {
+        (&two, &one)
+    };
+    assert!(matches!(
+        save(repository, &blocked_by(&three, &[blocked])).await,
+        SavedEdit::Saved(..)
+    ));
+    assert_eq!(
+        save(repository, &blocked_by(blocker, &[&three])).await,
+        SavedEdit::BlockedInCircle
+    );
+    assert_eq!(
+        repository.find(blocker.id()).await.unwrap().as_ref(),
+        Some(blocker)
+    );
 }
 
 // Comments (E4-4, D49).
@@ -1944,6 +2089,7 @@ pub async fn history_is_filtered_and_ordered<R: IssueRepository>(repository: &R)
                 start_date: start_date.as_deref(),
                 due_date: due_date.as_deref(),
                 sprint: issue.sprint_id(),
+                blockers: None,
             },
             later(),
         )
@@ -2104,6 +2250,7 @@ async fn planned_in<R: IssueRepository>(
                 start_date: None,
                 due_date: None,
                 sprint,
+                blockers: None,
             },
             later(),
         )
@@ -2249,6 +2396,7 @@ pub async fn no_issue_goes_to_a_released_sprint<R: IssueRepository>(repository: 
                 start_date: None,
                 due_date: None,
                 sprint: Some(sprint),
+                blockers: None,
             },
             later(),
         )
@@ -2275,6 +2423,7 @@ pub async fn no_issue_goes_to_a_released_sprint<R: IssueRepository>(repository: 
                 start_date: None,
                 due_date: None,
                 sprint: Some(sprint),
+                blockers: None,
             },
             later(),
         )
@@ -2327,6 +2476,7 @@ pub async fn edits_racing_a_release_leave_nothing_in_the_closed_sprint<R: IssueR
                         start_date: None,
                         due_date: None,
                         sprint: to,
+                        blockers: None,
                     },
                     later(),
                 )

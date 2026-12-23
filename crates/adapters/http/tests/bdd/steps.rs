@@ -3853,6 +3853,47 @@ async fn listed_without_sprint(world: &mut HttpWorld, key: String) {
     assert_eq!(listed_issue(world, &key)["sprint_id"], Value::Null);
 }
 
+// What blocks an issue (E4-9, D78)
+
+/// Whether the issue of the API is blocked by exactly those of «APP-1, APP-2».
+fn assert_blocked_by(world: &HttpWorld, issue: &Value, keys: &str) {
+    let mut expected: Vec<String> = keys
+        .split(", ")
+        .map(|key| issue_id_of(world, key))
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(issue["blocked_by"], json!(expected));
+}
+
+#[then(expr = "a la tarea de la respuesta la bloquean {string}")]
+async fn answer_blocked_by(world: &mut HttpWorld, keys: String) {
+    assert_blocked_by(world, last_json(world), &keys);
+}
+
+#[then("a la tarea de la respuesta no la bloquea ninguna")]
+async fn answer_not_blocked(world: &mut HttpWorld) {
+    assert_eq!(last_json(world)["blocked_by"], json!([]));
+}
+
+#[then(expr = "a la tarea {string} de la lista la bloquean {string}")]
+async fn listed_blocked_by(world: &mut HttpWorld, key: String, keys: String) {
+    assert_blocked_by(world, listed_issue(world, &key), &keys);
+}
+
+#[then(expr = "a la tarea {string} de la lista no la bloquea ninguna")]
+async fn listed_not_blocked(world: &mut HttpWorld, key: String) {
+    assert_eq!(listed_issue(world, &key)["blocked_by"], json!([]));
+}
+
+#[then(expr = "la última entrada del historial cambia {string} a la tarea {string}")]
+async fn last_entry_changes_to(world: &mut HttpWorld, field: String, key: String) {
+    let entries = last_json(world)["entries"].as_array().expect("a history");
+    let last = entries.last().expect("an entry");
+    assert_eq!(last["field"], json!(field), "{last}");
+    assert_eq!(last["old_value"], Value::Null, "{last}");
+    assert_eq!(last["new_value"], json!(issue_id_of(world, &key)), "{last}");
+}
+
 // Closing a sprint (E6-3, D56)
 
 pub(crate) async fn close_sprint(

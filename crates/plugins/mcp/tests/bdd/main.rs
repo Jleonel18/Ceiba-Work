@@ -146,6 +146,7 @@ fn issue(before: usize, title: &str, status: Id) -> Issue {
         start_date: None,
         due_date: None,
         sprint: None,
+        blocked_by: Vec::new(),
         revision: 1,
         created_at: "2026-01-01T00:00:00Z".to_owned(),
         updated_at: "2026-01-01T00:00:00Z".to_owned(),
@@ -425,6 +426,12 @@ async fn is_assigned(world: &mut McpWorld, number: u32, name: String) {
 #[then(expr = "la tarea {int} no está asignada")]
 async fn is_not_assigned(world: &mut McpWorld, number: u32) {
     assert_eq!(world.numbered(number).assignee, None);
+}
+
+#[then(expr = "a la tarea {int} la bloquea la tarea {int}")]
+async fn is_blocked(world: &mut McpWorld, number: u32, blocker: u32) {
+    let blocker = world.numbered(blocker).id;
+    assert_eq!(world.numbered(number).blocked_by, [blocker]);
 }
 
 #[then(expr = "la tarea {int} está en {string}")]

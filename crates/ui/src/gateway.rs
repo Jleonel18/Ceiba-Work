@@ -540,7 +540,7 @@ pub struct Workflow {
 }
 
 /// Identifier of an issue, as the API gives it. Opaque here.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct IssueId(pub String);
 
 /// The type of an issue (D43: `epic`, `story`, `task`, `bug`, `subtask`).
@@ -641,6 +641,9 @@ pub struct BoardIssue {
     /// The sprint of a story, a task or a bug (E6-2, D55); a subtask is
     /// where its parent is, and none is the backlog.
     pub sprint: Option<String>,
+    /// The issues that must be done before it (E4-9, D78), by identifier
+    /// and in its order.
+    pub blocked_by: Vec<IssueId>,
     /// The revision the issue is at (E4-2).
     pub revision: u64,
     /// The position of the issue in its project (E5-4, D54): opaque text,
@@ -728,6 +731,9 @@ pub struct IssueEdit {
     pub due_date: Option<String>,
     /// The sprint (E6-2, D55); none is the backlog.
     pub sprint: Option<String>,
+    /// All the issues that must be done before it (E4-9, D78); none keeps
+    /// the ones it has.
+    pub blocked_by: Option<Vec<IssueId>>,
 }
 
 /// What `POST /issues` sends (D43).

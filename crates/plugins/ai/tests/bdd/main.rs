@@ -246,6 +246,7 @@ impl AiWorld {
             start_date: None,
             due_date: None,
             sprint: None,
+            blocked_by: Vec::new(),
             updated_at: "2026-12-22T10:00:00Z".to_owned(),
         };
         let issues = &mut self.core.project.as_mut().unwrap().issues;
@@ -396,6 +397,13 @@ fn sees_project(world: &mut AiWorld, name: String, key: String, title: String) {
         sprints: Vec::new(),
         issues: Vec::new(),
     });
+}
+
+#[given(expr = "que a la tarea {int} la bloquea la tarea {int}")]
+fn is_blocked(world: &mut AiWorld, number: u32, blocker: u32) {
+    let issues = &mut world.core.project.as_mut().unwrap().issues;
+    let issue = issues.iter_mut().find(|issue| issue.number == number);
+    issue.unwrap().blocked_by.push(blocker);
 }
 
 #[given("que el proyecto tiene estas tareas:")]

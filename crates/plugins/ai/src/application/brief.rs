@@ -58,6 +58,12 @@ fn line(key: &str, issue: &Issue) -> String {
     };
     let parent = issue.parent.map(|parent| format!("{key}-{parent}"));
     let labels = (!issue.labels.is_empty()).then(|| issue.labels.join(", "));
+    let blockers: Vec<_> = issue
+        .blocked_by
+        .iter()
+        .map(|one| format!("{key}-{one}"))
+        .collect();
+    let blockers = (!blockers.is_empty()).then(|| blockers.join(", "));
     let points = issue.points.map(|points| points.to_string());
     fact("parent", parent.as_deref());
     fact("assignee", issue.assignee.as_deref());
@@ -67,6 +73,7 @@ fn line(key: &str, issue: &Issue) -> String {
     fact("sprint", issue.sprint.as_deref());
     fact("start", issue.start_date.as_deref());
     fact("due", issue.due_date.as_deref());
+    fact("blocked by", blockers.as_deref());
     fact("updated", issue.updated_at.get(..10));
     line.push('\n');
     line

@@ -813,6 +813,19 @@ pub struct BoardTexts {
     pub scope_all: &'static str,
     pub sprint_unavailable: &'static str,
     pub sprint_not_allowed: &'static str,
+    /// What must be done before (E4-9, D78).
+    pub blocked_by: &'static str,
+    pub blocked_by_help: &'static str,
+    pub blocks: &'static str,
+    /// Around the keys, on a card.
+    pub waits_for: Around,
+    pub add_blocker: &'static str,
+    /// Around the key of the one removed.
+    pub remove_blocker: Around,
+    pub blocker_done: &'static str,
+    pub blocker_gone: &'static str,
+    pub blocked_in_circle: &'static str,
+    pub too_many_blockers: &'static str,
 }
 
 /// The words of the sprints tab and its create/edit dialog (E6-1).
@@ -918,6 +931,9 @@ pub struct TimelineTexts {
     pub from_sprint: &'static str,
     pub from_children: &'static str,
     pub late: &'static str,
+    /// Around the keys of what must be done before and ends after it
+    /// starts (E4-9).
+    pub too_soon: Around,
     pub sprints_failed: Notice,
     /// What a bar moved answered.
     pub changed_meanwhile: Notice,
@@ -2095,6 +2111,16 @@ static SPANISH: Texts = Texts {
         scope_all: "Todas",
         sprint_unavailable: "Ese sprint ya no admite tareas. Volvimos a cargar los sprints.",
         sprint_not_allowed: "Una épica o una subtarea no tienen sprint propio.",
+        blocked_by: "Bloqueada por",
+        blocked_by_help: "Lo que hay que terminar antes. Es un aviso: la tarea se puede mover igual.",
+        blocks: "Bloquea a",
+        waits_for: ("Bloqueada por ", ""),
+        add_blocker: "Añadir una tarea…",
+        remove_blocker: ("Quitar ", ""),
+        blocker_done: "hecha",
+        blocker_gone: "Una de esas tareas ya no existe. Volvimos a cargar las tareas.",
+        blocked_in_circle: "Una de esas tareas ya espera a esta. Volvimos a cargar las tareas.",
+        too_many_blockers: "Como mucho 20 tareas.",
     },
     sprints: SprintsTexts {
         tab: "Sprints",
@@ -2181,6 +2207,7 @@ static SPANISH: Texts = Texts {
         from_sprint: "según su sprint",
         from_children: "según lo que contiene",
         late: "vencida",
+        too_soon: ("empieza antes de acabar ", ""),
         sprints_failed: Notice {
             title: "No pudimos cargar los sprints.",
             detail: "Sin ellos no sabemos cuándo van sus tareas.",
@@ -3254,6 +3281,16 @@ static ENGLISH: Texts = Texts {
         scope_all: "All",
         sprint_unavailable: "That sprint no longer takes issues. We reloaded the sprints.",
         sprint_not_allowed: "An epic or a subtask has no sprint of its own.",
+        blocked_by: "Blocked by",
+        blocked_by_help: "What must be done before. It is a warning: the issue can still be moved.",
+        blocks: "Blocks",
+        waits_for: ("Blocked by ", ""),
+        add_blocker: "Add an issue…",
+        remove_blocker: ("Remove ", ""),
+        blocker_done: "done",
+        blocker_gone: "One of those issues no longer exists. We reloaded the issues.",
+        blocked_in_circle: "One of those issues already waits for this one. We reloaded the issues.",
+        too_many_blockers: "20 issues at most.",
     },
     sprints: SprintsTexts {
         tab: "Sprints",
@@ -3340,6 +3377,7 @@ static ENGLISH: Texts = Texts {
         from_sprint: "from its sprint",
         from_children: "from what it contains",
         late: "overdue",
+        too_soon: ("starts before the end of ", ""),
         sprints_failed: Notice {
             title: "We could not load the sprints.",
             detail: "Without them we cannot tell when their issues go.",

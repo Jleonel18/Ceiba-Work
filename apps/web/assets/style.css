@@ -2126,6 +2126,14 @@ a.btn {
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
+/* what a card waits for (E4-9, D78) */
+.card-blocked {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
 .board-scope {
   display: flex;
   flex-wrap: wrap;
@@ -2778,7 +2786,6 @@ a.btn {
 .tl-canvas {
   position: relative;
   width: calc(var(--side) + var(--tl-days));
-  min-height: 200px;
 }
 .tl-scale {
   position: sticky;
@@ -2918,6 +2925,38 @@ a.btn {
   background: var(--dark);
   box-shadow: none;
   color: var(--dark-ink);
+}
+.tl-body {
+  position: relative;
+}
+/* the arrows between bars (E4-9, D78): behind the rows, so that the names
+   and the bars cover them */
+.tl-links {
+  position: absolute;
+  top: 0;
+  left: var(--side);
+  width: var(--tl-days);
+  height: calc(var(--line) * var(--tl-count));
+  pointer-events: none;
+}
+.tl-links path {
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.5px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.tl-links polygon {
+  fill: var(--ink-3);
+}
+/* it starts before the end of what blocks it: said beside the bar too */
+.tl-links .clash path {
+  stroke: var(--ink);
+  stroke-width: 2px;
+  stroke-dasharray: 5 3;
+}
+.tl-links .clash polygon {
+  fill: var(--ink);
 }
 .tl-rows {
   position: relative;
@@ -3215,6 +3254,60 @@ dialog.issue-panel .dlg-body {
 .edit-issue {
   display: grid;
   gap: 18px;
+}
+/* what blocks an issue and what it blocks (E4-9, D78) */
+.issue-links,
+.blockers {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.issue-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 24px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.issue-link:hover {
+  text-decoration-color: var(--ink);
+}
+.issue-link .key,
+.blockers .key {
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+.issue-link-done {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.blockers {
+  margin-bottom: 8px;
+}
+.blockers li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--rule-soft);
+}
+.blocker-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Watchers and history of an issue (E4-7, D50). */

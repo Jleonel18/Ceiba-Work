@@ -7,6 +7,7 @@
 
 mod backlog;
 mod comments;
+mod dependencies;
 mod sprints;
 mod steps;
 mod support;
@@ -205,6 +206,10 @@ impl Rejection {
             "una subtarea está en el sprint de su padre" => Self::Violation(V::SubtaskWithSprint),
             "el sprint no se encuentra" => Self::Violation(V::SprintNotFound),
             "el sprint está cerrado" => Self::SprintClosed,
+            "una tarea no se bloquea a sí misma" => Self::Violation(V::BlockedByItself),
+            "las tareas se esperarían en círculo" => Self::Violation(V::BlockedInCircle),
+            "la tarea que bloquea no se encuentra" => Self::Violation(V::BlockerNotFound),
+            "la bloquean más de 20 tareas" => Self::Violation(V::TooManyBlockers),
             "el comentario está vacío" => Self::Comment(CommentViolation::Empty),
             "el comentario tiene más de 10 000 caracteres" => {
                 Self::Comment(CommentViolation::TooLong)

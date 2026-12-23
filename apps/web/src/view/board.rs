@@ -18,9 +18,9 @@ use ceiba_ui::gateway::{
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::board::{
     Board, BoardNotice, BoardScope, CardMoveNotice, EditField, IssueCommentError,
-    IssueCommentNotice, IssueDeleteNotice, IssueEditError, IssueEditNotice, IssueFormNotice,
-    IssueMoveNotice, IssuePanelTab, IssueTitleError, IssueWatchNotice, ParentError,
-    StatusNameError,
+    IssueCommentNotice, IssueDeleteNotice, IssueEditError, IssueEditForm, IssueEditNotice,
+    IssueFormNotice, IssueMoveNotice, IssuePanelTab, IssueTitleError, IssueWatchNotice,
+    ParentError, StatusNameError,
 };
 use ceiba_ui::screens::project::SprintLabel;
 use leptos::ev;
@@ -139,6 +139,7 @@ fn history_sentence(
                 "start_date" => text.start_date,
                 "due_date" => text.due_date,
                 "sprint" => text.sprint,
+                "blocked_by" => text.blocked_by,
                 _ => field,
             }
             .to_lowercase();
@@ -198,6 +199,12 @@ fn history_value(
             .map(|index| text.priorities[index].to_owned())
             .unwrap_or_else(|| value.to_owned()),
         "parent" => issue_label(value).unwrap_or_else(|| text.history_unknown_parent.to_owned()),
+        // Each by its key and title, or an ellipsis once deleted (E4-9).
+        "blocked_by" => value
+            .split(", ")
+            .map(|id| issue_label(id).unwrap_or_else(|| "…".to_owned()))
+            .collect::<Vec<_>>()
+            .join(", "),
         // By its name, «Sprint cerrado» if the list read does not have it
         // (D52, D55), or an ellipsis while the list is unknown.
         "sprint" => sprint_label(value).unwrap_or_else(|| "…".to_owned()),
@@ -1102,18 +1109,23 @@ fn Column(column: BoardStatus, dragging: Dragging, cards: CardDragging) -> impl 
                 let board = page.board();
                 // The sprint of each card (E6-2, D55): its name, «Sprint
                 // cerrado» for one no longer listed, or none in the backlog.
-                let issues: Vec<(BoardIssue, Option<String>, Option<String>)> = board
+                let issues: Vec<Card> = board
                     .issues_in(&id)
                     .into_iter()
                     .map(|issue| {
                         let sprint = board
                             .sprint_of(issue)
                             .and_then(|sprint| sprint_text(page.sprint_label(sprint), bt()));
-                        (
-                            issue.clone(),
-                            board.parent_key(issue).map(str::to_owned),
+                        Card {
+                            issue: issue.clone(),
+                            parent: board.parent_key(issue).map(str::to_owned),
                             sprint,
-                        )
+                            waits_for: board
+                                .waits_for(issue)
+                                .into_iter()
+                                .map(|blocker| blocker.key.clone())
+                                .collect(),
+                        }
                     })
                     .collect();
                 (issues, page.writes())
@@ -1133,16 +1145,25 @@ fn Column(column: BoardStatus, dragging: Dragging, cards: CardDragging) -> impl 
                     let (issues, writes) = card_list.get();
                     issues
                         .into_iter()
-                        .map(move |(issue, parent, sprint)| (issue, parent, sprint, writes))
+                        .map(move |card| (card, writes))
                         .collect::<Vec<_>>()
                 }
                 // What the card shows: an edit or a move changes the
-                // revision, a new order only the rank (D54.7).
-                key=|(issue, parent, sprint, writes)| {
-                    (issue.id.clone(), issue.revision, issue.rank.clone(), parent.clone(), sprint.clone(), *writes)
+                // revision, a new order only the rank (D54.7), and what it
+                // waits for may be done without changing it (E4-9).
+                key=|(card, writes)| {
+                    (
+                        card.issue.id.clone(),
+                        card.issue.revision,
+                        card.issue.rank.clone(),
+                        card.parent.clone(),
+                        card.sprint.clone(),
+                        card.waits_for.clone(),
+                        *writes,
+                    )
                 }
-                children=move |(issue, parent, sprint, writes)| view! {
-                    <IssueCard issue=issue parent=parent sprint=sprint column=id.clone() writes=writes cards=cards/>
+                children=move |(card, writes)| view! {
+                    <IssueCard card=card column=id.clone() writes=writes cards=cards/>
                 }
             />
         }
@@ -1610,22 +1631,32 @@ pub(super) fn type_class(issue_type: IssueType) -> &'static str {
     }
 }
 
+/// What a card says of an issue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Card {
+    issue: BoardIssue,
+    /// The key of its parent.
+    parent: Option<String>,
+    /// The name of its sprint, if it is in one (E6-2, D55).
+    sprint: Option<String>,
+    /// The keys of the issues it waits for (E4-9, D78).
+    waits_for: Vec<String>,
+}
+
 /// A card of the board: the key, the type and the title of an issue
 /// (D44). A click opens its panel (E4-2); whoever may write drags it to
 /// another place or column (E5-4, D54): a mouse or a pen once it moves a
 /// few pixels, a finger once it holds it for [`HOLD`]. Whoever only reads
 /// gets no handler to drag it.
 #[component]
-fn IssueCard(
-    issue: BoardIssue,
-    parent: Option<String>,
-    /// The name of its sprint, if it is in one (E6-2, D55).
-    sprint: Option<String>,
-    column: StatusId,
-    writes: bool,
-    cards: CardDragging,
-) -> impl IntoView {
+fn IssueCard(card: Card, column: StatusId, writes: bool, cards: CardDragging) -> impl IntoView {
     let store = store();
+    let Card {
+        issue,
+        parent,
+        sprint,
+        waits_for,
+    } = card;
     let id = issue.id.clone();
     let label = format!("{} · {}", issue.key, issue.title);
     let issue_type = issue.issue_type;
@@ -1640,6 +1671,10 @@ fn IssueCard(
             view! { <p class="card-parent">{move || around(words(), &parent)}</p> }
         })}
         {sprint.map(|sprint| view! { <p class="card-sprint">{sprint}</p> })}
+        {(!waits_for.is_empty()).then(|| {
+            let keys = waits_for.join(", ");
+            view! { <p class="card-blocked">{move || around(bt().waits_for, &keys)}</p> }
+        })}
     };
     let opened = id.clone();
     let typed = id.clone();
@@ -1929,6 +1964,9 @@ fn edit_error_text(error: IssueEditError) -> &'static str {
         IssueEditError::InvalidDate => bt().invalid_date,
         IssueEditError::SprintUnavailable => bt().sprint_unavailable,
         IssueEditError::SprintNotAllowed => bt().sprint_not_allowed,
+        IssueEditError::BlockerGone => bt().blocker_gone,
+        IssueEditError::BlockedInCircle => bt().blocked_in_circle,
+        IssueEditError::TooManyBlockers => bt().too_many_blockers,
     }
 }
 
@@ -1939,6 +1977,49 @@ fn priority_text(priority: Priority) -> &'static str {
         .position(|candidate| *candidate == priority)
         .unwrap_or(0);
     bt().priorities[index]
+}
+
+/// An issue named from the panel of another (E4-9, D78).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LinkedIssue {
+    id: IssueId,
+    key: String,
+    title: String,
+    done: bool,
+}
+
+impl LinkedIssue {
+    fn of(issue: &BoardIssue, done: bool) -> Self {
+        Self {
+            id: issue.id.clone(),
+            key: issue.key.clone(),
+            title: issue.title.clone(),
+            done,
+        }
+    }
+}
+
+/// Issues that open in the panel, in place of the one it shows.
+#[component]
+fn IssueLinks(issues: Vec<LinkedIssue>) -> impl IntoView {
+    let store = store();
+    view! {
+        <ul class="issue-links">
+            {issues.into_iter().map(|issue| {
+                let (id, done) = (issue.id, issue.done);
+                view! {
+                    <li>
+                        <button type="button" class="issue-link"
+                            on:click=move |_| store.send(Msg::IssueOpened(id.clone()))>
+                            <span class="key">{issue.key}</span>
+                            <span>{issue.title}</span>
+                        </button>
+                        {done.then(|| view! { <span class="issue-link-done">{move || bt().blocker_done}</span> })}
+                    </li>
+                }
+            }).collect_view()}
+        </ul>
+    }
 }
 
 /// The panel of an issue (E4-2): the issue as it is, or its edit form.
@@ -2176,6 +2257,57 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
             options
         })
     };
+    // What must be done before the issue and what waits for it (E4-9, D78):
+    // each with its key and title, and whether it is done.
+    let blockers = Memo::new(move |_| {
+        store.project(|page| {
+            let board = page.board();
+            let shown = board.panel().and_then(|panel| board.issue(panel.issue()));
+            let ids = shown.map_or(&[][..], |issue| &issue.blocked_by[..]);
+            ids.iter()
+                .filter_map(|id| board.issue(id))
+                .map(|issue| LinkedIssue::of(issue, board.is_done(issue)))
+                .collect::<Vec<_>>()
+        })
+    });
+    let blockers = move || blockers.get();
+    let blocks = Memo::new(move |_| {
+        store.project(|page| {
+            let board = page.board();
+            let shown = board.panel().and_then(|panel| board.issue(panel.issue()));
+            shown.map_or_else(Vec::new, |issue| {
+                let blocks = board.blocks(issue).into_iter();
+                blocks.map(|issue| LinkedIssue::of(issue, false)).collect()
+            })
+        })
+    });
+    let blocks = move || blocks.get();
+    // In the edit form: the chosen ones still listed, and the ones to add.
+    let chosen_blockers = Memo::new(move |_| {
+        store.project(|page| {
+            let board = page.board();
+            let form = board.panel().and_then(|panel| panel.form());
+            let ids = form.map_or(&[][..], IssueEditForm::blocked_by);
+            ids.iter()
+                .filter_map(|id| board.issue(id))
+                .map(|issue| LinkedIssue::of(issue, board.is_done(issue)))
+                .collect::<Vec<_>>()
+        })
+    });
+    let blocker_options = Memo::new(move |_| {
+        store.project(|page| {
+            let board = page.board();
+            let Some(panel) = board.panel() else {
+                return Vec::new();
+            };
+            let chosen = panel.form().map_or(&[][..], IssueEditForm::blocked_by);
+            board
+                .blocker_options(panel.issue(), chosen)
+                .into_iter()
+                .map(|issue| LinkedIssue::of(issue, false))
+                .collect::<Vec<_>>()
+        })
+    });
     let name_of = move |account: &AccountId| {
         members()
             .iter()
@@ -2357,6 +2489,18 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
                         {move || sprint_name().map(|name| view! {
                             <div><span class="label">{move || bt().sprint}</span><span>{name}</span></div>
                         })}
+                        {move || {
+                            let waits_for = blockers();
+                            (!waits_for.is_empty()).then(|| view! {
+                                <div><span class="label">{move || bt().blocked_by}</span><IssueLinks issues=waits_for/></div>
+                            })
+                        }}
+                        {move || {
+                            let blocks = blocks();
+                            (!blocks.is_empty()).then(|| view! {
+                                <div><span class="label">{move || bt().blocks}</span><IssueLinks issues=blocks/></div>
+                            })
+                        }}
                         {(!issue.labels.is_empty()).then(|| view! {
                             <div><span class="label">{move || bt().labels}</span><span>{issue.labels.join(", ")}</span></div>
                         })}
@@ -2683,6 +2827,48 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
                                 })}
                             </div>
                         })}
+                        <div class="field">
+                            <label class="label" for="edit-blocker">{move || bt().blocked_by}</label>
+                            {move || {
+                                let chosen = chosen_blockers.get();
+                                (!chosen.is_empty()).then(|| view! {
+                                    <ul class="blockers">
+                                        {chosen.into_iter().map(|blocker| {
+                                            let id = blocker.id.clone();
+                                            let key = blocker.key.clone();
+                                            view! {
+                                                <li>
+                                                    <span class="key">{blocker.key}</span>
+                                                    <span class="blocker-title">{blocker.title}</span>
+                                                    <button class="btn second small" type="button" disabled=sending
+                                                        aria-label=move || around(bt().remove_blocker, &key)
+                                                        on:click=move |_| store.send(Msg::IssueBlockerRemoved(id.clone()))>
+                                                        {move || bt().remove}
+                                                    </button>
+                                                </li>
+                                            }
+                                        }).collect_view()}
+                                    </ul>
+                                })
+                            }}
+                            <select id="edit-blocker" class="input" disabled=sending
+                                aria-invalid=move || field_error(EditField::Blockers).is_some().to_string()
+                                on:change=move |ev| {
+                                    let value = event_target_value(&ev);
+                                    if !value.is_empty() {
+                                        store.send(Msg::IssueBlockerAdded(IssueId(value)));
+                                    }
+                                }>
+                                <option value="">{move || bt().add_blocker}</option>
+                                {move || blocker_options.get().into_iter().map(|option| view! {
+                                    <option value=option.id.0>{format!("{} · {}", option.key, option.title)}</option>
+                                }).collect_view()}
+                            </select>
+                            <p class="help">{move || bt().blocked_by_help}</p>
+                            {move || field_error(EditField::Blockers).map(|error| view! {
+                                <p class="err"><i class="dot sm signal"></i>{edit_error_text(error)}</p>
+                            })}
+                        </div>
                         <div class="field">
                             <label class="label" for="edit-labels">{move || bt().labels}</label>
                             <input id="edit-labels" class="input" autocomplete="off" readonly=sending

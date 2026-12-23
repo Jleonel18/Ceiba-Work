@@ -13,7 +13,7 @@ use ceiba_ui::Msg;
 use ceiba_ui::gateway::{IssueId, Sprint, SprintState, StatusGroup};
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::timeline::{
-    BarSource, Day, Progress, TimelineNotice, TimelineRow, Zoom, sprint_days,
+    BarSource, Day, Progress, TimelineLink, TimelineNotice, TimelineRow, Zoom, sprint_days,
 };
 use leptos::ev;
 use leptos::prelude::*;
@@ -793,6 +793,8 @@ fn Plan() -> impl IntoView {
                 <Scale calendar=calendar today=today/>
                 <Sprints calendar=calendar sprints=sprints/>
                 <Lines calendar=calendar today=today/>
+                <div class="tl-body">
+                <Links rows=rows bars=bars/>
                 <ul class="tl-rows">
                     <For
                         each=move || rows.with(|rows| rows.order.clone())
@@ -800,6 +802,7 @@ fn Plan() -> impl IntoView {
                         children=move |id| view! { <Row id=id rows=rows bars=bars today=today/> }
                     />
                 </ul>
+                </div>
                 {move || empty().then(|| view! {
                     <p class="tl-empty">{move || if hides_done.get() { tt().all_done } else { tt().empty }}</p>
                 })}
@@ -939,6 +942,81 @@ fn Sprints(calendar: Memo<Calendar>, sprints: Memo<Vec<Sprint>>) -> impl IntoVie
     }
 }
 
+/// How far an arrow goes from a bar before it turns, in pixels.
+const TURN: f64 = 9.0;
+
+/// The way from the end of a bar to the start of another: along `x` in
+/// pixels, and along the rows in halves of one, so that it holds whatever
+/// the height of a row is. Beside the end of the first, down or up to the
+/// other; or, when that one starts before, back between two rows.
+fn arrow(from: (f64, usize), to: (f64, usize)) -> String {
+    let half = |row: usize| f64::from(u32::try_from(row).unwrap_or(u32::MAX)) * 2.0 + 1.0;
+    let (from_x, to_x) = (from.0, to.0);
+    let (from_y, to_y) = (half(from.1), half(to.1));
+    let out = from_x + TURN;
+    if to_x - TURN >= out {
+        return format!("M{from_x} {from_y}H{out}V{to_y}H{to_x}");
+    }
+    let between = if to_y > from_y {
+        from_y + 1.0
+    } else {
+        from_y - 1.0
+    };
+    let back = to_x - TURN;
+    format!("M{from_x} {from_y}H{out}V{between}H{back}V{to_y}H{to_x}")
+}
+
+/// The arrows from what must be done before to what waits for it (E4-9,
+/// D78), over the rows. They follow a bar being moved. Each bar says the
+/// same in words.
+#[component]
+fn Links(rows: Memo<Rows>, bars: Bars) -> impl IntoView {
+    let store = store();
+    let links = Memo::new(move |_| store.project(|page| page.timeline_links().unwrap_or_default()));
+    // The row of an issue, and where its bar starts and ends.
+    let at = move |id: &IssueId| -> Option<(usize, f64, f64)> {
+        let (row, saved) = rows.with(|rows| {
+            let row = rows.order.iter().position(|known| known == id)?;
+            Some((row, rows.by_issue.get(id)?.bar?))
+        })?;
+        let (start, end) = bars.draft_of(id).unwrap_or((saved.start, saved.end));
+        let (left, width) = bars.calendar.get().place(start, end)?;
+        Some((row, left, left + width))
+    };
+    let drawn = move |link: TimelineLink| {
+        let (from_row, _, from_end) = at(&link.blocker)?;
+        let (to_row, to_start, _) = at(&link.blocked)?;
+        let way = arrow((from_end, from_row), (to_start, to_row));
+        // The head, in the same units: half a row is about twenty pixels.
+        let y = f64::from(u32::try_from(to_row).ok()?) * 2.0 + 1.0;
+        let head = format!(
+            "{to_start},{y} {back},{} {back},{}",
+            y - 0.22,
+            y + 0.22,
+            back = to_start - 7.0
+        );
+        Some(view! {
+            <g class:clash=link.clashes>
+                <path d=way/>
+                <polygon points=head/>
+            </g>
+        })
+    };
+    move || {
+        (!links.with(Vec::is_empty)).then(|| {
+            let count = move || rows.with(|rows| rows.order.len());
+            let width = move || bars.calendar.get().width();
+            view! {
+                <svg class="tl-links" aria-hidden="true" preserveAspectRatio="none"
+                    viewBox=move || format!("0 0 {} {}", width(), count() * 2)
+                    style:--tl-count=move || count().to_string()>
+                    {move || links.get().into_iter().filter_map(drawn).collect_view()}
+                </svg>
+            }
+        })
+    }
+}
+
 /// How full a bar is drawn: an epic, what its children have done; any other
 /// issue, how far its status has come, as its mark (empty, half, full).
 fn filled(group: Option<StatusGroup>, epic: Option<Progress>) -> usize {
@@ -1056,6 +1134,14 @@ fn Row(id: IssueId, rows: Memo<Rows>, bars: Bars, today: Day) -> impl IntoView {
         (false, Some(BarSource::Children)) => Some(tt().from_children),
         _ => None,
     };
+    // Not while the bar is being taken elsewhere.
+    let too_soon = move || {
+        let keys = row.with(|row| {
+            let row = row.as_ref().filter(|_| !drafted.get())?;
+            (!row.too_soon.is_empty()).then(|| row.too_soon.join(", "))
+        })?;
+        Some(around(tt().too_soon, &keys))
+    };
     let bar_label = move || {
         let language = store.with(|app| app.language());
         let mut label = format!(
@@ -1074,6 +1160,10 @@ fn Row(id: IssueId, rows: Memo<Rows>, bars: Bars, today: Day) -> impl IntoView {
         if late.get() {
             label.push_str(", ");
             label.push_str(tt().late);
+        }
+        if let Some(too_soon) = too_soon() {
+            label.push_str(", ");
+            label.push_str(&too_soon);
         }
         label
     };
@@ -1128,6 +1218,8 @@ fn Row(id: IssueId, rows: Memo<Rows>, bars: Bars, today: Day) -> impl IntoView {
         let text = if drafted.get() {
             let (start, end) = days.get()?;
             days_text(start, end, store.with(|app| app.language()))
+        } else if let Some(too_soon) = too_soon() {
+            too_soon
         } else if late.get() {
             tt().late.to_owned()
         } else {
@@ -1139,7 +1231,7 @@ fn Row(id: IssueId, rows: Memo<Rows>, bars: Bars, today: Day) -> impl IntoView {
             "tl-beside"
         };
         Some(view! {
-            <span class=class aria-hidden="true" style:left=px(left + width + 8.0)>{text}</span>
+            <span class=class aria-hidden="true" style:left=px(left + width + TURN + 5.0)>{text}</span>
         })
     };
     // A row that leaves the view while it is pressed or dragged puts the
@@ -1273,6 +1365,17 @@ mod tests {
         assert_eq!(moved(Grip::End, -9), days("2026-12-10", "2026-12-10"));
         assert_eq!(moved(Grip::Draw, -2), days("2026-12-08", "2026-12-10"));
         assert_eq!(moved(Grip::Draw, 2), days("2026-12-10", "2026-12-12"));
+    }
+
+    #[test]
+    fn an_arrow_goes_ahead_or_back_between_the_rows() {
+        // To the row below, with room: beside the first bar and ahead.
+        assert_eq!(arrow((100.0, 0), (140.0, 1)), "M100 1H109V3H140");
+        // Upwards.
+        assert_eq!(arrow((100.0, 2), (140.0, 0)), "M100 5H109V1H140");
+        // Without room, it turns back between the rows.
+        assert_eq!(arrow((100.0, 0), (60.0, 2)), "M100 1H109V2H51V5H60");
+        assert_eq!(arrow((100.0, 2), (60.0, 1)), "M100 5H109V4H51V3H60");
     }
 
     #[test]

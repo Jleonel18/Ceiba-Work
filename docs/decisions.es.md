@@ -1505,6 +1505,22 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Escenarios y pruebas:** `E7-3-cronograma.feature` (interfaz), las pruebas de las cuentas del calendario y el recorrido del navegador `timeline.js`, en computadora y teléfono.
 - **Fuera:** varios proyectos a la vez, el avance por puntos, mover a las hijas con su épica, exportarlo, y ordenar filas arrastrándolas, que sigue en el backlog (D57).
 
+## D78 · Qué bloquea a cada tarea (E4-9)
+
+- **Decisión (2026-12-23):** el cronograma (D77) pedía «conectar con lo demás», y lo que une dos barras es qué hay que terminar antes. Cada tarea puede decir «Bloqueada por» otras. Historia nueva, E4-9, en el núcleo.
+- **Una sola clase de relación:** bloquea / bloqueada por, de final a inicio. «Relacionada con», «duplica» y los demás enlaces de Jira quedan fuera hasta que hagan falta.
+- **Es un aviso, no un candado.** Una tarea bloqueada se puede mover, terminar y planificar igual: quien trabaja sabe más que la herramienta. Deja de estar bloqueada cuando las que la bloquean están en un estado de grupo hecho.
+- **Es un campo más de la edición de E4-2:** la misma ruta, la misma revisión y el mismo permiso (`WriteIssues`). Emite `IssueFieldChanged` con el campo `blocked_by`, cuyos valores son los identificadores separados por comas, así que el historial, los avisos y los asistentes lo reciben sin nada propio. Lo guarda la tarea bloqueada; la que bloquea no cambia.
+- **Reglas del dominio:** del mismo proyecto, de cualquier tipo, hasta 20, sin repetidas, nunca ella misma, y sin círculos, directos ni a través de otras. El círculo se comprueba dentro de la transacción que guarda, con el bloqueo del proyecto (D48): dos ediciones a la vez no lo cierran.
+- **Al eliminar una tarea** deja de bloquear y de estar bloqueada. Las otras no suben de revisión: nadie las editó.
+- **Dónde se ve:** el formulario ofrece las tareas por terminar que no la esperan ya; el panel dice qué la bloquea y a quién bloquea, con enlaces; la tarjeta del tablero dice «Bloqueada por APP-3» mientras falte alguna; y el cronograma dibuja una flecha del final de una barra al inicio de la otra. Si las dos tienen fechas propias y una empieza antes de que acabe la que la bloquea, la flecha es discontinua y la barra lo dice con palabras. Empezar el mismo día no choca. Con fechas del sprint o de las hijas no se avisa: no dicen nada del orden de dos tareas.
+- **Asistentes:** `edit_issue` de MCP (D73) acepta `blocked_by` con claves, `view_issue` cuenta también `blocks`, y la IA (D76) lee qué espera a qué.
+- **API:** `blocked_by` en la tarea y en su `PUT`: la lista entera; sin el campo se conserva la que tenga. Códigos: `blocker_not_found` (404), `blocked_by_itself`, `too_many_blockers` y `blocked_in_circle` (422).
+- **Migración `0041_issue_dependency`:** crea `issue_dependency`. Deshacerla pierde qué bloquea a cada tarea; sus entradas del historial se apartan, porque la versión anterior no sabría leerlas, y vuelven al migrar otra vez.
+- **Escenarios y pruebas:** `E4-9-dependencias.feature` (dominio e interfaz), `E4-9-api-dependencias.feature` (API), escenarios en los de MCP e IA, el contrato del repositorio en memoria y en los dos motores, y el recorrido del navegador `dependencies.js`, en computadora y teléfono.
+- **Peso (Linux x86-64, release, 2026-12-23):** `ceiba-server` mide 22.974.344 bytes, dentro de los 25 MB de D4.
+- **Fuera:** mover solas las fechas de las que esperan, la ruta crítica, dependencias entre proyectos, y crear una flecha arrastrando desde una barra.
+
 ## Sin decidir
 
 - Gramática del JQL y sus palabras clave en español.

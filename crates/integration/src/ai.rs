@@ -149,6 +149,11 @@ fn told(project: SeenProject, issues: Vec<ceiba_mcp::domain::Issue>) -> Project 
                 start_date: issue.start_date,
                 due_date: issue.due_date,
                 sprint,
+                blocked_by: issue
+                    .blocked_by
+                    .iter()
+                    .filter_map(|blocker| numbers.get(blocker).copied())
+                    .collect(),
                 updated_at: issue.updated_at,
             }
         })

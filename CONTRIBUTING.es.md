@@ -130,6 +130,7 @@ node apps/web/smoke/local.js <carpeta para las capturas>
 | `sprints.js` | Planificar, iniciar y cerrar un sprint, con la reacción que mueve lo pendiente (E6-2, E6-3).                                                    |
 | `backlog.js` | Ordenar el backlog (E6-4).                                                                                                                      |
 | `timeline.js` | El cronograma: mover, estirar y dibujar barras con el ratón, el teclado y el dedo, y los tres detalles, en computadora y teléfono (E7-3). |
+| `dependencies.js` | Qué bloquea a cada tarea: el formulario, la tarjeta, el panel, el historial y las flechas del cronograma, en computadora y teléfono (E4-9). |
 | `avisos.js`  | El plugin de avisos: la campana, su menú y abrir la tarea, en computadora y teléfono (E9-1, E9-2).                                              |
 | `mcp.js`     | Conectar un asistente de IA: el token desde «Mi cuenta», el asistente usándolo y revocarlo, en computadora y teléfono (E1-12, E14-7).           |
 | `github.js`  | El plugin de GitHub: conectar un repositorio, lo que muestra la tarea, un token que deja de valer y desconectar, en computadora y teléfono (E12-1 a E12-3). Hace él mismo de GitHub: su comentario inicial tiene las dos variables que necesita el servidor. |

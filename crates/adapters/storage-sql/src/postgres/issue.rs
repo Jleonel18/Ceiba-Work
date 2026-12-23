@@ -5,9 +5,10 @@ use ceiba_issues::application::ports::{
     SavedEdit, SavedTransition, SavedUnwatch, SavedWatch, StorageError,
 };
 use ceiba_issues::domain::{
-    AccountId, Comment, CommentId, HISTORY_KINDS, Issue, IssueDeletion, IssueDraft, IssueEvent,
-    IssueId, IssueTransition, NeighbourFacts, Placement, ProjectId, RankViolation, RetireAnswer,
-    RetirementMark, SprintId, SprintRelease, StatusId, StatusRetirement, Watcher, rank_for,
+    AccountId, Blockers, Comment, CommentId, Dependency, HISTORY_KINDS, Issue, IssueDeletion,
+    IssueDraft, IssueEvent, IssueId, IssueTransition, NeighbourFacts, Placement, ProjectId,
+    RankViolation, RetireAnswer, RetirementMark, SprintId, SprintRelease, StatusId,
+    StatusRetirement, Watcher, rank_for, waits_in_circle,
 };
 use ceiba_kernel::{Id, IdGenerator, Timestamp};
 use sqlx::postgres::PgRow;
@@ -110,7 +111,11 @@ fn points_of(row: &PgRow, column: &str) -> Result<Option<i64>, StorageError> {
         .map_err(issue_storage_error)
 }
 
-fn issue_from_row(row: &PgRow, labels: Vec<String>) -> Result<Issue, StorageError> {
+fn issue_from_row(
+    row: &PgRow,
+    labels: Vec<String>,
+    blockers: Vec<IssueId>,
+) -> Result<Issue, StorageError> {
     let at = |column: &str| instant(row.try_get(column).map_err(issue_storage_error)?);
     issue_from_columns(
         IssueColumns {
@@ -137,6 +142,7 @@ fn issue_from_row(row: &PgRow, labels: Vec<String>) -> Result<Issue, StorageErro
         },
         labels,
     )
+    .map(|issue| issue.with_blockers(Blockers::restore(blockers)))
 }
 
 fn retirement_from_row(row: &PgRow) -> Result<StatusRetirement, StorageError> {
@@ -186,6 +192,99 @@ async fn labels_of_issue(
     .await
     .map_err(issue_storage_error)?;
     rows.iter().map(|row| text(row, "label")).collect()
+}
+
+/// The issues that block each issue of the project, by the identifier of
+/// the blocked one (E4-9, D78).
+async fn blockers_of_project(
+    transaction: &mut Transaction<'_, Postgres>,
+    project: ProjectId,
+) -> Result<HashMap<IssueId, Vec<IssueId>>, StorageError> {
+    let rows = sqlx::query(
+        "SELECT d.blocked_id::text AS blocked_id, d.blocker_id::text AS blocker_id FROM issue_dependency d
+         JOIN issue i ON i.id = d.blocked_id
+         WHERE i.project_id = $1::uuid",
+    )
+    .bind(project.as_id().to_string())
+    .fetch_all(&mut **transaction)
+    .await
+    .map_err(issue_storage_error)?;
+    let mut blockers: HashMap<IssueId, Vec<IssueId>> = HashMap::new();
+    for row in &rows {
+        let id = |column: &str| {
+            id_from_text(&text(row, column)?, "issue of a dependency").map(IssueId::new)
+        };
+        blockers
+            .entry(id("blocked_id")?)
+            .or_default()
+            .push(id("blocker_id")?);
+    }
+    Ok(blockers)
+}
+
+/// The issues that block one issue (E4-9, D78).
+async fn blockers_of_issue(
+    transaction: &mut Transaction<'_, Postgres>,
+    issue: IssueId,
+) -> Result<Vec<IssueId>, StorageError> {
+    let rows = sqlx::query(
+        "SELECT blocker_id::text AS blocker_id FROM issue_dependency WHERE blocked_id = $1::uuid",
+    )
+    .bind(issue.as_id().to_string())
+    .fetch_all(&mut **transaction)
+    .await
+    .map_err(issue_storage_error)?;
+    rows.iter()
+        .map(|row| id_from_text(&text(row, "blocker_id")?, "blocking issue").map(IssueId::new))
+        .collect()
+}
+
+/// Writes the issues that block `issue` in place of the ones it had, if
+/// they are others (E4-9, D78). Answers why they cannot be stored, if so:
+/// the caller rolls back.
+async fn replace_blockers(
+    transaction: &mut Transaction<'_, Postgres>,
+    issue: &Issue,
+) -> Result<Option<SavedEdit>, StorageError> {
+    let stored = Blockers::restore(blockers_of_issue(transaction, issue.id()).await?);
+    if stored.as_slice() == issue.blockers() {
+        return Ok(None);
+    }
+    for blocker in issue.blockers() {
+        if !parent_seen(transaction, issue.project_id(), Some(*blocker)).await? {
+            return Ok(Some(SavedEdit::BlockerGone));
+        }
+    }
+    if !issue.blockers().is_empty() {
+        let dependencies: Vec<Dependency> = blockers_of_project(transaction, issue.project_id())
+            .await?
+            .into_iter()
+            .flat_map(|(blocked, blockers)| {
+                blockers
+                    .into_iter()
+                    .map(move |blocker| Dependency { blocker, blocked })
+            })
+            .collect();
+        if waits_in_circle(issue.id(), issue.blockers(), &dependencies) {
+            return Ok(Some(SavedEdit::BlockedInCircle));
+        }
+    }
+    sqlx::query("DELETE FROM issue_dependency WHERE blocked_id = $1::uuid")
+        .bind(issue.id().as_id().to_string())
+        .execute(&mut **transaction)
+        .await
+        .map_err(issue_storage_error)?;
+    for blocker in issue.blockers() {
+        sqlx::query(
+            "INSERT INTO issue_dependency (blocked_id, blocker_id) VALUES ($1::uuid, $2::uuid)",
+        )
+        .bind(issue.id().as_id().to_string())
+        .bind(blocker.as_id().to_string())
+        .execute(&mut **transaction)
+        .await
+        .map_err(issue_storage_error)?;
+    }
+    Ok(None)
 }
 
 /// Writes the labels of the issue in place of the ones it had (E4-2).
@@ -466,7 +565,8 @@ impl IssueRepository for PostgresIssueRepository {
         for row in &rows {
             let id = IssueId::new(id_from_text(&text(row, "id")?, "issue")?);
             let labels = labels_of_issue(&mut transaction, id).await?;
-            let issue = issue_from_row(row, labels)?;
+            let blockers = blockers_of_issue(&mut transaction, id).await?;
+            let issue = issue_from_row(row, labels, blockers)?;
             if !release.takes(&issue) {
                 continue;
             }
@@ -567,12 +667,16 @@ impl IssueRepository for PostgresIssueRepository {
         .await
         .map_err(issue_storage_error)?;
         let mut labels = labels_of_project(&mut transaction, project).await?;
+        let mut blockers = blockers_of_project(&mut transaction, project).await?;
         transaction.commit().await.map_err(issue_storage_error)?;
         rows.iter()
             .map(|row| {
                 let id = text(row, "id")?;
                 let labels = labels.remove(&id).unwrap_or_default();
-                issue_from_row(row, labels)
+                let blockers = blockers
+                    .remove(&IssueId::new(id_from_text(&id, "issue")?))
+                    .unwrap_or_default();
+                issue_from_row(row, labels, blockers)
             })
             .collect()
     }
@@ -594,8 +698,9 @@ impl IssueRepository for PostgresIssueRepository {
             return Ok(None);
         };
         let labels = labels_of_issue(&mut transaction, issue).await?;
+        let blockers = blockers_of_issue(&mut transaction, issue).await?;
         transaction.commit().await.map_err(issue_storage_error)?;
-        issue_from_row(&row, labels).map(Some)
+        issue_from_row(&row, labels, blockers).map(Some)
     }
 
     async fn edit(
@@ -611,6 +716,10 @@ impl IssueRepository for PostgresIssueRepository {
         if issue.parent_id().is_some() {
             // The lock of the project, as deleting takes it: a parent is
             // never deleted while an issue goes under it (D48).
+            lock_project(&mut transaction, issue.project_id()).await?;
+        } else if !issue.blockers().is_empty() {
+            // The lock of the project: no other edit closes the circle, and
+            // no blocker is deleted, while these are stored (D78).
             lock_project(&mut transaction, issue.project_id()).await?;
         } else if issue.sprint_id().is_some() {
             // The lock of the project, as releasing a closed sprint takes it:
@@ -667,6 +776,10 @@ impl IssueRepository for PostgresIssueRepository {
             // Rolled back: the sprint was closed meanwhile (D56).
             return Ok(SavedEdit::SprintClosed);
         }
+        if let Some(refused) = replace_blockers(&mut transaction, &issue).await? {
+            // Rolled back: a blocker is gone, or waits for it (D78).
+            return Ok(refused);
+        }
         replace_labels(&mut transaction, &issue).await?;
         for event in events {
             insert_event_row(&mut transaction, issue_event_row(event))
@@ -715,7 +828,8 @@ impl IssueRepository for PostgresIssueRepository {
             return Ok(SavedTransition::Stale);
         };
         let labels = labels_of_issue(&mut transaction, transition.issue_id()).await?;
-        let stored = issue_from_row(&row, labels)?;
+        let blockers = blockers_of_issue(&mut transaction, transition.issue_id()).await?;
+        let stored = issue_from_row(&row, labels, blockers)?;
         if stored.status_id() != transition.from_status_id() {
             // Rolled back: someone moved it meanwhile (D47).
             return Ok(SavedTransition::Stale);
@@ -917,6 +1031,14 @@ impl IssueRepository for PostgresIssueRepository {
             .execute(&mut *transaction)
             .await
             .map_err(issue_storage_error)?;
+        // It no longer blocks any other, nor is blocked (D78).
+        sqlx::query(
+            "DELETE FROM issue_dependency WHERE blocked_id = $1::uuid OR blocker_id = $1::uuid",
+        )
+        .bind(&issue)
+        .execute(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
         insert_event_row(&mut transaction, issue_event_row(deletion.event()))
             .await
             .map_err(issue_storage_error)?;

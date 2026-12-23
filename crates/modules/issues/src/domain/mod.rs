@@ -5,6 +5,7 @@
 
 mod comment;
 mod deletion;
+mod dependency;
 mod events;
 mod fields;
 mod issue;
@@ -20,6 +21,7 @@ pub use comment::{
     Comment, CommentCreation, CommentId, CommentViolation, MAX_COMMENT_CHARS, NewComment,
 };
 pub use deletion::IssueDeletion;
+pub use dependency::{Blockers, Dependency, MAX_BLOCKERS, waits_in_circle};
 pub use events::{HISTORY_KINDS, IssueEvent};
 pub use fields::{
     DateViolation, FieldChange, IssueDate, IssueField, IssuePoints, Label, LabelViolation, Labels,

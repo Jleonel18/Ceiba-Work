@@ -235,6 +235,7 @@ erDiagram
   VERSION |o--o{ ISSUE : entrega
   ISSUE |o--o{ ISSUE : padre
   ISSUE ||--o{ ISSUE_LABEL : etiqueta
+  ISSUE ||--o{ ISSUE_DEPENDENCY : "bloqueada por"
   ISSUE ||--o{ COMMENT : recibe
   ACCOUNT ||--o{ COMMENT : escribe
   ISSUE ||--o{ WORKLOG : registra
@@ -291,6 +292,10 @@ erDiagram
   ISSUE_LABEL {
     uuid issue_id PK, FK
     string label PK
+  }
+  ISSUE_DEPENDENCY {
+    uuid blocked_id PK, FK
+    uuid blocker_id PK, FK
   }
   ISSUE_WRITER {
     uuid project_id PK
@@ -453,6 +458,7 @@ Notas:
 - `GITHUB_REPOSITORY` y `GITHUB_LINK` llegan con la migración `0038_github` (E12-1, E12-2, D74), y son del plugin de GitHub. La primera es cada repositorio conectado con un proyecto, único en él por `canonical_name`, con su token cifrado y `next_sync_at`, cuándo se pregunta a GitHub la próxima vez. La segunda es lo que en él nombra una tarea, por el número de la tarea en su proyecto: una copia que GitHub puede volver a llenar, y que se borra con su repositorio. `project_id` es de otro módulo, así que no es clave foránea.
 - `EMAIL_PREFERENCE` llega con la migración `0039_email` (E15-3, D75): lo que eligió cada persona sobre los correos de una organización; sin fila, los recibe en español. La misma migración añade `NOTIFICATION.relay_at`, cuándo sale por correo lo que sigue sin leer (E15-2); queda vacío cuando ya se leyó o se envió, con su propio índice parcial.
 - `AI_CONNECTION` llega con la migración `0040_ai` (E14-2, D76): el proveedor con el que está conectada una organización, con su clave cifrada. `model` dice qué clase de modelo contesta, no su nombre. Las conversaciones no se guardan.
+- `ISSUE_DEPENDENCY` llega con la migración `0041_issue_dependency` (E4-9, D78): qué tareas bloquean a cada una, del mismo proyecto. Sus filas se van al eliminar cualquiera de las dos; que no haya círculos lo comprueba el dominio dentro de la transacción.
 - `EXTERNAL_LINK` y `EXTERNAL_IDENTITY` están previstas, genéricas para cualquier plugin; GitHub guarda sus vínculos en su propia tabla (D74); los secretos de un plugin (tokens de GitHub, API key de IA) se guardan cifrados aparte, no en `settings`.
 - Índices previstos: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id)` (creado por `0030_issue_sprint`), `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`.
 

@@ -10,9 +10,10 @@ use crate::application::ports::{
     SavedEdit, SavedTransition, SavedUnwatch, SavedWatch, StorageError,
 };
 use crate::domain::{
-    AccountId, Comment, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueNumber,
-    IssueTransition, NeighbourFacts, Placement, ProjectId, Rank, RankViolation, RetireAnswer,
-    RetirementMark, SprintId, SprintRelease, StatusId, StatusRetirement, Watcher, rank_for,
+    AccountId, Blockers, Comment, Dependency, Issue, IssueDeletion, IssueDraft, IssueEvent,
+    IssueId, IssueNumber, IssueTransition, NeighbourFacts, Placement, ProjectId, Rank,
+    RankViolation, RetireAnswer, RetirementMark, SprintId, SprintRelease, StatusId,
+    StatusRetirement, Watcher, rank_for, waits_in_circle,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -76,6 +77,19 @@ impl State {
     }
 
     /// Whether `parent` is an issue of the project that is seen (D48).
+    /// Every issue that waits for another.
+    fn dependencies(&self) -> Vec<Dependency> {
+        self.issues
+            .iter()
+            .flat_map(|issue| {
+                issue.blockers().iter().map(|blocker| Dependency {
+                    blocker: *blocker,
+                    blocked: issue.id(),
+                })
+            })
+            .collect()
+    }
+
     fn parent_seen(&self, project: ProjectId, parent: Option<IssueId>) -> bool {
         parent.is_none_or(|parent| {
             self.seen(parent)
@@ -306,6 +320,7 @@ impl IssueRepository for InMemoryIssueRepository {
             return Ok(SavedEdit::Stale);
         }
         let before = stored.sprint_id();
+        let blocked_before = stored.blockers().to_vec();
         if let Some(account) = state.not_a_writer(issue.project_id(), writers) {
             return Ok(SavedEdit::NotAWriter(account));
         }
@@ -318,6 +333,20 @@ impl IssueRepository for InMemoryIssueRepository {
             && state.closed_sprints.contains(&sprint)
         {
             return Ok(SavedEdit::SprintClosed);
+        }
+        // Under the same lock: no other edit closes the circle meanwhile,
+        // and no blocker is deleted (D78).
+        if blocked_before != issue.blockers() {
+            if issue
+                .blockers()
+                .iter()
+                .any(|blocker| !state.parent_seen(issue.project_id(), Some(*blocker)))
+            {
+                return Ok(SavedEdit::BlockerGone);
+            }
+            if waits_in_circle(issue.id(), issue.blockers(), &state.dependencies()) {
+                return Ok(SavedEdit::BlockedInCircle);
+            }
         }
         let Some(stored) = state
             .issues
@@ -457,6 +486,16 @@ impl IssueRepository for InMemoryIssueRepository {
             return Ok(SavedDeletion::NotAWriter(account));
         }
         state.deleted.insert(issue);
+        // It no longer blocks any other, nor is blocked (D78).
+        for stored in &mut state.issues {
+            let left = stored
+                .blockers()
+                .iter()
+                .copied()
+                .filter(|blocker| *blocker != issue && stored.id() != issue)
+                .collect();
+            *stored = stored.clone().with_blockers(Blockers::restore(left));
+        }
         state.events.push(deletion.event().clone());
         Ok(SavedDeletion::Deleted(Box::new(deletion.event().clone())))
     }
