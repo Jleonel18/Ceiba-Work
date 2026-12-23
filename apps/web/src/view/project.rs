@@ -23,6 +23,7 @@ use super::dialogs::{CloseButton, Modal};
 use super::github::GitHubTab;
 use super::organization::{CodeBox, ConfirmFoot};
 use super::sprints::SprintsTab;
+use super::timeline::TimelineTab;
 use super::{FailureNotice, NoticeBox, PlusIcon, TextNotice, TopBar, store};
 use crate::{address, texts};
 
@@ -118,6 +119,13 @@ fn Loaded() -> impl IntoView {
             </main>
         }
         .into_any(),
+        Some(ProjectTab::Timeline) => view! {
+            <main class="board-page">
+                <ProjectHead/>
+                <TimelineTab/>
+            </main>
+        }
+        .into_any(),
         Some(ProjectTab::GitHub) => view! {
             <main class="board-page">
                 <ProjectHead/>
@@ -182,6 +190,7 @@ fn ProjectHead() -> impl IntoView {
         match which {
             ProjectTab::Board => Route::Project(id),
             ProjectTab::Backlog => Route::ProjectBacklog(id),
+            ProjectTab::Timeline => Route::ProjectTimeline(id),
             ProjectTab::Sprints => Route::ProjectSprints(id),
             ProjectTab::Members => Route::ProjectMembers(id),
             ProjectTab::GitHub => Route::ProjectGitHub(id),
@@ -225,6 +234,7 @@ fn ProjectHead() -> impl IntoView {
                 {tab_link(ProjectTab::Board, |t| t.board.tab_board)}
                 {tab_link(ProjectTab::Backlog, |t| t.backlog.tab)}
                 {tab_link(ProjectTab::Sprints, |t| t.sprints.tab)}
+                {tab_link(ProjectTab::Timeline, |t| t.timeline.tab)}
                 {move || (!local()).then(|| tab_link(ProjectTab::Members, |t| t.board.tab_members))}
                 {move || github.get().then(|| tab_link(ProjectTab::GitHub, |t| t.github.tab))}
                 {move || ai.get().then(|| tab_link(ProjectTab::Ai, |t| t.ai.tab))}

@@ -2742,6 +2742,439 @@ a.btn {
   }
 }
 
+/* ---------- the timeline (E7-3, D77) ---------- */
+/* Ink only, as the marks of the statuses: a bar is as full as its work.
+   Orange stays for the main action and red for errors (DESIGN.md). */
+.tl-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  margin-bottom: 12px;
+}
+.tl-tools .board-scope {
+  margin: 0;
+}
+.tl-hint {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.tl {
+  --side: 320px;
+  --line: 40px;
+  overflow: auto;
+  max-height: max(360px, calc(100dvh - 180px));
+  background: var(--white);
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 1px var(--rule),
+    0 8px 24px -16px rgba(0, 0, 0, 0.25);
+  overscroll-behavior-x: contain;
+}
+.tl:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.tl-canvas {
+  position: relative;
+  width: calc(var(--side) + var(--tl-days));
+  min-height: 200px;
+}
+.tl-scale {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  height: 48px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--rule);
+}
+/* the names stay on the left while the days go by */
+.tl-corner,
+.tl-side {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  flex: none;
+  width: var(--side);
+  border-right: 1px solid var(--rule);
+}
+.tl-corner {
+  background: var(--panel);
+}
+.tl-ticks {
+  position: relative;
+  flex: 1;
+}
+.tl-line {
+  position: absolute;
+  top: 24px;
+  left: 0;
+  right: 0;
+  height: 24px;
+}
+.tl-line.large {
+  top: 0;
+}
+.tl-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--rule);
+  font-size: 12px;
+  line-height: 24px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.tl-tick b {
+  position: sticky;
+  left: calc(var(--side) + 6px);
+  padding: 0 6px;
+  font-weight: 500;
+}
+.tl-line.large .tl-tick {
+  color: var(--ink);
+}
+.tl-line.large .tl-tick b {
+  font-weight: 600;
+}
+.tl-today-tag {
+  position: absolute;
+  bottom: 2px;
+  transform: translateX(-50%);
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--ink);
+  color: var(--white);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.tl-lines {
+  position: absolute;
+  top: 48px;
+  bottom: 0;
+  left: var(--side);
+  right: 0;
+  pointer-events: none;
+}
+.tl-lines.weekends {
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0 calc(var(--tl-week) * 5 / 7),
+    var(--panel) calc(var(--tl-week) * 5 / 7) var(--tl-week)
+  );
+}
+.tl-lines i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--rule-soft);
+}
+.tl-lines i.now {
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+}
+.tl-sprints {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  height: 32px;
+  border-bottom: 1px solid var(--rule);
+}
+.tl-sprints .tl-side {
+  padding: 0 12px;
+  background: var(--white);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 32px;
+  color: var(--ink-2);
+}
+.tl-bands {
+  position: relative;
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tl-sprint {
+  position: absolute;
+  top: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--rule-soft);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  font-size: 12px;
+  line-height: 22px;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tl-sprint.active {
+  background: var(--dark);
+  box-shadow: none;
+  color: var(--dark-ink);
+}
+.tl-rows {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tl-row {
+  position: relative;
+  display: flex;
+  height: var(--line);
+  border-bottom: 1px solid var(--rule-soft);
+}
+.tl-row .tl-side {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px 0 36px;
+  background: var(--white);
+}
+.tl-row[data-level="1"] .tl-side {
+  padding-left: 60px;
+}
+.tl-row[data-level="2"] .tl-side {
+  padding-left: 84px;
+}
+.tl-row:hover .tl-side {
+  background: var(--panel);
+}
+.tl-toggle {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-left: -28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.tl-toggle:hover {
+  background: var(--rule-soft);
+  color: var(--ink);
+}
+.tl-toggle svg {
+  transition: transform 0.12s ease-out;
+}
+.tl-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.tl-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.tl-name .key {
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-2);
+  letter-spacing: 0.04em;
+}
+.tl-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tl-row.epic .tl-title {
+  font-weight: 600;
+}
+.tl-toggle:focus-visible,
+.tl-name:focus-visible,
+.tl-bar:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+.tl-progress {
+  flex: none;
+  font-size: 12px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.tl-track {
+  position: relative;
+  flex: 1;
+}
+.tl-track.drawable {
+  cursor: crosshair;
+}
+.tl-bar {
+  position: absolute;
+  top: 9px;
+  height: 21px;
+  min-width: 6px;
+  border-radius: 6px;
+  background: var(--white);
+  box-shadow: inset 0 0 0 1.5px var(--ink-2);
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.tl-bar.epic {
+  top: 12px;
+  height: 15px;
+}
+.tl-bar.movable {
+  cursor: grab;
+}
+.tl-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--ink-2);
+}
+.tl-bar.epic .tl-fill {
+  background: var(--ink);
+}
+.tl-bar.epic {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+/* days nobody wrote: from the sprint or from the children */
+.tl-bar.inferred {
+  box-shadow: none;
+  border: 1.5px dashed var(--ink-3);
+  background: var(--panel);
+}
+.tl-bar.inferred .tl-fill {
+  opacity: 0.45;
+}
+.tl-bar.drafted {
+  z-index: 2;
+  box-shadow:
+    inset 0 0 0 1.5px var(--ink),
+    0 8px 18px -8px rgba(27, 27, 26, 0.5);
+}
+.tl-bar.waiting {
+  opacity: 0.55;
+  cursor: progress;
+}
+.tl-grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  cursor: ew-resize;
+}
+.tl-grip.start {
+  left: 0;
+}
+.tl-grip.end {
+  right: 0;
+}
+.tl-bar.movable:hover .tl-grip::after,
+.tl-bar.drafted .tl-grip::after {
+  content: "";
+  position: absolute;
+  top: 25%;
+  bottom: 25%;
+  left: 3px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--white);
+  box-shadow: 0 0 0 1px var(--ink-2);
+}
+.tl-bar.short .tl-grip {
+  display: none;
+}
+.tl-beside {
+  position: absolute;
+  top: 9px;
+  font-size: 12px;
+  line-height: 21px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--white);
+  color: var(--ink-2);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.tl-beside.days {
+  z-index: 2;
+  background: var(--ink);
+  color: var(--white);
+}
+.tl.dragging,
+.tl.dragging * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tl-empty {
+  position: sticky;
+  left: 0;
+  width: min(100%, 520px);
+  padding: 32px 20px;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+@media (max-width: 900px) {
+  .tl {
+    --side: 148px;
+    --line: 48px;
+  }
+  .tl-row .tl-side {
+    padding: 0 4px 0 30px;
+    gap: 2px;
+  }
+  .tl-row[data-level="1"] .tl-side {
+    padding-left: 36px;
+  }
+  .tl-row[data-level="2"] .tl-side {
+    padding-left: 42px;
+  }
+  .tl-name {
+    flex-direction: column;
+    gap: 0;
+    font-size: 13px;
+    line-height: 1.25;
+  }
+  .tl-title {
+    max-width: 100%;
+  }
+  .tl-toggle {
+    width: 28px;
+    height: 44px;
+  }
+  .tl-bar {
+    top: 13px;
+  }
+  .tl-bar.epic {
+    top: 16px;
+  }
+  .tl-beside {
+    top: 13px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tl-toggle svg {
+    transition: none;
+  }
+}
+
 /* The panel of an issue (E4-2): a dialog on the right, as tall as the
    window. The body scrolls inside it; the page behind stays put. */
 dialog.issue-panel {
