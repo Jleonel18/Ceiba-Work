@@ -108,6 +108,7 @@ impl App {
                         board.unsure_move = Some(unsure);
                     }
                 }
+                self.timeline_read();
                 let mut commands = self.wait_for_release();
                 commands.extend(self.read_unknown_statuses());
                 if unlisted {
@@ -611,6 +612,9 @@ impl App {
             .as_ref()
             .err()
             .is_none_or(GatewayError::outcome_unknown);
+        if self.saves_dates(ticket) {
+            return self.dates_saved(answer);
+        }
         let Some(page) = self.project_page_mut() else {
             return Vec::new();
         };
@@ -637,29 +641,10 @@ impl App {
         }
         let error = match answer {
             Ok(issue) => {
-                // A read started before the edit would show the issue as it
-                // was before it: it is left behind and the issues are asked
-                // again (E4-2).
-                let stale = page.board.issues_loading.take().is_some();
-                if let Loadable::Loaded(issues) = &mut page.board.issues
-                    && let Some(known) = issues.iter_mut().find(|known| known.id == issue.id)
-                {
-                    *known = issue;
-                }
-                // An open history would miss the edit: it is read again (D50).
-                let history_open = page.board.panel.as_mut().is_some_and(|panel| {
+                if let Some(panel) = page.board.panel.as_mut() {
                     panel.form = None;
-                    panel.tab == IssuePanelTab::History
-                });
-                let mut commands = if stale {
-                    self.load_issues()
-                } else {
-                    Vec::new()
-                };
-                if history_open {
-                    commands.extend(self.load_issue_history());
                 }
-                return commands;
+                return self.take_edited(issue);
             }
             Err(error) => error,
         };
@@ -723,6 +708,35 @@ impl App {
                 Vec::new()
             }
         }
+    }
+
+    /// The issue as it was saved takes its place on the board.
+    pub(super) fn take_edited(&mut self, issue: BoardIssue) -> Vec<Command> {
+        let Some(board) = self.board_mut() else {
+            return Vec::new();
+        };
+        // A read started before the edit would show the issue as it was
+        // before it: it is left behind and the issues are asked again (E4-2).
+        let stale = board.issues_loading.take().is_some();
+        // An open history would miss the edit: it is read again (D50).
+        let history_open = board
+            .panel
+            .as_ref()
+            .is_some_and(|panel| panel.tab == IssuePanelTab::History && panel.issue == issue.id);
+        if let Loadable::Loaded(issues) = &mut board.issues
+            && let Some(known) = issues.iter_mut().find(|known| known.id == issue.id)
+        {
+            *known = issue;
+        }
+        let mut commands = if stale {
+            self.load_issues()
+        } else {
+            Vec::new()
+        };
+        if history_open {
+            commands.extend(self.load_issue_history());
+        }
+        commands
     }
 
     // The status selector of the panel (E4-3, D47)

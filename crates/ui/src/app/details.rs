@@ -137,8 +137,12 @@ impl App {
         let tab = page.tab;
         // What was said with the AI does not depend on the role (D76).
         let ai = std::mem::take(&mut page.ai);
+        // Nor does how the timeline is looked at; its notice says why the
+        // role is asked for again (D77).
+        let timeline = std::mem::take(&mut page.timeline);
         *page = ProjectPage::new(project, tab);
         page.ai = ai;
+        page.timeline = timeline;
         page.notice = notice;
         page.board.notice = board_notice;
         page.board.card_move_notice = card_notice;

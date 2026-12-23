@@ -26,6 +26,7 @@ mod sprint_issues;
 mod sprints;
 mod steps;
 mod support;
+mod timeline;
 mod watchers;
 
 use std::collections::VecDeque;
@@ -184,6 +185,7 @@ impl UiWorld {
                     | Command::SaveEmails { .. }
                     | Command::ChangeWorkflow(..)
                     | Command::CreateIssue(..)
+                    | Command::EditIssue(..)
                     | Command::MoveIssue(..)
                     | Command::RankIssue(..)
                     | Command::DeleteIssue(..)
