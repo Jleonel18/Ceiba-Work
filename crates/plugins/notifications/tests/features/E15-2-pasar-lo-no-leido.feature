@@ -56,3 +56,11 @@ Característica: Pasar a otro canal lo que nadie leyó en la campana
     Y pasan 5 minutos
     Y la organización deja de usar el plugin de avisos
     Entonces a "luis" le pasan ""
+
+  @E11-3
+  Escenario: Si el proyecto apaga los avisos, lo que esperaba tampoco se cuenta
+    Cuando "ana" asigna la tarea 1 a "luis"
+    Y pasan 5 minutos
+    Y el proyecto apaga los avisos
+    Entonces a "luis" le pasan ""
+    Y la campana de "luis" muestra 1 sin leer
