@@ -343,11 +343,12 @@ impl ProjectPage {
         off.then(|| self.github.repositories())
     }
 
-    /// Whether a plugin has a tab of its own in the project where this
-    /// person can set it up. The AI is connected for the whole organization.
+    /// Whether there is somewhere to go from here to set a plugin up: a tab
+    /// of the project or, for MCP, «Mi cuenta», where each person connects
+    /// their own assistant. The AI is connected for the whole organization.
     pub fn is_configurable(&self, id: &str) -> bool {
         match id {
-            "github" => self.plugins.is_saved_on(id),
+            "github" | "mcp" => self.plugins.is_saved_on(id),
             "ai" => self.plugins.is_saved_on(id) && self.ai.may_configure(),
             _ => false,
         }

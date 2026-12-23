@@ -198,10 +198,10 @@ For two services (D59), set the repository variable `CEIBA_API_URL` to the API's
 
 ## Connecting an AI assistant
 
-With the plugin «Connect to AI», your assistant reads, creates, edits, moves and comments on issues with your same permissions; it cannot delete anything (E14-7, D73). It needs the server, not the desktop.
+With the plugin «Connect over MCP», your assistant reads, creates, edits, moves and comments on issues with your same permissions; it cannot delete anything (E14-7, D73). It needs the server, not the desktop.
 
-1. The owner or an admin ticks «Connect to AI» in «Plugins».
-2. In «My account» → «Connect to AI», create a token and choose whether it can only view or also change.
+1. The owner or an admin ticks «Connect over MCP» in «Plugins».
+2. In «My account» → «Connect over MCP», create a token and choose whether it can only view or also change.
 3. Run in your terminal the command it shows, for Claude Code:
 
    ```bash

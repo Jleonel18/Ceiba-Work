@@ -134,6 +134,22 @@ Característica: Las preguntas para empezar y la página «Plugins»
     Y el servidor guarda el uso "team" con los plugins "notifications, email"
     Y no hay cambios que guardar
 
+  @E14-7
+  Escenario: Con «Conectar por MCP» guardado, la página lleva a donde se conecta
+    Dado la organización "Taller Norte"
+    Y que "lucia.m" es owner y ya inició sesión en el navegador
+    Y que la organización eligió el uso "team" con los plugins "notifications"
+    Cuando abre la página Plugins
+    Y marca el plugin "mcp"
+    Entonces no ve el enlace para conectar su asistente
+    Cuando guarda los plugins
+    Entonces ve el enlace para conectar su asistente
+    Cuando pulsa el enlace para conectar su asistente
+    Entonces está en Mi cuenta, en la sección para conectar un asistente
+    Cuando abre Mis proyectos
+    Y abre Mi cuenta
+    Entonces ve Mi cuenta desde el principio
+
   Escenario: Una organización de antes no se interrumpe y elige cuando quiera
     Dado la organización "Taller Norte"
     Y que "lucia.m" es owner y ya inició sesión en el navegador

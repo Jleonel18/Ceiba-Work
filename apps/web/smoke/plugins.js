@@ -80,11 +80,11 @@ const noSideways = async (page, what) => {
   await page.locator('.plugin input[name=mcp]').uncheck();
   await page.getByRole('button', { name: 'Guardar', exact: true }).click();
   await page.locator('.kept li').waitFor();
-  check(same(await kept(page), ['Conectar con IA']), 'the one taken out keeps its data');
+  check(same(await kept(page), ['Conectar por MCP']), 'the one taken out keeps its data');
   await page.screenshot({ path: `${OUT}/plugins-kept.png`, fullPage: true });
 
   await page.locator('.plugin input[name=github]').check();
-  await page.getByRole('button', { name: 'Conectar con IA' }).click();
+  await page.getByRole('button', { name: 'Conectar por MCP' }).click();
   await page.getByRole('button', { name: 'Borrar para siempre' }).waitFor();
   await page.screenshot({ path: `${OUT}/plugins-erase.png`, fullPage: true });
   await noSideways(page, 'computer');
@@ -93,9 +93,9 @@ const noSideways = async (page, what) => {
   await page.screenshot({ path: `${OUT}/plugins-erase-phone.png`, fullPage: true });
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByRole('button', { name: 'Conservarlos' }).click();
-  check(same(await kept(page), ['Conectar con IA']), 'keeping it changes nothing');
+  check(same(await kept(page), ['Conectar por MCP']), 'keeping it changes nothing');
 
-  await page.getByRole('button', { name: 'Conectar con IA' }).click();
+  await page.getByRole('button', { name: 'Conectar por MCP' }).click();
   await page.getByRole('button', { name: 'Borrar para siempre' }).click();
   await page.getByText('Datos borrados.').waitFor();
   check(await page.locator('.kept').count() === 0, 'once erased there is nothing left to erase');
@@ -150,7 +150,14 @@ const noSideways = async (page, what) => {
   await tabs.getByRole('link', { name: 'GitHub' }).waitFor({ state: 'detached' });
   check(await page.getByRole('link', { name: /Configurar/ }).count() === 0, 'nor is there anything to set up');
   check(await own('GitHub').evaluate((one) => one === document.activeElement), 'the switch keeps the focus');
-  await turn('Conectar con IA', false);
+  const connect = page.getByRole('link', { name: 'Conectar mi asistente' });
+  check(await connect.count() === 1, 'the assistant is connected from there');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noSideways(page, 'connecting from the project, phone');
+  await page.screenshot({ path: `${OUT}/project-plugins-on-phone.png`, fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await turn('Conectar por MCP', false);
+  check(await connect.count() === 0, 'and not while it is off');
   check(same(await seenByAssistant(), ['Servicio']), 'the assistant no longer sees the project, and does the other');
   await noSideways(page, 'project, computer');
   await page.setViewportSize({ width: 390, height: 844 });

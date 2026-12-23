@@ -6,6 +6,7 @@ use ceiba_ui::{Msg, Route};
 use leptos::ev;
 use leptos::prelude::*;
 
+use super::assistant::ConnectLink;
 use super::github::KeptRepositories;
 use super::{FailureNotice, NoticeBox, store};
 use crate::address;
@@ -53,10 +54,14 @@ fn Row(id: String) -> impl IntoView {
             }
         })
     };
+    let connects = Memo::new(move |_| {
+        store.project(|page| *id.read_value() == "mcp" && page.is_configurable("mcp"))
+    });
     view! {
         <li>
             <span><b>{name}</b><span class="what">{move || words().map(|words| words.detail)}</span></span>
             {link}
+            {move || connects.get().then(|| view! { <ConnectLink/> })}
             <button class="switch" type="button" role="switch" aria-label=name
                 aria-checked=move || on.get().to_string() aria-disabled=move || saving().to_string()
                 on:click=move |_| store.send(Msg::ProjectPluginToggled(id.get_value()))><i></i></button>

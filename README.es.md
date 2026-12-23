@@ -198,10 +198,10 @@ Para dos servicios (D59), pon la variable de repositorio `CEIBA_API_URL` con el 
 
 ## Conectar un asistente de IA
 
-Con el plugin «Conectar con IA», tu asistente lee, crea, edita, mueve y comenta tareas con tus mismos permisos; no puede borrar nada (E14-7, D73). Necesita el servidor, no el escritorio.
+Con el plugin «Conectar por MCP», tu asistente lee, crea, edita, mueve y comenta tareas con tus mismos permisos; no puede borrar nada (E14-7, D73). Necesita el servidor, no el escritorio.
 
-1. El owner o un admin marca «Conectar con IA» en «Plugins».
-2. En «Mi cuenta» → «Conectar con IA», crea un token y elige si solo puede ver o también cambiar.
+1. El owner o un admin marca «Conectar por MCP» en «Plugins».
+2. En «Mi cuenta» → «Conectar por MCP», crea un token y elige si solo puede ver o también cambiar.
 3. Ejecuta en tu terminal el comando que aparece, para Claude Code:
 
    ```bash

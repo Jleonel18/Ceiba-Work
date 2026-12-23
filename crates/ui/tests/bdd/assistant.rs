@@ -184,3 +184,19 @@ fn load_failed(world: &mut UiWorld) {
     assert!(assistant(world).is_shown());
     assert_eq!(*assistant(world).tokens(), Loadable::Failed);
 }
+
+#[when("pulsa el enlace para conectar su asistente")]
+async fn follows_link(world: &mut UiWorld) {
+    world.send(Msg::ConnectAssistantPressed).await;
+}
+
+#[then("está en Mi cuenta, en la sección para conectar un asistente")]
+fn at_the_section(world: &mut UiWorld) {
+    assert!(assistant(world).is_shown());
+    assert!(assistant(world).is_wanted());
+}
+
+#[then("ve Mi cuenta desde el principio")]
+fn at_the_start(world: &mut UiWorld) {
+    assert!(!assistant(world).is_wanted());
+}

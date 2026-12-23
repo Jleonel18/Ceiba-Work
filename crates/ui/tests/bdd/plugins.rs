@@ -295,3 +295,13 @@ fn sees_not_erased(world: &mut UiWorld) {
         Some(PluginsNotice::Failed(_))
     ));
 }
+
+#[then("ve el enlace para conectar su asistente")]
+fn sees_connect_link(world: &mut UiWorld) {
+    assert!(page(world).connects_assistants());
+}
+
+#[then("no ve el enlace para conectar su asistente")]
+fn no_connect_link(world: &mut UiWorld) {
+    assert!(!page(world).connects_assistants());
+}
