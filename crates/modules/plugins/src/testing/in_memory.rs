@@ -1,9 +1,12 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::application::ports::{EraseOutcome, PluginChoiceRepository, SaveOutcome, StorageError};
+use crate::application::ports::{
+    EraseOutcome, PluginChoiceRepository, SaveOutcome, StorageError, TurnOutcome,
+};
 use crate::domain::{
     InstalledPlugins, OrganizationId, Plugin, PluginChoice, PluginDataErased, PluginsChosen,
+    ProjectId, ProjectPluginTurned,
 };
 
 #[derive(Debug, Default)]
@@ -12,6 +15,8 @@ struct State {
     events: Vec<PluginsChosen>,
     data: HashMap<OrganizationId, BTreeSet<Plugin>>,
     erased: Vec<PluginDataErased>,
+    off: BTreeSet<(ProjectId, Plugin)>,
+    turned: Vec<ProjectPluginTurned>,
 }
 
 /// Choices kept in memory for tests. Clones share their storage.
@@ -39,6 +44,12 @@ impl InMemoryPluginChoiceRepository {
     pub fn store_data(&self, organization: OrganizationId, plugin: Plugin) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.data.entry(organization).or_default().insert(plugin);
+    }
+
+    /// What was turned on and off in the projects, in order.
+    pub fn turned_events(&self) -> Vec<ProjectPluginTurned> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.turned.clone()
     }
 
     /// The data erased, in order.
@@ -112,5 +123,27 @@ impl PluginChoiceRepository for InMemoryPluginChoiceRepository {
         }
         state.erased.push(event.clone());
         Ok(EraseOutcome::Erased)
+    }
+
+    async fn off_in(&self, project: ProjectId) -> Result<Vec<Plugin>, StorageError> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let of_project = state.off.iter().filter(|(of, _)| *of == project);
+        Ok(of_project.map(|(_, plugin)| *plugin).collect())
+    }
+
+    /// It knows no projects, so none is gone.
+    async fn turn(&self, event: &ProjectPluginTurned) -> Result<TurnOutcome, StorageError> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let place = (event.project_id, event.plugin);
+        let changed = if event.on {
+            state.off.remove(&place)
+        } else {
+            state.off.insert(place)
+        };
+        if !changed {
+            return Ok(TurnOutcome::Unchanged);
+        }
+        state.turned.push(event.clone());
+        Ok(TurnOutcome::Turned)
     }
 }

@@ -1,4 +1,4 @@
-//! Identifiers of accounts and organizations owned by other modules.
+//! Identifiers of what other modules own.
 
 use ceiba_kernel::Id;
 
@@ -27,4 +27,8 @@ reference!(
 reference!(
     /// Identifier of an organization in the identity module.
     OrganizationId
+);
+reference!(
+    /// Identifier of a project in the projects module.
+    ProjectId
 );

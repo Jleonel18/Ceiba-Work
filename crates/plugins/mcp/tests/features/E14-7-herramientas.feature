@@ -111,3 +111,26 @@ Característica: Las herramientas del asistente
     Dado que la organización no usa el plugin de MCP
     Cuando el asistente usa "list_projects" con {}
     Entonces el plugin no responde porque está apagado
+
+  @E11-3
+  Escenario: Un proyecto que lo tiene apagado no está al alcance del asistente
+    Dado que el proyecto "TIE" tiene apagado el plugin de MCP
+    Cuando el asistente usa "list_projects" con {}
+    Entonces la respuesta no contiene "TIE"
+
+  @E11-3
+  Esquema del escenario: Ninguna herramienta entra en un proyecto que lo tiene apagado
+    Dado que el proyecto "TIE" tiene apagado el plugin de MCP
+    Cuando el asistente usa "<herramienta>" con <datos>
+    Entonces la herramienta se niega porque el proyecto lo tiene apagado
+    Y no cambia nada
+
+    Ejemplos:
+      | herramienta      | datos                                                   |
+      | view_project     | {"project": "TIE"}                                      |
+      | search_issues    | {"project": "TIE"}                                      |
+      | view_issue       | {"issue": "TIE-1"}                                      |
+      | create_issue     | {"project": "TIE", "type": "task", "title": "Otra"}     |
+      | edit_issue       | {"issue": "TIE-1", "title": "Otro"}                     |
+      | move_issue       | {"issue": "TIE-1", "status": "Hecho"}                   |
+      | comment_on_issue | {"issue": "TIE-1", "text": "Hola"}                      |

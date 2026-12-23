@@ -1,18 +1,21 @@
-//! Scenarios of the plugins module (E11-1, E11-2, E11-4).
+//! Scenarios of the plugins module (E11-1, E11-2, E11-3, E11-4).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::HashMap;
 
 use ceiba_kernel::{IdGenerator, SystemClock, UuidV7Generator};
-use ceiba_plugins::application::ports::{PluginAccess, PluginChoiceRepository as _, StorageError};
+use ceiba_plugins::application::ports::{
+    PluginAccess, PluginChoiceRepository as _, ProjectPermission, ProjectPluginAccess, StorageError,
+};
 use ceiba_plugins::application::{
     ChoosePlugins, ChoosePluginsCommand, ChoosePluginsError, ErasePluginData, ErasePluginDataError,
-    IsPluginChosen, ViewPlugins, ViewPluginsError,
+    IsPluginChosen, IsPluginOn, TurnProjectPlugin, TurnProjectPluginError, ViewPlugins,
+    ViewPluginsError, ViewProjectPlugins,
 };
 use ceiba_plugins::domain::{
     AccountId, InstalledPlugins, MissingPlugin, OrganizationId, Plugin, PluginChoice,
-    PluginsChosen, Selection, SelectionViolation, WorkspaceUse,
+    PluginsChosen, ProjectId, ProjectPlugin, Selection, SelectionViolation, WorkspaceUse,
 };
 use ceiba_plugins::testing::InMemoryPluginChoiceRepository;
 use cucumber::{World, given, then, when};
@@ -24,6 +27,9 @@ enum Refusal {
     NotInstalled(Plugin),
     InUse,
     ChangedMeanwhile,
+    ProjectNotFound,
+    NotPerProject(Plugin),
+    NotChosen,
 }
 
 /// Only the owner manages the plugins.
@@ -40,6 +46,22 @@ impl PluginAccess for OnlyOwner {
     }
 }
 
+/// What each account is in each project: an admin, or only a member.
+#[derive(Debug, Default)]
+struct Members(HashMap<(ProjectId, AccountId), ProjectPermission>);
+
+impl ProjectPluginAccess for Members {
+    async fn may_turn_plugins(
+        &self,
+        actor: AccountId,
+        _organization: OrganizationId,
+        project: ProjectId,
+    ) -> Result<ProjectPermission, StorageError> {
+        let known = self.0.get(&(project, actor)).copied();
+        Ok(known.unwrap_or(ProjectPermission::NotFound))
+    }
+}
+
 #[derive(Debug, Default, World)]
 struct PluginsWorld {
     choices: InMemoryPluginChoiceRepository,
@@ -48,6 +70,9 @@ struct PluginsWorld {
     seen: u32,
     shown: Option<PluginChoice>,
     kept: Vec<Plugin>,
+    projects: HashMap<String, ProjectId>,
+    members: Members,
+    in_project: Vec<ProjectPlugin>,
     refused: Option<Refusal>,
 }
 
@@ -332,6 +357,138 @@ fn erasure_noted(world: &mut PluginsWorld, name: String, id: String) {
 #[then("no queda anotado ningún borrado")]
 fn no_erasure_noted(world: &mut PluginsWorld) {
     assert!(world.choices.erased_events().is_empty());
+}
+
+impl PluginsWorld {
+    async fn turn(&mut self, name: &str, id: &str, project: &str, on: bool) {
+        let actor = self.account(name);
+        let ids = UuidV7Generator::new(SystemClock);
+        let answer = TurnProjectPlugin::new(&self.choices, &self.members, &SystemClock, &ids)
+            .execute(
+                actor,
+                self.organization(),
+                self.projects[project],
+                plugin(id),
+                on,
+            )
+            .await;
+        self.refused = match answer {
+            Ok(plugins) => {
+                self.in_project = plugins;
+                None
+            }
+            Err(TurnProjectPluginError::NotAllowed) => Some(Refusal::NotAllowed),
+            Err(TurnProjectPluginError::ProjectNotFound) => Some(Refusal::ProjectNotFound),
+            Err(TurnProjectPluginError::NotPerProject) => Some(Refusal::NotPerProject(plugin(id))),
+            Err(TurnProjectPluginError::NotChosen) => Some(Refusal::NotChosen),
+            Err(TurnProjectPluginError::Storage(error)) => panic!("{error:?}"),
+        };
+    }
+
+    fn assert_in_project(&self, on: &[Plugin], off: &[Plugin]) {
+        assert_eq!(self.refused, None);
+        let which = |on| {
+            let known = self.in_project.iter().filter(move |one| one.on == on);
+            known.map(|one| one.plugin).collect::<Vec<_>>()
+        };
+        assert_eq!((&*which(true), &*which(false)), (on, off));
+    }
+}
+
+#[given(expr = "que {string} es admin del proyecto {string} y {string} solo miembro")]
+fn has_project(world: &mut PluginsWorld, admin: String, project: String, member: String) {
+    let id = ProjectId::new(UuidV7Generator::new(SystemClock).generate());
+    world.projects.insert(project, id);
+    for (name, permission) in [
+        (admin, ProjectPermission::Allowed),
+        (member, ProjectPermission::NotAllowed),
+    ] {
+        let account = world.account(&name);
+        world.members.0.insert((id, account), permission);
+    }
+}
+
+#[given(expr = "que {string} apagó {string} en el proyecto {string}")]
+#[when(expr = "{string} apaga {string} en el proyecto {string}")]
+async fn turns_off(world: &mut PluginsWorld, name: String, id: String, project: String) {
+    world.turn(&name, &id, &project, false).await;
+}
+
+#[when(expr = "{string} enciende {string} en el proyecto {string}")]
+async fn turns_on(world: &mut PluginsWorld, name: String, id: String, project: String) {
+    world.turn(&name, &id, &project, true).await;
+}
+
+#[when(expr = "{string} mira los plugins del proyecto {string}")]
+async fn views_project(world: &mut PluginsWorld, name: String, project: String) {
+    let actor = world.account(&name);
+    let answer = ViewProjectPlugins::new(&world.choices, &world.members)
+        .execute(actor, world.organization(), world.projects[&project])
+        .await;
+    world.in_project = answer.unwrap();
+}
+
+#[then(expr = "ve encendidos {string} y ninguno apagado")]
+fn all_on(world: &mut PluginsWorld, on: String) {
+    world.assert_in_project(&plugins(&on), &[]);
+}
+
+#[then(expr = "ve encendidos {string} y apagados {string}")]
+fn some_on(world: &mut PluginsWorld, on: String, off: String) {
+    world.assert_in_project(&plugins(&on), &plugins(&off));
+}
+
+#[then(expr = "no ve ninguno encendido y ve apagados {string}")]
+fn none_on(world: &mut PluginsWorld, off: String) {
+    world.assert_in_project(&[], &plugins(&off));
+}
+
+#[then("el proyecto no tiene plugins que encender o apagar")]
+fn nothing_in_project(world: &mut PluginsWorld) {
+    world.assert_in_project(&[], &[]);
+}
+
+#[then(regex = r#"^el plugin "([^"]+)" (funciona|no funciona) en el proyecto "([^"]+)"$"#)]
+async fn works_in_project(world: &mut PluginsWorld, id: String, works: String, project: String) {
+    let found = IsPluginOn::new(&world.choices)
+        .execute(world.organization(), world.projects[&project], plugin(&id))
+        .await
+        .unwrap();
+    assert_eq!(found, works == "funciona");
+}
+
+#[then(expr = "queda anotado que {string} apagó {string} en el proyecto {string}")]
+fn turning_noted(world: &mut PluginsWorld, name: String, id: String, project: String) {
+    let account = world.account(&name);
+    let events = world.choices.turned_events();
+    let [event] = &events[..] else {
+        panic!("one event, not {events:?}");
+    };
+    assert_eq!(event.organization_id, world.organization());
+    assert_eq!(
+        (event.account_id, event.plugin, event.project_id, event.on),
+        (account, plugin(&id), world.projects[&project], false)
+    );
+}
+
+#[then(expr = "se han anotado {int} cambios de plugins de proyecto")]
+fn turnings_noted(world: &mut PluginsWorld, count: usize) {
+    assert_eq!(world.choices.turned_events().len(), count);
+}
+
+#[then("se rechaza porque la organización no usa el plugin")]
+fn refused_not_chosen(world: &mut PluginsWorld) {
+    assert_eq!(world.refused, Some(Refusal::NotChosen));
+}
+
+#[then(expr = "se rechaza porque {string} no se enciende por proyecto")]
+fn refused_not_per_project(world: &mut PluginsWorld, id: String) {
+    assert_eq!(world.refused, Some(Refusal::NotPerProject(plugin(&id))));
+}
+
+#[then("se rechaza porque el proyecto no existe")]
+fn refused_no_project(world: &mut PluginsWorld) {
+    assert_eq!(world.refused, Some(Refusal::ProjectNotFound));
 }
 
 fn main() {

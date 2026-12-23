@@ -21,6 +21,8 @@ fn new_id() -> Id {
 #[derive(Debug, Default)]
 struct FakeCore {
     chosen: bool,
+    /// The project turned it off (E11-3).
+    off: bool,
     project: Option<Project>,
     issues: Mutex<Vec<Issue>>,
     comments: Mutex<Vec<(Id, Comment)>>,
@@ -41,8 +43,13 @@ impl Core for FakeCore {
         Ok(self.chosen)
     }
 
+    async fn is_on(&self, _: Id, _: Id) -> Result<bool, StorageError> {
+        Ok(self.chosen && !self.off)
+    }
+
     async fn projects(&self, _: &Caller) -> Result<Vec<ProjectSummary>, CoreError> {
         let projects = self.project.iter().map(|project| ProjectSummary {
+            id: project.id,
             key: project.key.clone(),
             name: project.name.clone(),
             role: project.role,
@@ -254,6 +261,35 @@ impl McpWorld {
 #[given("que la organización usa el plugin de MCP")]
 async fn uses_plugin(world: &mut McpWorld) {
     world.core.chosen = true;
+}
+
+#[given(expr = "que el proyecto {string} tiene apagado el plugin de MCP")]
+async fn turned_off(world: &mut McpWorld, _key: String) {
+    world.core.off = true;
+}
+
+#[then(expr = "la respuesta no contiene {string}")]
+async fn answer_lacks(world: &mut McpWorld, unexpected: String) {
+    let (text, failed) = world.told();
+    assert!(!failed && !text.contains(&unexpected), "{text}");
+}
+
+#[then("la herramienta se niega porque el proyecto lo tiene apagado")]
+async fn refuses_project(world: &mut McpWorld) {
+    let (text, failed) = world.told();
+    assert!(
+        failed && text.contains("turned off in the project TIE"),
+        "{text}"
+    );
+}
+
+#[then("no cambia nada")]
+async fn nothing_changes(world: &mut McpWorld) {
+    let issues = world.core.issues.lock().unwrap();
+    // The second one was assigned in the background.
+    let revisions: Vec<_> = issues.iter().map(|issue| issue.revision).collect();
+    assert_eq!(revisions, [1, 2]);
+    assert!(world.core.comments.lock().unwrap().is_empty());
 }
 
 #[given("que la organización no usa el plugin de MCP")]

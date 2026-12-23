@@ -13,6 +13,7 @@ mod issues;
 mod members;
 mod organization;
 mod plugins;
+mod project_plugins;
 mod sprints;
 mod timeline;
 
@@ -23,8 +24,9 @@ use crate::gateway::{
     NewAccount, NewIssue, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification,
     OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins, Placement,
     PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId,
-    ProjectMembership, ProjectRole, ProjectSummary, RequestId, ServerInfo, SessionId, SessionInfo,
-    Sprint, SprintEdit, StatusGroup, StatusId, Workflow, WorkflowChange, WorkspaceUse,
+    ProjectMembership, ProjectPlugin, ProjectRole, ProjectSummary, RequestId, ServerInfo,
+    SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId, Workflow, WorkflowChange,
+    WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -66,6 +68,8 @@ pub enum Route {
     ProjectGitHub(ProjectId),
     /// A project, on its conversation with the AI (E14-4).
     ProjectAi(ProjectId),
+    /// A project, on the plugins it uses (E11-3).
+    ProjectPlugins(ProjectId),
     /// An issue, on the board of its project: where the emails lead
     /// (E15-2). Once there, the route is that of the project.
     Issue(ProjectId, IssueId),
@@ -95,7 +99,8 @@ impl Route {
         | Self::ProjectBacklog(id)
         | Self::ProjectTimeline(id)
         | Self::ProjectGitHub(id)
-        | Self::ProjectAi(id) = self
+        | Self::ProjectAi(id)
+        | Self::ProjectPlugins(id) = self
         {
             *id = project;
         }
@@ -319,6 +324,9 @@ pub enum Msg {
     DisconnectRepositoryConfirmed,
     RetryIssueGitHubPressed,
 
+    /// The switch of a plugin in the project (E11-3).
+    ProjectPluginToggled(String),
+
     // The AI (E14).
     AiKeyTyped(String),
     AiModelChosen(String),
@@ -450,6 +458,8 @@ pub enum Msg {
     RepositoryDisconnected(Ticket, Result<(), GatewayError>),
     RepositorySynced(Ticket, Result<GitHubRepository, GatewayError>),
     IssueGitHubLoaded(Ticket, Result<IssueGitHub, GatewayError>),
+    ProjectPluginsLoaded(Ticket, Result<Vec<ProjectPlugin>, GatewayError>),
+    ProjectPluginTurned(Ticket, Result<Vec<ProjectPlugin>, GatewayError>),
     AiLoaded(Ticket, Result<ProjectAi, GatewayError>),
     AiConnected(Ticket, Result<ProjectAi, GatewayError>),
     AiDisconnected(Ticket, Result<(), GatewayError>),
@@ -631,7 +641,10 @@ pub enum Command {
     DisconnectRepository(Ticket, OrganizationId, ProjectId, String),
     SyncRepository(Ticket, OrganizationId, ProjectId, String),
     LoadIssueGitHub(Ticket, OrganizationId, ProjectId, IssueId),
-    LoadAi(Ticket, OrganizationId),
+    LoadProjectPlugins(Ticket, OrganizationId, ProjectId),
+    /// Turns a plugin on or off in the project (E11-3).
+    TurnProjectPlugin(Ticket, OrganizationId, ProjectId, String, bool),
+    LoadAi(Ticket, OrganizationId, ProjectId),
     ConnectAi {
         ticket: Ticket,
         organization: OrganizationId,
@@ -1243,6 +1256,11 @@ impl App {
             }
             Msg::RepositorySynced(ticket, answer) => self.repository_synced(ticket, answer),
             Msg::IssueGitHubLoaded(ticket, answer) => self.issue_github_loaded(ticket, answer),
+            Msg::ProjectPluginToggled(id) => self.toggle_project_plugin(&id),
+            Msg::ProjectPluginsLoaded(ticket, answer) => {
+                self.project_plugins_loaded(ticket, answer)
+            }
+            Msg::ProjectPluginTurned(ticket, answer) => self.project_plugin_turned(ticket, answer),
             Msg::AiKeyTyped(key) => self.ai_key_typed(key),
             Msg::AiModelChosen(model) => self.ai_model_chosen(model),
             Msg::ConfigureAiPressed(open) => self.configure_ai(open),
@@ -1483,7 +1501,8 @@ impl App {
             | Route::ProjectBacklog(project)
             | Route::ProjectTimeline(project)
             | Route::ProjectGitHub(project)
-            | Route::ProjectAi(project) => {
+            | Route::ProjectAi(project)
+            | Route::ProjectPlugins(project) => {
                 let ticket = self.ticket();
                 self.opening = Some(ticket);
                 self.screen = Screen::Project(ProjectView::Loading(project.clone()));
@@ -1906,6 +1925,7 @@ impl App {
                 commands.extend(self.load_tab());
                 commands.extend(self.learn_github());
                 commands.extend(self.learn_ai());
+                commands.extend(self.learn_project_plugins());
                 commands
             }
             Err(error) => {

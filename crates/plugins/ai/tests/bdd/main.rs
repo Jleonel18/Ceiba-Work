@@ -28,6 +28,8 @@ fn new_id() -> Id {
 #[derive(Debug, Default)]
 struct FakeCore {
     chosen: bool,
+    /// The project turned it off (E11-3).
+    off: bool,
     standings: BTreeMap<AccountId, Standing>,
     project: Option<Project>,
     viewers: Vec<AccountId>,
@@ -37,6 +39,19 @@ struct FakeCore {
 impl Core for FakeCore {
     async fn is_chosen(&self, _: OrganizationId) -> Result<bool, StorageError> {
         Ok(self.chosen)
+    }
+
+    async fn is_on(&self, _: OrganizationId, _: ProjectId) -> Result<bool, StorageError> {
+        Ok(self.chosen && !self.off)
+    }
+
+    async fn sees(
+        &self,
+        account: AccountId,
+        _: OrganizationId,
+        _: ProjectId,
+    ) -> Result<bool, StorageError> {
+        Ok(self.viewers.contains(&account))
     }
 
     async fn standing(
@@ -176,6 +191,17 @@ impl AiWorld {
         .await
     }
 
+    async fn view_in_project(&mut self, name: &str) -> Result<AiView, ViewError> {
+        let actor = self.account(name);
+        ViewAi {
+            connections: &self.connections,
+            core: &self.core,
+            vault: &self.vault,
+        }
+        .in_project(actor, self.organization, self.project)
+        .await
+    }
+
     async fn ask(&mut self, name: &str, question: &str) {
         let actor = self.account(name);
         let mut turns = self.said.clone();
@@ -265,6 +291,32 @@ fn not_chosen(world: &mut AiWorld) {
     world.core.chosen = false;
 }
 
+#[given("que el proyecto tiene apagada la IA")]
+fn turned_off(world: &mut AiWorld) {
+    world.core.off = true;
+}
+
+#[then(expr = "{string} ve la IA apagada en el proyecto")]
+async fn sees_it_off(world: &mut AiWorld, name: String) {
+    assert_eq!(world.view_in_project(&name).await, Ok(AiView::Off));
+}
+
+#[then(expr = "{string} ve la IA en el proyecto con el modelo {string}")]
+async fn sees_it_in_project(world: &mut AiWorld, name: String, model: String) {
+    let expected = AiView::On {
+        model: ModelTier::from_id(&model),
+        may_configure: false,
+        can_connect: true,
+    };
+    assert_eq!(world.view_in_project(&name).await, Ok(expected));
+}
+
+#[then(expr = "{string} no ve la IA del proyecto, porque no es suyo")]
+async fn sees_no_project(world: &mut AiWorld, name: String) {
+    let seen = world.view_in_project(&name).await;
+    assert_eq!(seen, Err(ViewError::ProjectNotFound));
+}
+
 #[given(expr = "que {string} es {string} de la organización")]
 fn belongs(world: &mut AiWorld, name: String, role: String) {
     let account = world.account(&name);
@@ -341,7 +393,7 @@ async fn looks(world: &mut AiWorld, name: String) {
     world.refusal = match world.view(&name).await {
         Ok(_) => None,
         Err(ViewError::NotAllowed) => Some("no está permitido"),
-        Err(ViewError::Storage(error)) => panic!("{error:?}"),
+        Err(error) => panic!("{error:?}"),
     };
 }
 

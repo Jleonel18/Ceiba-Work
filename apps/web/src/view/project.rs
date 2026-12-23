@@ -22,6 +22,7 @@ use super::board::BoardTab;
 use super::dialogs::{CloseButton, Modal};
 use super::github::GitHubTab;
 use super::organization::{CodeBox, ConfirmFoot};
+use super::project_plugins::ProjectPluginsTab;
 use super::sprints::SprintsTab;
 use super::timeline::TimelineTab;
 use super::{FailureNotice, NoticeBox, PlusIcon, TextNotice, TopBar, store};
@@ -133,6 +134,13 @@ fn Loaded() -> impl IntoView {
             </main>
         }
         .into_any(),
+        Some(ProjectTab::Plugins) => view! {
+            <main class="board-page">
+                <ProjectHead/>
+                <ProjectPluginsTab/>
+            </main>
+        }
+        .into_any(),
         Some(ProjectTab::Ai) => view! {
             <main class="board-page">
                 <ProjectHead/>
@@ -183,6 +191,7 @@ fn ProjectHead() -> impl IntoView {
     let tab = move || store.project(|page| Some(page.tab()));
     let github = Memo::new(move |_| store.project(|page| page.shows_github()));
     let ai = Memo::new(move |_| store.project(|page| page.shows_ai()));
+    let plugins = Memo::new(move |_| store.project(|page| page.shows_plugins()));
     let link = move |which: ProjectTab| {
         let id = project()
             .map(|project| project.id)
@@ -195,6 +204,7 @@ fn ProjectHead() -> impl IntoView {
             ProjectTab::Members => Route::ProjectMembers(id),
             ProjectTab::GitHub => Route::ProjectGitHub(id),
             ProjectTab::Ai => Route::ProjectAi(id),
+            ProjectTab::Plugins => Route::ProjectPlugins(id),
         }
     };
     let tab_link = move |which: ProjectTab, label: fn(&texts::Texts) -> &'static str| {
@@ -238,6 +248,7 @@ fn ProjectHead() -> impl IntoView {
                 {move || (!local()).then(|| tab_link(ProjectTab::Members, |t| t.board.tab_members))}
                 {move || github.get().then(|| tab_link(ProjectTab::GitHub, |t| t.github.tab))}
                 {move || ai.get().then(|| tab_link(ProjectTab::Ai, |t| t.ai.tab))}
+                {move || plugins.get().then(|| tab_link(ProjectTab::Plugins, |t| t.plugins.title))}
             </nav>
         </div>
         <Dialog/>

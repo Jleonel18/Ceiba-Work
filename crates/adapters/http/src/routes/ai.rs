@@ -30,7 +30,7 @@ pub(crate) const MAX_CONVERSATION_BYTES: usize = 1024 * 1024;
 /// Never the key, not even sealed.
 #[derive(Serialize)]
 pub(crate) struct AiResponse {
-    /// Whether the organization uses the plugin.
+    /// Whether the organization, or the project, uses the plugin.
     on: bool,
     /// The model that answers; `null` while it is not connected.
     model: Option<&'static str>,
@@ -59,18 +59,15 @@ fn organization_id(text: &str) -> Result<OrganizationId, ApiError> {
     Ok(OrganizationId::new(wire::organization_id(text)?.as_id()))
 }
 
-async fn view<P: AiPorts>(
-    ports: &P,
-    actor: AccountId,
-    organization: OrganizationId,
-) -> Result<(NoStore, Json<AiResponse>), ApiError> {
-    let view = ViewAi {
+fn view<P: AiPorts>(ports: &P) -> ViewAi<'_, P::AiConnections, P::AiCore, P::KeyVault> {
+    ViewAi {
         connections: ports.ai_connections(),
         core: ports.ai_core(),
         vault: ports.key_vault(),
     }
-    .execute(actor, organization)
-    .await?;
+}
+
+fn shown<P: AiPorts>(ports: &P, view: AiView) -> (NoStore, Json<AiResponse>) {
     let response = match view {
         AiView::Off => AiResponse {
             on: false,
@@ -96,7 +93,7 @@ async fn view<P: AiPorts>(
                 .into(),
         },
     };
-    Ok(([session::no_store()], Json(response)))
+    ([session::no_store()], Json(response))
 }
 
 /// `GET /organizations/{org}/ai`.
@@ -106,7 +103,25 @@ pub(crate) async fn show<P: AiPorts>(
     PathParams(organization): PathParams<String>,
 ) -> Result<(NoStore, Json<AiResponse>), ApiError> {
     let organization = organization_id(&organization)?;
-    view(&*state.ports, account(&actor), organization).await
+    let ports = &*state.ports;
+    let found = view(ports).execute(account(&actor), organization).await?;
+    Ok(shown(ports, found))
+}
+
+/// `GET /organizations/{org}/projects/{project}/ai`: the same, off if the
+/// project turned it off (E11-3).
+pub(crate) async fn show_in_project<P: AiPorts>(
+    State(state): State<AppState<P>>,
+    actor: Actor,
+    PathParams((organization, project)): PathParams<(String, String)>,
+) -> Result<(NoStore, Json<AiResponse>), ApiError> {
+    let organization = organization_id(&organization)?;
+    let project = ProjectId::new(wire::project_id(&project)?.as_id());
+    let ports = &*state.ports;
+    let found = view(ports)
+        .in_project(account(&actor), organization, project)
+        .await?;
+    Ok(shown(ports, found))
 }
 
 /// It has no `Debug`: it holds the key.
@@ -138,7 +153,8 @@ pub(crate) async fn connect<P: AiPorts>(
     }
     .execute(account(&actor), organization, request.key.as_deref(), model)
     .await?;
-    view(ports, account(&actor), organization).await
+    let found = view(ports).execute(account(&actor), organization).await?;
+    Ok(shown(ports, found))
 }
 
 /// `DELETE /organizations/{org}/ai`.

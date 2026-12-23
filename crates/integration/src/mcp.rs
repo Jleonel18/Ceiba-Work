@@ -44,6 +44,7 @@ use ceiba_workflow::domain::{
     ProjectId as WorkflowProjectId, StatusCategory,
 };
 
+use crate::plugins::is_on;
 use crate::{
     PlanningSprints, ProjectsIssueAccess, ProjectsPlanningAccess, ProjectsWorkflowAccess,
     WorkflowInitialStatus, WorkflowStatuses,
@@ -237,6 +238,12 @@ where
             })
     }
 
+    async fn is_on(&self, organization: Id, project: Id) -> Result<bool, StorageError> {
+        is_on(&self.choices, Plugin::Mcp, organization, project)
+            .await
+            .map_err(|message| StorageError { message })
+    }
+
     async fn projects(&self, caller: &Caller) -> Result<Vec<ProjectSummary>, CoreError> {
         let projects = ListMyProjects::new(&self.projects, &self.organizations)
             .execute(
@@ -251,6 +258,7 @@ where
         Ok(projects
             .into_iter()
             .map(|project| ProjectSummary {
+                id: project.id.as_id(),
                 key: project.key.as_str().to_owned(),
                 name: project.name.as_str().to_owned(),
                 role: title_of(project.role),

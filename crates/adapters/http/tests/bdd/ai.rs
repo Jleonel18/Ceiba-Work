@@ -64,6 +64,12 @@ async fn shows(world: &mut HttpWorld, browser: String) {
     world.last = Some(send_without_body(world, &browser, Method::GET, path).await);
 }
 
+#[when(expr = "{string} pide la IA del proyecto {string}")]
+async fn shows_in_project(world: &mut HttpWorld, browser: String, project: String) {
+    let path = project_path(world, &project);
+    world.last = Some(send_without_body(world, &browser, Method::GET, path).await);
+}
+
 #[when(expr = "{string} pregunta a la IA {string} sobre el proyecto {string}")]
 async fn asks(world: &mut HttpWorld, browser: String, question: String, project: String) {
     let path = project_path(world, &project);

@@ -33,6 +33,7 @@ use ceiba_projects::domain::{
 use ceiba_workflow::application::ports::WorkflowRepository;
 
 use crate::McpCore;
+use crate::plugins::is_on;
 
 /// The plugin's [`Core`], over the use cases of the modules.
 #[derive(Debug, Clone)]
@@ -198,6 +199,27 @@ where
             .execute(PluginsOrganizationId::new(organization.as_id()), Plugin::Ai)
             .await
             .map_err(|error| failed(error.message))
+    }
+
+    async fn is_on(
+        &self,
+        organization: OrganizationId,
+        project: ProjectId,
+    ) -> Result<bool, StorageError> {
+        let (organization, project) = (organization.as_id(), project.as_id());
+        is_on(&self.projects.choices, Plugin::Ai, organization, project)
+            .await
+            .map_err(failed)
+    }
+
+    async fn sees(
+        &self,
+        account: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+    ) -> Result<bool, StorageError> {
+        let key = self.key_of(account, organization, project).await?;
+        Ok(key.is_some())
     }
 
     async fn standing(

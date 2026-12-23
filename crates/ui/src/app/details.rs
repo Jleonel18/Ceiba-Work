@@ -152,6 +152,7 @@ impl App {
         let mut commands = self.load_tab();
         commands.extend(self.learn_github());
         commands.extend(self.learn_ai());
+        commands.extend(self.learn_project_plugins());
         commands
     }
 

@@ -15,6 +15,7 @@ use crate::screens::board::Board;
 use crate::screens::create::{KeyError, NameError};
 use crate::screens::github::GitHubTab;
 use crate::screens::organization::CopyTarget;
+use crate::screens::project_plugins::ProjectPluginsTab;
 use crate::screens::sprints::{
     SprintCloseConfirmation, SprintForm, SprintStartConfirmation, SprintStartNotice,
 };
@@ -221,6 +222,8 @@ pub enum ProjectTab {
     GitHub,
     /// The conversation with the AI (E14-4).
     Ai,
+    /// The plugins it uses (E11-3), only for its admins.
+    Plugins,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -253,6 +256,7 @@ pub struct ProjectPage {
     pub(crate) refreshing: Option<Ticket>,
     pub(crate) github: GitHubTab,
     pub(crate) ai: AiTab,
+    pub(crate) plugins: ProjectPluginsTab,
     pub(crate) timeline: Timeline,
 }
 
@@ -281,6 +285,7 @@ impl ProjectPage {
             refreshing: None,
             github: GitHubTab::default(),
             ai: AiTab::default(),
+            plugins: ProjectPluginsTab::default(),
             timeline: Timeline::default(),
         }
     }
@@ -298,7 +303,7 @@ impl ProjectPage {
     }
 
     /// Whether there is a tab «GitHub»: for who manages the project, if the
-    /// organization uses the plugin or it is the one on screen.
+    /// project uses the plugin or it is the one on screen.
     pub fn shows_github(&self) -> bool {
         self.manages() && (self.github.is_on() || self.tab == ProjectTab::GitHub)
     }
@@ -308,9 +313,19 @@ impl ProjectPage {
     }
 
     /// Whether there is a tab «Asistente»: for whoever sees the project, if
-    /// the organization uses the plugin or it is the one on screen.
+    /// the project uses the plugin or it is the one on screen.
     pub fn shows_ai(&self) -> bool {
         self.ai.is_on() || self.tab == ProjectTab::Ai
+    }
+
+    pub fn plugins(&self) -> &ProjectPluginsTab {
+        &self.plugins
+    }
+
+    /// Whether there is a tab «Plugins»: for who manages the project, if the
+    /// organization uses any or it is the one on screen.
+    pub fn shows_plugins(&self) -> bool {
+        self.manages() && (!self.plugins.list().is_empty() || self.tab == ProjectTab::Plugins)
     }
 
     pub fn board(&self) -> &Board {

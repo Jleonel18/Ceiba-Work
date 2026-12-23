@@ -3,10 +3,11 @@
 #![allow(clippy::expect_used)]
 
 use ceiba_kernel::{Clock as _, IdGenerator as _, SystemClock, UuidV7Generator};
-use ceiba_plugins::domain::{InstalledPlugins, OrganizationId, Plugin, PluginsChosen};
+use ceiba_plugins::domain::{InstalledPlugins, OrganizationId, Plugin, PluginsChosen, ProjectId};
 use ceiba_plugins::testing::InMemoryPluginChoiceRepository;
 use ceiba_plugins::testing::plugin_choice_repository_contract::{
-    choices_are_saved_one_after_the_other, only_the_data_of_a_plugin_not_in_use_is_erased,
+    choices_are_saved_one_after_the_other, each_project_turns_its_own_off,
+    only_the_data_of_a_plugin_not_in_use_is_erased,
 };
 
 #[test]
@@ -44,4 +45,21 @@ fn only_the_data_of_a_plugin_not_in_use_is_erased_in_memory() {
         .map(|event| event.event_id)
         .collect();
     assert_eq!(erased, expected);
+}
+
+#[test]
+fn each_project_turns_its_own_off_in_memory() {
+    let choices = InMemoryPluginChoiceRepository::new();
+    let ids = UuidV7Generator::new(SystemClock);
+    let expected = futures::executor::block_on(each_project_turns_its_own_off(
+        &choices,
+        OrganizationId::new(ids.generate()),
+        [(); 2].map(|()| ProjectId::new(ids.generate())),
+    ));
+    let turned: Vec<_> = choices
+        .turned_events()
+        .iter()
+        .map(|event| event.event_id)
+        .collect();
+    assert_eq!(turned, expected);
 }

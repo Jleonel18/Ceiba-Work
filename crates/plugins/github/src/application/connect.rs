@@ -18,7 +18,7 @@ pub(super) fn purpose(project: ProjectId, name: &RepositoryName) -> String {
 pub enum ConnectError {
     NotAllowed,
     ProjectNotFound,
-    /// The organization does not use the plugin.
+    /// The project does not use the plugin.
     PluginOff,
     InvalidName,
     InvalidToken,
@@ -68,7 +68,7 @@ where
             Permission::NotAllowed => return Err(ConnectError::NotAllowed),
             Permission::NotFound => return Err(ConnectError::ProjectNotFound),
         }
-        if !self.core.is_chosen(organization).await? {
+        if !self.core.is_on(organization, project).await? {
             return Err(ConnectError::PluginOff);
         }
         let name = RepositoryName::parse(name).ok_or(ConnectError::InvalidName)?;

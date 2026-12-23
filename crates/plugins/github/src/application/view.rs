@@ -24,7 +24,7 @@ impl From<StorageError> for ListError {
 /// The repositories of a project, for whoever connects them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectRepositories {
-    /// The organization does not use the plugin.
+    /// The project does not use the plugin.
     Off,
     On {
         /// Whether the installation has a key to seal a token with: without
@@ -54,7 +54,7 @@ impl<R: RepositoryStore, K: Core, V: TokenVault> ListRepositories<'_, R, K, V> {
             Permission::NotAllowed => return Err(ListError::NotAllowed),
             Permission::NotFound => return Err(ListError::ProjectNotFound),
         }
-        if !self.core.is_chosen(organization).await? {
+        if !self.core.is_on(organization, project).await? {
             return Ok(ProjectRepositories::Off);
         }
         Ok(ProjectRepositories::On {
@@ -86,7 +86,7 @@ pub struct LinkedItem {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IssueGitHub {
-    /// The organization does not use the plugin, or the project is
+    /// The project does not use the plugin, or is
     /// connected with no repository: there is nothing to say.
     Off,
     /// The pull requests, the branches and the commits, the newest of each
@@ -113,7 +113,7 @@ impl<R: RepositoryStore, K: Core> ViewIssueGitHub<'_, R, K> {
             .issue_number(actor, organization, project, issue)
             .await?
             .ok_or(IssueGitHubError::IssueNotFound)?;
-        if !self.core.is_chosen(organization).await?
+        if !self.core.is_on(organization, project).await?
             || self.repositories.of_project(project).await?.is_empty()
         {
             return Ok(IssueGitHub::Off);

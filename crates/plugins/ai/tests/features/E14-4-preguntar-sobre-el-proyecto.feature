@@ -128,3 +128,16 @@ Característica: Preguntar a la IA sobre el proyecto
       | límite      | hay demasiadas preguntas     |
       | negativa    | el modelo no quiso contestar |
       | sin red     | el proveedor no contesta     |
+
+  @E11-3
+  Escenario: Un proyecto que lo tiene apagado no se lee
+    Dado que el proyecto tiene apagada la IA
+    Cuando "luis" pregunta "¿Cómo vamos?"
+    Entonces la pregunta se rechaza porque "el plugin no está"
+    Y el modelo no recibió nada
+    Y "luis" ve la IA apagada en el proyecto
+
+  @E11-3
+  Escenario: En el proyecto se ve la misma conexión que en la organización
+    Entonces "luis" ve la IA en el proyecto con el modelo "balanced"
+    Y "eva" no ve la IA del proyecto, porque no es suyo

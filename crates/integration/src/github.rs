@@ -8,9 +8,8 @@ use ceiba_issues::domain::{
     AccountId as IssuesAccountId, IssueId as IssuesIssueId, OrganizationId as IssuesOrganizationId,
     ProjectId as IssuesProjectId,
 };
-use ceiba_plugins::application::IsPluginChosen;
 use ceiba_plugins::application::ports::PluginChoiceRepository;
-use ceiba_plugins::domain::{OrganizationId as PluginsOrganizationId, Plugin};
+use ceiba_plugins::domain::Plugin;
 use ceiba_projects::application::ports::{OrganizationAccess, ProjectRepository};
 use ceiba_projects::application::{CheckProjectPermission, FindProject, ProjectPermission};
 use ceiba_projects::domain::{
@@ -19,6 +18,7 @@ use ceiba_projects::domain::{
 };
 
 use crate::ProjectsIssueAccess;
+use crate::plugins::is_on;
 
 /// The plugin's [`Core`], over the use cases of projects, issues and
 /// plugins.
@@ -52,14 +52,15 @@ where
     I: IssueRepository + Sync,
     L: PluginChoiceRepository + Sync,
 {
-    async fn is_chosen(&self, organization: OrganizationId) -> Result<bool, StorageError> {
-        IsPluginChosen::new(&self.choices)
-            .execute(
-                PluginsOrganizationId::new(organization.as_id()),
-                Plugin::GitHub,
-            )
+    async fn is_on(
+        &self,
+        organization: OrganizationId,
+        project: ProjectId,
+    ) -> Result<bool, StorageError> {
+        let (organization, project) = (organization.as_id(), project.as_id());
+        is_on(&self.choices, Plugin::GitHub, organization, project)
             .await
-            .map_err(|error| failed(error.message))
+            .map_err(failed)
     }
 
     async fn may_connect(

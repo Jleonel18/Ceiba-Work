@@ -56,7 +56,7 @@ impl GitHubTab {
         &self.state
     }
 
-    /// Whether the organization uses the plugin, as far as it is known.
+    /// Whether the project uses the plugin, as far as it is known.
     pub fn is_on(&self) -> bool {
         self.state.loaded().is_some_and(|github| github.on)
     }

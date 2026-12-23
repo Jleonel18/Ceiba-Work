@@ -131,7 +131,7 @@ node apps/web/smoke/local.js <folder for the screenshots>
 | `backlog.js` | Ordering the backlog (E6-4).                                                                                                                              |
 | `timeline.js` | The timeline: moving, stretching and drawing bars with the mouse, the keyboard and a finger, and the three zooms, on desktop and phone (E7-3). |
 | `dependencies.js` | What blocks each issue: the form, the card, the panel, the history and the arrows of the timeline, on desktop and phone (E4-9). |
-| `plugins.js` | The plugins a server carries, and erasing what one that is off had stored, on desktop and phone (E11-1, E11-2). Start the server with `CEIBA_PLUGINS=notifications,email,github,mcp`. |
+| `plugins.js` | The plugins a server carries, and erasing what one that is off had stored, and those of each project, on desktop and phone (E11-1, E11-2, E11-3). Start the server with `CEIBA_PLUGINS=notifications,email,github,mcp`. |
 | `avisos.js`  | The notifications plugin: the bell, its menu and opening the issue, on desktop and phone (E9-1, E9-2).                                                    |
 | `mcp.js`     | Connecting an AI assistant: the token from «My account», the assistant using it and revoking it, on desktop and phone (E1-12, E14-7).                     |
 | `github.js`  | The GitHub plugin: connecting a repository, what the issue shows, a token that stops working and disconnecting, on desktop and phone (E12-1 to E12-3). It plays GitHub itself: its opening comment has the two variables the server needs. |

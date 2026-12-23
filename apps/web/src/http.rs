@@ -13,9 +13,9 @@ use ceiba_ui::gateway::{
     NewAccessToken, NewAccount, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification,
     NotificationReason, OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins,
     OrganizationRole, PluginChoice, PluginInfo, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId,
-    ProjectMembership, ProjectRole, ProjectSummary, ProjectTemplate, PullChecks, PullReview,
-    PullState, RequestId, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit,
-    SprintState, WorkspaceUse,
+    ProjectMembership, ProjectPlugin, ProjectRole, ProjectSummary, ProjectTemplate, PullChecks,
+    PullReview, PullState, RequestId, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint,
+    SprintEdit, SprintState, WorkspaceUse,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueHistoryEntry, IssueHistoryKind,
@@ -385,6 +385,29 @@ impl AiReplyBody {
             text: self.text,
             left_out: self.left_out,
         })
+    }
+}
+
+#[derive(Deserialize)]
+struct ProjectPluginBody {
+    id: String,
+    on: bool,
+}
+
+#[derive(Deserialize)]
+struct ProjectPluginsBody {
+    plugins: Vec<ProjectPluginBody>,
+}
+
+impl ProjectPluginsBody {
+    fn plugins(self) -> Vec<ProjectPlugin> {
+        let plugins = self.plugins.into_iter();
+        plugins
+            .map(|one| ProjectPlugin {
+                id: one.id,
+                on: one.on,
+            })
+            .collect()
     }
 }
 
@@ -1921,8 +1944,39 @@ impl Gateway for HttpGateway {
         .await
     }
 
-    async fn ai(&self, organization: &OrganizationId) -> Result<ProjectAi, GatewayError> {
-        let path = format!("/organizations/{}/ai", organization.0);
+    async fn project_plugins(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<ProjectPlugin>, GatewayError> {
+        let path = project_path(organization, project, "/plugins");
+        fetch("GET", &path, None, |text| {
+            Ok(read::<ProjectPluginsBody>(&text)?.plugins())
+        })
+        .await
+    }
+
+    async fn turn_project_plugin(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        plugin: &str,
+        on: bool,
+    ) -> Result<Vec<ProjectPlugin>, GatewayError> {
+        let path = project_path(organization, project, &format!("/plugins/{plugin}"));
+        let body = serde_json::json!({ "on": on });
+        fetch("PUT", &path, Some(body.to_string()), |text| {
+            Ok(read::<ProjectPluginsBody>(&text)?.plugins())
+        })
+        .await
+    }
+
+    async fn ai(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<ProjectAi, GatewayError> {
+        let path = project_path(organization, project, "/ai");
         fetch("GET", &path, None, |text| Ok(read::<AiBody>(&text)?.ai())).await
     }
 

@@ -236,6 +236,14 @@ fn with_actor<P: EmailPorts>() -> Router<AppState<P>> {
             delete(plugins::erase_data::<P>),
         )
         .route(
+            "/organizations/{org}/projects/{project}/plugins",
+            get(plugins::show_in_project::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/plugins/{plugin}",
+            put(plugins::turn_in_project::<P>),
+        )
+        .route(
             "/organizations/{org}/email",
             get(email::show::<P>).put(email::change::<P>),
         )
@@ -337,7 +345,9 @@ fn ai<P: AiPorts>() -> Router<AppState<P>> {
         )
         .route(
             "/organizations/{org}/projects/{project}/ai",
-            post(ai::ask::<P>).layer(DefaultBodyLimit::max(ai::MAX_CONVERSATION_BYTES)),
+            post(ai::ask::<P>)
+                .layer(DefaultBodyLimit::max(ai::MAX_CONVERSATION_BYTES))
+                .get(ai::show_in_project::<P>),
         )
 }
 

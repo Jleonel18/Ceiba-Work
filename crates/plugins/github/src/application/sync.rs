@@ -95,7 +95,7 @@ where
             gone: Vec::new(),
             changed: Vec::new(),
         };
-        if self.core.is_chosen(organization).await? {
+        if self.core.is_on(organization, project).await? {
             match self.ask(repository, started).await {
                 Ok(activity) => {
                     result.synced_at = Some(started);

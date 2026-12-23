@@ -39,7 +39,10 @@ fn told(token: &AccessTokenInfo) -> String {
 
 #[given(expr = "que la organización usa el plugin {string}")]
 fn uses_plugin(world: &mut UiWorld, plugin: String) {
-    world.server.plugins.borrow_mut().chosen = vec![plugin];
+    let chosen = &mut world.server.plugins.borrow_mut().chosen;
+    if !chosen.contains(&plugin) {
+        chosen.push(plugin);
+    }
 }
 
 #[given("que el servidor falla una vez al dar los tokens")]

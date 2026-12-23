@@ -501,6 +501,11 @@ impl App {
             {
                 self.load_ai()
             }
+            Screen::Project(ProjectView::Loaded(page))
+                if page.tab == ProjectTab::Plugins && page.plugins.state == Loadable::Failed =>
+            {
+                self.load_project_plugins()
+            }
             Screen::Project(ProjectView::Loaded(page)) if page.members == Loadable::Failed => {
                 self.load_project_members()
             }

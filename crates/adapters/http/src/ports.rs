@@ -18,7 +18,9 @@ use ceiba_notifications::application::ports::{Core as NotificationsCore, Notific
 use ceiba_planning::application::ports::{
     EventPublisher as PlanningEventPublisher, ProjectAccess as PlanningAccess, SprintRepository,
 };
-use ceiba_plugins::application::ports::{PluginAccess, PluginChoiceRepository};
+use ceiba_plugins::application::ports::{
+    PluginAccess, PluginChoiceRepository, ProjectPluginAccess,
+};
 use ceiba_projects::application::ports::{
     EventPublisher as ProjectEventPublisher, OrganizationAccess, ProjectCodeGenerator,
     ProjectRepository,
@@ -164,9 +166,12 @@ pub trait PlanningPorts: IssuePorts {
 pub trait PluginPorts: PlanningPorts {
     type PluginChoices: PluginChoiceRepository + Send + Sync;
     type PluginAccess: PluginAccess + Send + Sync;
+    type ProjectPluginAccess: ProjectPluginAccess + Send + Sync;
 
     fn plugin_choices(&self) -> &Self::PluginChoices;
     fn plugin_access(&self) -> &Self::PluginAccess;
+    /// Who turns them on and off in a project (E11-3).
+    fn project_plugin_access(&self) -> &Self::ProjectPluginAccess;
 }
 
 /// The implementations of the ports of the notifications plugin (E9-2), on

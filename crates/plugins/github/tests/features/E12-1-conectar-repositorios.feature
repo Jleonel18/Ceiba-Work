@@ -109,3 +109,18 @@ Característica: Conectar un proyecto con sus repositorios de GitHub
     Cuando "ana" conecta "acme/tienda" con el token "gh-bueno"
     Entonces se rechaza porque la organización no usa el plugin
     Y no se preguntó nada a GitHub
+
+  @E11-3
+  Escenario: Un proyecto que lo tiene apagado conserva sus repositorios sin usarlos
+    Dado que en GitHub hay una rama "feature/TIE-12-pagar"
+    Y que "ana" conectó "acme/tienda" con el token "gh-bueno"
+    Cuando se sincroniza
+    Y el proyecto apaga el plugin de GitHub
+    Entonces "ana" no ve nada de GitHub en el proyecto
+    Y "luis" no ve nada de GitHub en la tarea 12
+    Cuando "ana" conecta "acme/tienda" con el token "gh-bueno"
+    Entonces se rechaza porque la organización no usa el plugin
+    Cuando se sincroniza
+    Entonces GitHub recibió 1 consulta
+    Cuando el proyecto vuelve a encender el plugin de GitHub
+    Entonces "luis" ve algo en la tarea 12

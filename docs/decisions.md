@@ -1524,7 +1524,7 @@ Date of this round: November 10, 2026.
 
 ## D79 · The plugins of the installation, and erasing one for good (E11-1, E11-2)
 
-- **Decision (2026-12-23):** there are two switches, one on top of the other. Whoever runs the server says which plugins it carries; and the organization chooses among those (D71). Enabling them by project (E11-3) comes on top of both.
+- **Decision (2026-12-23):** there are two switches, one on top of the other. Whoever runs the server says which plugins it carries; and the organization chooses among those (D71). Enabling them by project (E11-3, D80) comes on top of both.
 - **On the server, one variable:** `CEIBA_PLUGINS=notifications,github`. Unset, all of them, as until now; `none`, none. A name that does not exist, or `email` without `notifications`, stops the start and says why: a typing mistake never leaves an installation with fewer plugins without a word.
 - **On the desktop,** whoever uses it is whoever installs it, so its page «Plugins» is already the installer: nothing is added.
 - **One that is not installed does not exist for anybody:** it is not in the catalogue, choosing it is refused, and it stops working at once for an organization that had chosen it. The choice is kept until someone changes it: if it comes back before that, it works again. It is checked in one place, the repository of choices, which returns the choice without the plugins that are missing; that way every plugin respects it without knowing it.
@@ -1538,6 +1538,21 @@ Date of this round: November 10, 2026.
 - **Scenarios and tests:** `E11-1-plugins-instalados.feature` and `E11-2-desinstalar-plugins.feature` (use cases and API), `E11-2-borrar-datos-de-plugins.feature` (interface), the contract of the repository in memory and in both engines, the tests of the configuration, and the browser walk `plugins.js`, on desktop and phone.
 - **Weight (Linux x86-64, release, 2026-12-23):** `ceiba-server` is 22,987,192 bytes, within the 25 MB of D4.
 - **Out:** loading plugins of other people, which is phase 2 of the architecture; and changing the installed ones without restarting.
+
+## D80 · The plugins of each project (E11-3)
+
+- **Decision (2026-12-23):** a third switch on top of the two of D79. The admin of a project turns on or off in it the plugins its organization chose. All start on, so nothing changes for whoever does not touch it, and only those turned off are stored.
+- **Which:** notifications, GitHub, MCP and AI. Email does not go by project: it sends what the bell has, so turning notifications off in a project already stops its emails.
+- **What stops, only in that project:** notifications, new ones are not sent, and those already received stay in the bell; GitHub, its tab, its part in each issue and asking GitHub; MCP, no tool enters the project and `list_projects` leaves it out; AI, its tab and its questions. What each one stored is kept, and comes back when it is turned on again.
+- **Taking a plugin out of the organization and putting it back** keeps what each project had turned off. Erasing its data (E11-2) does not touch it either: it is a setting of the project, not data of the plugin.
+- **It is checked in one place,** `IsPluginOn` in the module `plugins`, which every plugin asks through its `Core` port. Whoever adds a plugin asks `is_on` where it knows the project and `is_chosen` where it does not, and says in `Plugin::is_per_project` whether it goes by project.
+- **Who:** the admin of the project (`ProjectAction::ManageIntegrations`, the same one that connects repositories). The rest neither see the tab nor get the list.
+- **In the interface,** a tab «Plugins» of the project, which appears only if the organization uses any that goes by project. Each switch saves by itself; if it fails, it goes back and says why next to it. «Set up» leads to the tab of GitHub or of the AI, where each one is configured.
+- **API:** `GET …/projects/{project}/plugins` and `PUT …/projects/{project}/plugins/{plugin}` with `{"on": true}`; both answer all of them. `GET …/projects/{project}/ai` answers as the one of the organization, off if the project turned it off, and is what the interface asks. New code: `plugin_not_per_project` (422). It emits `ProjectPluginTurned`; leaving it as it was emits nothing.
+- **Migration `0042_project_plugin_off`:** creates `project_plugin_off`, whose rows go with the project. Undoing it turns on again what the projects had turned off.
+- **Scenarios and tests:** `E11-3-plugins-por-proyecto.feature` (use cases and API), `E11-3-plugins-del-proyecto.feature` (interface), scenarios in those of the four plugins, the contract of the repository in memory and in both engines, and the browser walk `plugins.js`, on desktop and phone.
+- **Weight (Linux x86-64, release, 2026-12-23):** `ceiba-server` is 23,133,296 bytes, within the 25 MB of D4.
+- **Out:** other settings of each plugin by project, until one needs them.
 
 ## Undecided
 

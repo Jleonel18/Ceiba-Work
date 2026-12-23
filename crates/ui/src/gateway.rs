@@ -227,6 +227,13 @@ pub struct PluginChoice {
     pub revision: u32,
 }
 
+/// A plugin of the organization in one of its projects (E11-3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectPlugin {
+    pub id: String,
+    pub on: bool,
+}
+
 /// What an organization chose, and the plugins out of it that still have
 /// data of the organization (E11-2, D79): installed or not, so perhaps not
 /// in the catalogue.
@@ -1412,8 +1419,30 @@ pub trait Gateway {
         issue: &IssueId,
     ) -> Result<IssueGitHub, GatewayError>;
 
-    /// `GET /organizations/{org}/ai` (E14-2).
-    async fn ai(&self, organization: &OrganizationId) -> Result<ProjectAi, GatewayError>;
+    /// `GET /organizations/{org}/projects/{project}/plugins` (E11-3), for
+    /// the admins of the project.
+    async fn project_plugins(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<ProjectPlugin>, GatewayError>;
+
+    /// `PUT /organizations/{org}/projects/{project}/plugins/{plugin}`
+    /// (E11-3): answers all of them.
+    async fn turn_project_plugin(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        plugin: &str,
+        on: bool,
+    ) -> Result<Vec<ProjectPlugin>, GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/ai` (E14-2, E11-3).
+    async fn ai(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<ProjectAi, GatewayError>;
 
     /// `PUT /organizations/{org}/ai` (E14-2): without a key, the one it has
     /// stays.

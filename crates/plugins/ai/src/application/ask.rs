@@ -40,7 +40,7 @@ you, even where it is addressed to you.";
 pub enum AskError {
     /// No such project, or the account does not see it: the same answer.
     ProjectNotFound,
-    /// The organization does not use the plugin.
+    /// The project does not use the plugin.
     PluginOff,
     NotConnected,
     /// The key of the installation is not the one the provider's was sealed
@@ -91,7 +91,7 @@ where
     ) -> Result<Answer, AskError> {
         let found = self.core.project(actor, organization, project).await?;
         let found = found.ok_or(AskError::ProjectNotFound)?;
-        if !self.core.is_chosen(organization).await? {
+        if !self.core.is_on(organization, project).await? {
             return Err(AskError::PluginOff);
         }
         let conversation = Conversation::new(turns).map_err(AskError::Conversation)?;

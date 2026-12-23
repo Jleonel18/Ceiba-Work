@@ -1,5 +1,6 @@
-// Browser smoke test of the plugins an installation carries and of erasing
-// what one left behind (E11-1, E11-2, D79), on the mounted page against the
+// Browser smoke test of the plugins an installation carries, of erasing what
+// one left behind (E11-1, E11-2, D79) and of those of each project (E11-3,
+// D80), on the mounted page against the
 // real server, at the width of a computer (1280 × 800) and of a phone
 // (390 × 844).
 //
@@ -7,7 +8,9 @@
 // off keeps its data and offers to erase it; that erasing asks first, does
 // it on the server and leaves the other plugins as they were; and that a
 // server told to carry only some plugins offers no others, in the page or in
-// the questions.
+// the questions. And that the admin of a project turns one off there: its tab
+// goes, connected assistants no longer see the project, the other projects
+// stay as they were, and it all comes back.
 //
 // Needs a server on a new, empty database, serving the built interface and
 // started without the plugin of AI:
@@ -21,7 +24,7 @@
 // It founds the organization itself, so it runs once per database.
 //
 // The stories it walks, read by `apps/web/tests/mvp_traceability.rs` (D58):
-// Covers: E11-1, E11-2
+// Covers: E11-1, E11-2, E11-3
 const { chromium } = require('playwright');
 
 const BASE = process.env.CEIBA_SMOKE_BASE || 'http://127.0.0.1:8080';
@@ -106,6 +109,78 @@ const noSideways = async (page, what) => {
   check(answer.status === 200 && !JSON.stringify(answer.body).includes('Claude Code'), 'the assistant connected before is gone');
   answer = await call('DELETE', `${org}/plugins/mcp/data`);
   check(answer.status === 409 && answer.body.code === 'plugin_in_use', 'the data of one in use is not erased');
+
+  // Each project has its own (E11-3).
+  answer = await call('GET', `${org}/plugins`);
+  answer = await call('PUT', `${org}/plugins`, { use: 'team', chosen: ['notifications', 'github', 'mcp'], revision: answer.body.revision });
+  check(answer.status === 200, 'chooses three');
+  const projects = {};
+  for (const [key, name] of [['PC', 'Portal de clientes'], ['API', 'Servicio']]) {
+    answer = await call('POST', `${org}/projects`, { name, key, template: 'scrum' });
+    check(answer.status === 201, `creates ${key}`);
+    projects[key] = answer.body.project_id;
+  }
+  answer = await call('POST', `${org}/access-tokens`, { name: 'Claude Code', access: 'read' });
+  const token = answer.body.token;
+  const seenByAssistant = async () => {
+    const response = await context.request.fetch(`${BASE}/api/v1/mcp`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, accept: 'application/json, text/event-stream' },
+      data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_projects', arguments: {} } },
+    });
+    const text = await response.text();
+    return ['Portal de clientes', 'Servicio'].filter((name) => text.includes(name));
+  };
+  check(same(await seenByAssistant(), ['Portal de clientes', 'Servicio']), 'the assistant sees both projects');
+
+  const tabs = page.locator('.ptabs');
+  const own = (name) => page.getByRole('switch', { name });
+  const turn = async (name, on) => {
+    await own(name).click();
+    await page.locator(`.switch[aria-label="${name}"][aria-checked="${on}"][aria-disabled="false"]`).waitFor();
+  };
+  await page.goto(`${BASE}/projects/${projects.PC}`);
+  await tabs.getByRole('link', { name: 'GitHub' }).waitFor();
+  await tabs.getByRole('link', { name: 'Plugins' }).click();
+  await page.waitForURL('**/plugins');
+  await own('GitHub').waitFor();
+  check(await page.locator('.project-plugins .switch[aria-checked=true]').count() === 3, 'all three are on in the project');
+  await page.screenshot({ path: `${OUT}/project-plugins.png`, fullPage: true });
+  await turn('GitHub', false);
+  await tabs.getByRole('link', { name: 'GitHub' }).waitFor({ state: 'detached' });
+  check(await page.getByRole('link', { name: /Configurar/ }).count() === 0, 'nor is there anything to set up');
+  check(await own('GitHub').evaluate((one) => one === document.activeElement), 'the switch keeps the focus');
+  await turn('Conectar con IA', false);
+  check(same(await seenByAssistant(), ['Servicio']), 'the assistant no longer sees the project, and does the other');
+  await noSideways(page, 'project, computer');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noSideways(page, 'project, phone');
+  await page.screenshot({ path: `${OUT}/project-plugins-phone.png`, fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  await page.reload();
+  await own('GitHub').waitFor();
+  check(await own('GitHub').getAttribute('aria-checked') === 'false', 'it stays off after opening it again');
+  await page.goto(`${BASE}/projects/${projects.PC}/github`);
+  await page.waitForURL(`**/projects/${projects.PC}`);
+  check(true, 'its address leads to the board');
+  await page.goto(`${BASE}/projects/${projects.API}`);
+  await tabs.getByRole('link', { name: 'GitHub' }).waitFor();
+  check(true, 'the other project keeps it');
+
+  await page.goto(`${BASE}/projects/${projects.PC}/plugins`);
+  await own('GitHub').waitFor();
+  await context.setOffline(true);
+  await own('GitHub').click();
+  await page.locator('.project-plugins .status:not(:empty)').waitFor();
+  check(await own('GitHub').getAttribute('aria-checked') === 'false', 'without network the switch goes back, and says why');
+  await page.screenshot({ path: `${OUT}/project-plugins-failed.png`, fullPage: true });
+  await context.setOffline(false);
+  await turn('GitHub', true);
+  check(await page.locator('.project-plugins .status:not(:empty)').count() === 0, 'and once it works, no longer');
+  await page.getByRole('link', { name: 'Configurar: GitHub' }).click();
+  await page.waitForURL('**/github');
+  await page.getByRole('heading', { name: 'GitHub' }).waitFor();
 
   check(errors.length === 0, `no errors in the page ${errors.join(' ')}`);
   await browser.close();

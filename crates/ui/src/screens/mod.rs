@@ -14,6 +14,7 @@ pub mod login;
 pub mod organization;
 pub mod plugins;
 pub mod project;
+pub mod project_plugins;
 pub mod projects;
 pub mod sprints;
 pub mod timeline;

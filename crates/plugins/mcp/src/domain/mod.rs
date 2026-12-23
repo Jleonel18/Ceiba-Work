@@ -15,6 +15,7 @@ pub struct Caller {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectSummary {
+    pub id: Id,
     pub key: String,
     pub name: String,
     /// The role of the person in it.

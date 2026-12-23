@@ -12,9 +12,9 @@ use ceiba_ui::gateway::{
     IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewOrganization,
     NewProject, NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId,
     OrganizationMember, OrganizationPlugins, OrganizationRole, PluginChoice, PluginInfo,
-    ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectRole, ProjectSummary,
-    ProjectTemplate, PullState, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint,
-    SprintEdit, SprintState,
+    ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole,
+    ProjectSummary, ProjectTemplate, PullState, ServerInfo, SessionId, SessionInfo, SessionStatus,
+    Sprint, SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
     AiIdea, AiModel, AiReply, AiTurn, BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueId,
@@ -83,6 +83,8 @@ pub enum Call {
     AddComment,
     ListWatchers,
     ProjectGitHub,
+    ProjectPlugins,
+    TurnProjectPlugin,
     ConnectRepository,
     DisconnectRepository,
     SyncRepository,
@@ -198,6 +200,8 @@ pub struct FakeServer {
     pub local_account: RefCell<Option<String>>,
     /// What the organization chose (E11-4).
     pub plugins: RefCell<ceiba_ui::gateway::PluginChoice>,
+    /// Those its projects turned off (E11-3).
+    pub plugins_off: RefCell<Vec<String>>,
     /// The plugins that stored something of it (E11-2).
     pub plugin_data: RefCell<Vec<String>>,
     /// The notifications of the person of this browser (E9-1), newest first.
@@ -295,12 +299,26 @@ pub struct FakeServer {
 }
 
 impl FakeServer {
-    fn uses_github(&self) -> bool {
-        self.plugins.borrow().chosen.iter().any(|id| id == "github")
+    /// Whether the projects use it: chosen, and not turned off (E11-3).
+    fn uses(&self, id: &str) -> bool {
+        let chosen = self.plugins.borrow().chosen.iter().any(|one| one == id);
+        chosen && !self.plugins_off.borrow().iter().any(|off| off == id)
+    }
+
+    fn plugins_of_project(&self) -> Vec<ProjectPlugin> {
+        let chosen = &self.plugins.borrow().chosen;
+        let per_project = ["notifications", "github", "mcp", "ai"].into_iter();
+        per_project
+            .filter(|id| chosen.iter().any(|one| one == id))
+            .map(|id| ProjectPlugin {
+                id: id.to_owned(),
+                on: self.uses(id),
+            })
+            .collect()
     }
 
     fn ai_of(&self, organization: &OrganizationId) -> Result<ProjectAi, GatewayError> {
-        let on = self.plugins.borrow().chosen.iter().any(|id| id == "ai");
+        let on = self.uses("ai");
         let manages = self.acting(organization)?.2.manages_plugins();
         let model = |id: &str| AiModel {
             id: id.to_owned(),
@@ -324,7 +342,7 @@ impl FakeServer {
         }
     }
 
-    fn managing_github(
+    fn managing_project(
         &self,
         organization: &OrganizationId,
         project: &ProjectId,
@@ -2097,8 +2115,8 @@ impl Gateway for FakeServer {
         project: &ProjectId,
     ) -> Result<ProjectGitHub, GatewayError> {
         self.enter(Call::ProjectGitHub)?;
-        self.managing_github(organization, project)?;
-        let on = self.uses_github();
+        self.managing_project(organization, project)?;
+        let on = self.uses("github");
         Ok(ProjectGitHub {
             on,
             can_connect: on && !self.no_secret_key.get(),
@@ -2114,7 +2132,7 @@ impl Gateway for FakeServer {
         token: &str,
     ) -> Result<GitHubRepository, GatewayError> {
         self.enter(Call::ConnectRepository)?;
-        self.managing_github(organization, project)?;
+        self.managing_project(organization, project)?;
         if !name.contains('/') {
             return Err(Self::code("github_name_invalid"));
         }
@@ -2137,7 +2155,7 @@ impl Gateway for FakeServer {
         repository: &str,
     ) -> Result<(), GatewayError> {
         self.enter(Call::DisconnectRepository)?;
-        self.managing_github(organization, project)?;
+        self.managing_project(organization, project)?;
         self.repositories
             .borrow_mut()
             .retain(|one| one.id != repository);
@@ -2151,7 +2169,7 @@ impl Gateway for FakeServer {
         repository: &str,
     ) -> Result<GitHubRepository, GatewayError> {
         self.enter(Call::SyncRepository)?;
-        self.managing_github(organization, project)?;
+        self.managing_project(organization, project)?;
         let mut repositories = self.repositories.borrow_mut();
         let found = repositories
             .iter_mut()
@@ -2165,7 +2183,42 @@ impl Gateway for FakeServer {
         Ok(found.clone())
     }
 
-    async fn ai(&self, organization: &OrganizationId) -> Result<ProjectAi, GatewayError> {
+    async fn project_plugins(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<ProjectPlugin>, GatewayError> {
+        self.enter(Call::ProjectPlugins)?;
+        self.managing_project(organization, project)?;
+        Ok(self.plugins_of_project())
+    }
+
+    async fn turn_project_plugin(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        plugin: &str,
+        on: bool,
+    ) -> Result<Vec<ProjectPlugin>, GatewayError> {
+        self.enter(Call::TurnProjectPlugin)?;
+        self.managing_project(organization, project)?;
+        if !self.plugins.borrow().chosen.iter().any(|id| id == plugin) {
+            return Err(Self::code("plugin_not_chosen"));
+        }
+        self.plugins_off.borrow_mut().retain(|off| off != plugin);
+        if !on {
+            self.plugins_off.borrow_mut().push(plugin.to_owned());
+        }
+        self.answer(Call::TurnProjectPlugin)?;
+        Ok(self.plugins_of_project())
+    }
+
+    async fn ai(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<ProjectAi, GatewayError> {
+        self.project_role(organization, project)?;
         self.enter(Call::Ai)?;
         self.ai_of(organization)
     }
@@ -2248,7 +2301,7 @@ impl Gateway for FakeServer {
             author: None,
         });
         Ok(IssueGitHub {
-            on: self.uses_github() && !repositories.is_empty(),
+            on: self.uses("github") && !repositories.is_empty(),
             items: items.collect(),
         })
     }
