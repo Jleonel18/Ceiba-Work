@@ -38,6 +38,24 @@ async fn does_not_answer(world: &mut HttpWorld) {
     world.ports.ai_provider.fails(Some(failure));
 }
 
+#[when("el proveedor de IA rechaza las preguntas")]
+async fn rejects(world: &mut HttpWorld) {
+    let failure = ProviderError::Rejected("status 400".to_owned());
+    world.ports.ai_provider.fails(Some(failure));
+}
+
+#[when("el proveedor de IA corta la respuesta por larga")]
+async fn cuts(world: &mut HttpWorld) {
+    let failure = ProviderError::AnswerTooLong;
+    world.ports.ai_provider.fails(Some(failure));
+}
+
+#[then(expr = "la IA leyó de la pregunta {string}")]
+async fn has_read_details(world: &mut HttpWorld, text: String) {
+    let (_, _, prompt) = world.ports.ai_provider.asked().pop().unwrap();
+    assert!(prompt.details.contains(&text), "{}", prompt.details);
+}
+
 #[when(expr = "{string} conecta la IA con la clave {string} y el modelo {string}")]
 async fn connects(world: &mut HttpWorld, browser: String, key: String, model: String) {
     let body = json!({ "key": key, "model": model });

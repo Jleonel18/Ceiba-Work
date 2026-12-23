@@ -44,7 +44,8 @@ pub struct Issue {
     pub labels: Vec<String>,
     pub start_date: Option<String>,
     pub due_date: Option<String>,
-    /// The name of its sprint, if it is planned or active.
+    /// The name of its sprint if it is planned or active; that it is closed
+    /// otherwise.
     pub sprint: Option<String>,
     /// The numbers of the issues that must be done before it (E4-9).
     pub blocked_by: Vec<u32>,

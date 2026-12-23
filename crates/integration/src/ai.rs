@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
-use ceiba_ai::application::ports::{Core, Standing, StorageError};
+use ceiba_ai::application::ports::{Core, ProjectError, Standing, StorageError};
 use ceiba_ai::domain::{AccountId, Comment, Issue, OrganizationId, Project, ProjectId, Sprint};
 use ceiba_identity::application::CheckOrganizationPermission;
 use ceiba_identity::application::ports::{AccountRepository, OrganizationRepository};
@@ -26,11 +26,17 @@ use ceiba_plugins::application::IsPluginChosen;
 use ceiba_plugins::application::ports::PluginChoiceRepository;
 use ceiba_plugins::domain::{OrganizationId as PluginsOrganizationId, Plugin};
 use ceiba_projects::application::ports::{OrganizationAccess, ProjectRepository};
-use ceiba_projects::application::{ListMyProjects, ListMyProjectsError};
+use ceiba_projects::application::{FindProject, ListMyProjects, ListMyProjectsError};
 use ceiba_projects::domain::{
     AccountId as ProjectsAccountId, OrganizationId as ProjectsOrganizationId,
+    ProjectId as ProjectsProjectId,
 };
 use ceiba_workflow::application::ports::WorkflowRepository;
+use ceiba_workflow::application::{ViewWorkflow, ViewWorkflowError};
+use ceiba_workflow::domain::{
+    AccountId as WorkflowAccountId, OrganizationId as WorkflowOrganizationId,
+    ProjectId as WorkflowProjectId,
+};
 
 use crate::McpCore;
 use crate::plugins::is_on;
@@ -41,6 +47,10 @@ pub struct AiCore<A, O, P, X, W, S, I, L, E, C, G> {
     pub organizations: O,
     pub projects: McpCore<A, P, X, W, S, I, L, E, C, G>,
 }
+
+/// What is told of the sprint of an issue when it is neither planned nor
+/// active.
+const CLOSED_SPRINT: &str = "one already closed";
 
 fn failed(message: String) -> StorageError {
     StorageError { message }
@@ -116,21 +126,67 @@ where
             .map_err(|error| failed(error.message))?;
         Ok(found.map_or_else(String::new, |found| found.username().as_str().to_owned()))
     }
+
+    /// The names of the members and of whoever left the project but still
+    /// has an issue assigned.
+    async fn people(
+        &self,
+        project: &SeenProject,
+        issues: &[ceiba_mcp::domain::Issue],
+    ) -> Result<BTreeMap<Id, String>, StorageError> {
+        let members = project.members.iter();
+        let mut people: BTreeMap<_, _> = members
+            .map(|member| (member.id, member.username.clone()))
+            .collect();
+        for assignee in issues.iter().filter_map(|issue| issue.assignee) {
+            if let Entry::Vacant(place) = people.entry(assignee) {
+                place.insert(self.username(assignee).await?);
+            }
+        }
+        Ok(people)
+    }
+
+    /// Whether the project is still being prepared: its workflow is made
+    /// just after it.
+    async fn is_not_prepared(
+        &self,
+        account: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+    ) -> Result<bool, StorageError> {
+        let viewed = ViewWorkflow::new(&self.projects.workflows, &self.projects.workflow_access)
+            .execute(
+                WorkflowAccountId::new(account.as_id()),
+                WorkflowOrganizationId::new(organization.as_id()),
+                WorkflowProjectId::new(project.as_id()),
+            )
+            .await;
+        match viewed {
+            Err(ViewWorkflowError::NotPrepared) => Ok(true),
+            Err(ViewWorkflowError::Storage(error)) => Err(failed(error.message)),
+            _ => Ok(false),
+        }
+    }
 }
 
-fn told(project: SeenProject, issues: Vec<ceiba_mcp::domain::Issue>) -> Project {
+fn told(
+    project: SeenProject,
+    issues: Vec<ceiba_mcp::domain::Issue>,
+    people: &BTreeMap<Id, String>,
+) -> Project {
     let numbers: BTreeMap<Id, u32> = issues.iter().map(|one| (one.id, one.number)).collect();
     let issues = issues
         .into_iter()
         .map(|issue| {
             let status = project.statuses.iter().find(|one| one.id == issue.status);
-            let assignee = issue.assignee.and_then(|assignee| {
-                let member = project.members.iter().find(|one| one.id == assignee);
-                member.map(|member| member.username.clone())
-            });
-            let sprint = issue.sprint.and_then(|sprint| {
+            let assignee = issue
+                .assignee
+                .and_then(|assignee| people.get(&assignee).cloned());
+            let sprint = issue.sprint.map(|sprint| {
                 let sprint = project.sprints.iter().find(|one| one.id == sprint);
-                sprint.map(|sprint| sprint.name.clone())
+                sprint
+                    .map_or(CLOSED_SPRINT, |sprint| &sprint.name)
+                    .to_owned()
             });
             Issue {
                 id: issue.id,
@@ -242,7 +298,7 @@ where
         account: AccountId,
         organization: OrganizationId,
         project: ProjectId,
-    ) -> Result<Option<Project>, StorageError> {
+    ) -> Result<Option<Project>, ProjectError> {
         let Some(key) = self.key_of(account, organization, project).await? else {
             return Ok(None);
         };
@@ -252,10 +308,29 @@ where
             may_change: false,
         };
         let Some(found) = seen(self.projects.project(&caller, &key).await)? else {
+            if self.is_not_prepared(account, organization, project).await? {
+                return Err(ProjectError::NotPrepared);
+            }
             return Ok(None);
         };
-        let issues = seen(self.projects.issues(&caller, &found).await)?;
-        Ok(issues.map(|issues| told(found, issues)))
+        let Some(issues) = seen(self.projects.issues(&caller, &found).await)? else {
+            return Ok(None);
+        };
+        let people = self.people(&found, &issues).await?;
+        Ok(Some(told(found, issues, &people)))
+    }
+
+    async fn is_key_of(
+        &self,
+        organization: OrganizationId,
+        project: ProjectId,
+        key: &str,
+    ) -> Result<bool, StorageError> {
+        let found = FindProject::new(&self.projects.projects)
+            .with_key(ProjectsOrganizationId::new(organization.as_id()), key)
+            .await
+            .map_err(|error| failed(error.message))?;
+        Ok(found == Some(ProjectsProjectId::new(project.as_id())))
     }
 
     async fn comments(

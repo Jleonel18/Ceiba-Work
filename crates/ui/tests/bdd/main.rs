@@ -191,6 +191,8 @@ impl UiWorld {
                     | Command::MoveIssue(..)
                     | Command::RankIssue(..)
                     | Command::DeleteIssue(..)
+                    | Command::AskAi(..)
+                    | Command::CreateIdea(..)
             );
             if let Command::Wait(..) = command {
                 self.waits.push_back(command);

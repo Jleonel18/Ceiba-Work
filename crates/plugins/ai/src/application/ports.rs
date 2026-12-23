@@ -26,6 +26,20 @@ pub enum Standing {
     None,
 }
 
+/// Why there is no project to read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectError {
+    /// It was just created: its workflow is not prepared yet.
+    NotPrepared,
+    Storage(StorageError),
+}
+
+impl From<StorageError> for ProjectError {
+    fn from(error: StorageError) -> Self {
+        Self::Storage(error)
+    }
+}
+
 /// Everything the plugin asks of Ceiba. `ceiba-integration` answers it with
 /// the use cases of the modules, which check what the person may see: the
 /// plugin never touches their storage.
@@ -65,7 +79,15 @@ pub trait Core {
         account: AccountId,
         organization: OrganizationId,
         project: ProjectId,
-    ) -> impl Future<Output = Result<Option<Project>, StorageError>> + Send;
+    ) -> impl Future<Output = Result<Option<Project>, ProjectError>> + Send;
+
+    /// Whether the project has that key, or had it before (E2-4).
+    fn is_key_of(
+        &self,
+        organization: OrganizationId,
+        project: ProjectId,
+        key: &str,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
 
     /// The comments of an issue, the oldest first; none if it is gone.
     fn comments(
@@ -102,6 +124,12 @@ pub enum ProviderError {
     RateLimited,
     /// The model declined to answer.
     Declined,
+    /// The answer was cut before its end: it was too long.
+    AnswerTooLong,
+    /// It does not accept what is asked, and will not if it is repeated,
+    /// such as a model the account may not use. With the detail for the
+    /// logs, like the next one.
+    Rejected(String),
     /// It did not answer, or not with what it was asked for. With the detail
     /// for the logs, which holds neither the key nor what was said.
     Unavailable(String),
@@ -113,7 +141,8 @@ pub trait AiProvider {
     /// The name of its model of that tier, for people.
     fn model_name(&self, tier: ModelTier) -> &'static str;
 
-    /// Whether the key opens that model. It costs nothing.
+    /// Whether that model answers with that key: it asks it the least there
+    /// is, which costs next to nothing.
     fn check(
         &self,
         key: &ApiKey,

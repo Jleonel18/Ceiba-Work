@@ -2786,6 +2786,7 @@ pub fn refusal(code: impl Into<String>) -> GatewayError {
         | "sprint_not_active"
         | "another_sprint_active"
         | "issue_has_children"
+        | "ai_rejected"
         | "rank_exhausted" => 409,
         taken if taken.ends_with("_taken") => 409,
         already if already.starts_with("already_") || already.starts_with("same_") => 409,

@@ -267,6 +267,8 @@ pub struct AiTexts {
     pub creating: &'static str,
     pub create_failed: &'static str,
     pub summarize: &'static str,
+    /// In its place, while another question is answered.
+    pub busy: &'static str,
     /// Around how many.
     pub left_out: Around,
     /// Around the key.
@@ -288,6 +290,9 @@ pub struct AiTexts {
     pub no_credit: Notice,
     pub rate_limited: Notice,
     pub declined: Notice,
+    pub rejected: Notice,
+    pub answer_too_long: Notice,
+    pub preparing: Notice,
     pub unavailable: Notice,
     pub too_long: Notice,
 }
@@ -1383,7 +1388,7 @@ static SPANISH: Texts = Texts {
         key_missing: "Pega la clave.",
         key_wrong: "Claude no acepta esta clave. Puede estar mal copiada o ya no valer.",
         model: "Modelo",
-        model_help: "Cuanto más capaz, mejor contesta y más gasta.",
+        model_help: "Cuanto más capaz, mejor contesta y más gasta. El más capaz pide que la cuenta de la clave conserve los datos 30 días.",
         model_best: "El más capaz",
         model_balanced: "Equilibrado",
         model_fast: "El más rápido y barato",
@@ -1409,6 +1414,7 @@ static SPANISH: Texts = Texts {
         creating: "Creando…",
         create_failed: "No se pudo crear. Mira el tablero antes de reintentar.",
         summarize: "Resumir con IA",
+        busy: "La IA contesta otra pregunta…",
         left_out: (
             "El proyecto es muy grande: ",
             " tareas quedaron fuera de lo que leyó la IA.",
@@ -1473,6 +1479,18 @@ static SPANISH: Texts = Texts {
         declined: Notice {
             title: "La IA prefirió no contestar.",
             detail: "Prueba a preguntarlo de otra manera.",
+        },
+        rejected: Notice {
+            title: "Claude no acepta la pregunta.",
+            detail: "Repetirla no servirá. Puede que la cuenta de la clave no pueda usar este modelo: el más capaz pide que conserve los datos 30 días. Quien administra la organización puede elegir otro en los ajustes de la IA.",
+        },
+        answer_too_long: Notice {
+            title: "La respuesta era demasiado larga y se cortó.",
+            detail: "Pide menos de una vez, por ejemplo unas pocas historias.",
+        },
+        preparing: Notice {
+            title: "Estamos preparando este proyecto.",
+            detail: "Tarda solo un momento. Vuelve a preguntar enseguida.",
         },
         unavailable: Notice {
             title: "La IA no contesta.",
@@ -2577,7 +2595,7 @@ static ENGLISH: Texts = Texts {
         key_missing: "Paste the key.",
         key_wrong: "Claude doesn't accept this key. It may be miscopied or no longer valid.",
         model: "Model",
-        model_help: "The more capable, the better it answers and the more it costs.",
+        model_help: "The more capable, the better it answers and the more it costs. The most capable needs the key's account to keep data for 30 days.",
         model_best: "Most capable",
         model_balanced: "Balanced",
         model_fast: "Fastest and cheapest",
@@ -2603,6 +2621,7 @@ static ENGLISH: Texts = Texts {
         creating: "Creating…",
         create_failed: "It couldn't be created. Check the board before trying again.",
         summarize: "Sum up with AI",
+        busy: "The AI is on another question…",
         left_out: (
             "The project is very large: ",
             " issues were left out of what the AI read.",
@@ -2667,6 +2686,18 @@ static ENGLISH: Texts = Texts {
         declined: Notice {
             title: "The AI chose not to answer.",
             detail: "Try asking it another way.",
+        },
+        rejected: Notice {
+            title: "Claude doesn't accept the question.",
+            detail: "Asking again won't help. The key's account may not be able to use this model: the most capable needs it to keep data for 30 days. Whoever manages the organization can choose another one in the AI settings.",
+        },
+        answer_too_long: Notice {
+            title: "The answer was too long and was cut.",
+            detail: "Ask for less at a time, such as a few stories.",
+        },
+        preparing: Notice {
+            title: "We are preparing this project.",
+            detail: "It only takes a moment. Ask again shortly.",
         },
         unavailable: Notice {
             title: "The AI isn't answering.",

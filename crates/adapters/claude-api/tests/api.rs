@@ -3,8 +3,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use ceiba_ai::application::ports::{AiProvider, Prompt, ProviderError};
 use ceiba_ai::domain::{ApiKey, Idea, IdeaKind, ModelTier, Reply, Turn};
@@ -49,11 +50,13 @@ fn server(answers: Vec<(u16, Value)>) -> Server {
             }
             let body = String::from_utf8(bytes).unwrap();
             kept.lock().unwrap().push((head, body));
+            let wait = answer["retry_after"].as_u64();
+            let wait = wait.map_or_else(String::new, |wait| format!("retry-after: {wait}\r\n"));
             let answer = answer.to_string();
             write!(
                 stream,
                 "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\n\
-                 content-length: {}\r\nconnection: close\r\n\
+                 content-length: {}\r\nconnection: close\r\n{wait}\
                  location: https://elsewhere.example/\r\n\r\n{answer}",
                 answer.len()
             )
@@ -183,8 +186,10 @@ async fn it_tells_why_there_is_no_answer() {
     let declined = Err(ProviderError::Declined);
     let refused = || Err(ProviderError::KeyRefused);
     let no_credit = || Err(ProviderError::NoCredit);
+    let cut = Err(ProviderError::AnswerTooLong);
     for (status, answer, expected) in [
         (200, message("refusal", ""), declined),
+        (200, message("max_tokens", r#"{"text":"Entrar"#), cut),
         (401, error("authentication_error", "invalid"), refused()),
         (403, error("permission_error", "no"), refused()),
         (404, error("not_found_error", "model"), refused()),
@@ -207,13 +212,15 @@ async fn a_failure_is_told_without_what_was_sent() {
     for (status, answer) in [
         (400, error("invalid_request_error", text)),
         (302, error("redirect", text)),
-        (200, message("max_tokens", r#"{"text":"Entrar"#)),
         (200, json!("Entrar")),
     ] {
         let server = server(vec![(status, answer)]);
         let reply = server.api.answer(&key(), ModelTier::Best, &prompt()).await;
-        let Err(ProviderError::Unavailable(detail)) = reply else {
-            panic!("{status}: {reply:?}");
+        // Only a bad request will never be accepted.
+        let detail = match reply {
+            Err(ProviderError::Rejected(detail)) if status == 400 => detail,
+            Err(ProviderError::Unavailable(detail)) if status != 400 => detail,
+            _ => panic!("{status}: {reply:?}"),
         };
         assert!(!detail.contains("Entrar"), "{detail}");
         assert!(!detail.contains("sk-ant"), "{detail}");
@@ -229,23 +236,81 @@ async fn too_many_questions_are_tried_once_more_and_told() {
 }
 
 #[tokio::test]
-async fn the_key_is_checked_without_asking_anything() {
-    let model = json!({
-        "type": "model", "id": "claude-sonnet-5-6", "display_name": "Claude Sonnet 5.6",
-        "created_at": "2026-01-01T00:00:00Z", "max_input_tokens": 1_000_000,
-        "max_tokens": 128_000, "capabilities": null,
-    });
+async fn it_does_not_wait_longer_than_an_answer_may_take() {
+    let mut busy = error("rate_limit_error", "slow down");
+    busy["retry_after"] = json!(600);
+    let server = server(vec![(429, busy)]);
+    let key = key();
+    let prompt = prompt();
+    let asked = server.api.answer(&key, ModelTier::Best, &prompt);
+    let reply = tokio::time::timeout(Duration::from_secs(10), asked).await;
+    assert_eq!(reply, Ok(Err(ProviderError::RateLimited)));
+}
+
+#[tokio::test]
+async fn the_key_is_checked_with_the_least_question() {
     let server = server(vec![
-        (200, model),
+        (200, message("max_tokens", "H")),
         (401, error("authentication_error", "invalid x-api-key")),
+        (400, error("invalid_request_error", "data retention")),
     ]);
     let checked = server.api.check(&key(), ModelTier::Balanced).await;
     assert_eq!(checked, Ok(()));
     let checked = server.api.check(&key(), ModelTier::Balanced).await;
     assert_eq!(checked, Err(ProviderError::KeyRefused));
+    let checked = server.api.check(&key(), ModelTier::Best).await;
+    assert!(matches!(checked, Err(ProviderError::Rejected(_))));
     let (head, body) = &server.asked()[0];
-    assert!(head.starts_with("get /v1/models/claude-sonnet-5-6"));
-    assert_eq!(body, "");
+    assert!(head.starts_with("post /v1/messages"));
+    let body: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(body["model"], "claude-sonnet-5-6");
+    assert_eq!(body["max_tokens"], 1);
+}
+
+/// The connections of a server that never answers; `None` once it closes.
+type Open = Arc<Mutex<Option<Vec<TcpStream>>>>;
+
+/// Accepts every question and answers none, until its connections are
+/// taken away.
+fn silent() -> (ClaudeApi, Open) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let open: Open = Arc::new(Mutex::new(Some(Vec::new())));
+    let kept = Arc::clone(&open);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            if let Some(open) = kept.lock().unwrap().as_mut() {
+                open.push(stream.unwrap());
+            }
+        }
+    });
+    (ClaudeApi::at(&address).unwrap(), open)
+}
+
+#[tokio::test]
+async fn one_key_does_not_take_the_places_of_the_others() {
+    let (api, open) = silent();
+    let count = || open.lock().unwrap().as_ref().unwrap().len();
+    let ask = |key: ApiKey| {
+        let api = api.clone();
+        tokio::spawn(async move { api.answer(&key, ModelTier::Best, &prompt()).await })
+    };
+    let asked: Vec<_> = (0..40).map(|_| ask(key())).collect();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(count(), 8);
+    // Whoever stops waiting does not free the place.
+    for one in &asked {
+        one.abort();
+    }
+    let again = ask(key()).await.unwrap();
+    assert_eq!(again, Err(ProviderError::RateLimited));
+    let other = ask(ApiKey::new("sk-ant-other").unwrap());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(count(), 9);
+    // Without its connections, what was waiting fails at once.
+    drop(open.lock().unwrap().take());
+    let other = other.await.unwrap();
+    assert!(matches!(other, Err(ProviderError::Unavailable(_))));
 }
 
 #[tokio::test]

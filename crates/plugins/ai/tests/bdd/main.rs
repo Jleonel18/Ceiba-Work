@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use ceiba_ai::application::ports::{
-    ConnectionStore, Core, Prompt, ProviderError, Standing, StorageError,
+    ConnectionStore, Core, ProjectError, Prompt, ProviderError, Standing, StorageError,
 };
 use ceiba_ai::application::{
     AiView, Answer, AskAboutProject, AskError, ConnectAi, ConnectError, DisconnectAi,
@@ -34,6 +34,8 @@ struct FakeCore {
     project: Option<Project>,
     viewers: Vec<AccountId>,
     comments: BTreeMap<Id, Vec<Comment>>,
+    former_key: Option<String>,
+    preparing: bool,
 }
 
 impl Core for FakeCore {
@@ -71,9 +73,21 @@ impl Core for FakeCore {
         account: AccountId,
         _: OrganizationId,
         _: ProjectId,
-    ) -> Result<Option<Project>, StorageError> {
+    ) -> Result<Option<Project>, ProjectError> {
+        if self.preparing {
+            return Err(ProjectError::NotPrepared);
+        }
         let sees = self.viewers.contains(&account);
         Ok(self.project.clone().filter(|_| sees))
+    }
+
+    async fn is_key_of(
+        &self,
+        _: OrganizationId,
+        _: ProjectId,
+        key: &str,
+    ) -> Result<bool, StorageError> {
+        Ok(self.former_key.as_deref() == Some(key))
     }
 
     async fn comments(
@@ -96,6 +110,8 @@ fn provider_refusal(error: &ProviderError) -> Refusal {
         ProviderError::NoCredit => "la cuenta no tiene saldo",
         ProviderError::RateLimited => "hay demasiadas preguntas",
         ProviderError::Declined => "el modelo no quiso contestar",
+        ProviderError::Rejected(_) => "el proveedor no lo admite",
+        ProviderError::AnswerTooLong => "la respuesta era muy larga",
         ProviderError::Unavailable(_) => "el proveedor no contesta",
     }
 }
@@ -221,6 +237,7 @@ impl AiWorld {
                 self.refusal = Some(match error {
                     AskError::ProjectNotFound => "el proyecto no existe",
                     AskError::PluginOff => "el plugin no está",
+                    AskError::NotPrepared => "el proyecto se está preparando",
                     AskError::NotConnected => "la IA no está conectada",
                     AskError::KeyUnreadable => "la clave guardada no se puede leer",
                     AskError::Conversation(ConversationViolation::Empty) => {
@@ -346,6 +363,8 @@ fn provider_fails(world: &mut AiWorld, failure: String) {
         "saldo" => ProviderError::NoCredit,
         "límite" => ProviderError::RateLimited,
         "negativa" => ProviderError::Declined,
+        "rechazo" => ProviderError::Rejected("status 400".to_owned()),
+        "corte" => ProviderError::AnswerTooLong,
         "sin red" => ProviderError::Unavailable("timeout".to_owned()),
         other => panic!("unknown failure {other}"),
     }));
@@ -490,6 +509,36 @@ fn commented(world: &mut AiWorld, author: String, text: String, number: u32) {
         text,
         written_at: "2026-12-22T10:00:00Z".to_owned(),
     });
+}
+
+#[given(expr = "que el proyecto tuvo antes la clave {string}")]
+fn had_key(world: &mut AiWorld, key: String) {
+    world.core.former_key = Some(key);
+}
+
+#[given("que el proyecto aún se está preparando")]
+fn is_preparing(world: &mut AiWorld) {
+    world.core.preparing = true;
+}
+
+#[given(expr = "que el asistente ya contestó algo de {int} letras")]
+fn answered_long(world: &mut AiWorld, letters: usize) {
+    world.said = vec![
+        Turn::Person("Dame ideas".to_owned()),
+        Turn::Assistant(Reply {
+            text: "ñ".repeat(letters),
+            ideas: Vec::new(),
+        }),
+    ];
+}
+
+#[then(expr = "de la respuesta anterior el modelo recibió {int} letras")]
+fn was_told_part(world: &mut AiWorld, letters: usize) {
+    let prompt = world.prompt();
+    let Some(Turn::Assistant(reply)) = prompt.before.last() else {
+        panic!("no earlier answer");
+    };
+    assert_eq!(reply.text.chars().count(), letters);
 }
 
 #[given(expr = "que el modelo contesta {string}")]

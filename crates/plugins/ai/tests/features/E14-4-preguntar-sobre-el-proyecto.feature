@@ -51,6 +51,14 @@ Característica: Preguntar a la IA sobre el proyecto
     Entonces el modelo leyó "Falta decidir el dominio"
     Y el modelo no leyó "Solo en pantallas pequeñas"
 
+  @E14-3 @E2-4
+  Escenario: Una tarea también se nombra con la clave que el proyecto tuvo antes
+    Dado que el proyecto tuvo antes la clave "OLD"
+    Y que "ana" comentó "Falta decidir el dominio" en la tarea 1
+    Cuando "luis" pregunta "Resume old-1, no covid-19"
+    Entonces el modelo leyó "Falta decidir el dominio"
+    Y el modelo leyó "Keys the project had before APP, with the same numbers: OLD."
+
   @E14-4
   Escenario: Una conversación recuerda lo dicho
     Dado que ya se dijo:
@@ -71,6 +79,13 @@ Característica: Preguntar a la IA sobre el proyecto
     Cuando "luis" pregunta "Dame ideas"
     Entonces se proponen las ideas "story Recuperar la contraseña"
     Y el proyecto sigue teniendo 3 tareas
+
+  @E14-4
+  Escenario: Tras una respuesta muy larga se puede seguir preguntando
+    Dado que el asistente ya contestó algo de 45000 letras
+    Cuando "luis" pregunta "¿Y después?"
+    Entonces el modelo recibió "¿Y después?"
+    Y de la respuesta anterior el modelo recibió 40000 letras
 
   @E14-1
   Escenario: Se puede pedir que cambie las ideas que dio
@@ -96,6 +111,12 @@ Característica: Preguntar a la IA sobre el proyecto
       | pregunta            | motivo                   |
       | "   "               | la pregunta está vacía   |
       | algo de 4001 letras | la pregunta es muy larga |
+
+  @E14-4
+  Escenario: Un proyecto recién creado aún no está listo
+    Dado que el proyecto aún se está preparando
+    Cuando "luis" pregunta "¿Cómo vamos?"
+    Entonces la pregunta se rechaza porque "el proyecto se está preparando"
 
   @E14-4
   Escenario: Sin conexión se dice
@@ -127,6 +148,8 @@ Característica: Preguntar a la IA sobre el proyecto
       | saldo       | la cuenta no tiene saldo     |
       | límite      | hay demasiadas preguntas     |
       | negativa    | el modelo no quiso contestar |
+      | rechazo     | el proveedor no lo admite    |
+      | corte       | la respuesta era muy larga   |
       | sin red     | el proveedor no contesta     |
 
   @E11-3

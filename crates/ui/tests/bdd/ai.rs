@@ -58,6 +58,26 @@ fn create_fails(world: &mut UiWorld) {
     world.server.fail_next(Call::CreateIssue, lost);
 }
 
+#[when(expr = "el servidor contesta {string} al crear una tarea de la IA")]
+fn create_refused(world: &mut UiWorld, code: String) {
+    world.server.fail_next(Call::CreateIssue, refusal(&code));
+}
+
+#[when(expr = "escribe la pregunta {string} sin enviarla")]
+async fn types_question(world: &mut UiWorld, question: String) {
+    world.send(Msg::AiQuestionTyped(question)).await;
+}
+
+#[then("los ajustes de la IA están cerrados")]
+fn settings_closed(world: &mut UiWorld) {
+    assert!(!ai(world).is_configuring());
+}
+
+#[then(expr = "el proyecto {string} sigue en pantalla")]
+fn still_open(world: &mut UiWorld, key: String) {
+    assert_eq!(page(world).project().key, key);
+}
+
 #[when("otra persona desconecta la IA")]
 fn someone_disconnects(world: &mut UiWorld) {
     *world.server.ai_model.borrow_mut() = None;
@@ -131,7 +151,10 @@ async fn asks_again(world: &mut UiWorld) {
 
 #[when(expr = "pide a la IA desde la tarea {string}")]
 async fn asks_from_issue(world: &mut UiWorld, question: String) {
-    world.send(Msg::AskAiAbout(question)).await;
+    let msg = Msg::AskAiAbout(question);
+    // Back returns to the issue, and not to before the project.
+    assert!(msg.is_step());
+    world.send(msg).await;
 }
 
 #[when("empieza otra conversación")]
@@ -193,6 +216,9 @@ fn sees_notice(world: &mut UiWorld, name: String) {
         "no_credit" => AiNotice::NoCredit,
         "rate" => AiNotice::RateLimited,
         "declined" => AiNotice::Declined,
+        "rejected" => AiNotice::Rejected,
+        "answer_too_long" => AiNotice::AnswerTooLong,
+        "preparing" => AiNotice::Preparing,
         "unavailable" => AiNotice::Unavailable,
         "too_long" => AiNotice::QuestionTooLong,
         other => panic!("unknown notice {other:?}"),

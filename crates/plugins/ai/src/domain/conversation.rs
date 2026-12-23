@@ -1,9 +1,12 @@
 /// The most characters of a question.
 pub const MAX_QUESTION_LENGTH: usize = 4_000;
 
-/// The most characters of an earlier answer, with its ideas. No model
-/// writes one this long: whoever asks does not decide how much is sent.
+/// The most characters resent of an earlier answer, with its ideas: whoever
+/// asks does not decide how much is sent. A longer one is cut.
 const MAX_ANSWER_LENGTH: usize = 40_000;
+
+/// The most characters of the title of an issue.
+pub const MAX_TITLE_LENGTH: usize = 255;
 
 /// The latest turns the model is told; what was said before is forgotten.
 pub const MAX_TURNS: usize = 21;
@@ -45,9 +48,15 @@ pub struct Idea {
 }
 
 impl Idea {
-    /// `None` without a title. A title is one line.
+    /// `None` without a title. A title is one line, and is shortened to what
+    /// fits in the one of an issue.
     pub fn new(kind: IdeaKind, title: &str, description: &str) -> Option<Self> {
-        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.chars().count() > MAX_TITLE_LENGTH {
+            title = title.chars().take(MAX_TITLE_LENGTH - 1).collect();
+            title.truncate(title.trim_end().len());
+            title.push('…');
+        }
         (!title.is_empty()).then(|| Self {
             kind,
             title,
@@ -64,6 +73,21 @@ pub struct Reply {
     pub ideas: Vec<Idea>,
 }
 
+impl Reply {
+    /// Its first characters, and of its ideas those that fit whole after
+    /// them.
+    fn cut(&mut self, most: usize) {
+        if let Some((end, _)) = self.text.char_indices().nth(most) {
+            self.text.truncate(end);
+        }
+        let mut length = self.text.chars().count();
+        self.ideas.retain(|idea| {
+            length += idea.title.chars().count() + idea.description.chars().count();
+            length <= most
+        });
+    }
+}
+
 /// Something said in a conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Turn {
@@ -74,19 +98,6 @@ pub enum Turn {
 impl Turn {
     fn is_person(&self) -> bool {
         matches!(self, Self::Person(_))
-    }
-
-    fn length(&self) -> usize {
-        match self {
-            Self::Person(text) => text.chars().count(),
-            Self::Assistant(reply) => {
-                let ideas = reply.ideas.iter();
-                let ideas = ideas
-                    .map(|idea| idea.title.chars().count() + idea.description.chars().count())
-                    .sum::<usize>();
-                reply.text.chars().count() + ideas
-            }
-        }
     }
 }
 
@@ -122,16 +133,16 @@ impl Conversation {
         if !turns[0].is_person() {
             turns.remove(0);
         }
-        for turn in &turns {
-            let most = match turn {
+        for turn in &mut turns {
+            match turn {
                 Turn::Person(text) if text.trim().is_empty() => {
                     return Err(ConversationViolation::Empty);
                 }
-                Turn::Person(_) => MAX_QUESTION_LENGTH,
-                Turn::Assistant(_) => MAX_ANSWER_LENGTH,
-            };
-            if turn.length() > most {
-                return Err(ConversationViolation::TooLong);
+                Turn::Person(text) if text.chars().count() > MAX_QUESTION_LENGTH => {
+                    return Err(ConversationViolation::TooLong);
+                }
+                Turn::Person(_) => {}
+                Turn::Assistant(reply) => reply.cut(MAX_ANSWER_LENGTH),
             }
         }
         Ok(Self(turns))
@@ -195,10 +206,36 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_that_no_model_gave_is_not_sent() {
-        let long = "a".repeat(MAX_ANSWER_LENGTH + 1);
-        let turns = vec![person("a"), assistant(&long), person("b")];
-        let refused = Conversation::new(turns).unwrap_err();
-        assert_eq!(refused, ConversationViolation::TooLong);
+    fn an_earlier_answer_that_is_too_long_is_cut() {
+        let idea = |length| Idea::new(IdeaKind::Task, "t", &"ñ".repeat(length)).unwrap();
+        let reply = |text: usize, ideas| {
+            Turn::Assistant(Reply {
+                text: "ñ".repeat(text),
+                ideas,
+            })
+        };
+        let kept = |answer| {
+            let turns = vec![person("a"), answer, person("b")];
+            Conversation::new(turns).unwrap().turns()[1].clone()
+        };
+        let whole = reply(MAX_ANSWER_LENGTH - 10, vec![idea(9)]);
+        assert_eq!(kept(whole.clone()), whole);
+        let long = reply(MAX_ANSWER_LENGTH - 10, vec![idea(9), idea(1)]);
+        assert_eq!(kept(long), whole);
+        let long = reply(MAX_ANSWER_LENGTH + 1, vec![idea(1)]);
+        assert_eq!(kept(long), reply(MAX_ANSWER_LENGTH, Vec::new()));
+    }
+
+    #[test]
+    fn the_title_of_an_idea_fits_in_an_issue() {
+        let title = |length| {
+            Idea::new(IdeaKind::Task, &"ñ".repeat(length), "")
+                .unwrap()
+                .title
+        };
+        assert_eq!(title(MAX_TITLE_LENGTH), "ñ".repeat(MAX_TITLE_LENGTH));
+        let short = title(MAX_TITLE_LENGTH + 1);
+        assert_eq!(short.chars().count(), MAX_TITLE_LENGTH);
+        assert!(short.ends_with("ñ…"));
     }
 }

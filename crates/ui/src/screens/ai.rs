@@ -27,6 +27,12 @@ pub enum AiNotice {
     RateLimited,
     /// The model did not want to answer that.
     Declined,
+    /// The provider will not answer it, however often it is asked.
+    Rejected,
+    /// The answer was too long to finish.
+    AnswerTooLong,
+    /// The project was just created and is not ready yet.
+    Preparing,
     /// The provider does not answer.
     Unavailable,
     QuestionTooLong,

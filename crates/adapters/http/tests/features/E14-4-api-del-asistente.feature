@@ -68,6 +68,47 @@ Característica: El asistente de IA por la API
     Entonces el servidor responde 502 con el error "ai_unavailable"
     Y la respuesta no contiene "timeout"
 
+  Escenario: Lo que el proveedor nunca aceptará se distingue
+    Dado que "ana" eligió los plugins "ai"
+    Cuando "ana" conecta la IA con la clave "sk-buena" y el modelo "best"
+    Y el proveedor de IA rechaza las preguntas
+    Y "luis" pregunta a la IA "¿Qué falta?" sobre el proyecto "APP"
+    Entonces el servidor responde 409 con el error "ai_rejected"
+    Cuando el proveedor de IA corta la respuesta por larga
+    Y "luis" pregunta a la IA "¿Qué falta?" sobre el proyecto "APP"
+    Entonces el servidor responde 422 con el error "ai_answer_too_long"
+
+  Escenario: Un proyecto recién creado aún no está listo
+    Dado que "ana" eligió los plugins "ai"
+    Y que "luis" creó el proyecto "Tienda" con la clave "TDA"
+    Cuando "ana" conecta la IA con la clave "sk-buena" y el modelo "best"
+    Y "luis" pregunta a la IA "¿Qué falta?" sobre el proyecto "TDA"
+    Entonces el servidor responde 409 con el error "workflow_not_prepared"
+
+  @E2-4
+  Escenario: La clave que el proyecto tuvo antes sigue nombrando sus tareas
+    Dado que "ana" eligió los plugins "ai"
+    Y que "luis" ya cambió el proyecto "APP" al nombre "Aplicación", la clave "NEW" y la descripción ""
+    Cuando "ana" conecta la IA con la clave "sk-buena" y el modelo "best"
+    Y "luis" pregunta a la IA "Resume APP-1" sobre el proyecto "APP"
+    Entonces el servidor responde 200
+    Y la IA leyó de la pregunta "The question names NEW-1:"
+
+  @E6-3
+  Escenario: Se sabe qué se hizo en un sprint cerrado y de quién era
+    Dado que "ana" eligió los plugins "ai"
+    Y que el proyecto "APP" tiene el sprint activo "Sprint 1" con fechas
+    Y que "luis" añadió a "sara" al proyecto "APP" con el papel "member"
+    Cuando "luis" edita en el proyecto "APP" la tarea "APP-1" con el cuerpo {"revision": 1, "title": "Publicar la aplicación", "assignee_id": "<sara>", "sprint_id": "<sprint Sprint 1>"}
+    Entonces el servidor responde 200
+    Dado que "luis" movió en el proyecto "APP" la tarea "APP-1" de "Por hacer" a "Hecho"
+    Y que "luis" cerró en el proyecto "APP" el sprint "Sprint 1" llevando lo pendiente al backlog
+    Y que "luis" quitó a "sara" del proyecto "APP"
+    Cuando "ana" conecta la IA con la clave "sk-buena" y el modelo "best"
+    Y "luis" pregunta a la IA "¿Qué se hizo?" sobre el proyecto "APP"
+    Entonces la IA leyó "assignee: sara"
+    Y la IA leyó "sprint: one already closed"
+
   Escenario: Una conversación sin orden o sin pregunta no se manda
     Dado que "ana" eligió los plugins "ai"
     Cuando "ana" conecta la IA con la clave "sk-buena" y el modelo "best"

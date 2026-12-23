@@ -4,15 +4,16 @@
 mod transport;
 
 use std::fmt;
+use std::time::Instant;
 
 use anthropic::error::{ApiErrorKind, ErrorCode};
 use anthropic::{ApiError, CallError, Client};
 use ceiba_ai::application::ports::{AiProvider, Prompt, ProviderError};
-use ceiba_ai::domain::{ApiKey, Idea, IdeaKind, ModelTier, Reply, Turn};
+use ceiba_ai::domain::{ApiKey, Idea, IdeaKind, MAX_TITLE_LENGTH, ModelTier, Reply, Turn};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use transport::Transport;
+use transport::{Line, Transport};
 
 /// The API of Anthropic.
 pub const CLAUDE_API: &str = "https://api.anthropic.com";
@@ -80,12 +81,15 @@ impl ClaudeApi {
 
     /// The client with that key, and with nothing of the environment: a key
     /// of whoever runs the server is never used for an organization.
-    fn client(&self, key: &ApiKey) -> Result<Client, ProviderError> {
+    fn client(&self, key: &ApiKey, line: Line) -> Result<Client, ProviderError> {
         Client::builder()
             .api_key(key.expose())
             .base_url(&self.address)
-            .http_client(self.transport.clone())
+            .http_client(line)
             .timeout(transport::TIMEOUT)
+            // For everything, retries and waits included: what used it all up
+            // is not sent, and paid, again.
+            .total_timeout(transport::TIMEOUT)
             .max_retries(1)
             .max_redirects(0)
             .build()
@@ -128,12 +132,16 @@ fn failure(error: &CallError) -> ProviderError {
             ProviderError::KeyRefused
         }
         ApiErrorKind::RateLimit => ProviderError::RateLimited,
+        ApiErrorKind::BadRequest | ApiErrorKind::ContentTooLarge => {
+            ProviderError::Rejected(detail(error))
+        }
         _ => ProviderError::Unavailable(detail(error)),
     }
 }
 
 fn schema() -> Value {
     let kinds = IdeaKind::ALL.map(IdeaKind::id);
+    let title = format!("One short line, of {MAX_TITLE_LENGTH} characters at most");
     json!({
         "type": "object",
         "properties": {
@@ -145,7 +153,7 @@ fn schema() -> Value {
                     "type": "object",
                     "properties": {
                         "type": { "type": "string", "enum": kinds },
-                        "title": { "type": "string" },
+                        "title": { "type": "string", "description": title },
                         "description": { "type": "string", "description": "In Markdown" },
                     },
                     "required": ["type", "title", "description"],
@@ -250,6 +258,7 @@ fn read(message: &Message) -> Result<Option<Reply>, ProviderError> {
     match message.stop_reason.as_deref() {
         Some("end_turn") => {}
         Some("refusal") => return Err(ProviderError::Declined),
+        Some("max_tokens") => return Err(ProviderError::AnswerTooLong),
         Some("schema_enforcement_failed") => return Ok(None),
         other => {
             let detail = format!("it stopped because of {}", other.unwrap_or("nothing"));
@@ -287,8 +296,15 @@ impl AiProvider for ClaudeApi {
     }
 
     async fn check(&self, key: &ApiKey, tier: ModelTier) -> Result<(), ProviderError> {
-        let path = format!("/v1/models/{}", model(tier));
-        let asked = self.client(key)?.get::<Value>(path).await;
+        // Reading what the model is would not tell whether it answers this
+        // account.
+        let least = json!({
+            "model": model(tier),
+            "max_tokens": 1,
+            "messages": [{ "role": "user", "content": "Hi" }],
+        });
+        let client = self.client(key, self.transport.line(key))?;
+        let asked = client.post::<Value>("/v1/messages").json_body(&least).await;
         asked.map(drop).map_err(|error| failure(&error))
     }
 
@@ -298,14 +314,18 @@ impl AiProvider for ClaudeApi {
         tier: ModelTier,
         prompt: &Prompt,
     ) -> Result<Reply, ProviderError> {
-        if self.transport.is_full() {
+        let line = self.transport.line(key);
+        if line.is_full() {
             return Err(ProviderError::RateLimited);
         }
-        let client = self.client(key)?;
+        let client = self.client(key, line)?;
         let question = question(tier, prompt);
+        let start = Instant::now();
         // Another try may give the shape that the first did not.
         for _ in 0..2 {
-            let mut asked = client.post::<Value>("/v1/messages").json_body(&question);
+            let left = transport::TIMEOUT.saturating_sub(start.elapsed());
+            let asked = client.post::<Value>("/v1/messages").total_timeout(left);
+            let mut asked = asked.json_body(&question);
             if falls_back(tier) {
                 asked = asked.header("anthropic-beta", FALLBACK_BETA);
             }

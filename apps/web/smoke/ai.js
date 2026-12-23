@@ -54,14 +54,10 @@ const fake = http.createServer((request, response) => {
     };
     const failed = (type, message) => ({ type: 'error', request_id: 'req_1', error: { type, message } });
     if (request.headers.authorization !== `Bearer ${KEY}`) return answer(401, failed('authentication_error', 'invalid'));
-    if (request.method === 'GET') {
-      return answer(200, {
-        type: 'model', id: request.url.split('/').pop().split('?')[0], display_name: 'Claude', created_at: '2026-01-01T00:00:00Z',
-        max_input_tokens: 1000000, max_tokens: 128000, capabilities: null,
-      });
-    }
     if (provider.out) return answer(...provider.out);
     const asked = JSON.parse(body);
+    // Only checks that the model answers with that key.
+    if (asked.max_tokens === 1) return answer(200, { type: 'message', content: [], stop_reason: 'max_tokens' });
     provider.asked.push(asked);
     const question = JSON.stringify(asked.messages[asked.messages.length - 1]);
     const said = /encontrar historias/.test(question) ? { text: 'Dos que echo en falta:', ideas: IDEAS }
