@@ -6,12 +6,12 @@
 //! with its code for the admin (E3-5), as approved in
 //! `docs/mockups/proyecto-miembros.html` (D36).
 
-use ceiba_ui::gateway::{AccountId, ProjectRole};
+use ceiba_ui::gateway::{AccountId, ProjectRole, ProjectRules};
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::organization::CopyTarget;
 use ceiba_ui::screens::project::{
     DescriptionError, DetailsNotice, ProjectDialog, ProjectForm, ProjectMember, ProjectNotice,
-    ProjectTab, ProjectView,
+    ProjectRule, ProjectTab, ProjectView,
 };
 use ceiba_ui::{Msg, Route, Screen};
 use leptos::ev;
@@ -245,6 +245,7 @@ fn ProjectHead() -> impl IntoView {
             {move || store.project(|page| page.manages()).then(|| view! {
                 <p class="proj-acts">
                     <button class="link-act" type="button" on:click=move |_| store.send(Msg::EditProjectPressed)>{t().edit_project}</button>
+                    <button class="link-act" type="button" on:click=move |_| store.send(Msg::ProjectRulesPressed)>{t().project_rules}</button>
                     <button class="link-act" type="button" on:click=move |_| store.send(Msg::DeleteProjectPressed)>{t().delete_project}</button>
                 </p>
             })}
@@ -441,6 +442,7 @@ enum Open {
     Remove(String),
     Regenerate,
     Edit,
+    Rules,
     Delete,
 }
 
@@ -453,6 +455,7 @@ fn Dialog() -> impl IntoView {
             Some(ProjectDialog::Remove { username, .. }) => Open::Remove(username.clone()),
             Some(ProjectDialog::RegenerateCode { .. }) => Open::Regenerate,
             Some(ProjectDialog::Edit(_)) => Open::Edit,
+            Some(ProjectDialog::Rules(_)) => Open::Rules,
             Some(ProjectDialog::Delete { .. }) => Open::Delete,
             None => Open::None,
         })
@@ -463,6 +466,7 @@ fn Dialog() -> impl IntoView {
         Open::Remove(username) => view! { <RemoveDialog username=username/> }.into_any(),
         Open::Regenerate => view! { <RegenerateDialog/> }.into_any(),
         Open::Edit => view! { <EditDialog/> }.into_any(),
+        Open::Rules => view! { <RulesDialog/> }.into_any(),
         Open::Delete => view! { <DeleteDialog/> }.into_any(),
     }
 }
@@ -647,15 +651,7 @@ fn EditDialog() -> impl IntoView {
     let notice = move || {
         form()
             .and_then(|form| form.notice())
-            .map(|notice| match notice {
-                DetailsNotice::ChangedMeanwhile => view! {
-                    <NoticeBox notice=move || t().project_changed_meanwhile dot="dot signal"/>
-                }
-                .into_any(),
-                DetailsNotice::Failed(failure) => {
-                    view! { <FailureNotice failure=failure/> }.into_any()
-                }
-            })
+            .map(|notice| view! { <DetailsSaid notice=notice/> })
     };
     view! {
         <Modal title_id="project-title" help_id="project-help">
@@ -719,6 +715,76 @@ fn EditDialog() -> impl IntoView {
                     <div role="status">{notice}</div>
                 </div>
                 <ConfirmFoot label=move || t().save_project sending=dialog_sending/>
+            </form>
+        </Modal>
+    }
+}
+
+/// What an answer said that belongs to no field, in the dialogs that change
+/// the project.
+#[component]
+fn DetailsSaid(notice: DetailsNotice) -> impl IntoView {
+    let store = store();
+    match notice {
+        DetailsNotice::ChangedMeanwhile => view! {
+            <NoticeBox notice=move || store.texts().project_changed_meanwhile dot="dot signal"/>
+        }
+        .into_any(),
+        DetailsNotice::Failed(failure) => view! { <FailureNotice failure=failure/> }.into_any(),
+    }
+}
+
+/// Decide the rules of the project (E2-6, D86).
+#[component]
+fn RulesDialog() -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let form = move || {
+        store.project(|page| match page.dialog() {
+            Some(ProjectDialog::Rules(form)) => Some(form.clone()),
+            _ => None,
+        })
+    };
+    let rule = move |index: usize, rule: ProjectRule, read: fn(ProjectRules) -> bool| {
+        let checked = move || form().is_some_and(|form| read(form.rules()));
+        view! {
+            <li>
+                <label class="plugin">
+                    <input type="checkbox" autofocus={index == 0} disabled=dialog_sending
+                        prop:checked=checked
+                        on:change=move |_| store.send(Msg::ProjectRuleToggled(rule))/>
+                    <span>
+                        <b>{move || t().project_rule_names[index].0}</b>
+                        <span class="what">{move || t().project_rule_names[index].1}</span>
+                    </span>
+                </label>
+            </li>
+        }
+    };
+    let notice = move || {
+        form()
+            .and_then(|form| form.notice())
+            .map(|notice| view! { <DetailsSaid notice=notice/> })
+    };
+    view! {
+        <Modal title_id="project-title" help_id="project-help">
+            <form class="confirm" novalidate on:submit=confirm>
+                <div class="dlg-head">
+                    <div>
+                        <h2 id="project-title">{move || t().project_rules}</h2>
+                        <p id="project-help">{move || t().project_rules_help}</p>
+                    </div>
+                    <CloseButton/>
+                </div>
+                <div class="dlg-body">
+                    <ul class="plugins">
+                        {rule(0, ProjectRule::ParallelSprints, |rules| rules.parallel_sprints)}
+                        {rule(1, ProjectRule::DeleteWithSubtasks, |rules| rules.delete_with_subtasks)}
+                        {rule(2, ProjectRule::ReleaseWithOpenIssues, |rules| rules.release_with_open_issues)}
+                    </ul>
+                    <div role="status">{notice}</div>
+                </div>
+                <ConfirmFoot label=move || t().save_rules sending=dialog_sending/>
             </form>
         </Modal>
     }

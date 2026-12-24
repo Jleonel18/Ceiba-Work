@@ -26,9 +26,10 @@ use crate::gateway::{
     MyOrganization, NewAccessToken, NewAccount, NewIssue, NewOrganization, NewProject, NewSprint,
     NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember,
     OrganizationPlugins, Placement, PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit,
-    ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectSummary,
-    ProjectTemplate, RequestId, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit,
-    StatusGroup, StatusId, Version, VersionDraft, Workflow, WorkflowChange, WorkspaceUse,
+    ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules,
+    ProjectSummary, ProjectTemplate, RequestId, ServerInfo, SessionId, SessionInfo, Sprint,
+    SprintEdit, StatusGroup, StatusId, Version, VersionDraft, Workflow, WorkflowChange,
+    WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -40,7 +41,7 @@ use crate::screens::join::{JoinDialog, JoinNotice};
 use crate::screens::login::{LoginField, LoginForm, LoginNotice};
 use crate::screens::organization::{CopyTarget, MemberFilter, OrganizationPage};
 use crate::screens::plugins::{PluginsPage, Questions};
-use crate::screens::project::{ProjectDialog, ProjectPage, ProjectView};
+use crate::screens::project::{ProjectDialog, ProjectPage, ProjectRule, ProjectView};
 use crate::screens::projects::{Dialog, ListStatus, ProjectList, RoleFilter};
 use crate::screens::sprints::SprintFormError;
 use crate::screens::timeline::{Day, Zoom};
@@ -212,6 +213,9 @@ pub enum Msg {
 
     // Changing and deleting a project (E2-3, E2-4).
     EditProjectPressed,
+    /// «Reglas» (E2-6).
+    ProjectRulesPressed,
+    ProjectRuleToggled(ProjectRule),
     ProjectNameTyped(String),
     ProjectKeyTyped(String),
     ProjectDescriptionTyped(String),
@@ -246,6 +250,8 @@ pub enum Msg {
     RetryIssuesPressed,
     /// «Sprint activo» or «Todas» above the board (E6-2, D55).
     BoardScopeChosen(BoardScope),
+    /// The board shows this active sprint (E2-6).
+    BoardSprintChosen(String),
     NewIssuePressed,
     NewIssueTypeChosen(IssueType),
     NewIssueTitleTyped(String),
@@ -628,6 +634,8 @@ pub enum Command {
     LoadProjectCode(Ticket, OrganizationId, ProjectId),
     RegenerateProjectCode(Ticket, OrganizationId, ProjectId),
     EditProject(Ticket, OrganizationId, ProjectId, ProjectEdit),
+    /// With the revision they were read with (E2-6).
+    ChangeProjectRules(Ticket, OrganizationId, ProjectId, ProjectRules, u32),
     DeleteProject(Ticket, OrganizationId, ProjectId),
     AddProjectMember(Ticket, OrganizationId, ProjectId, ProjectMembership),
     ChangeProjectRole(Ticket, OrganizationId, ProjectId, ProjectMembership),
@@ -693,7 +701,8 @@ pub enum Command {
     /// section (E6-4, D57); answered with [`Msg::IssueMoved`].
     RankIssue(Ticket, OrganizationId, ProjectId, IssueId, Placement),
     /// Deletes the issue (E4-8).
-    DeleteIssue(Ticket, OrganizationId, ProjectId, IssueId),
+    /// With how many subtasks the person was told would go too (E2-6).
+    DeleteIssue(Ticket, OrganizationId, ProjectId, IssueId, usize),
     /// Reads the comments of an issue (E4-4, D49).
     LoadIssueComments(Ticket, OrganizationId, ProjectId, IssueId),
     /// Writes a comment of an issue (E4-4, D49).
@@ -1139,6 +1148,15 @@ impl App {
             Msg::RemoveMemberPressed(account) => self.open_remove_member(account),
             Msg::RegenerateProjectCodePressed => self.open_regenerate_project_code(),
             Msg::EditProjectPressed => self.open_edit_project(),
+            Msg::ProjectRulesPressed => self.open_project_rules(),
+            Msg::ProjectRuleToggled(rule) => {
+                if let Some(ProjectDialog::Rules(form)) = self.project_dialog_mut()
+                    && form.pending.is_none()
+                {
+                    form.toggle(rule);
+                }
+                Vec::new()
+            }
             Msg::ProjectNameTyped(name) => {
                 if let Some(form) = self.project_form_mut() {
                     form.name = name;
@@ -1308,6 +1326,13 @@ impl App {
             Msg::BoardScopeChosen(scope) => {
                 if let Some(board) = self.board_mut() {
                     board.scope = scope;
+                }
+                Vec::new()
+            }
+            Msg::BoardSprintChosen(sprint) => {
+                if let Some(board) = self.board_mut() {
+                    board.scope = BoardScope::ActiveSprint;
+                    board.chosen_sprint = Some(sprint);
                 }
                 Vec::new()
             }
@@ -2305,6 +2330,7 @@ mod tests {
             template: None,
             role: ProjectRole::Member,
             description: None,
+            rules: ProjectRules::default(),
             revision: 1,
         }
     }

@@ -75,6 +75,11 @@ fn has_two(world: &mut UiWorld, key: String, first: String, second: String) {
     add(world, &key, &second);
 }
 
+#[given(expr = "que el proyecto {string} tiene la versión {string}")]
+fn has_one(world: &mut UiWorld, key: String, name: String) {
+    add(world, &key, &name);
+}
+
 #[given(expr = "que el proyecto {string} tiene la versión publicada {string}")]
 fn has_released(world: &mut UiWorld, key: String, name: String) {
     let id = add(world, &key, &name);

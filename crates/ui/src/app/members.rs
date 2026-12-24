@@ -8,6 +8,7 @@ use crate::gateway::{
 use crate::screens::account::Loadable;
 use crate::screens::project::{
     Candidate, ProjectDialog, ProjectForm, ProjectMember, ProjectNotice, ProjectPage, ProjectView,
+    RulesForm,
 };
 
 impl App {
@@ -238,6 +239,17 @@ impl App {
                     account_id.clone(),
                 )]
             }
+            ProjectDialog::Rules(form) => {
+                form.pending = Some(ticket);
+                form.notice = None;
+                vec![Command::ChangeProjectRules(
+                    ticket,
+                    organization,
+                    project,
+                    form.rules,
+                    form.revision,
+                )]
+            }
             ProjectDialog::Edit(form) => send_form(form, ticket, organization, project)
                 .into_iter()
                 .collect(),
@@ -276,6 +288,7 @@ impl App {
                 | ProjectDialog::Remove { pending, .. }
                 | ProjectDialog::RegenerateCode { pending }
                 | ProjectDialog::Edit(ProjectForm { pending, .. })
+                | ProjectDialog::Rules(RulesForm { pending, .. })
                 | ProjectDialog::Delete { pending, .. },
             ) => *pending == Some(ticket),
             None => false,

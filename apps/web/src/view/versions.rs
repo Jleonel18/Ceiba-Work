@@ -58,6 +58,7 @@ fn Said(notice: VersionNotice) -> impl IntoView {
     match notice {
         VersionNotice::ChangedMeanwhile => says(|t| t.versions.changed_meanwhile),
         VersionNotice::AlreadyReleased => says(|t| t.versions.already_released),
+        VersionNotice::OpenIssues => says(|t| t.versions.open_issues),
         VersionNotice::DestinationNotUnreleased => says(|t| t.versions.destination_not_unreleased),
         VersionNotice::Unreachable => says(|t| t.versions.unreachable),
         VersionNotice::Failed(failure) => view! { <FailureNotice failure=failure/> }.into_any(),
@@ -306,6 +307,9 @@ fn ReleaseDialog() -> impl IntoView {
             .and_then(|releasing| releasing.move_to().map(str::to_owned))
             .unwrap_or_default()
     };
+    // Not when the rules of the project prevent open issues (E2-6).
+    let asks = Memo::new(move |_| store.project(|page| page.asks_release_destination()));
+    let asks = move || asks.get();
     // Drawn once per version: choosing where its issues go never redraws it.
     let name = Memo::new(move |_| {
         store.project(|page| {
@@ -327,7 +331,12 @@ fn ReleaseDialog() -> impl IntoView {
                     </div>
                     <div class="dlg-body">
                         <p class="sprint-start-name">{name}</p>
-                        <p class="help" id="release-help">{move || t().versions.release_help}</p>
+                        <p class="help" id="release-help">{move || if asks() {
+                            t().versions.release_help
+                        } else {
+                            t().versions.release_help_finished
+                        }}</p>
+                        {move || asks().then(|| view! {
                         <div class="field">
                             <label class="label" for="release-to">{move || t().versions.move_to}</label>
                             <select id="release-to" class="input" disabled=sending prop:value=chosen
@@ -341,6 +350,7 @@ fn ReleaseDialog() -> impl IntoView {
                                 }).collect_view()}
                             </select>
                         </div>
+                        })}
                     </div>
                     <div class="dlg-foot">
                         <button class="btn second" type="button" disabled=sending

@@ -653,6 +653,12 @@ pub struct Texts {
     pub project_description_too_long: &'static str,
     pub project_description_invalid_character: &'static str,
     pub save_project: &'static str,
+    pub project_rules: &'static str,
+    pub project_rules_help: &'static str,
+    /// Name and detail of each rule (E2-6): parallel sprints, deleting with
+    /// subtasks, releasing with open issues.
+    pub project_rule_names: [(&'static str, &'static str); 3],
+    pub save_rules: &'static str,
     pub project_changed_meanwhile: Notice,
     pub delete_project: &'static str,
     /// Before the name of the project.
@@ -840,6 +846,10 @@ pub struct BoardTexts {
     pub delete: &'static str,
     pub deleting: &'static str,
     pub delete_confirm: Notice,
+    /// With subtasks, instead of the detail above (E2-6).
+    pub delete_confirm_one_subtask: &'static str,
+    /// `{n}`: how many.
+    pub delete_confirm_subtasks: &'static str,
     pub delete_confirm_button: &'static str,
     pub delete_has_children: Notice,
     pub delete_unreachable: Notice,
@@ -991,6 +1001,9 @@ pub struct VersionsTexts {
     pub date_malformed: &'static str,
     pub changed_meanwhile: Notice,
     pub already_released: Notice,
+    /// Instead of `release_help` when nothing may be open (E2-6).
+    pub release_help_finished: &'static str,
+    pub open_issues: Notice,
     pub destination_not_unreleased: Notice,
     pub unreachable: Notice,
     /// The release notes (E7-2, D85).
@@ -2037,6 +2050,23 @@ static SPANISH: Texts = Texts {
     project_description_too_long: "La descripción tiene como máximo 2000 caracteres.",
     project_description_invalid_character: "La descripción tiene un carácter que no se puede guardar.",
     save_project: "Guardar",
+    project_rules: "Reglas",
+    project_rules_help: "Rigen para todo el proyecto desde que las guardas. Lo ya hecho no cambia.",
+    project_rule_names: [
+        (
+            "Varios sprints activos a la vez",
+            "Si lo quitas, los que ya estén activos siguen hasta que los cierres.",
+        ),
+        (
+            "Eliminar una tarea elimina sus subtareas",
+            "Se avisa de cuántas son antes de confirmar. Sin esta regla, una tarea con subtareas no se elimina.",
+        ),
+        (
+            "Publicar una versión con tareas abiertas",
+            "Se pregunta a qué versión pasan. Sin esta regla, todo tiene que estar terminado.",
+        ),
+    ],
+    save_rules: "Guardar reglas",
     project_changed_meanwhile: Notice {
         title: "Alguien cambió el proyecto mientras tanto.",
         detail: "Estos son sus datos de ahora. Haz tu cambio otra vez y guarda.",
@@ -2189,6 +2219,8 @@ static SPANISH: Texts = Texts {
             title: "¿Eliminar esta tarea?",
             detail: "Dejará de verse en el tablero y su clave no volverá a usarse.",
         },
+        delete_confirm_one_subtask: "También se elimina su subtarea. Dejarán de verse en el tablero y sus claves no volverán a usarse.",
+        delete_confirm_subtasks: "También se eliminan sus {n} subtareas. Dejarán de verse en el tablero y sus claves no volverán a usarse.",
         delete_confirm_button: "Sí, eliminar",
         delete_has_children: Notice {
             title: "Esta tarea tiene hijas.",
@@ -2481,6 +2513,11 @@ static SPANISH: Texts = Texts {
         already_released: Notice {
             title: "Esta versión ya está publicada.",
             detail: "Ya no se puede cambiar. Volvimos a cargar la lista.",
+        },
+        release_help_finished: "Las reglas del proyecto piden que todo esté terminado para publicar. Una vez publicada, ya no se cambia.",
+        open_issues: Notice {
+            title: "Esta versión tiene tareas abiertas.",
+            detail: "Las reglas del proyecto no dejan publicarla así. Termínalas o quítalas de la versión.",
         },
         destination_not_unreleased: Notice {
             title: "La versión elegida para lo pendiente ya no admite tareas.",
@@ -3370,6 +3407,23 @@ static ENGLISH: Texts = Texts {
     project_description_too_long: "The description has 2000 characters at most.",
     project_description_invalid_character: "The description has a character that can't be stored.",
     save_project: "Save",
+    project_rules: "Rules",
+    project_rules_help: "They apply to the whole project once you save them. What's already done doesn't change.",
+    project_rule_names: [
+        (
+            "Several active sprints at once",
+            "If you turn it off, those already active go on until you close them.",
+        ),
+        (
+            "Deleting an issue deletes its subtasks",
+            "You're told how many before confirming. Without this rule, an issue with subtasks can't be deleted.",
+        ),
+        (
+            "Release a version with open issues",
+            "You're asked which version they go to. Without this rule, everything has to be finished.",
+        ),
+    ],
+    save_rules: "Save rules",
     project_changed_meanwhile: Notice {
         title: "Someone changed the project meanwhile.",
         detail: "This is what it has now. Make your change again and save.",
@@ -3522,6 +3576,8 @@ static ENGLISH: Texts = Texts {
             title: "Delete this issue?",
             detail: "It will no longer be seen on the board, and its key won't be used again.",
         },
+        delete_confirm_one_subtask: "Its subtask is deleted too. They will no longer be seen on the board, and their keys won't be used again.",
+        delete_confirm_subtasks: "Its {n} subtasks are deleted too. They will no longer be seen on the board, and their keys won't be used again.",
         delete_confirm_button: "Yes, delete",
         delete_has_children: Notice {
             title: "This issue has children.",
@@ -3814,6 +3870,11 @@ static ENGLISH: Texts = Texts {
         already_released: Notice {
             title: "This version is already released.",
             detail: "It can't be changed anymore. We reloaded the list.",
+        },
+        release_help_finished: "The project's rules ask for everything to be finished before releasing. Once released, it can't be changed.",
+        open_issues: Notice {
+            title: "This version has open issues.",
+            detail: "The project's rules don't let it be released like this. Finish them or take them out of the version.",
         },
         destination_not_unreleased: Notice {
             title: "The version chosen for unfinished issues no longer takes any.",

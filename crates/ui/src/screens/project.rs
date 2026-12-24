@@ -7,7 +7,7 @@
 use crate::app::Ticket;
 use crate::gateway::{
     AccountId, BoardIssue, Failure, GitHubRepository, IssueId, OpenedProject, ProjectEdit,
-    ProjectId, ProjectRole, Sprint, SprintState, Version,
+    ProjectId, ProjectRole, ProjectRules, Sprint, SprintState, Version,
 };
 use crate::screens::account::Loadable;
 use crate::screens::ai::AiTab;
@@ -103,6 +103,8 @@ pub enum ProjectDialog {
     },
     /// Change its name, its key and its description (E2-4).
     Edit(ProjectForm),
+    /// Decide its rules (E2-6).
+    Rules(RulesForm),
     /// Delete the project, after typing its key (E2-3).
     Delete {
         typed: String,
@@ -198,13 +200,76 @@ impl ProjectForm {
     }
 }
 
+/// One of the rules of a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectRule {
+    ParallelSprints,
+    DeleteWithSubtasks,
+    ReleaseWithOpenIssues,
+}
+
+/// The rules of the project as the admin is leaving them (E2-6, D86).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RulesForm {
+    pub(crate) rules: ProjectRules,
+    pub(crate) revision: u32,
+    pub(crate) pending: Option<Ticket>,
+    pub(crate) notice: Option<DetailsNotice>,
+}
+
+impl RulesForm {
+    pub(crate) fn of(project: &OpenedProject) -> Self {
+        Self {
+            rules: project.rules,
+            revision: project.revision,
+            pending: None,
+            notice: None,
+        }
+    }
+
+    pub(crate) fn toggle(&mut self, rule: ProjectRule) {
+        let value = match rule {
+            ProjectRule::ParallelSprints => &mut self.rules.parallel_sprints,
+            ProjectRule::DeleteWithSubtasks => &mut self.rules.delete_with_subtasks,
+            ProjectRule::ReleaseWithOpenIssues => &mut self.rules.release_with_open_issues,
+        };
+        *value = !*value;
+    }
+
+    pub fn rules(&self) -> ProjectRules {
+        self.rules
+    }
+
+    pub fn notice(&self) -> Option<DetailsNotice> {
+        self.notice
+    }
+}
+
 impl ProjectDialog {
+    /// A form that waits for the project as it is now, after someone else
+    /// changed it, filled again with it; any other dialog as it is.
+    pub(crate) fn refilled(self, project: &OpenedProject) -> Self {
+        let changed = Some(DetailsNotice::ChangedMeanwhile);
+        match self {
+            Self::Edit(form) if form.notice == changed => Self::Edit(ProjectForm {
+                notice: form.notice,
+                ..ProjectForm::of(project)
+            }),
+            Self::Rules(form) if form.notice == changed => Self::Rules(RulesForm {
+                notice: form.notice,
+                ..RulesForm::of(project)
+            }),
+            other => other,
+        }
+    }
+
     pub fn is_sending(&self) -> bool {
         match self {
             Self::Add { pending, .. }
             | Self::Remove { pending, .. }
             | Self::RegenerateCode { pending }
             | Self::Edit(ProjectForm { pending, .. })
+            | Self::Rules(RulesForm { pending, .. })
             | Self::Delete { pending, .. } => pending.is_some(),
         }
     }
@@ -299,6 +364,12 @@ impl ProjectPage {
 
     pub fn project(&self) -> &OpenedProject {
         &self.project
+    }
+
+    /// Whether releasing a version asks where its open issues go (E7-1): if
+    /// the rules prevent releasing with any, there is nothing to ask (E2-6).
+    pub fn asks_release_destination(&self) -> bool {
+        self.project.rules.release_with_open_issues
     }
 
     pub fn tab(&self) -> ProjectTab {
