@@ -1,4 +1,4 @@
-//! Undoing migrations on SQLite: each one with a script (`0046_versions`, `0045_project_template`, `0044_attachment`, `0043_ai_provider`, `0042_project_plugin_off`, `0041_issue_dependency`, `0040_ai`, `0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
+//! Undoing migrations on SQLite: each one with a script (`0047_project_rules`, `0046_versions`, `0045_project_template`, `0044_attachment`, `0043_ai_provider`, `0042_project_plugin_off`, `0041_issue_dependency`, `0040_ai`, `0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
 //! `0033_ordered_dates`, `0032_local_account`,
 //! `0031_issue_closed_sprint`,
 //! `0030_issue_sprint`,
@@ -46,8 +46,10 @@ const AI_PROVIDER: i64 = 43;
 const ATTACHMENT: i64 = 44;
 const PROJECT_TEMPLATE: i64 = 45;
 const VERSIONS: i64 = 46;
+const PROJECT_RULES: i64 = 47;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 26] = [
+const UNDOABLE: [i64; 27] = [
+    PROJECT_RULES,
     VERSIONS,
     PROJECT_TEMPLATE,
     ATTACHMENT,
@@ -268,7 +270,7 @@ async fn upgrading_to_the_ranks_keeps_the_order_by_number() {
         .await
         .unwrap();
     assert_eq!(ranks, ["0000000001i", "0000000002i", "0000000003i"]);
-    assert_eq!(latest(&pool).await, VERSIONS);
+    assert_eq!(latest(&pool).await, PROJECT_RULES);
     pool.close().await;
 }
 
@@ -298,7 +300,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
     // The current release migrates it again: the fields come back empty.
     SqliteStorage::open(&path).await.unwrap().close().await;
     let pool = self::pool(&path).await;
-    assert_eq!(latest(&pool).await, VERSIONS);
+    assert_eq!(latest(&pool).await, PROJECT_RULES);
     let priority: Option<String> = sqlx::query_scalar("SELECT priority FROM issue WHERE id = ?1")
         .bind(ISSUE)
         .fetch_one(&pool)
@@ -323,9 +325,12 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         SqliteStorage::undo_migration(&path, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: VERSIONS
+            latest: PROJECT_RULES
         })
     );
+    SqliteStorage::undo_migration(&path, PROJECT_RULES)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, VERSIONS)
         .await
         .unwrap();
@@ -394,6 +399,9 @@ async fn a_migration_applied_with_another_content_is_not_undone() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
     SqliteStorage::open(&path).await.unwrap().close().await;
+    SqliteStorage::undo_migration(&path, PROJECT_RULES)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, VERSIONS)
         .await
         .unwrap();
@@ -485,9 +493,12 @@ async fn nothing_is_undone_while_the_app_has_the_file_open() {
         other => panic!("expected the database in use, got {other:?}"),
     }
     let check = pool(&path).await;
-    assert_eq!(latest(&check).await, VERSIONS);
+    assert_eq!(latest(&check).await, PROJECT_RULES);
     check.close().await;
     app.close().await;
+    SqliteStorage::undo_migration(&path, PROJECT_RULES)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, VERSIONS)
         .await
         .unwrap();
@@ -581,6 +592,9 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
         .unwrap();
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, PROJECT_RULES)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, VERSIONS)
         .await
         .unwrap();
@@ -740,6 +754,9 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     .await;
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, PROJECT_RULES)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, VERSIONS)
         .await
         .unwrap();
@@ -870,7 +887,7 @@ async fn upgrading_to_the_local_account_keeps_the_accounts_and_their_references(
     SqliteStorage::open(&path).await.unwrap().close().await;
 
     let pool = self::pool(&path).await;
-    assert_eq!(latest(&pool).await, VERSIONS);
+    assert_eq!(latest(&pool).await, PROJECT_RULES);
     let owner: String = sqlx::query_scalar(
         "SELECT a.username FROM organization_member m JOIN account a ON a.id = m.account_id
          WHERE m.organization_id = ?1",
@@ -925,6 +942,9 @@ async fn the_local_account_cannot_be_undone() {
         .unwrap();
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, PROJECT_RULES)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, VERSIONS)
         .await
         .unwrap();
@@ -1107,6 +1127,9 @@ async fn undoing_the_dependencies_and_the_versions_puts_their_history_aside() {
     };
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, PROJECT_RULES)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, VERSIONS)
         .await
         .unwrap();
@@ -1164,6 +1187,9 @@ async fn undoing_the_providers_keeps_only_the_keys_of_claude() {
             .await
             .unwrap();
         before.close().await;
+        SqliteStorage::undo_migration(&path, PROJECT_RULES)
+            .await
+            .unwrap();
         SqliteStorage::undo_migration(&path, VERSIONS)
             .await
             .unwrap();
@@ -1225,6 +1251,9 @@ async fn undoing_the_files_forgets_what_the_bell_told_of_them() {
         .unwrap();
     }
     before.close().await;
+    SqliteStorage::undo_migration(&path, PROJECT_RULES)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, VERSIONS)
         .await
         .unwrap();
@@ -1291,6 +1320,9 @@ async fn undoing_the_templates_keeps_the_projects() {
         pool.close().await;
         stored
     };
+    SqliteStorage::undo_migration(&path, PROJECT_RULES)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, VERSIONS)
         .await
         .unwrap();
@@ -1303,4 +1335,98 @@ async fn undoing_the_templates_keeps_the_projects() {
     // And migrating again, with a project in the table to rebuild.
     SqliteStorage::open(&path).await.unwrap().close().await;
     assert_eq!(stored().await, kept);
+}
+
+/// The release before E2-6 admits one active sprint in each project: the
+/// oldest one stays, and the others go back to planned. The rules are lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_the_rules_leaves_one_active_sprint() {
+    const PROJECT: &str = "0193a9a0-0000-7000-8000-0000000000d1";
+    const OTHER: &str = "0193a9a0-0000-7000-8000-0000000000d2";
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    SqliteStorage::open(&path).await.unwrap().close().await;
+    let before = pool(&path).await;
+    for (id, project, state, created_at) in [
+        (
+            "0193a9a0-0000-7000-8000-000000000003",
+            PROJECT,
+            "active",
+            "2026-11-20T10:00:00.000Z",
+        ),
+        (
+            "0193a9a0-0000-7000-8000-000000000001",
+            PROJECT,
+            "active",
+            "2026-11-21T10:00:00.000Z",
+        ),
+        (
+            "0193a9a0-0000-7000-8000-000000000002",
+            PROJECT,
+            "active",
+            "2026-11-21T10:00:00.000Z",
+        ),
+        (
+            "0193a9a0-0000-7000-8000-000000000004",
+            PROJECT,
+            "closed",
+            "2026-11-01T10:00:00.000Z",
+        ),
+        (
+            "0193a9a0-0000-7000-8000-000000000005",
+            OTHER,
+            "active",
+            "2026-11-22T10:00:00.000Z",
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO sprint (id, organization_id, project_id, name, state, revision,
+                                 created_at, updated_at)
+             VALUES (?1, ?2, ?2, 'Sprint', ?3, 2, ?4, ?4)",
+        )
+        .bind(id)
+        .bind(project)
+        .bind(state)
+        .bind(created_at)
+        .execute(&before)
+        .await
+        .unwrap();
+    }
+    before.close().await;
+
+    SqliteStorage::undo_migration(&path, PROJECT_RULES)
+        .await
+        .unwrap();
+
+    let after = pool(&path).await;
+    let sprints =
+        "SELECT substr(id, 36) || ' ' || state || ' ' || revision FROM sprint ORDER BY id";
+    let kept: Vec<String> = sqlx::query_scalar(sprints).fetch_all(&after).await.unwrap();
+    assert_eq!(
+        kept,
+        [
+            "1 planned 3",
+            "2 planned 3",
+            "3 active 2",
+            "4 closed 2",
+            "5 active 2"
+        ]
+    );
+    let start = "UPDATE sprint SET state = 'active' WHERE state = 'planned'";
+    assert!(sqlx::query(start).execute(&after).await.is_err());
+    let columns: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM pragma_table_info('project') WHERE name IN
+             ('parallel_sprints', 'delete_with_subtasks', 'release_with_open_issues')",
+    )
+    .fetch_all(&after)
+    .await
+    .unwrap();
+    assert!(columns.is_empty(), "{columns:?}");
+    after.close().await;
+    // The release before admits one active sprint, and this one, again,
+    // several.
+    SqliteStorage::open(&path).await.unwrap().close().await;
+    let again = pool(&path).await;
+    sqlx::query(start).execute(&again).await.unwrap();
+    again.close().await;
 }

@@ -66,7 +66,7 @@ pub(crate) struct AttachmentsResponse {
 }
 
 /// The value of a parameter of the query, as it was sent.
-fn parameter<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
+pub(crate) fn parameter<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
     query?
         .split('&')
         .filter_map(|pair| pair.split_once('='))

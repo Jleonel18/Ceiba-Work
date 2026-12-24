@@ -182,6 +182,7 @@ where
             // Not an event this subscriber asked for.
             ProjectEvent::ProjectCodeRegenerated { .. }
             | ProjectEvent::ProjectEdited { .. }
+            | ProjectEvent::ProjectRulesChanged { .. }
             | ProjectEvent::ProjectDeleted { .. } => return Ok(()),
         };
         RecordWriter::new(&self.issues, &self.writers)

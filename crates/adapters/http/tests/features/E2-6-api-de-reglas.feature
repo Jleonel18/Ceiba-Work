@@ -45,7 +45,7 @@ Característica: Las reglas de un proyecto por la API
 
   Escenario: Eliminar con subtareas pide decir cuántas
     Dado que "sara" creó en el proyecto "APP" una tarea de tipo "task" con el título "Publicar la aplicación"
-    Y que "sara" creó en el proyecto "APP" una subtarea de "APP-1" con el título "Firmar el paquete"
+    Y que "sara" creó en el proyecto "APP" una subtarea con el título "Firmar el paquete" bajo la tarea "APP-1"
     Cuando "sara" elimina en el proyecto "APP" la tarea "APP-1"
     Entonces el servidor responde 409 con el error "issue_has_children"
     Cuando "sara" elimina en el proyecto "APP" la tarea "APP-1" con la consulta "?subtasks=muchas"
@@ -57,14 +57,15 @@ Característica: Las reglas de un proyecto por la API
 
   Escenario: Si las reglas lo impiden, la tarea no se elimina con sus subtareas
     Dado que "sara" creó en el proyecto "APP" una tarea de tipo "task" con el título "Publicar la aplicación"
-    Y que "sara" creó en el proyecto "APP" una subtarea de "APP-1" con el título "Firmar el paquete"
+    Y que "sara" creó en el proyecto "APP" una subtarea con el título "Firmar el paquete" bajo la tarea "APP-1"
     Y que "luis" ya cambió las reglas del proyecto "APP" con el cuerpo {"parallel_sprints":false,"delete_with_subtasks":false,"release_with_open_issues":true,"revision":1}
     Cuando "sara" elimina en el proyecto "APP" la tarea "APP-1" con la consulta "?subtasks=1"
     Entonces el servidor responde 409 con el error "issue_has_children"
 
   Escenario: Si las reglas lo impiden, una versión con tareas abiertas no se publica
     Dado que "sara" creó en el proyecto "APP" una tarea de tipo "task" con el título "Publicar la aplicación"
-    Y que el proyecto "APP" tiene la versión "1.0" con la tarea "APP-1"
+    Y que "luis" creó en el proyecto "APP" la versión "1.0"
+    Y que "sara" puso la tarea "APP-1" del proyecto "APP" en la versión "1.0"
     Y que "luis" ya cambió las reglas del proyecto "APP" con el cuerpo {"parallel_sprints":false,"delete_with_subtasks":true,"release_with_open_issues":false,"revision":1}
     Cuando "luis" publica en el proyecto "APP" la versión "1.0" con el cuerpo {"revision":1}
     Entonces el servidor responde 409 con el error "version_has_open_issues"

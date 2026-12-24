@@ -3,7 +3,7 @@
 //! stored, with its key, so the interface never asks for the list again.
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{RawQuery, State};
 use axum::http::{HeaderName, StatusCode};
 use ceiba_issues::application::{
     CreateIssue, CreateIssueCommand, DeleteIssue, EditIssue, EditIssueCommand, KeyedIssue,
@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::ApiError;
 use crate::json::{JsonBody, PathParams};
 use crate::ports::IssuePorts;
+use crate::routes::attachments::parameter;
 use crate::session::{self, Actor};
 use crate::state::AppState;
 use crate::wire;
@@ -386,24 +387,32 @@ pub(crate) async fn rank<P: IssuePorts>(
 }
 
 /// `DELETE /organizations/{org}/projects/{project}/issues/{issue}` (E4-8,
-/// D48): deletes the issue and answers 204 without a body.
+/// D48): deletes the issue and answers 204 without a body. With
+/// `?subtasks=N`, its subtasks too, if they are not more than `N` and the
+/// rules of the project allow it (E2-6, D86).
 pub(crate) async fn delete<P: IssuePorts>(
     State(state): State<AppState<P>>,
     actor: Actor,
     PathParams((organization, project, issue)): PathParams<(String, String, String)>,
+    RawQuery(query): RawQuery,
 ) -> Result<(StatusCode, [(HeaderName, String); 1]), ApiError> {
     let (actor, organization, project) =
         wire::issue_place(&organization, &project, actor.account_id)?;
     let issue = wire::issue_id(&issue)?;
+    let subtasks = match parameter(query.as_deref(), "subtasks") {
+        Some(count) => count.parse().map_err(|_| ApiError::malformed_request())?,
+        None => 0,
+    };
     let ports = &*state.ports;
     DeleteIssue::new(
         ports.issues(),
         ports.issue_access(),
+        ports.issue_rules(),
         ports.issue_events(),
         ports.clock(),
         ports.ids(),
     )
-    .execute(actor, organization, project, issue)
+    .execute(actor, organization, project, issue, subtasks)
     .await?;
     Ok((StatusCode::NO_CONTENT, [session::no_store()]))
 }

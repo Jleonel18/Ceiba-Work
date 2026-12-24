@@ -3029,8 +3029,8 @@ mod sprint_races {
         let (second_started, second_event) = second.start(new_id(), actor, later()).unwrap();
 
         let (first_result, second_result) = tokio::join!(
-            sprints.start(first_started, first.revision(), first_event),
-            sprints.start(second_started, second.revision(), second_event),
+            sprints.start(first_started, first.revision(), false, first_event),
+            sprints.start(second_started, second.revision(), false, second_event),
         );
         let first_result = first_result.unwrap();
         let second_result = second_result.unwrap();
@@ -3047,6 +3047,16 @@ mod sprint_races {
         assert_eq!(blocked, 1);
         database.drop().await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_a_parallel_one_starts_beside_an_active_one() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    sprint_contract::a_parallel_sprint_starts_beside_an_active_one(&database.storage.sprints())
+        .await;
+    database.drop().await;
 }
 
 // The issue repository and the decisions about statuses being removed (E4-1, D40, D42).
@@ -3775,6 +3785,19 @@ async fn issue_an_issue_with_children_is_not_deleted() {
         return;
     };
     issue_contract::an_issue_with_children_is_not_deleted(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_subtasks_are_deleted_with_their_issue() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::subtasks_are_deleted_with_their_issue(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
     database.drop().await;
 }
 

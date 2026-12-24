@@ -11,10 +11,12 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderName, StatusCode};
 use ceiba_projects::application::{
-    AddProjectMember, ChangeProjectMemberRole, CreateProject, CreateProjectCommand, DeleteProject,
-    EditProject, EditProjectCommand, JoinProjectWithCode, ListMyProjects, ListProjectMembers,
-    OpenProject, OpenedProject, RegenerateProjectCode, RemoveProjectMember, ViewProjectCode,
+    AddProjectMember, ChangeProjectMemberRole, ChangeProjectRules, ChangeProjectRulesCommand,
+    CreateProject, CreateProjectCommand, DeleteProject, EditProject, EditProjectCommand,
+    JoinProjectWithCode, ListMyProjects, ListProjectMembers, OpenProject, OpenedProject,
+    RegenerateProjectCode, RemoveProjectMember, ViewProjectCode,
 };
+use ceiba_projects::domain::ProjectRules;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
@@ -134,8 +136,17 @@ pub(crate) struct ProjectResponse {
     description: Option<String>,
     template: &'static str,
     role: &'static str,
-    /// To send back when changing the project (E2-4).
+    /// What its admins decided about how it works (E2-6).
+    rules: RulesResponse,
+    /// To send back when changing the project (E2-4, E2-6).
     revision: u32,
+}
+
+#[derive(Serialize)]
+struct RulesResponse {
+    parallel_sprints: bool,
+    delete_with_subtasks: bool,
+    release_with_open_issues: bool,
 }
 
 impl From<OpenedProject> for ProjectResponse {
@@ -150,6 +161,11 @@ impl From<OpenedProject> for ProjectResponse {
                 .map(|description| description.as_str().to_owned()),
             template: wire::project_template(project.template()),
             role: wire::project_role(opened.role),
+            rules: RulesResponse {
+                parallel_sprints: project.rules().parallel_sprints,
+                delete_with_subtasks: project.rules().delete_with_subtasks,
+                release_with_open_issues: project.rules().release_with_open_issues,
+            },
             revision: project.revision(),
         }
     }
@@ -217,6 +233,52 @@ pub(crate) async fn edit<P: ProjectPorts>(
     )
     .await?;
     Ok(([session::no_store()], Json(edited.into())))
+}
+
+/// The three rules together: one missing is a malformed body, never one
+/// left as it was by mistake.
+#[derive(Deserialize)]
+pub(crate) struct RulesRequest {
+    parallel_sprints: bool,
+    delete_with_subtasks: bool,
+    release_with_open_issues: bool,
+    /// The one of the project as it was read.
+    revision: u32,
+}
+
+/// `PUT /organizations/{org}/projects/{project}/rules`: an admin of the
+/// project decides its rules (E2-6, D86). Answers the project as it is now.
+pub(crate) async fn change_rules<P: ProjectPorts>(
+    State(state): State<AppState<P>>,
+    actor: Actor,
+    PathParams((organization, project)): PathParams<(String, String)>,
+    JsonBody(request): JsonBody<RulesRequest>,
+) -> Result<([(HeaderName, String); 1], Json<ProjectResponse>), ApiError> {
+    let organization = wire::project_organization_id(&organization)?;
+    let project = wire::project_id(&project)?;
+    let ports = &*state.ports;
+    let changed = ChangeProjectRules::new(
+        ports.projects(),
+        ports.organization_access(),
+        ports.project_events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(
+        wire::project_actor(actor.account_id),
+        organization,
+        project,
+        ChangeProjectRulesCommand {
+            rules: ProjectRules {
+                parallel_sprints: request.parallel_sprints,
+                delete_with_subtasks: request.delete_with_subtasks,
+                release_with_open_issues: request.release_with_open_issues,
+            },
+            revision: request.revision,
+        },
+    )
+    .await?;
+    Ok(([session::no_store()], Json(changed.into())))
 }
 
 /// `DELETE /organizations/{org}/projects/{project}`: an admin of the

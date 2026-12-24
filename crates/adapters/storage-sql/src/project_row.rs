@@ -5,7 +5,8 @@ use ceiba_kernel::{Id, Timestamp};
 use ceiba_projects::application::ports::StorageError;
 use ceiba_projects::domain::{
     AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
-    ProjectCode, ProjectDescription, ProjectId, ProjectKey, ProjectName, ProjectTemplate, Role,
+    ProjectCode, ProjectDescription, ProjectId, ProjectKey, ProjectName, ProjectRules,
+    ProjectTemplate, Role,
 };
 
 use crate::error::project_storage_error;
@@ -68,6 +69,7 @@ pub(crate) struct ProjectColumns<'a> {
     pub name: &'a str,
     pub description: Option<&'a str>,
     pub template: &'a str,
+    pub rules: ProjectRules,
     pub code: &'a str,
     pub revision: i64,
     pub members_revision: i64,
@@ -112,6 +114,7 @@ pub(crate) fn project_from_columns(columns: ProjectColumns<'_>) -> Result<Projec
         name,
         description,
         template_from_text(columns.template)?,
+        columns.rules,
         code,
         positive_from_column(columns.revision, "revision")?,
         positive_from_column(columns.members_revision, "members revision")?,

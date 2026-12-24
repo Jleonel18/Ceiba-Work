@@ -10,14 +10,14 @@ use ceiba_identity::application::ports::{
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, InitialStatus, IssueRepository, PlanningSprint,
-    PlanningVersion, ProjectAccess as IssueAccess, WorkflowStatus,
+    PlanningVersion, ProjectAccess as IssueAccess, ProjectRules as IssueRules, WorkflowStatus,
 };
 use ceiba_kernel::{Clock, IdGenerator, StorageHealth, WriteBudget};
 use ceiba_mcp::application::ports::Core as McpCore;
 use ceiba_notifications::application::ports::{Core as NotificationsCore, NotificationRepository};
 use ceiba_planning::application::ports::{
-    EventPublisher as PlanningEventPublisher, ProjectAccess as PlanningAccess, SprintRepository,
-    VersionEventPublisher, VersionRepository,
+    EventPublisher as PlanningEventPublisher, OpenIssues, ProjectAccess as PlanningAccess,
+    ProjectRules as PlanningRules, SprintRepository, VersionEventPublisher, VersionRepository,
 };
 use ceiba_plugins::application::ports::{
     PluginAccess, PluginChoiceRepository, ProjectPluginAccess,
@@ -140,6 +140,8 @@ pub trait IssuePorts: WorkflowPorts {
     type IssueSprints: PlanningSprint + Send + Sync;
     /// What a version is in the planning, before an issue goes to it (D84).
     type IssueVersions: PlanningVersion + Send + Sync;
+    /// The rules of the project about its subtasks (D86).
+    type IssueRules: IssueRules + Send + Sync;
     type IssueEvents: IssueEventPublisher + Send + Sync;
 
     fn issues(&self) -> &Self::Issues;
@@ -148,6 +150,7 @@ pub trait IssuePorts: WorkflowPorts {
     fn workflow_status(&self) -> &Self::WorkflowStatus;
     fn issue_sprints(&self) -> &Self::IssueSprints;
     fn issue_versions(&self) -> &Self::IssueVersions;
+    fn issue_rules(&self) -> &Self::IssueRules;
     fn issue_events(&self) -> &Self::IssueEvents;
 }
 
@@ -157,6 +160,10 @@ pub trait PlanningPorts: IssuePorts {
     type Sprints: SprintRepository + Send + Sync;
     type Versions: VersionRepository + Send + Sync;
     type PlanningAccess: PlanningAccess + Send + Sync;
+    /// The rules of the project about its planning (D86).
+    type PlanningRules: PlanningRules + Send + Sync;
+    /// Whether a version has open issues, for one of those rules.
+    type OpenIssues: OpenIssues + Send + Sync;
     /// Wakes the subscribers of the log, such as the reaction of issues to
     /// a closed sprint (E6-3, D56).
     type PlanningEvents: PlanningEventPublisher + Send + Sync;
@@ -166,6 +173,8 @@ pub trait PlanningPorts: IssuePorts {
     fn sprints(&self) -> &Self::Sprints;
     fn versions(&self) -> &Self::Versions;
     fn planning_access(&self) -> &Self::PlanningAccess;
+    fn planning_rules(&self) -> &Self::PlanningRules;
+    fn open_issues(&self) -> &Self::OpenIssues;
     fn planning_events(&self) -> &Self::PlanningEvents;
     fn version_events(&self) -> &Self::VersionEvents;
 }

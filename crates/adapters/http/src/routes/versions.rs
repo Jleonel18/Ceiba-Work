@@ -180,6 +180,8 @@ pub(crate) async fn release<P: PlanningPorts>(
     let released = ReleaseVersion::new(
         ports.versions(),
         ports.planning_access(),
+        ports.planning_rules(),
+        ports.open_issues(),
         ports.version_events(),
         ports.clock(),
         ports.ids(),
