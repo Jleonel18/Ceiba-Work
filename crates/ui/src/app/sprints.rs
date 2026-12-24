@@ -392,7 +392,7 @@ impl App {
     }
 
     /// Reads the issues of the board again, if they were read before.
-    fn reload_loaded_issues(&mut self) -> Vec<Command> {
+    pub(super) fn reload_loaded_issues(&mut self) -> Vec<Command> {
         let loaded = self
             .project_page_mut()
             .is_some_and(|page| matches!(page.board.issues, Loadable::Loaded(_)));

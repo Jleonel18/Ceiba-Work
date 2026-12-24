@@ -396,8 +396,9 @@ impl Board {
     }
 
     /// Whether an issue read is still unfinished in the sprint just closed
-    /// (E6-3, D56): its move has not been stored yet.
-    pub(crate) fn awaits_release(&self, sprint: &str) -> bool {
+    /// (E6-3, D56), or in the version just released (E7-1, D84): its move has
+    /// not been stored yet.
+    pub(crate) fn awaits_release(&self, left: &str) -> bool {
         let Loadable::Loaded(workflow) = &self.workflow else {
             return false;
         };
@@ -407,9 +408,12 @@ impl Board {
             .filter(|status| status.group == StatusGroup::Done)
             .map(|status| &status.id)
             .collect();
-        self.issues()
-            .iter()
-            .any(|issue| issue.sprint.as_deref() == Some(sprint) && !done.contains(&&issue.status))
+        self.issues().iter().any(|issue| {
+            [&issue.sprint, &issue.version]
+                .into_iter()
+                .any(|place| place.as_deref() == Some(left))
+                && !done.contains(&&issue.status)
+        })
     }
 
     /// Which issues the board shows (E6-2, D55).
@@ -434,6 +438,23 @@ impl Board {
                 .and_then(|parent| parent.sprint.as_deref()),
             _ => issue.sprint.as_deref(),
         }
+    }
+
+    /// The version an issue goes in (E7-1, D84): its own, or for a subtask,
+    /// that of its parent.
+    pub fn version_of<'a>(&'a self, issue: &'a BoardIssue) -> Option<&'a str> {
+        match (&issue.parent, issue.issue_type) {
+            (Some(parent), IssueType::Subtask) => self
+                .issue(parent)
+                .and_then(|parent| parent.version.as_deref()),
+            _ => issue.version.as_deref(),
+        }
+    }
+
+    /// Whether the issue has a version of its own (E7-1, D84): all but the
+    /// subtasks.
+    pub fn takes_version(issue: &BoardIssue) -> bool {
+        issue.issue_type != IssueType::Subtask
     }
 
     /// Whether the issue takes a sprint of its own (E6-2, D55): a story, a
@@ -1204,6 +1225,8 @@ pub enum EditField {
     Dates,
     /// The sprint (E6-2, D55).
     Sprint,
+    /// The version (E7-1, D84).
+    Version,
     /// What must be done before (E4-9, D78).
     Blockers,
 }
@@ -1239,6 +1262,11 @@ pub enum IssueEditError {
     /// `epic_with_sprint` or `subtask_with_sprint`: the issue does not take
     /// a sprint of its own.
     SprintNotAllowed,
+    /// `version_not_found` or `version_released` (E7-1, D84): the version
+    /// takes no issues; the versions are read again.
+    VersionUnavailable,
+    /// `subtask_with_version`: it goes in that of its parent.
+    VersionNotAllowed,
     /// `blocker_not_found` (E4-9, D78): one of them was deleted; the issues
     /// are read again.
     BlockerGone,
@@ -1263,6 +1291,7 @@ impl IssueEditError {
             | Self::LabelInvalidCharacter => EditField::Labels,
             Self::StartAfterDue | Self::InvalidDate => EditField::Dates,
             Self::SprintUnavailable | Self::SprintNotAllowed => EditField::Sprint,
+            Self::VersionUnavailable | Self::VersionNotAllowed => EditField::Version,
             Self::BlockerGone | Self::BlockedInCircle | Self::TooManyBlockers => {
                 EditField::Blockers
             }
@@ -1294,6 +1323,8 @@ impl IssueEditError {
             Some("invalid_date") => Some(Self::InvalidDate),
             Some("sprint_not_found" | "sprint_closed") => Some(Self::SprintUnavailable),
             Some("epic_with_sprint" | "subtask_with_sprint") => Some(Self::SprintNotAllowed),
+            Some("version_not_found" | "version_released") => Some(Self::VersionUnavailable),
+            Some("subtask_with_version") => Some(Self::VersionNotAllowed),
             Some("blocker_not_found") => Some(Self::BlockerGone),
             Some("blocked_in_circle" | "blocked_by_itself") => Some(Self::BlockedInCircle),
             Some("too_many_blockers") => Some(Self::TooManyBlockers),
@@ -1340,6 +1371,8 @@ pub struct IssueEditForm {
     pub(crate) due_date: String,
     /// The sprint chosen (E6-2, D55); none is the backlog.
     pub(crate) sprint: Option<String>,
+    /// The version chosen (E7-1, D84), if any.
+    pub(crate) version: Option<String>,
     /// What must be done before (E4-9, D78), in the order of an issue.
     pub(crate) blocked_by: Vec<IssueId>,
     pub(crate) error: Option<IssueEditError>,
@@ -1366,6 +1399,7 @@ impl IssueEditForm {
             start_date: issue.start_date.clone().unwrap_or_default(),
             due_date: issue.due_date.clone().unwrap_or_default(),
             sprint: issue.sprint.clone(),
+            version: issue.version.clone(),
             blocked_by: issue.blocked_by.clone(),
             error: None,
             notice: None,
@@ -1399,6 +1433,7 @@ impl IssueEditForm {
         keep_typed(&mut self.start_date, &was.start_date, &new.start_date);
         keep_typed(&mut self.due_date, &was.due_date, &new.due_date);
         keep_typed(&mut self.sprint, &was.sprint, &new.sprint);
+        keep_typed(&mut self.version, &was.version, &new.version);
         keep_typed(&mut self.blocked_by, &was.blocked_by, &new.blocked_by);
         self.revision = now.revision;
         *self.opened = now.clone();
@@ -1443,6 +1478,11 @@ impl IssueEditForm {
     /// The sprint chosen (E6-2, D55).
     pub fn sprint(&self) -> Option<&str> {
         self.sprint.as_deref()
+    }
+
+    /// The version chosen (E7-1, D84).
+    pub fn version(&self) -> Option<&str> {
+        self.version.as_deref()
     }
 
     /// What must be done before (E4-9, D78).

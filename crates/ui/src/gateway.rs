@@ -160,6 +160,35 @@ pub struct SprintEdit {
     pub end_date: Option<String>,
 }
 
+/// Whether a version was released (E7-1, D84).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VersionState {
+    Unreleased,
+    Released,
+}
+
+/// A version of a project as the API gives it (E7-1, D84).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Version {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    /// The expected date, `YYYY-MM-DD`.
+    pub release_date: Option<String>,
+    pub state: VersionState,
+    /// The instant it was released, if it was.
+    pub released_at: Option<String>,
+    pub revision: u64,
+}
+
+/// What creating or editing a version sends (E7-1, D84).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionDraft {
+    pub name: String,
+    pub description: Option<String>,
+    pub release_date: Option<String>,
+}
+
 /// What to create (E2-1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewProject {
@@ -676,6 +705,9 @@ pub struct BoardIssue {
     /// The sprint of a story, a task or a bug (E6-2, D55); a subtask is
     /// where its parent is, and none is the backlog.
     pub sprint: Option<String>,
+    /// The version it is delivered in (E7-1, D84); a subtask goes with its
+    /// parent.
+    pub version: Option<String>,
     /// The issues that must be done before it (E4-9, D78), by identifier
     /// and in its order.
     pub blocked_by: Vec<IssueId>,
@@ -814,6 +846,8 @@ pub struct IssueEdit {
     pub due_date: Option<String>,
     /// The sprint (E6-2, D55); none is the backlog.
     pub sprint: Option<String>,
+    /// The version (E7-1, D84), if any.
+    pub version: Option<String>,
     /// All the issues that must be done before it (E4-9, D78); none keeps
     /// the ones it has.
     pub blocked_by: Option<Vec<IssueId>>,
@@ -1363,6 +1397,44 @@ pub trait Gateway {
         revision: u64,
         move_to: Option<&str>,
     ) -> Result<Sprint, GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/versions` (E7-1, D84):
+    /// the released ones too.
+    async fn list_versions(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<Version>, GatewayError>;
+
+    /// `POST /organizations/{org}/projects/{project}/versions` (E7-1).
+    async fn create_version(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        draft: &VersionDraft,
+    ) -> Result<Version, GatewayError>;
+
+    /// `PUT /organizations/{org}/projects/{project}/versions/{version}`
+    /// (E7-1), from the revision edited.
+    async fn edit_version(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        version: &str,
+        revision: u64,
+        draft: &VersionDraft,
+    ) -> Result<Version, GatewayError>;
+
+    /// `POST …/versions/{version}/release` (E7-1, D84): its open issues go
+    /// to `move_to`, another unreleased version, or to none.
+    async fn release_version(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        version: &str,
+        revision: u64,
+        move_to: Option<&str>,
+    ) -> Result<Version, GatewayError>;
 
     /// `GET /organizations/{org}/projects/{project}/issues` (E4-1, D43):
     /// every issue of the project, by number.

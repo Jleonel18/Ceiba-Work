@@ -64,6 +64,7 @@ impl App {
             start_date: Some(start.iso()),
             due_date: Some(due.iso()),
             sprint: known.sprint.clone(),
+            version: known.version.clone(),
             blocked_by: None,
         };
         page.timeline.notice = None;

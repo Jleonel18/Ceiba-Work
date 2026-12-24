@@ -309,6 +309,7 @@ fn sees_tab(world: &mut UiWorld, tab: String) {
         ProjectTab::Backlog => Route::ProjectBacklog(project),
         ProjectTab::Timeline => Route::ProjectTimeline(project),
         ProjectTab::Sprints => Route::ProjectSprints(project),
+        ProjectTab::Versions => Route::ProjectVersions(project),
         ProjectTab::Members => Route::ProjectMembers(project),
         ProjectTab::GitHub => Route::ProjectGitHub(project),
         ProjectTab::Ai => Route::ProjectAi(project),
