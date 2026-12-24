@@ -1644,6 +1644,20 @@ Date of this round: November 10, 2026.
 - **Limits:** the done group has every way of finishing, so a bug in «Discarded» (D83) is in the notes like one resolved, and it is taken out of them by taking it out of the version. That is why the heading is «Bugs» and not «Bugs fixed».
 - **Out:** editing the notes by hand, choosing which types go in, publishing them on GitHub, and rewriting them with the AI plugin.
 
+## D86 · The rules of a project (E2-6)
+
+- **Decision (2026-12-24):** the admin of a project decides three rules, kept in the `Project` (`ProjectRules`): `parallel_sprints` (no by default), `delete_with_subtasks` (yes) and `release_with_open_issues` (yes). They are the defaults of D9 and `docs/domain.md`, for the projects that already exist too. The fourth one of that table, how the progress of an epic is measured, waits for the view that shows it.
+- **Who enforces them:** `projects` keeps them; `planning` and `issues` ask for them in each operation, through a port of their own each (`ProjectRules`) that `ceiba-integration` answers. They are not copied by events: a rule changed is a rule in force at once. An operation that asked an instant before the change ends with the rule it read.
+- **Parallel sprints:** starting one no longer depends on a unique index, which cannot know the rule, but on a check in the same transaction, one start at a time in each project. Going back to one at a time closes nothing: the active ones go on until they are closed, and no other starts meanwhile. The board shows one active sprint at a time, with one button for each and «All».
+- **Deleting with subtasks:** the subtasks go with their issue, all or nothing, each with its own `IssueDeleted`. Whoever deletes says how many subtasks they accept to lose: with more than that, nothing is deleted. That is how the warning is kept when someone adds a subtask meanwhile, and how the programs that already used the API do not start deleting more than before: without saying it, the answer is still `issue_has_children`. The children of an epic are not subtasks and still prevent deleting it (D48).
+- **Releasing with open issues:** when the rule prevents it, `planning` asks `issues` whether the version has any issue outside the done group, and does not release it (`version_has_open_issues`). An issue reopened between the question and the release is left without a version, as in D84.
+- **Permissions:** changing them needs `AdministerProject`; whoever sees the project sees its rules. The change moves the revision of the project and emits `ProjectRulesChanged` with the three.
+- **API:** `PUT /organizations/{org}/projects/{project}/rules` with the three and `revision`; the project carries `rules`; `DELETE …/issues/{issue}?subtasks=N`.
+- **Interface:** «Rules» in the header of the project. The confirmation of a deletion says how many subtasks go too; that of a release does not ask where the open issues go when there cannot be any.
+- **Migration `0047_project_rules`:** three columns in `project`, and the index of `0028_one_active_sprint` goes. Undoing it loses the rules; if a project has several active sprints, the oldest stays active and the others go back to planned with their issues, because the release before only admits one.
+- **Scenarios and tests:** `E2-6-reglas-del-proyecto.feature` (projects and interface), `E2-6-reglas-de-planificacion.feature`, `E2-6-eliminar-con-subtareas.feature`, `E2-6-api-de-reglas.feature`, the contracts of the repositories in memory and in both engines, the undoing of the migration, and the browser walk `rules.js`.
+- **Out:** the progress of the epics, rules for the whole organization, and a board with the issues of several sprints together.
+
 ## Undecided
 
 - JQL grammar and its keywords in Spanish.
