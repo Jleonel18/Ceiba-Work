@@ -1631,6 +1631,19 @@ Date of this round: November 10, 2026.
 - **Scenarios and tests:** `E7-1-versiones.feature` (planning and interface), `E7-1-version-de-tareas.feature` (issues) and `E7-1-api-de-versiones.feature` (API), the contracts of both repositories in memory and in both engines, the undoing of the migration, and the browser walk `versions.js`.
 - **Out:** the release notes (E7-2), deleting a version, filtering the board by version, and the version in the MCP tools and the AI assistant, which keep the one the issue has.
 
+## D85 · The release notes (E7-2)
+
+- **Decision (2026-12-24):** each version has its notes, written by nobody: they are derived from its issues every time they are opened, and nothing of them is stored. Like the timeline (D77), they are a view that reads what the board reads (workflow and issues), so there is no new API, migration, permission or dependency.
+- **What they say:** the name of the version, its description and its issues, grouped by type (epics, stories, tasks and bugs), each with its key and title, by number. Subtasks are left out: they go with their parent (D84).
+- **Of an unreleased version they are a draft:** only the issues in a status of the done group, and how many are left.
+- **Of a released version, every issue in it:** releasing moved the open ones away and no other one enters (D84), so what is in it is what was delivered. One reopened afterwards stays in the notes. While the server has not moved the open ones yet, they are left out in the browser that released it.
+- **Correcting them** is correcting the issues: a title changed is read changed, and one taken out of the version leaves the notes.
+- **Copying:** as Markdown, in the language of the interface, with the name of the project in the title and the date of the release if it has one. What people wrote is escaped, so a title with asterisks or a tag is read as it was written. If the browser does not let it copy, it is said.
+- **Who sees them:** whoever sees the versions, also with read-only access.
+- **Scenarios and tests:** `E7-2-notas-de-version.feature` (interface), the tests of the Markdown and the browser walk `release-notes.js`, on desktop and phone.
+- **Limits:** the done group has every way of finishing, so a bug in «Discarded» (D83) is in the notes like one resolved, and it is taken out of them by taking it out of the version. That is why the heading is «Bugs» and not «Bugs fixed».
+- **Out:** editing the notes by hand, choosing which types go in, publishing them on GitHub, and rewriting them with the AI plugin.
+
 ## Undecided
 
 - JQL grammar and its keywords in Spanish.

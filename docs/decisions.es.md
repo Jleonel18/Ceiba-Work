@@ -1630,6 +1630,19 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Escenarios y pruebas:** `E7-1-versiones.feature` (planning e interfaz), `E7-1-version-de-tareas.feature` (issues) y `E7-1-api-de-versiones.feature` (API), los contratos de los dos repositorios en memoria y en ambos motores, deshacer la migración y el recorrido en el navegador `versions.js`.
 - **Fuera:** las notas de la versión (E7-2), eliminar una versión, filtrar el tablero por versión, y la versión en las herramientas MCP y en el asistente de IA, que conservan la que tenga la tarea.
 
+## D85 · Las notas de versión (E7-2)
+
+- **Decisión (2026-12-24):** cada versión tiene sus notas, y no las escribe nadie: salen de sus tareas cada vez que se abren, y no se guarda nada de ellas. Como el cronograma (D77), son una vista que lee lo que lee el tablero (flujo y tareas), así que no hay API, migración, permiso ni dependencia nuevos.
+- **Qué dicen:** el nombre de la versión, su descripción y sus tareas, agrupadas por tipo (épicas, historias, tareas y errores), cada una con su clave y su título, por número. Las subtareas no salen: van con su tarea padre (D84).
+- **Las de una versión sin publicar son un borrador:** solo las tareas en un estado del grupo hecho, y cuántas faltan.
+- **Las de una versión publicada, todas sus tareas:** al publicarla se movieron las abiertas y ya no entra ninguna (D84), así que lo que tiene es lo que se entregó. Una que se reabre después sigue en las notas. Mientras el servidor no ha movido las abiertas, no salen en el navegador que la publicó.
+- **Corregirlas** es corregir las tareas: un título cambiado se lee cambiado, y una que se saca de la versión sale de las notas.
+- **Copiar:** en Markdown, en el idioma de la interfaz, con el nombre del proyecto en el título y la fecha en que se publicó, si la tiene. Lo que escribieron las personas se escapa, para que un título con asteriscos o una etiqueta se lea como se escribió. Si el navegador no deja copiar, se dice.
+- **Quién las ve:** quien ve las versiones, también con solo lectura.
+- **Escenarios y pruebas:** `E7-2-notas-de-version.feature` (interfaz), las pruebas del Markdown y el recorrido de navegador `release-notes.js`, en computadora y teléfono.
+- **Límites:** el grupo hecho tiene todas las formas de terminar, así que un error en «Descartado» (D83) sale en las notas igual que uno resuelto, y se quita de ellas sacándolo de la versión. Por eso el título es «Errores» y no «Errores corregidos».
+- **Fuera:** editar las notas a mano, elegir qué tipos entran, publicarlas en GitHub y reescribirlas con el plugin de IA.
+
 ## Sin decidir
 
 - Gramática del JQL y sus palabras clave en español.
