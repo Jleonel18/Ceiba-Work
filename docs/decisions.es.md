@@ -1579,6 +1579,21 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Peso (Linux x86-64, release, 2026-12-23):** `ceiba-server` ocupa 23.472.672 bytes, dentro de los 25 MB de D4.
 - **Fuera:** escribir el nombre de cualquier modelo, otra dirección que hable como OpenAI (como un modelo en la computadora propia) y varios proveedores a la vez, hasta que alguien los necesite.
 
+## D82 · Archivos adjuntos (E4-6)
+
+- **Decisión (2026-12-24):** quien puede escribir en el proyecto adjunta archivos a una tarea; quien la ve, los ve y los descarga. Las imágenes PNG, JPEG, GIF y WebP tienen vista previa en la tarea.
+- **El contenido vive en la base de datos**, en una tabla propia (`attachment_content`), y no en archivos del disco como estaba previsto. La instancia gratuita de Render no tiene un disco que dure (D68), y varias copias del servidor necesitarían uno compartido. En la base, el archivo, su fila y su evento se guardan en una sola transacción, nada queda huérfano, y las copias (D68, D70) lo llevan sin nada nuevo. A cambio, la base y las copias pesan más; si algún día es demasiado, el contenido puede mudarse detrás del mismo puerto.
+- **Topes:** 10 MiB por archivo y 20 archivos por tarea. Solo la ruta de subir admite un cuerpo así; las demás siguen en 64 KiB (D27). Subir gasta el presupuesto de escrituras de la cuenta (D51). **No hay un tope por organización**: con una base pequeña, como la gratuita de Render, quien lleva el servidor debe vigilar su tamaño.
+- **Qué es un archivo lo dice su contenido**, nunca su nombre ni quien lo sube: los primeros bytes distinguen las cuatro imágenes, y todo lo demás es `application/octet-stream`, que el navegador solo descarga. Un SVG o una página HTML pueden llevar código, así que nunca se muestran. Cada respuesta va con `nosniff`, una `Content-Security-Policy` que no ejecuta nada y `no-store`.
+- **El nombre** se guarda como era, hasta 255 caracteres, sin barras, caracteres de control ni los que dan la vuelta al texto (un `fotogpj.exe` que se lee `fotoexe.jpg`). Solo se muestra y se propone al descargar: nada se guarda bajo él.
+- **Quitar** un archivo es de quien puede escribir (ya puede borrar la tarea entera), pregunta antes y borra su contenido para siempre, salvo en las copias ya hechas. Borrar una tarea sigue siendo un borrado lógico (D48): sus archivos siguen guardados, como sus comentarios, y nadie llega a ellos.
+- **Eventos:** `AttachmentAdded` y `AttachmentRemoved`, con el nombre del archivo, y los dos son del historial (D50). Ninguno cambia la revisión de la tarea ni su última actualización, como al comentar (D49).
+- **El quinto aviso** (D72): adjuntar avisa a quien observa la tarea y a su asignado, y quien adjunta empieza a seguirla. También va en los correos (D75). Quitar no avisa a nadie.
+- **API:** `GET` y `POST …/issues/{tarea}/attachments`, y `GET` y `DELETE …/attachments/{adjunto}`. Se sube el propio archivo como cuerpo, con `?name=` codificado, sin `multipart` ni una dependencia nueva para leerlo. `GET` con `?download=1` siempre descarga. Códigos nuevos: `attachment_name_missing`, `attachment_name_too_long`, `attachment_name_invalid` y `attachment_empty` (422), `too_many_attachments` (409) y `attachment_not_found` (404); demasiado grande es `payload_too_large` (413).
+- **En el escritorio**, la ventana pregunta dónde guardar lo que se descarga.
+- **Migración `0044_attachment`:** añade las dos tablas. Deshacerla borra los archivos y los avisos que hablan de ellos, que la versión anterior no sabría leer.
+- **Fuera:** arrastrar y pegar archivos, varios a la vez, archivos dentro de los comentarios, miniaturas hechas por el servidor y un tope por organización, hasta que alguien los necesite.
+
 ## Sin decidir
 
 - Gramática del JQL y sus palabras clave en español.

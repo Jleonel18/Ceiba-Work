@@ -1580,6 +1580,21 @@ Date of this round: November 10, 2026.
 - **Weight (Linux x86-64, release, 2026-12-23):** `ceiba-server` is 23,472,672 bytes, within the 25 MB of D4.
 - **Out:** writing the name of any model, any other address that speaks like OpenAI (such as a model on one's own computer), and several providers at once, until someone needs them.
 
+## D82 · Attachments (E4-6)
+
+- **Decision (2026-12-24):** whoever may write in the project attaches files to an issue; whoever sees it sees and downloads them. PNG, JPEG, GIF and WebP images have a preview in the issue.
+- **The contents live in the database**, in a table of their own (`attachment_content`), and not in files on the disk as was planned. Render's free instance has no disk that lasts (D68), and several copies of the server would need a shared one. In the database, the file, its row and its event are saved in one transaction, nothing is left orphan, and the backups (D68, D70) hold them without anything new. It costs a larger database and larger backups; if it ever weighs too much, the contents can move behind the same port.
+- **Limits:** 10 MiB per file and 20 files per issue. Only the upload route takes a body that large; the rest keep 64 KiB (D27). Uploads spend the budget of writes of the account (D51). There is **no limit per organization**: with a small database, as Render's free one, whoever runs the server must watch its size.
+- **What a file is, its content says**, never its name nor who uploads it: the first bytes tell the four images, and everything else is `application/octet-stream`, which the browser only downloads. An SVG or an HTML page may carry code, so they are never shown. Every answer goes with `nosniff`, a `Content-Security-Policy` that runs nothing, and `no-store`.
+- **The name** is kept as it was, up to 255 characters, without slashes, control characters nor the ones that reverse the text (a `fotogpj.exe` that is read as `fotoexe.jpg`). It is only shown and suggested when downloading: nothing is stored under it.
+- **Removing** a file is for whoever may write (they may already delete the whole issue), asks first, and deletes its content for good, except in the backups already made. Deleting an issue is still a soft delete (D48): its files stay stored, as its comments do, and nobody reaches them.
+- **Events:** `AttachmentAdded` and `AttachmentRemoved`, with the name of the file, and both belong to the history (D50). Neither changes the revision of the issue nor its last update, as commenting (D49).
+- **The fifth notification** (D72): attaching tells whoever watches the issue and its assignee, and whoever attaches starts following it. It also goes in the emails (D75). Removing tells nobody.
+- **API:** `GET` and `POST …/issues/{issue}/attachments`, and `GET` and `DELETE …/attachments/{attachment}`. The upload is the file itself as the body with `?name=`, percent-encoded, without `multipart` nor a new dependency to read it. `GET` with `?download=1` always downloads. New codes: `attachment_name_missing`, `attachment_name_too_long`, `attachment_name_invalid` and `attachment_empty` (422), `too_many_attachments` (409) and `attachment_not_found` (404); too large is `payload_too_large` (413).
+- **On the desktop**, the window asks where to save what is downloaded.
+- **Migration `0044_attachment`:** adds the two tables. Undoing it deletes the files and the notifications that tell of them, which the release before could not read.
+- **Out:** dragging and pasting files, several at once, files inside comments, thumbnails made by the server, and a limit per organization, until someone needs them.
+
 ## Undecided
 
 - JQL grammar and its keywords in Spanish.
