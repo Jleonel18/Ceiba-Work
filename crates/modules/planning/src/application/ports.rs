@@ -67,11 +67,14 @@ pub trait SprintRepository {
     ) -> impl Future<Output = Result<SavedSprintEdit, StorageError>> + Send;
 
     /// Saves a start and its event atomically only if the stored revision is
-    /// `expected_revision` and no other sprint of the project is active.
+    /// `expected_revision` and, unless `parallel`, no other sprint of the
+    /// project is active (E2-6, D86). Two starts in the same project never
+    /// run at the same time.
     fn start(
         &self,
         sprint: Sprint,
         expected_revision: u64,
+        parallel: bool,
         event: SprintEvent,
     ) -> impl Future<Output = Result<SavedSprintStart, StorageError>> + Send;
 
@@ -164,4 +167,32 @@ pub trait ProjectAccess {
         project: ProjectId,
         action: PlanningAction,
     ) -> impl Future<Output = Result<ProjectPermission, StorageError>> + Send;
+}
+
+/// What the admin of a project decided about its planning (E2-6, D86).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlanningRules {
+    /// Whether a sprint starts while another one is active.
+    pub parallel_sprints: bool,
+    /// Whether a version is released while it has open issues.
+    pub release_with_open_issues: bool,
+}
+
+/// The rules of a project are owned by `projects`, so planning asks for
+/// them each time and the composition root provides the bridge.
+pub trait ProjectRules {
+    fn of(
+        &self,
+        project: ProjectId,
+    ) -> impl Future<Output = Result<PlanningRules, StorageError>> + Send;
+}
+
+/// The issues are owned by `issues`: whether a version has any that is not
+/// in a status of the done group, which releasing it would move (D84).
+pub trait OpenIssues {
+    fn in_version(
+        &self,
+        project: ProjectId,
+        version: VersionId,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
 }

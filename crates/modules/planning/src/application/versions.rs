@@ -5,8 +5,8 @@ use ceiba_kernel::{Clock, IdGenerator};
 
 use super::authorization::{self, Refusal};
 use super::ports::{
-    PlanningAction, ProjectAccess, SavedVersion, StorageError, VersionEventPublisher,
-    VersionRepository,
+    OpenIssues, PlanningAction, ProjectAccess, ProjectRules, SavedVersion, StorageError,
+    VersionEventPublisher, VersionRepository,
 };
 use crate::domain::{
     AccountId, OrganizationId, ProjectId, Version, VersionAttributes, VersionChange, VersionId,
@@ -27,6 +27,9 @@ pub enum VersionError {
     /// of the project: of another project, missing, released, or the one
     /// being released.
     DestinationNotUnreleased,
+    /// The rules of the project do not let a version with open issues be
+    /// released (E2-6, D86).
+    OpenIssues,
     Storage(StorageError),
 }
 
@@ -191,27 +194,43 @@ where
 
 /// Releases a version if it is still at the revision the member read. Its
 /// issues are not touched here: the issues module moves the open ones in
-/// reaction to `VersionReleased`.
-pub struct ReleaseVersion<'a, R, A, E, C, G> {
+/// reaction to `VersionReleased`. If the rules of the project prevent it, a
+/// version with open issues is not released (E2-6, D86).
+pub struct ReleaseVersion<'a, R, A, P, I, E, C, G> {
     versions: &'a R,
     access: &'a A,
+    rules: &'a P,
+    issues: &'a I,
     events: &'a E,
     clock: &'a C,
     ids: &'a G,
 }
 
-impl<'a, R, A, E, C, G> ReleaseVersion<'a, R, A, E, C, G>
+impl<'a, R, A, P, I, E, C, G> ReleaseVersion<'a, R, A, P, I, E, C, G>
 where
     R: VersionRepository,
     A: ProjectAccess + Sync,
+    P: ProjectRules + Sync,
+    I: OpenIssues + Sync,
     E: VersionEventPublisher,
     C: Clock,
     G: IdGenerator,
 {
-    pub fn new(versions: &'a R, access: &'a A, events: &'a E, clock: &'a C, ids: &'a G) -> Self {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        versions: &'a R,
+        access: &'a A,
+        rules: &'a P,
+        issues: &'a I,
+        events: &'a E,
+        clock: &'a C,
+        ids: &'a G,
+    ) -> Self {
         Self {
             versions,
             access,
+            rules,
+            issues,
             events,
             clock,
             ids,
@@ -261,6 +280,13 @@ where
             if !unreleased {
                 return Err(VersionError::DestinationNotUnreleased);
             }
+        }
+        // One reopened after asking leaves the version, as when the rules
+        // allow releasing with open issues (D86).
+        if !self.rules.of(project).await?.release_with_open_issues
+            && self.issues.in_version(project, version).await?
+        {
+            return Err(VersionError::OpenIssues);
         }
         let released = saved(
             self.versions

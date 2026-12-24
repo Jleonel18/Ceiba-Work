@@ -108,16 +108,22 @@ pub(crate) async fn start_sprint(
     revision: u64,
 ) {
     let actor = account(world, username);
-    let result = StartSprint::new(&world.sprints, &world.access, &world.clock, &world.ids)
-        .execute(
-            actor,
-            world.organization,
-            project_id(world, key),
-            sprint_id,
-            SprintStart { revision },
-        )
-        .await
-        .map_err(Into::into);
+    let result = StartSprint::new(
+        &world.sprints,
+        &world.access,
+        &world.rules,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(
+        actor,
+        world.organization,
+        project_id(world, key),
+        sprint_id,
+        SprintStart { revision },
+    )
+    .await
+    .map_err(Into::into);
     world.last_sprint_id = Some(sprint_id);
     world.last = Some(result);
 }

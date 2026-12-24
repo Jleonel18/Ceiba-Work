@@ -37,7 +37,7 @@ pub struct VersionsState {
 }
 
 impl VersionsState {
-    fn named(&self, name: &str) -> VersionId {
+    pub(crate) fn named(&self, name: &str) -> VersionId {
         *self
             .named
             .get(name)
@@ -130,6 +130,8 @@ async fn release(
     let result = ReleaseVersion::new(
         &world.versions.repository,
         &world.access,
+        &world.rules,
+        &world.rules,
         &world.versions.published,
         &world.clock,
         &world.ids,
@@ -383,6 +385,7 @@ async fn is_refused(world: &mut PlanningWorld, reason: String) {
         "cambió mientras tanto" => E::ChangedMeanwhile,
         "ya está publicada" => E::Violation(V::Released),
         "el destino no es una versión sin publicar" => E::DestinationNotUnreleased,
+        "tiene tareas abiertas" => E::OpenIssues,
         "el nombre está vacío" => E::Violation(V::NameMissing),
         "el nombre es demasiado largo" => E::Violation(V::NameTooLong),
         "la descripción es demasiado larga" => E::Violation(V::DescriptionTooLong),

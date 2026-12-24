@@ -204,7 +204,7 @@ pub async fn a_start_saves_the_active_sprint_with_its_event<R: SprintRepository>
     assert_eq!(
         must(
             repository
-                .start(started.clone(), sprint.revision(), event.clone())
+                .start(started.clone(), sprint.revision(), false, event.clone())
                 .await
         ),
         SavedSprintStart::Saved(Box::new(started.clone()))
@@ -226,7 +226,7 @@ pub async fn an_old_start_revision_saves_nothing<R: SprintRepository>(
     let before = stored_event_ids().await;
 
     assert_eq!(
-        must(repository.start(started, 0, event.clone()).await),
+        must(repository.start(started, 0, false, event.clone()).await),
         SavedSprintStart::ChangedMeanwhile
     );
     assert_eq!(must(repository.find(sprint.id()).await), Some(sprint));
@@ -251,7 +251,7 @@ pub async fn another_active_sprint_prevents_a_start<R: SprintRepository>(
     assert_eq!(
         must(
             repository
-                .start(started, planned.revision(), event.clone())
+                .start(started, planned.revision(), false, event.clone())
                 .await
         ),
         SavedSprintStart::AnotherSprintActive
@@ -275,7 +275,7 @@ pub async fn an_old_start_revision_is_reported_before_another_active_sprint<R: S
     let before = stored_event_ids().await;
 
     assert_eq!(
-        must(repository.start(started, 0, event).await),
+        must(repository.start(started, 0, false, event).await),
         SavedSprintStart::ChangedMeanwhile
     );
     assert_eq!(must(repository.find(planned.id()).await), Some(planned));
@@ -298,7 +298,7 @@ pub async fn an_active_sprint_in_another_project_does_not_prevent_a_start<R: Spr
     assert_eq!(
         must(
             repository
-                .start(started.clone(), planned.revision(), event)
+                .start(started.clone(), planned.revision(), false, event)
                 .await
         ),
         SavedSprintStart::Saved(Box::new(started.clone()))
@@ -366,9 +366,39 @@ pub async fn a_closed_sprint_lets_another_one_start<R: SprintRepository>(reposit
     assert_eq!(
         must(
             repository
-                .start(started.clone(), planned.revision(), event)
+                .start(started.clone(), planned.revision(), false, event)
                 .await
         ),
         SavedSprintStart::Saved(Box::new(started))
     );
+}
+
+/// With parallel sprints (E2-6, D86), one starts beside those active, and
+/// an old revision is still refused.
+pub async fn a_parallel_sprint_starts_beside_an_active_one<R: SprintRepository>(repository: &R) {
+    let project = ProjectId::new(new_id());
+    let organization = OrganizationId::new(new_id());
+    let (active, active_event) = created(project, organization, now(), SprintState::Active);
+    let (planned, planned_event) = created(project, organization, later(), SprintState::Planned);
+    must(repository.create(active.clone(), active_event).await);
+    must(repository.create(planned.clone(), planned_event).await);
+    let (started, event) = must(planned.start(new_id(), AccountId::new(new_id()), later()));
+
+    assert_eq!(
+        must(
+            repository
+                .start(started.clone(), 0, true, event.clone())
+                .await
+        ),
+        SavedSprintStart::ChangedMeanwhile
+    );
+    assert_eq!(
+        must(
+            repository
+                .start(started.clone(), planned.revision(), true, event)
+                .await
+        ),
+        SavedSprintStart::Saved(Box::new(started.clone()))
+    );
+    assert_eq!(must(repository.list(project).await), vec![active, started]);
 }

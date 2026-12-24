@@ -3,6 +3,7 @@
 use cucumber::World;
 
 mod closing;
+mod rules;
 mod steps;
 mod support;
 mod versions;
