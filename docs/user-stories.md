@@ -4,7 +4,7 @@ English · [Español](user-stories.es.md)
 
 Working copy of the user stories. This English file is a translation of the Spanish working copy, [user-stories.es.md](user-stories.es.md). **The source of truth is Notion** (in Spanish): the [Historias de Usuario](https://app.notion.com/p/4104345fddd98036971fda297db1437b) page, inside “Jira Open Source”. If the two differ, Notion wins: update this file in the same change in which you notice it.
 
-Last synced with Notion: December 23, 2026.
+Last synced with Notion: December 24, 2026.
 
 - Always cite the story ID (`E4-3`) in branches, commits, pull requests and scenarios.
 - The “Done” column marks the stories merged into `develop` with all their scenarios green.
@@ -70,6 +70,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | E2-4 | S9           | As a **project admin**, I want to change the project's name, key and description, and have the old keys keep working as aliases.                                                           | ✅   |
 | E2-5 | —            | As an **organization member**, I want to upload to it a project I had in local mode and become its admin.                                                                                  |      |
 | E2-6 | —            | As a **project admin**, I want to decide the project's rules: parallel sprints, what happens to subtasks when an issue is deleted, and whether a version can be released with open issues. |      |
+| E2-7 | —            | As an **organization member**, I want to create a project from the Kanban and bug tracking templates, besides Scrum, to start with the statuses that work needs. |      |
 
 ### E3 · Members and permissions
 
@@ -118,7 +119,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 
 | ID   | Sprint | Story                                                                      | Done |
 | ---- | ------ | -------------------------------------------------------------------------- | ---- |
-| E7-1 | —      | As a **member**, I want to create, edit and release versions.              |      |
+| E7-1 | —      | As a **member**, I want to create, edit and release versions, and say in each issue which version it belongs to.              |      |
 | E7-2 | —      | As a **member**, I want release notes to be generated automatically.       |      |
 | E7-3 | S11    | As a **member**, I want to see the epics on a roadmap with their progress. | ✅   |
 
@@ -157,6 +158,7 @@ They will be the first plugin, together with the least of E11 (D69).
 | E13-3 | S3–S6  | As a **user**, I want to use the system from the browser, connected to the server.                                                         | ✅   |
 | E13-4 | S9     | As **whoever runs the server**, I want HTTPS, automatic daily backups and the ability to trigger a manual backup.                          | ✅   |
 | E13-5 | S3     | As a **user**, I want the interface in Spanish or English.                                                                                 | ✅   |
+| E13-6 | —      | As a **user without a server**, I want to install the desktop application on macOS, Windows or Linux with a signed installer, to use it without compiling it. |      |
 
 ### E17 · Automation
 

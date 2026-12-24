@@ -4,7 +4,7 @@
 
 Copia de trabajo de las historias de usuario. **La fuente de verdad es Notion**: página [Historias de Usuario](https://app.notion.com/p/4104345fddd98036971fda297db1437b), dentro de «Jira Open Source». Si las dos difieren, manda Notion: actualiza este archivo en el mismo cambio que lo note.
 
-Última sincronización con Notion: 23 de diciembre de 2026.
+Última sincronización con Notion: 24 de diciembre de 2026.
 
 - Cita siempre el ID de la historia (`E4-3`) en ramas, commits, pull requests y escenarios.
 - La columna «Hecha» marca las historias fusionadas en `develop` con todos sus escenarios en verde.
@@ -70,6 +70,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E2-4 | S9           | Como **admin del proyecto**, quiero cambiar el nombre, la clave y la descripción del proyecto, y que las claves antiguas sigan funcionando como alias.                                           | ✅    |
 | E2-5 | —            | Como **miembro de la organización**, quiero subir a ella un proyecto que tenía en modo local y quedar como su admin.                                                                             |       |
 | E2-6 | —            | Como **admin del proyecto**, quiero decidir las reglas del proyecto: sprints en paralelo, qué pasa con las subtareas al borrar una tarea y si se puede publicar una versión con tareas abiertas. |       |
+| E2-7 | —            | Como **miembro de la organización**, quiero crear un proyecto desde las plantillas Kanban y seguimiento de errores, además de Scrum, para empezar con los estados que necesita ese trabajo. |       |
 
 ### E3 · Miembros y permisos
 
@@ -118,7 +119,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 
 | ID   | Sprint | Historia                                                                   | Hecha |
 | ---- | ------ | -------------------------------------------------------------------------- | ----- |
-| E7-1 | —      | Como **miembro**, quiero crear, editar y publicar versiones.               |       |
+| E7-1 | —      | Como **miembro**, quiero crear, editar y publicar versiones, y decir en cada tarea a qué versión pertenece.               |       |
 | E7-2 | —      | Como **miembro**, quiero que las notas de versión se generen solas.        |       |
 | E7-3 | S11    | Como **miembro**, quiero ver las épicas en una hoja de ruta con su avance. | ✅    |
 
@@ -157,6 +158,7 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 | E13-3 | S3–S6  | Como **usuario**, quiero usar el sistema desde el navegador, conectado al servidor.                                                                          | ✅    |
 | E13-4 | S9     | Como **quien opera el servidor**, quiero HTTPS, copias diarias automáticas y poder lanzar una copia manual.                                                  | ✅    |
 | E13-5 | S3     | Como **usuario**, quiero la interfaz en español o en inglés.                                                                                                 | ✅    |
+| E13-6 | —      | Como **usuario sin servidor**, quiero instalar la aplicación de escritorio en macOS, Windows o Linux con un instalador firmado, para usarla sin compilarla. |       |
 
 ### E17 · Automatización
 
