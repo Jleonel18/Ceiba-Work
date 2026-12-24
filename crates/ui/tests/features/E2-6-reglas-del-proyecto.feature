@@ -92,6 +92,28 @@ Característica: Decidir las reglas de un proyecto desde la interfaz
     Entonces el panel avisa de que la tarea tiene hijas
     Y no se envía ninguna petición para eliminar una tarea
 
+  Escenario: Si otro admin quitó la regla mientras tanto, no se vuelve a ofrecer
+    Cuando abre el proyecto "PC"
+    Y abre la tarea "PC-1"
+    Y pulsa «Eliminar» en la tarea
+    Y otro admin impide borrar tareas con subtareas en el proyecto "PC"
+    Y confirma la eliminación
+    Entonces el panel avisa de que la tarea tiene hijas
+    Cuando pulsa «Eliminar» en la tarea
+    Entonces el panel avisa de que la tarea tiene hijas
+    Y el panel no pide confirmar la eliminación
+
+  Escenario: Si otro admin impidió publicar mientras tanto, ya no se pregunta a dónde va lo abierto
+    Dado que el proyecto "PC" tiene la versión "1.0"
+    Y que en el proyecto "PC" las tareas "PC-3" están en la versión "1.0"
+    Y que abre la pestaña «Versiones» del proyecto "PC"
+    Cuando pulsa «Publicar» en la versión "1.0"
+    Y otro admin impide publicar con tareas abiertas en el proyecto "PC"
+    Y confirma la publicación
+    Entonces ve el aviso de que la versión tiene tareas abiertas
+    Cuando pulsa «Publicar» en la versión "1.0"
+    Entonces la confirmación de publicar no pregunta a dónde va lo abierto
+
   Escenario: Si las reglas lo impiden, publicar con tareas abiertas se rechaza y se explica
     Dado que el proyecto "PC" tiene la versión "1.0"
     Y que en el proyecto "PC" las tareas "PC-3" están en la versión "1.0"

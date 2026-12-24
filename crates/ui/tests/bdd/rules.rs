@@ -39,11 +39,13 @@ fn parallel(world: &mut UiWorld, key: String) {
 }
 
 #[given(expr = "que el proyecto {string} no deja borrar tareas con subtareas")]
+#[when(expr = "otro admin impide borrar tareas con subtareas en el proyecto {string}")]
 fn subtasks_stay(world: &mut UiWorld, key: String) {
     change(world, &key, |rules| rules.delete_with_subtasks = false);
 }
 
 #[given(expr = "que el proyecto {string} no deja publicar con tareas abiertas")]
+#[when(expr = "otro admin impide publicar con tareas abiertas en el proyecto {string}")]
 fn no_open_releases(world: &mut UiWorld, key: String) {
     change(world, &key, |rules| rules.release_with_open_issues = false);
 }

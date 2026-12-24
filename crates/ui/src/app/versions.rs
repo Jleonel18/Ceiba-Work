@@ -439,6 +439,10 @@ impl App {
         if may_be_released {
             commands.extend(self.reload_loaded_issues());
         }
+        // The rules may have changed since the project was read (E2-6).
+        if notice == Some(VersionNotice::OpenIssues) {
+            commands.extend(self.refresh_project());
+        }
         commands
     }
 

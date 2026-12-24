@@ -1350,9 +1350,9 @@ impl App {
         }
         let error = match answer {
             Ok(()) => {
-                // The card goes, with those of its subtasks (E2-6), without reading the board; a read started
-                // before the deletion would bring it back, so it is left
-                // behind and asked again (D48).
+                // The card goes, with those of its subtasks (E2-6), without
+                // reading the board; a read started before the deletion would
+                // bring them back, so it is left behind and asked again (D48).
                 let deleted = page.board.panel.take().map(|panel| panel.issue);
                 let stale = page.board.issues_loading.take().is_some();
                 if let Loadable::Loaded(issues) = &mut page.board.issues
@@ -1386,8 +1386,11 @@ impl App {
             Some("issue_has_children") => {
                 panel.delete_notice = Some(IssueDeleteNotice::HasChildren);
                 // It may have more than the board knew: the next
-                // confirmation counts them again (E2-6).
-                self.load_issues()
+                // confirmation counts them again. Or its rules prevent it
+                // since the project was read (E2-6).
+                let mut commands = self.load_issues();
+                commands.extend(self.refresh_project());
+                commands
             }
             // Deleted meanwhile, by someone else: it goes, and the issues
             // are read again.
