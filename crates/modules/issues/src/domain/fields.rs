@@ -267,6 +267,8 @@ pub enum IssueField {
     DueDate,
     /// The sprint of a story, a task or a bug (E6-2, D55).
     Sprint,
+    /// The version it is delivered in (E7-1, D84).
+    Version,
     /// The issues that must be done before it (E4-9, D78).
     BlockedBy,
 }
@@ -284,6 +286,7 @@ impl IssueField {
             Self::StartDate => "start_date",
             Self::DueDate => "due_date",
             Self::Sprint => "sprint",
+            Self::Version => "version",
             Self::BlockedBy => "blocked_by",
         }
     }

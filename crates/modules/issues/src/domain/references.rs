@@ -52,6 +52,10 @@ reference!(
     /// the identifier of its sprint (E6-2, D55).
     SprintId
 );
+reference!(
+    /// Identifier of a version in the planning module (E7-1, D84).
+    VersionId
+);
 
 /// The key of a project as the projects module keeps it (`PC`), the prefix
 /// of its issue keys. Its rules are that module's business: here it is

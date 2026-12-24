@@ -37,6 +37,7 @@ mod project_row;
 mod rollback;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod sprint_row;
+mod version_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub use rollback::UndoMigrationError;
 /// Capacity reserved for issue-writer permission questions (D46).

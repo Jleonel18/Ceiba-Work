@@ -35,6 +35,7 @@ use ceiba_kernel::testing::write_budget_contract;
 use ceiba_kernel::{Id, StorageHealth, Timestamp};
 use ceiba_notifications::testing::notification_repository_contract as notification_contract;
 use ceiba_planning::testing::sprint_repository_contract as sprint_contract;
+use ceiba_planning::testing::version_repository_contract as version_contract;
 use ceiba_plugins::testing::plugin_choice_repository_contract as plugin_contract;
 use ceiba_projects::domain as projects;
 use ceiba_projects::testing::project_repository_contract as project_contract;
@@ -4587,5 +4588,90 @@ async fn a_repository_is_taken_once_when_it_is_due() {
     };
     github_contract::a_repository_is_taken_once_when_it_is_due(&database.storage.github(), place)
         .await;
+    database.drop().await;
+}
+
+// The version repository and the version of the issues (E7-1, D84).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn version_a_new_version_is_found() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    version_contract::a_new_version_is_found(&database.storage.versions()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn version_versions_are_listed_by_creation_time() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    version_contract::versions_are_listed_by_creation_time(&database.storage.versions()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn version_a_name_is_taken_once_per_project() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    version_contract::a_name_is_taken_once_per_project(&database.storage.versions()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn version_a_change_is_saved_from_its_revision() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    version_contract::a_change_is_saved_from_its_revision(&database.storage.versions()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn version_events_are_stored_with_their_change() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    version_contract::events_are_stored_with_their_change(
+        &database.storage.versions(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_releasing_a_version_moves_its_open_issues() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::releasing_a_version_moves_its_open_issues(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_no_issue_goes_to_a_released_version() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::no_issue_goes_to_a_released_version(&database.storage.issues()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_edits_racing_a_release_leave_nothing_open_in_the_released_version() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::edits_racing_a_release_leave_nothing_open_in_the_released_version(
+        &database.storage.issues(),
+    )
+    .await;
     database.drop().await;
 }

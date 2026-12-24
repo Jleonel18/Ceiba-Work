@@ -10,7 +10,7 @@ use super::fields::{
 };
 use super::rank::Rank;
 use super::references::{
-    AccountId, OrganizationId, ProjectId, ProjectKey, SprintId, Status, StatusId,
+    AccountId, OrganizationId, ProjectId, ProjectKey, SprintId, Status, StatusId, VersionId,
 };
 use super::title::{IssueTitle, TitleViolation};
 
@@ -145,6 +145,12 @@ pub enum IssueViolation {
     /// No sprint of the project has that identifier (E6-2, D55). One of
     /// another project is not found either.
     SprintNotFound,
+    /// A subtask has no version of its own: it goes in that of its parent
+    /// (E7-1, D84).
+    SubtaskWithVersion,
+    /// No version of the project has that identifier (E7-1, D84). One of
+    /// another project is not found either.
+    VersionNotFound,
     /// An issue does not block itself (E4-9, D78).
     BlockedByItself,
     /// No issue of the project has the identifier of one that blocks it
@@ -220,6 +226,9 @@ pub struct IssueEdit<'a> {
     /// The sprint of a story, a task or a bug (E6-2, D55). The use case
     /// checks first that it is a sprint of the project that is not closed.
     pub sprint: Option<SprintId>,
+    /// The version it is delivered in (E7-1, D84). The use case checks first
+    /// that it is an unreleased version of the project.
+    pub version: Option<VersionId>,
     /// The issues that must be done before it, already read (E4-9, D78);
     /// `None` keeps the ones it has. That they do not wait for it is
     /// checked where they are stored ([`super::waits_in_circle`]).
@@ -307,6 +316,7 @@ impl IssueDraft {
             start_date: None,
             due_date: None,
             sprint_id: None,
+            version_id: None,
             reporter_id: self.creation.actor,
             created_at: self.creation.now,
             updated_at: self.creation.now,
@@ -345,6 +355,8 @@ pub struct Issue {
     /// Only a story, a task or a bug has one; a subtask is where its parent
     /// is (E6-2, D55).
     sprint_id: Option<SprintId>,
+    /// Any issue but a subtask, which goes in that of its parent (E7-1, D84).
+    version_id: Option<VersionId>,
     reporter_id: AccountId,
     created_at: Timestamp,
     updated_at: Timestamp,
@@ -400,6 +412,9 @@ impl Issue {
         }
         if edit.sprint.is_some() {
             self.check_sprint()?;
+        }
+        if edit.version.is_some() {
+            self.check_version()?;
         }
         let blockers = match edit.blockers {
             Some(blockers) => self.check_blockers(blockers)?,
@@ -462,6 +477,11 @@ impl Issue {
             self.sprint_id.map(|sprint| sprint.as_id().to_string()),
             edit.sprint.map(|sprint| sprint.as_id().to_string()),
         );
+        change(
+            IssueField::Version,
+            self.version_id.map(|version| version.as_id().to_string()),
+            edit.version.map(|version| version.as_id().to_string()),
+        );
         // Compared as collections, not as one text: two different sets
         // could read the same once joined (E4-2).
         if self.labels != labels {
@@ -490,6 +510,7 @@ impl Issue {
             start_date,
             due_date,
             sprint_id: edit.sprint,
+            version_id: edit.version,
             blockers,
             // Never back in time, even if the clock was set back.
             updated_at: now.max(self.updated_at),
@@ -586,6 +607,28 @@ impl Issue {
         }
     }
 
+    /// Whether the issue takes a version of its own (E7-1, D84): every one
+    /// but a subtask, which goes in that of its parent. The use case asks it
+    /// before asking planning, so that the rule of the type answers first.
+    pub fn check_version(&self) -> Result<(), IssueViolation> {
+        match self.issue_type {
+            IssueType::Subtask => Err(IssueViolation::SubtaskWithVersion),
+            IssueType::Epic | IssueType::Story | IssueType::Task | IssueType::Bug => Ok(()),
+        }
+    }
+
+    /// The issue in another version, or in none, at its next revision (E7-1,
+    /// D84): what releasing a version does to an open issue. Its last update
+    /// never goes back in time.
+    pub(super) fn reversioned(&self, version: Option<VersionId>, now: Timestamp) -> Self {
+        Self {
+            version_id: version,
+            updated_at: now.max(self.updated_at),
+            revision: self.revision + 1,
+            ..self.clone()
+        }
+    }
+
     /// Reorders the issue without changing its revision or last update.
     pub(crate) fn ranked(&self, rank: Rank) -> Self {
         Self {
@@ -642,8 +685,16 @@ impl Issue {
             updated_at,
             revision,
             rank,
+            version_id: None,
             blockers: Blockers::default(),
         }
+    }
+
+    /// The issue read from the storage, in the version it was stored (E7-1,
+    /// D84).
+    #[must_use]
+    pub fn with_version(self, version_id: Option<VersionId>) -> Self {
+        Self { version_id, ..self }
     }
 
     /// The issue read from the storage, with the issues that block it as
@@ -724,6 +775,12 @@ impl Issue {
     /// its parent is.
     pub fn sprint_id(&self) -> Option<SprintId> {
         self.sprint_id
+    }
+
+    /// The version it is delivered in (E7-1, D84). A subtask has none of its
+    /// own: it goes in that of its parent.
+    pub fn version_id(&self) -> Option<VersionId> {
+        self.version_id
     }
 
     /// Who created it.
@@ -905,6 +962,7 @@ mod tests {
             start_date: None,
             due_date: None,
             sprint: issue.sprint_id(),
+            version: issue.version_id(),
             blockers: None,
         }
     }
@@ -949,6 +1007,7 @@ mod tests {
                     start_date: Some("2026-12-01"),
                     due_date: Some("2026-12-31"),
                     sprint: Some(sprint),
+                    version: None,
                     blockers: None,
                 },
                 later(),
@@ -1023,6 +1082,7 @@ mod tests {
                 .edit(
                     IssueEdit {
                         sprint,
+                        version: None,
                         parent: None,
                         ..edit_of(issue, &labels)
                     },
@@ -1035,6 +1095,7 @@ mod tests {
             subtask.edit(
                 IssueEdit {
                     sprint,
+                    version: None,
                     parent: Some(&story),
                     ..edit_of(&subtask, &labels)
                 },

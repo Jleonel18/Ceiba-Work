@@ -18,6 +18,7 @@ mod plugins;
 mod project;
 mod session;
 mod sprint;
+mod version;
 mod workflow;
 mod write_budget;
 
@@ -48,6 +49,7 @@ pub use plugins::SqlitePluginChoiceRepository;
 pub use project::SqliteProjectRepository;
 pub use session::SqliteSessionRepository;
 pub use sprint::SqliteSprintRepository;
+pub use version::SqliteVersionRepository;
 pub use workflow::SqliteWorkflowRepository;
 pub use write_budget::SqliteWriteBudget;
 
@@ -149,6 +151,7 @@ const ROLLBACKS: &[(i64, &str)] = &[
         45,
         include_str!("../../rollbacks/sqlite/0045_project_template.sql"),
     ),
+    (46, include_str!("../../rollbacks/sqlite/0046_versions.sql")),
 ];
 
 /// Undoes migration `version` if it is the latest one applied and has a
@@ -429,6 +432,11 @@ impl SqliteStorage {
 
     pub fn sessions(&self) -> SqliteSessionRepository {
         SqliteSessionRepository::new(self.pool.clone())
+    }
+
+    /// The versions of each project and their events (E7-1).
+    pub fn versions(&self) -> SqliteVersionRepository {
+        SqliteVersionRepository::new(self.pool.clone())
     }
 
     /// The sprints of each project and their events (E6-1).

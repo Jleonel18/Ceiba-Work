@@ -6,15 +6,16 @@ use std::task::Poll;
 use ceiba_kernel::{Id, IdGenerator, Timestamp};
 
 use crate::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, ReleasedSprint, RemovedAttachment,
-    SavedAttachment, SavedComment, SavedDeletion, SavedEdit, SavedTransition, SavedUnwatch,
-    SavedWatch, StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, RecordedVersion, ReleasedSprint,
+    RemovedAttachment, SavedAttachment, SavedComment, SavedDeletion, SavedEdit, SavedTransition,
+    SavedUnwatch, SavedWatch, StorageError,
 };
 use crate::domain::{
     AccountId, Attachment, AttachmentId, Blockers, Comment, Dependency, Issue, IssueDeletion,
     IssueDraft, IssueEvent, IssueId, IssueNumber, IssueTransition, MAX_ATTACHMENTS, NeighbourFacts,
     Placement, ProjectId, Rank, RankViolation, RetireAnswer, RetirementMark, SprintId,
-    SprintRelease, StatusId, StatusRetirement, Watcher, rank_for, waits_in_circle,
+    SprintRelease, StatusId, StatusRetirement, VersionId, VersionRelease, Watcher, rank_for,
+    waits_in_circle,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -54,6 +55,8 @@ struct State {
     watchers: Vec<Watcher>,
     /// The sprints whose closing was recorded (E6-3, D56).
     closed_sprints: HashSet<SprintId>,
+    /// The versions recorded as released (E7-1, D84).
+    released_versions: HashSet<VersionId>,
 }
 
 impl State {
@@ -242,6 +245,36 @@ impl IssueRepository for InMemoryIssueRepository {
         Ok(ReleasedSprint::Released(events))
     }
 
+    async fn release_version<G: IdGenerator + Sync>(
+        &self,
+        release: VersionRelease,
+        ids: &G,
+    ) -> Result<RecordedVersion, StorageError> {
+        let _copy = self.copy.lock().await;
+        yield_now().await;
+        // One lock, one transaction, as `release_sprint` (D84).
+        let mut state = self.state();
+        if !state.released_versions.insert(release.version) {
+            return Ok(RecordedVersion::AlreadyRecorded);
+        }
+        let release = match release.move_to {
+            Some(to) if state.released_versions.contains(&to) => release.to_none(),
+            _ => release,
+        };
+        let mut events = Vec::new();
+        let deleted = state.deleted.clone();
+        for stored in state.issues.iter_mut() {
+            if deleted.contains(&stored.id()) || !release.takes(stored) {
+                continue;
+            }
+            let (moved, event) = release.applied_to(stored, ids.generate());
+            *stored = moved;
+            events.push(event);
+        }
+        state.events.extend(events.iter().cloned());
+        Ok(RecordedVersion::Recorded(events))
+    }
+
     async fn create(
         &self,
         draft: IssueDraft,
@@ -334,6 +367,7 @@ impl IssueRepository for InMemoryIssueRepository {
             return Ok(SavedEdit::Stale);
         }
         let before = stored.sprint_id();
+        let version_before = stored.version_id();
         let blocked_before = stored.blockers().to_vec();
         if let Some(account) = state.not_a_writer(issue.project_id(), writers) {
             return Ok(SavedEdit::NotAWriter(account));
@@ -347,6 +381,13 @@ impl IssueRepository for InMemoryIssueRepository {
             && state.closed_sprints.contains(&sprint)
         {
             return Ok(SavedEdit::SprintClosed);
+        }
+        // The same for a version already released (D84).
+        if let Some(version) = issue.version_id()
+            && version_before != Some(version)
+            && state.released_versions.contains(&version)
+        {
+            return Ok(SavedEdit::VersionReleased);
         }
         // Under the same lock: no other edit closes the circle meanwhile,
         // and no blocker is deleted (D78).

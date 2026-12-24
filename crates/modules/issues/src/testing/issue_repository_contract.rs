@@ -14,9 +14,9 @@ use std::sync::Mutex;
 use futures::channel::oneshot;
 
 use crate::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, ReleasedSprint, RemovedAttachment,
-    SavedAttachment, SavedComment, SavedDeletion, SavedEdit, SavedTransition, SavedUnwatch,
-    SavedWatch, StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, RecordedVersion, ReleasedSprint,
+    RemovedAttachment, SavedAttachment, SavedComment, SavedDeletion, SavedEdit, SavedTransition,
+    SavedUnwatch, SavedWatch, StorageError,
 };
 use crate::domain::{
     AccountId, Attachment, AttachmentId, AttachmentRemoval, Comment, CommentCreation, CommentId,
@@ -24,7 +24,7 @@ use crate::domain::{
     IssueNumber, IssueTitle, IssueTransition, IssueType, Labels, MAX_ATTACHMENTS, NewAttachment,
     NewComment, NewIssue, OrganizationId, Placement, Priority, ProjectId, ProjectKey, Rank,
     RankViolation, RetireAnswer, RetirementDecision, RetirementMark, SprintId, SprintRelease,
-    Status, StatusId, StatusRetirement, Watcher,
+    Status, StatusId, StatusRetirement, VersionId, VersionRelease, Watcher,
 };
 
 fn now() -> Timestamp {
@@ -125,6 +125,7 @@ fn edited(issue: &Issue, labels: &[String]) -> Issue {
                 due_date: Some("2026-12-31"),
                 // Stored and read back with the rest of the fields (D55).
                 sprint: Some(SprintId::new(new_id())),
+                version: Some(VersionId::new(new_id())),
                 blockers: None,
             },
             later(),
@@ -1342,6 +1343,7 @@ pub async fn an_edit_under_a_deleted_parent_is_refused<R: IssueRepository>(repos
                 start_date: None,
                 due_date: None,
                 sprint: None,
+                version: None,
                 blockers: None,
             },
             later(),
@@ -1416,6 +1418,7 @@ fn blocked_by(issue: &Issue, blockers: &[&Issue]) -> Issue {
                 start_date: None,
                 due_date: None,
                 sprint: None,
+                version: None,
                 blockers: Some(&blockers),
             },
             later(),
@@ -2317,6 +2320,7 @@ pub async fn history_is_filtered_and_ordered<R: IssueRepository>(repository: &R)
                 start_date: start_date.as_deref(),
                 due_date: due_date.as_deref(),
                 sprint: issue.sprint_id(),
+                version: issue.version_id(),
                 blockers: None,
             },
             later(),
@@ -2478,6 +2482,7 @@ async fn planned_in<R: IssueRepository>(
                 start_date: None,
                 due_date: None,
                 sprint,
+                version: None,
                 blockers: None,
             },
             later(),
@@ -2624,6 +2629,7 @@ pub async fn no_issue_goes_to_a_released_sprint<R: IssueRepository>(repository: 
                 start_date: None,
                 due_date: None,
                 sprint: Some(sprint),
+                version: None,
                 blockers: None,
             },
             later(),
@@ -2651,6 +2657,7 @@ pub async fn no_issue_goes_to_a_released_sprint<R: IssueRepository>(repository: 
                 start_date: None,
                 due_date: None,
                 sprint: Some(sprint),
+                version: None,
                 blockers: None,
             },
             later(),
@@ -2704,6 +2711,7 @@ pub async fn edits_racing_a_release_leave_nothing_in_the_closed_sprint<R: IssueR
                         start_date: None,
                         due_date: None,
                         sprint: to,
+                        version: None,
                         blockers: None,
                     },
                     later(),
@@ -2777,6 +2785,252 @@ pub async fn a_release_to_a_closed_sprint_goes_to_the_backlog<R: IssueRepository
             ..
         }]
     ));
+}
+
+// Releasing a version (E7-1, D84)
+
+/// The issue edited into `version`, not stored yet.
+fn edit_into(issue: &Issue, title: &str, version: Option<VersionId>) -> Issue {
+    let labels: Vec<String> = Vec::new();
+    issue
+        .edit(
+            IssueEdit {
+                title,
+                description: issue.description(),
+                assignee: issue.assignee_id(),
+                priority: issue.priority(),
+                points: issue.points().map(|points| points.get()),
+                parent: None,
+                labels: &labels,
+                start_date: None,
+                due_date: None,
+                sprint: issue.sprint_id(),
+                version,
+                blockers: None,
+            },
+            later(),
+        )
+        .unwrap()
+        .issue
+}
+
+/// The issue in `version`, stored and read back.
+async fn versioned_in<R: IssueRepository>(
+    repository: &R,
+    issue: &Issue,
+    version: VersionId,
+) -> Issue {
+    let versioned = edit_into(issue, issue.title().as_str(), Some(version));
+    assert_eq!(
+        repository
+            .edit(versioned.clone(), issue.revision(), &[], &[])
+            .await
+            .unwrap(),
+        SavedEdit::Saved(Box::new(versioned.clone()))
+    );
+    assert_eq!(
+        repository.find(issue.id()).await.unwrap(),
+        Some(versioned.clone())
+    );
+    versioned
+}
+
+fn version_release(
+    project: &Project,
+    version: VersionId,
+    move_to: Option<VersionId>,
+    done: &Status,
+) -> VersionRelease {
+    VersionRelease {
+        organization_id: project.organization,
+        project_id: project.id,
+        version,
+        move_to,
+        done: vec![done.id],
+        actor: AccountId::new(new_id()),
+        occurred_at: later_still(),
+    }
+}
+
+/// Releasing a version moves its open issues that are seen, with their
+/// events, and leaves the done ones, the deleted ones and those of other
+/// versions as they are; delivering it again changes nothing (D84).
+pub async fn releasing_a_version_moves_its_open_issues<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let done = doing();
+    let (version, next, other) = (
+        VersionId::new(new_id()),
+        VersionId::new(new_id()),
+        VersionId::new(new_id()),
+    );
+    let mut issues = Vec::new();
+    for title in ["Abierta", "Hecha", "Eliminada", "Sin versión", "En otra"] {
+        let (issue, _) = created(repository, project.draft(IssueType::Task, title, None)).await;
+        issues.push(issue);
+    }
+    let open = versioned_in(repository, &issues[0], version).await;
+    let finished = versioned_in(repository, &issues[1], version).await;
+    let deleted = versioned_in(repository, &issues[2], version).await;
+    let in_other = versioned_in(repository, &issues[4], other).await;
+    let to_done = transition(&project, &finished, &done);
+    let SavedTransition::Moved(moved) = repository.transition(to_done, &[]).await.unwrap() else {
+        panic!("the finished issue moves to its done status");
+    };
+    let finished = moved.0;
+    assert_eq!(finished.version_id(), Some(version));
+    assert!(matches!(
+        repository.delete(deletion(&deleted), &[]).await.unwrap(),
+        SavedDeletion::Deleted(..)
+    ));
+
+    let release = version_release(&project, version, Some(next), &done);
+    let RecordedVersion::Recorded(events) = repository
+        .release_version(release.clone(), &NewIds)
+        .await
+        .unwrap()
+    else {
+        panic!("the version was not released before");
+    };
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].issue_id(), open.id());
+    let stored = stored_event_ids().await;
+    assert!(stored.contains(&events[0].id()));
+    let moved = repository.find(open.id()).await.unwrap().unwrap();
+    assert_eq!(moved.version_id(), Some(next));
+    assert_eq!(moved.revision(), open.revision() + 1);
+    assert_eq!(moved.updated_at(), later_still());
+    for unchanged in [finished, issues[3].clone(), in_other] {
+        assert_eq!(
+            repository.find(unchanged.id()).await.unwrap(),
+            Some(unchanged)
+        );
+    }
+
+    // Delivered again: nothing changes and no event is stored.
+    assert_eq!(
+        repository.release_version(release, &NewIds).await.unwrap(),
+        RecordedVersion::AlreadyRecorded
+    );
+    assert_eq!(stored_event_ids().await, stored);
+    assert_eq!(repository.find(open.id()).await.unwrap(), Some(moved));
+}
+
+/// Once a version is released, no edit puts an issue in it, whatever
+/// planning answered before; an issue that was in it keeps it while its
+/// other fields change (D84). What another release would send there is left
+/// without a version.
+pub async fn no_issue_goes_to_a_released_version<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let done = doing();
+    let (version, previous) = (VersionId::new(new_id()), VersionId::new(new_id()));
+    let (stays, _) = created(repository, project.draft(IssueType::Task, "Se queda", None)).await;
+    let (outside, _) = created(repository, project.draft(IssueType::Task, "Fuera", None)).await;
+    let (late, _) = created(repository, project.draft(IssueType::Epic, "Tarde", None)).await;
+    let stays = versioned_in(repository, &stays, version).await;
+    let late = versioned_in(repository, &late, previous).await;
+    let to_done = transition(&project, &stays, &done);
+    let SavedTransition::Moved(moved) = repository.transition(to_done, &[]).await.unwrap() else {
+        panic!("the issue moves to its done status");
+    };
+    let stays = moved.0;
+    repository
+        .release_version(version_release(&project, version, None, &done), &NewIds)
+        .await
+        .unwrap();
+
+    let into_released = edit_into(&outside, "Fuera", Some(version));
+    assert_eq!(
+        repository
+            .edit(into_released, outside.revision(), &[], &[])
+            .await
+            .unwrap(),
+        SavedEdit::VersionReleased
+    );
+    assert_eq!(repository.find(outside.id()).await.unwrap(), Some(outside));
+    let renamed = edit_into(&stays, "Se queda en la versión publicada", Some(version));
+    assert_eq!(
+        repository
+            .edit(renamed.clone(), stays.revision(), &[], &[])
+            .await
+            .unwrap(),
+        SavedEdit::Saved(Box::new(renamed))
+    );
+
+    let to_released = version_release(&project, previous, Some(version), &done);
+    let RecordedVersion::Recorded(events) = repository
+        .release_version(to_released, &NewIds)
+        .await
+        .unwrap()
+    else {
+        panic!("the version was not released before");
+    };
+    assert!(matches!(
+        &events[..],
+        [IssueEvent::IssueFieldChanged {
+            field: IssueField::Version,
+            new_value: None,
+            ..
+        }]
+    ));
+    let late = repository.find(late.id()).await.unwrap().unwrap();
+    assert_eq!(late.version_id(), None);
+}
+
+/// An issue edited into a version, another taken out of it, and the release
+/// of that version, all at the same time (D84): nothing open is left in the
+/// released version, and no change is lost.
+pub async fn edits_racing_a_release_leave_nothing_open_in_the_released_version<
+    R: IssueRepository,
+>(
+    repository: &R,
+) {
+    let project = Project::new();
+    let done = doing();
+    for round in 0..8 {
+        let (version, next) = (VersionId::new(new_id()), VersionId::new(new_id()));
+        let (going, _) = created(
+            repository,
+            project.draft(IssueType::Task, &format!("Entra {round}"), None),
+        )
+        .await;
+        let (leaving, _) = created(
+            repository,
+            project.draft(IssueType::Task, &format!("Sale {round}"), None),
+        )
+        .await;
+        let leaving = versioned_in(repository, &leaving, version).await;
+        let into = edit_into(&going, "Entra", Some(version));
+        let out = edit_into(&leaving, "Sale", None);
+        let (went, left, released) = futures::join!(
+            repository.edit(into, going.revision(), &[], &[]),
+            repository.edit(out, leaving.revision(), &[], &[]),
+            repository.release_version(
+                version_release(&project, version, Some(next), &done),
+                &NewIds
+            ),
+        );
+        assert!(matches!(released.unwrap(), RecordedVersion::Recorded(_)));
+
+        let going_now = repository.find(going.id()).await.unwrap().unwrap();
+        match went.unwrap() {
+            SavedEdit::Saved(_) => {
+                assert_eq!(going_now.version_id(), Some(next), "round {round}");
+            }
+            SavedEdit::VersionReleased => assert_eq!(going_now, going, "round {round}"),
+            other => panic!("round {round}: {other:?}"),
+        }
+        let leaving_now = repository.find(leaving.id()).await.unwrap().unwrap();
+        assert_eq!(leaving_now.revision(), leaving.revision() + 1);
+        let expected = match left.unwrap() {
+            SavedEdit::Saved(_) => None,
+            SavedEdit::Stale => Some(next),
+            other => panic!("round {round}: {other:?}"),
+        };
+        assert_eq!(leaving_now.version_id(), expected, "round {round}");
+    }
 }
 
 // Ordering the backlog (E6-4, D57)
