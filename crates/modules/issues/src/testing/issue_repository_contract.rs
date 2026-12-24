@@ -1239,7 +1239,7 @@ pub async fn a_deleted_issue_is_no_longer_seen<R: IssueRepository>(
     let event_id = planned.event().id();
     assert_eq!(
         repository.delete(planned.clone(), &[]).await.unwrap(),
-        SavedDeletion::Deleted(Box::new(planned.event().clone()))
+        SavedDeletion::Deleted(vec![planned.event().clone()])
     );
     assert!(stored_event_ids().await.contains(&event_id));
     assert_eq!(repository.find(issue.id()).await.unwrap(), None);
@@ -1321,6 +1321,62 @@ pub async fn an_issue_with_children_is_not_deleted<R: IssueRepository>(repositor
     );
     let (next, _) = created(repository, project.draft(IssueType::Task, "Tarea", None)).await;
     assert_eq!(next.number(), number(3));
+}
+
+/// The subtasks planned are deleted with their issue, each with its event
+/// (E2-6, D86); with one that was not planned, nothing is deleted, and one
+/// planned that is no longer its subtask stays.
+pub async fn subtasks_are_deleted_with_their_issue<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let plan = |issue: &Issue, subtasks: &[Issue]| {
+        issue.delete_with_subtasks(
+            subtasks,
+            Creation {
+                event_id: new_id(),
+                actor: AccountId::new(new_id()),
+                now: later(),
+            },
+            new_id,
+        )
+    };
+    let (task, _) = created(repository, project.draft(IssueType::Task, "Publicar", None)).await;
+    let (one, _) = created(
+        repository,
+        project.draft(IssueType::Subtask, "Firmar", Some(&task)),
+    )
+    .await;
+    let early = plan(&task, std::slice::from_ref(&one));
+    let (two, _) = created(
+        repository,
+        project.draft(IssueType::Subtask, "Subir", Some(&task)),
+    )
+    .await;
+    let before = stored_event_ids().await;
+    assert_eq!(
+        repository.delete(early, &[]).await.unwrap(),
+        SavedDeletion::HasChildren
+    );
+    let seen = repository.list(project.id).await.unwrap();
+    assert_eq!(seen, vec![task.clone(), one.clone(), two.clone()]);
+    assert_eq!(stored_event_ids().await, before);
+
+    // One of the two planned is deleted on its own meanwhile.
+    let planned = plan(&task, &[one.clone(), two.clone()]);
+    assert_eq!(planned.subtasks().len(), 2);
+    repository.delete(deletion(&one), &[]).await.unwrap();
+    let before = stored_event_ids().await;
+    let expected = vec![planned.event().clone(), planned.subtasks()[1].1.clone()];
+    assert_eq!(
+        repository.delete(planned, &[]).await.unwrap(),
+        SavedDeletion::Deleted(expected.clone())
+    );
+    assert_eq!(repository.list(project.id).await.unwrap(), vec![]);
+    let stored = stored_event_ids().await;
+    assert_eq!(stored.len(), before.len() + 2);
+    assert!(expected.iter().all(|event| stored.contains(&event.id())));
 }
 
 /// An edit that gives an issue a parent deleted meanwhile stores nothing

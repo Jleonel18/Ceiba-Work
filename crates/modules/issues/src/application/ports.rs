@@ -110,11 +110,13 @@ pub enum SavedTransition {
 /// What storing a deletion did (E4-8, D48).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SavedDeletion {
-    /// The issue is no longer seen; this is its event.
-    Deleted(Box<IssueEvent>),
+    /// The issue is no longer seen, nor the subtasks deleted with it; these
+    /// are their events, its own first.
+    Deleted(Vec<IssueEvent>),
     /// The issue was not seen any more: deleted before. Nothing changed.
     Gone,
-    /// An issue that is seen has it as parent: nothing changed.
+    /// An issue that is seen, and that the deletion did not plan, has it as
+    /// parent: nothing changed.
     HasChildren,
     /// The copy of the writers knows that this account may not write in the
     /// project any more (D46), and nothing changed.
@@ -295,13 +297,14 @@ pub trait IssueRepository {
 
     /// Deletes an issue (E4-8, D48), in one transaction, never at the same
     /// time as a creation, a move or a retirement in the same project: if
-    /// the issue is still seen and no issue that is seen has it as parent,
-    /// it marks it as deleted at [`IssueDeletion::occurred_at`] and stores
-    /// its event. Otherwise nothing changes and it answers
+    /// the issue is still seen and every issue that is seen and has it as
+    /// parent is planned ([`IssueDeletion::with_children`], E2-6), it marks
+    /// it and those as deleted at [`IssueDeletion::occurred_at`] and stores
+    /// their events. Otherwise nothing changes and it answers
     /// [`SavedDeletion::Gone`] or [`SavedDeletion::HasChildren`]. It looks
     /// at the copy of the writers of the project as an edit does (D46). The
-    /// issue no longer blocks any other, nor is blocked (E4-9, D78); the
-    /// revision of the others does not change.
+    /// issues deleted no longer block any other, nor are blocked (E4-9,
+    /// D78); the revision of the others does not change.
     fn delete(
         &self,
         deletion: IssueDeletion,
@@ -592,6 +595,17 @@ pub trait DoneStatuses {
         &self,
         project: ProjectId,
     ) -> impl Future<Output = Result<Vec<StatusId>, StorageError>> + Send;
+}
+
+/// The rule of a project about its subtasks (E2-6, D86). The rules belong to
+/// the projects module, so this module asks it each time; the composition
+/// root implements it with a query of that module.
+pub trait ProjectRules {
+    /// Whether deleting an issue deletes its subtasks with it.
+    fn delete_with_subtasks(
+        &self,
+        project: ProjectId,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
 }
 
 /// What a sprint is in the planning of a project, as the planning module

@@ -178,6 +178,7 @@ async fn comments_while_deleting(
     let deletion = DeleteIssue::new(
         &world.issues,
         &world.access,
+        &world.access,
         &world.events,
         &world.clock,
         &world.ids,
@@ -192,7 +193,7 @@ async fn comments_while_deleting(
                 body: "Listo para revisar".to_owned(),
             },
         ),
-        deletion.execute(other, organization, project, target),
+        deletion.execute(other, organization, project, target, 0),
     );
     assert!(deleted.is_ok(), "the deletion failed: {deleted:?}");
     world.commented = Some(written.map_err(Rejection::from));
