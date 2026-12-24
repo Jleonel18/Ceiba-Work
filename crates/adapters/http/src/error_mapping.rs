@@ -38,12 +38,13 @@ use ceiba_identity::domain::{
 };
 use ceiba_issues::application::ports::StorageError as IssueStorageError;
 use ceiba_issues::application::{
-    AddCommentError, CreateIssueError, DeleteIssueError, EditIssueError, ListIssueCommentsError,
-    ListIssueHistoryError, ListIssueWatchersError, ListIssuesError, RankIssueError,
-    TransitionIssueError, UnwatchIssueError, WatchIssueError,
+    AddCommentError, AttachmentError, CreateIssueError, DeleteIssueError, EditIssueError,
+    ListIssueCommentsError, ListIssueHistoryError, ListIssueWatchersError, ListIssuesError,
+    RankIssueError, TransitionIssueError, UnwatchIssueError, WatchIssueError,
 };
 use ceiba_issues::domain::{
-    CommentViolation, DateViolation, IssueViolation, LabelViolation, TitleViolation,
+    AttachmentViolation, CommentViolation, DateViolation, IssueViolation, LabelViolation,
+    TitleViolation,
 };
 use ceiba_kernel::Timestamp;
 use ceiba_mcp::application::ServeError;
@@ -800,6 +801,32 @@ impl From<IssueViolation> for ApiError {
 /// No issue of the project has that identifier (E4-2).
 pub(crate) fn issue_not_found() -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "issue_not_found")
+}
+
+/// The issue has no file with that identifier, or not any more (E4-6).
+pub(crate) fn attachment_not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "attachment_not_found")
+}
+
+impl From<AttachmentError> for ApiError {
+    fn from(error: AttachmentError) -> Self {
+        use AttachmentViolation as V;
+        match error {
+            AttachmentError::NotAllowed => Self::not_allowed(),
+            AttachmentError::NotFound => project_not_found(),
+            AttachmentError::IssueNotFound => issue_not_found(),
+            AttachmentError::AttachmentNotFound => attachment_not_found(),
+            AttachmentError::TooMany => Self::new(StatusCode::CONFLICT, "too_many_attachments"),
+            AttachmentError::Violation(violation) => match violation {
+                V::NameMissing => unprocessable("attachment_name_missing"),
+                V::NameTooLong => unprocessable("attachment_name_too_long"),
+                V::NameInvalid => unprocessable("attachment_name_invalid"),
+                V::Empty => unprocessable("attachment_empty"),
+                V::TooLarge => Self::payload_too_large(),
+            },
+            AttachmentError::Storage(error) => error.into(),
+        }
+    }
 }
 
 impl From<AddCommentError> for ApiError {

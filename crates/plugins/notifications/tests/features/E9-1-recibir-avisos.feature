@@ -2,10 +2,8 @@
 @E9-1
 Característica: Recibir avisos de lo que me toca
   Como miembro
-  quiero un aviso cuando me asignan, me mencionan o comentan o cambian el estado de algo que sigo
+  quiero un aviso cuando me asignan, me mencionan o comentan, adjuntan un archivo o cambian el estado de algo que sigo
   para enterarme sin tener que revisar cada tarea.
-
-  # Los avisos de archivos adjuntos llegan con los adjuntos (E4-6).
 
   Antecedentes:
     Dado el proyecto "Tienda" con los miembros "ana", "luis" y "sara"
@@ -41,6 +39,16 @@ Característica: Recibir avisos de lo que me toca
     Cuando "luis" comenta en la tarea 1 "¿Aceptamos débito?"
     Entonces "ana" tiene el aviso "luis commented 1"
     Y "sara" no tiene avisos
+
+  @E4-6
+  Escenario: Avisa de un archivo adjunto a quien sigue la tarea y a quien la tiene asignada
+    Dada la tarea 1 "Pagar con tarjeta" creada por "ana"
+    Y que la tarea 1 está asignada a "luis"
+    Cuando "sara" adjunta un archivo a la tarea 1
+    Entonces "ana" tiene el aviso "sara attached 1"
+    Y "luis" tiene el aviso "sara attached 1"
+    Y "sara" no tiene avisos
+    Y siguen la tarea 1 "ana, sara"
 
   Escenario: Quien crea, recibe o comenta una tarea empieza a seguirla
     Dada la tarea 1 "Pagar con tarjeta" creada por "ana"

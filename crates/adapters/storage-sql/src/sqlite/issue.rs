@@ -1,14 +1,16 @@
 use std::collections::HashMap;
 
 use ceiba_issues::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, ReleasedSprint, SavedComment, SavedDeletion,
-    SavedEdit, SavedTransition, SavedUnwatch, SavedWatch, StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, ReleasedSprint, RemovedAttachment,
+    SavedAttachment, SavedComment, SavedDeletion, SavedEdit, SavedTransition, SavedUnwatch,
+    SavedWatch, StorageError,
 };
 use ceiba_issues::domain::{
-    AccountId, Blockers, Comment, CommentId, Dependency, HISTORY_KINDS, Issue, IssueDeletion,
-    IssueDraft, IssueEvent, IssueId, IssueTransition, NeighbourFacts, Placement, ProjectId,
-    RankViolation, RetireAnswer, RetirementMark, SprintId, SprintRelease, StatusId,
-    StatusRetirement, Watcher, rank_for, waits_in_circle,
+    AccountId, Attachment, AttachmentId, Blockers, Comment, CommentId, Dependency, FileKind,
+    HISTORY_KINDS, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueTransition,
+    MAX_ATTACHMENTS, NeighbourFacts, Placement, ProjectId, RankViolation, RetireAnswer,
+    RetirementMark, SprintId, SprintRelease, StatusId, StatusRetirement, Watcher, rank_for,
+    waits_in_circle,
 };
 use ceiba_kernel::{Id, IdGenerator, Timestamp};
 use sqlx::sqlite::SqliteRow;
@@ -348,6 +350,29 @@ fn comment_from_row(row: &SqliteRow) -> Result<Comment, StorageError> {
         text(row, "body_md")?,
         instant("created_at")?,
         instant("updated_at")?,
+    ))
+}
+
+const ATTACHMENT_COLUMNS: &str = "id, issue_id, uploader_id, file_name, media_type, size_bytes, \
+                                  created_at";
+
+fn attachment_from_row(row: &SqliteRow) -> Result<Attachment, StorageError> {
+    let id = |column: &str| -> Result<Id, StorageError> {
+        text(row, column)?
+            .parse::<Id>()
+            .map_err(|_| issue_storage_error("a stored attachment identifier is not a UUID"))
+    };
+    let created_at = timestamp_from_text(&text(row, "created_at")?)
+        .map_err(|error| issue_storage_error(error.message))?;
+    let size: i64 = row.try_get("size_bytes").map_err(issue_storage_error)?;
+    Ok(Attachment::restore(
+        AttachmentId::new(id("id")?),
+        IssueId::new(id("issue_id")?),
+        AccountId::new(id("uploader_id")?),
+        text(row, "file_name")?,
+        FileKind::from_media_type(&text(row, "media_type")?),
+        u64::try_from(size).map_err(issue_storage_error)?,
+        created_at,
     ))
 }
 
@@ -1076,6 +1101,160 @@ impl IssueRepository for SqliteIssueRepository {
             .map(Some)
     }
 
+    async fn add_attachment(
+        &self,
+        attachment: Attachment,
+        content: &[u8],
+        event: IssueEvent,
+        writers: &[AccountId],
+    ) -> Result<SavedAttachment, StorageError> {
+        let mut transaction = self.begin_immediate().await?;
+        let project = event.project_id();
+        let issue = attachment.issue_id().as_id().to_string();
+        // The lock is taken: no other file, nor a deletion of the issue,
+        // comes between the count and the save.
+        let seen: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM issue
+             WHERE id = ?1 AND project_id = ?2 AND deleted_at IS NULL",
+        )
+        .bind(&issue)
+        .bind(project.as_id().to_string())
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        if seen.is_none() {
+            return Ok(SavedAttachment::IssueGone);
+        }
+        if let Some(account) = not_a_writer(&mut transaction, project, writers).await? {
+            return Ok(SavedAttachment::NotAWriter(account));
+        }
+        let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM attachment WHERE issue_id = ?1")
+            .bind(&issue)
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?;
+        if usize::try_from(stored).map_err(issue_storage_error)? >= MAX_ATTACHMENTS {
+            return Ok(SavedAttachment::TooMany);
+        }
+        let id = attachment.id().as_id().to_string();
+        sqlx::query(
+            "INSERT INTO attachment
+                 (id, issue_id, uploader_id, file_name, media_type, size_bytes, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )
+        .bind(&id)
+        .bind(&issue)
+        .bind(attachment.uploader_id().as_id().to_string())
+        .bind(attachment.file_name())
+        .bind(attachment.kind().media_type())
+        .bind(i64::try_from(attachment.size()).map_err(issue_storage_error)?)
+        .bind(timestamp_to_text(attachment.created_at()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        sqlx::query("INSERT INTO attachment_content (attachment_id, content) VALUES (?1, ?2)")
+            .bind(&id)
+            .bind(content)
+            .execute(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?;
+        insert_event_row(&mut transaction, issue_event_row(&event))
+            .await
+            .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        Ok(SavedAttachment::Saved(Box::new((attachment, event))))
+    }
+
+    async fn list_attachments(
+        &self,
+        issue: IssueId,
+    ) -> Result<Option<Vec<Attachment>>, StorageError> {
+        // One snapshot for the issue and its files, as for its comments.
+        let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
+        let seen: Option<i32> =
+            sqlx::query_scalar("SELECT 1 FROM issue WHERE id = ?1 AND deleted_at IS NULL")
+                .bind(issue.as_id().to_string())
+                .fetch_optional(&mut *transaction)
+                .await
+                .map_err(issue_storage_error)?;
+        if seen.is_none() {
+            return Ok(None);
+        }
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {ATTACHMENT_COLUMNS} FROM attachment
+             WHERE issue_id = ?1 ORDER BY created_at, id"
+        )))
+        .bind(issue.as_id().to_string())
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        rows.iter()
+            .map(attachment_from_row)
+            .collect::<Result<_, _>>()
+            .map(Some)
+    }
+
+    async fn read_attachment(
+        &self,
+        issue: IssueId,
+        attachment: AttachmentId,
+    ) -> Result<Option<(Attachment, Vec<u8>)>, StorageError> {
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {ATTACHMENT_COLUMNS}, content
+             FROM attachment JOIN attachment_content ON attachment_id = id
+             WHERE id = ?1 AND issue_id = ?2
+               AND EXISTS (SELECT 1 FROM issue
+                           WHERE issue.id = ?2 AND issue.deleted_at IS NULL)"
+        )))
+        .bind(attachment.as_id().to_string())
+        .bind(issue.as_id().to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(issue_storage_error)?;
+        row.map(|row| {
+            let content = row.try_get("content").map_err(issue_storage_error)?;
+            Ok((attachment_from_row(&row)?, content))
+        })
+        .transpose()
+    }
+
+    async fn remove_attachment(
+        &self,
+        attachment: AttachmentId,
+        event: IssueEvent,
+        writers: &[AccountId],
+    ) -> Result<RemovedAttachment, StorageError> {
+        let mut transaction = self.begin_immediate().await?;
+        let project = event.project_id();
+        // Its content goes with its row.
+        let removed = sqlx::query(
+            "DELETE FROM attachment
+             WHERE id = ?1 AND issue_id = ?2
+               AND EXISTS (SELECT 1 FROM issue
+                           WHERE issue.id = ?2 AND issue.project_id = ?3
+                             AND issue.deleted_at IS NULL)",
+        )
+        .bind(attachment.as_id().to_string())
+        .bind(event.issue_id().as_id().to_string())
+        .bind(project.as_id().to_string())
+        .execute(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        if removed.rows_affected() == 0 {
+            return Ok(RemovedAttachment::Gone);
+        }
+        if let Some(account) = not_a_writer(&mut transaction, project, writers).await? {
+            // Rolled back (D46).
+            return Ok(RemovedAttachment::NotAWriter(account));
+        }
+        insert_event_row(&mut transaction, issue_event_row(&event))
+            .await
+            .map_err(issue_storage_error)?;
+        transaction.commit().await.map_err(issue_storage_error)?;
+        Ok(RemovedAttachment::Removed(Box::new(event)))
+    }
+
     async fn watch(&self, watcher: Watcher, event: IssueEvent) -> Result<SavedWatch, StorageError> {
         let mut transaction = self.begin_immediate().await?;
         let issue = watcher.issue_id();
@@ -1208,7 +1387,14 @@ impl IssueRepository for SqliteIssueRepository {
     ) -> Result<Option<Vec<IssueEvent>>, StorageError> {
         // One placeholder per kind: a kind added to the history breaks this
         // destructuring at compile time instead of being left out.
-        let [created, field_changed, transitioned, commented] = HISTORY_KINDS;
+        let [
+            created,
+            field_changed,
+            transitioned,
+            commented,
+            attached,
+            removed,
+        ] = HISTORY_KINDS;
         let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
         let seen: Option<i32> =
             sqlx::query_scalar("SELECT 1 FROM issue WHERE id = ?1 AND deleted_at IS NULL")
@@ -1223,18 +1409,20 @@ impl IssueRepository for SqliteIssueRepository {
             // Keyset after the cursor event of this issue's history; an
             // unknown cursor compares with NULL and gives nothing (D50).
             "SELECT id, kind, payload, occurred_at FROM change_event
-             WHERE issue_id = ?1 AND kind IN (?2, ?3, ?4, ?5)
-               AND (?6 IS NULL OR (occurred_at, id) > (
+             WHERE issue_id = ?1 AND kind IN (?2, ?3, ?4, ?5, ?6, ?7)
+               AND (?8 IS NULL OR (occurred_at, id) > (
                    SELECT occurred_at, id FROM change_event
-                   WHERE id = ?6 AND issue_id = ?1 AND kind IN (?2, ?3, ?4, ?5)))
+                   WHERE id = ?8 AND issue_id = ?1 AND kind IN (?2, ?3, ?4, ?5, ?6, ?7)))
              ORDER BY occurred_at, id
-             LIMIT ?7",
+             LIMIT ?9",
         )
         .bind(issue.as_id().to_string())
         .bind(created)
         .bind(field_changed)
         .bind(transitioned)
         .bind(commented)
+        .bind(attached)
+        .bind(removed)
         .bind(after.map(|cursor| cursor.to_string()))
         .bind(i64::try_from(limit).unwrap_or(i64::MAX))
         .fetch_all(&mut *transaction)

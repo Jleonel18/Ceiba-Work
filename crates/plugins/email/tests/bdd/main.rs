@@ -171,6 +171,7 @@ async fn did_not_read(world: &mut EmailWorld, name: String, told: String) {
         None if reason == "assigned" => What::Assigned,
         None if reason == "mentioned" => What::Mentioned,
         None if reason == "commented" => What::Commented,
+        None if reason == "attached" => What::Attached,
         _ => panic!("{reason}"),
     };
     world.happened(&name, what, actor, key, title);

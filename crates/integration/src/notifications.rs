@@ -136,7 +136,9 @@ where
             What::Commented { comment } => {
                 IssueText::Comment(IssuesCommentId::new(comment.as_id()))
             }
-            What::Assigned { .. } | What::StatusChanged { .. } | What::Deleted => IssueText::None,
+            What::Assigned { .. } | What::Attached | What::StatusChanged { .. } | What::Deleted => {
+                IssueText::None
+            }
         };
         let found = DescribeIssue::new(&self.issues)
             .execute(
@@ -221,6 +223,7 @@ pub const ISSUE_NOTIFICATIONS: Subscription = Subscription {
         "IssueFieldChanged",
         "IssueTransitioned",
         "CommentAdded",
+        "AttachmentAdded",
         "IssueDeleted",
     ],
 };
@@ -263,9 +266,11 @@ fn what_happened(event: &IssueEvent) -> Option<What> {
         IssueEvent::CommentAdded { comment_id, .. } => Some(What::Commented {
             comment: CommentId::new(comment_id.as_id()),
         }),
+        IssueEvent::AttachmentAdded { .. } => Some(What::Attached),
         IssueEvent::IssueDeleted { .. } => Some(What::Deleted),
         IssueEvent::IssueFieldChanged { .. }
         | IssueEvent::IssueRanked { .. }
+        | IssueEvent::AttachmentRemoved { .. }
         | IssueEvent::IssueWatched { .. }
         | IssueEvent::IssueUnwatched { .. } => None,
     }

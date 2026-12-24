@@ -210,12 +210,15 @@ pub(crate) fn content_security_policy(
     scripts.extend(script_hashes.iter().map(String::as_str));
     let mut connect = vec!["'self'"];
     connect.extend(api_origin);
+    // `data:`: the arrow of the selects is an SVG inside the CSS. The API
+    // answers the images attached to the issues (E4-6, D82).
+    let mut images = vec!["'self'", "data:"];
+    images.extend(api_origin);
     [
         "default-src 'none'".to_owned(),
         format!("script-src {}", scripts.join(" ")),
         "style-src 'self'".to_owned(),
-        // `data:`: the arrow of the selects is an SVG inside the CSS.
-        "img-src 'self' data:".to_owned(),
+        format!("img-src {}", images.join(" ")),
         "font-src 'self'".to_owned(),
         format!("connect-src {}", connect.join(" ")),
         "base-uri 'none'".to_owned(),
@@ -637,6 +640,10 @@ mod tests {
         assert!(
             content_security_policy(&[], Some("https://api.example.com"))
                 .contains("connect-src 'self' https://api.example.com;")
+        );
+        assert!(
+            content_security_policy(&[], Some("https://api.example.com"))
+                .contains("img-src 'self' data: https://api.example.com;")
         );
     }
 

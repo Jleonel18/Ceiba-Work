@@ -11,6 +11,8 @@ pub enum Reason {
     Mentioned,
     /// A comment on an issue they follow.
     Commented,
+    /// A file attached to an issue they follow (E4-6, D82).
+    Attached,
     /// An issue they follow moved to the status called `to`.
     StatusChanged { to: String },
 }
@@ -22,6 +24,7 @@ impl Reason {
             Self::Assigned => "assigned",
             Self::Mentioned => "mentioned",
             Self::Commented => "commented",
+            Self::Attached => "attached",
             Self::StatusChanged { .. } => "status_changed",
         }
     }
@@ -30,7 +33,7 @@ impl Reason {
     pub fn status(&self) -> Option<&str> {
         match self {
             Self::StatusChanged { to } => Some(to),
-            Self::Assigned | Self::Mentioned | Self::Commented => None,
+            Self::Assigned | Self::Mentioned | Self::Commented | Self::Attached => None,
         }
     }
 
@@ -40,6 +43,7 @@ impl Reason {
             ("assigned", None) => Some(Self::Assigned),
             ("mentioned", None) => Some(Self::Mentioned),
             ("commented", None) => Some(Self::Commented),
+            ("attached", None) => Some(Self::Attached),
             ("status_changed", Some(to)) => Some(Self::StatusChanged { to }),
             _ => None,
         }

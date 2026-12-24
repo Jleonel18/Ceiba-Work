@@ -1,4 +1,4 @@
-//! Undoing migrations on SQLite: each one with a script (`0043_ai_provider`, `0042_project_plugin_off`, `0041_issue_dependency`, `0040_ai`, `0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
+//! Undoing migrations on SQLite: each one with a script (`0044_attachment`, `0043_ai_provider`, `0042_project_plugin_off`, `0041_issue_dependency`, `0040_ai`, `0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
 //! `0033_ordered_dates`, `0032_local_account`,
 //! `0031_issue_closed_sprint`,
 //! `0030_issue_sprint`,
@@ -43,8 +43,10 @@ const AI: i64 = 40;
 const ISSUE_DEPENDENCY: i64 = 41;
 const PROJECT_PLUGIN_OFF: i64 = 42;
 const AI_PROVIDER: i64 = 43;
+const ATTACHMENT: i64 = 44;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 23] = [
+const UNDOABLE: [i64; 24] = [
+    ATTACHMENT,
     AI_PROVIDER,
     PROJECT_PLUGIN_OFF,
     ISSUE_DEPENDENCY,
@@ -262,7 +264,7 @@ async fn upgrading_to_the_ranks_keeps_the_order_by_number() {
         .await
         .unwrap();
     assert_eq!(ranks, ["0000000001i", "0000000002i", "0000000003i"]);
-    assert_eq!(latest(&pool).await, AI_PROVIDER);
+    assert_eq!(latest(&pool).await, ATTACHMENT);
     pool.close().await;
 }
 
@@ -292,7 +294,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
     // The current release migrates it again: the fields come back empty.
     SqliteStorage::open(&path).await.unwrap().close().await;
     let pool = self::pool(&path).await;
-    assert_eq!(latest(&pool).await, AI_PROVIDER);
+    assert_eq!(latest(&pool).await, ATTACHMENT);
     let priority: Option<String> = sqlx::query_scalar("SELECT priority FROM issue WHERE id = ?1")
         .bind(ISSUE)
         .fetch_one(&pool)
@@ -317,9 +319,12 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         SqliteStorage::undo_migration(&path, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: AI_PROVIDER
+            latest: ATTACHMENT
         })
     );
+    SqliteStorage::undo_migration(&path, ATTACHMENT)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, AI_PROVIDER)
         .await
         .unwrap();
@@ -379,6 +384,9 @@ async fn a_migration_applied_with_another_content_is_not_undone() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
     SqliteStorage::open(&path).await.unwrap().close().await;
+    SqliteStorage::undo_migration(&path, ATTACHMENT)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, AI_PROVIDER)
         .await
         .unwrap();
@@ -461,9 +469,12 @@ async fn nothing_is_undone_while_the_app_has_the_file_open() {
         other => panic!("expected the database in use, got {other:?}"),
     }
     let check = pool(&path).await;
-    assert_eq!(latest(&check).await, AI_PROVIDER);
+    assert_eq!(latest(&check).await, ATTACHMENT);
     check.close().await;
     app.close().await;
+    SqliteStorage::undo_migration(&path, ATTACHMENT)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, AI_PROVIDER)
         .await
         .unwrap();
@@ -548,6 +559,9 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
         .unwrap();
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, ATTACHMENT)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, AI_PROVIDER)
         .await
         .unwrap();
@@ -698,6 +712,9 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     .await;
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, ATTACHMENT)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, AI_PROVIDER)
         .await
         .unwrap();
@@ -819,7 +836,7 @@ async fn upgrading_to_the_local_account_keeps_the_accounts_and_their_references(
     SqliteStorage::open(&path).await.unwrap().close().await;
 
     let pool = self::pool(&path).await;
-    assert_eq!(latest(&pool).await, AI_PROVIDER);
+    assert_eq!(latest(&pool).await, ATTACHMENT);
     let owner: String = sqlx::query_scalar(
         "SELECT a.username FROM organization_member m JOIN account a ON a.id = m.account_id
          WHERE m.organization_id = ?1",
@@ -874,6 +891,9 @@ async fn the_local_account_cannot_be_undone() {
         .unwrap();
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, ATTACHMENT)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, AI_PROVIDER)
         .await
         .unwrap();
@@ -1045,6 +1065,9 @@ async fn undoing_the_dependencies_puts_their_history_aside() {
     };
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, ATTACHMENT)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, AI_PROVIDER)
         .await
         .unwrap();
@@ -1090,6 +1113,9 @@ async fn undoing_the_providers_keeps_only_the_keys_of_claude() {
             .await
             .unwrap();
         before.close().await;
+        SqliteStorage::undo_migration(&path, ATTACHMENT)
+            .await
+            .unwrap();
         SqliteStorage::undo_migration(&path, AI_PROVIDER)
             .await
             .unwrap();
@@ -1104,4 +1130,51 @@ async fn undoing_the_providers_keeps_only_the_keys_of_claude() {
         assert_eq!(kept, stays, "{provider}");
         after.close().await;
     }
+}
+
+/// The release before E4-6 does not know that reason, and one that it does
+/// not know would leave the bell without answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_the_files_forgets_what_the_bell_told_of_them() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    SqliteStorage::open(&path).await.unwrap().close().await;
+    let before = pool(&path).await;
+    account_with_membership(&before).await;
+    for (number, reason) in [(1, "commented"), (2, "attached")] {
+        let event = format!("0193a9a0-0000-7000-8000-0000000000f{number}");
+        sqlx::query(
+            "INSERT INTO change_event (id, kind, payload, occurred_at, created_at, updated_at)
+             VALUES (?1, 'x', '{}', ?2, ?2, ?2)",
+        )
+        .bind(&event)
+        .bind(AT)
+        .execute(&before)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO notification
+                 (id, recipient_id, event_id, organization_id, project_id, issue_id,
+                  issue_number, issue_title, actor_name, reason, occurred_at)
+             VALUES (?1, ?2, ?1, ?3, ?1, ?1, 1, 'Pagar', 'luis', ?4, ?5)",
+        )
+        .bind(&event)
+        .bind(ANA)
+        .bind(ORGANIZATION)
+        .bind(reason)
+        .bind(AT)
+        .execute(&before)
+        .await
+        .unwrap();
+    }
+    before.close().await;
+    SqliteStorage::undo_migration(&path, ATTACHMENT)
+        .await
+        .unwrap();
+    let after = pool(&path).await;
+    let kept: Vec<String> = sqlx::query_scalar("SELECT reason FROM notification")
+        .fetch_all(&after)
+        .await
+        .unwrap();
+    assert_eq!(kept, ["commented"]);
 }

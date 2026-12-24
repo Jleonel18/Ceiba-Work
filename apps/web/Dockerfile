@@ -37,7 +37,7 @@ RUN cd apps/web \
          [ -e "$script" ] || continue; \
          hashes="$hashes 'sha256-$(openssl dgst -sha256 -binary "$script" | base64 -w0)'"; \
        done \
-    && sed -e "s|__SCRIPT_HASHES__|${hashes# }|" -e "s|__API_ORIGIN__|${CEIBA_API_URL%/}|" \
+    && sed -e "s|__SCRIPT_HASHES__|${hashes# }|" -e "s|__API_ORIGIN__|${CEIBA_API_URL%/}|g" \
          nginx.conf > /nginx.conf \
     && grep -q "script-src 'self' 'wasm-unsafe-eval' 'sha256-" /nginx.conf
 

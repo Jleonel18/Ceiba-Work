@@ -628,6 +628,7 @@ dependencies = [
  "ceiba-projects",
  "ceiba-workflow",
  "cucumber",
+ "percent-encoding",
  "serde",
  "serde_json",
  "tokio",

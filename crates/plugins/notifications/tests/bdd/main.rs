@@ -338,6 +338,12 @@ async fn moves(world: &mut NotificationsWorld, actor: String, number: u32, to: S
     world.deliver(activity).await;
 }
 
+#[when(expr = "{string} adjunta un archivo a la tarea {int}")]
+async fn attaches(world: &mut NotificationsWorld, actor: String, number: u32) {
+    let activity = world.activity(&actor, number, What::Attached);
+    world.deliver(activity).await;
+}
+
 #[when(expr = "{string} comenta en la tarea {int} {string}")]
 async fn comments(world: &mut NotificationsWorld, actor: String, number: u32, text: String) {
     world.comment(&actor, number, &text).await;

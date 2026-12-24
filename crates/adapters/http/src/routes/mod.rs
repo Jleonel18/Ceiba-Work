@@ -11,6 +11,7 @@ mod access_tokens;
 mod account;
 mod accounts;
 mod ai;
+mod attachments;
 mod comments;
 mod email;
 mod github;
@@ -42,6 +43,7 @@ use axum::http::header::{CACHE_CONTROL, HeaderValue};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{any, delete, get, post, put};
+use ceiba_issues::domain::MAX_ATTACHMENT_BYTES;
 
 use crate::config::HttpConfig;
 use crate::error;
@@ -300,6 +302,16 @@ fn with_actor<P: EmailPorts>() -> Router<AppState<P>> {
         .route(
             "/organizations/{org}/projects/{project}/issues/{issue}/comments",
             get(comments::list::<P>).post(comments::add::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/issues/{issue}/attachments",
+            post(attachments::add::<P>)
+                .layer(DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES))
+                .get(attachments::list::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/issues/{issue}/attachments/{attachment}",
+            get(attachments::content::<P>).delete(attachments::remove::<P>),
         )
         .route(
             "/organizations/{org}/projects/{project}/workflow",

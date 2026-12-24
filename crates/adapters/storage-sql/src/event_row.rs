@@ -8,8 +8,8 @@ use ceiba_github::domain::{
 };
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_issues::domain::{
-    AccountId, CommentId, IssueEvent, IssueField, IssueId, IssueKey, IssueNumber, IssueTitle,
-    IssueType, OrganizationId, ProjectId, ProjectKey, Rank, StatusId,
+    AccountId, AttachmentId, CommentId, IssueEvent, IssueField, IssueId, IssueKey, IssueNumber,
+    IssueTitle, IssueType, OrganizationId, ProjectId, ProjectKey, Rank, StatusId,
 };
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_planning::domain::SprintEvent;
@@ -477,6 +477,33 @@ pub(crate) fn issue_event_row(event: &IssueEvent) -> EventRow {
             "project_id": project_id.as_id().to_string(),
             "issue_id": issue_id.as_id().to_string(),
             "comment_id": comment_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+        }),
+        IssueEvent::AttachmentAdded {
+            organization_id,
+            project_id,
+            issue_id,
+            attachment_id,
+            file_name,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        }
+        | IssueEvent::AttachmentRemoved {
+            organization_id,
+            project_id,
+            issue_id,
+            attachment_id,
+            file_name,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "project_id": project_id.as_id().to_string(),
+            "issue_id": issue_id.as_id().to_string(),
+            "attachment_id": attachment_id.as_id().to_string(),
+            "file_name": file_name,
             "account_id": account_id.as_id().to_string(),
         }),
         // Watching is a personal preference, identified without issue data.
@@ -975,6 +1002,26 @@ pub(crate) fn decode_issue_event(
             account_id,
             occurred_at,
         }),
+        "AttachmentAdded" => Ok(IssueEvent::AttachmentAdded {
+            event_id,
+            organization_id,
+            project_id,
+            issue_id,
+            attachment_id: AttachmentId::new(id(string("attachment_id")?, "attachment id")?),
+            file_name: string("file_name")?.to_owned(),
+            account_id,
+            occurred_at,
+        }),
+        "AttachmentRemoved" => Ok(IssueEvent::AttachmentRemoved {
+            event_id,
+            organization_id,
+            project_id,
+            issue_id,
+            attachment_id: AttachmentId::new(id(string("attachment_id")?, "attachment id")?),
+            file_name: string("file_name")?.to_owned(),
+            account_id,
+            occurred_at,
+        }),
         "IssueDeleted" => {
             let title = string("title")?;
             Ok(IssueEvent::IssueDeleted {
@@ -1044,8 +1091,9 @@ mod tests {
         #![allow(clippy::unwrap_used)]
 
         use ceiba_issues::domain::{
-            AccountId, CommentId, IssueEvent, IssueField, IssueId, IssueKey, IssueNumber,
-            IssueTitle, IssueType, OrganizationId, ProjectId, ProjectKey, Rank, StatusId,
+            AccountId, AttachmentId, CommentId, IssueEvent, IssueField, IssueId, IssueKey,
+            IssueNumber, IssueTitle, IssueType, OrganizationId, ProjectId, ProjectKey, Rank,
+            StatusId,
         };
         use ceiba_kernel::{Id, Timestamp};
 
@@ -1159,7 +1207,27 @@ mod tests {
                 account_id: AccountId::new(new_id()),
                 occurred_at: now(),
             };
-            for event in [transition, comment] {
+            let attached = IssueEvent::AttachmentAdded {
+                event_id: new_id(),
+                organization_id: OrganizationId::new(new_id()),
+                project_id: ProjectId::new(new_id()),
+                issue_id: IssueId::new(new_id()),
+                attachment_id: AttachmentId::new(new_id()),
+                file_name: "más \"notas\" 🌱.txt".to_owned(),
+                account_id: AccountId::new(new_id()),
+                occurred_at: now(),
+            };
+            let removed = IssueEvent::AttachmentRemoved {
+                event_id: new_id(),
+                organization_id: OrganizationId::new(new_id()),
+                project_id: ProjectId::new(new_id()),
+                issue_id: IssueId::new(new_id()),
+                attachment_id: AttachmentId::new(new_id()),
+                file_name: "a.txt".to_owned(),
+                account_id: AccountId::new(new_id()),
+                occurred_at: now(),
+            };
+            for event in [transition, comment, attached, removed] {
                 assert_eq!(round_trip(event.clone()), event);
             }
         }
