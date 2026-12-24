@@ -1,11 +1,12 @@
 //! The versions of a project (E7-1, D84): the list, the dialog that creates
-//! or edits one, and the confirmation of releasing one. The rows are those
-//! of the sprints (`sprints.rs`).
+//! or edits one, the confirmation of releasing one, and its release notes
+//! (E7-2, D85). The rows are those of the sprints (`sprints.rs`).
 
 use ceiba_ui::Msg;
-use ceiba_ui::gateway::{Version, VersionState};
+use ceiba_ui::gateway::{IssueType, Version, VersionState};
 use ceiba_ui::language::Language;
 use ceiba_ui::screens::account::Loadable;
+use ceiba_ui::screens::release_notes::{NotesView, ReleaseNotes};
 use ceiba_ui::screens::versions::{VersionField, VersionForm, VersionFormError, VersionNotice};
 use leptos::ev;
 use leptos::html;
@@ -117,6 +118,7 @@ pub fn VersionsTab() -> impl IntoView {
         </section>
         <VersionDialog/>
         <ReleaseDialog/>
+        <NotesDialog/>
     }
 }
 
@@ -130,6 +132,7 @@ fn VersionRow(
     let name = version.name.clone();
     let description = version.description.clone();
     let id = version.id.clone();
+    let notes_id = version.id.clone();
     let date = move || {
         let language: Language = store.with(|app| app.language());
         date_text(
@@ -154,20 +157,23 @@ fn VersionRow(
                 <p class="sprint-dates">{date}</p>
                 <span class="sprint-state">{state}</span>
             </div>
-            {move || (manages() && !released).then(|| {
-                let release_id = id.clone();
-                let edit_id = id.clone();
-                view! {
-                    <div class="sprint-actions">
+            <div class="sprint-actions">
+                {move || (manages() && !released).then(|| {
+                    let release_id = id.clone();
+                    let edit_id = id.clone();
+                    view! {
                         <button class="btn second" type="button" on:click=move |_| store.send(Msg::ReleaseVersionPressed(release_id.clone()))>
                             {move || store.texts().versions.release}
                         </button>
                         <button class="btn second" type="button" on:click=move |_| store.send(Msg::EditVersionPressed(edit_id.clone()))>
                             {move || store.texts().board.edit}
                         </button>
-                    </div>
-                }
-            })}
+                    }
+                })}
+                <button class="btn second" type="button" on:click=move |_| store.send(Msg::ReleaseNotesPressed(notes_id.clone()))>
+                    {move || store.texts().versions.notes}
+                </button>
+            </div>
         </li>
     }
 }
@@ -354,13 +360,169 @@ fn ReleaseDialog() -> impl IntoView {
     }
 }
 
+/// The heading of a group of the notes.
+fn group_name(issue_type: IssueType, texts: &Texts) -> &'static str {
+    let names = texts.versions.notes_groups;
+    match issue_type {
+        IssueType::Epic => names[0],
+        IssueType::Story => names[1],
+        IssueType::Task => names[2],
+        IssueType::Bug => names[3],
+        // Never in the notes: it goes with its parent (D84).
+        IssueType::Subtask => texts.board.issue_types[4],
+    }
+}
+
+/// How many issues a draft leaves out, if any.
+fn left_text(left: usize, texts: &VersionsTexts) -> Option<String> {
+    match left {
+        0 => None,
+        1 => Some(texts.notes_left_one.to_owned()),
+        left => Some(texts.notes_left.replace("{n}", &left.to_string())),
+    }
+}
+
+/// The release notes of a version, to read and to copy (E7-2, D85).
+#[component]
+fn NotesDialog() -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    // Drawn once while it is open, and its content again only when it
+    // changes: whoever is selecting the text keeps the selection.
+    let open = Memo::new(move |_| store.project(|page| page.release_notes().is_some()));
+    let notes = Memo::new(move |_| store.project(|page| page.release_notes()));
+    let released_on = move |notes: &ReleaseNotes| {
+        let language: Language = store.with(|app| app.language());
+        let at = notes.version.released_at.as_deref()?;
+        let date = time::local(at, language, false);
+        Some(format!("{} {date}", t().versions.released_on))
+    };
+    let markdown = move || match notes.get() {
+        Some(NotesView::Ready(notes)) if !notes.is_empty() => {
+            let project = store.project(|page| page.project().name.clone());
+            let texts = t();
+            let date = released_on(&notes);
+            Some(notes.markdown(
+                &project,
+                |issue_type| group_name(issue_type, texts),
+                date.as_deref(),
+            ))
+        }
+        _ => None,
+    };
+    let copied = move || {
+        let text = markdown()?;
+        store.project(|page| page.versions().notes_copied(&text))
+    };
+    let content = move || {
+        match notes.get() {
+        None => ().into_any(),
+        Some(NotesView::Loading) => view! {
+            <div class="tray loading" aria-busy="true">"…"</div>
+        }
+        .into_any(),
+        Some(NotesView::Failed) => view! {
+            <div class="failed">
+                <NoticeBox notice=move || t().unexpected dot="dot signal"/>
+                <button class="btn second" type="button" on:click=move |_| store.send(Msg::RetryReleaseNotesPressed)>
+                    {move || t().retry}
+                </button>
+            </div>
+        }
+        .into_any(),
+        Some(NotesView::Ready(notes)) => {
+            let empty = notes.is_empty();
+            let draft = notes.is_draft();
+            let left = if draft { notes.left } else { 0 };
+            let dated = notes.clone();
+            view! {
+                <h3 class="notes-name">{notes.version.name.clone()}</h3>
+                {move || match released_on(&dated) {
+                    Some(date) => view! { <p class="sprint-dates">{date}</p> }.into_any(),
+                    None => draft.then(|| view! {
+                        <p class="help">{move || t().versions.notes_draft}</p>
+                    }).into_any(),
+                }}
+                {move || left_text(left, &t().versions).map(|text| view! { <p class="help">{text}</p> })}
+                {notes.version.description.clone().map(|text| view! { <p class="version-about">{text}</p> })}
+                {empty.then(|| view! { <p>{move || t().versions.notes_empty}</p> })}
+                {notes.groups.into_iter().map(|group| {
+                    let issue_type = group.issue_type;
+                    view! {
+                        <section class="notes-group">
+                            <h4>{move || group_name(issue_type, t())}</h4>
+                            <ul>
+                                {group.issues.into_iter().map(|issue| view! {
+                                    <li><b>{issue.key}</b>" · "{issue.title}</li>
+                                }).collect_view()}
+                            </ul>
+                        </section>
+                    }
+                }).collect_view()}
+            }
+            .into_any()
+        }
+    }
+    };
+    move || {
+        open.get().then(|| view! {
+            <Modal title_id="notes-title" help_id="notes-help" close=Msg::ReleaseNotesClosed>
+                <div class="notes-dialog">
+                    <div class="dlg-head">
+                        <div>
+                            <h2 id="notes-title">{move || t().versions.notes_title}</h2>
+                            <p id="notes-help">{move || store.project(|page| page.project().name.clone())}</p>
+                        </div>
+                        <CloseButton close=Msg::ReleaseNotesClosed/>
+                    </div>
+                    <div class="dlg-body notes">
+                        {content}
+                        {move || (copied() == Some(false)).then(|| view! {
+                            <NoticeBox notice=move || t().versions.notes_not_copied dot="dot signal"/>
+                        })}
+                    </div>
+                    <div class="dlg-foot">
+                        <span class="sr-only" role="status">
+                            {move || (copied() == Some(true)).then(|| t().versions.notes_copied)}
+                        </span>
+                        <button class="btn go" type="button" disabled=move || markdown().is_none()
+                            on:click=move |_| if let Some(text) = markdown() {
+                                store.send(Msg::CopyReleaseNotesPressed(text));
+                            }>
+                            {move || if copied() == Some(true) {
+                                t().versions.notes_copied
+                            } else {
+                                t().versions.notes_copy
+                            }}
+                        </button>
+                    </div>
+                </div>
+            </Modal>
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use ceiba_ui::gateway::{Version, VersionState};
     use ceiba_ui::language::Language;
 
-    use super::date_text;
+    use super::{date_text, left_text};
     use crate::texts;
+
+    #[test]
+    fn a_draft_says_how_many_issues_are_left_out() {
+        let texts = &texts::of(Language::Spanish).versions;
+        assert_eq!(left_text(0, texts), None);
+        assert_eq!(
+            left_text(1, texts).as_deref(),
+            Some("Falta 1 tarea por terminar; no sale en las notas.")
+        );
+        assert_eq!(
+            left_text(3, texts).as_deref(),
+            Some("Faltan 3 tareas por terminar; no salen en las notas.")
+        );
+    }
 
     #[test]
     fn a_row_says_when_it_was_released_or_is_expected() {

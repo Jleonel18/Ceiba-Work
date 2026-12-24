@@ -165,7 +165,7 @@ async function quiet(page) {
   await quiet(page);
   check(same(await names(), ['1.1', '1.0']), `the released one goes last: ${await names()}`);
   const last = rows.last();
-  check(/Publicada el/.test(await last.innerText()) && await last.getByRole('button').count() === 0, 'it says when it was released, and nothing changes it');
+  check(/Publicada el/.test(await last.innerText()) && same(await last.getByRole('button').allInnerTexts(), ['Notas']), 'it says when it was released, and only its notes are left to open');
   await page.screenshot({ path: `${OUT}/versions-released.png`, fullPage: true });
 
   // The reaction of issues, through the delivery of the server.

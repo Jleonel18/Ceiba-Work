@@ -993,6 +993,19 @@ pub struct VersionsTexts {
     pub already_released: Notice,
     pub destination_not_unreleased: Notice,
     pub unreachable: Notice,
+    /// The release notes (E7-2, D85).
+    pub notes: &'static str,
+    pub notes_title: &'static str,
+    pub notes_draft: &'static str,
+    /// How many issues are left out of a draft; the number goes in `{n}`.
+    pub notes_left_one: &'static str,
+    pub notes_left: &'static str,
+    pub notes_empty: &'static str,
+    /// Epics, stories, tasks and bugs.
+    pub notes_groups: [&'static str; 4],
+    pub notes_copy: &'static str,
+    pub notes_copied: &'static str,
+    pub notes_not_copied: Notice,
 }
 
 /// The words of the backlog view of a project (E6-4, D57). The notices
@@ -2477,6 +2490,19 @@ static SPANISH: Texts = Texts {
             title: "No sabemos si se guardó.",
             detail: "Volvimos a cargar la lista.",
         },
+        notes: "Notas",
+        notes_title: "Notas de la versión",
+        notes_draft: "Borrador: cambia con las tareas hasta que se publique.",
+        notes_left_one: "Falta 1 tarea por terminar; no sale en las notas.",
+        notes_left: "Faltan {n} tareas por terminar; no salen en las notas.",
+        notes_empty: "Aún no hay tareas terminadas en esta versión.",
+        notes_groups: ["Épicas", "Historias", "Tareas", "Errores"],
+        notes_copy: "Copiar en Markdown",
+        notes_copied: "Copiado",
+        notes_not_copied: Notice {
+            title: "No se pudo copiar.",
+            detail: "El navegador no lo permite. Selecciona el texto y cópialo a mano.",
+        },
     },
     timeline: TimelineTexts {
         tab: "Cronograma",
@@ -3796,6 +3822,19 @@ static ENGLISH: Texts = Texts {
         unreachable: Notice {
             title: "We don't know whether it was saved.",
             detail: "We reloaded the list.",
+        },
+        notes: "Notes",
+        notes_title: "Release notes",
+        notes_draft: "Draft: it changes with the issues until the release.",
+        notes_left_one: "1 issue isn't finished yet, so it's not in the notes.",
+        notes_left: "{n} issues aren't finished yet, so they're not in the notes.",
+        notes_empty: "There are no finished issues in this version yet.",
+        notes_groups: ["Epics", "Stories", "Tasks", "Bugs"],
+        notes_copy: "Copy as Markdown",
+        notes_copied: "Copied",
+        notes_not_copied: Notice {
+            title: "It couldn't be copied.",
+            detail: "The browser doesn't allow it. Select the text and copy it by hand.",
         },
     },
     timeline: TimelineTexts {

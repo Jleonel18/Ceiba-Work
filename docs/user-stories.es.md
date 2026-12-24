@@ -43,7 +43,7 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S14 · Empezar con lo que pide el trabajo**: E2-7 (hecha, D83): las plantillas Kanban y seguimiento de errores, además de Scrum.
 
-**S15 · Lo que entrega cada versión**: E7-1 (hecha, D84): las versiones de un proyecto, la de cada tarea y su publicación.
+**S15 · Lo que entrega cada versión**: E7-1 (hecha, D84): las versiones de un proyecto, la de cada tarea y su publicación. Y E7-2 (hecha, D85): las notas de cada versión, que salen de sus tareas.
 
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
@@ -126,7 +126,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | ID   | Sprint | Historia                                                                   | Hecha |
 | ---- | ------ | -------------------------------------------------------------------------- | ----- |
 | E7-1 | S15      | Como **miembro**, quiero crear, editar y publicar versiones, y decir en cada tarea a qué versión pertenece.               | ✅   |
-| E7-2 | —      | Como **miembro**, quiero que las notas de versión se generen solas.        |       |
+| E7-2 | S15      | Como **miembro**, quiero que las notas de versión se generen solas.        | ✅   |
 | E7-3 | S11    | Como **miembro**, quiero ver las épicas en una hoja de ruta con su avance. | ✅    |
 
 ### E8 · Búsqueda, listas y datos en bloque
