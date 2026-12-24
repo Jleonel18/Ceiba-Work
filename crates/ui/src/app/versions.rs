@@ -4,7 +4,10 @@
 use super::{App, Command, Screen, Ticket};
 use crate::gateway::{Failure, GatewayError, ProjectId, Version, VersionDraft, VersionState};
 use crate::screens::account::Loadable;
+use crate::screens::board::BoardNotice;
+use crate::screens::organization::CopyTarget;
 use crate::screens::project::ProjectView;
+use crate::screens::release_notes::{NotesView, OpenNotes};
 use crate::screens::versions::{
     VersionForm, VersionFormError, VersionNotice, VersionReleasing, Versions,
 };
@@ -20,7 +23,7 @@ impl App {
         self.project_page_mut()
             .filter(|page| page.manages_planning())
             .map(|page| &mut page.versions)
-            .filter(|versions| versions.form.is_none() && versions.releasing.is_none())
+            .filter(|versions| !versions.has_dialog())
     }
 
     pub(super) fn load_versions(&mut self) -> Vec<Command> {
@@ -226,6 +229,80 @@ impl App {
             form.notice = Some(notice);
         }
         self.load_versions()
+    }
+
+    // Release notes (E7-2, D85)
+
+    /// Opens the notes of a version, for whoever sees it, and reads its
+    /// issues again.
+    pub(super) fn open_release_notes(&mut self, id: &str) -> Vec<Command> {
+        let Some(versions) = self.versions_mut() else {
+            return Vec::new();
+        };
+        if versions.has_dialog() || versions.find(id).is_none() {
+            return Vec::new();
+        }
+        versions.notice = None;
+        versions.notes = Some(OpenNotes {
+            version: id.to_owned(),
+            copied: None,
+        });
+        self.read_for_notes()
+    }
+
+    /// Reads what the notes are made of: the workflow and the issues.
+    pub(super) fn read_for_notes(&mut self) -> Vec<Command> {
+        let Some(board) = self
+            .project_page_mut()
+            .filter(|page| page.versions.notes.is_some())
+            .map(|page| &mut page.board)
+        else {
+            return Vec::new();
+        };
+        // A board that gave up waiting for its workflow (D39) tries again.
+        if board.notice == Some(BoardNotice::Preparing { gave_up: true }) {
+            board.attempts = 0;
+            board.notice = Some(BoardNotice::Preparing { gave_up: false });
+        }
+        // A read now could bring back what a change on its way changes
+        // (D42), which answers with the workflow.
+        let mut commands = if board.is_busy() {
+            Vec::new()
+        } else {
+            self.load_workflow()
+        };
+        commands.extend(self.load_issues());
+        commands
+    }
+
+    pub(super) fn close_release_notes(&mut self) -> Vec<Command> {
+        if let Some(versions) = self.versions_mut() {
+            versions.notes = None;
+        }
+        Vec::new()
+    }
+
+    /// Copies the notes as the page wrote them, unless they are empty.
+    pub(super) fn copy_release_notes(&mut self, text: String) -> Vec<Command> {
+        let ready = self
+            .project_page_mut()
+            .and_then(|page| page.release_notes())
+            .is_some_and(|view| matches!(view, NotesView::Ready(notes) if !notes.is_empty()));
+        if ready {
+            vec![Command::Copy(CopyTarget::ReleaseNotes, text)]
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub(super) fn release_notes_copied(&mut self, text: String, reached: bool) -> Vec<Command> {
+        if let Some(notes) = self
+            .versions_mut()
+            .and_then(|versions| versions.notes.as_mut())
+        {
+            notes.copied = Some((text, reached));
+        }
+        Vec::new()
     }
 
     // Releasing

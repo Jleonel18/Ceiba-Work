@@ -16,6 +16,7 @@ pub mod plugins;
 pub mod project;
 pub mod project_plugins;
 pub mod projects;
+pub mod release_notes;
 pub mod sprints;
 pub mod timeline;
 pub mod versions;

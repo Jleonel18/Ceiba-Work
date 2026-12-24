@@ -4,6 +4,7 @@
 use crate::app::Ticket;
 use crate::gateway::{Failure, Version, VersionState};
 use crate::screens::account::Loadable;
+use crate::screens::release_notes::OpenNotes;
 
 /// What is wrong in the dialog of a version, shown beside its field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,6 +201,8 @@ pub struct Versions {
     pub(crate) loading: Option<Ticket>,
     pub(crate) form: Option<VersionForm>,
     pub(crate) releasing: Option<VersionReleasing>,
+    /// The release notes on screen (E7-2, D85).
+    pub(crate) notes: Option<OpenNotes>,
     pub(crate) notice: Option<VersionNotice>,
 }
 
@@ -210,6 +213,7 @@ impl Default for Versions {
             loading: None,
             form: None,
             releasing: None,
+            notes: None,
             notice: None,
         }
     }
@@ -242,6 +246,22 @@ impl Versions {
     /// The version with that identifier, if the list read has it.
     pub fn find(&self, id: &str) -> Option<&Version> {
         self.list.loaded()?.iter().find(|version| version.id == id)
+    }
+
+    /// Whether a dialog is open over the list.
+    pub(crate) fn has_dialog(&self) -> bool {
+        self.form.is_some() || self.releasing.is_some() || self.notes.is_some()
+    }
+
+    /// Whether this text of the notes reached the clipboard (E7-2), once
+    /// it was copied; none if these notes were not.
+    pub fn notes_copied(&self, text: &str) -> Option<bool> {
+        self.notes
+            .as_ref()?
+            .copied
+            .as_ref()
+            .filter(|(copied, _)| copied == text)
+            .map(|(_, reached)| *reached)
     }
 
     /// Where the open issues of the version being released may go.

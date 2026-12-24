@@ -304,6 +304,8 @@ pub struct FakeServer {
     /// The move of the issues of a closed sprint still to happen: the
     /// project key, the sprint and where they go.
     pub pending_release: RefCell<Option<(String, String, Option<String>)>>,
+    /// The open issues of a version released are not moved yet (E7-2).
+    pub versions_move_late: Cell<bool>,
     /// Every change of a workflow asked for, refused or not (E5-1).
     pub workflow_changes: RefCell<Vec<WorkflowChange>>,
     /// The statuses that have issues: removing one brings it back to the
@@ -1755,6 +1757,9 @@ impl Gateway for FakeServer {
             {
                 return Err(Self::code("destination_not_unreleased"));
             }
+            if self.versions_move_late.get() {
+                return Ok(mark_released(found, version));
+            }
             Ok(release_version(found, version, move_to))
         })?;
         self.answer(Call::ReleaseVersion)?;
@@ -2836,10 +2841,15 @@ impl Storage for MemoryStorage {
 #[derive(Debug, Default)]
 pub struct MemoryClipboard {
     pub text: RefCell<Option<String>>,
+    /// The browser does not let the page copy (E7-2).
+    pub refuses: Cell<bool>,
 }
 
 impl Clipboard for MemoryClipboard {
     async fn copy(&self, text: &str) -> bool {
+        if self.refuses.get() {
+            return false;
+        }
         *self.text.borrow_mut() = Some(text.to_owned());
         true
     }
@@ -3075,6 +3085,11 @@ pub fn release_version(found: &mut FakeProject, version: &str, move_to: Option<&
             issue.revision += 1;
         }
     }
+    mark_released(found, version)
+}
+
+/// Releases a version whose open issues are still where they were.
+fn mark_released(found: &mut FakeProject, version: &str) -> Version {
     let stored = found
         .versions
         .iter_mut()

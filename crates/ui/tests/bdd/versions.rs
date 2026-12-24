@@ -11,7 +11,7 @@ use crate::support::release_version;
 
 const KEY: &str = "PC";
 
-fn page(world: &UiWorld) -> &ProjectPage {
+pub(crate) fn page(world: &UiWorld) -> &ProjectPage {
     match world.app().screen() {
         Screen::Project(ProjectView::Loaded(page)) => page,
         other => panic!("expected an open project, got {other:?}"),
@@ -31,7 +31,7 @@ fn stored(world: &UiWorld, name: &str) -> Version {
 }
 
 /// The version with that name, as the tab shows it.
-fn shown<'a>(world: &'a UiWorld, name: &str) -> &'a Version {
+pub(crate) fn shown<'a>(world: &'a UiWorld, name: &str) -> &'a Version {
     page(world)
         .versions()
         .in_order()
@@ -124,7 +124,7 @@ fn has_issue(world: &mut UiWorld, key: String, title: String) {
 
 #[given(expr = "que abre la pestaña «Versiones» del proyecto {string}")]
 #[when(expr = "abre la pestaña «Versiones» del proyecto {string}")]
-async fn opens_tab(world: &mut UiWorld, key: String) {
+pub(crate) async fn opens_tab(world: &mut UiWorld, key: String) {
     world.go(Route::Projects).await;
     let id = world
         .server

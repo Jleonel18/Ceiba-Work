@@ -837,6 +837,19 @@ impl Board {
         self.issues == Loadable::Failed && self.issues_loading.is_none()
     }
 
+    /// Whether the issues of the project were read.
+    pub(crate) fn has_issues_read(&self) -> bool {
+        self.issues.loaded().is_some()
+    }
+
+    /// Whether the workflow or the issues could not be read, and nothing is
+    /// reading them again.
+    pub(crate) fn gave_up_reading(&self) -> bool {
+        (self.workflow == Loadable::Failed && self.loading.is_none())
+            || self.notice == Some(BoardNotice::Preparing { gave_up: true })
+            || self.issues_failed()
+    }
+
     /// The issues a new one of `issue_type` may hang from (D40, D44). A
     /// subtask is where its parent is (D55), so one in a closed sprint is
     /// not offered: the subtask would never be seen on the board (D58).

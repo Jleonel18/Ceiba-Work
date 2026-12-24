@@ -52,10 +52,11 @@ Característica: Las notas de versión se generan solas
     Entonces las notas son un borrador con 1 tarea sin terminar
 
   Escenario: Al terminar una tarea, sale en las notas al volver a abrirlas
-    Dado que abre las notas de la versión "1.0" del proyecto "PC"
+    Dado que abre la pestaña «Versiones» del proyecto "PC"
+    Y que abre las notas de la versión "1.0"
     Y que cierra las notas
     Y que otra persona deja la tarea "PC-5" del proyecto "PC" en "Hecho"
-    Cuando abre las notas de la versión "1.0" del proyecto "PC"
+    Cuando abre las notas de la versión "1.0"
     Entonces las notas incluyen "PC-5"
     Y las notas son un borrador con 0 tareas sin terminar
 

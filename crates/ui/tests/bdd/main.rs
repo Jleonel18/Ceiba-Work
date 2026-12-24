@@ -24,6 +24,7 @@ mod local;
 mod notifications;
 mod plugins;
 mod project_plugins;
+mod release_notes;
 mod screens;
 mod sprint_issues;
 mod sprints;

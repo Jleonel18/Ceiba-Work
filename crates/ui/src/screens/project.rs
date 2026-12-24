@@ -16,6 +16,7 @@ use crate::screens::create::{KeyError, NameError};
 use crate::screens::github::GitHubTab;
 use crate::screens::organization::CopyTarget;
 use crate::screens::project_plugins::ProjectPluginsTab;
+use crate::screens::release_notes::{NotesView, ReleaseNotes};
 use crate::screens::sprints::{
     SprintCloseConfirmation, SprintForm, SprintStartConfirmation, SprintStartNotice,
 };
@@ -396,6 +397,26 @@ impl ProjectPage {
     /// The versions (E7-1, D84).
     pub fn versions(&self) -> &Versions {
         &self.versions
+    }
+
+    /// The release notes open (E7-2, D85), with the issues read last.
+    pub fn release_notes(&self) -> Option<NotesView> {
+        let open = self.versions.notes.as_ref()?;
+        let version = self.versions.find(&open.version)?;
+        let board = &self.board;
+        if board.gave_up_reading() {
+            return Some(NotesView::Failed);
+        }
+        if board.workflow().loaded().is_none() || !board.has_issues_read() {
+            return Some(NotesView::Loading);
+        }
+        let moving = board
+            .released
+            .as_ref()
+            .is_some_and(|(left, _)| *left == version.id);
+        Some(NotesView::Ready(Box::new(ReleaseNotes::of(
+            version, board, moving,
+        ))))
     }
 
     /// The versions an issue may go to (E7-1, D84): the unreleased ones,

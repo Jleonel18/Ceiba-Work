@@ -525,6 +525,12 @@ pub enum Msg {
     ReleaseConfirmed,
     ReleaseCancelled,
     VersionReleased(Ticket, Result<Version, GatewayError>),
+    /// «Notas» on a version (E7-2, D85).
+    ReleaseNotesPressed(String),
+    RetryReleaseNotesPressed,
+    /// The notes on screen, as Markdown in the language of the page.
+    CopyReleaseNotesPressed(String),
+    ReleaseNotesClosed,
     // The sprints of a project (E6-1).
     RetrySprintsPressed,
     NewSprintPressed,
@@ -1088,6 +1094,9 @@ impl App {
             Msg::ResetCodeIssued(ticket, answer) => self.reset_code_issued(ticket, answer),
             Msg::TeamCodeRegenerated(ticket, answer) => self.team_code_regenerated(ticket, answer),
             Msg::CopyPressed(target) => self.copy(target),
+            Msg::Copied(CopyTarget::ReleaseNotes, text, copied) => {
+                self.release_notes_copied(text, copied)
+            }
             Msg::Copied(target, text, copied) => {
                 // Only if the code copied is still the one on screen: a code
                 // regenerated meanwhile was not copied.
@@ -1406,6 +1415,10 @@ impl App {
             Msg::ReleaseConfirmed => self.release_version(),
             Msg::ReleaseCancelled => self.cancel_release_version(),
             Msg::VersionReleased(ticket, answer) => self.version_released(ticket, answer),
+            Msg::ReleaseNotesPressed(version) => self.open_release_notes(&version),
+            Msg::RetryReleaseNotesPressed => self.read_for_notes(),
+            Msg::CopyReleaseNotesPressed(text) => self.copy_release_notes(text),
+            Msg::ReleaseNotesClosed => self.close_release_notes(),
             Msg::RetrySprintsPressed => self.load_sprints(),
             Msg::NewSprintPressed => self.open_new_sprint(),
             Msg::EditSprintPressed(sprint) => self.open_edit_sprint(&sprint),
