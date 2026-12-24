@@ -3,17 +3,20 @@
 
 use ceiba_identity::application::ports::AccountRepository;
 use ceiba_identity::domain::AccountId as IdentityAccountId;
-use ceiba_issues::application::ports::{EventPublisher, IssueRepository};
+use ceiba_issues::application::ports::{
+    EventPublisher, IssueRepository, PlanningVersion, StorageError as IssuesStorageError,
+    VersionInPlanning,
+};
 use ceiba_issues::application::{
     AddComment, AddCommentCommand, AddCommentError, CreateIssue, CreateIssueCommand,
     CreateIssueError, EditIssue, EditIssueCommand, EditIssueError, KeyedIssue, ListIssueComments,
     ListIssueCommentsError, ListIssues, ListIssuesError, SprintChoice, TransitionIssue,
-    TransitionIssueCommand, TransitionIssueError,
+    TransitionIssueCommand, TransitionIssueError, VersionChoice,
 };
 use ceiba_issues::domain::{
     AccountId as IssuesAccountId, CommentViolation, DateViolation, IssueId, IssueType,
     IssueViolation, LabelViolation, OrganizationId as IssuesOrganizationId, Placement, Priority,
-    ProjectId as IssuesProjectId, SprintId, StatusId, TitleViolation,
+    ProjectId as IssuesProjectId, SprintId, StatusId, TitleViolation, VersionId,
 };
 use ceiba_kernel::{Clock, Id, IdGenerator};
 use ceiba_mcp::application::ports::{Core, CoreError, StorageError};
@@ -49,6 +52,20 @@ use crate::{
     PlanningSprints, ProjectsIssueAccess, ProjectsPlanningAccess, ProjectsWorkflowAccess,
     WorkflowInitialStatus, WorkflowStatuses,
 };
+
+/// The versions, as an edit of the tools asks them: never, because it keeps
+/// the version the issue has (D84).
+struct KeptVersion;
+
+impl PlanningVersion for KeptVersion {
+    async fn find(
+        &self,
+        _project: IssuesProjectId,
+        _version: VersionId,
+    ) -> Result<VersionInPlanning, IssuesStorageError> {
+        Ok(VersionInPlanning::Missing)
+    }
+}
 
 /// The plugin's [`Core`], over the use cases of identity, projects,
 /// workflow, planning, issues and plugins.
@@ -172,6 +189,10 @@ fn broken(violation: &IssueViolation) -> CoreError {
             "A subtask does not go in a sprint: it goes with its parent."
         }
         IssueViolation::SprintNotFound => "The sprint is not of this project.",
+        IssueViolation::SubtaskWithVersion => {
+            "A subtask does not go in a version: it goes with its parent."
+        }
+        IssueViolation::VersionNotFound => "The version is not of this project.",
         IssueViolation::BlockedByItself => "An issue does not block itself.",
         IssueViolation::BlockerNotFound => "An issue in blocked_by is not of this project.",
         IssueViolation::TooManyBlockers => "Too many issues block it.",
@@ -458,6 +479,7 @@ where
             &self.issues,
             &self.issue_access,
             &self.issue_sprints,
+            &KeptVersion,
             &self.events,
             &self.clock,
             &self.ids,
@@ -479,6 +501,8 @@ where
                 start_date: issue.start_date,
                 due_date: issue.due_date,
                 sprint: SprintChoice::of(issue.sprint.map(SprintId::new)),
+                // The tools do not know the versions yet (D84).
+                version: VersionChoice::Keep,
                 blocked_by: Some(issue.blocked_by.into_iter().map(IssueId::new).collect()),
             },
         )
@@ -506,6 +530,7 @@ where
             EditIssueError::Violation(violation) => broken(&violation),
             EditIssueError::ChangedMeanwhile => refused(CHANGED),
             EditIssueError::SprintClosed => refused("That sprint is closed."),
+            EditIssueError::VersionReleased => refused("That version is released."),
             EditIssueError::Storage(error) => failed(error.message),
         })
     }

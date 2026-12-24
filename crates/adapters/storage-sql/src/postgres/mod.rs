@@ -18,6 +18,7 @@ mod plugins;
 mod project;
 mod session;
 mod sprint;
+mod version;
 mod workflow;
 mod write_budget;
 
@@ -49,6 +50,7 @@ pub use plugins::PostgresPluginChoiceRepository;
 pub use project::PostgresProjectRepository;
 pub use session::PostgresSessionRepository;
 pub use sprint::PostgresSprintRepository;
+pub use version::PostgresVersionRepository;
 pub use workflow::PostgresWorkflowRepository;
 pub use write_budget::PostgresWriteBudget;
 
@@ -178,6 +180,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
     (
         45,
         include_str!("../../rollbacks/postgres/0045_project_template.sql"),
+    ),
+    (
+        46,
+        include_str!("../../rollbacks/postgres/0046_versions.sql"),
     ),
 ];
 
@@ -410,6 +416,11 @@ impl PostgresStorage {
 
     pub fn sessions(&self) -> PostgresSessionRepository {
         PostgresSessionRepository::new(self.pool.clone())
+    }
+
+    /// The versions of each project and their events (E7-1).
+    pub fn versions(&self) -> PostgresVersionRepository {
+        PostgresVersionRepository::new(self.pool.clone())
     }
 
     /// The sprints of each project and their events (E6-1).

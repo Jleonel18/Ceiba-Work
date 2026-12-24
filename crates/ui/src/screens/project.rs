@@ -7,7 +7,7 @@
 use crate::app::Ticket;
 use crate::gateway::{
     AccountId, BoardIssue, Failure, GitHubRepository, IssueId, OpenedProject, ProjectEdit,
-    ProjectId, ProjectRole, Sprint, SprintState,
+    ProjectId, ProjectRole, Sprint, SprintState, Version,
 };
 use crate::screens::account::Loadable;
 use crate::screens::ai::AiTab;
@@ -16,10 +16,12 @@ use crate::screens::create::{KeyError, NameError};
 use crate::screens::github::GitHubTab;
 use crate::screens::organization::CopyTarget;
 use crate::screens::project_plugins::ProjectPluginsTab;
+use crate::screens::release_notes::{NotesView, ReleaseNotes};
 use crate::screens::sprints::{
     SprintCloseConfirmation, SprintForm, SprintStartConfirmation, SprintStartNotice,
 };
 use crate::screens::timeline::{Day, Plan, Timeline, TimelineLink, TimelineRow};
+use crate::screens::versions::Versions;
 
 /// A section of the backlog view (E6-4, D57): a sprint, active or planned,
 /// or the backlog, with its rows in order.
@@ -217,6 +219,8 @@ pub enum ProjectTab {
     /// The issues in time (E7-3, D77).
     Timeline,
     Sprints,
+    /// Its versions (E7-1, D84).
+    Versions,
     Members,
     /// Its repositories of GitHub (E12-1), only for its admins.
     GitHub,
@@ -238,6 +242,8 @@ pub struct ProjectPage {
     /// The confirmation of closing the active sprint (E6-3, D56).
     pub(crate) sprint_close: Option<SprintCloseConfirmation>,
     pub(crate) sprint_notice: Option<SprintStartNotice>,
+    /// The versions (E7-1, D84).
+    pub(crate) versions: Versions,
     pub(crate) members: Loadable<Vec<ProjectMember>>,
     pub(crate) loading: Option<Ticket>,
     /// The active people of the organization not in the project.
@@ -272,6 +278,7 @@ impl ProjectPage {
             sprint_start: None,
             sprint_close: None,
             sprint_notice: None,
+            versions: Versions::default(),
             members: Loadable::Loading,
             loading: None,
             candidates: Vec::new(),
@@ -385,6 +392,43 @@ impl ProjectPage {
                 }),
             _ => SprintLabel::Unknown,
         }
+    }
+
+    /// The versions (E7-1, D84).
+    pub fn versions(&self) -> &Versions {
+        &self.versions
+    }
+
+    /// The release notes open (E7-2, D85), with the issues read last.
+    pub fn release_notes(&self) -> Option<NotesView> {
+        let open = self.versions.notes.as_ref()?;
+        let version = self.versions.find(&open.version)?;
+        let board = &self.board;
+        if board.gave_up_reading() {
+            return Some(NotesView::Failed);
+        }
+        if board.workflow().loaded().is_none() || !board.has_issues_read() {
+            return Some(NotesView::Loading);
+        }
+        let moving = board
+            .released
+            .as_ref()
+            .is_some_and(|(left, _)| *left == version.id);
+        Some(NotesView::Ready(Box::new(ReleaseNotes::of(
+            version, board, moving,
+        ))))
+    }
+
+    /// The versions an issue may go to (E7-1, D84): the unreleased ones,
+    /// and the one it has, which it keeps even once released.
+    pub fn version_options(&self, issue: &BoardIssue) -> Vec<&Version> {
+        let mut options = self.versions.unreleased();
+        if let Some(kept) = issue.version.as_deref()
+            && !options.iter().any(|version| version.id == kept)
+        {
+            options.extend(self.versions.find(kept));
+        }
+        options
     }
 
     pub fn sprints(&self) -> &Loadable<Vec<Sprint>> {

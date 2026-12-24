@@ -17,6 +17,7 @@ mod plugins;
 mod project_plugins;
 mod sprints;
 mod timeline;
+mod versions;
 
 use crate::gateway::{
     AccessLevel, AccessTokens, AccountId, AiReply, AiTurn, BoardIssue, EmailSettings, Failure,
@@ -27,7 +28,7 @@ use crate::gateway::{
     OrganizationPlugins, Placement, PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit,
     ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectSummary,
     ProjectTemplate, RequestId, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit,
-    StatusGroup, StatusId, Workflow, WorkflowChange, WorkspaceUse,
+    StatusGroup, StatusId, Version, VersionDraft, Workflow, WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -43,6 +44,7 @@ use crate::screens::project::{ProjectDialog, ProjectPage, ProjectView};
 use crate::screens::projects::{Dialog, ListStatus, ProjectList, RoleFilter};
 use crate::screens::sprints::SprintFormError;
 use crate::screens::timeline::{Day, Zoom};
+use crate::screens::versions::VersionFormError;
 
 /// Where the person asked to go: what the address bar says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +63,8 @@ pub enum Route {
     ProjectMembers(ProjectId),
     /// A project, on its sprints (E6-1).
     ProjectSprints(ProjectId),
+    /// A project, on its versions (E7-1, D84).
+    ProjectVersions(ProjectId),
     /// A project, on its backlog view (E6-4, D57).
     ProjectBacklog(ProjectId),
     /// A project, on its timeline (E7-3, D77).
@@ -97,6 +101,7 @@ impl Route {
         if let Self::Project(id)
         | Self::ProjectMembers(id)
         | Self::ProjectSprints(id)
+        | Self::ProjectVersions(id)
         | Self::ProjectBacklog(id)
         | Self::ProjectTimeline(id)
         | Self::ProjectGitHub(id)
@@ -264,6 +269,8 @@ pub enum Msg {
     IssueDueDateTyped(String),
     /// The sprint chosen in the edit form (E6-2, D55); none is the backlog.
     IssueSprintChosen(Option<String>),
+    /// The version chosen in the edit form (E7-1, D84), or none.
+    IssueVersionChosen(Option<String>),
     /// An issue added to the ones that must be done before (E4-9, D78).
     IssueBlockerAdded(IssueId),
     IssueBlockerRemoved(IssueId),
@@ -497,6 +504,33 @@ pub enum Msg {
     SprintCloseConfirmed,
     SprintCloseCancelled,
     SprintClosed(Ticket, Result<Sprint, GatewayError>),
+    // The versions of a project (E7-1, D84).
+    RetryVersionsPressed,
+    NewVersionPressed,
+    EditVersionPressed(String),
+    VersionNameTyped(String),
+    VersionDescriptionTyped(String),
+    VersionDateTyped(String),
+    /// The browser holds a date it could not read: nothing is sent.
+    VersionDateUnreadable,
+    VersionSubmitted,
+    VersionDialogClosed,
+    VersionsLoaded(Ticket, Result<Vec<Version>, GatewayError>),
+    /// A version created or edited.
+    VersionSaved(Ticket, Result<Version, GatewayError>),
+    /// «Publicar» on a version, where its open issues go, and the
+    /// confirmation.
+    ReleaseVersionPressed(String),
+    ReleaseDestinationChosen(Option<String>),
+    ReleaseConfirmed,
+    ReleaseCancelled,
+    VersionReleased(Ticket, Result<Version, GatewayError>),
+    /// «Notas» on a version (E7-2, D85).
+    ReleaseNotesPressed(String),
+    RetryReleaseNotesPressed,
+    /// The notes on screen, as Markdown in the language of the page.
+    CopyReleaseNotesPressed(String),
+    ReleaseNotesClosed,
     // The sprints of a project (E6-1).
     RetrySprintsPressed,
     NewSprintPressed,
@@ -616,6 +650,19 @@ pub enum Command {
     LoadWorkflow(Ticket, OrganizationId, ProjectId),
     ChangeWorkflow(Ticket, OrganizationId, ProjectId, WorkflowChange),
     LoadIssues(Ticket, OrganizationId, ProjectId),
+    LoadVersions(Ticket, OrganizationId, ProjectId),
+    CreateVersion(Ticket, OrganizationId, ProjectId, VersionDraft),
+    /// The version, the revision it is edited from, and what it becomes.
+    EditVersion(Ticket, OrganizationId, ProjectId, String, u64, VersionDraft),
+    /// The version, its revision, and where its open issues go (D84).
+    ReleaseVersion(
+        Ticket,
+        OrganizationId,
+        ProjectId,
+        String,
+        u64,
+        Option<String>,
+    ),
     LoadSprints(Ticket, OrganizationId, ProjectId),
     CreateSprint(Ticket, OrganizationId, ProjectId, NewSprint),
     EditSprint(Ticket, OrganizationId, ProjectId, String, SprintEdit),
@@ -766,6 +813,9 @@ pub struct App {
     sent_sprints: Vec<(Ticket, ProjectId)>,
     /// The sprints sent to be started, with their project (E6-2).
     sent_sprint_starts: Vec<(Ticket, ProjectId)>,
+    /// The versions created, edited or released on their way, and their
+    /// project (E7-1).
+    sent_versions: Vec<(Ticket, ProjectId)>,
     /// The closes of a sprint on their way, and their project (E6-3).
     sent_sprint_closes: Vec<(Ticket, ProjectId)>,
     bell: Bell,
@@ -813,6 +863,7 @@ impl App {
             sent_sprints: Vec::new(),
             sent_sprint_starts: Vec::new(),
             sent_sprint_closes: Vec::new(),
+            sent_versions: Vec::new(),
             bell: Bell::default(),
             issue_to_open: None,
         };
@@ -1043,6 +1094,9 @@ impl App {
             Msg::ResetCodeIssued(ticket, answer) => self.reset_code_issued(ticket, answer),
             Msg::TeamCodeRegenerated(ticket, answer) => self.team_code_regenerated(ticket, answer),
             Msg::CopyPressed(target) => self.copy(target),
+            Msg::Copied(CopyTarget::ReleaseNotes, text, copied) => {
+                self.release_notes_copied(text, copied)
+            }
             Msg::Copied(target, text, copied) => {
                 // Only if the code copied is still the one on screen: a code
                 // regenerated meanwhile was not copied.
@@ -1237,6 +1291,10 @@ impl App {
                 form.sprint = sprint;
                 form.error = None;
             }),
+            Msg::IssueVersionChosen(version) => self.edit_issue_form(|form| {
+                form.version = version;
+                form.error = None;
+            }),
             Msg::IssueBlockerAdded(blocker) => self.edit_issue_form(|form| {
                 if let Err(at) = form.blocked_by.binary_search(&blocker) {
                     form.blocked_by.insert(at, blocker);
@@ -1337,6 +1395,30 @@ impl App {
             Msg::RetryIssueHistoryPressed => self.load_issue_history(),
             Msg::LoadMoreHistoryPressed => self.load_more_issue_history(),
             Msg::IssueHistoryLoaded(ticket, answer) => self.issue_history_loaded(ticket, answer),
+            Msg::RetryVersionsPressed => self.load_versions(),
+            Msg::NewVersionPressed => self.open_new_version(),
+            Msg::EditVersionPressed(version) => self.open_edit_version(&version),
+            Msg::VersionNameTyped(name) => self.edit_version_form(|form| form.name = name),
+            Msg::VersionDescriptionTyped(description) => {
+                self.edit_version_form(|form| form.description = description)
+            }
+            Msg::VersionDateTyped(date) => self.edit_version_form(|form| form.release_date = date),
+            Msg::VersionDateUnreadable => self.edit_version_form(|form| {
+                form.error = Some(VersionFormError::DateMalformed);
+            }),
+            Msg::VersionSubmitted => self.submit_version(),
+            Msg::VersionDialogClosed => self.close_version_dialog(),
+            Msg::VersionsLoaded(ticket, answer) => self.versions_loaded(ticket, answer),
+            Msg::VersionSaved(ticket, answer) => self.version_saved(ticket, answer),
+            Msg::ReleaseVersionPressed(version) => self.open_release_version(&version),
+            Msg::ReleaseDestinationChosen(move_to) => self.choose_release_destination(move_to),
+            Msg::ReleaseConfirmed => self.release_version(),
+            Msg::ReleaseCancelled => self.cancel_release_version(),
+            Msg::VersionReleased(ticket, answer) => self.version_released(ticket, answer),
+            Msg::ReleaseNotesPressed(version) => self.open_release_notes(&version),
+            Msg::RetryReleaseNotesPressed => self.read_for_notes(),
+            Msg::CopyReleaseNotesPressed(text) => self.copy_release_notes(text),
+            Msg::ReleaseNotesClosed => self.close_release_notes(),
             Msg::RetrySprintsPressed => self.load_sprints(),
             Msg::NewSprintPressed => self.open_new_sprint(),
             Msg::EditSprintPressed(sprint) => self.open_edit_sprint(&sprint),
@@ -1557,6 +1639,7 @@ impl App {
             Route::Project(project)
             | Route::ProjectMembers(project)
             | Route::ProjectSprints(project)
+            | Route::ProjectVersions(project)
             | Route::ProjectBacklog(project)
             | Route::ProjectTimeline(project)
             | Route::ProjectGitHub(project)

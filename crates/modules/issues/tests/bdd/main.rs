@@ -12,6 +12,7 @@ mod dependencies;
 mod sprints;
 mod steps;
 mod support;
+mod versions;
 mod watchers;
 
 use std::collections::HashMap;
@@ -31,7 +32,7 @@ use ceiba_issues::testing::InMemoryIssueRepository;
 use cucumber::World;
 use cucumber::tag::Ext as _;
 use support::{
-    FakeProjectAccess, FakeSprints, FakeWorkflows, FixedClock, QueuedIdGenerator,
+    FakeProjectAccess, FakeSprints, FakeVersions, FakeWorkflows, FixedClock, QueuedIdGenerator,
     RecordingEventPublisher,
 };
 
@@ -46,6 +47,12 @@ pub struct IssuesWorld {
     pub sprints: FakeSprints,
     /// The sprints of the scenario, by name (D55).
     pub sprint_names: HashMap<String, ceiba_issues::domain::SprintId>,
+    /// The versions of the planning module, as issues asks about them (D84).
+    pub versions: FakeVersions,
+    /// The versions of the scenario, by name (D84).
+    pub version_names: HashMap<String, ceiba_issues::domain::VersionId>,
+    /// The last version released, as `VersionReleased` tells issues.
+    pub released: Option<ceiba_issues::application::ReleasedVersion>,
     /// The last sprint closed, as `SprintClosed` tells issues (E6-3).
     pub closed: Option<ceiba_issues::application::ClosedSprint>,
     /// How many changes of the sprint were stored before the last delivery.
@@ -112,6 +119,9 @@ impl Default for IssuesWorld {
             workflows: FakeWorkflows::new(clock.clone()),
             sprints: FakeSprints::default(),
             sprint_names: HashMap::new(),
+            versions: FakeVersions::default(),
+            version_names: HashMap::new(),
+            released: None,
             closed: None,
             changes_before_delivery: 0,
             events: RecordingEventPublisher::default(),
@@ -178,6 +188,7 @@ pub enum Rejection {
     StatusRetiring,
     HasChildren,
     SprintClosed,
+    VersionReleased,
     Violation(IssueViolation),
     Comment(CommentViolation),
     AttachmentNotFound,
@@ -219,6 +230,9 @@ impl Rejection {
             "una subtarea está en el sprint de su padre" => Self::Violation(V::SubtaskWithSprint),
             "el sprint no se encuentra" => Self::Violation(V::SprintNotFound),
             "el sprint está cerrado" => Self::SprintClosed,
+            "una subtarea va en la versión de su padre" => Self::Violation(V::SubtaskWithVersion),
+            "la versión no se encuentra" => Self::Violation(V::VersionNotFound),
+            "la versión está publicada" => Self::VersionReleased,
             "una tarea no se bloquea a sí misma" => Self::Violation(V::BlockedByItself),
             "las tareas se esperarían en círculo" => Self::Violation(V::BlockedInCircle),
             "la tarea que bloquea no se encuentra" => Self::Violation(V::BlockerNotFound),
@@ -279,6 +293,7 @@ impl From<EditIssueError> for Rejection {
             EditIssueError::Violation(violation) => Self::Violation(violation),
             EditIssueError::ChangedMeanwhile => Self::ChangedMeanwhile,
             EditIssueError::SprintClosed => Self::SprintClosed,
+            EditIssueError::VersionReleased => Self::VersionReleased,
             EditIssueError::Storage(error) => panic!("storage failed: {error:?}"),
         }
     }

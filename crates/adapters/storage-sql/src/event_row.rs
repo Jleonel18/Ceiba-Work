@@ -12,7 +12,7 @@ use ceiba_issues::domain::{
     IssueTitle, IssueType, OrganizationId, ProjectId, ProjectKey, Rank, StatusId,
 };
 use ceiba_kernel::{Id, Timestamp};
-use ceiba_planning::domain::SprintEvent;
+use ceiba_planning::domain::{SprintEvent, VersionEvent};
 use ceiba_plugins::domain::{PluginDataErased, PluginsChosen, ProjectPluginTurned};
 use ceiba_projects::domain::{ProjectDescription, ProjectEvent};
 use ceiba_workflow::domain::{Status, WorkflowEvent};
@@ -813,6 +813,75 @@ pub(crate) fn sprint_event_row(event: &SprintEvent) -> EventRow {
     }
 }
 
+/// A version's description stays in its row, not in the event history (E7-1).
+pub(crate) fn version_event_row(event: &VersionEvent) -> EventRow {
+    let payload = match event {
+        VersionEvent::VersionCreated {
+            organization_id,
+            project_id,
+            version_id,
+            name,
+            release_date,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "project_id": project_id.as_id().to_string(),
+            "version_id": version_id.as_id().to_string(),
+            "name": name.as_str(),
+            "release_date": release_date.map(|date| date.to_string()),
+            "account_id": account_id.as_id().to_string(),
+        }),
+        VersionEvent::VersionEdited {
+            organization_id,
+            project_id,
+            version_id,
+            revision,
+            name,
+            release_date,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "project_id": project_id.as_id().to_string(),
+            "version_id": version_id.as_id().to_string(),
+            "revision": revision,
+            "name": name.as_str(),
+            "release_date": release_date.map(|date| date.to_string()),
+            "account_id": account_id.as_id().to_string(),
+        }),
+        // Where its open issues go (D84): the reaction of issues reads it
+        // back.
+        VersionEvent::VersionReleased {
+            organization_id,
+            project_id,
+            version_id,
+            revision,
+            name,
+            move_to,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "project_id": project_id.as_id().to_string(),
+            "version_id": version_id.as_id().to_string(),
+            "revision": revision,
+            "name": name.as_str(),
+            "move_to": move_to.map(|version| version.as_id().to_string()),
+            "account_id": account_id.as_id().to_string(),
+        }),
+    };
+    EventRow {
+        id: event.id().to_string(),
+        kind: event.name(),
+        payload: payload.to_string(),
+        occurred_at: event.occurred_at(),
+    }
+}
+
 /// Decodes the issue events that someone reads: those of the history (D50)
 /// and `IssueDeleted`, for the notifications (E9-1).
 pub(crate) fn decode_issue_event(
@@ -926,6 +995,7 @@ pub(crate) fn decode_issue_event(
                 "start_date" => IssueField::StartDate,
                 "due_date" => IssueField::DueDate,
                 "sprint" => IssueField::Sprint,
+                "version" => IssueField::Version,
                 "blocked_by" => IssueField::BlockedBy,
                 other => {
                     return Err(issue_storage_error(format!(
@@ -1373,6 +1443,62 @@ mod sprint_history {
             if kind == "SprintStarted" {
                 assert_eq!(payload["revision"], 3);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod version_history {
+    #![allow(clippy::unwrap_used)]
+
+    use ceiba_kernel::{Id, Timestamp};
+    use ceiba_planning::domain::{
+        AccountId, OrganizationId, ProjectId, Version, VersionAttributes, VersionChange, VersionId,
+    };
+
+    use super::version_event_row;
+
+    #[test]
+    fn version_events_store_their_fields_without_the_description() {
+        let now = Timestamp::parse_rfc3339("2026-12-24T10:00:00Z").unwrap();
+        let id = || Id::new_v7(now);
+        let change = || VersionChange {
+            event_id: id(),
+            actor: AccountId::new(id()),
+            now,
+        };
+        let attributes = |name| VersionAttributes {
+            name,
+            description: Some("Secreto"),
+            release_date: Some("2027-01-15"),
+        };
+        let (version, created) = Version::create(
+            VersionId::new(id()),
+            OrganizationId::new(id()),
+            ProjectId::new(id()),
+            attributes("1.0"),
+            change(),
+        )
+        .unwrap();
+        let (edited, edit) = version.edit(attributes("1.1"), change()).unwrap();
+        let (_, released) = edited.release(None, change()).unwrap();
+        for (event, kind, name, revision) in [
+            (created, "VersionCreated", "1.0", None),
+            (edit.unwrap(), "VersionEdited", "1.1", Some(2)),
+            (released, "VersionReleased", "1.1", Some(3)),
+        ] {
+            let row = version_event_row(&event);
+            let payload: serde_json::Value = serde_json::from_str(&row.payload).unwrap();
+            assert_eq!((row.id, row.kind), (event.id().to_string(), kind));
+            assert_eq!(row.occurred_at, now);
+            assert_eq!(payload["version_id"], version.id().as_id().to_string());
+            assert_eq!(
+                payload["project_id"],
+                version.project_id().as_id().to_string()
+            );
+            assert_eq!(payload["name"], name);
+            assert_eq!(payload["revision"].as_u64(), revision);
+            assert!(!row.payload.contains("Secreto"));
         }
     }
 }

@@ -161,7 +161,7 @@ async function touchDrag(page, key, ty, { hold, swipe = false }) {
   await page.goto(`${BASE}/projects/${project}`);
   await page.waitForSelector('.kcol[data-status]', { timeout: 15000 });
   const tabs = await page.locator('.ptabs a').allInnerTexts();
-  check(same(tabs, ['Tablero', 'Backlog', 'Sprints', 'Cronograma', 'Miembros']), `the tabs: ${tabs}`);
+  check(same(tabs, ['Tablero', 'Backlog', 'Sprints', 'Versiones', 'Cronograma', 'Miembros']), `the tabs: ${tabs}`);
   await page.getByRole('link', { name: 'Backlog' }).click();
   await page.waitForSelector('.backlog-section', { timeout: 15000 });
   await quiet(page);

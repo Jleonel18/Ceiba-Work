@@ -14,7 +14,7 @@ use ceiba_ui::gateway::{
     OrganizationMember, OrganizationPlugins, OrganizationRole, PluginChoice, PluginInfo,
     ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole,
     ProjectSummary, ProjectTemplate, PullState, ServerInfo, SessionId, SessionInfo, SessionStatus,
-    Sprint, SprintEdit, SprintState,
+    Sprint, SprintEdit, SprintState, Version, VersionDraft, VersionState,
 };
 use ceiba_ui::gateway::{
     AiIdea, AiModel, AiProvider, AiReply, AiTurn, BoardIssue, BoardStatus, FileContent,
@@ -105,6 +105,10 @@ pub enum Call {
     EditSprint,
     StartSprint,
     CloseSprint,
+    ListVersions,
+    CreateVersion,
+    EditVersion,
+    ReleaseVersion,
 }
 
 /// The account of a username, as the fake API names it: `id-<username>`,
@@ -161,6 +165,8 @@ pub struct FakeProject {
     pub next_issue: u32,
     /// Sprints shown by the planning tab (E6-1).
     pub sprints: Vec<Sprint>,
+    /// The versions, released or not, by age (E7-1).
+    pub versions: Vec<Version>,
     /// The next sprint number, used for deterministic fake timestamps.
     pub next_sprint: u32,
 }
@@ -289,6 +295,8 @@ pub struct FakeServer {
     /// Every requested close of a sprint: the sprint, the revision and where
     /// its unfinished issues go (E6-3).
     pub close_requests: RefCell<Vec<(String, u64, Option<String>)>>,
+    /// Every requested release of a version, the same way (E7-1).
+    pub release_requests: RefCell<Vec<(String, u64, Option<String>)>>,
     /// When set, the unfinished issues of a closed sprint move only after
     /// this many more reads of the issues, as the reaction of the real
     /// server does an instant after the answer (D56).
@@ -296,6 +304,8 @@ pub struct FakeServer {
     /// The move of the issues of a closed sprint still to happen: the
     /// project key, the sprint and where they go.
     pub pending_release: RefCell<Option<(String, String, Option<String>)>>,
+    /// The open issues of a version released are not moved yet (E7-2).
+    pub versions_move_late: Cell<bool>,
     /// Every change of a workflow asked for, refused or not (E5-1).
     pub workflow_changes: RefCell<Vec<WorkflowChange>>,
     /// The statuses that have issues: removing one brings it back to the
@@ -439,6 +449,7 @@ impl FakeServer {
             issues: Vec::new(),
             next_issue: 1,
             sprints: Vec::new(),
+            versions: Vec::new(),
             next_sprint: 1,
         });
         id
@@ -631,6 +642,18 @@ impl FakeServer {
             .copied()
             .ok_or_else(|| Self::code("project_not_found"))?;
         Ok((username, role))
+    }
+
+    /// Whether the account may manage the planning of the project.
+    fn planning(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<(), GatewayError> {
+        match self.project_role(organization, project)? {
+            (_, ProjectRole::ReadOnly) => Err(Self::code("not_allowed")),
+            _ => Ok(()),
+        }
     }
 
     fn administering(
@@ -1647,6 +1670,102 @@ impl Gateway for FakeServer {
         Ok(closed)
     }
 
+    async fn list_versions(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<Version>, GatewayError> {
+        self.enter(Call::ListVersions)?;
+        self.project_role(organization, project)?;
+        Ok(self.with_project_id(project, |found| found.versions.clone()))
+    }
+
+    async fn create_version(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        draft: &VersionDraft,
+    ) -> Result<Version, GatewayError> {
+        self.enter(Call::CreateVersion)?;
+        self.planning(organization, project)?;
+        let created = self.with_project_id(project, |found| {
+            unique_version_name(found, None, &draft.name)?;
+            let created = Version {
+                id: self.new_id(),
+                name: draft.name.trim().to_owned(),
+                description: draft.description.clone(),
+                release_date: draft.release_date.clone(),
+                state: VersionState::Unreleased,
+                released_at: None,
+                revision: 1,
+            };
+            found.versions.push(created.clone());
+            Ok(created)
+        })?;
+        self.answer(Call::CreateVersion)?;
+        Ok(created)
+    }
+
+    async fn edit_version(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        version: &str,
+        revision: u64,
+        draft: &VersionDraft,
+    ) -> Result<Version, GatewayError> {
+        self.enter(Call::EditVersion)?;
+        self.planning(organization, project)?;
+        let edited = self.with_project_id(project, |found| {
+            unreleased_version(found, version, revision)?;
+            unique_version_name(found, Some(version), &draft.name)?;
+            let stored = unreleased_version(found, version, revision)?;
+            stored.name = draft.name.trim().to_owned();
+            stored.description = draft.description.clone();
+            stored.release_date = draft.release_date.clone();
+            stored.revision += 1;
+            Ok(stored.clone())
+        })?;
+        self.answer(Call::EditVersion)?;
+        Ok(edited)
+    }
+
+    /// Releases the version as the server does (D84): its open issues go
+    /// where asked at once, as the reaction of issues does an instant later.
+    async fn release_version(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        version: &str,
+        revision: u64,
+        move_to: Option<&str>,
+    ) -> Result<Version, GatewayError> {
+        self.release_requests.borrow_mut().push((
+            version.to_owned(),
+            revision,
+            move_to.map(str::to_owned),
+        ));
+        self.enter(Call::ReleaseVersion)?;
+        self.planning(organization, project)?;
+        let released = self.with_project_id(project, |found| {
+            unreleased_version(found, version, revision)?;
+            if let Some(destination) = move_to
+                && (destination == version
+                    || !found.versions.iter().any(|other| {
+                        other.id == destination && other.state == VersionState::Unreleased
+                    }))
+            {
+                return Err(Self::code("destination_not_unreleased"));
+            }
+            if self.versions_move_late.get() {
+                return Ok(mark_released(found, version));
+            }
+            Ok(release_version(found, version, move_to))
+        })?;
+        self.answer(Call::ReleaseVersion)?;
+        Ok(released)
+    }
+
     async fn list_project_members(
         &self,
         organization: &OrganizationId,
@@ -1839,6 +1958,7 @@ impl Gateway for FakeServer {
                 start_date: None,
                 due_date: None,
                 sprint: None,
+                version: None,
                 blocked_by: Vec::new(),
                 revision: 1,
                 rank: rank_after_last(&found.issues),
@@ -1897,8 +2017,27 @@ impl Gateway for FakeServer {
                     Some(_) => {}
                 }
             }
+            // The version, the same way (D84): all but a subtask take one, and
+            // only an unreleased one of the project.
+            if edit.version.is_some() && edit.version != stored.version {
+                if stored.issue_type == IssueType::Subtask {
+                    return Err(Self::code("subtask_with_version"));
+                }
+                match found
+                    .versions
+                    .iter()
+                    .find(|version| Some(&version.id) == edit.version.as_ref())
+                {
+                    None => return Err(Self::code("version_not_found")),
+                    Some(version) if version.state == VersionState::Released => {
+                        return Err(Self::code("version_released"));
+                    }
+                    Some(_) => {}
+                }
+            }
             let mut edited = stored.clone();
             edited.sprint = edit.sprint.clone();
+            edited.version = edit.version.clone();
             // What must be done before, as the server checks it (D78).
             if let Some(blockers) = &edit.blocked_by {
                 if blockers.iter().any(|blocker| !known.contains(blocker)) {
@@ -2702,10 +2841,15 @@ impl Storage for MemoryStorage {
 #[derive(Debug, Default)]
 pub struct MemoryClipboard {
     pub text: RefCell<Option<String>>,
+    /// The browser does not let the page copy (E7-2).
+    pub refuses: Cell<bool>,
 }
 
 impl Clipboard for MemoryClipboard {
     async fn copy(&self, text: &str) -> bool {
+        if self.refuses.get() {
+            return false;
+        }
         *self.text.borrow_mut() = Some(text.to_owned());
         true
     }
@@ -2875,6 +3019,7 @@ pub fn refusal(code: impl Into<String>) -> GatewayError {
         | "status_retiring"
         | "status_has_issues"
         | "sprint_closed"
+        | "version_released"
         | "sprint_already_active"
         | "sprint_not_active"
         | "another_sprint_active"
@@ -2887,4 +3032,71 @@ pub fn refusal(code: impl Into<String>) -> GatewayError {
         _ => 422,
     };
     GatewayError::refused(status, code)
+}
+
+/// The version, if it can still change at that revision (D84).
+fn unreleased_version<'a>(
+    found: &'a mut FakeProject,
+    version: &str,
+    revision: u64,
+) -> Result<&'a mut Version, GatewayError> {
+    let stored = found
+        .versions
+        .iter_mut()
+        .find(|stored| stored.id == version)
+        .ok_or_else(|| refusal("version_not_found".to_owned()))?;
+    if stored.state == VersionState::Released {
+        return Err(refusal("version_released".to_owned()));
+    }
+    if stored.revision != revision {
+        return Err(refusal("changed_meanwhile".to_owned()));
+    }
+    Ok(stored)
+}
+
+/// No other version of the project has that name (D84).
+fn unique_version_name(
+    found: &FakeProject,
+    except: Option<&str>,
+    name: &str,
+) -> Result<(), GatewayError> {
+    let taken = found.versions.iter().any(|other| {
+        Some(other.id.as_str()) != except && other.name.to_lowercase() == name.trim().to_lowercase()
+    });
+    if taken {
+        Err(refusal("version_name_taken".to_owned()))
+    } else {
+        Ok(())
+    }
+}
+
+/// Releases a version, and moves its open issues where asked (D84).
+pub fn release_version(found: &mut FakeProject, version: &str, move_to: Option<&str>) -> Version {
+    let done: Vec<StatusId> = found
+        .workflow
+        .iter()
+        .flat_map(|workflow| &workflow.statuses)
+        .filter(|status| status.group == StatusGroup::Done)
+        .map(|status| status.id.clone())
+        .collect();
+    for issue in &mut found.issues {
+        if issue.version.as_deref() == Some(version) && !done.contains(&issue.status) {
+            issue.version = move_to.map(str::to_owned);
+            issue.revision += 1;
+        }
+    }
+    mark_released(found, version)
+}
+
+/// Releases a version whose open issues are still where they were.
+fn mark_released(found: &mut FakeProject, version: &str) -> Version {
+    let stored = found
+        .versions
+        .iter_mut()
+        .find(|stored| stored.id == version)
+        .expect("the version");
+    stored.state = VersionState::Released;
+    stored.released_at = Some("2026-12-24T15:00:00Z".to_owned());
+    stored.revision += 1;
+    stored.clone()
 }

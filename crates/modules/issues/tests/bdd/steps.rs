@@ -4,6 +4,7 @@ use ceiba_issues::application::ports::IssueRepository;
 use ceiba_issues::application::{
     CreateIssue, CreateIssueCommand, DeleteIssue, EditIssue, EditIssueCommand, KeyedIssue,
     ListIssues, RecordWriter, RetireStatus, SprintChoice, TransitionIssue, TransitionIssueCommand,
+    VersionChoice,
 };
 use ceiba_issues::domain::{
     AccountId, Issue, IssueEvent, IssueField, IssueId, IssueType, OrganizationId, Placement,
@@ -1024,6 +1025,7 @@ fn unchanged(world: &IssuesWorld, key: &str, revision: u64) -> EditIssueCommand 
         start_date: issue.start_date().map(|date| date.to_string()),
         due_date: issue.due_date().map(|date| date.to_string()),
         sprint: SprintChoice::Keep,
+        version: VersionChoice::Keep,
         blocked_by: None,
     }
 }
@@ -1046,6 +1048,7 @@ pub(crate) async fn edit_issue(
         &world.issues,
         &world.access,
         &world.sprints,
+        &world.versions,
         &world.events,
         &world.clock,
         &world.ids,
@@ -1271,6 +1274,7 @@ async fn edits_in_project(
         &world.issues,
         &world.access,
         &world.sprints,
+        &world.versions,
         &world.events,
         &world.clock,
         &world.ids,

@@ -10,13 +10,14 @@ use ceiba_identity::application::ports::{
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, InitialStatus, IssueRepository, PlanningSprint,
-    ProjectAccess as IssueAccess, WorkflowStatus,
+    PlanningVersion, ProjectAccess as IssueAccess, WorkflowStatus,
 };
 use ceiba_kernel::{Clock, IdGenerator, StorageHealth, WriteBudget};
 use ceiba_mcp::application::ports::Core as McpCore;
 use ceiba_notifications::application::ports::{Core as NotificationsCore, NotificationRepository};
 use ceiba_planning::application::ports::{
     EventPublisher as PlanningEventPublisher, ProjectAccess as PlanningAccess, SprintRepository,
+    VersionEventPublisher, VersionRepository,
 };
 use ceiba_plugins::application::ports::{
     PluginAccess, PluginChoiceRepository, ProjectPluginAccess,
@@ -137,6 +138,8 @@ pub trait IssuePorts: WorkflowPorts {
     type WorkflowStatus: WorkflowStatus + Send + Sync;
     /// What a sprint is in the planning, before an issue goes to it (D55).
     type IssueSprints: PlanningSprint + Send + Sync;
+    /// What a version is in the planning, before an issue goes to it (D84).
+    type IssueVersions: PlanningVersion + Send + Sync;
     type IssueEvents: IssueEventPublisher + Send + Sync;
 
     fn issues(&self) -> &Self::Issues;
@@ -144,6 +147,7 @@ pub trait IssuePorts: WorkflowPorts {
     fn initial_status(&self) -> &Self::InitialStatus;
     fn workflow_status(&self) -> &Self::WorkflowStatus;
     fn issue_sprints(&self) -> &Self::IssueSprints;
+    fn issue_versions(&self) -> &Self::IssueVersions;
     fn issue_events(&self) -> &Self::IssueEvents;
 }
 
@@ -151,14 +155,19 @@ pub trait IssuePorts: WorkflowPorts {
 /// Its access bridge is the only place planning meets project permissions.
 pub trait PlanningPorts: IssuePorts {
     type Sprints: SprintRepository + Send + Sync;
+    type Versions: VersionRepository + Send + Sync;
     type PlanningAccess: PlanningAccess + Send + Sync;
     /// Wakes the subscribers of the log, such as the reaction of issues to
     /// a closed sprint (E6-3, D56).
     type PlanningEvents: PlanningEventPublisher + Send + Sync;
+    /// The same for a released version (E7-1, D84).
+    type VersionEvents: VersionEventPublisher + Send + Sync;
 
     fn sprints(&self) -> &Self::Sprints;
+    fn versions(&self) -> &Self::Versions;
     fn planning_access(&self) -> &Self::PlanningAccess;
     fn planning_events(&self) -> &Self::PlanningEvents;
+    fn version_events(&self) -> &Self::VersionEvents;
 }
 
 /// The implementations of the ports of the plugins module (E11-4), on top

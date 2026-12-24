@@ -3,7 +3,10 @@
 
 use std::future::Future;
 
-use crate::domain::{AccountId, OrganizationId, ProjectId, Sprint, SprintEvent, SprintId};
+use crate::domain::{
+    AccountId, OrganizationId, ProjectId, Sprint, SprintEvent, SprintId, Version, VersionEvent,
+    VersionId,
+};
 
 /// Failure of the storage behind a port.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +89,54 @@ pub trait SprintRepository {
 /// subscribers of the log have something new to read (D29).
 pub trait EventPublisher {
     fn publish(&self, event: SprintEvent) -> impl Future<Output = Result<(), StorageError>> + Send;
+}
+
+/// What saving a version did (E7-1, D84).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedVersion {
+    Saved(Box<Version>),
+    /// Another version of the project has that name, whatever its case.
+    NameTaken,
+    ChangedMeanwhile,
+}
+
+/// Where versions and their events live (E7-1, D84).
+pub trait VersionRepository {
+    /// Saves a new version and its creation event together, unless its name
+    /// is taken in the project ([`crate::domain::VersionName::key`]).
+    fn create(
+        &self,
+        version: Version,
+        event: VersionEvent,
+    ) -> impl Future<Output = Result<SavedVersion, StorageError>> + Send;
+
+    /// Finds a version by identifier, regardless of its project.
+    fn find(
+        &self,
+        version: VersionId,
+    ) -> impl Future<Output = Result<Option<Version>, StorageError>> + Send;
+
+    /// All versions of a project, ordered by creation time and identifier.
+    fn list(
+        &self,
+        project: ProjectId,
+    ) -> impl Future<Output = Result<Vec<Version>, StorageError>> + Send;
+
+    /// Saves an edit or a release and its event atomically, only if the
+    /// stored revision is `expected_revision` and its name is not taken.
+    fn save(
+        &self,
+        version: Version,
+        expected_revision: u64,
+        event: VersionEvent,
+    ) -> impl Future<Output = Result<SavedVersion, StorageError>> + Send;
+}
+
+/// Tells the rest of the system about a stored event of a version, as
+/// [`EventPublisher`] does with those of a sprint.
+pub trait VersionEventPublisher {
+    fn publish(&self, event: VersionEvent)
+    -> impl Future<Output = Result<(), StorageError>> + Send;
 }
 
 /// What a planning action asks projects to authorize.

@@ -5,7 +5,7 @@ use ceiba_issues::application::ports::StorageError;
 use ceiba_issues::domain::{
     AccountId, Issue, IssueDate, IssueId, IssueNumber, IssuePoints, IssueTitle, IssueType, Labels,
     OrganizationId, Priority, ProjectId, Rank, RetirementDecision, RetirementMark, SprintId,
-    StatusId, StatusRetirement,
+    StatusId, StatusRetirement, VersionId,
 };
 use ceiba_kernel::{Id, Timestamp};
 
@@ -86,6 +86,7 @@ pub(crate) struct IssueColumns {
     pub start_date: Option<String>,
     pub due_date: Option<String>,
     pub sprint_id: Option<String>,
+    pub version_id: Option<String>,
     pub reporter_id: String,
     pub revision: i64,
     pub created_at: Timestamp,
@@ -173,6 +174,11 @@ pub(crate) fn issue_from_columns(
         .as_deref()
         .map(|sprint| id_from_text(sprint, "sprint").map(SprintId::new))
         .transpose()?;
+    let version_id = columns
+        .version_id
+        .as_deref()
+        .map(|version| id_from_text(version, "version").map(VersionId::new))
+        .transpose()?;
     let labels = Labels::new(&labels).map_err(|violation| {
         issue_storage_error(format!("stored labels are not valid: {violation:?}"))
     })?;
@@ -198,7 +204,8 @@ pub(crate) fn issue_from_columns(
         columns.updated_at,
         revision,
         rank_from_text(&columns.rank)?,
-    ))
+    )
+    .with_version(version_id))
 }
 
 /// The values of a `status_retirement` row, as both engines read them.

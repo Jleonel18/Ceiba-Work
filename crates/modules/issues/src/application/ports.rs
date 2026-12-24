@@ -16,7 +16,8 @@ use ceiba_kernel::Id;
 use crate::domain::{
     AccountId, Attachment, AttachmentId, Comment, Issue, IssueDeletion, IssueDraft, IssueEvent,
     IssueId, IssueTransition, OrganizationId, ProjectId, ProjectKey, RetireAnswer, RetirementMark,
-    SprintId, SprintRelease, Status, StatusId, StatusRetirement, Watcher,
+    SprintId, SprintRelease, Status, StatusId, StatusRetirement, VersionId, VersionRelease,
+    Watcher,
 };
 use ceiba_kernel::IdGenerator;
 /// Failure of the storage behind a port (database down, disk full...).
@@ -58,12 +59,24 @@ pub enum SavedEdit {
     /// The sprint the issue goes to was closed meanwhile (E6-3, D56): its
     /// closing is recorded in this store. Nothing was stored.
     SprintClosed,
+    /// The version the issue goes to was released meanwhile (E7-1, D84): it
+    /// is recorded in this store. Nothing was stored.
+    VersionReleased,
     /// An issue that blocks it is no longer seen: it was deleted since it
     /// was read (E4-9, D78). Nothing was stored.
     BlockerGone,
     /// The issues that would block it wait for it, directly or through
     /// others (E4-9, D78). Nothing was stored.
     BlockedInCircle,
+}
+
+/// What recording a released version did (E7-1, D84), as [`ReleasedSprint`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordedVersion {
+    /// It is recorded, and these are the events of the issues that moved.
+    Recorded(Vec<IssueEvent>),
+    /// It was recorded before: nothing changed.
+    AlreadyRecorded,
 }
 
 /// What releasing a closed sprint did (E6-3, D56).
@@ -445,6 +458,19 @@ pub trait IssueRepository {
         ids: &G,
     ) -> impl Future<Output = Result<ReleasedSprint, StorageError>> + Send;
 
+    /// Records a released version (E7-1, D84), as
+    /// [`IssueRepository::release_sprint`] does with a closed sprint: in one
+    /// transaction it records the version, so an edit stored after it
+    /// answers [`SavedEdit::VersionReleased`] for an issue that would go to
+    /// it, and moves every issue [`VersionRelease::takes`] with
+    /// [`VersionRelease::applied_to`]; to no version if the one chosen is
+    /// recorded as released too. One already recorded changes nothing.
+    fn release_version<G: IdGenerator + Sync>(
+        &self,
+        release: VersionRelease,
+        ids: &G,
+    ) -> impl Future<Output = Result<RecordedVersion, StorageError>> + Send;
+
     /// The decision about the status, if there is one.
     fn find_retirement(
         &self,
@@ -591,6 +617,27 @@ pub trait PlanningSprint {
         project: ProjectId,
         sprint: SprintId,
     ) -> impl Future<Output = Result<SprintInPlanning, StorageError>> + Send;
+}
+
+/// What a version is in the planning of a project (E7-1, D84).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VersionInPlanning {
+    /// An unreleased version of the project: issues may go to it.
+    Open,
+    /// A released version of the project: no issue goes to it any more.
+    Released,
+    /// No version of the project has that identifier.
+    Missing,
+}
+
+/// What a version is in the planning of a project, which the composition
+/// root answers with a query of the planning module, as [`PlanningSprint`].
+pub trait PlanningVersion {
+    fn find(
+        &self,
+        project: ProjectId,
+        version: VersionId,
+    ) -> impl Future<Output = Result<VersionInPlanning, StorageError>> + Send;
 }
 
 /// Tells the rest of the system about a stored event: other modules,

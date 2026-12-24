@@ -2,13 +2,13 @@ use ceiba_kernel::{Clock, IdGenerator};
 
 use super::create::KeyedIssue;
 use super::ports::{
-    EventPublisher, IssueAction, IssueRepository, PlanningSprint, ProjectAccess, ProjectPermission,
-    SavedEdit, SprintInPlanning, StorageError,
+    EventPublisher, IssueAction, IssueRepository, PlanningSprint, PlanningVersion, ProjectAccess,
+    ProjectPermission, SavedEdit, SprintInPlanning, StorageError, VersionInPlanning,
 };
 use super::writers::may_write_now;
 use crate::domain::{
     AccountId, Blockers, IssueEdit, IssueEvent, IssueField, IssueId, IssueViolation,
-    OrganizationId, Priority, ProjectId, SprintId,
+    OrganizationId, Priority, ProjectId, SprintId, VersionId,
 };
 
 /// What a member of the project asks to change in an issue (E4-2). The
@@ -36,6 +36,8 @@ pub struct EditIssueCommand {
     pub due_date: Option<String>,
     /// The sprint of a story, a task or a bug (E6-2, D55).
     pub sprint: SprintChoice,
+    /// The version it is delivered in (E7-1, D84).
+    pub version: VersionChoice,
     /// The issues that must be done before it (E4-9, D78). `None` keeps the
     /// ones it has: a client that does not send them never changes them by
     /// omission.
@@ -71,6 +73,35 @@ impl SprintChoice {
     }
 }
 
+/// The version an edit asks for (E7-1, D84).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VersionChoice {
+    /// The version the issue has: a client that does not send it never
+    /// changes it by omission.
+    Keep,
+    /// No version.
+    Nothing,
+    /// That version, which must be an unreleased one of the project unless
+    /// the issue is already in it.
+    In(VersionId),
+}
+
+impl VersionChoice {
+    /// `Nothing` for none, `In` for a version.
+    pub fn of(version: Option<VersionId>) -> Self {
+        version.map_or(Self::Nothing, Self::In)
+    }
+
+    /// The version chosen for an issue that has `current` now.
+    pub fn resolve(self, current: Option<VersionId>) -> Option<VersionId> {
+        match self {
+            Self::Keep => current,
+            Self::Nothing => None,
+            Self::In(version) => Some(version),
+        }
+    }
+}
+
 /// Why the edit was not stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditIssueError {
@@ -89,6 +120,8 @@ pub enum EditIssueError {
     ChangedMeanwhile,
     /// The sprint the issue would go to is closed (E6-2, D55).
     SprintClosed,
+    /// The version the issue would go to is released (E7-1, D84).
+    VersionReleased,
     Storage(StorageError),
 }
 
@@ -107,20 +140,22 @@ impl From<IssueViolation> for EditIssueError {
 /// Use case: a member of the project who may write in it edits an issue
 /// (E4-2). The edit is applied only if the issue is still at the revision
 /// the interface read, and every changed field emits `IssueFieldChanged`.
-pub struct EditIssue<'a, R, A, S, E, C, G> {
+pub struct EditIssue<'a, R, A, S, V, E, C, G> {
     issues: &'a R,
     access: &'a A,
     sprints: &'a S,
+    versions: &'a V,
     events: &'a E,
     clock: &'a C,
     ids: &'a G,
 }
 
-impl<'a, R, A, S, E, C, G> EditIssue<'a, R, A, S, E, C, G>
+impl<'a, R, A, S, V, E, C, G> EditIssue<'a, R, A, S, V, E, C, G>
 where
     R: IssueRepository,
     A: ProjectAccess + Sync,
     S: PlanningSprint,
+    V: PlanningVersion,
     E: EventPublisher,
     C: Clock,
     G: IdGenerator,
@@ -129,6 +164,7 @@ where
         issues: &'a R,
         access: &'a A,
         sprints: &'a S,
+        versions: &'a V,
         events: &'a E,
         clock: &'a C,
         ids: &'a G,
@@ -137,6 +173,7 @@ where
             issues,
             access,
             sprints,
+            versions,
             events,
             clock,
             ids,
@@ -198,6 +235,18 @@ where
                 SprintInPlanning::Missing => return Err(IssueViolation::SprintNotFound.into()),
             }
         }
+        // The version, by the same rules as the sprint (E7-1, D84).
+        let version = command.version.resolve(issue.version_id());
+        if let Some(version) = version
+            && issue.version_id() != Some(version)
+        {
+            issue.check_version()?;
+            match self.versions.find(project, version).await? {
+                VersionInPlanning::Open => {}
+                VersionInPlanning::Released => return Err(EditIssueError::VersionReleased),
+                VersionInPlanning::Missing => return Err(IssueViolation::VersionNotFound.into()),
+            }
+        }
         // The issues that block it, each read once: one of another project
         // is not found either (E4-9, D78). How many there may be is checked
         // before reading them.
@@ -242,6 +291,7 @@ where
                 start_date: command.start_date.as_deref(),
                 due_date: command.due_date.as_deref(),
                 sprint,
+                version,
                 blockers: blockers.as_deref(),
             },
             now,
@@ -331,6 +381,8 @@ where
             SavedEdit::BlockedInCircle => return Err(IssueViolation::BlockedInCircle.into()),
             // The sprint was closed after planning answered (D56).
             SavedEdit::SprintClosed => return Err(EditIssueError::SprintClosed),
+            // The version was released after planning answered (D84).
+            SavedEdit::VersionReleased => return Err(EditIssueError::VersionReleased),
             // The actor first: whoever lost the right to write learns it
             // rather than a complaint about the assignee.
             SavedEdit::NotAWriter(account) if account == actor => {

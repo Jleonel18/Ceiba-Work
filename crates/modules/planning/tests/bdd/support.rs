@@ -7,6 +7,8 @@ use ceiba_planning::application::ports::{
 };
 use ceiba_planning::domain::{AccountId, OrganizationId, ProjectId, Sprint, SprintEvent, SprintId};
 use ceiba_planning::testing::InMemorySprintRepository;
+
+use crate::versions::VersionsState;
 use cucumber::World;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +93,14 @@ impl Default for FixedClock {
                 Timestamp::parse_rfc3339("2026-11-26T15:00:00Z").unwrap(),
             )),
         }
+    }
+}
+
+impl FixedClock {
+    /// A second later, so that what is created next comes after.
+    pub fn advance(&self) {
+        let mut now = self.now.lock().unwrap();
+        *now = now.saturating_add(std::time::Duration::from_secs(1));
     }
 }
 
@@ -213,6 +223,8 @@ pub struct PlanningWorld {
     /// The sprints of the scenario by name (E6-3).
     pub named: HashMap<String, SprintId>,
     pub published: RecordingPublisher,
+    /// What the scenarios of the versions keep (E7-1).
+    pub versions: VersionsState,
 }
 
 impl Default for PlanningWorld {
@@ -232,6 +244,7 @@ impl Default for PlanningWorld {
             listed: None,
             named: HashMap::new(),
             published: RecordingPublisher::default(),
+            versions: VersionsState::default(),
         }
     }
 }

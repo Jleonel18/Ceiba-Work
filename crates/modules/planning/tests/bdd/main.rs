@@ -5,6 +5,7 @@ use cucumber::World;
 mod closing;
 mod steps;
 mod support;
+mod versions;
 
 use support::PlanningWorld;
 

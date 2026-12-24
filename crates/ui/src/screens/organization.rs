@@ -26,6 +26,8 @@ pub enum CopyTarget {
     /// The code of a failure of the system (E19-3): the identifier of the
     /// request the notice that shows it carries.
     FailureCode(RequestId),
+    /// The release notes open, as Markdown (E7-2).
+    ReleaseNotes,
 }
 
 /// A notice above the table.

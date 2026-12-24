@@ -33,7 +33,7 @@ pub use attachments::{
 pub use create::{CreateIssue, CreateIssueCommand, CreateIssueError, KeyedIssue};
 pub use delete::{DeleteIssue, DeleteIssueError};
 pub use describe::{DescribeIssue, IssueDescription, IssueText};
-pub use edit::{EditIssue, EditIssueCommand, EditIssueError, SprintChoice};
+pub use edit::{EditIssue, EditIssueCommand, EditIssueError, SprintChoice, VersionChoice};
 pub use history::{
     HISTORY_PAGE_DEFAULT, HISTORY_PAGE_MAX, HistoryPage, ListIssueHistory, ListIssueHistoryError,
 };
@@ -41,7 +41,7 @@ pub use list::{ListIssues, ListIssuesError};
 pub use list_comments::{ListIssueComments, ListIssueCommentsError};
 pub use list_watchers::{ListIssueWatchers, ListIssueWatchersError};
 pub use rank::{RankIssue, RankIssueCommand, RankIssueError};
-pub use release::{ClosedSprint, ReleaseClosedSprint};
+pub use release::{ClosedSprint, RecordReleasedVersion, ReleaseClosedSprint, ReleasedVersion};
 pub use retirement::RetireStatus;
 pub use transition::{TransitionIssue, TransitionIssueCommand, TransitionIssueError};
 pub use unwatch::{UnwatchIssue, UnwatchIssueError};

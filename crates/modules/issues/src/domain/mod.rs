@@ -38,9 +38,9 @@ pub use issue::{
 };
 pub use rank::{Rank, RankViolation};
 pub use references::{
-    AccountId, OrganizationId, ProjectId, ProjectKey, SprintId, Status, StatusId,
+    AccountId, OrganizationId, ProjectId, ProjectKey, SprintId, Status, StatusId, VersionId,
 };
-pub use release::SprintRelease;
+pub use release::{SprintRelease, VersionRelease};
 pub use retirement::{RetireAnswer, RetirementDecision, RetirementMark, StatusRetirement};
 pub use title::{IssueTitle, TitleViolation};
 pub use transition::{

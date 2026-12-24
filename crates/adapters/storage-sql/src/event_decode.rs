@@ -7,7 +7,8 @@ use ceiba_issues::domain::IssueEvent;
 use ceiba_kernel::{DeliveryError, Id, Language, PendingEvent, Timestamp};
 use ceiba_planning::domain::{
     AccountId as PlanningAccountId, OrganizationId as PlanningOrganizationId,
-    ProjectId as PlanningProjectId, SprintEvent, SprintId, SprintName,
+    ProjectId as PlanningProjectId, SprintEvent, SprintId, SprintName, VersionEvent, VersionId,
+    VersionName,
 };
 use ceiba_projects::domain::{
     AccountId as ProjectAccountId, OrganizationId as ProjectOrganizationId, ProjectEvent,
@@ -251,6 +252,66 @@ pub(crate) fn decode_sprint_event(
     })
 }
 
+/// Decodes a stored version event: only `VersionReleased` has a decoder, for
+/// the reaction of issues that moves its open issues (E7-1, D84), as
+/// [`decode_sprint_event`] does.
+pub(crate) fn decode_version_event(
+    stored: &StoredEvent,
+) -> Result<PendingEvent<VersionEvent>, DeliveryError> {
+    let payload: Value = serde_json::from_str(&stored.payload)
+        .map_err(|error| malformed(stored, format!("payload is not JSON: {error}")))?;
+    let event_id = parse_id(&stored.id)
+        .ok_or_else(|| malformed(stored, "identifier is not a UUID".to_owned()))?;
+    let field = |name: &str| -> Result<Id, DeliveryError> {
+        payload
+            .get(name)
+            .and_then(Value::as_str)
+            .and_then(parse_id)
+            .ok_or_else(|| malformed(stored, format!("field {name:?} is not an identifier")))
+    };
+    let event = match stored.kind.as_str() {
+        "VersionReleased" => {
+            let name = payload
+                .get("name")
+                .and_then(Value::as_str)
+                // Not checked again: the reaction does not use the name, and
+                // a rule of names changed since must not stop the delivery.
+                .map(VersionName::stored)
+                .ok_or_else(|| malformed(stored, "field \"name\" is not text".to_owned()))?;
+            let revision = payload
+                .get("revision")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| malformed(stored, "field \"revision\" is not one".to_owned()))?;
+            let move_to = match payload.get("move_to") {
+                None | Some(Value::Null) => None,
+                Some(_) => Some(VersionId::new(field("move_to")?)),
+            };
+            VersionEvent::VersionReleased {
+                event_id,
+                organization_id: PlanningOrganizationId::new(field("organization_id")?),
+                project_id: PlanningProjectId::new(field("project_id")?),
+                version_id: VersionId::new(field("version_id")?),
+                revision,
+                name,
+                move_to,
+                account_id: PlanningAccountId::new(field("account_id")?),
+                occurred_at: stored.occurred_at,
+            }
+        }
+        other => {
+            return Err(malformed(
+                stored,
+                format!("no decoder for version event kind {other:?}"),
+            ));
+        }
+    };
+    Ok(PendingEvent {
+        id: event_id,
+        event,
+        attempts: 0,
+    })
+}
+
 /// Decodes a stored workflow event. Only the kinds a subscriber asks for
 /// have a decoder: `StatusRetiring`, for the reaction that ends a removal
 /// left halfway (D42). Any other kind is an error, never a panic.
@@ -394,6 +455,35 @@ mod tests {
                 occurred_at: row.occurred_at,
             };
             let decoded = decode_sprint_event(&stored).unwrap();
+            assert_eq!(decoded.id, event.id());
+            assert_eq!(decoded.event, event);
+        }
+    }
+
+    #[test]
+    fn a_released_version_reads_back_with_where_its_issues_go() {
+        use crate::event_row::version_event_row;
+        for move_to in [None, Some(VersionId::new(new_id()))] {
+            let event = VersionEvent::VersionReleased {
+                event_id: new_id(),
+                organization_id: PlanningOrganizationId::new(new_id()),
+                project_id: PlanningProjectId::new(new_id()),
+                version_id: VersionId::new(new_id()),
+                revision: 3,
+                // Longer than the rules allow now: an old event is still read.
+                name: VersionName::stored(&"x".repeat(VersionName::MAX_CHARS + 1)),
+                move_to,
+                account_id: PlanningAccountId::new(new_id()),
+                occurred_at: now(),
+            };
+            let row = version_event_row(&event);
+            let stored = StoredEvent {
+                id: row.id,
+                kind: row.kind.to_owned(),
+                payload: row.payload,
+                occurred_at: row.occurred_at,
+            };
+            let decoded = decode_version_event(&stored).unwrap();
             assert_eq!(decoded.id, event.id());
             assert_eq!(decoded.event, event);
         }

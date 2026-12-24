@@ -20,6 +20,7 @@ impl App {
         match self.route {
             Route::ProjectMembers(_) => ProjectTab::Members,
             Route::ProjectSprints(_) => ProjectTab::Sprints,
+            Route::ProjectVersions(_) => ProjectTab::Versions,
             Route::ProjectBacklog(_) => ProjectTab::Backlog,
             Route::ProjectTimeline(_) => ProjectTab::Timeline,
             Route::ProjectGitHub(_) => ProjectTab::GitHub,
@@ -36,6 +37,7 @@ impl App {
             Route::Project(project) => (project, ProjectTab::Board),
             Route::ProjectMembers(project) => (project, ProjectTab::Members),
             Route::ProjectSprints(project) => (project, ProjectTab::Sprints),
+            Route::ProjectVersions(project) => (project, ProjectTab::Versions),
             Route::ProjectBacklog(project) => (project, ProjectTab::Backlog),
             Route::ProjectTimeline(project) => (project, ProjectTab::Timeline),
             Route::ProjectGitHub(project) => (project, ProjectTab::GitHub),
@@ -75,6 +77,9 @@ impl App {
                 matches!(page.sprints, Loadable::Loading | Loadable::Failed)
                     && page.sprints_loading.is_none()
             }
+            ProjectTab::Versions => {
+                page.versions.loading.is_none() && page.versions.list.loaded().is_none()
+            }
             ProjectTab::Members => {
                 matches!(page.members, Loadable::Loading | Loadable::Failed)
                     && page.loading.is_none()
@@ -95,9 +100,11 @@ impl App {
             ProjectTab::Sprints => {
                 page.sprints_loading.is_none() && matches!(page.sprints, Loadable::Loading)
             }
-            ProjectTab::Members | ProjectTab::GitHub | ProjectTab::Ai | ProjectTab::Plugins => {
-                false
-            }
+            ProjectTab::Versions
+            | ProjectTab::Members
+            | ProjectTab::GitHub
+            | ProjectTab::Ai
+            | ProjectTab::Plugins => false,
         };
         Some(if needs || never_loaded {
             self.load_tab()
@@ -119,6 +126,7 @@ impl App {
                 self.load_board()
             }
             Some(ProjectTab::Sprints) => self.load_sprints(),
+            Some(ProjectTab::Versions) => self.load_versions(),
             Some(ProjectTab::Members) => self.load_project_members(),
             Some(ProjectTab::GitHub) => self.load_github(),
             Some(ProjectTab::Ai) => self.load_ai(),
@@ -137,6 +145,13 @@ impl App {
             .is_some_and(|page| page.sprints_loading.is_none())
         {
             commands.extend(self.load_sprints());
+        }
+        // And the versions, for the one of each issue (E7-1, D84).
+        if self
+            .project_page_mut()
+            .is_some_and(|page| page.versions.loading.is_none())
+        {
+            commands.extend(self.load_versions());
         }
         commands
     }

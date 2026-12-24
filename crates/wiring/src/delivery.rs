@@ -15,14 +15,15 @@ use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
     IdentityOrganizationAccess, IssueNotificationsReaction, IssuesStatusRetirement,
     OrganizationStandingReaction, ProjectTemplateReaction, ProjectWritersReaction,
-    ProjectsIssueAccess, SprintClosedReaction, StatusRemovalReaction, WorkflowDoneStatuses,
+    ProjectsIssueAccess, SprintClosedReaction, StatusRemovalReaction, VersionReleasedReaction,
+    WorkflowDoneStatuses,
 };
 use ceiba_issues::domain::IssueEvent;
 use ceiba_kernel::{
     DeliverPendingEvents, DeliveryError, EventHandler, EventInbox, HandlerError, Id, RetryPolicy,
     Subscription, SystemClock, UuidV7Generator,
 };
-use ceiba_planning::domain::SprintEvent;
+use ceiba_planning::domain::{SprintEvent, VersionEvent};
 use ceiba_projects::domain::ProjectEvent;
 use ceiba_workflow::domain::WorkflowEvent;
 use tokio::task::{JoinHandle, JoinSet};
@@ -71,6 +72,12 @@ impl StoredEvent for WorkflowEvent {
 }
 
 impl StoredEvent for SprintEvent {
+    fn event_id(&self) -> Id {
+        self.id()
+    }
+}
+
+impl StoredEvent for VersionEvent {
     fn event_id(&self) -> Id {
         self.id()
     }
@@ -346,6 +353,13 @@ pub fn spawn_event_delivery<E: Engine>(storage: &E, waker: DeliveryWaker) -> Joi
         waker.clone(),
         UuidV7Generator::new(SystemClock),
     ));
+    // The open issues of a released version (E7-1, D84).
+    let released_versions = ReportingHandler::new(VersionReleasedReaction::new(
+        storage.issues(),
+        WorkflowDoneStatuses::new(storage.workflows()),
+        waker.clone(),
+        UuidV7Generator::new(SystemClock),
+    ));
     // The bell (E9-1, D72). It asks holding nothing, so the main pool does.
     let notifications = ReportingHandler::new(IssueNotificationsReaction::new(
         storage.notifications(),
@@ -359,6 +373,7 @@ pub fn spawn_event_delivery<E: Engine>(storage: &E, waker: DeliveryWaker) -> Joi
         .with::<WorkflowEvent, _, _>(storage.event_inbox(), removal)
         .with::<ProjectEvent, _, _>(storage.event_inbox(), writers)
         .with::<SprintEvent, _, _>(storage.event_inbox(), closed_sprints)
+        .with::<VersionEvent, _, _>(storage.event_inbox(), released_versions)
         .with::<IssueEvent, _, _>(storage.event_inbox(), notifications);
     tokio::spawn(lanes.run(waker))
 }

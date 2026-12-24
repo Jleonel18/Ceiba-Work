@@ -15,16 +15,19 @@ use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublishe
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
     AiCore, EmailCore, GitHubCore, IdentityOrganizationAccess, IssuesStatusRetirement, McpCore,
-    NotificationsCore, PlanningSprints, ProjectsIssueAccess, ProjectsPlanningAccess,
-    ProjectsPluginAccess, ProjectsWorkflowAccess, WorkflowInitialStatus, WorkflowStatuses,
+    NotificationsCore, PlanningSprints, PlanningVersions, ProjectsIssueAccess,
+    ProjectsPlanningAccess, ProjectsPluginAccess, ProjectsWorkflowAccess, WorkflowInitialStatus,
+    WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssuesEventPublisher, StorageError as IssuesStorageError,
 };
 use ceiba_issues::domain::IssueEvent;
 use ceiba_kernel::{SystemClock, UuidV7Generator};
-use ceiba_planning::application::ports::EventPublisher as PlanningEventPublisher;
-use ceiba_planning::domain::SprintEvent;
+use ceiba_planning::application::ports::{
+    EventPublisher as PlanningEventPublisher, VersionEventPublisher,
+};
+use ceiba_planning::domain::{SprintEvent, VersionEvent};
 use ceiba_projects::application::ports::{
     EventPublisher as ProjectsEventPublisher, StorageError as ProjectsStorageError,
 };
@@ -122,6 +125,16 @@ impl PlanningEventPublisher for DeliveryWaker {
     async fn publish(
         &self,
         _event: SprintEvent,
+    ) -> Result<(), ceiba_planning::application::ports::StorageError> {
+        self.wake();
+        Ok(())
+    }
+}
+
+impl VersionEventPublisher for DeliveryWaker {
+    async fn publish(
+        &self,
+        _event: VersionEvent,
     ) -> Result<(), ceiba_planning::application::ports::StorageError> {
         self.wake();
         Ok(())
@@ -286,6 +299,7 @@ pub struct Ports<E: Engine> {
     issue_access:
         ProjectsIssueAccess<E::Projects, IdentityOrganizationAccess<E::Accounts, E::Organizations>>,
     sprints: E::Sprints,
+    versions: E::Versions,
     planning_access: ProjectsPlanningAccess<
         E::Projects,
         IdentityOrganizationAccess<E::Accounts, E::Organizations>,
@@ -310,6 +324,7 @@ pub struct Ports<E: Engine> {
     initial_status: WorkflowInitialStatus<E::Workflows>,
     workflow_status: WorkflowStatuses<E::Workflows>,
     issue_sprints: PlanningSprints<E::Sprints>,
+    issue_versions: PlanningVersions<E::Versions>,
     hasher: YieldingPasswordHasher<Argon2idPasswordHasher>,
     tokens: RandomSessionTokens,
     team_codes: RandomTeamCodeGenerator,
@@ -373,6 +388,7 @@ impl<E: Engine> Ports<E> {
                 IdentityOrganizationAccess::new(asking.accounts(), asking.organizations()),
             ),
             sprints: storage.sprints(),
+            versions: storage.versions(),
             planning_access: ProjectsPlanningAccess::new(
                 storage.projects(),
                 IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
@@ -400,6 +416,7 @@ impl<E: Engine> Ports<E> {
             initial_status: WorkflowInitialStatus::new(storage.workflows()),
             workflow_status: WorkflowStatuses::new(storage.workflows()),
             issue_sprints: PlanningSprints::new(storage.sprints()),
+            issue_versions: PlanningVersions::new(storage.versions()),
             hasher: YieldingPasswordHasher::new(Argon2idPasswordHasher::default()),
             tokens: RandomSessionTokens,
             team_codes: RandomTeamCodeGenerator,
@@ -543,6 +560,7 @@ impl<E: Engine> IssuePorts for Ports<E> {
     type InitialStatus = WorkflowInitialStatus<E::Workflows>;
     type WorkflowStatus = WorkflowStatuses<E::Workflows>;
     type IssueSprints = PlanningSprints<E::Sprints>;
+    type IssueVersions = PlanningVersions<E::Versions>;
     type IssueEvents = DeliveryWaker;
 
     fn issues(&self) -> &Self::Issues {
@@ -560,6 +578,9 @@ impl<E: Engine> IssuePorts for Ports<E> {
     fn issue_sprints(&self) -> &Self::IssueSprints {
         &self.issue_sprints
     }
+    fn issue_versions(&self) -> &Self::IssueVersions {
+        &self.issue_versions
+    }
     fn issue_events(&self) -> &Self::IssueEvents {
         &self.events
     }
@@ -567,19 +588,27 @@ impl<E: Engine> IssuePorts for Ports<E> {
 
 impl<E: Engine> PlanningPorts for Ports<E> {
     type Sprints = E::Sprints;
+    type Versions = E::Versions;
     type PlanningAccess = ProjectsPlanningAccess<
         E::Projects,
         IdentityOrganizationAccess<E::Accounts, E::Organizations>,
     >;
     type PlanningEvents = DeliveryWaker;
+    type VersionEvents = DeliveryWaker;
 
     fn sprints(&self) -> &Self::Sprints {
         &self.sprints
+    }
+    fn versions(&self) -> &Self::Versions {
+        &self.versions
     }
     fn planning_access(&self) -> &Self::PlanningAccess {
         &self.planning_access
     }
     fn planning_events(&self) -> &Self::PlanningEvents {
+        &self.events
+    }
+    fn version_events(&self) -> &Self::VersionEvents {
         &self.events
     }
 }

@@ -214,6 +214,37 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::JoinProject(ticket, organization, code) => {
             Msg::Joined(ticket, gateway.join_project(&organization, &code).await)
         }
+        Command::LoadVersions(ticket, organization, project) => {
+            Msg::VersionsLoaded(ticket, gateway.list_versions(&organization, &project).await)
+        }
+        Command::CreateVersion(ticket, organization, project, draft) => Msg::VersionSaved(
+            ticket,
+            gateway
+                .create_version(&organization, &project, &draft)
+                .await,
+        ),
+        Command::EditVersion(ticket, organization, project, version, revision, draft) => {
+            Msg::VersionSaved(
+                ticket,
+                gateway
+                    .edit_version(&organization, &project, &version, revision, &draft)
+                    .await,
+            )
+        }
+        Command::ReleaseVersion(ticket, organization, project, version, revision, move_to) => {
+            Msg::VersionReleased(
+                ticket,
+                gateway
+                    .release_version(
+                        &organization,
+                        &project,
+                        &version,
+                        revision,
+                        move_to.as_deref(),
+                    )
+                    .await,
+            )
+        }
         Command::LoadSprints(ticket, organization, project) => {
             Msg::SprintsLoaded(ticket, gateway.list_sprints(&organization, &project).await)
         }

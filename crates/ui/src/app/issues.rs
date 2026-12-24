@@ -496,6 +496,17 @@ impl App {
         if let Some(panel) = page.board.panel.as_mut() {
             panel.form = Some(IssueEditForm::of(&issue));
         }
+        // The form offers the versions (E7-1, D84): read again if they could
+        // not be, or if the issue is in one created since.
+        let versions = &page.versions;
+        let lacks_versions = versions.list.loaded().is_none()
+            || issue
+                .version
+                .as_deref()
+                .is_some_and(|version| versions.find(version).is_none());
+        if lacks_versions && versions.loading.is_none() {
+            return self.load_versions();
+        }
         Vec::new()
     }
 
@@ -592,6 +603,7 @@ impl App {
             start_date: IssueEditForm::date_value(&form.start_date),
             due_date: IssueEditForm::date_value(&form.due_date),
             sprint: form.sprint.clone(),
+            version: form.version.clone(),
             blocked_by: (form.blocked_by != form.opened.blocked_by)
                 .then(|| form.blocked_by.clone()),
         };
@@ -721,6 +733,13 @@ impl App {
                     // and the issues are read again.
                     form.sprint = form.opened.sprint.clone();
                     let mut commands = self.load_sprints();
+                    commands.extend(self.load_issues());
+                    return commands;
+                }
+                if form.error == Some(IssueEditError::VersionUnavailable) {
+                    // It was released or is gone (E7-1, D84), as above.
+                    form.version = form.opened.version.clone();
+                    let mut commands = self.load_versions();
                     commands.extend(self.load_issues());
                     return commands;
                 }

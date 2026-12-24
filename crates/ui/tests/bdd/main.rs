@@ -24,12 +24,14 @@ mod local;
 mod notifications;
 mod plugins;
 mod project_plugins;
+mod release_notes;
 mod screens;
 mod sprint_issues;
 mod sprints;
 mod steps;
 mod support;
 mod timeline;
+mod versions;
 mod watchers;
 
 use std::collections::VecDeque;
@@ -261,7 +263,7 @@ impl UiWorld {
             let commands = app.update(msg);
             self.pending.extend(commands);
         }
-        self.pending.extend(self.held.drain(..));
+        self.pending.append(&mut self.held);
         self.settle().await;
     }
 }

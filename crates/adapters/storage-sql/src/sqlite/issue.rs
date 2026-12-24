@@ -1,16 +1,16 @@
 use std::collections::HashMap;
 
 use ceiba_issues::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, ReleasedSprint, RemovedAttachment,
-    SavedAttachment, SavedComment, SavedDeletion, SavedEdit, SavedTransition, SavedUnwatch,
-    SavedWatch, StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, RecordedVersion, ReleasedSprint,
+    RemovedAttachment, SavedAttachment, SavedComment, SavedDeletion, SavedEdit, SavedTransition,
+    SavedUnwatch, SavedWatch, StorageError,
 };
 use ceiba_issues::domain::{
     AccountId, Attachment, AttachmentId, Blockers, Comment, CommentId, Dependency, FileKind,
     HISTORY_KINDS, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueTransition,
     MAX_ATTACHMENTS, NeighbourFacts, Placement, ProjectId, RankViolation, RetireAnswer,
-    RetirementMark, SprintId, SprintRelease, StatusId, StatusRetirement, Watcher, rank_for,
-    waits_in_circle,
+    RetirementMark, SprintId, SprintRelease, StatusId, StatusRetirement, VersionId, VersionRelease,
+    Watcher, rank_for, waits_in_circle,
 };
 use ceiba_kernel::{Id, IdGenerator, Timestamp};
 use sqlx::sqlite::SqliteRow;
@@ -29,7 +29,7 @@ use crate::issue_row::{
 const ISSUE_COLUMNS: &str = "id, project_id, organization_id, number, type, title, description, \
                              status_id, parent_id, assignee_id, priority, points, start_date, \
                              due_date, reporter_id, revision, created_at, updated_at, rank, \
-                             sprint_id";
+                             sprint_id, version_id";
 
 const RETIREMENT_COLUMNS: &str = "project_id, status_id, mark_revision, retired";
 
@@ -116,6 +116,7 @@ fn issue_from_row(
             start_date: optional_text(row, "start_date")?,
             due_date: optional_text(row, "due_date")?,
             sprint_id: optional_text(row, "sprint_id")?,
+            version_id: optional_text(row, "version_id")?,
             reporter_id: text(row, "reporter_id")?,
             revision: row.try_get("revision").map_err(issue_storage_error)?,
             created_at: instant("created_at")?,
@@ -428,18 +429,31 @@ async fn sprint_closed(
         .map_err(issue_storage_error)
 }
 
-/// The sprint the issue has now, before an edit changes it (D56).
-async fn stored_sprint(
+/// Whether the version is recorded as released (E7-1, D84).
+async fn version_released(
+    transaction: &mut Transaction<'_, Sqlite>,
+    version: VersionId,
+) -> Result<bool, StorageError> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM issue_released_version WHERE version_id = ?1)")
+        .bind(version.as_id().to_string())
+        .fetch_one(&mut **transaction)
+        .await
+        .map_err(issue_storage_error)
+}
+
+/// The sprint and the version the issue has now, before an edit changes them
+/// (D56, D84).
+async fn stored_plan(
     transaction: &mut Transaction<'_, Sqlite>,
     issue: IssueId,
-) -> Result<Option<String>, StorageError> {
-    let sprint: Option<Option<String>> =
-        sqlx::query_scalar("SELECT sprint_id FROM issue WHERE id = ?1")
+) -> Result<(Option<String>, Option<String>), StorageError> {
+    let plan: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT sprint_id, version_id FROM issue WHERE id = ?1")
             .bind(issue.as_id().to_string())
             .fetch_optional(&mut **transaction)
             .await
             .map_err(issue_storage_error)?;
-    Ok(sprint.flatten())
+    Ok(plan.unwrap_or_default())
 }
 
 async fn insert_issue(
@@ -449,7 +463,7 @@ async fn insert_issue(
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO issue ({ISSUE_COLUMNS})
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19,
-                 ?20)"
+                 ?20, ?21)"
     )))
     .bind(issue.id().as_id().to_string())
     .bind(issue.project_id().as_id().to_string())
@@ -475,6 +489,7 @@ async fn insert_issue(
     .bind(timestamp_to_text(issue.updated_at()))
     .bind(issue.rank().as_str())
     .bind(issue.sprint_id().map(|sprint| sprint.as_id().to_string()))
+    .bind(issue.version_id().map(|version| version.as_id().to_string()))
     .execute(&mut **transaction)
     .await
     .map_err(issue_storage_error)?;
@@ -554,6 +569,82 @@ impl IssueRepository for SqliteIssueRepository {
         }
         transaction.commit().await.map_err(issue_storage_error)?;
         Ok(ReleasedSprint::Released(events))
+    }
+
+    async fn release_version<G: IdGenerator + Sync>(
+        &self,
+        release: VersionRelease,
+        ids: &G,
+    ) -> Result<RecordedVersion, StorageError> {
+        let mut transaction = self.begin_immediate().await?;
+        let recorded = sqlx::query(
+            "INSERT INTO issue_released_version (version_id, project_id, released_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT (version_id) DO NOTHING",
+        )
+        .bind(release.version.as_id().to_string())
+        .bind(release.project_id.as_id().to_string())
+        .bind(timestamp_to_text(release.occurred_at))
+        .execute(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        if recorded.rows_affected() == 0 {
+            // Rolled back: a delivery repeated moves nothing twice (D29).
+            return Ok(RecordedVersion::AlreadyRecorded);
+        }
+        // The version chosen was released before this release arrived: what
+        // is open is left without one, never in a released version (D84).
+        let release = match release.move_to {
+            Some(to) if version_released(&mut transaction, to).await? => release.to_none(),
+            _ => release,
+        };
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {ISSUE_COLUMNS} FROM issue
+             WHERE project_id = ?1 AND version_id = ?2 AND deleted_at IS NULL
+             ORDER BY number"
+        )))
+        .bind(release.project_id.as_id().to_string())
+        .bind(release.version.as_id().to_string())
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(issue_storage_error)?;
+        let mut events = Vec::new();
+        for row in &rows {
+            let id = IssueId::new(id_from_text(&text(row, "id")?, "issue")?);
+            let labels = labels_of_issue(&mut transaction, id).await?;
+            let blockers = blockers_of_issue(&mut transaction, id).await?;
+            let issue = issue_from_row(row, labels, blockers)?;
+            if !release.takes(&issue) {
+                continue;
+            }
+            let (moved, event) = release.applied_to(&issue, ids.generate());
+            let updated = sqlx::query(
+                "UPDATE issue SET version_id = ?1, revision = ?2, updated_at = ?3
+                 WHERE id = ?4 AND revision = ?5",
+            )
+            .bind(
+                moved
+                    .version_id()
+                    .map(|version| version.as_id().to_string()),
+            )
+            .bind(i64::try_from(moved.revision()).map_err(issue_storage_error)?)
+            .bind(timestamp_to_text(moved.updated_at()))
+            .bind(moved.id().as_id().to_string())
+            .bind(i64::try_from(issue.revision()).map_err(issue_storage_error)?)
+            .execute(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?;
+            if updated.rows_affected() == 0 {
+                // Changed since it was read: never written over (D84).
+                continue;
+            }
+            insert_event_row(&mut transaction, issue_event_row(&event))
+                .await
+                .map_err(issue_storage_error)?;
+            events.push(event);
+        }
+        transaction.commit().await.map_err(issue_storage_error)?;
+        Ok(RecordedVersion::Recorded(events))
     }
     async fn create(
         &self,
@@ -658,15 +749,16 @@ impl IssueRepository for SqliteIssueRepository {
         writers: &[AccountId],
     ) -> Result<SavedEdit, StorageError> {
         let mut transaction = self.begin_immediate().await?;
-        // The sprint it has before the edit: one it keeps is never refused
-        // for being closed (D56).
-        let before = stored_sprint(&mut transaction, issue.id()).await?;
+        // The sprint and the version it has before the edit: one it keeps is
+        // never refused for being closed or released (D56, D84).
+        let (sprint_before, version_before) = stored_plan(&mut transaction, issue.id()).await?;
         let points = issue.points().map(|points| i64::from(points.get()));
         let updated = sqlx::query(
             "UPDATE issue
              SET title = ?1, description = ?2, parent_id = ?3, assignee_id = ?4,
                  priority = ?5, points = ?6, start_date = ?7, due_date = ?8,
-                 revision = ?9, updated_at = ?10, sprint_id = ?13
+                 revision = ?9, updated_at = ?10, sprint_id = ?13,
+                 version_id = ?14
              WHERE id = ?11 AND revision = ?12 AND deleted_at IS NULL",
         )
         .bind(issue.title().as_str())
@@ -686,6 +778,11 @@ impl IssueRepository for SqliteIssueRepository {
         .bind(issue.id().as_id().to_string())
         .bind(i64::try_from(expected_revision).map_err(issue_storage_error)?)
         .bind(issue.sprint_id().map(|sprint| sprint.as_id().to_string()))
+        .bind(
+            issue
+                .version_id()
+                .map(|version| version.as_id().to_string()),
+        )
         .execute(&mut *transaction)
         .await
         .map_err(issue_storage_error)?;
@@ -702,11 +799,18 @@ impl IssueRepository for SqliteIssueRepository {
             return Ok(SavedEdit::ParentGone);
         }
         if let Some(sprint) = issue.sprint_id()
-            && before.as_deref() != Some(sprint.as_id().to_string().as_str())
+            && sprint_before.as_deref() != Some(sprint.as_id().to_string().as_str())
             && sprint_closed(&mut transaction, sprint).await?
         {
             // Rolled back: the sprint was closed meanwhile (D56).
             return Ok(SavedEdit::SprintClosed);
+        }
+        if let Some(version) = issue.version_id()
+            && version_before.as_deref() != Some(version.as_id().to_string().as_str())
+            && version_released(&mut transaction, version).await?
+        {
+            // Rolled back: the version was released meanwhile (D84).
+            return Ok(SavedEdit::VersionReleased);
         }
         if let Some(refused) = replace_blockers(&mut transaction, &issue).await? {
             // Rolled back: a blocker is gone, or waits for it (D78).

@@ -837,6 +837,44 @@ h1 {
 .sprint-dates {
   color: var(--ink-2);
 }
+.version-about {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+/* release notes of a version (E7-2) */
+.notes {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.notes .help {
+  margin: 0;
+}
+.notes-dialog {
+  width: 560px;
+  max-width: 100%;
+}
+/* In sight however long the notes are. */
+.notes-dialog .dlg-foot {
+  position: sticky;
+  bottom: 0;
+  flex-wrap: wrap;
+}
+.notes-name {
+  font-size: 20px;
+  font-weight: 600;
+}
+.notes-group h4 {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.notes-group ul {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+}
 .sprint-state {
   width: fit-content;
   padding: 3px 8px;

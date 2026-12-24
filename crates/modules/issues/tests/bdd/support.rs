@@ -6,12 +6,12 @@ use std::sync::{Arc, Mutex};
 
 use ceiba_issues::application::ports::{
     DoneStatuses, EventPublisher, InitialStatus, IssueAction, IssueRepository as _, PlanningSprint,
-    ProjectAccess, ProjectPermission, ProjectWriters, SprintInPlanning, StatusInWorkflow,
-    StorageError, WorkflowStatus,
+    PlanningVersion, ProjectAccess, ProjectPermission, ProjectWriters, SprintInPlanning,
+    StatusInWorkflow, StorageError, VersionInPlanning, WorkflowStatus,
 };
 use ceiba_issues::domain::{
     AccountId, IssueEvent, OrganizationId, ProjectId, ProjectKey, RetirementMark, SprintId, Status,
-    StatusId,
+    StatusId, VersionId,
 };
 use ceiba_issues::testing::InMemoryIssueRepository;
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
@@ -459,6 +459,47 @@ impl PlanningSprint for FakeSprints {
             Some((_, true)) => SprintInPlanning::Closed,
             Some((_, false)) => SprintInPlanning::Open,
             None => SprintInPlanning::Missing,
+        })
+    }
+}
+
+/// The versions of the planning module, as it answers issues (E7-1, D84).
+#[derive(Debug, Default)]
+pub struct FakeVersions {
+    /// The project of each version, and whether it is released.
+    versions: Mutex<HashMap<VersionId, (ProjectId, bool)>>,
+}
+
+impl FakeVersions {
+    pub fn add(&self, version: VersionId, project: ProjectId) {
+        self.versions
+            .lock()
+            .unwrap()
+            .insert(version, (project, false));
+    }
+
+    pub fn release(&self, version: VersionId) {
+        if let Some((_, released)) = self.versions.lock().unwrap().get_mut(&version) {
+            *released = true;
+        }
+    }
+}
+
+impl PlanningVersion for FakeVersions {
+    async fn find(
+        &self,
+        project: ProjectId,
+        version: VersionId,
+    ) -> Result<VersionInPlanning, StorageError> {
+        Ok(match self.versions.lock().unwrap().get(&version) {
+            Some((owner, released)) if *owner == project => {
+                if *released {
+                    VersionInPlanning::Released
+                } else {
+                    VersionInPlanning::Open
+                }
+            }
+            _ => VersionInPlanning::Missing,
         })
     }
 }

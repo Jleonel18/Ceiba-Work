@@ -222,6 +222,7 @@ async fn issue_in(
                 start_date: None,
                 due_date: None,
                 sprint: Some(sprint),
+                version: None,
                 blockers: None,
             },
             now(),

@@ -15,7 +15,7 @@ use ceiba_ui::gateway::{
     OrganizationRole, PluginChoice, PluginInfo, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId,
     ProjectMembership, ProjectPlugin, ProjectRole, ProjectSummary, ProjectTemplate, PullChecks,
     PullReview, PullState, RequestId, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint,
-    SprintEdit, SprintState, WorkspaceUse,
+    SprintEdit, SprintState, Version, VersionDraft, VersionState, WorkspaceUse,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, FileContent, IssueAttachment, IssueComment, IssueEdit,
@@ -751,6 +751,40 @@ fn session_status(status: &str) -> Result<SessionStatus, GatewayError> {
         "revoked" => Ok(SessionStatus::Revoked),
         "expired" => Ok(SessionStatus::Expired),
         _ => Err(unreadable()),
+    }
+}
+
+#[derive(Deserialize)]
+struct VersionsBody {
+    versions: Vec<VersionBody>,
+}
+
+#[derive(Deserialize)]
+struct VersionBody {
+    version_id: String,
+    name: String,
+    description: Option<String>,
+    release_date: Option<String>,
+    state: String,
+    released_at: Option<String>,
+    revision: u64,
+}
+
+impl VersionBody {
+    fn version(self) -> Result<Version, GatewayError> {
+        Ok(Version {
+            id: self.version_id,
+            name: self.name,
+            description: self.description,
+            release_date: self.release_date,
+            state: match self.state.as_str() {
+                "unreleased" => VersionState::Unreleased,
+                "released" => VersionState::Released,
+                _ => return Err(unreadable()),
+            },
+            released_at: self.released_at,
+            revision: self.revision,
+        })
     }
 }
 
@@ -1622,6 +1656,81 @@ impl Gateway for HttpGateway {
         .await
     }
 
+    async fn list_versions(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<Vec<Version>, GatewayError> {
+        let path = project_path(organization, project, "/versions");
+        fetch("GET", &path, None, |text| {
+            let body: VersionsBody = read(&text)?;
+            body.versions
+                .into_iter()
+                .map(VersionBody::version)
+                .collect()
+        })
+        .await
+    }
+
+    async fn create_version(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        draft: &VersionDraft,
+    ) -> Result<Version, GatewayError> {
+        let path = project_path(organization, project, "/versions");
+        let body = serde_json::json!({
+            "name": draft.name,
+            "description": draft.description,
+            "release_date": draft.release_date,
+        });
+        fetch("POST", &path, Some(body.to_string()), |text| {
+            read::<VersionBody>(&text)?.version()
+        })
+        .await
+    }
+
+    async fn edit_version(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        version: &str,
+        revision: u64,
+        draft: &VersionDraft,
+    ) -> Result<Version, GatewayError> {
+        let path = project_path(organization, project, &format!("/versions/{version}"));
+        let body = serde_json::json!({
+            "revision": revision,
+            "name": draft.name,
+            "description": draft.description,
+            "release_date": draft.release_date,
+        });
+        fetch("PUT", &path, Some(body.to_string()), |text| {
+            read::<VersionBody>(&text)?.version()
+        })
+        .await
+    }
+
+    async fn release_version(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        version: &str,
+        revision: u64,
+        move_to: Option<&str>,
+    ) -> Result<Version, GatewayError> {
+        let path = project_path(
+            organization,
+            project,
+            &format!("/versions/{version}/release"),
+        );
+        let body = serde_json::json!({ "revision": revision, "move_to": move_to });
+        fetch("POST", &path, Some(body.to_string()), |text| {
+            read::<VersionBody>(&text)?.version()
+        })
+        .await
+    }
+
     async fn add_project_member(
         &self,
         organization: &OrganizationId,
@@ -1812,6 +1921,7 @@ impl Gateway for HttpGateway {
             "start_date": edit.start_date,
             "due_date": edit.due_date,
             "sprint_id": edit.sprint,
+            "version_id": edit.version,
         });
         // Without the field, what blocks it stays as it is (D78).
         if let Some(blockers) = &edit.blocked_by {
@@ -2555,6 +2665,9 @@ struct IssueBody {
     /// E6-2, D55: absent from an older server is no sprint.
     #[serde(default)]
     sprint_id: Option<String>,
+    /// E7-1, D84: absent from an older server is no version.
+    #[serde(default)]
+    version_id: Option<String>,
     /// E4-9, D78: absent from an older server is none.
     #[serde(default)]
     blocked_by: Vec<String>,
@@ -2596,6 +2709,7 @@ impl IssueBody {
             start_date: self.start_date,
             due_date: self.due_date,
             sprint: self.sprint_id,
+            version: self.version_id,
             blocked_by,
             revision: self.revision,
             rank: self.rank,

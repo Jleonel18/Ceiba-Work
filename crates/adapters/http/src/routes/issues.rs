@@ -8,6 +8,7 @@ use axum::http::{HeaderName, StatusCode};
 use ceiba_issues::application::{
     CreateIssue, CreateIssueCommand, DeleteIssue, EditIssue, EditIssueCommand, KeyedIssue,
     ListIssues, RankIssue, RankIssueCommand, SprintChoice, TransitionIssue, TransitionIssueCommand,
+    VersionChoice,
 };
 use ceiba_issues::domain::Placement;
 use serde::{Deserialize, Serialize};
@@ -40,6 +41,8 @@ pub(crate) struct IssueResponse {
     /// The sprint of a story, a task or a bug (E6-2, D55); a subtask is
     /// where its parent is.
     sprint_id: Option<String>,
+    /// The version it is delivered in (E7-1, D84).
+    version_id: Option<String>,
     /// The issues of the project that must be done before it (E4-9, D78).
     blocked_by: Vec<String>,
     reporter_id: String,
@@ -72,6 +75,7 @@ impl From<&KeyedIssue> for IssueResponse {
             start_date: issue.start_date().map(|date| date.to_string()),
             due_date: issue.due_date().map(|date| date.to_string()),
             sprint_id: issue.sprint_id().map(|sprint| wire::id(sprint.as_id())),
+            version_id: issue.version_id().map(|version| wire::id(version.as_id())),
             blocked_by: issue
                 .blockers()
                 .iter()
@@ -193,6 +197,10 @@ pub(crate) struct EditIssueRequest {
     /// `sprint_not_found`.
     #[serde(default, deserialize_with = "present")]
     sprint_id: Option<Option<String>>,
+    /// The version (E7-1, D84), as the sprint: `null` is none, and a body
+    /// without the field keeps the one the issue has.
+    #[serde(default, deserialize_with = "present")]
+    version_id: Option<Option<String>>,
     /// The issues that must be done before it (E4-9, D78): all of them. A
     /// body without the field, or with `null`, keeps the ones the issue
     /// has. Read as text so that one that is not a UUID is
@@ -231,6 +239,7 @@ pub(crate) async fn edit<P: IssuePorts>(
         ports.issues(),
         ports.issue_access(),
         ports.issue_sprints(),
+        ports.issue_versions(),
         ports.issue_events(),
         ports.clock(),
         ports.ids(),
@@ -254,6 +263,10 @@ pub(crate) async fn edit<P: IssuePorts>(
             sprint: match request.sprint_id {
                 None => SprintChoice::Keep,
                 Some(sprint) => SprintChoice::of(sprint.as_deref().map(wire::issue_sprint_id)),
+            },
+            version: match request.version_id {
+                None => VersionChoice::Keep,
+                Some(version) => VersionChoice::of(version.as_deref().map(wire::issue_version_id)),
             },
             blocked_by: request.blocked_by.map(|blockers| {
                 blockers

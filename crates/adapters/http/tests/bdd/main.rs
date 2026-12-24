@@ -24,6 +24,7 @@ mod plugins;
 mod request_id;
 mod steps;
 mod support;
+mod versions;
 mod watchers;
 
 use std::collections::HashMap;
@@ -142,6 +143,8 @@ pub struct HttpWorld {
     /// The identifier the API gave each sprint the scenario created, by
     /// name (E6-1).
     pub sprint_ids: HashMap<String, String>,
+    /// The same for the versions (E7-1), by the name they were created with.
+    pub version_ids: HashMap<String, String>,
     /// The personal tokens the scenario created, by name (E1-12).
     pub access_tokens: HashMap<String, AccessToken>,
     /// The latest repository of GitHub connected (E12-1).
@@ -193,6 +196,7 @@ impl HttpWorld {
             files: HashMap::new(),
             ranks: HashMap::new(),
             sprint_ids: HashMap::new(),
+            version_ids: HashMap::new(),
             access_tokens: HashMap::new(),
             github_repository: None,
             history_seen: Vec::new(),
