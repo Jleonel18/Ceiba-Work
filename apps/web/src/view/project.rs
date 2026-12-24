@@ -1,7 +1,8 @@
 //! The page of one project: its header and tabs (D39). «Tablero» is its
 //! board (E5-1, `docs/mockups/proyecto-flujo.html`, in `board.rs`); «Backlog»
 //! its sprints and backlog in order (E6-4, D57, in `backlog.rs`); «Sprints»
-//! its planned iterations (E6-1); and «Miembros», its members (E3-1, E3-2),
+//! its planned iterations (E6-1); «Versiones», what it delivers (E7-1, in
+//! `versions.rs`); and «Miembros», its members (E3-1, E3-2),
 //! with its code for the admin (E3-5), as approved in
 //! `docs/mockups/proyecto-miembros.html` (D36).
 
@@ -25,6 +26,7 @@ use super::organization::{CodeBox, ConfirmFoot};
 use super::project_plugins::ProjectPluginsTab;
 use super::sprints::SprintsTab;
 use super::timeline::TimelineTab;
+use super::versions::VersionsTab;
 use super::{FailureNotice, NoticeBox, PlusIcon, TextNotice, TopBar, store};
 use crate::{address, texts};
 
@@ -155,6 +157,13 @@ fn Loaded() -> impl IntoView {
             </main>
         }
         .into_any(),
+        Some(ProjectTab::Versions) => view! {
+            <main class="board-page">
+                <ProjectHead/>
+                <VersionsTab/>
+            </main>
+        }
+        .into_any(),
         _ => view! {
             <main class="board-page">
                 <ProjectHead/>
@@ -199,6 +208,7 @@ fn ProjectHead() -> impl IntoView {
             ProjectTab::Backlog => Route::ProjectBacklog(id),
             ProjectTab::Timeline => Route::ProjectTimeline(id),
             ProjectTab::Sprints => Route::ProjectSprints(id),
+            ProjectTab::Versions => Route::ProjectVersions(id),
             ProjectTab::Members => Route::ProjectMembers(id),
             ProjectTab::GitHub => Route::ProjectGitHub(id),
             ProjectTab::Ai => Route::ProjectAi(id),
@@ -242,6 +252,7 @@ fn ProjectHead() -> impl IntoView {
                 {tab_link(ProjectTab::Board, |t| t.board.tab_board)}
                 {tab_link(ProjectTab::Backlog, |t| t.backlog.tab)}
                 {tab_link(ProjectTab::Sprints, |t| t.sprints.tab)}
+                {tab_link(ProjectTab::Versions, |t| t.versions.tab)}
                 {tab_link(ProjectTab::Timeline, |t| t.timeline.tab)}
                 {move || (!local()).then(|| tab_link(ProjectTab::Members, |t| t.board.tab_members))}
                 {move || github.get().then(|| tab_link(ProjectTab::GitHub, |t| t.github.tab))}

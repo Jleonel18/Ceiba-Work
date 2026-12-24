@@ -43,6 +43,8 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S14 · Starting with what the work needs**: E2-7 (done, D83): the Kanban and bug tracking templates, besides Scrum.
 
+**S15 · What each version delivers**: E7-1 (done, D84): the versions of a project, the one of each issue, and releasing them.
+
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
 ## Core
@@ -123,7 +125,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 
 | ID   | Sprint | Story                                                                      | Done |
 | ---- | ------ | -------------------------------------------------------------------------- | ---- |
-| E7-1 | —      | As a **member**, I want to create, edit and release versions, and say in each issue which version it belongs to.              |      |
+| E7-1 | S15      | As a **member**, I want to create, edit and release versions, and say in each issue which version it belongs to.              | ✅   |
 | E7-2 | —      | As a **member**, I want release notes to be generated automatically.       |      |
 | E7-3 | S11    | As a **member**, I want to see the epics on a roadmap with their progress. | ✅   |
 

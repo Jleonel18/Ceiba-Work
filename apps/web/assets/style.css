@@ -837,6 +837,10 @@ h1 {
 .sprint-dates {
   color: var(--ink-2);
 }
+.version-about {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
 .sprint-state {
   width: fit-content;
   padding: 3px 8px;

@@ -22,7 +22,7 @@ use ceiba_ui::screens::board::{
     IssueFormNotice, IssueMoveNotice, IssuePanelTab, IssueTitleError, IssueWatchNotice,
     ParentError, StatusNameError,
 };
-use ceiba_ui::screens::project::SprintLabel;
+use ceiba_ui::screens::project::{ProjectPage, SprintLabel};
 use leptos::ev;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -116,6 +116,7 @@ fn history_sentence(
     name_of: &impl Fn(&AccountId) -> String,
     issue_label: &impl Fn(&str) -> Option<String>,
     sprint_label: &impl Fn(&str) -> Option<String>,
+    version_label: &impl Fn(&str) -> Option<String>,
 ) -> String {
     let actor = name_of(&entry.actor);
     match entry.kind {
@@ -140,6 +141,7 @@ fn history_sentence(
                 "start_date" => text.start_date,
                 "due_date" => text.due_date,
                 "sprint" => text.sprint,
+                "version" => text.version,
                 "blocked_by" => text.blocked_by,
                 _ => field,
             }
@@ -151,6 +153,7 @@ fn history_sentence(
                 name_of,
                 issue_label,
                 sprint_label,
+                version_label,
             );
             let new = history_value(
                 entry.new_value.as_deref(),
@@ -159,6 +162,7 @@ fn history_sentence(
                 name_of,
                 issue_label,
                 sprint_label,
+                version_label,
             );
             format!("{actor} {} {label}: {old} → {new}", text.history_changed)
         }
@@ -188,6 +192,7 @@ fn history_value(
     name_of: &impl Fn(&AccountId) -> String,
     issue_label: &impl Fn(&str) -> Option<String>,
     sprint_label: &impl Fn(&str) -> Option<String>,
+    version_label: &impl Fn(&str) -> Option<String>,
 ) -> String {
     let Some(value) = value else {
         return text.history_empty.to_owned();
@@ -217,6 +222,8 @@ fn history_value(
         // By its name, «Sprint cerrado» if the list read does not have it
         // (D52, D55), or an ellipsis while the list is unknown.
         "sprint" => sprint_label(value).unwrap_or_else(|| "…".to_owned()),
+        // By its name, or an ellipsis while the list is unknown (E7-1).
+        "version" => version_label(value).unwrap_or_else(|| "…".to_owned()),
         _ => value.to_owned(),
     }
 }
@@ -230,6 +237,14 @@ fn sprint_text(label: SprintLabel<'_>, text: &BoardTexts) -> Option<String> {
         SprintLabel::Closed => Some(text.closed_sprint.to_owned()),
         SprintLabel::Unknown => None,
     }
+}
+
+/// The name of a version an issue is in (E7-1, D84), or an ellipsis while
+/// the list read does not have it.
+fn version_text(page: &ProjectPage, id: &str) -> String {
+    page.versions()
+        .find(id)
+        .map_or_else(|| "…".to_owned(), |version| version.name.clone())
 }
 
 /// A drag of a column on its way.
@@ -1973,6 +1988,8 @@ fn edit_error_text(error: IssueEditError) -> &'static str {
         IssueEditError::InvalidDate => bt().invalid_date,
         IssueEditError::SprintUnavailable => bt().sprint_unavailable,
         IssueEditError::SprintNotAllowed => bt().sprint_not_allowed,
+        IssueEditError::VersionUnavailable => bt().version_unavailable,
+        IssueEditError::VersionNotAllowed => bt().version_not_allowed,
         IssueEditError::BlockerGone => bt().blocker_gone,
         IssueEditError::BlockedInCircle => bt().blocked_in_circle,
         IssueEditError::TooManyBlockers => bt().too_many_blockers,
@@ -2266,6 +2283,40 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
             options
         })
     };
+    // The version it goes in (E7-1, D84), its parent's for a subtask.
+    let version_name = move || {
+        let issue = issue()?;
+        store.project(|page| {
+            let id = page.board().version_of(&issue)?;
+            Some(version_text(page, id))
+        })
+    };
+    // The versions it may go to, and the one it has: its name may not be
+    // read yet, but the selector never loses it.
+    let version_options = move || {
+        let Some(issue) = issue() else {
+            return Vec::new();
+        };
+        store.project(|page| {
+            let mut options: Vec<(String, String)> = page
+                .version_options(&issue)
+                .into_iter()
+                .map(|version| (version.id.clone(), version.name.clone()))
+                .collect();
+            if let Some(kept) = &issue.version
+                && !options.iter().any(|(id, _)| id == kept)
+            {
+                options.push((kept.clone(), version_text(page, kept)));
+            }
+            options
+        })
+    };
+    let chosen_version = move || {
+        store.project(|page| {
+            let form = page.board().panel()?.form()?;
+            form.version().map(str::to_owned)
+        })
+    };
     // What must be done before the issue and what waits for it (E4-9, D78):
     // each with its key and title, and whether it is done.
     let blockers = Memo::new(move |_| {
@@ -2345,8 +2396,18 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
     // A sprint of the list by its name (E6-2, D55).
     let sprint_label =
         move |id: &str| store.project(|page| sprint_text(page.sprint_label(id), bt()));
+    let version_label = move |id: &str| {
+        store.project(|page| page.versions().find(id).map(|version| version.name.clone()))
+    };
     let history_line = move |entry: &IssueHistoryEntry| {
-        history_sentence(entry, bt(), &comment_author, &issue_label, &sprint_label)
+        history_sentence(
+            entry,
+            bt(),
+            &comment_author,
+            &issue_label,
+            &sprint_label,
+            &version_label,
+        )
     };
     let assignees = move || {
         members()
@@ -2497,6 +2558,9 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
                         })}
                         {move || sprint_name().map(|name| view! {
                             <div><span class="label">{move || bt().sprint}</span><span>{name}</span></div>
+                        })}
+                        {move || version_name().map(|name| view! {
+                            <div><span class="label">{move || bt().version}</span><span>{name}</span></div>
                         })}
                         {move || {
                             let waits_for = blockers();
@@ -2837,6 +2901,31 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
                                 })}
                             </div>
                         })}
+                        {(!subtask).then(|| view! {
+                            <div class="field">
+                                <label class="label" for="edit-version">{move || bt().version}</label>
+                                // Each option says whether it is the chosen one: the
+                                // versions may arrive after the form opens.
+                                <select id="edit-version" class="input" disabled=sending
+                                    aria-invalid=move || field_error(EditField::Version).is_some().to_string()
+                                    on:change=move |ev| {
+                                        let value = event_target_value(&ev);
+                                        store.send(Msg::IssueVersionChosen((!value.is_empty()).then_some(value)));
+                                    }>
+                                    <option value="" prop:selected=move || chosen_version().is_none()>{move || bt().no_version}</option>
+                                    {move || {
+                                        let chosen = chosen_version();
+                                        version_options().into_iter().map(|(id, name)| {
+                                            let selected = chosen.as_ref() == Some(&id);
+                                            view! { <option value=id prop:selected=selected>{name}</option> }
+                                        }).collect_view()
+                                    }}
+                                </select>
+                                {move || field_error(EditField::Version).map(|error| view! {
+                                    <p class="err"><i class="dot sm signal"></i>{edit_error_text(error)}</p>
+                                })}
+                            </div>
+                        })}
                         <div class="field">
                             <label class="label" for="edit-blocker">{move || bt().blocked_by}</label>
                             {move || {
@@ -3055,6 +3144,7 @@ mod tests {
     }
 
     const PARENT_ID: &str = "0193a9a0-0000-7000-8000-000000000002";
+    const VERSION_ID: &str = "0193a9a0-0000-7000-8000-000000000004";
 
     fn entry(kind: IssueHistoryKind) -> IssueHistoryEntry {
         IssueHistoryEntry {
@@ -3100,6 +3190,7 @@ mod tests {
             &name_of,
             &issue_label,
             &sprint_label,
+            &|id| (id == VERSION_ID).then(|| "1.0".to_owned()),
         )
     }
 
@@ -3164,6 +3255,16 @@ mod tests {
             sentence(Language::English, &changed("parent", None, Some(PARENT_ID))),
             "lucia.m changed parent: (empty) → PC-2 · Acceso a la aplicación"
         );
+        // A version by its name, or an ellipsis if the list read does not
+        // have it (E7-1, D84).
+        assert_eq!(
+            spanish(&changed("version", None, Some(VERSION_ID))),
+            "lucia.m cambió versión: (vacío) → 1.0"
+        );
+        assert_eq!(
+            spanish(&changed("version", Some(PARENT_ID), None)),
+            "lucia.m cambió versión: … → (vacío)"
+        );
     }
 
     #[test]
@@ -3175,6 +3276,7 @@ mod tests {
         let name_of = |_: &AccountId| "lucia.m".to_owned();
         let board = &texts::of(Language::Spanish).board;
         let no_issue = |_: &str| None;
+        let no_version = |_: &str| None;
         let listed = |id: &str| {
             let label = if id == sprint {
                 SprintLabel::Listed("PC Sprint 2")
@@ -3185,7 +3287,7 @@ mod tests {
         };
         let unknown = |_: &str| sprint_text(SprintLabel::Unknown, board);
         let spanish = |entry: &IssueHistoryEntry| {
-            history_sentence(entry, board, &name_of, &no_issue, &listed)
+            history_sentence(entry, board, &name_of, &no_issue, &listed, &no_version)
         };
         assert_eq!(
             spanish(&changed("sprint", None, Some(sprint))),
@@ -3201,7 +3303,8 @@ mod tests {
                 board,
                 &name_of,
                 &no_issue,
-                &unknown
+                &unknown,
+                &no_version
             ),
             "lucia.m cambió sprint: … → (vacío)"
         );
