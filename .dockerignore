@@ -4,4 +4,6 @@ target
 apps/web/dist
 **/node_modules
 .env
+.env.*
 **/.env
+**/.env.*
