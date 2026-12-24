@@ -5,16 +5,18 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod rules;
 mod steps;
 mod support;
 
 use std::collections::HashMap;
 
 use ceiba_projects::application::{
-    AddProjectMemberError, ChangeProjectMemberRoleError, CreateProjectError, DeleteProjectError,
-    EditProjectError, JoinProjectWithCodeError, ListMyProjectsError, ListProjectMembersError,
-    OpenProjectError, OpenedProject, ProjectMember, ProjectPermission, ProjectSummary,
-    RegenerateProjectCodeError, RemoveProjectMemberError, ViewProjectCodeError,
+    AddProjectMemberError, ChangeProjectMemberRoleError, ChangeProjectRulesError,
+    CreateProjectError, DeleteProjectError, EditProjectError, JoinProjectWithCodeError,
+    ListMyProjectsError, ListProjectMembersError, OpenProjectError, OpenedProject, ProjectMember,
+    ProjectPermission, ProjectSummary, RegenerateProjectCodeError, RemoveProjectMemberError,
+    ViewProjectCodeError,
 };
 use ceiba_projects::domain::{AccountId, OrganizationId, ProjectCode};
 use ceiba_projects::testing::InMemoryProjectRepository;
@@ -98,6 +100,17 @@ impl From<EditProjectError> for MemberRejection {
             EditProjectError::KeyTaken => Self::KeyTaken,
             EditProjectError::Changed => Self::Changed,
             EditProjectError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<ChangeProjectRulesError> for MemberRejection {
+    fn from(error: ChangeProjectRulesError) -> Self {
+        match error {
+            ChangeProjectRulesError::NotAllowed => Self::NotAllowed,
+            ChangeProjectRulesError::NotFound => Self::NotFound,
+            ChangeProjectRulesError::Changed => Self::Changed,
+            ChangeProjectRulesError::Storage(error) => panic!("storage failed: {error:?}"),
         }
     }
 }

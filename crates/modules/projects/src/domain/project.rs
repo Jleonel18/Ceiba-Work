@@ -4,6 +4,7 @@ use super::events::ProjectEvent;
 use super::membership::{Membership, Role};
 use super::project_code::ProjectCode;
 use super::references::{AccountId, OrganizationId};
+use super::rules::ProjectRules;
 use super::template::ProjectTemplate;
 
 /// Identifier of a [`Project`].
@@ -168,6 +169,7 @@ pub struct Project {
     name: ProjectName,
     description: Option<ProjectDescription>,
     template: ProjectTemplate,
+    rules: ProjectRules,
     /// Members of the organization who have it join the project (E3-5).
     code: ProjectCode,
     revision: u32,
@@ -206,6 +208,7 @@ impl Project {
             name: name.clone(),
             description: None,
             template,
+            rules: ProjectRules::default(),
             code,
             revision: 1,
             members_revision: 1,
@@ -236,6 +239,7 @@ impl Project {
         name: ProjectName,
         description: Option<ProjectDescription>,
         template: ProjectTemplate,
+        rules: ProjectRules,
         code: ProjectCode,
         revision: u32,
         members_revision: u32,
@@ -249,6 +253,7 @@ impl Project {
             name,
             description,
             template,
+            rules,
             code,
             revision,
             members_revision,
@@ -313,6 +318,38 @@ impl Project {
             name: self.name.clone(),
             description: self.description.clone(),
             edited_by,
+            occurred_at: now,
+        })
+    }
+
+    /// The rules its admins decided (E2-6).
+    pub fn rules(&self) -> ProjectRules {
+        self.rules
+    }
+
+    /// An admin of the project decides its rules (E2-6, D86). `None`, and
+    /// nothing changes, when they are the ones it has. Whether the admin
+    /// may is checked by the use case and the storage.
+    pub fn change_rules(
+        &mut self,
+        rules: ProjectRules,
+        changed_by: AccountId,
+        event_id: impl FnOnce() -> Id,
+        now: Timestamp,
+    ) -> Option<ProjectEvent> {
+        if self.rules == rules {
+            return None;
+        }
+        // A server whose clock is behind never takes the project back.
+        let now = now.max(self.updated_at);
+        self.rules = rules;
+        self.revision = self.revision.saturating_add(1);
+        self.updated_at = now;
+        Some(ProjectEvent::ProjectRulesChanged {
+            event_id: event_id(),
+            project_id: self.id,
+            rules,
+            changed_by,
             occurred_at: now,
         })
     }

@@ -24,6 +24,7 @@ mod manage_members;
 mod open_project;
 pub mod ports;
 mod project_code;
+mod project_rules;
 mod standing;
 
 pub use check_project_permission::{CheckProjectPermission, ProjectPermission};
@@ -42,4 +43,7 @@ pub use open_project::{OpenProject, OpenProjectError, OpenedProject};
 pub use project_code::{
     JoinProjectWithCode, JoinProjectWithCodeError, RegenerateProjectCode,
     RegenerateProjectCodeError, ViewProjectCode, ViewProjectCodeError,
+};
+pub use project_rules::{
+    ChangeProjectRules, ChangeProjectRulesCommand, ChangeProjectRulesError, FindProjectRules,
 };

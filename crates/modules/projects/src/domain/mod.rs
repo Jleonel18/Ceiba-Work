@@ -9,6 +9,7 @@ mod membership;
 mod project;
 mod project_code;
 mod references;
+mod rules;
 mod standing;
 mod template;
 
@@ -24,5 +25,6 @@ pub use project::{
 };
 pub use project_code::{InvalidProjectCode, ProjectCode};
 pub use references::{AccountId, OrganizationId};
+pub use rules::ProjectRules;
 pub use standing::OrganizationStanding;
 pub use template::ProjectTemplate;
