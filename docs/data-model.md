@@ -240,6 +240,7 @@ erDiagram
   ACCOUNT ||--o{ COMMENT : writes
   ISSUE ||--o{ WORKLOG : logs
   ISSUE ||--o{ ATTACHMENT : attaches
+  ATTACHMENT ||--|| ATTACHMENT_CONTENT : holds
   ISSUE ||--o{ WATCHER : watched
   ACCOUNT ||--o{ WATCHER : watches
   ISSUE |o--o{ CHANGE_EVENT : history
@@ -323,11 +324,15 @@ erDiagram
   ATTACHMENT {
     uuid id PK
     uuid issue_id FK
-    uuid uploader_id FK
-    string filename
-    string mime
+    uuid uploader_id "account; no FK to identity"
+    string file_name
+    string media_type "what its content says"
     int size_bytes
-    string blob_key
+    timestamp created_at
+  }
+  ATTACHMENT_CONTENT {
+    uuid attachment_id PK, FK
+    bytes content
   }
   WATCHER {
     uuid issue_id PK, FK
@@ -458,6 +463,7 @@ Notes:
 - `EMAIL_PREFERENCE` arrives with the migration `0039_email` (E15-3, D75): what each person chose of the emails of an organization; without a row, they get them in Spanish. The same migration adds `NOTIFICATION.relay_at`, when what is still unread goes out by email (E15-2); it is empty once it was read or sent, with its own partial index.
 - `AI_CONNECTION` arrives with the migration `0040_ai` (E14-2, D76): the provider an organization is connected with, with its key encrypted. `provider` says whose it is (`0043_ai_provider`, E14-8, D81) and `model` which kind of model answers, not its name. Conversations are not stored.
 - `ISSUE_DEPENDENCY` arrives with the migration `0041_issue_dependency` (E4-9, D78): which issues block each one, of the same project. Its rows go when either of the two is deleted; that there are no circles is checked by the domain inside the transaction.
+- `ATTACHMENT` and `ATTACHMENT_CONTENT` arrive with the migration `0044_attachment` (E4-6, D82): the files of an issue and, apart, the content of each one, so that listing them never reads it. Removing a file removes both rows; an issue deleted (D48) keeps its own.
 - `EXTERNAL_LINK` and `EXTERNAL_IDENTITY` are planned, generic for any plugin; GitHub keeps its links in its own table (D74); a plugin's secrets (GitHub tokens, AI API key) are stored encrypted separately, not in `settings`.
 - Planned indexes: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id)` (created by `0030_issue_sprint`), `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`.
 
@@ -468,7 +474,6 @@ Local mode uses the same schema in a single SQLite file per workspace:
 ```
 <workspace>/
   ceiba.db                   SQLite database with all the tables in this document
-  attachments/<blob_key>     attachment contents
 ```
 
 To avoid having two different models, local mode does not remove the identity tables: when the workspace is created, a single row is inserted into `ACCOUNT` (the local user) along with their organization, of which they are Owner, and they are given admin membership in each project they create. The local account (`Account::local`) has a username and neither email nor password, so `password_hash` is optional on both engines; it never signs in and has no sessions. The organization's team code is generated but never shown or used (D63).

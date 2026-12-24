@@ -40,7 +40,6 @@ flowchart TB
   subgraph adapters[Outbound adapters]
     sqlite[SQLite: local mode]
     pg[PostgreSQL: server]
-    blobs[Attachment store]
   end
   desktop --> core
   server --> core
@@ -62,7 +61,7 @@ domain  <-  application (use cases + ports)  <-  adapters  <-  apps
 ```
 
 - `domain` depends on nothing external: not `sqlx`, not `axum`, not `tokio`, not `serde_json` for logic. Only types from the shared kernel.
-- `application` defines the inbound ports (use cases) and the outbound ports (repositories, clock, blob store, event publisher).
+- `application` defines the inbound ports (use cases) and the outbound ports (repositories, clock, event publisher).
 - A module never imports another module's domain. They communicate through **domain events** or through **query ports** that the other module exposes in its application layer. The asking module declares its own port with what it needs, and the composition root implements it with the other module's query use case. For example, `projects` asks whether someone can create projects in an organization through its `OrganizationAccess` port, which is implemented with `CheckOrganizationPermission` from `identity` (D24). Likewise, modules that work inside a project will ask what someone can do in it with `CheckProjectPermission` from `projects` (D26). When a module needs data from another to enforce an invariant atomically, it does not read it from the other's database: it keeps its own copy, refreshed by the other's events and versioned so that a late notice does not overwrite a newer one, and checks it in its own save. Whatever it grants based on that data also stores the "generation" in which it was granted, so it stops being valid when the other module changes it even if the cleanup has not arrived yet. This is how `projects` does it with `OrganizationStanding` and the admission of each membership (D25).
 - `ceiba-wiring` (`crates/wiring`) is the shared composition root for storage-generic ports, event delivery and the password hasher. Only `apps/*` may depend on it; it may depend on modules, `ceiba-integration` and adapters, but modules and adapters never depend on the composition root.
 - Plugins only see the kernel's public API and the use cases; never the repositories.
@@ -87,7 +86,6 @@ crates/
   adapters/
     storage-sql/          SQLite (local mode) and PostgreSQL (server), same logical schema
     security/             password hashing with Argon2id and system randomness
-    blobs-fs/             attachments on disk
     http/                 REST API + WebSocket
     github-api/           GitHub GraphQL API client (D74)
     ai-providers/         clients of the APIs of the AI providers, for the AI plugin (D76, D81)
@@ -175,7 +173,7 @@ Common to both engines:
 - **Versioned migrations** applied at startup; the app does not open a database with a newer schema than the one it knows.
 - **Always parameterized queries**, never concatenated text.
 - **Append-only history:** change events are neither edited nor deleted.
-- **Sanitized paths:** attachments are stored by a generated key, not by the name the user gave.
+- **Attached files** (D82): their contents are in the database, under a generated identifier, and the name the user gave is only shown. What a file is, its content says; only the images that run nothing are shown, the rest is downloaded, and no answer lets the browser run anything of a file.
 - **Content-Security-Policy** on the web interface: only its own origin's scripts and styles, and the API's for connections (D61).
 
 Specific to local mode (SQLite):
@@ -191,13 +189,13 @@ Specific to the server (PostgreSQL):
 - Plugin secrets encrypted at rest with a key that lives outside the database: `CEIBA_SECRET_KEY` (D74).
 - The key of the AI provider is sealed with `CEIBA_SECRET_KEY`, like the tokens of GitHub, and the model gets no tools: it cannot change anything (D76).
 - Mail server over TLS, with its password only in `CEIBA_SMTP_URL`, never in the logs (D75).
-- Automatic daily backups (`CEIBA_BACKUP_DIR`) and manual backup (`ceiba-server backup`) of the database, made by the server itself and restored with `ceiba-server restore` (E13-4, D68). The attachment store will join them when it exists (E4-6).
+- Automatic daily backups (`CEIBA_BACKUP_DIR`) and manual backup (`ceiba-server backup`) of the database, made by the server itself and restored with `ceiba-server restore` (E13-4, D68). The attached files are in the database (D82), so they go in both.
 
 ### Upgrading and rolling back
 
 Migrations are applied at startup and the app does not open a database with a newer schema than the one it knows, so **starting the previous binary does not undo an upgrade**. That is why, when upgrading a server:
 
-1. A backup of the database (and of the attachment store) is taken right before with `ceiba-server backup`, and it is checked that it can be restored, into another empty database, with `ceiba-server restore`.
+1. A backup of the database, attached files included, is taken right before with `ceiba-server backup`, and it is checked that it can be restored, into another empty database, with `ceiba-server restore`.
 2. All instances of the previous version are stopped before starting the new one; two versions never run against the same database.
 3. The new version is started, it migrates, and it is checked that it serves requests.
 

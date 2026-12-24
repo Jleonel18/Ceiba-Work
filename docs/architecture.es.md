@@ -40,7 +40,6 @@ flowchart TB
   subgraph adapters[Adaptadores de salida]
     sqlite[SQLite: modo local]
     pg[PostgreSQL: servidor]
-    blobs[Almacén de adjuntos]
   end
   desktop --> core
   server --> core
@@ -62,7 +61,7 @@ dominio  <-  aplicación (casos de uso + puertos)  <-  adaptadores  <-  apps
 ```
 
 - `domain` no depende de nada externo: ni `sqlx`, ni `axum`, ni `tokio`, ni `serde_json` para lógica. Solo tipos del kernel compartido.
-- `application` define los puertos de entrada (casos de uso) y de salida (repositorios, reloj, almacén de blobs, publicador de eventos).
+- `application` define los puertos de entrada (casos de uso) y de salida (repositorios, reloj, publicador de eventos).
 - Un módulo nunca importa el dominio de otro. Se comunican por **eventos de dominio** o por **puertos de consulta** que el otro módulo expone en su capa de aplicación. El módulo que pregunta declara su propio puerto con lo que necesita, y la raíz de composición lo implementa con el caso de uso de consulta del otro. Por ejemplo, `projects` pregunta si alguien puede crear proyectos en una organización por su puerto `OrganizationAccess`, que se implementa con `CheckOrganizationPermission` de `identity` (D24). Del mismo modo, los módulos que trabajan dentro de un proyecto preguntarán qué puede hacer alguien en él con `CheckProjectPermission` de `projects` (D26). Cuando un módulo necesita un dato de otro para hacer cumplir un invariante de forma atómica, no lo lee en la base del otro: guarda su propia copia, refrescada con los eventos del otro y versionada para que un aviso atrasado no pise uno nuevo, y la comprueba en su propio guardado. Lo que concede a partir de ese dato guarda también la «generación» en que lo concedió, para dejar de valer cuando el otro módulo la cambia aunque la limpieza todavía no haya llegado. Así lo hace `projects` con `OrganizationStanding` y la admisión de cada membresía (D25).
 - `ceiba-wiring` (`crates/wiring`) es la raíz de composición compartida para puertos genéricos sobre el almacenamiento, entrega de eventos y el hasher de contraseñas. Solo `apps/*` puede depender de ella; puede depender de módulos, `ceiba-integration` y adaptadores, pero los módulos y adaptadores nunca dependen de la raíz de composición.
 - Los plugins solo ven la API pública del kernel y los casos de uso; nunca los repositorios.
@@ -87,7 +86,6 @@ crates/
   adapters/
     storage-sql/          SQLite (modo local) y PostgreSQL (servidor), mismo esquema lógico
     security/             hash de contraseñas con Argon2id y aleatoriedad del sistema
-    blobs-fs/             adjuntos en disco
     http/                 API REST + WebSocket
     github-api/           cliente de la API GraphQL de GitHub (D74)
     ai-providers/         clientes de las API de los proveedores de IA, para el plugin de IA (D76, D81)
@@ -175,7 +173,7 @@ Comunes a ambos motores:
 - **Migraciones versionadas** que se aplican al arrancar; la app no abre una base con un esquema más nuevo que el que conoce.
 - **Consultas siempre parametrizadas**, nunca texto concatenado.
 - **Historial solo de añadido:** los eventos de cambio no se editan ni se borran.
-- **Rutas saneadas:** los adjuntos se guardan por clave generada, no por el nombre que dio el usuario.
+- **Archivos adjuntos** (D82): su contenido está en la base, con un identificador generado, y el nombre que dio el usuario solo se muestra. Qué es un archivo lo dice su contenido; solo se muestran las imágenes que no ejecutan nada, lo demás se descarga, y ninguna respuesta deja que el navegador ejecute algo de un archivo.
 - **Content-Security-Policy** en la interfaz web: solo scripts y estilos de su propio origen, y el de la API para las conexiones (D61).
 
 Propias del modo local (SQLite):
@@ -191,13 +189,13 @@ Propias del servidor (PostgreSQL):
 - Secretos de plugins cifrados en reposo con una clave que vive fuera de la base: `CEIBA_SECRET_KEY` (D74).
 - La clave del proveedor de IA se sella con `CEIBA_SECRET_KEY`, como los tokens de GitHub, y el modelo no recibe herramientas: no puede cambiar nada (D76).
 - Servidor de correo por TLS, con su contraseña solo en `CEIBA_SMTP_URL`, nunca en los registros (D75).
-- Copias diarias automáticas (`CEIBA_BACKUP_DIR`) y copia manual (`ceiba-server backup`) de la base, que hace el propio servidor y se restauran con `ceiba-server restore` (E13-4, D68). El almacén de adjuntos se les unirá cuando exista (E4-6).
+- Copias diarias automáticas (`CEIBA_BACKUP_DIR`) y copia manual (`ceiba-server backup`) de la base, que hace el propio servidor y se restauran con `ceiba-server restore` (E13-4, D68). Los archivos adjuntos están en la base (D82), así que van en las dos.
 
 ### Actualizar y volver atrás
 
 Las migraciones se aplican al arrancar y la app no abre una base con un esquema más nuevo que el que conoce, así que **arrancar el binario anterior no deshace una actualización**. Por eso, al actualizar un servidor:
 
-1. Se toma una copia de la base (y del almacén de adjuntos) justo antes con `ceiba-server backup`, y se comprueba que se puede restaurar, en otra base vacía, con `ceiba-server restore`.
+1. Se toma una copia de la base, archivos adjuntos incluidos, justo antes con `ceiba-server backup`, y se comprueba que se puede restaurar, en otra base vacía, con `ceiba-server restore`.
 2. Se detienen todas las instancias de la versión anterior antes de arrancar la nueva; nunca conviven dos versiones sobre la misma base.
 3. Se arranca la versión nueva, que migra, y se comprueba que atiende.
 

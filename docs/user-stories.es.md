@@ -33,11 +33,13 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S9 · Lo que pide el uso diario** (D68): E2-3, E2-4 y E13-4 (hechas): cambiar y borrar un proyecto, copias diarias que se pueden restaurar, y HTTPS con un servidor que vuelve a arrancar solo. El escritorio tiene sus propias copias (D70).
 
-**S10 · Plugins, poco a poco** (D71): E11-4 (hecha): las preguntas al empezar y la página «Plugins». E9-1 y E9-2 (hechas): el plugin de avisos (D72); avisar de adjuntos llega con ellos (E4-6). E1-12 y E14-7 (hechas): conectar un asistente de IA por MCP, con tokens personales (D73). E12-1, E12-2 y E12-3 (hechas): el plugin de GitHub (D74). E15-1, E15-2 y E15-3 (hechas): el plugin de correo (D75). E14-1 a E14-4 (hechas): el plugin de IA (D76). Después, los demás plugins, uno a uno.
+**S10 · Plugins, poco a poco** (D71): E11-4 (hecha): las preguntas al empezar y la página «Plugins». E9-1 y E9-2 (hechas): el plugin de avisos (D72), también de los archivos adjuntos. E1-12 y E14-7 (hechas): conectar un asistente de IA por MCP, con tokens personales (D73). E12-1, E12-2 y E12-3 (hechas): el plugin de GitHub (D74). E15-1, E15-2 y E15-3 (hechas): el plugin de correo (D75). E14-1 a E14-4 (hechas): el plugin de IA (D76). Después, los demás plugins, uno a uno.
 
 **S11 · El proyecto en el tiempo** (D77): E7-3 (hecha): el cronograma, una pestaña del núcleo que no necesita ningún plugin, con las épicas, sus tareas y los sprints sobre los días. Y E4-9 (hecha, D78): qué tareas bloquean a otra, con flechas entre sus barras.
 
 **S12 · Gestión de plugins** (D79): E11-1 y E11-2 (hechas): los plugins que lleva el servidor, y borrar lo que guardó uno apagado. Y E11-3 (hecha, D80): los plugins que usa cada proyecto. E14-8 (hecha, D81): elegir el proveedor de la IA.
+
+**S13 · Lo que guarda una tarea**: E4-6 (hecha, D82): archivos adjuntos a una tarea, con vista previa de las imágenes.
 
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
@@ -91,7 +93,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E4-3 | S4           | Como **miembro**, quiero cambiar el estado de una tarea.                                                                          | ✅    |
 | E4-4 | S5 · parcial | Como **miembro**, quiero comentar con formato y mencionar con @nombre.                                                            | ✅    |
 | E4-5 | —            | Como **miembro**, quiero registrar tiempo trabajado.                                                                              |       |
-| E4-6 | —            | Como **miembro**, quiero adjuntar archivos y ver una vista previa de las imágenes.                                                |       |
+| E4-6 | S13          | Como **miembro**, quiero adjuntar archivos y ver una vista previa de las imágenes.                                                | ✅    |
 | E4-7 | S5           | Como **miembro**, quiero observar una tarea y ver su historial de cambios.                                                        | ✅    |
 | E4-8 | S4           | Como **miembro**, quiero eliminar una tarea.                                                                                      | ✅    |
 | E4-9 | S11          | Como **miembro**, quiero decir qué tareas bloquean a otra, y verlo en el tablero y en el cronograma.                              | ✅    |
