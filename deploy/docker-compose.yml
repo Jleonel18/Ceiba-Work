@@ -38,6 +38,27 @@ services:
       CEIBA_SECRET_KEY: ${CEIBA_SECRET_KEY:-}
       CEIBA_BACKUP_DIR: /var/lib/ceiba/backups
       CEIBA_BACKUP_KEEP: ${CEIBA_BACKUP_KEEP:-7}
+      # Optional; each one empty means unset (the default). Fill the ones you
+      # use in deploy/.env. The README explains them all in "Running the
+      # server".
+      # Email plugin (E15, D75): without CEIBA_SMTP_URL no email is sent.
+      CEIBA_SMTP_URL: ${CEIBA_SMTP_URL:-}
+      CEIBA_MAIL_FROM: ${CEIBA_MAIL_FROM:-}
+      # Where people open Ceiba, for the links in the emails. With this file,
+      # that is your domain over HTTPS.
+      CEIBA_PUBLIC_URL: ${CEIBA_PUBLIC_URL:-https://${CEIBA_DOMAIN}}
+      # Which plugins this server carries (D79). Unset means all of them.
+      CEIBA_PLUGINS: ${CEIBA_PLUGINS:-}
+      # Metrics route (D65): a secret of at least 32 visible ASCII characters.
+      CEIBA_METRICS_TOKEN: ${CEIBA_METRICS_TOKEN:-}
+      # GitHub (D74) and AI (D76): only for an Enterprise Server, a gateway of
+      # your own, or a different sync period.
+      CEIBA_GITHUB_API_URL: ${CEIBA_GITHUB_API_URL:-}
+      CEIBA_GITHUB_SYNC_MINUTES: ${CEIBA_GITHUB_SYNC_MINUTES:-}
+      CEIBA_AI_API_URL: ${CEIBA_AI_API_URL:-}
+      # Logs (D64, D65): CEIBA_LOG_FORMAT=json for a log collector.
+      CEIBA_LOG: ${CEIBA_LOG:-}
+      CEIBA_LOG_FORMAT: ${CEIBA_LOG_FORMAT:-}
     volumes:
       - backups:/var/lib/ceiba/backups
     depends_on:

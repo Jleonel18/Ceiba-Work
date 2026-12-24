@@ -235,7 +235,7 @@ Ceiba asks GitHub every 5 minutes, or at once with «Sync now». When the token 
 
 With the plugin «Email», what someone has not read in the bell after 5 minutes reaches them by email, all together (E15-1 to E15-3, D75). Only on the server.
 
-1. Set `CEIBA_SMTP_URL`, `CEIBA_MAIL_FROM` and `CEIBA_PUBLIC_URL` with the details of your mail provider.
+1. Set `CEIBA_SMTP_URL`, `CEIBA_MAIL_FROM` and `CEIBA_PUBLIC_URL` with the details of your mail provider. With `deploy/docker-compose.yml`, they go in `deploy/.env` (templates there); the compose file already passes them to the server.
 2. Try it: `ceiba-server test-email you@example.com`. Then restart the server.
 3. Tick «Email» in «Plugins»; it brings «Notifications» with it.
 

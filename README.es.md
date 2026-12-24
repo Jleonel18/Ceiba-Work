@@ -235,7 +235,7 @@ Ceiba pregunta a GitHub cada 5 minutos, o al momento con «Sincronizar ahora». 
 
 Con el plugin «Correo», lo que alguien no ha leído en la campana en 5 minutos le llega por correo, todo junto (E15-1 a E15-3, D75). Solo en el servidor.
 
-1. Define `CEIBA_SMTP_URL`, `CEIBA_MAIL_FROM` y `CEIBA_PUBLIC_URL` con los datos de tu proveedor de correo.
+1. Define `CEIBA_SMTP_URL`, `CEIBA_MAIL_FROM` y `CEIBA_PUBLIC_URL` con los datos de tu proveedor de correo. Con `deploy/docker-compose.yml`, van en `deploy/.env` (tienes plantillas ahí); el archivo compose ya se las pasa al servidor.
 2. Pruébalo: `ceiba-server test-email tu@ejemplo.com`. Después reinicia el servidor.
 3. Marca «Correo» en «Plugins»; trae consigo «Avisos».
 
