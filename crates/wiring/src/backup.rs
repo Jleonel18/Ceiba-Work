@@ -118,6 +118,13 @@ pub async fn replace_backup<W: BackupWriter>(
     let mut partial = file.as_os_str().to_owned();
     partial.push(PARTIAL);
     let partial = PathBuf::from(partial);
+    // A partial left by an earlier crash is never a whole backup (it only
+    // takes the final name once it is finished), so clear it before starting:
+    // otherwise `create_private` fails with `AlreadyExists` and this name can
+    // never be backed up again.
+    if partial.try_exists()? {
+        fs::remove_file(&partial)?;
+    }
     drop(create_private(&partial)?);
     let taken = writer.write(&partial).await.and_then(|taken| {
         fs::rename(&partial, file)?;
@@ -311,6 +318,35 @@ mod tests {
                 "notes.txt",
             ]
         );
+    }
+
+    struct Fake;
+
+    impl BackupWriter for Fake {
+        const EXTENSION: &'static str = EXTENSION;
+        type Taken = ();
+        type Error = io::Error;
+
+        async fn write(&self, file: &Path) -> Result<(), io::Error> {
+            fs::write(file, b"backup")
+        }
+    }
+
+    #[test]
+    fn a_partial_left_by_a_crash_does_not_block_a_later_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("ceiba.backup.gz");
+        // A crash between creating the partial and renaming it leaves this.
+        let partial = dir.path().join("ceiba.backup.gz.partial");
+        File::create(&partial).unwrap();
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(replace_backup(&Fake, &file)).unwrap();
+
+        assert_eq!(fs::read(&file).unwrap(), b"backup");
+        assert!(!partial.try_exists().unwrap(), "the partial is cleared");
     }
 
     #[test]
