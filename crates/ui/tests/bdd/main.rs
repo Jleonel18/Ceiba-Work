@@ -263,7 +263,7 @@ impl UiWorld {
             let commands = app.update(msg);
             self.pending.extend(commands);
         }
-        self.pending.extend(self.held.drain(..));
+        self.pending.append(&mut self.held);
         self.settle().await;
     }
 }
