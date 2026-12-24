@@ -562,3 +562,24 @@ fn blockers_never_wait_in_circle() {
         &InMemoryIssueRepository::new(),
     ));
 }
+
+#[test]
+fn a_file_is_stored_read_and_removed() {
+    block_on(contract::a_file_is_stored_read_and_removed(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn a_file_needs_a_writer_and_an_issue_that_is_seen() {
+    block_on(contract::a_file_needs_a_writer_and_an_issue_that_is_seen(
+        &InMemoryIssueRepository::new(),
+    ));
+}
+
+#[test]
+fn an_issue_never_has_too_many_files() {
+    block_on(contract::an_issue_never_has_too_many_files(
+        &InMemoryIssueRepository::new(),
+    ));
+}

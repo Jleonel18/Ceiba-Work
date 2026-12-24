@@ -14,9 +14,9 @@ use std::future::Future;
 use ceiba_kernel::Id;
 
 use crate::domain::{
-    AccountId, Comment, Issue, IssueDeletion, IssueDraft, IssueEvent, IssueId, IssueTransition,
-    OrganizationId, ProjectId, ProjectKey, RetireAnswer, RetirementMark, SprintId, SprintRelease,
-    Status, StatusId, StatusRetirement, Watcher,
+    AccountId, Attachment, AttachmentId, Comment, Issue, IssueDeletion, IssueDraft, IssueEvent,
+    IssueId, IssueTransition, OrganizationId, ProjectId, ProjectKey, RetireAnswer, RetirementMark,
+    SprintId, SprintRelease, Status, StatusId, StatusRetirement, Watcher,
 };
 use ceiba_kernel::IdGenerator;
 /// Failure of the storage behind a port (database down, disk full...).
@@ -119,6 +119,34 @@ pub enum SavedComment {
     IssueGone,
     /// The copy of the writers knows that this account may not write in the
     /// project any more (D46): nothing was stored.
+    NotAWriter(AccountId),
+}
+
+/// What storing a new attachment did (E4-6, D82).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedAttachment {
+    /// The attachment as it was stored, with its `AttachmentAdded` event.
+    Saved(Box<(Attachment, IssueEvent)>),
+    /// The issue is no longer seen (D48). Nothing was stored.
+    IssueGone,
+    /// The issue has [`MAX_ATTACHMENTS`](crate::domain::MAX_ATTACHMENTS)
+    /// already: nothing was stored.
+    TooMany,
+    /// The copy of the writers knows that this account may not write in the
+    /// project any more (D46): nothing was stored.
+    NotAWriter(AccountId),
+}
+
+/// What removing an attachment did (E4-6, D82).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemovedAttachment {
+    /// It and its content are gone; this is its event.
+    Removed(Box<IssueEvent>),
+    /// The issue is no longer seen, or it no longer had the attachment.
+    /// Nothing changed.
+    Gone,
+    /// The copy of the writers knows that this account may not write in the
+    /// project any more (D46), and nothing changed.
     NotAWriter(AccountId),
 }
 
@@ -318,6 +346,45 @@ pub trait IssueRepository {
         &self,
         issue: IssueId,
     ) -> impl Future<Output = Result<Option<Vec<Comment>>, StorageError>> + Send;
+
+    /// Stores a file of an issue, its content and its `AttachmentAdded`
+    /// event, in one transaction (E4-6, D82). As [`Self::add_comment`], only
+    /// while the issue is seen and looking at the copy of the writers; and
+    /// only while the issue has less than
+    /// [`MAX_ATTACHMENTS`](crate::domain::MAX_ATTACHMENTS), also when several
+    /// are stored at the same time.
+    fn add_attachment(
+        &self,
+        attachment: Attachment,
+        content: &[u8],
+        event: IssueEvent,
+        writers: &[AccountId],
+    ) -> impl Future<Output = Result<SavedAttachment, StorageError>> + Send;
+
+    /// The files of an issue that is seen, without their content, from the
+    /// oldest to the newest as [`Self::list_comments`]. `None` when the
+    /// issue is not seen.
+    fn list_attachments(
+        &self,
+        issue: IssueId,
+    ) -> impl Future<Output = Result<Option<Vec<Attachment>>, StorageError>> + Send;
+
+    /// A file of an issue that is seen, with its content. `None` when the
+    /// issue is not seen or the file is not one of its own.
+    fn read_attachment(
+        &self,
+        issue: IssueId,
+        attachment: AttachmentId,
+    ) -> impl Future<Output = Result<Option<(Attachment, Vec<u8>)>, StorageError>> + Send;
+
+    /// Deletes a file of an issue and its content, and stores its
+    /// `AttachmentRemoved` event, in one transaction (E4-6, D82).
+    fn remove_attachment(
+        &self,
+        attachment: AttachmentId,
+        event: IssueEvent,
+        writers: &[AccountId],
+    ) -> impl Future<Output = Result<RemovedAttachment, StorageError>> + Send;
 
     /// Stores a watcher and its `IssueWatched` event atomically (E4-7,
     /// D50). An issue no longer seen is answered as [`SavedWatch::IssueGone`];

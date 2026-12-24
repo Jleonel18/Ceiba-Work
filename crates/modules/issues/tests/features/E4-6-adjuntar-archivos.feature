@@ -1,5 +1,5 @@
 # language: es
-@E4-6 @pendiente
+@E4-6
 Característica: Adjuntar archivos a una tarea
   Como miembro del proyecto
   quiero adjuntar archivos y ver una vista previa de las imágenes.

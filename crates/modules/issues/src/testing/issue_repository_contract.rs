@@ -14,15 +14,17 @@ use std::sync::Mutex;
 use futures::channel::oneshot;
 
 use crate::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, ReleasedSprint, SavedComment, SavedDeletion,
-    SavedEdit, SavedTransition, SavedUnwatch, SavedWatch, StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, ReleasedSprint, RemovedAttachment,
+    SavedAttachment, SavedComment, SavedDeletion, SavedEdit, SavedTransition, SavedUnwatch,
+    SavedWatch, StorageError,
 };
 use crate::domain::{
-    AccountId, Comment, CommentCreation, CommentId, Creation, Issue, IssueDeletion, IssueDraft,
-    IssueEdit, IssueEvent, IssueField, IssueId, IssueNumber, IssueTitle, IssueTransition,
-    IssueType, Labels, NewComment, NewIssue, OrganizationId, Placement, Priority, ProjectId,
-    ProjectKey, Rank, RankViolation, RetireAnswer, RetirementDecision, RetirementMark, SprintId,
-    SprintRelease, Status, StatusId, StatusRetirement, Watcher,
+    AccountId, Attachment, AttachmentId, AttachmentRemoval, Comment, CommentCreation, CommentId,
+    Creation, Issue, IssueDeletion, IssueDraft, IssueEdit, IssueEvent, IssueField, IssueId,
+    IssueNumber, IssueTitle, IssueTransition, IssueType, Labels, MAX_ATTACHMENTS, NewAttachment,
+    NewComment, NewIssue, OrganizationId, Placement, Priority, ProjectId, ProjectKey, Rank,
+    RankViolation, RetireAnswer, RetirementDecision, RetirementMark, SprintId, SprintRelease,
+    Status, StatusId, StatusRetirement, Watcher,
 };
 
 fn now() -> Timestamp {
@@ -1704,6 +1706,232 @@ pub async fn a_comment_and_a_deletion_at_the_same_time_never_show_a_comment<R: I
         }
         SavedComment::NotAWriter(_) => panic!("nobody was in the copy as refused"),
     }
+}
+
+// Attachments (E4-6, D82).
+
+fn file_on(
+    project: &Project,
+    issue: &Issue,
+    uploader: AccountId,
+    file_name: &str,
+    content: &[u8],
+    when: Timestamp,
+) -> (Attachment, IssueEvent) {
+    Attachment::attach(
+        NewAttachment {
+            id: AttachmentId::new(new_id()),
+            issue_id: issue.id(),
+            organization_id: project.organization,
+            project_id: project.id,
+            uploader,
+            file_name,
+            content,
+        },
+        new_id(),
+        when,
+    )
+    .unwrap()
+}
+
+fn removal(project: &Project, actor: AccountId) -> AttachmentRemoval {
+    AttachmentRemoval {
+        event_id: new_id(),
+        organization_id: project.organization,
+        project_id: project.id,
+        actor,
+        now: later(),
+    }
+}
+
+/// A file keeps every byte of its content and is listed without it, from
+/// the oldest to the newest; removing it forgets both, and the history has
+/// the two events. The issue does not change.
+pub async fn a_file_is_stored_read_and_removed<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (issue, _) = created(repository, project.draft(IssueType::Task, "Publicar", None)).await;
+    let (other, _) = created(repository, project.draft(IssueType::Task, "Otra", None)).await;
+    let uploader = AccountId::new(new_id());
+    let every_byte: Vec<u8> = b"\x89PNG\r\n\x1a\n"
+        .iter()
+        .copied()
+        .chain((0..=255).cycle().take(100_000))
+        .collect();
+    let (second, second_event) = file_on(
+        &project,
+        &issue,
+        uploader,
+        "más \"notas\" 🌱.txt",
+        b"\\.\n",
+        later(),
+    );
+    let (first, first_event) = file_on(
+        &project,
+        &issue,
+        uploader,
+        "captura.png",
+        &every_byte,
+        now(),
+    );
+    for (file, content, event) in [
+        (&second, b"\\.\n".as_slice(), &second_event),
+        (&first, every_byte.as_slice(), &first_event),
+    ] {
+        assert_eq!(
+            repository
+                .add_attachment(file.clone(), content, event.clone(), &[uploader])
+                .await
+                .unwrap(),
+            SavedAttachment::Saved(Box::new((file.clone(), event.clone())))
+        );
+    }
+    assert_eq!(
+        repository.list_attachments(issue.id()).await.unwrap(),
+        Some(vec![first.clone(), second.clone()])
+    );
+    assert_eq!(
+        repository.list_attachments(other.id()).await.unwrap(),
+        Some(Vec::new())
+    );
+    assert_eq!(
+        repository
+            .read_attachment(issue.id(), first.id())
+            .await
+            .unwrap(),
+        Some((first.clone(), every_byte))
+    );
+    // Not through another issue.
+    assert_eq!(
+        repository
+            .read_attachment(other.id(), first.id())
+            .await
+            .unwrap(),
+        None
+    );
+
+    let gone = first.removed(removal(&project, uploader));
+    assert_eq!(
+        repository
+            .remove_attachment(first.id(), gone.clone(), &[uploader])
+            .await
+            .unwrap(),
+        RemovedAttachment::Removed(Box::new(gone.clone()))
+    );
+    assert_eq!(
+        repository
+            .remove_attachment(
+                first.id(),
+                first.removed(removal(&project, uploader)),
+                &[uploader]
+            )
+            .await
+            .unwrap(),
+        RemovedAttachment::Gone
+    );
+    assert_eq!(
+        repository
+            .read_attachment(issue.id(), first.id())
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        repository.list_attachments(issue.id()).await.unwrap(),
+        Some(vec![second])
+    );
+    let history = repository
+        .history(issue.id(), None, 10)
+        .await
+        .unwrap()
+        .unwrap();
+    for event in [first_event, second_event, gone] {
+        assert!(history.contains(&event), "{event:?}");
+    }
+    assert_eq!(history.len(), 4);
+    assert_eq!(repository.find(issue.id()).await.unwrap(), Some(issue));
+}
+
+/// Nothing is stored nor removed by someone who may not write (D46), nor in
+/// an issue that is deleted (D48), whose files are not read either.
+pub async fn a_file_needs_a_writer_and_an_issue_that_is_seen<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (issue, _) = created(repository, project.draft(IssueType::Task, "Publicar", None)).await;
+    let uploader = AccountId::new(new_id());
+    let refused = AccountId::new(new_id());
+    record(repository, project.id, refused, false).await;
+    let (file, event) = file_on(&project, &issue, uploader, "a.txt", b"a", now());
+    let add = async |file: &Attachment, event: &IssueEvent, writer| {
+        repository
+            .add_attachment(file.clone(), b"a", event.clone(), &[writer])
+            .await
+            .unwrap()
+    };
+    let remove = async |writer| {
+        repository
+            .remove_attachment(
+                file.id(),
+                file.removed(removal(&project, writer)),
+                &[writer],
+            )
+            .await
+            .unwrap()
+    };
+    assert_eq!(
+        add(&file, &event, refused).await,
+        SavedAttachment::NotAWriter(refused)
+    );
+    assert_eq!(
+        repository.list_attachments(issue.id()).await.unwrap(),
+        Some(Vec::new())
+    );
+    assert!(matches!(
+        add(&file, &event, uploader).await,
+        SavedAttachment::Saved(_)
+    ));
+    assert_eq!(
+        remove(refused).await,
+        RemovedAttachment::NotAWriter(refused)
+    );
+
+    repository.delete(deletion(&issue), &[]).await.unwrap();
+    let (late, late_event) = file_on(&project, &issue, uploader, "b.txt", b"b", later());
+    assert_eq!(
+        add(&late, &late_event, uploader).await,
+        SavedAttachment::IssueGone
+    );
+    assert_eq!(remove(uploader).await, RemovedAttachment::Gone);
+    assert_eq!(repository.list_attachments(issue.id()).await.unwrap(), None);
+    assert_eq!(
+        repository
+            .read_attachment(issue.id(), file.id())
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+/// Two files at the same time never leave an issue with more than the most
+/// it may have (D82).
+pub async fn an_issue_never_has_too_many_files<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let (issue, _) = created(repository, project.draft(IssueType::Task, "Publicar", None)).await;
+    let uploader = AccountId::new(new_id());
+    let add = async || {
+        let (file, event) = file_on(&project, &issue, uploader, "a.txt", b"a", now());
+        repository
+            .add_attachment(file, b"a", event, &[uploader])
+            .await
+            .unwrap()
+    };
+    for _ in 1..MAX_ATTACHMENTS {
+        assert!(matches!(add().await, SavedAttachment::Saved(_)));
+    }
+    let (one, other) = futures::join!(add(), add());
+    let saved = |answer: &SavedAttachment| matches!(answer, SavedAttachment::Saved(_));
+    assert!(saved(&one) != saved(&other), "{one:?} {other:?}");
+    assert_eq!(add().await, SavedAttachment::TooMany);
+    let files = repository.list_attachments(issue.id()).await.unwrap();
+    assert_eq!(files.unwrap().len(), MAX_ATTACHMENTS);
 }
 
 fn watch_event(

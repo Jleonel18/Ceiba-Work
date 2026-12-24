@@ -1,5 +1,6 @@
 use ceiba_kernel::{Id, Timestamp};
 
+use super::attachment::AttachmentId;
 use super::comment::CommentId;
 use super::fields::IssueField;
 use super::issue::{IssueId, IssueKey, IssueNumber, IssueType};
@@ -8,11 +9,13 @@ use super::references::{AccountId, OrganizationId, ProjectId, StatusId};
 use super::title::IssueTitle;
 
 /// Event kinds that describe changes to an issue and belong to its history.
-pub const HISTORY_KINDS: [&str; 4] = [
+pub const HISTORY_KINDS: [&str; 6] = [
     "IssueCreated",
     "IssueFieldChanged",
     "IssueTransitioned",
     "CommentAdded",
+    "AttachmentAdded",
+    "AttachmentRemoved",
 ];
 
 /// Domain events of the issues module. Every state change emits one.
@@ -100,6 +103,31 @@ pub enum IssueEvent {
         account_id: AccountId,
         occurred_at: Timestamp,
     },
+    /// A file was attached to an issue (E4-6, D82), with the name it has.
+    AttachmentAdded {
+        event_id: Id,
+        organization_id: OrganizationId,
+        project_id: ProjectId,
+        issue_id: IssueId,
+        attachment_id: AttachmentId,
+        file_name: String,
+        /// Who attached it.
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// A file was removed from an issue, and its content is gone (E4-6,
+    /// D82). The name stays, so that the history can tell which one it was.
+    AttachmentRemoved {
+        event_id: Id,
+        organization_id: OrganizationId,
+        project_id: ProjectId,
+        issue_id: IssueId,
+        attachment_id: AttachmentId,
+        file_name: String,
+        /// Who removed it.
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
     /// An account started watching an issue (E4-7, D50). This changes the
     /// account's preference, not the issue.
     IssueWatched {
@@ -144,6 +172,8 @@ impl IssueEvent {
             | Self::IssueTransitioned { event_id, .. }
             | Self::IssueRanked { event_id, .. }
             | Self::CommentAdded { event_id, .. }
+            | Self::AttachmentAdded { event_id, .. }
+            | Self::AttachmentRemoved { event_id, .. }
             | Self::IssueWatched { event_id, .. }
             | Self::IssueUnwatched { event_id, .. }
             | Self::IssueDeleted { event_id, .. } => *event_id,
@@ -158,6 +188,8 @@ impl IssueEvent {
             Self::IssueTransitioned { .. } => "IssueTransitioned",
             Self::IssueRanked { .. } => "IssueRanked",
             Self::CommentAdded { .. } => "CommentAdded",
+            Self::AttachmentAdded { .. } => "AttachmentAdded",
+            Self::AttachmentRemoved { .. } => "AttachmentRemoved",
             Self::IssueWatched { .. } => "IssueWatched",
             Self::IssueUnwatched { .. } => "IssueUnwatched",
             Self::IssueDeleted { .. } => "IssueDeleted",
@@ -181,6 +213,12 @@ impl IssueEvent {
             | Self::CommentAdded {
                 organization_id, ..
             }
+            | Self::AttachmentAdded {
+                organization_id, ..
+            }
+            | Self::AttachmentRemoved {
+                organization_id, ..
+            }
             | Self::IssueWatched {
                 organization_id, ..
             }
@@ -200,6 +238,8 @@ impl IssueEvent {
             | Self::IssueTransitioned { project_id, .. }
             | Self::IssueRanked { project_id, .. }
             | Self::CommentAdded { project_id, .. }
+            | Self::AttachmentAdded { project_id, .. }
+            | Self::AttachmentRemoved { project_id, .. }
             | Self::IssueWatched { project_id, .. }
             | Self::IssueUnwatched { project_id, .. }
             | Self::IssueDeleted { project_id, .. } => *project_id,
@@ -213,6 +253,8 @@ impl IssueEvent {
             | Self::IssueTransitioned { issue_id, .. }
             | Self::IssueRanked { issue_id, .. }
             | Self::CommentAdded { issue_id, .. }
+            | Self::AttachmentAdded { issue_id, .. }
+            | Self::AttachmentRemoved { issue_id, .. }
             | Self::IssueWatched { issue_id, .. }
             | Self::IssueUnwatched { issue_id, .. }
             | Self::IssueDeleted { issue_id, .. } => *issue_id,
@@ -227,6 +269,8 @@ impl IssueEvent {
             | Self::IssueTransitioned { account_id, .. }
             | Self::IssueRanked { account_id, .. }
             | Self::CommentAdded { account_id, .. }
+            | Self::AttachmentAdded { account_id, .. }
+            | Self::AttachmentRemoved { account_id, .. }
             | Self::IssueWatched { account_id, .. }
             | Self::IssueUnwatched { account_id, .. }
             | Self::IssueDeleted { account_id, .. } => *account_id,
@@ -240,6 +284,8 @@ impl IssueEvent {
             | Self::IssueTransitioned { occurred_at, .. }
             | Self::IssueRanked { occurred_at, .. }
             | Self::CommentAdded { occurred_at, .. }
+            | Self::AttachmentAdded { occurred_at, .. }
+            | Self::AttachmentRemoved { occurred_at, .. }
             | Self::IssueWatched { occurred_at, .. }
             | Self::IssueUnwatched { occurred_at, .. }
             | Self::IssueDeleted { occurred_at, .. } => *occurred_at,
@@ -269,6 +315,8 @@ impl IssueEvent {
             | Self::IssueTransitioned { occurred_at, .. }
             | Self::IssueRanked { occurred_at, .. }
             | Self::CommentAdded { occurred_at, .. }
+            | Self::AttachmentAdded { occurred_at, .. }
+            | Self::AttachmentRemoved { occurred_at, .. }
             | Self::IssueWatched { occurred_at, .. }
             | Self::IssueUnwatched { occurred_at, .. }
             | Self::IssueDeleted { occurred_at, .. } => *occurred_at = next,
@@ -285,6 +333,8 @@ impl IssueEvent {
                 | Self::IssueFieldChanged { .. }
                 | Self::IssueTransitioned { .. }
                 | Self::CommentAdded { .. }
+                | Self::AttachmentAdded { .. }
+                | Self::AttachmentRemoved { .. }
         )
     }
 }
@@ -399,6 +449,26 @@ mod tests {
                 account_id,
                 occurred_at: Timestamp::UNIX_EPOCH,
             },
+            IssueEvent::AttachmentAdded {
+                event_id: id(),
+                organization_id,
+                project_id,
+                issue_id,
+                attachment_id: AttachmentId::new(id()),
+                file_name: "notes.txt".to_owned(),
+                account_id,
+                occurred_at: Timestamp::UNIX_EPOCH,
+            },
+            IssueEvent::AttachmentRemoved {
+                event_id: id(),
+                organization_id,
+                project_id,
+                issue_id,
+                attachment_id: AttachmentId::new(id()),
+                file_name: "notes.txt".to_owned(),
+                account_id,
+                occurred_at: Timestamp::UNIX_EPOCH,
+            },
             IssueEvent::IssueWatched {
                 event_id: id(),
                 organization_id,
@@ -432,7 +502,9 @@ mod tests {
                 "IssueCreated",
                 "IssueFieldChanged",
                 "IssueTransitioned",
-                "CommentAdded"
+                "CommentAdded",
+                "AttachmentAdded",
+                "AttachmentRemoved"
             ]
         );
         for event in events {
