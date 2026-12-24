@@ -20,7 +20,7 @@ fn page(world: &UiWorld) -> &ProjectPage {
     }
 }
 
-fn board(world: &UiWorld) -> &Board {
+pub(crate) fn board(world: &UiWorld) -> &Board {
     page(world).board()
 }
 

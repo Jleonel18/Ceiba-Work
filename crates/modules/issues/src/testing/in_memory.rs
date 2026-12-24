@@ -6,14 +6,15 @@ use std::task::Poll;
 use ceiba_kernel::{Id, IdGenerator, Timestamp};
 
 use crate::application::ports::{
-    CreateOutcome, IssueRepository, ProjectWriters, ReleasedSprint, SavedComment, SavedDeletion,
-    SavedEdit, SavedTransition, SavedUnwatch, SavedWatch, StorageError,
+    CreateOutcome, IssueRepository, ProjectWriters, ReleasedSprint, RemovedAttachment,
+    SavedAttachment, SavedComment, SavedDeletion, SavedEdit, SavedTransition, SavedUnwatch,
+    SavedWatch, StorageError,
 };
 use crate::domain::{
-    AccountId, Blockers, Comment, Dependency, Issue, IssueDeletion, IssueDraft, IssueEvent,
-    IssueId, IssueNumber, IssueTransition, NeighbourFacts, Placement, ProjectId, Rank,
-    RankViolation, RetireAnswer, RetirementMark, SprintId, SprintRelease, StatusId,
-    StatusRetirement, Watcher, rank_for, waits_in_circle,
+    AccountId, Attachment, AttachmentId, Blockers, Comment, Dependency, Issue, IssueDeletion,
+    IssueDraft, IssueEvent, IssueId, IssueNumber, IssueTransition, MAX_ATTACHMENTS, NeighbourFacts,
+    Placement, ProjectId, Rank, RankViolation, RetireAnswer, RetirementMark, SprintId,
+    SprintRelease, StatusId, StatusRetirement, Watcher, rank_for, waits_in_circle,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -47,6 +48,8 @@ struct State {
     deleted: HashSet<IssueId>,
     /// The comments of the issues (E4-4, D49).
     comments: Vec<Comment>,
+    /// The files of the issues with their content (E4-6, D82).
+    attachments: Vec<(Attachment, Vec<u8>)>,
     /// The accounts watching each issue (E4-7, D50).
     watchers: Vec<Watcher>,
     /// The sprints whose closing was recorded (E6-3, D56).
@@ -178,6 +181,17 @@ impl InMemoryIssueRepository {
             .comments
             .iter()
             .filter(|comment| comment.issue_id() == issue)
+            .cloned()
+            .collect()
+    }
+
+    /// Every stored file of the issue, in the order they were stored.
+    pub fn attachments_of(&self, issue: IssueId) -> Vec<Attachment> {
+        self.state()
+            .attachments
+            .iter()
+            .map(|(attachment, _)| attachment)
+            .filter(|attachment| attachment.issue_id() == issue)
             .cloned()
             .collect()
     }
@@ -606,6 +620,95 @@ impl IssueRepository for InMemoryIssueRepository {
                 .then_with(|| one.id().as_id().cmp(&other.id().as_id()))
         });
         Ok(Some(comments))
+    }
+
+    async fn add_attachment(
+        &self,
+        attachment: Attachment,
+        content: &[u8],
+        event: IssueEvent,
+        writers: &[AccountId],
+    ) -> Result<SavedAttachment, StorageError> {
+        let _copy = self.copy.lock().await;
+        yield_now().await;
+        // One lock for the issue, the count, the file and the event.
+        let mut state = self.state();
+        let issue = attachment.issue_id();
+        if state.seen(issue).is_none() {
+            return Ok(SavedAttachment::IssueGone);
+        }
+        if let Some(account) = state.not_a_writer(event.project_id(), writers) {
+            return Ok(SavedAttachment::NotAWriter(account));
+        }
+        let stored = state
+            .attachments
+            .iter()
+            .filter(|(stored, _)| stored.issue_id() == issue)
+            .count();
+        if stored >= MAX_ATTACHMENTS {
+            return Ok(SavedAttachment::TooMany);
+        }
+        state
+            .attachments
+            .push((attachment.clone(), content.to_vec()));
+        state.events.push(event.clone());
+        Ok(SavedAttachment::Saved(Box::new((attachment, event))))
+    }
+
+    async fn list_attachments(
+        &self,
+        issue: IssueId,
+    ) -> Result<Option<Vec<Attachment>>, StorageError> {
+        yield_now().await;
+        if self.state().seen(issue).is_none() {
+            return Ok(None);
+        }
+        let mut attachments = self.attachments_of(issue);
+        attachments.sort_by_key(|attachment| (attachment.created_at(), attachment.id()));
+        Ok(Some(attachments))
+    }
+
+    async fn read_attachment(
+        &self,
+        issue: IssueId,
+        attachment: AttachmentId,
+    ) -> Result<Option<(Attachment, Vec<u8>)>, StorageError> {
+        yield_now().await;
+        let state = self.state();
+        if state.seen(issue).is_none() {
+            return Ok(None);
+        }
+        Ok(state
+            .attachments
+            .iter()
+            .find(|(stored, _)| stored.id() == attachment && stored.issue_id() == issue)
+            .cloned())
+    }
+
+    async fn remove_attachment(
+        &self,
+        attachment: AttachmentId,
+        event: IssueEvent,
+        writers: &[AccountId],
+    ) -> Result<RemovedAttachment, StorageError> {
+        let _copy = self.copy.lock().await;
+        yield_now().await;
+        let mut state = self.state();
+        let issue = event.issue_id();
+        let Some(place) = state
+            .attachments
+            .iter()
+            .position(|(stored, _)| stored.id() == attachment && stored.issue_id() == issue)
+            .filter(|_| state.seen(issue).is_some())
+        else {
+            return Ok(RemovedAttachment::Gone);
+        };
+        if let Some(account) = state.not_a_writer(event.project_id(), writers) {
+            return Ok(RemovedAttachment::NotAWriter(account));
+        }
+        state.attachments.remove(place);
+        state.events.push(event.clone());
+        Ok(RemovedAttachment::Removed(Box::new(event)))
     }
 
     async fn watch(&self, watcher: Watcher, event: IssueEvent) -> Result<SavedWatch, StorageError> {

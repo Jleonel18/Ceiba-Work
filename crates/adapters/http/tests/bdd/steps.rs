@@ -2581,6 +2581,20 @@ pub(crate) async fn send_json(
     send_from(world, username, call).await
 }
 
+/// Sends a body that is not JSON from a named browser (E4-6).
+pub(crate) async fn send_raw(
+    world: &mut HttpWorld,
+    username: &str,
+    path: String,
+    body: String,
+) -> Answer {
+    let call = Call {
+        raw_body: Some(body),
+        ..Call::new(Method::POST, path)
+    };
+    send_from(world, username, call).await
+}
+
 /// Sends a request without a body from a named browser (E4-4).
 pub(crate) async fn send_without_body(
     world: &mut HttpWorld,

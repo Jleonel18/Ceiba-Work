@@ -296,6 +296,33 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                     .await,
             )
         }
+        Command::LoadAttachments(ticket, organization, project, issue) => Msg::AttachmentsLoaded(
+            ticket,
+            gateway
+                .list_attachments(&organization, &project, &issue)
+                .await,
+        ),
+        Command::AttachFile {
+            ticket,
+            organization,
+            project,
+            issue,
+            name,
+            content,
+        } => Msg::FileAttached(
+            ticket,
+            gateway
+                .attach_file(&organization, &project, &issue, &name, &content)
+                .await,
+        ),
+        Command::RemoveAttachment(ticket, organization, project, issue, attachment) => {
+            Msg::AttachmentRemoved(
+                ticket,
+                gateway
+                    .remove_attachment(&organization, &project, &issue, &attachment)
+                    .await,
+            )
+        }
         Command::LoadGitHub(ticket, organization, project) => Msg::GitHubLoaded(
             ticket,
             gateway.project_github(&organization, &project).await,

@@ -1,4 +1,5 @@
 mod backup_menu;
+mod save_file;
 
 use std::error::Error;
 use std::ffi::OsStr;
@@ -112,12 +113,17 @@ fn initialize(app: &mut tauri::App, texts: &'static Texts) -> Result<(), Box<dyn
     }
 
     let url = format!("{}/", ceiba_desktop::DESKTOP_ORIGIN).parse()?;
+    let handle = app.handle().clone();
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::CustomProtocol(url))
         .title("Ceiba Work")
         .inner_size(1280.0, 800.0)
         .min_inner_size(960.0, 640.0)
         .on_navigation(move |url| match navigation(url) {
             Navigation::Stay => true,
+            Navigation::Download => {
+                save_file::save(&handle, url, texts);
+                false
+            }
             Navigation::OpenOutside => {
                 open_outside(url);
                 false

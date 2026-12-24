@@ -17,9 +17,9 @@ use ceiba_ui::gateway::{
     Sprint, SprintEdit, SprintState,
 };
 use ceiba_ui::gateway::{
-    AiIdea, AiModel, AiProvider, AiReply, AiTurn, BoardIssue, BoardStatus, IssueComment, IssueEdit,
-    IssueId, IssueType, NewIssue, Placement, ProjectAi, StatusGroup, StatusId, Workflow,
-    WorkflowChange,
+    AiIdea, AiModel, AiProvider, AiReply, AiTurn, BoardIssue, BoardStatus, FileContent,
+    IssueAttachment, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement, ProjectAi,
+    StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use ceiba_ui::{Clipboard, Language, Storage};
 
@@ -81,6 +81,9 @@ pub enum Call {
     RankIssue,
     DeleteIssue,
     ListComments,
+    ListAttachments,
+    AttachFile,
+    RemoveAttachment,
     AddComment,
     ListWatchers,
     ProjectGitHub,
@@ -273,6 +276,8 @@ pub struct FakeServer {
     pub history_cursors: RefCell<Vec<Option<String>>>,
     /// Issues whose history was explicitly configured to be empty (E4-7).
     pub empty_histories: RefCell<HashSet<IssueId>>,
+    /// The files of the issues, in order (E4-6).
+    pub attachments: RefCell<Vec<(IssueId, IssueAttachment)>>,
     /// Every comment asked to be written, refused or not (E4-4).
     pub comment_requests: RefCell<Vec<(IssueId, String)>>,
     /// The keys of the issues deleted, in order (E4-8).
@@ -2121,6 +2126,66 @@ impl Gateway for FakeServer {
         Ok(comment)
     }
 
+    async fn list_attachments(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<Vec<IssueAttachment>, GatewayError> {
+        self.enter(Call::ListAttachments)?;
+        self.project_role(organization, project)?;
+        let attachments = self.attachments.borrow();
+        let of_issue = attachments.iter().filter(|(of, _)| of == issue);
+        Ok(of_issue.map(|(_, one)| one.clone()).collect())
+    }
+
+    async fn attach_file(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        name: &str,
+        content: &FileContent,
+    ) -> Result<IssueAttachment, GatewayError> {
+        self.enter(Call::AttachFile)?;
+        let (username, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let attachment = IssueAttachment {
+            id: format!("attachment-{}", self.new_id()),
+            uploader: account_of(&username),
+            file_name: name.to_owned(),
+            image: name.ends_with(".png"),
+            size: content.size(),
+        };
+        self.attachments
+            .borrow_mut()
+            .push((issue.clone(), attachment.clone()));
+        Ok(attachment)
+    }
+
+    async fn remove_attachment(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        attachment: &str,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::RemoveAttachment)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let mut attachments = self.attachments.borrow_mut();
+        let before = attachments.len();
+        attachments.retain(|(of, one)| of != issue || one.id != attachment);
+        if attachments.len() == before {
+            return Err(Self::code("attachment_not_found"));
+        }
+        Ok(())
+    }
+
     async fn project_github(
         &self,
         organization: &OrganizationId,
@@ -2447,6 +2512,7 @@ impl Gateway for FakeServer {
                 from_status_name: None,
                 to_status_name: None,
                 comment_id: None,
+                file_name: None,
             }])
         })?;
         // Pages of 50 after the cursor entry, as the server does (D50).

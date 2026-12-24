@@ -4,7 +4,7 @@
 
 Copia de trabajo de las historias de usuario. **La fuente de verdad es Notion**: página [Historias de Usuario](https://app.notion.com/p/4104345fddd98036971fda297db1437b), dentro de «Jira Open Source». Si las dos difieren, manda Notion: actualiza este archivo en el mismo cambio que lo note.
 
-Última sincronización con Notion: 23 de diciembre de 2026.
+Última sincronización con Notion: 24 de diciembre de 2026.
 
 - Cita siempre el ID de la historia (`E4-3`) en ramas, commits, pull requests y escenarios.
 - La columna «Hecha» marca las historias fusionadas en `develop` con todos sus escenarios en verde.
@@ -33,11 +33,13 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S9 · Lo que pide el uso diario** (D68): E2-3, E2-4 y E13-4 (hechas): cambiar y borrar un proyecto, copias diarias que se pueden restaurar, y HTTPS con un servidor que vuelve a arrancar solo. El escritorio tiene sus propias copias (D70).
 
-**S10 · Plugins, poco a poco** (D71): E11-4 (hecha): las preguntas al empezar y la página «Plugins». E9-1 y E9-2 (hechas): el plugin de avisos (D72); avisar de adjuntos llega con ellos (E4-6). E1-12 y E14-7 (hechas): conectar un asistente de IA por MCP, con tokens personales (D73). E12-1, E12-2 y E12-3 (hechas): el plugin de GitHub (D74). E15-1, E15-2 y E15-3 (hechas): el plugin de correo (D75). E14-1 a E14-4 (hechas): el plugin de IA (D76). Después, los demás plugins, uno a uno.
+**S10 · Plugins, poco a poco** (D71): E11-4 (hecha): las preguntas al empezar y la página «Plugins». E9-1 y E9-2 (hechas): el plugin de avisos (D72), también de los archivos adjuntos. E1-12 y E14-7 (hechas): conectar un asistente de IA por MCP, con tokens personales (D73). E12-1, E12-2 y E12-3 (hechas): el plugin de GitHub (D74). E15-1, E15-2 y E15-3 (hechas): el plugin de correo (D75). E14-1 a E14-4 (hechas): el plugin de IA (D76). Después, los demás plugins, uno a uno.
 
 **S11 · El proyecto en el tiempo** (D77): E7-3 (hecha): el cronograma, una pestaña del núcleo que no necesita ningún plugin, con las épicas, sus tareas y los sprints sobre los días. Y E4-9 (hecha, D78): qué tareas bloquean a otra, con flechas entre sus barras.
 
 **S12 · Gestión de plugins** (D79): E11-1 y E11-2 (hechas): los plugins que lleva el servidor, y borrar lo que guardó uno apagado. Y E11-3 (hecha, D80): los plugins que usa cada proyecto. E14-8 (hecha, D81): elegir el proveedor de la IA.
+
+**S13 · Lo que guarda una tarea**: E4-6 (hecha, D82): archivos adjuntos a una tarea, con vista previa de las imágenes.
 
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
@@ -70,6 +72,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E2-4 | S9           | Como **admin del proyecto**, quiero cambiar el nombre, la clave y la descripción del proyecto, y que las claves antiguas sigan funcionando como alias.                                           | ✅    |
 | E2-5 | —            | Como **miembro de la organización**, quiero subir a ella un proyecto que tenía en modo local y quedar como su admin.                                                                             |       |
 | E2-6 | —            | Como **admin del proyecto**, quiero decidir las reglas del proyecto: sprints en paralelo, qué pasa con las subtareas al borrar una tarea y si se puede publicar una versión con tareas abiertas. |       |
+| E2-7 | —            | Como **miembro de la organización**, quiero crear un proyecto desde las plantillas Kanban y seguimiento de errores, además de Scrum, para empezar con los estados que necesita ese trabajo. |       |
 
 ### E3 · Miembros y permisos
 
@@ -90,7 +93,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E4-3 | S4           | Como **miembro**, quiero cambiar el estado de una tarea.                                                                          | ✅    |
 | E4-4 | S5 · parcial | Como **miembro**, quiero comentar con formato y mencionar con @nombre.                                                            | ✅    |
 | E4-5 | —            | Como **miembro**, quiero registrar tiempo trabajado.                                                                              |       |
-| E4-6 | —            | Como **miembro**, quiero adjuntar archivos y ver una vista previa de las imágenes.                                                |       |
+| E4-6 | S13          | Como **miembro**, quiero adjuntar archivos y ver una vista previa de las imágenes.                                                | ✅    |
 | E4-7 | S5           | Como **miembro**, quiero observar una tarea y ver su historial de cambios.                                                        | ✅    |
 | E4-8 | S4           | Como **miembro**, quiero eliminar una tarea.                                                                                      | ✅    |
 | E4-9 | S11          | Como **miembro**, quiero decir qué tareas bloquean a otra, y verlo en el tablero y en el cronograma.                              | ✅    |
@@ -118,7 +121,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 
 | ID   | Sprint | Historia                                                                   | Hecha |
 | ---- | ------ | -------------------------------------------------------------------------- | ----- |
-| E7-1 | —      | Como **miembro**, quiero crear, editar y publicar versiones.               |       |
+| E7-1 | —      | Como **miembro**, quiero crear, editar y publicar versiones, y decir en cada tarea a qué versión pertenece.               |       |
 | E7-2 | —      | Como **miembro**, quiero que las notas de versión se generen solas.        |       |
 | E7-3 | S11    | Como **miembro**, quiero ver las épicas en una hoja de ruta con su avance. | ✅    |
 
@@ -157,6 +160,7 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 | E13-3 | S3–S6  | Como **usuario**, quiero usar el sistema desde el navegador, conectado al servidor.                                                                          | ✅    |
 | E13-4 | S9     | Como **quien opera el servidor**, quiero HTTPS, copias diarias automáticas y poder lanzar una copia manual.                                                  | ✅    |
 | E13-5 | S3     | Como **usuario**, quiero la interfaz en español o en inglés.                                                                                                 | ✅    |
+| E13-6 | —      | Como **usuario sin servidor**, quiero instalar la aplicación de escritorio en macOS, Windows o Linux con un instalador firmado, para usarla sin compilarla. |       |
 
 ### E17 · Automatización
 

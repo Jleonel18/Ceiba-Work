@@ -23,6 +23,9 @@ ceiba-planning.workspace = true
 ceiba-plugins.workspace = true
 ceiba-projects.workspace = true
 ceiba-workflow.workspace = true
+# The names of the attached files, in the query and in `filename*` (E4-6,
+# D82). Already built for axum.
+percent-encoding.workspace = true
 serde.workspace = true
 # The messages of MCP have any shape (E14-7, D73). Already built for axum.
 serde_json.workspace = true

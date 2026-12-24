@@ -5,6 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod attachments;
 mod backlog;
 mod comments;
 mod dependencies;
@@ -22,8 +23,9 @@ use ceiba_issues::application::{
     RankIssueError, TransitionIssueError, UnwatchIssueError, WatchIssueError,
 };
 use ceiba_issues::domain::{
-    AccountId, Comment, CommentViolation, DateViolation, IssueViolation, LabelViolation,
-    OrganizationId, ProjectId, Rank, RetireAnswer, TitleViolation, Watcher,
+    AccountId, AttachmentId, AttachmentViolation, Comment, CommentViolation, DateViolation,
+    IssueId, IssueViolation, LabelViolation, OrganizationId, ProjectId, Rank, RetireAnswer,
+    TitleViolation, Watcher,
 };
 use ceiba_issues::testing::InMemoryIssueRepository;
 use cucumber::World;
@@ -83,6 +85,11 @@ pub struct IssuesWorld {
     pub commented: Option<Result<Comment, Rejection>>,
     /// What the last read of the comments answered (E4-4, D49).
     pub listed_comments: Option<Result<Vec<Comment>, Rejection>>,
+    /// What the last thing asked about a file answered: its content, if it
+    /// was to read it (E4-6, D82).
+    pub attached: Option<Result<Vec<u8>, Rejection>>,
+    /// The files attached in the scenario, by name, removed ones too.
+    pub files: HashMap<String, (IssueId, AttachmentId)>,
     /// What the last watch request answered (E4-7, D50).
     pub watched: Option<Result<(), Rejection>>,
     /// What the last unwatch request answered (E4-7, D50).
@@ -125,6 +132,8 @@ impl Default for IssuesWorld {
             retired: None,
             commented: None,
             listed_comments: None,
+            attached: None,
+            files: HashMap::new(),
             watched: None,
             unwatched: None,
             listed_watchers: None,
@@ -144,6 +153,7 @@ pub enum LastOperation {
     Deleted,
     Commented,
     ListedComments,
+    Attached,
     Watched,
     Unwatched,
     ListedWatchers,
@@ -170,6 +180,9 @@ pub enum Rejection {
     SprintClosed,
     Violation(IssueViolation),
     Comment(CommentViolation),
+    AttachmentNotFound,
+    TooManyAttachments,
+    Attachment(AttachmentViolation),
 }
 
 impl Rejection {
@@ -226,7 +239,9 @@ impl Rejection {
             "las etiquetas no llevan comas" => {
                 Self::Violation(V::Label(LabelViolation::InvalidCharacter))
             }
-            other => panic!("unknown reason {other:?}"),
+            other => {
+                attachments::reason(other).unwrap_or_else(|| panic!("unknown reason {other:?}"))
+            }
         }
     }
 }

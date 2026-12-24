@@ -26,7 +26,7 @@ fn organization(world: &IssuesWorld, actor: AccountId) -> OrganizationId {
 
 /// The identifier of the issue with that key, or a new one when there is
 /// none: an issue that does not exist.
-fn issue_id(world: &IssuesWorld, key: &str) -> IssueId {
+pub fn issue_id(world: &IssuesWorld, key: &str) -> IssueId {
     let (project, number) = key
         .rsplit_once('-')
         .unwrap_or_else(|| panic!("not an issue key: {key:?}"));

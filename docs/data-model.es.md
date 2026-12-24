@@ -240,6 +240,7 @@ erDiagram
   ACCOUNT ||--o{ COMMENT : escribe
   ISSUE ||--o{ WORKLOG : registra
   ISSUE ||--o{ ATTACHMENT : adjunta
+  ATTACHMENT ||--|| ATTACHMENT_CONTENT : contiene
   ISSUE ||--o{ WATCHER : observada
   ACCOUNT ||--o{ WATCHER : observa
   ISSUE |o--o{ CHANGE_EVENT : historial
@@ -323,11 +324,15 @@ erDiagram
   ATTACHMENT {
     uuid id PK
     uuid issue_id FK
-    uuid uploader_id FK
-    string filename
-    string mime
+    uuid uploader_id "cuenta; sin FK a identidad"
+    string file_name
+    string media_type "lo que dice su contenido"
     int size_bytes
-    string blob_key
+    timestamp created_at
+  }
+  ATTACHMENT_CONTENT {
+    uuid attachment_id PK, FK
+    bytes content
   }
   WATCHER {
     uuid issue_id PK, FK
@@ -458,6 +463,7 @@ Notas:
 - `EMAIL_PREFERENCE` llega con la migración `0039_email` (E15-3, D75): lo que eligió cada persona sobre los correos de una organización; sin fila, los recibe en español. La misma migración añade `NOTIFICATION.relay_at`, cuándo sale por correo lo que sigue sin leer (E15-2); queda vacío cuando ya se leyó o se envió, con su propio índice parcial.
 - `AI_CONNECTION` llega con la migración `0040_ai` (E14-2, D76): el proveedor con el que está conectada una organización, con su clave cifrada. `provider` dice de quién es (`0043_ai_provider`, E14-8, D81) y `model` qué clase de modelo contesta, no su nombre. Las conversaciones no se guardan.
 - `ISSUE_DEPENDENCY` llega con la migración `0041_issue_dependency` (E4-9, D78): qué tareas bloquean a cada una, del mismo proyecto. Sus filas se van al eliminar cualquiera de las dos; que no haya círculos lo comprueba el dominio dentro de la transacción.
+- `ATTACHMENT` y `ATTACHMENT_CONTENT` llegan con la migración `0044_attachment` (E4-6, D82): los archivos de una tarea y, aparte, el contenido de cada uno, para que verlos en la lista nunca lo lea. Quitar un archivo borra las dos filas; una tarea eliminada (D48) conserva los suyos.
 - `EXTERNAL_LINK` y `EXTERNAL_IDENTITY` están previstas, genéricas para cualquier plugin; GitHub guarda sus vínculos en su propia tabla (D74); los secretos de un plugin (tokens de GitHub, API key de IA) se guardan cifrados aparte, no en `settings`.
 - Índices previstos: `ISSUE(project_id, status_id)`, `ISSUE(project_id, sprint_id)` (creado por `0030_issue_sprint`), `ISSUE(assignee_id)`, `COMMENT(issue_id, created_at)`, `CHANGE_EVENT(project_id, occurred_at)`, `CHANGE_EVENT(issue_id, occurred_at)`.
 
@@ -468,7 +474,6 @@ El modo local usa el mismo esquema en un único archivo SQLite por espacio de tr
 ```
 <espacio-de-trabajo>/
   ceiba.db                   base SQLite con todas las tablas de este documento
-  attachments/<blob_key>     contenido de los adjuntos
 ```
 
 Para no tener dos modelos distintos, el modo local no elimina las tablas de identidad: al crear el espacio de trabajo se insertan una única fila en `ACCOUNT` (el usuario local) y su organización, de la que es Owner, y se le da membresía de admin en cada proyecto que crea. La cuenta local (`Account::local`) tiene nombre de usuario y ni email ni contraseña, así que `password_hash` es opcional en los dos motores; nunca inicia sesión y no tiene sesiones. El código del equipo de la organización se genera, pero nunca se muestra ni se usa (D63).

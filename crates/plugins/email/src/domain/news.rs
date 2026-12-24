@@ -6,6 +6,7 @@ pub enum What {
     Assigned,
     Mentioned,
     Commented,
+    Attached,
     /// The name of its new status.
     StatusChanged(String),
 }

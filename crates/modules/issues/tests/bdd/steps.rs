@@ -630,6 +630,12 @@ async fn rejected(world: &mut IssuesWorld, reason: String) {
                 ),
             }
         }
+        Some(LastOperation::Attached) => {
+            match world.attached.as_ref().expect("nothing was asked for") {
+                Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
+                Ok(_) => panic!("it was done; expected: {reason}"),
+            }
+        }
         Some(LastOperation::Watched) => {
             match world.watched.as_ref().expect("no watch was attempted") {
                 Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),

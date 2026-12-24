@@ -7,6 +7,7 @@
 //! with `CheckProjectPermission` (D26, D40).
 
 mod add_comment;
+mod attachments;
 mod create;
 mod delete;
 mod describe;
@@ -25,6 +26,10 @@ mod watch;
 mod writers;
 
 pub use add_comment::{AddComment, AddCommentCommand, AddCommentError};
+pub use attachments::{
+    AttachFile, AttachFileCommand, AttachmentError, ListAttachments, ReadAttachment,
+    RemoveAttachment,
+};
 pub use create::{CreateIssue, CreateIssueCommand, CreateIssueError, KeyedIssue};
 pub use delete::{DeleteIssue, DeleteIssueError};
 pub use describe::{DescribeIssue, IssueDescription, IssueText};

@@ -3,6 +3,7 @@
 pub mod app;
 pub mod backups;
 pub mod bridge;
+pub mod downloads;
 pub mod navigation;
 pub mod texts;
 

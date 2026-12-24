@@ -33,12 +33,14 @@ fn told(news: &News, language: Language) -> String {
         (Language::Spanish, What::Assigned) => format!("{actor} te asignó {issue}"),
         (Language::Spanish, What::Mentioned) => format!("{actor} te mencionó en {issue}"),
         (Language::Spanish, What::Commented) => format!("{actor} comentó en {issue}"),
+        (Language::Spanish, What::Attached) => format!("{actor} adjuntó un archivo a {issue}"),
         (Language::Spanish, What::StatusChanged(to)) => {
             format!("{actor} pasó {issue} a «{}»", line(to))
         }
         (Language::English, What::Assigned) => format!("{actor} assigned you {issue}"),
         (Language::English, What::Mentioned) => format!("{actor} mentioned you in {issue}"),
         (Language::English, What::Commented) => format!("{actor} commented on {issue}"),
+        (Language::English, What::Attached) => format!("{actor} attached a file to {issue}"),
         (Language::English, What::StatusChanged(to)) => {
             format!("{actor} moved {issue} to «{}»", line(to))
         }

@@ -40,6 +40,7 @@ fn news(item: BellItem) -> News {
             Reason::Assigned => What::Assigned,
             Reason::Mentioned => What::Mentioned,
             Reason::Commented => What::Commented,
+            Reason::Attached => What::Attached,
             Reason::StatusChanged { to } => What::StatusChanged(to),
         },
         actor: told.actor_name,

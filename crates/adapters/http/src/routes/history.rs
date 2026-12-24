@@ -50,6 +50,22 @@ enum HistoryEntryResponse {
         occurred_at: String,
         comment_id: String,
     },
+    /// A file was attached (E4-6, D82).
+    Attached {
+        event_id: String,
+        actor_id: String,
+        occurred_at: String,
+        attachment_id: String,
+        file_name: String,
+    },
+    /// A file was removed (E4-6, D82).
+    Detached {
+        event_id: String,
+        actor_id: String,
+        occurred_at: String,
+        attachment_id: String,
+        file_name: String,
+    },
 }
 
 impl HistoryEntryResponse {
@@ -118,6 +134,34 @@ impl HistoryEntryResponse {
                 actor_id: wire::id(account_id.as_id()),
                 occurred_at: wire::instant(occurred_at),
                 comment_id: wire::id(comment_id.as_id()),
+            }),
+            IssueEvent::AttachmentAdded {
+                event_id,
+                attachment_id,
+                file_name,
+                account_id,
+                occurred_at,
+                ..
+            } => Some(Self::Attached {
+                event_id: wire::id(event_id),
+                actor_id: wire::id(account_id.as_id()),
+                occurred_at: wire::instant(occurred_at),
+                attachment_id: wire::id(attachment_id.as_id()),
+                file_name,
+            }),
+            IssueEvent::AttachmentRemoved {
+                event_id,
+                attachment_id,
+                file_name,
+                account_id,
+                occurred_at,
+                ..
+            } => Some(Self::Detached {
+                event_id: wire::id(event_id),
+                actor_id: wire::id(account_id.as_id()),
+                occurred_at: wire::instant(occurred_at),
+                attachment_id: wire::id(attachment_id.as_id()),
+                file_name,
             }),
             IssueEvent::IssueWatched { .. }
             | IssueEvent::IssueUnwatched { .. }

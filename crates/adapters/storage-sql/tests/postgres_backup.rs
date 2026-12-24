@@ -104,6 +104,17 @@ INSERT INTO change_event (id, kind, payload, occurred_at, created_at, updated_at
 VALUES ('0193a9a0-0000-7000-8000-000000000003', 'issue_created',
         '{"issue_id": "x", "text": "a\\nb"}', '2026-11-20T10:00:00Z',
         '2026-11-20T10:00:00Z', '2026-11-20T10:00:00Z');
+INSERT INTO issue (id, project_id, organization_id, number, type, title, status_id, reporter_id,
+                   revision, created_at, updated_at, rank)
+VALUES ('0193a9a0-0000-7000-8000-000000000004', '0193a9a0-0000-7000-8000-000000000002',
+        '0193a9a0-0000-7000-8000-000000000001', 1, 'task', 'Pagar',
+        '0193a9a0-0000-7000-8000-000000000005', '0193a9a0-0000-7000-8000-000000000006', 1,
+        '2026-11-20T10:00:00Z', '2026-11-20T10:00:00Z', 'i');
+INSERT INTO attachment (id, issue_id, uploader_id, file_name, media_type, size_bytes, created_at)
+VALUES ('0193a9a0-0000-7000-8000-000000000007', '0193a9a0-0000-7000-8000-000000000004',
+        '0193a9a0-0000-7000-8000-000000000006', E'a\\.png', 'image/png', 9, '2026-11-20T10:00:00Z');
+INSERT INTO attachment_content (attachment_id, content)
+VALUES ('0193a9a0-0000-7000-8000-000000000007', '\x005c2e0a0d5c00ff0a');
 "#;
 
 #[tokio::test(flavor = "multi_thread")]

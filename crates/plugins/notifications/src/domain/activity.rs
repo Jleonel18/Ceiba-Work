@@ -22,9 +22,17 @@ pub struct Activity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum What {
     Created,
-    Assigned { to: AccountId },
-    Commented { comment: CommentId },
-    StatusChanged { to: String },
+    Assigned {
+        to: AccountId,
+    },
+    Commented {
+        comment: CommentId,
+    },
+    /// A file was attached (E4-6, D82).
+    Attached,
+    StatusChanged {
+        to: String,
+    },
     Deleted,
 }
 
@@ -42,10 +50,10 @@ pub struct IssueNow {
 
 impl Activity {
     /// Who starts following the issue because of this: whoever creates it,
-    /// receives it or comments on it. They can stop whenever they want.
+    /// receives it, comments on it or attaches a file. They can stop whenever they want.
     pub fn new_follower(&self, issue: &IssueNow) -> Option<AccountId> {
         match self.what {
-            What::Created | What::Commented { .. } => Some(self.actor_id),
+            What::Created | What::Commented { .. } | What::Attached => Some(self.actor_id),
             What::Assigned { to } if issue.assignee == Some(to) => Some(to),
             What::Assigned { .. } | What::StatusChanged { .. } | What::Deleted => None,
         }
@@ -67,6 +75,9 @@ impl Activity {
             }
             What::Commented { .. } => {
                 audience.extend(followers().map(|account| (account, Reason::Commented)));
+            }
+            What::Attached => {
+                audience.extend(followers().map(|account| (account, Reason::Attached)));
             }
             What::StatusChanged { to } => {
                 let reason = Reason::StatusChanged { to: to.clone() };

@@ -368,3 +368,69 @@ fn without_its_state_the_desktop_answers_503() {
         StatusCode::SERVICE_UNAVAILABLE
     );
 }
+
+/// The whole way of a file attached to an issue in the desktop (E4-6, D82):
+/// a binary body goes in, and what the person keeps has the same bytes and
+/// the same name.
+#[cfg(not(windows))]
+#[tokio::test]
+async fn an_attached_file_is_kept_as_it_was() {
+    const API: &str = "ceiba://localhost/api/v1";
+    let app = TestApp::open().await;
+    let delivery = ceiba_wiring::spawn_event_delivery(&app.storage, DeliveryWaker::new());
+    let json = |response: Response<Vec<u8>>| -> Value {
+        assert!(response.status().is_success(), "{}", response.status());
+        serde_json::from_slice(response.body()).unwrap()
+    };
+    let post = |path: &str, body: &str| {
+        let uri = format!("{API}{path}");
+        request(Method::POST, &uri, Some("ceiba://localhost"), None, body)
+    };
+    let workspace = json(
+        send(
+            &app.router,
+            workspace_request(&format!("{API}/workspace"), Some("ceiba://localhost"), None),
+        )
+        .await,
+    );
+    let organization = workspace["organization_id"].as_str().unwrap();
+    let body = json!({ "name": "Taller", "key": "TAL", "template": "scrum", "language": "es" });
+    let path = format!("/organizations/{organization}/projects");
+    let project = json(send(&app.router, post(&path, &body.to_string())).await);
+    let project = format!("{path}/{}", project["project_id"].as_str().unwrap());
+    let body = json!({ "type": "task", "title": "Pagar" }).to_string();
+    let path = format!("{project}/issues");
+    // The workflow is prepared a moment later.
+    let mut answer = send(&app.router, post(&path, &body)).await;
+    for _ in 0..100 {
+        if answer.status() == StatusCode::CREATED {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        answer = send(&app.router, post(&path, &body)).await;
+    }
+    let issue = json(answer);
+    let files = format!("{path}/{}/attachments", issue["issue_id"].as_str().unwrap());
+    let content = [0, 159, 146, 150, b'\n', 255];
+    let mut attach = post(&format!("{files}?name=a%C3%B1o%201%3F.bin"), "");
+    *attach.body_mut() = content.to_vec();
+    let attached = json(send(&app.router, attach).await);
+    let file = format!(
+        "{API}{files}/{}",
+        attached["attachment_id"].as_str().unwrap()
+    );
+
+    let kept = format!("{file}?download=1");
+    let kept = ceiba_desktop::downloads::fetch(app.router.clone(), &kept);
+    let kept = kept.await.unwrap();
+    assert_eq!(kept.name, "año 1_.bin");
+    assert_eq!(kept.content, content);
+    let gone = format!("{API}{files}/0193a9a0-0000-7000-8000-000000000001?download=1");
+    assert_eq!(
+        ceiba_desktop::downloads::fetch(app.router.clone(), &gone).await,
+        Err(StatusCode::NOT_FOUND)
+    );
+    delivery.abort();
+    let _ = delivery.await;
+    app.close().await;
+}

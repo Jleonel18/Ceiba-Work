@@ -4,6 +4,7 @@
 mod account;
 mod ai;
 mod assistant;
+mod attachments;
 mod backlog;
 mod bell;
 mod board;

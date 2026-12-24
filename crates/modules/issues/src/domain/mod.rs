@@ -3,6 +3,7 @@
 //!
 //! No I/O in this layer: no database, HTTP, filesystem or async runtime.
 
+mod attachment;
 mod comment;
 mod deletion;
 mod dependency;
@@ -17,6 +18,10 @@ mod title;
 mod transition;
 mod watcher;
 
+pub use attachment::{
+    Attachment, AttachmentId, AttachmentRemoval, AttachmentViolation, FileKind,
+    MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, MAX_FILE_NAME_CHARS, NewAttachment,
+};
 pub use comment::{
     Comment, CommentCreation, CommentId, CommentViolation, MAX_COMMENT_CHARS, NewComment,
 };

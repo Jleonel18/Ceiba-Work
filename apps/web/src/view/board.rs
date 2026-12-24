@@ -28,6 +28,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::ai::SummarizeIssue;
+use super::attachments::Attachments;
 use super::dialogs::{CloseButton, Modal};
 use super::github::IssueGitHubSection;
 use super::organization::ConfirmFoot;
@@ -169,6 +170,14 @@ fn history_sentence(
             entry.to_status_name.as_deref().unwrap_or_default()
         ),
         IssueHistoryKind::Commented => format!("{actor} {}", text.history_commented),
+        IssueHistoryKind::Attached | IssueHistoryKind::Detached => {
+            let did = match entry.kind {
+                IssueHistoryKind::Attached => text.history_attached,
+                _ => text.history_detached,
+            };
+            let name = entry.file_name.as_deref().unwrap_or_default();
+            format!("{actor} {did} {name}")
+        }
     }
 }
 
@@ -2568,6 +2577,7 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
                             }.into_any(),
                         })}
                     </section>
+                    <Attachments/>
                     <SummarizeIssue key=issue_key/>
                     <IssueGitHubSection key=issue_key/>
                     <div class="issue-panel-tabs" role="tablist" aria-label=move || bt().issue_tabs_label>
@@ -3060,6 +3070,7 @@ mod tests {
             from_status_name: None,
             to_status_name: None,
             comment_id: None,
+            file_name: None,
         }
     }
 
@@ -3139,6 +3150,16 @@ mod tests {
             spanish(&entry(IssueHistoryKind::Commented)),
             "lucia.m comentó"
         );
+        for (kind, said) in [
+            (IssueHistoryKind::Attached, "adjuntó"),
+            (IssueHistoryKind::Detached, "quitó el archivo"),
+        ] {
+            let of_a_file = IssueHistoryEntry {
+                file_name: Some("notas.txt".to_owned()),
+                ..entry(kind)
+            };
+            assert_eq!(spanish(&of_a_file), format!("lucia.m {said} notas.txt"));
+        }
         assert_eq!(
             sentence(Language::English, &changed("parent", None, Some(PARENT_ID))),
             "lucia.m changed parent: (empty) → PC-2 · Acceso a la aplicación"

@@ -9,6 +9,7 @@
 
 mod ai;
 mod assistant;
+mod attachments;
 mod backlog;
 mod board;
 mod comments;
@@ -191,6 +192,7 @@ impl UiWorld {
                     | Command::MoveIssue(..)
                     | Command::RankIssue(..)
                     | Command::DeleteIssue(..)
+                    | Command::AttachFile { .. }
                     | Command::AskAi(..)
                     | Command::CreateIdea(..)
                     | Command::TurnProjectPlugin(..)

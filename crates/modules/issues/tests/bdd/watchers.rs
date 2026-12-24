@@ -316,7 +316,9 @@ fn history_row(world: &IssuesWorld, event: &IssueEvent) -> Vec<String> {
             from_status_name,
             to_status_name,
         ),
-        IssueEvent::CommentAdded { .. } => (
+        IssueEvent::CommentAdded { .. }
+        | IssueEvent::AttachmentAdded { .. }
+        | IssueEvent::AttachmentRemoved { .. } => (
             blank.as_str(),
             blank.as_str(),
             blank.as_str(),

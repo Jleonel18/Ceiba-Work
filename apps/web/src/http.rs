@@ -18,13 +18,13 @@ use ceiba_ui::gateway::{
     SprintEdit, SprintState, WorkspaceUse,
 };
 use ceiba_ui::gateway::{
-    BoardIssue, BoardStatus, IssueComment, IssueEdit, IssueHistoryEntry, IssueHistoryKind,
-    IssueHistoryPage, IssueId, IssueType, IssueWatcher, NewIssue, Placement, Priority, StatusGroup,
-    StatusId, Workflow, WorkflowChange,
+    BoardIssue, BoardStatus, FileContent, IssueAttachment, IssueComment, IssueEdit,
+    IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueId, IssueType, IssueWatcher,
+    NewIssue, Placement, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Request, RequestCredentials, RequestInit, Response};
 
@@ -190,6 +190,7 @@ impl NotificationBody {
             "assigned" => NotificationReason::Assigned,
             "mentioned" => NotificationReason::Mentioned,
             "commented" => NotificationReason::Commented,
+            "attached" => NotificationReason::Attached,
             "status_changed" => NotificationReason::StatusChanged(self.status?),
             _ => return None,
         };
@@ -843,19 +844,29 @@ async fn send_identified(
     path: &str,
     body: Option<String>,
 ) -> Result<(String, Option<RequestId>), GatewayError> {
+    let body = body.map(|body| ("application/json", JsValue::from(body)));
+    send_body(method, path, body).await
+}
+
+/// The same with a body of any kind: its type and what `fetch` sends.
+async fn send_body(
+    method: &str,
+    path: &str,
+    body: Option<(&str, JsValue)>,
+) -> Result<(String, Option<RequestId>), GatewayError> {
     let window = web_sys::window().ok_or(GatewayError::Unreachable)?;
     let init = RequestInit::new();
     init.set_method(method);
     init.set_credentials(credentials(API_ORIGIN));
-    if let Some(body) = &body {
-        init.set_body(&body.into());
+    if let Some((_, body)) = &body {
+        init.set_body(body);
     }
     let request = Request::new_with_str_and_init(&api_url(API_ORIGIN, path), &init)
         .map_err(|_| GatewayError::Unreachable)?;
-    if body.is_some() {
+    if let Some((media_type, _)) = &body {
         request
             .headers()
-            .set("content-type", "application/json")
+            .set("content-type", media_type)
             .map_err(|_| GatewayError::Unreachable)?;
     }
     let response = JsFuture::from(window.fetch_with_request(&request))
@@ -987,6 +998,25 @@ fn project_path(organization: &OrganizationId, project: &ProjectId, rest: &str) 
         "/organizations/{}/projects/{}{rest}",
         organization.0, project.0
     )
+}
+
+fn attachments_path(organization: &OrganizationId, project: &ProjectId, issue: &IssueId) -> String {
+    let issues = project_path(organization, project, "/issues");
+    format!("{issues}/{}/attachments", issue.0)
+}
+
+/// The address of the content of a file (E4-6, D82), for the preview of an
+/// image or, with `download`, to keep it.
+pub(crate) fn attachment_url(
+    organization: &OrganizationId,
+    project: &ProjectId,
+    issue: &IssueId,
+    attachment: &str,
+    download: bool,
+) -> String {
+    let path = attachments_path(organization, project, issue);
+    let download = if download { "?download=1" } else { "" };
+    api_url(API_ORIGIN, &format!("{path}/{attachment}{download}"))
 }
 
 impl Gateway for HttpGateway {
@@ -1898,6 +1928,57 @@ impl Gateway for HttpGateway {
         .await
     }
 
+    async fn list_attachments(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<Vec<IssueAttachment>, GatewayError> {
+        let path = attachments_path(organization, project, issue);
+        fetch("GET", &path, None, |text| {
+            let body: AttachmentsBody = read(&text)?;
+            let attachments = body.attachments.into_iter();
+            Ok(attachments.map(AttachmentBody::attachment).collect())
+        })
+        .await
+    }
+
+    async fn attach_file(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        name: &str,
+        content: &FileContent,
+    ) -> Result<IssueAttachment, GatewayError> {
+        let path = attachments_path(organization, project, issue);
+        // As the browser writes it in an address: `&`, `#` and `+` too.
+        let name = String::from(js_sys::encode_uri_component(name));
+        let body = js_sys::Uint8Array::from(content.bytes());
+        let (text, request_id) = send_body(
+            "POST",
+            &format!("{path}?name={name}"),
+            Some(("application/octet-stream", body.into())),
+        )
+        .await?;
+        decode_answer(text, request_id, |text| {
+            read::<AttachmentBody>(&text).map(AttachmentBody::attachment)
+        })
+    }
+
+    async fn remove_attachment(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        attachment: &str,
+    ) -> Result<(), GatewayError> {
+        let path = attachments_path(organization, project, issue);
+        send("DELETE", &format!("{path}/{attachment}"), None)
+            .await
+            .map(|_| ())
+    }
+
     async fn project_github(
         &self,
         organization: &OrganizationId,
@@ -2162,6 +2243,33 @@ impl CommentBody {
     }
 }
 
+/// The files as the API writes them (E4-6, D82).
+#[derive(Deserialize)]
+struct AttachmentsBody {
+    attachments: Vec<AttachmentBody>,
+}
+
+#[derive(Deserialize)]
+struct AttachmentBody {
+    attachment_id: String,
+    uploader_id: String,
+    file_name: String,
+    image: bool,
+    size: u64,
+}
+
+impl AttachmentBody {
+    fn attachment(self) -> IssueAttachment {
+        IssueAttachment {
+            id: self.attachment_id,
+            uploader: AccountId(self.uploader_id),
+            file_name: self.file_name,
+            image: self.image,
+            size: self.size,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct WatchersBody {
     watchers: Vec<WatcherBody>,
@@ -2227,6 +2335,18 @@ enum HistoryEntryBody {
         occurred_at: String,
         comment_id: String,
     },
+    Attached {
+        event_id: String,
+        actor_id: String,
+        occurred_at: String,
+        file_name: String,
+    },
+    Detached {
+        event_id: String,
+        actor_id: String,
+        occurred_at: String,
+        file_name: String,
+    },
 }
 
 impl HistoryEntryBody {
@@ -2244,6 +2364,7 @@ impl HistoryEntryBody {
             from_status_name,
             to_status_name,
             comment_id,
+            file_name,
         ) = match self {
             Self::Created {
                 event_id,
@@ -2260,6 +2381,7 @@ impl HistoryEntryBody {
                 IssueHistoryKind::Created,
                 Some(title),
                 Some(issue_type),
+                None,
                 None,
                 None,
                 None,
@@ -2287,6 +2409,7 @@ impl HistoryEntryBody {
                 None,
                 None,
                 None,
+                None,
             ),
             Self::Transitioned {
                 event_id,
@@ -2309,6 +2432,7 @@ impl HistoryEntryBody {
                 Some(from_status_name),
                 Some(to_status_name),
                 None,
+                None,
             ),
             Self::Commented {
                 event_id,
@@ -2328,6 +2452,47 @@ impl HistoryEntryBody {
                 None,
                 None,
                 Some(comment_id),
+                None,
+            ),
+            Self::Attached {
+                event_id,
+                actor_id,
+                occurred_at,
+                file_name,
+            } => (
+                event_id,
+                actor_id,
+                occurred_at,
+                IssueHistoryKind::Attached,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(file_name),
+            ),
+            Self::Detached {
+                event_id,
+                actor_id,
+                occurred_at,
+                file_name,
+            } => (
+                event_id,
+                actor_id,
+                occurred_at,
+                IssueHistoryKind::Detached,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(file_name),
             ),
         };
         let issue_type = issue_type
@@ -2353,6 +2518,7 @@ impl HistoryEntryBody {
             from_status_name,
             to_status_name,
             comment_id,
+            file_name,
         })
     }
 }

@@ -119,6 +119,7 @@ fn Item(shown: Notification, press: impl Fn(String) + Copy + 'static) -> impl In
             NotificationReason::Assigned => text.assigned.to_owned(),
             NotificationReason::Mentioned => text.mentioned.to_owned(),
             NotificationReason::Commented => text.commented.to_owned(),
+            NotificationReason::Attached => text.attached.to_owned(),
             NotificationReason::StatusChanged(status) => {
                 let (before, after) = text.status_changed;
                 format!("{before}{status}{after}")

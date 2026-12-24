@@ -6,9 +6,9 @@ use std::collections::HashSet;
 
 use crate::app::Ticket;
 use crate::gateway::{
-    AccountId, BoardIssue, BoardStatus, Failure, IssueComment, IssueGitHub, IssueHistoryEntry,
-    IssueId, IssueType, IssueWatcher, Placement, Priority, StatusGroup, StatusId, Workflow,
-    WorkflowChange,
+    AccountId, BoardIssue, BoardStatus, Failure, IssueAttachment, IssueComment, IssueGitHub,
+    IssueHistoryEntry, IssueId, IssueType, IssueWatcher, Placement, Priority, StatusGroup,
+    StatusId, Workflow, WorkflowChange,
 };
 use crate::screens::account::Loadable;
 
@@ -1524,6 +1524,16 @@ pub struct IssuePanel {
     /// The people watching the issue (E4-7, D50).
     pub(crate) watchers: Loadable<Vec<IssueWatcher>>,
     pub(crate) watchers_loading: Option<Ticket>,
+    /// The files of the issue (E4-6, D82).
+    pub(crate) attachments: Loadable<Vec<IssueAttachment>>,
+    pub(crate) attachments_loading: Option<Ticket>,
+    /// A file on its way: another one waits.
+    pub(crate) attaching: Option<Ticket>,
+    /// The file whose «Quitar» was pressed, still to be confirmed.
+    pub(crate) removing: Option<String>,
+    /// Its removal on its way.
+    pub(crate) removing_attachment: Option<Ticket>,
+    pub(crate) attachment_notice: Option<IssueAttachmentNotice>,
     /// What GitHub has of the issue (E12-2).
     pub(crate) github: Loadable<IssueGitHub>,
     pub(crate) github_loading: Option<Ticket>,
@@ -1595,6 +1605,31 @@ pub enum IssueCommentNotice {
     TooFast,
 }
 
+/// A notice of the files of the panel (E4-6, D82).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueAttachmentNotice {
+    /// It weighs more than fits, or `payload_too_large`.
+    TooLarge,
+    Empty,
+    /// `attachment_name_invalid`: a name with characters it cannot have.
+    NameInvalid,
+    /// `attachment_name_too_long`.
+    NameTooLong,
+    /// `too_many_attachments`: the issue has no room for another.
+    TooMany,
+    /// The browser could not read the chosen file.
+    Unreadable,
+    /// No answer: it may have been attached; the files were read again.
+    Unreachable,
+    /// No answer to a removal: it may be gone; the files were read again.
+    RemovalUnreachable,
+    /// The account sent too many writes this minute (D51); not saved.
+    TooFast,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
+}
+
 /// A notice of the status selector of the panel (E4-3, D47).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IssueMoveNotice {
@@ -1633,6 +1668,12 @@ impl IssuePanel {
             comment_error: None,
             watchers: Loadable::Loading,
             watchers_loading: None,
+            attachments: Loadable::Loading,
+            attachments_loading: None,
+            attaching: None,
+            removing: None,
+            removing_attachment: None,
+            attachment_notice: None,
             github: Loadable::Loading,
             github_loading: None,
             saving_watch: None,
@@ -1673,6 +1714,29 @@ impl IssuePanel {
     /// The comments of the issue, as the panel reads them (E4-4, D49).
     pub fn comments(&self) -> &Loadable<Vec<IssueComment>> {
         &self.comments
+    }
+
+    /// The files of the issue (E4-6, D82).
+    pub fn attachments(&self) -> &Loadable<Vec<IssueAttachment>> {
+        &self.attachments
+    }
+
+    /// A file is on its way.
+    pub fn is_attaching(&self) -> bool {
+        self.attaching.is_some()
+    }
+
+    /// The file asked to be removed, while it is not confirmed or answered.
+    pub fn removing(&self) -> Option<&str> {
+        self.removing.as_deref()
+    }
+
+    pub fn is_removing_attachment(&self) -> bool {
+        self.removing_attachment.is_some()
+    }
+
+    pub fn attachment_notice(&self) -> Option<IssueAttachmentNotice> {
+        self.attachment_notice
     }
 
     pub fn github(&self) -> &Loadable<IssueGitHub> {

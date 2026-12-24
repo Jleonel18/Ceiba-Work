@@ -4,7 +4,7 @@ English · [Español](user-stories.es.md)
 
 Working copy of the user stories. This English file is a translation of the Spanish working copy, [user-stories.es.md](user-stories.es.md). **The source of truth is Notion** (in Spanish): the [Historias de Usuario](https://app.notion.com/p/4104345fddd98036971fda297db1437b) page, inside “Jira Open Source”. If the two differ, Notion wins: update this file in the same change in which you notice it.
 
-Last synced with Notion: December 23, 2026.
+Last synced with Notion: December 24, 2026.
 
 - Always cite the story ID (`E4-3`) in branches, commits, pull requests and scenarios.
 - The “Done” column marks the stories merged into `develop` with all their scenarios green.
@@ -33,11 +33,13 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S9 · What daily use needs** (D68): E2-3, E2-4 and E13-4 (done): change and delete a project, daily backups that can be restored, and HTTPS with a server that starts again by itself. The desktop has its own backups (D70).
 
-**S10 · Plugins, little by little** (D71): E11-4 (done): the questions to begin and the page «Plugins». E9-1 and E9-2 (done): the notifications plugin (D72); telling about attachments comes with them (E4-6). E1-12 and E14-7 (done): connecting an AI assistant over MCP, with personal tokens (D73). E12-1, E12-2 and E12-3 (done): the GitHub plugin (D74). E15-1, E15-2 and E15-3 (done): the email plugin (D75). E14-1 to E14-4 (done): the AI plugin (D76). Then the rest of the plugins, one by one.
+**S10 · Plugins, little by little** (D71): E11-4 (done): the questions to begin and the page «Plugins». E9-1 and E9-2 (done): the notifications plugin (D72), also of the attached files. E1-12 and E14-7 (done): connecting an AI assistant over MCP, with personal tokens (D73). E12-1, E12-2 and E12-3 (done): the GitHub plugin (D74). E15-1, E15-2 and E15-3 (done): the email plugin (D75). E14-1 to E14-4 (done): the AI plugin (D76). Then the rest of the plugins, one by one.
 
 **S11 · The project in time** (D77): E7-3 (done): the timeline, a tab of the core that needs no plugin, with the epics, their issues and the sprints over the days. And E4-9 (done, D78): which issues block another, with arrows between their bars.
 
 **S12 · Managing the plugins** (D79): E11-1 and E11-2 (done): the plugins the server carries, and erasing what one that is off had stored. And E11-3 (done, D80): the plugins each project uses. E14-8 (done, D81): choosing the provider of the AI.
+
+**S13 · What an issue holds**: E4-6 (done, D82): files attached to an issue, with a preview of the images.
 
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
@@ -70,6 +72,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | E2-4 | S9           | As a **project admin**, I want to change the project's name, key and description, and have the old keys keep working as aliases.                                                           | ✅   |
 | E2-5 | —            | As an **organization member**, I want to upload to it a project I had in local mode and become its admin.                                                                                  |      |
 | E2-6 | —            | As a **project admin**, I want to decide the project's rules: parallel sprints, what happens to subtasks when an issue is deleted, and whether a version can be released with open issues. |      |
+| E2-7 | —            | As an **organization member**, I want to create a project from the Kanban and bug tracking templates, besides Scrum, to start with the statuses that work needs. |      |
 
 ### E3 · Members and permissions
 
@@ -90,7 +93,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | E4-3 | S4           | As a **member**, I want to change an issue's status.                                                                    | ✅   |
 | E4-4 | S5 · partial | As a **member**, I want to comment with formatting and mention people with @name.                                       | ✅   |
 | E4-5 | —            | As a **member**, I want to log time worked.                                                                             |      |
-| E4-6 | —            | As a **member**, I want to attach files and see a preview of images.                                                    |      |
+| E4-6 | S13          | As a **member**, I want to attach files and see a preview of images.                                                    | ✅   |
 | E4-7 | S5           | As a **member**, I want to watch an issue and see its change history.                                                   | ✅   |
 | E4-8 | S4           | As a **member**, I want to delete an issue.                                                                             | ✅   |
 | E4-9 | S11          | As a **member**, I want to say which issues block another, and see it on the board and on the timeline.                 | ✅   |
@@ -118,7 +121,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 
 | ID   | Sprint | Story                                                                      | Done |
 | ---- | ------ | -------------------------------------------------------------------------- | ---- |
-| E7-1 | —      | As a **member**, I want to create, edit and release versions.              |      |
+| E7-1 | —      | As a **member**, I want to create, edit and release versions, and say in each issue which version it belongs to.              |      |
 | E7-2 | —      | As a **member**, I want release notes to be generated automatically.       |      |
 | E7-3 | S11    | As a **member**, I want to see the epics on a roadmap with their progress. | ✅   |
 
@@ -157,6 +160,7 @@ They will be the first plugin, together with the least of E11 (D69).
 | E13-3 | S3–S6  | As a **user**, I want to use the system from the browser, connected to the server.                                                         | ✅   |
 | E13-4 | S9     | As **whoever runs the server**, I want HTTPS, automatic daily backups and the ability to trigger a manual backup.                          | ✅   |
 | E13-5 | S3     | As a **user**, I want the interface in Spanish or English.                                                                                 | ✅   |
+| E13-6 | —      | As a **user without a server**, I want to install the desktop application on macOS, Windows or Linux with a signed installer, to use it without compiling it. |      |
 
 ### E17 · Automation
 

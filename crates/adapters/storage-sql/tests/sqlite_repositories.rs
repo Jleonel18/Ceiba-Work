@@ -2717,6 +2717,27 @@ async fn issue_a_comment_and_a_deletion_at_the_same_time_never_show_a_comment() 
     .await;
 }
 
+// Attachments (E4-6, D82)
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_file_is_stored_read_and_removed() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_file_is_stored_read_and_removed(&database.storage.issues()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_file_needs_a_writer_and_an_issue_that_is_seen() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_file_needs_a_writer_and_an_issue_that_is_seen(&database.storage.issues())
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_an_issue_never_has_too_many_files() {
+    let database = TestDatabase::create().await;
+    issue_contract::an_issue_never_has_too_many_files(&database.storage.issues()).await;
+}
+
 // Watching and issue history (E4-7, D50)
 
 #[tokio::test(flavor = "multi_thread")]

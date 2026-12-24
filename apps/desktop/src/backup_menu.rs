@@ -39,12 +39,12 @@ pub fn install(app: &AppHandle, workspace: Workspace, texts: &'static Texts) -> 
     Ok(())
 }
 
-fn tell(app: &AppHandle, kind: MessageDialogKind, message: String) {
+pub fn tell(app: &AppHandle, kind: MessageDialogKind, message: String) {
     app.dialog().message(message).kind(kind).show(|_| {});
 }
 
 /// The path of what the person chose; the desktop only gets paths.
-fn path(chosen: Option<FilePath>) -> Option<PathBuf> {
+pub fn path(chosen: Option<FilePath>) -> Option<PathBuf> {
     chosen.and_then(|file| file.into_path().ok())
 }
 

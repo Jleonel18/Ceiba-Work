@@ -30,6 +30,12 @@ Característica: Recibir por correo lo que no leí en la campana
     Y el correo dice "sara comentó en TIE-2 «Elegir pasarela»"
     Y el correo dice "ana pasó TIE-2 «Elegir pasarela» a «En_curso»"
 
+  @E4-6
+  Escenario: Un archivo adjunto también va en el correo
+    Dado que "luis" no leyó "ana attached TIE-1 Pagar con tarjeta"
+    Cuando se envían los correos
+    Entonces "luis@ejemplo.com" recibe el asunto "ana adjuntó un archivo a TIE-1 «Pagar con tarjeta»"
+
   Escenario: Si son muchos, el correo cuenta los demás
     Dado que "luis" no leyó 25 comentarios
     Cuando se envían los correos
