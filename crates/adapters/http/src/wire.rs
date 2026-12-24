@@ -136,6 +136,8 @@ pub(crate) fn parse_project_role(text: &str) -> Result<ProjectRole, ApiError> {
 pub(crate) fn project_template(template: ProjectTemplate) -> &'static str {
     match template {
         ProjectTemplate::Scrum => "scrum",
+        ProjectTemplate::Kanban => "kanban",
+        ProjectTemplate::BugTracking => "bugs",
     }
 }
 
@@ -150,6 +152,8 @@ pub(crate) fn parse_language(text: Option<&str>) -> Result<Language, ApiError> {
 pub(crate) fn parse_project_template(text: &str) -> Result<ProjectTemplate, ApiError> {
     match text {
         "scrum" => Ok(ProjectTemplate::Scrum),
+        "kanban" => Ok(ProjectTemplate::Kanban),
+        "bugs" => Ok(ProjectTemplate::BugTracking),
         _ => Err(error_mapping::template_not_available()),
     }
 }
@@ -356,10 +360,12 @@ mod tests {
         }
         assert!(parse_project_role("owner").is_err());
         assert!(parse_project_role("Admin").is_err());
-        assert_eq!(
-            project_template(parse_project_template("scrum").unwrap()),
-            "scrum"
-        );
-        assert!(parse_project_template("kanban").is_err());
+        for template in ["scrum", "kanban", "bugs"] {
+            assert_eq!(
+                project_template(parse_project_template(template).unwrap()),
+                template
+            );
+        }
+        assert!(parse_project_template("Kanban").is_err());
     }
 }
