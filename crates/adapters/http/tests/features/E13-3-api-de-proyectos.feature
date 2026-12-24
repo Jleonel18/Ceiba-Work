@@ -66,7 +66,7 @@ Característica: Usar los proyectos desde el navegador
       | Aplicación móvil | APPMOVILNUE | scrum     | project_key_too_long          |
       | Aplicación móvil | AP-P        | scrum     | project_key_invalid_character |
       | Aplicación móvil | 1APP        | scrum     | project_key_starts_with_digit |
-      | Aplicación móvil | APP         | kanban    | template_not_available        |
+      | Aplicación móvil | APP         | cascada   | template_not_available        |
 
   @E2-1
   Escenario: Sin sesión no se crea nada
