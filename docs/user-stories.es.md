@@ -41,6 +41,8 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S13 · Lo que guarda una tarea**: E4-6 (hecha, D82): archivos adjuntos a una tarea, con vista previa de las imágenes.
 
+**S14 · Empezar con lo que pide el trabajo**: E2-7 (hecha, D83): las plantillas Kanban y seguimiento de errores, además de Scrum.
+
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
 ## Núcleo
@@ -72,7 +74,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E2-4 | S9           | Como **admin del proyecto**, quiero cambiar el nombre, la clave y la descripción del proyecto, y que las claves antiguas sigan funcionando como alias.                                           | ✅    |
 | E2-5 | —            | Como **miembro de la organización**, quiero subir a ella un proyecto que tenía en modo local y quedar como su admin.                                                                             |       |
 | E2-6 | —            | Como **admin del proyecto**, quiero decidir las reglas del proyecto: sprints en paralelo, qué pasa con las subtareas al borrar una tarea y si se puede publicar una versión con tareas abiertas. |       |
-| E2-7 | —            | Como **miembro de la organización**, quiero crear un proyecto desde las plantillas Kanban y seguimiento de errores, además de Scrum, para empezar con los estados que necesita ese trabajo. |       |
+| E2-7 | S14          | Como **miembro de la organización**, quiero crear un proyecto desde las plantillas Kanban y seguimiento de errores, además de Scrum, para empezar con los estados que necesita ese trabajo. | ✅   |
 
 ### E3 · Miembros y permisos
 
