@@ -406,6 +406,14 @@ pub async fn serve_interface(
         header::REFERRER_POLICY,
         HeaderValue::from_static("same-origin"),
     );
+    // Once a browser has reached Ceiba over HTTPS, keep it on HTTPS for a
+    // year. Browsers ignore it over plain HTTP (local mode, localhost), so it
+    // is safe to send always. Without `includeSubDomains`: a self-hoster may
+    // run other, non-HTTPS services on sibling subdomains.
+    headers.insert(
+        header::STRICT_TRANSPORT_SECURITY,
+        HeaderValue::from_static("max-age=31536000"),
+    );
     response
 }
 
@@ -516,6 +524,10 @@ mod tests {
         let first = ask(&router, Method::GET, &[]).await;
         assert_eq!(first.status(), StatusCode::OK);
         let etag = said(&first, header::ETAG).unwrap().to_owned();
+        assert_eq!(
+            said(&first, header::STRICT_TRANSPORT_SECURITY),
+            Some("max-age=31536000")
+        );
         assert_eq!(content(first).await, b"one()");
 
         for known in [etag.clone(), format!("W/{etag}"), format!("\"x\", {etag}")] {
