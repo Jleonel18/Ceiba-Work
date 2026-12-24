@@ -34,7 +34,7 @@ Característica: API de versiones
 
   Esquema del escenario: Un cuerpo que no vale
     Cuando "luis" crea en el proyecto "APP" una versión con el cuerpo <cuerpo>
-    Entonces el servidor responde <estado> con el código "<código>"
+    Entonces el servidor responde <estado> con el error "<código>"
 
     Ejemplos:
       | cuerpo                                      | estado | código                 |
@@ -44,7 +44,7 @@ Característica: API de versiones
 
   Escenario: Quien solo lee no crea versiones
     Cuando "sara" crea en el proyecto "APP" una versión con el cuerpo {"name":"2.0"}
-    Entonces el servidor responde 403 con el código "not_allowed"
+    Entonces el servidor responde 403 con el error "not_allowed"
 
   Escenario: Editar una versión
     Cuando "luis" edita en el proyecto "APP" la versión "1.0" con el cuerpo {"revision":1,"name":"1.0.1"}
@@ -53,11 +53,11 @@ Característica: API de versiones
 
   Escenario: Editar desde una revisión antigua
     Cuando "luis" edita en el proyecto "APP" la versión "1.0" con el cuerpo {"revision":7,"name":"1.0.1"}
-    Entonces el servidor responde 409 con el código "changed_meanwhile"
+    Entonces el servidor responde 409 con el error "changed_meanwhile"
 
   Escenario: Una versión con un identificador que no vale no se encuentra
     Cuando "luis" edita en el proyecto "APP" la versión con identificador "abc" con el cuerpo {"revision":1,"name":"X"}
-    Entonces el servidor responde 404 con el código "version_not_found"
+    Entonces el servidor responde 404 con el error "version_not_found"
 
   Escenario: Poner una tarea en una versión y quitarla
     Cuando "luis" edita en el proyecto "APP" la tarea "APP-1" con el cuerpo {"revision": 1, "title": "Publicar la aplicación", "version_id": "<versión 1.0>"}
@@ -70,7 +70,7 @@ Característica: API de versiones
 
   Escenario: Una versión que no existe no se encuentra
     Cuando "luis" edita en el proyecto "APP" la tarea "APP-1" con el cuerpo {"revision": 1, "title": "Publicar la aplicación", "version_id": "abc"}
-    Entonces el servidor responde 404 con el código "version_not_found"
+    Entonces el servidor responde 404 con el error "version_not_found"
 
   Escenario: Publicar lleva la tarea abierta a la versión elegida
     Dado que "luis" puso la tarea "APP-1" del proyecto "APP" en la versión "1.0"
@@ -83,12 +83,12 @@ Característica: API de versiones
   Escenario: Una versión publicada no se edita, no se publica otra vez y no admite tareas
     Dado que "luis" publicó en el proyecto "APP" la versión "1.0"
     Cuando "luis" edita en el proyecto "APP" la versión "1.0" con el cuerpo {"revision":2,"name":"X"}
-    Entonces el servidor responde 409 con el código "version_released"
+    Entonces el servidor responde 409 con el error "version_released"
     Cuando "luis" publica en el proyecto "APP" la versión "1.0" con el cuerpo {"revision":2}
-    Entonces el servidor responde 409 con el código "version_released"
+    Entonces el servidor responde 409 con el error "version_released"
     Cuando "luis" edita en el proyecto "APP" la tarea "APP-1" con el cuerpo {"revision": 1, "title": "Publicar la aplicación", "version_id": "<versión 1.0>"}
-    Entonces el servidor responde 409 con el código "version_released"
+    Entonces el servidor responde 409 con el error "version_released"
 
   Escenario: El destino de lo abierto tiene que ser una versión sin publicar
     Cuando "luis" publica en el proyecto "APP" la versión "1.0" con el cuerpo {"revision":1,"move_to":"abc"}
-    Entonces el servidor responde 422 con el código "destination_not_unreleased"
+    Entonces el servidor responde 422 con el error "destination_not_unreleased"

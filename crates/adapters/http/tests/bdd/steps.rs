@@ -233,7 +233,7 @@ fn keep_cookies(browser: &mut Browser, answer: &Answer) {
 
 /// Sends a request from a named browser, with its cookie, and keeps the
 /// cookies of the answer.
-async fn send_from(world: &mut HttpWorld, name: &str, call: Call<'_>) -> Answer {
+pub(crate) async fn send_from(world: &mut HttpWorld, name: &str, call: Call<'_>) -> Answer {
     let cookie = browser(world, name).cookie().map(str::to_owned);
     let full_path = format!("{API_PREFIX}{}", call.path);
     let full_path = full_path.split('?').next().unwrap_or_default();
@@ -2905,19 +2905,33 @@ async fn edit_body(world: &mut HttpWorld, body: &str) -> String {
     for (name, id) in world.sprint_ids.clone() {
         body = body.replace(&format!("<sprint {name}>"), &id);
     }
+    // And its versions: `<versión 1.0>` (E7-1, D84).
+    for (name, id) in world.version_ids.clone() {
+        body = body.replace(&format!("<versión {name}>"), &id);
+    }
     let other = Id::new_v7(world.ports.clock.now()).to_string();
     body.replace("<33 letras>", &"a".repeat(33))
         .replace("<otro uuid>", &other)
 }
 
-async fn send_edit(world: &mut HttpWorld, username: &str, path: String, body: String) {
-    let body = edit_body(world, &body).await;
-    let body: Value = serde_json::from_str(&body).unwrap();
+/// Sends a body of the scenario, with the identifiers it names in place.
+pub(crate) async fn send_body(
+    world: &mut HttpWorld,
+    username: &str,
+    method: Method,
+    path: String,
+    body: &str,
+) -> Answer {
+    let body = edit_body(world, body).await;
     let call = Call {
-        body: Some(body),
-        ..Call::new(Method::PUT, path)
+        body: Some(serde_json::from_str(&body).unwrap()),
+        ..Call::new(method, path)
     };
-    world.last = Some(send_from(world, username, call).await);
+    send_from(world, username, call).await
+}
+
+async fn send_edit(world: &mut HttpWorld, username: &str, path: String, body: String) {
+    world.last = Some(send_body(world, username, Method::PUT, path, &body).await);
 }
 
 #[when(

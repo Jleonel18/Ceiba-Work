@@ -28,9 +28,10 @@ use ceiba_identity::testing::{
 };
 use ceiba_integration::{
     AiCore, EmailCore, GitHubCore, IdentityOrganizationAccess, IssueNotificationsReaction,
-    IssuesStatusRetirement, McpCore, NotificationsCore, PlanningSprints, ProjectsIssueAccess,
-    ProjectsPlanningAccess, ProjectsPluginAccess, ProjectsWorkflowAccess, SprintClosedReaction,
-    WorkflowDoneStatuses, WorkflowInitialStatus, WorkflowStatuses,
+    IssuesStatusRetirement, McpCore, NotificationsCore, PlanningSprints, PlanningVersions,
+    ProjectsIssueAccess, ProjectsPlanningAccess, ProjectsPluginAccess, ProjectsWorkflowAccess,
+    SprintClosedReaction, VersionReleasedReaction, WorkflowDoneStatuses, WorkflowInitialStatus,
+    WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, StorageError as IssueStorageError,
@@ -39,7 +40,7 @@ use ceiba_issues::domain::IssueEvent;
 use ceiba_issues::testing::InMemoryIssueRepository;
 use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
 use ceiba_notifications::testing::InMemoryNotificationRepository;
-use ceiba_planning::testing::InMemorySprintRepository;
+use ceiba_planning::testing::{InMemorySprintRepository, InMemoryVersionRepository};
 use ceiba_plugins::domain::InstalledPlugins;
 use ceiba_plugins::testing::InMemoryPluginChoiceRepository;
 use ceiba_projects::application::ports::{
@@ -285,12 +286,22 @@ pub type TestInitialStatus = WorkflowInitialStatus<InMemoryWorkflowRepository>;
 pub type TestWorkflowStatus = WorkflowStatuses<InMemoryWorkflowRepository>;
 pub type TestIssueSprints = PlanningSprints<InMemorySprintRepository>;
 
-/// Delivers a closed sprint to the reaction of issues at once, as the
+/// What issues asks about a version (D84), the same way.
+pub type TestIssueVersions = PlanningVersions<InMemoryVersionRepository>;
+
+/// Delivers a closed sprint, or a released version (D84), to its reaction of
+/// issues at once, as the
 /// delivery of the server does an instant later (D29, D56), so a scenario
 /// sees the issues moved right after the answer.
 #[derive(Debug)]
 pub struct DeliverAtOnce {
     reaction: SprintClosedReaction<
+        InMemoryIssueRepository,
+        WorkflowDoneStatuses<InMemoryWorkflowRepository>,
+        TellsNobody,
+        NewIds,
+    >,
+    versions: VersionReleasedReaction<
         InMemoryIssueRepository,
         WorkflowDoneStatuses<InMemoryWorkflowRepository>,
         TellsNobody,
@@ -315,6 +326,20 @@ impl ceiba_planning::application::ports::EventPublisher for DeliverAtOnce {
     ) -> Result<(), ceiba_planning::application::ports::StorageError> {
         use ceiba_kernel::EventHandler as _;
         self.reaction.handle(&event).await.map_err(|error| {
+            ceiba_planning::application::ports::StorageError {
+                message: error.message,
+            }
+        })
+    }
+}
+
+impl ceiba_planning::application::ports::VersionEventPublisher for DeliverAtOnce {
+    async fn publish(
+        &self,
+        event: ceiba_planning::domain::VersionEvent,
+    ) -> Result<(), ceiba_planning::application::ports::StorageError> {
+        use ceiba_kernel::EventHandler as _;
+        self.versions.handle(&event).await.map_err(|error| {
             ceiba_planning::application::ports::StorageError {
                 message: error.message,
             }
@@ -536,6 +561,7 @@ pub struct TestPorts {
     pub initial_status: TestInitialStatus,
     pub workflow_status: TestWorkflowStatus,
     pub issue_sprints: TestIssueSprints,
+    pub issue_versions: TestIssueVersions,
     pub planning_events: DeliverAtOnce,
     pub issue_events: NotifyAtOnce,
     pub notifications: InMemoryNotificationRepository,
@@ -553,6 +579,7 @@ pub struct TestPorts {
     pub vault: FakeVault,
     pub repositories: InMemoryRepositoryStore,
     pub sprints: InMemorySprintRepository,
+    pub versions: InMemoryVersionRepository,
     pub planning_access: TestPlanningAccess,
     pub project_plugin_access: TestProjectPluginAccess,
     pub plugin_choices: InMemoryPluginChoiceRepository,
@@ -586,8 +613,16 @@ impl TestPorts {
         let workflow_status = WorkflowStatuses::new(workflows.clone());
         let sprints = InMemorySprintRepository::new();
         let issue_sprints = PlanningSprints::new(sprints.clone());
+        let versions = InMemoryVersionRepository::new();
+        let issue_versions = PlanningVersions::new(versions.clone());
         let planning_events = DeliverAtOnce {
             reaction: SprintClosedReaction::new(
+                issues.clone(),
+                WorkflowDoneStatuses::new(workflows.clone()),
+                TellsNobody,
+                NewIds,
+            ),
+            versions: VersionReleasedReaction::new(
                 issues.clone(),
                 WorkflowDoneStatuses::new(workflows.clone()),
                 TellsNobody,
@@ -680,6 +715,7 @@ impl TestPorts {
             initial_status,
             workflow_status,
             issue_sprints,
+            issue_versions,
             planning_events,
             issue_events,
             notifications_core,
@@ -701,6 +737,7 @@ impl TestPorts {
             repositories: InMemoryRepositoryStore::default(),
             notifications,
             sprints,
+            versions,
             planning_access,
             project_plugin_access,
             plugin_choices,
@@ -820,6 +857,7 @@ impl IssuePorts for TestPorts {
     type InitialStatus = TestInitialStatus;
     type WorkflowStatus = TestWorkflowStatus;
     type IssueSprints = TestIssueSprints;
+    type IssueVersions = TestIssueVersions;
     type IssueEvents = NotifyAtOnce;
 
     fn issues(&self) -> &Self::Issues {
@@ -837,6 +875,9 @@ impl IssuePorts for TestPorts {
     fn issue_sprints(&self) -> &Self::IssueSprints {
         &self.issue_sprints
     }
+    fn issue_versions(&self) -> &Self::IssueVersions {
+        &self.issue_versions
+    }
     fn issue_events(&self) -> &Self::IssueEvents {
         &self.issue_events
     }
@@ -844,16 +885,24 @@ impl IssuePorts for TestPorts {
 
 impl PlanningPorts for TestPorts {
     type Sprints = InMemorySprintRepository;
+    type Versions = InMemoryVersionRepository;
     type PlanningAccess = TestPlanningAccess;
     type PlanningEvents = DeliverAtOnce;
+    type VersionEvents = DeliverAtOnce;
 
     fn sprints(&self) -> &Self::Sprints {
         &self.sprints
+    }
+    fn versions(&self) -> &Self::Versions {
+        &self.versions
     }
     fn planning_access(&self) -> &Self::PlanningAccess {
         &self.planning_access
     }
     fn planning_events(&self) -> &Self::PlanningEvents {
+        &self.planning_events
+    }
+    fn version_events(&self) -> &Self::VersionEvents {
         &self.planning_events
     }
 }

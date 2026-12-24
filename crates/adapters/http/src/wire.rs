@@ -10,7 +10,7 @@ use ceiba_issues::domain::{
 use ceiba_kernel::{Id, Language, Timestamp};
 use ceiba_planning::domain::{
     AccountId as PlanningAccountId, OrganizationId as PlanningOrganizationId,
-    ProjectId as PlanningProjectId, SprintId,
+    ProjectId as PlanningProjectId, SprintId, VersionId,
 };
 use ceiba_projects::domain::{
     AccountId as ProjectsAccountId, OrganizationId as ProjectsOrganizationId, ProjectId,
@@ -212,6 +212,12 @@ pub(crate) fn sprint_id(text: &str) -> SprintId {
     SprintId::new(text.parse::<Id>().unwrap_or(Id::NIL))
 }
 
+/// An invalid version UUID becomes an identifier that no version has, as
+/// [`sprint_id`] (D84).
+pub(crate) fn version_id(text: &str) -> VersionId {
+    VersionId::new(text.parse::<Id>().unwrap_or(Id::NIL))
+}
+
 /// An invalid neighboring issue UUID becomes an identifier that no issue
 /// has. The use case checks project permission before looking it up (D54).
 pub(crate) fn issue_neighbour_id(text: &str) -> IssueId {
@@ -280,6 +286,12 @@ pub(crate) fn parent_issue_id(text: &str) -> IssueId {
 /// answers it after the permission, like an issue of another project.
 pub(crate) fn blocking_issue_id(text: &str) -> IssueId {
     IssueId::new(text.parse::<Id>().unwrap_or(Id::NIL))
+}
+
+/// The version in the body of an edit of an issue (E7-1, D84), as
+/// [`issue_sprint_id`].
+pub(crate) fn issue_version_id(text: &str) -> ceiba_issues::domain::VersionId {
+    ceiba_issues::domain::VersionId::new(text.parse::<Id>().unwrap_or(Id::NIL))
 }
 
 /// The sprint in the body of an edit of an issue (E6-2, D55). Text that is

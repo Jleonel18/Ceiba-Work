@@ -31,6 +31,7 @@ mod server;
 mod sessions;
 mod sprints;
 mod team_code;
+mod versions;
 mod watchers;
 mod workflow;
 mod workspace;
@@ -286,6 +287,18 @@ fn with_actor<P: EmailPorts>() -> Router<AppState<P>> {
         .route(
             "/organizations/{org}/projects/{project}/sprints/{sprint}/close",
             post(sprints::close::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/versions",
+            get(versions::list::<P>).post(versions::create::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/versions/{version}",
+            put(versions::edit::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/versions/{version}/release",
+            post(versions::release::<P>),
         )
         .route(
             "/organizations/{org}/projects/{project}/issues/{issue}",

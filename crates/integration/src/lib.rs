@@ -26,6 +26,8 @@
 //!   project with projects' `CheckProjectPermission` (D52), and
 //!   [`PlanningSprints`] what a sprint is before an issue goes to it, with
 //!   planning's `FindSprint` (D55).
+//! - [`PlanningVersions`] and [`VersionReleasedReaction`], the subscriber
+//!   [`VERSION_RELEASED`], do the same with the versions (E7-1, D84).
 //! - [`SprintClosedReaction`] is the subscriber [`SPRINT_CLOSED`]: it moves
 //!   the unfinished issues of a closed sprint, telling them by the done
 //!   statuses that [`WorkflowDoneStatuses`] asks workflow (D56).
@@ -61,8 +63,8 @@ pub use issues::{
 pub use mcp::McpCore;
 pub use notifications::{ISSUE_NOTIFICATIONS, IssueNotificationsReaction, NotificationsCore};
 pub use planning::{
-    PlanningSprints, ProjectsPlanningAccess, SPRINT_CLOSED, SprintClosedReaction,
-    WorkflowDoneStatuses,
+    PlanningSprints, PlanningVersions, ProjectsPlanningAccess, SPRINT_CLOSED, SprintClosedReaction,
+    VERSION_RELEASED, VersionReleasedReaction, WorkflowDoneStatuses,
 };
 pub use plugins::ProjectsPluginAccess;
 pub use workflow::{

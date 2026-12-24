@@ -52,8 +52,9 @@ use ceiba_notifications::application::BellError;
 use ceiba_planning::application::ports::StorageError as PlanningStorageError;
 use ceiba_planning::application::{
     CloseSprintError, CreateSprintError, EditSprintError, ListSprintsError, StartSprintError,
+    VersionError,
 };
-use ceiba_planning::domain::SprintViolation;
+use ceiba_planning::domain::{SprintViolation, VersionViolation};
 use ceiba_plugins::application::ports::StorageError as PluginsStorageError;
 use ceiba_plugins::application::{
     ChoosePluginsError, ErasePluginDataError, TurnProjectPluginError, ViewPluginsError,
@@ -726,6 +727,49 @@ impl From<CloseSprintError> for ApiError {
     }
 }
 
+impl From<VersionViolation> for ApiError {
+    fn from(violation: VersionViolation) -> Self {
+        match violation {
+            VersionViolation::NameMissing => unprocessable("version_name_missing"),
+            VersionViolation::NameTooLong => unprocessable("version_name_too_long"),
+            VersionViolation::NameInvalidCharacter => {
+                unprocessable("version_name_invalid_character")
+            }
+            VersionViolation::DescriptionTooLong => unprocessable("version_description_too_long"),
+            VersionViolation::DescriptionInvalidCharacter => {
+                unprocessable("version_description_invalid_character")
+            }
+            VersionViolation::DateMalformed => unprocessable("version_date_malformed"),
+            VersionViolation::Released => version_released(),
+        }
+    }
+}
+
+/// No version of the project has that identifier (E7-1, D84).
+fn version_not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "version_not_found")
+}
+
+/// The version is released: it is final and takes no more issues (D84).
+fn version_released() -> ApiError {
+    conflict("version_released")
+}
+
+impl From<VersionError> for ApiError {
+    fn from(error: VersionError) -> Self {
+        match error {
+            VersionError::NotAllowed => Self::not_allowed(),
+            VersionError::NotFound => project_not_found(),
+            VersionError::VersionNotFound => version_not_found(),
+            VersionError::Violation(violation) => violation.into(),
+            VersionError::NameTaken => conflict("version_name_taken"),
+            VersionError::ChangedMeanwhile => changed_meanwhile(),
+            VersionError::DestinationNotUnreleased => unprocessable("destination_not_unreleased"),
+            VersionError::Storage(error) => error.into(),
+        }
+    }
+}
+
 impl From<ListSprintsError> for ApiError {
     fn from(error: ListSprintsError) -> Self {
         match error {
@@ -779,6 +823,9 @@ impl From<IssueViolation> for ApiError {
             IssueViolation::EpicWithSprint => unprocessable("epic_with_sprint"),
             IssueViolation::SubtaskWithSprint => unprocessable("subtask_with_sprint"),
             IssueViolation::SprintNotFound => sprint_not_found(),
+            // E7-1, D84.
+            IssueViolation::SubtaskWithVersion => unprocessable("subtask_with_version"),
+            IssueViolation::VersionNotFound => version_not_found(),
             // E4-9, D78.
             IssueViolation::BlockedByItself => unprocessable("blocked_by_itself"),
             IssueViolation::BlockerNotFound => {
@@ -921,6 +968,7 @@ impl From<EditIssueError> for ApiError {
             EditIssueError::Violation(violation) => violation.into(),
             EditIssueError::ChangedMeanwhile => changed_meanwhile(),
             EditIssueError::SprintClosed => conflict("sprint_closed"),
+            EditIssueError::VersionReleased => version_released(),
             EditIssueError::Storage(error) => error.into(),
         }
     }
