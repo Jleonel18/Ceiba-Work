@@ -4,6 +4,7 @@
 //! never leaves the interface and no outside page runs next to the `ceiba`
 //! protocol.
 
+use ceiba_http::API_PREFIX;
 use tauri::Url;
 
 use crate::DESKTOP_ORIGIN;
@@ -13,6 +14,9 @@ use crate::DESKTOP_ORIGIN;
 pub enum Navigation {
     /// A page of the interface: the window goes there.
     Stay,
+    /// A file attached to an issue (E4-6, D82): the person chooses where to
+    /// keep it, and the window stays where it is.
+    Download,
     /// A web or mail address: the system's browser or mail app opens it,
     /// and the window stays where it is.
     OpenOutside,
@@ -23,7 +27,14 @@ pub enum Navigation {
 /// Decides what the window does with a navigation to `url`.
 pub fn navigation(url: &Url) -> Navigation {
     if is_desktop_origin(url) {
-        return Navigation::Stay;
+        // An answer of the API is never a page of the interface.
+        return match url.path().strip_prefix(API_PREFIX) {
+            Some(rest) if rest.contains("/attachments/") && url.query() == Some("download=1") => {
+                Navigation::Download
+            }
+            Some(_) => Navigation::Refuse,
+            None => Navigation::Stay,
+        };
     }
     match url.scheme() {
         "http" | "https" | "mailto" => Navigation::OpenOutside,
@@ -60,6 +71,22 @@ mod tests {
             decide(&format!("{DESKTOP_ORIGIN}/projects/0190?tab=board")),
             Navigation::Stay
         );
+    }
+
+    #[test]
+    fn an_attached_file_is_kept_and_no_other_answer_of_the_api_replaces_the_window() {
+        let file = format!("{DESKTOP_ORIGIN}/api/v1/organizations/a/projects/b/issues/c");
+        assert_eq!(
+            decide(&format!("{file}/attachments/d?download=1")),
+            Navigation::Download
+        );
+        for other in ["/attachments/d", "/attachments", "?download=1", ""] {
+            assert_eq!(
+                decide(&format!("{file}{other}")),
+                Navigation::Refuse,
+                "{other}"
+            );
+        }
     }
 
     #[test]

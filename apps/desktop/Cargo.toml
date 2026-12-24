@@ -12,6 +12,8 @@ workspace = true
 [dependencies]
 axum.workspace = true
 ceiba-http.workspace = true
+# The name of a file to keep (E4-6, D82). Already built for the API.
+percent-encoding.workspace = true
 ceiba-kernel.workspace = true
 ceiba-storage-sql = { workspace = true, features = ["sqlite"] }
 ceiba-wiring = { workspace = true, features = ["sqlite"] }
