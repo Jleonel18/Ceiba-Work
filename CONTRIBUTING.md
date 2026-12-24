@@ -134,6 +134,7 @@ node apps/web/smoke/local.js <folder for the screenshots>
 | `attachments.js` | The files of an issue: the preview, the download with its name, what is never shown, the limit and removing, on desktop and phone (E4-6). |
 | `versions.js` | Creating, editing and releasing versions, the one of each issue, and the reaction that moves what is open, on desktop and phone (E7-1). |
 | `release-notes.js` | The release notes: a draft and a released version, copying them as Markdown, and a browser that refuses, on desktop and phone (E7-2). |
+| `rules.js` | The rules of a project: deleting with subtasks, two active sprints on the board and a release that is prevented, on desktop and phone (E2-6). |
 | `plugins.js` | The plugins a server carries, and erasing what one that is off had stored, and those of each project, on desktop and phone (E11-1, E11-2, E11-3). Start the server with `CEIBA_PLUGINS=notifications,email,github,mcp`. |
 | `avisos.js`  | The notifications plugin: the bell, its menu and opening the issue, on desktop and phone (E9-1, E9-2).                                                    |
 | `mcp.js`     | Connecting an AI assistant: the token from «My account», the assistant using it and revoking it, on desktop and phone (E1-12, E14-7).                     |
