@@ -409,7 +409,7 @@ pub async fn serve_interface(
     // Once a browser has reached Ceiba over HTTPS, keep it on HTTPS for a
     // year. Browsers ignore it over plain HTTP (local mode, localhost), so it
     // is safe to send always. Without `includeSubDomains`: a self-hoster may
-    // run other, non-HTTPS services on sibling subdomains.
+    // run other services without HTTPS below Ceiba's domain.
     headers.insert(
         header::STRICT_TRANSPORT_SECURITY,
         HeaderValue::from_static("max-age=31536000"),

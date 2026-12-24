@@ -2,8 +2,9 @@
 [advisories]
 # RUSTSEC-2026-0459: libsqlite3-sys < 0.39.0 bundles a SQLite with
 # CVE-2026-119375. sqlx-sqlite 0.9.0 pins libsqlite3-sys to < 0.38.0, so the
-# fix cannot be taken until sqlx allows it. It only affects the desktop's
-# local SQLite and needs a hostile database file, which the desktop never
-# opens (it uses its own workspace database). Remove this once sqlx ships a
+# fix cannot be taken until sqlx allows it. Only the desktop
+# links SQLite (the server does not), and it takes a crafted database with a
+# crafted -wal file next to it; the desktop only opens the ceiba.db of its own
+# folder, so someone would have to put both files there. Remove this once sqlx ships a
 # version that permits libsqlite3-sys >= 0.39.0.
 ignore = ["RUSTSEC-2026-0459"]

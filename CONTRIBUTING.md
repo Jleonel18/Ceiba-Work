@@ -185,7 +185,7 @@ The decisions in [docs/decisions.md](docs/decisions.md) are not set in stone, bu
 
 ## Continuous integration
 
-On every pull request into `develop`, and again when it is merged, GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml): `cargo fmt --check`, `cargo clippy` with `-D warnings` and `cargo test --workspace`, with a PostgreSQL service so that the tests for that engine also run. A pull request should not be merged with the pipeline red. It can also be triggered by hand from the “Actions” tab. CodeRabbit keeps reviewing pull requests into `develop` as before ([`.coderabbit.yaml`](.coderabbit.yaml)).
+On every pull request into `develop`, and again when it is merged, GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml): `cargo fmt --check`, `cargo clippy` with `-D warnings` and `cargo test --workspace`, with a PostgreSQL service so that the tests for that engine also run. It also runs `cargo audit`, which fails if a dependency has a known vulnerability; the exceptions, each with its reason, are in [`.cargo/audit.toml`](.cargo/audit.toml). A pull request should not be merged with the pipeline red. It can also be triggered by hand from the “Actions” tab. CodeRabbit keeps reviewing pull requests into `develop` as before ([`.coderabbit.yaml`](.coderabbit.yaml)).
 
 Every push to `main` runs [`.github/workflows/cd.yml`](.github/workflows/cd.yml): the same checks, then the images tagged with the commit's SHA and their deployment (D62, README «Continuous deployment»).
 
