@@ -29,6 +29,10 @@ const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 /// one is tried again at this pace.
 const CHECK_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
+/// How long after its last write a partial backup is taken for abandoned: a
+/// running one writes all the time.
+const ABANDONED_AFTER: Duration = Duration::from_secs(60 * 60);
+
 /// Writes what a database holds to a file.
 pub trait BackupWriter: Send + Sync {
     /// How the names of its files end, with the dot.
@@ -118,13 +122,7 @@ pub async fn replace_backup<W: BackupWriter>(
     let mut partial = file.as_os_str().to_owned();
     partial.push(PARTIAL);
     let partial = PathBuf::from(partial);
-    // A partial left by an earlier crash is never a whole backup (it only
-    // takes the final name once it is finished), so clear it before starting:
-    // otherwise `create_private` fails with `AlreadyExists` and this name can
-    // never be backed up again.
-    if partial.try_exists()? {
-        fs::remove_file(&partial)?;
-    }
+    clear_abandoned(&partial)?;
     drop(create_private(&partial)?);
     let taken = writer.write(&partial).await.and_then(|taken| {
         fs::rename(&partial, file)?;
@@ -136,6 +134,29 @@ pub async fn replace_backup<W: BackupWriter>(
         let _ = fs::remove_file(&partial);
     }
     taken
+}
+
+/// Deletes what a backup cut short (a crash) left with the name of this
+/// one, which would otherwise never be free again. One still being written
+/// is refused: deleting it would let its writer give the final name to the
+/// half-written file of another.
+fn clear_abandoned(partial: &Path) -> io::Result<()> {
+    let written = match fs::metadata(partial) {
+        Ok(metadata) => metadata.modified()?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    // A date in the future says nothing about its age: it is not abandoned.
+    if written.elapsed().is_ok_and(|age| age >= ABANDONED_AFTER) {
+        return fs::remove_file(partial);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        format!(
+            "{} was written less than an hour ago: another backup may be running",
+            partial.display()
+        ),
+    ))
 }
 
 /// Makes the new name survive a power cut; only Unix syncs directories.
@@ -338,10 +359,19 @@ mod tests {
         let file = dir.path().join("ceiba.backup.gz");
         // A crash between creating the partial and renaming it leaves this.
         let partial = dir.path().join("ceiba.backup.gz.partial");
-        File::create(&partial).unwrap();
+        let left = File::create(&partial).unwrap();
 
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
+            .unwrap();
+
+        // Just written: it may be of a backup that is still running.
+        let refused = runtime.block_on(replace_backup(&Fake, &file)).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert!(partial.try_exists().unwrap(), "the running one is kept");
+        assert!(!file.try_exists().unwrap());
+
+        left.set_modified(std::time::SystemTime::now() - ABANDONED_AFTER)
             .unwrap();
         runtime.block_on(replace_backup(&Fake, &file)).unwrap();
 
