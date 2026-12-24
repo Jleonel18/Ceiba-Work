@@ -1743,9 +1743,11 @@ async fn delete_as(
     actor: AccountId,
     project: &str,
     issue: IssueId,
+    subtasks: usize,
 ) -> Result<(), Rejection> {
     DeleteIssue::new(
         &world.issues,
+        &world.access,
         &world.access,
         &world.events,
         &world.clock,
@@ -1756,15 +1758,22 @@ async fn delete_as(
         organization_of(world, actor),
         project_id(world, project),
         issue,
+        subtasks,
     )
     .await
     .map_err(Rejection::from)
 }
 
-async fn delete_and_keep(world: &mut IssuesWorld, username: &str, project: &str, key: &str) {
+async fn delete_and_keep(
+    world: &mut IssuesWorld,
+    username: &str,
+    project: &str,
+    key: &str,
+    subtasks: usize,
+) {
     let actor = account(world, username);
     let issue = issue_id(world, key);
-    let result = delete_as(world, actor, project, issue).await;
+    let result = delete_as(world, actor, project, issue, subtasks).await;
     world.deleted = Some(result);
     world.last = Some(LastOperation::Deleted);
 }
@@ -1773,7 +1782,33 @@ async fn delete_and_keep(world: &mut IssuesWorld, username: &str, project: &str,
 #[when(expr = "{string} elimina la tarea {string}")]
 async fn deletes(world: &mut IssuesWorld, username: String, key: String) {
     let project = project_of_key(&key).to_owned();
-    delete_and_keep(world, &username, &project, &key).await;
+    delete_and_keep(world, &username, &project, &key, 0).await;
+}
+
+// With its subtasks (E2-6, D86).
+
+#[when(expr = "{string} elimina la tarea {string} con {int} subtareas")]
+async fn deletes_with_subtasks(
+    world: &mut IssuesWorld,
+    username: String,
+    key: String,
+    subtasks: usize,
+) {
+    let project = project_of_key(&key).to_owned();
+    delete_and_keep(world, &username, &project, &key, subtasks).await;
+}
+
+#[given(expr = "que {string} eliminó la tarea {string}")]
+async fn deleted_before(world: &mut IssuesWorld, username: String, key: String) {
+    let project = project_of_key(&key).to_owned();
+    delete_and_keep(world, &username, &project, &key, 0).await;
+    assert_eq!(world.deleted, Some(Ok(())));
+}
+
+#[given(expr = "que el proyecto {string} no deja borrar tareas con subtareas")]
+async fn subtasks_stay(world: &mut IssuesWorld, key: String) {
+    let project = project_id(world, &key);
+    world.access.keep_subtasks(project);
 }
 
 #[when(expr = "{string} elimina en el proyecto {string} la tarea {string}")]
@@ -1783,7 +1818,7 @@ async fn deletes_in_project(
     project: String,
     key: String,
 ) {
-    delete_and_keep(world, &username, &project, &key).await;
+    delete_and_keep(world, &username, &project, &key, 0).await;
 }
 
 #[then(regex = r#"^la tarea "([^"]+)" (está|no está) eliminada$"#)]
@@ -1836,7 +1871,7 @@ async fn delete_and_create_child_at_once(
     };
     // Both are on their way before either is stored.
     let (deleted, created) = futures::join!(
-        delete_as(world, actor, &project, parent),
+        delete_as(world, actor, &project, parent, 0),
         create_as(world, other, &project, command),
     );
     world.retired = None;

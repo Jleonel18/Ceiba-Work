@@ -351,6 +351,7 @@ impl ProjectRepository for InMemoryProjectRepository {
             stored.name().clone(),
             stored.description().cloned(),
             stored.template(),
+            stored.rules(),
             stored.code().clone(),
             stored.revision(),
             project.members_revision(),
@@ -425,6 +426,7 @@ impl ProjectRepository for InMemoryProjectRepository {
             stored.name().clone(),
             stored.description().cloned(),
             stored.template(),
+            stored.rules(),
             project.code().clone(),
             stored.revision(),
             project.members_revision(),
@@ -469,7 +471,7 @@ impl ProjectRepository for InMemoryProjectRepository {
         }
         state.keys.insert(key, project.id());
         let stored = &state.projects[index];
-        // Only the details, the revision and the update instant.
+        // Only the details, the rules, the revision and the update instant.
         state.projects[index] = Project::restore(
             stored.id(),
             stored.organization_id(),
@@ -477,6 +479,7 @@ impl ProjectRepository for InMemoryProjectRepository {
             project.name().clone(),
             project.description().cloned(),
             stored.template(),
+            project.rules(),
             stored.code().clone(),
             project.revision(),
             stored.members_revision(),

@@ -333,9 +333,12 @@ pub struct Board {
     pub(crate) read_while_moving: bool,
     /// Which issues the board shows (E6-2, D55).
     pub(crate) scope: BoardScope,
-    /// The active sprint, once the sprints are read; none when there is
-    /// none, and the board shows every issue.
-    pub(crate) active_sprint: Option<ActiveSprint>,
+    /// The active sprints, once the sprints are read, the oldest first; with
+    /// none, the board shows every issue. More than one only if the rules of
+    /// the project allow it (E2-6).
+    pub(crate) active_sprints: Vec<ActiveSprint>,
+    /// The one of them chosen to be shown, if any.
+    pub(crate) chosen_sprint: Option<String>,
     /// The planned and active sprints of the last list read (D52), with the
     /// ticket of that read; `None` until a list is read.
     pub(crate) open_sprints: Option<(Ticket, Vec<String>)>,
@@ -386,7 +389,8 @@ impl Board {
             moves_on_their_way: Vec::new(),
             read_while_moving: false,
             scope: BoardScope::ActiveSprint,
-            active_sprint: None,
+            active_sprints: Vec::new(),
+            chosen_sprint: None,
             open_sprints: None,
             closed_sprints: Vec::new(),
             issues_read: None,
@@ -421,10 +425,26 @@ impl Board {
         self.scope
     }
 
-    /// The active sprint of the project, if the sprints were read and there
-    /// is one.
+    /// The active sprint the board shows, if the sprints were read and there
+    /// is one: the one chosen while it is active, or the first.
     pub fn active_sprint(&self) -> Option<&ActiveSprint> {
-        self.active_sprint.as_ref()
+        self.active_sprints
+            .iter()
+            .find(|sprint| Some(&sprint.id) == self.chosen_sprint.as_ref())
+            .or_else(|| self.active_sprints.first())
+    }
+
+    /// The active sprints of the project, to choose which one is shown.
+    pub fn active_sprints(&self) -> &[ActiveSprint] {
+        &self.active_sprints
+    }
+
+    /// The subtasks of an issue, which are deleted with it (E2-6).
+    pub(crate) fn subtasks_of(&self, issue: &IssueId) -> usize {
+        self.issues()
+            .iter()
+            .filter(|other| is_subtask_of(other, issue))
+            .count()
     }
 
     /// The sprint an issue is in (E6-2, D55): its own, or for a subtask, the
@@ -475,7 +495,7 @@ impl Board {
         if self.in_closed_sprint(issue) {
             return false;
         }
-        match (self.scope, &self.active_sprint) {
+        match (self.scope, self.active_sprint()) {
             (BoardScope::ActiveSprint, Some(active)) => {
                 self.sprint_of(issue) == Some(active.id.as_str())
             }
@@ -1543,6 +1563,12 @@ impl IssueEditForm {
     }
 }
 
+/// Whether `other` is a subtask of `issue`. What an epic has under it are
+/// not subtasks (D48).
+pub(crate) fn is_subtask_of(other: &BoardIssue, issue: &IssueId) -> bool {
+    other.issue_type == IssueType::Subtask && other.parent.as_ref() == Some(issue)
+}
+
 /// The panel of an issue (E4-2): the issue as it is, or its edit form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssuePanel {
@@ -1555,6 +1581,9 @@ pub struct IssuePanel {
     pub(crate) move_notice: Option<IssueMoveNotice>,
     /// «Eliminar» was pressed and the confirmation is shown (E4-8).
     pub(crate) confirming_delete: bool,
+    /// The subtasks the confirmation says will go too (E2-6): the ones the
+    /// request accepts to lose, even if the board reads more meanwhile.
+    pub(crate) doomed_subtasks: usize,
     /// A deletion on its way: the panel waits.
     pub(crate) deleting: Option<Ticket>,
     /// What the last deletion answered, when the issue was not deleted.
@@ -1710,6 +1739,7 @@ impl IssuePanel {
             moving: None,
             move_notice: None,
             confirming_delete: false,
+            doomed_subtasks: 0,
             deleting: None,
             delete_notice: None,
             comments: Loadable::Loading,
@@ -1743,6 +1773,11 @@ impl IssuePanel {
     /// The confirmation of a deletion is shown (E4-8).
     pub fn is_confirming_delete(&self) -> bool {
         self.confirming_delete
+    }
+
+    /// How many subtasks go with the issue, for the confirmation (E2-6).
+    pub fn doomed_subtasks(&self) -> usize {
+        self.doomed_subtasks
     }
 
     /// A deletion of the issue is on its way.

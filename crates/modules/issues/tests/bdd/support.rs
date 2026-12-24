@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use ceiba_issues::application::ports::{
     DoneStatuses, EventPublisher, InitialStatus, IssueAction, IssueRepository as _, PlanningSprint,
-    PlanningVersion, ProjectAccess, ProjectPermission, ProjectWriters, SprintInPlanning,
-    StatusInWorkflow, StorageError, VersionInPlanning, WorkflowStatus,
+    PlanningVersion, ProjectAccess, ProjectPermission, ProjectRules, ProjectWriters,
+    SprintInPlanning, StatusInWorkflow, StorageError, VersionInPlanning, WorkflowStatus,
 };
 use ceiba_issues::domain::{
     AccountId, IssueEvent, OrganizationId, ProjectId, ProjectKey, RetirementMark, SprintId, Status,
@@ -53,6 +53,14 @@ struct Projects {
     /// Who becomes read-only in a project right after being asked whether
     /// they may write in it: the race of D46.
     demoted_after_asked: HashSet<(AccountId, ProjectId)>,
+    /// The projects whose rules keep the subtasks (E2-6).
+    keep_subtasks: HashSet<ProjectId>,
+}
+
+impl ProjectRules for FakeProjectAccess {
+    async fn delete_with_subtasks(&self, project: ProjectId) -> Result<bool, StorageError> {
+        Ok(!self.state.lock().unwrap().keep_subtasks.contains(&project))
+    }
 }
 
 /// Answers what the projects module would with `CheckProjectPermission`:
@@ -66,6 +74,10 @@ pub struct FakeProjectAccess {
 }
 
 impl FakeProjectAccess {
+    pub fn keep_subtasks(&self, project: ProjectId) {
+        self.state.lock().unwrap().keep_subtasks.insert(project);
+    }
+
     pub fn create(&self, project: ProjectId, organization: OrganizationId, key: &str) {
         self.state
             .lock()

@@ -4,8 +4,8 @@ use ceiba_projects::application::ports::{
 };
 use ceiba_projects::domain::{
     AccountId, Membership, MembershipChange, OrganizationId, OrganizationStanding, Project,
-    ProjectCode, ProjectDescription, ProjectEvent, ProjectId, ProjectKey, Role, members_after,
-    removes_an_admin,
+    ProjectCode, ProjectDescription, ProjectEvent, ProjectId, ProjectKey, ProjectRules, Role,
+    members_after, removes_an_admin,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
@@ -33,7 +33,9 @@ impl SqliteProjectRepository {
     }
 }
 
-const PROJECT_COLUMNS: &str = "id, organization_id, key, name, description, template, code, revision, \
+const PROJECT_COLUMNS: &str = "id, organization_id, key, name, description, template, parallel_sprints, \
+                               delete_with_subtasks, \
+                               release_with_open_issues, code, revision, \
                                members_revision, created_at, updated_at";
 
 const MEMBERSHIP_COLUMNS: &str =
@@ -357,7 +359,7 @@ impl ProjectRepository for SqliteProjectRepository {
         account: AccountId,
     ) -> Result<Vec<(Project, Membership)>, StorageError> {
         let rows = sqlx::query(
-            "SELECT project.id, project.organization_id, project.key, project.name, project.description, project.template, project.code, project.revision, project.members_revision, project.created_at, project.updated_at, membership.project_id, membership.account_id, membership.role, membership.admission AS membership_admission, membership.revision AS membership_revision, membership.created_at AS membership_created_at, membership.updated_at AS membership_updated_at
+            "SELECT project.id, project.organization_id, project.key, project.name, project.description, project.template, project.parallel_sprints, project.delete_with_subtasks, project.release_with_open_issues, project.code, project.revision, project.members_revision, project.created_at, project.updated_at, membership.project_id, membership.account_id, membership.role, membership.admission AS membership_admission, membership.revision AS membership_revision, membership.created_at AS membership_created_at, membership.updated_at AS membership_updated_at
              FROM project
              JOIN membership ON membership.project_id = project.id
              WHERE project.organization_id = ?1 AND membership.account_id = ?2",
@@ -599,7 +601,9 @@ impl ProjectRepository for SqliteProjectRepository {
         // One statement, so check and save are atomic: the second of two
         // saves of one revision finds no row one revision behind.
         let moved = sqlx::query(
-            "UPDATE project SET name = ?2, description = ?3, revision = ?4, updated_at = ?5
+            "UPDATE project SET name = ?2, description = ?3, revision = ?4, updated_at = ?5,
+                 parallel_sprints = ?7, delete_with_subtasks = ?8,
+                 release_with_open_issues = ?9
              WHERE id = ?1 AND revision = ?4 - 1 AND members_revision = ?6",
         )
         .bind(project.id().as_id().to_string())
@@ -608,6 +612,9 @@ impl ProjectRepository for SqliteProjectRepository {
         .bind(i64::from(project.revision()))
         .bind(timestamp_to_text(project.updated_at()))
         .bind(i64::from(project.members_revision()))
+        .bind(project.rules().parallel_sprints)
+        .bind(project.rules().delete_with_subtasks)
+        .bind(project.rules().release_with_open_issues)
         .execute(&mut *transaction)
         .await
         .map_err(project_storage_error)?;
@@ -775,6 +782,17 @@ fn project_from_row(row: &SqliteRow) -> Result<Project, StorageError> {
         name: &text(row, "name")?,
         description: row.try_get("description").map_err(project_storage_error)?,
         template: &text(row, "template")?,
+        rules: ProjectRules {
+            parallel_sprints: row
+                .try_get("parallel_sprints")
+                .map_err(project_storage_error)?,
+            delete_with_subtasks: row
+                .try_get("delete_with_subtasks")
+                .map_err(project_storage_error)?,
+            release_with_open_issues: row
+                .try_get("release_with_open_issues")
+                .map_err(project_storage_error)?,
+        },
         code: &text(row, "code")?,
         revision: integer(row, "revision")?,
         members_revision: integer(row, "members_revision")?,

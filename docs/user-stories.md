@@ -45,6 +45,8 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S15 · What each version delivers**: E7-1 (done, D84): the versions of a project, the one of each issue, and releasing them. And E7-2 (done, D85): the notes of each version, derived from its issues.
 
+**S16 · The rules of each project**: E2-6 (done, D86): several sprints at once, what happens to the subtasks of a deleted issue, and releasing with open issues.
+
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
 ## Core
@@ -75,7 +77,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | E2-3 | S9           | As a **project admin**, I want to delete a project.                                                                                                                                        | ✅   |
 | E2-4 | S9           | As a **project admin**, I want to change the project's name, key and description, and have the old keys keep working as aliases.                                                           | ✅   |
 | E2-5 | —            | As an **organization member**, I want to upload to it a project I had in local mode and become its admin.                                                                                  |      |
-| E2-6 | —            | As a **project admin**, I want to decide the project's rules: parallel sprints, what happens to subtasks when an issue is deleted, and whether a version can be released with open issues. |      |
+| E2-6 | S16          | As a **project admin**, I want to decide the project's rules: parallel sprints, what happens to subtasks when an issue is deleted, and whether a version can be released with open issues. | ✅   |
 | E2-7 | S14          | As an **organization member**, I want to create a project from the Kanban and bug tracking templates, besides Scrum, to start with the statuses that work needs. | ✅   |
 
 ### E3 · Members and permissions

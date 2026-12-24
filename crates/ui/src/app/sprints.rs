@@ -71,17 +71,18 @@ impl App {
             Err(_) if matches!(page.sprints, Loadable::Loaded(_)) => {}
             Err(_) => page.sprints = Loadable::Failed,
         }
-        // The board shows the issues of the active sprint (E6-2, D55). A
-        // failed read keeps the one the board knew.
+        // The board shows the issues of an active sprint (E6-2, D55). A
+        // failed read keeps those the board knew.
         let mut newly_closed = Vec::new();
         if let (true, Loadable::Loaded(sprints)) = (read, &page.sprints) {
-            page.board.active_sprint = sprints
+            page.board.active_sprints = sprints
                 .iter()
-                .find(|sprint| sprint.state == SprintState::Active)
+                .filter(|sprint| sprint.state == SprintState::Active)
                 .map(|sprint| ActiveSprint {
                     id: sprint.id.clone(),
                     name: sprint.name.clone(),
-                });
+                })
+                .collect();
             // The board leaves out the issues of the closed sprints (D58).
             let open = sprints
                 .iter()

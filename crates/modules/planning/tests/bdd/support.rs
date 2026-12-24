@@ -8,6 +8,7 @@ use ceiba_planning::application::ports::{
 use ceiba_planning::domain::{AccountId, OrganizationId, ProjectId, Sprint, SprintEvent, SprintId};
 use ceiba_planning::testing::InMemorySprintRepository;
 
+use crate::rules::RulesState;
 use crate::versions::VersionsState;
 use cucumber::World;
 
@@ -225,6 +226,8 @@ pub struct PlanningWorld {
     pub published: RecordingPublisher,
     /// What the scenarios of the versions keep (E7-1).
     pub versions: VersionsState,
+    /// The rules of the projects and what is open in the versions (E2-6).
+    pub rules: RulesState,
 }
 
 impl Default for PlanningWorld {
@@ -245,6 +248,7 @@ impl Default for PlanningWorld {
             named: HashMap::new(),
             published: RecordingPublisher::default(),
             versions: VersionsState::default(),
+            rules: RulesState::default(),
         }
     }
 }

@@ -893,29 +893,47 @@ pub fn BoardTab() -> impl IntoView {
 
 /// «Sprint activo» or «Todas» above the board (E6-2, D55), only while the
 /// project has an active sprint: without one, the board shows every issue
-/// and there is nothing to choose.
+/// and there is nothing to choose. With several, a button for each (E2-6).
 #[component]
 fn BoardScopeChoice() -> impl IntoView {
     let store = store();
     let active = Memo::new(move |_| {
         store.project(|page| {
             page.board()
-                .active_sprint()
-                .map(|sprint| sprint.name.clone())
+                .active_sprints()
+                .iter()
+                .map(|sprint| (sprint.id.clone(), sprint.name.clone()))
+                .collect::<Vec<_>>()
         })
     });
     // Read only on a loaded project, so the default is never shown.
     let showing_all =
         Memo::new(move |_| store.project(|page| page.board().scope() == BoardScope::All));
+    let shown = Memo::new(move |_| {
+        store.project(|page| page.board().active_sprint().map(|sprint| sprint.id.clone()))
+    });
     move || {
-        active.get().map(|name| {
+        let active = active.get();
+        (!active.is_empty()).then(|| {
+            let sprints = active
+                .into_iter()
+                .map(|(id, name)| {
+                    let chosen = id.clone();
+                    let pressed = move || {
+                        (!showing_all.get() && shown.with(|shown| shown.as_ref() == Some(&id)))
+                            .to_string()
+                    };
+                    view! {
+                        <button type="button" class="filter" aria-pressed=pressed
+                            on:click=move |_| store.send(Msg::BoardSprintChosen(chosen.clone()))>
+                            {move || format!("{} · {name}", bt().scope_active)}
+                        </button>
+                    }
+                })
+                .collect_view();
             view! {
                 <div class="board-scope" role="group" aria-label=move || bt().scope_label>
-                    <button type="button" class="filter"
-                        aria-pressed=move || (!showing_all.get()).to_string()
-                        on:click=move |_| store.send(Msg::BoardScopeChosen(BoardScope::ActiveSprint))>
-                        {move || format!("{} · {name}", bt().scope_active)}
-                    </button>
+                    {sprints}
                     <button type="button" class="filter"
                         aria-pressed=move || showing_all.get().to_string()
                         on:click=move |_| store.send(Msg::BoardScopeChosen(BoardScope::All))>
@@ -924,6 +942,33 @@ fn BoardScopeChoice() -> impl IntoView {
                 </div>
             }
         })
+    }
+}
+
+/// What the confirmation of a deletion says, with how many subtasks go too
+/// (E2-6).
+#[component]
+fn DeleteConfirmation() -> impl IntoView {
+    let store = store();
+    let subtasks = Memo::new(move |_| {
+        store.project(|page| {
+            page.board()
+                .panel()
+                .map_or(0, |panel| panel.doomed_subtasks())
+        })
+    });
+    let detail = move || match subtasks.get() {
+        0 => bt().delete_confirm.detail.to_owned(),
+        1 => bt().delete_confirm_one_subtask.to_owned(),
+        count => bt()
+            .delete_confirm_subtasks
+            .replace("{n}", &count.to_string()),
+    };
+    view! {
+        <div class="notice" role="alert">
+            <i class="dot signal"></i>
+            <span><b>{move || bt().delete_confirm.title}</b>{detail}</span>
+        </div>
     }
 }
 
@@ -2517,7 +2562,7 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
                     }.into_any(),
                 })}
                 {move || confirming().then(|| view! {
-                    <NoticeBox notice=move || bt().delete_confirm dot="dot signal"/>
+                    <DeleteConfirmation/>
                 })}
                 {move || move_notice().map(|notice| match notice {
                     IssueMoveNotice::ChangedMeanwhile => view! {

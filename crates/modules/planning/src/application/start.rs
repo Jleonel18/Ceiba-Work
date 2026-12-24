@@ -2,7 +2,7 @@ use ceiba_kernel::{Clock, IdGenerator};
 
 use super::authorization::{self, Refusal};
 use super::ports::{
-    PlanningAction, ProjectAccess, SavedSprintStart, SprintRepository, StorageError,
+    PlanningAction, ProjectAccess, ProjectRules, SavedSprintStart, SprintRepository, StorageError,
 };
 use crate::domain::{AccountId, OrganizationId, ProjectId, Sprint, SprintId, SprintViolation};
 
@@ -36,25 +36,29 @@ impl From<SprintViolation> for StartSprintError {
     }
 }
 
-/// Starts a planned sprint if it is still at the revision the member read.
-pub struct StartSprint<'a, R, A, C, G> {
+/// Starts a planned sprint if it is still at the revision the member read
+/// and, unless the rules of the project allow several, no other is active.
+pub struct StartSprint<'a, R, A, P, C, G> {
     sprints: &'a R,
     access: &'a A,
+    rules: &'a P,
     clock: &'a C,
     ids: &'a G,
 }
 
-impl<'a, R, A, C, G> StartSprint<'a, R, A, C, G>
+impl<'a, R, A, P, C, G> StartSprint<'a, R, A, P, C, G>
 where
     R: SprintRepository,
     A: ProjectAccess + Sync,
+    P: ProjectRules + Sync,
     C: Clock,
     G: IdGenerator,
 {
-    pub fn new(sprints: &'a R, access: &'a A, clock: &'a C, ids: &'a G) -> Self {
+    pub fn new(sprints: &'a R, access: &'a A, rules: &'a P, clock: &'a C, ids: &'a G) -> Self {
         Self {
             sprints,
             access,
+            rules,
             clock,
             ids,
         }
@@ -93,7 +97,12 @@ where
             return Err(StartSprintError::ChangedMeanwhile);
         }
         let (sprint, event) = current.start(self.ids.generate(), actor, self.clock.now())?;
-        match self.sprints.start(sprint, start.revision, event).await? {
+        let parallel = self.rules.of(project).await?.parallel_sprints;
+        match self
+            .sprints
+            .start(sprint, start.revision, parallel, event)
+            .await?
+        {
             SavedSprintStart::Saved(sprint) => Ok(*sprint),
             SavedSprintStart::ChangedMeanwhile => Err(StartSprintError::ChangedMeanwhile),
             SavedSprintStart::AnotherSprintActive => Err(StartSprintError::AnotherSprintActive),

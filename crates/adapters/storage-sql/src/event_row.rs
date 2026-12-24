@@ -296,6 +296,19 @@ pub(crate) fn project_event_row(event: &ProjectEvent) -> EventRow {
             "description": description.as_ref().map(ProjectDescription::as_str),
             "edited_by": edited_by.as_id().to_string(),
         }),
+        ProjectEvent::ProjectRulesChanged {
+            project_id,
+            rules,
+            changed_by,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "project_id": project_id.as_id().to_string(),
+            "parallel_sprints": rules.parallel_sprints,
+            "delete_with_subtasks": rules.delete_with_subtasks,
+            "release_with_open_issues": rules.release_with_open_issues,
+            "changed_by": changed_by.as_id().to_string(),
+        }),
         ProjectEvent::ProjectDeleted {
             project_id,
             organization_id,

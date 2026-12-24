@@ -28,10 +28,10 @@ use ceiba_identity::testing::{
 };
 use ceiba_integration::{
     AiCore, EmailCore, GitHubCore, IdentityOrganizationAccess, IssueNotificationsReaction,
-    IssuesStatusRetirement, McpCore, NotificationsCore, PlanningSprints, PlanningVersions,
-    ProjectsIssueAccess, ProjectsPlanningAccess, ProjectsPluginAccess, ProjectsWorkflowAccess,
-    SprintClosedReaction, VersionReleasedReaction, WorkflowDoneStatuses, WorkflowInitialStatus,
-    WorkflowStatuses,
+    IssuesStatusRetirement, McpCore, NotificationsCore, OpenIssuesOfVersions, PlanningSprints,
+    PlanningVersions, ProjectsIssueAccess, ProjectsPlanningAccess, ProjectsPluginAccess,
+    ProjectsWorkflowAccess, RulesOfProjects, SprintClosedReaction, VersionReleasedReaction,
+    WorkflowDoneStatuses, WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, StorageError as IssueStorageError,
@@ -288,6 +288,10 @@ pub type TestIssueSprints = PlanningSprints<InMemorySprintRepository>;
 
 /// What issues asks about a version (D84), the same way.
 pub type TestIssueVersions = PlanningVersions<InMemoryVersionRepository>;
+
+/// The rules of the projects (D86), and what planning asks for one of them.
+pub type TestRules = RulesOfProjects<InMemoryProjectRepository>;
+pub type TestOpenIssues = OpenIssuesOfVersions<InMemoryIssueRepository, InMemoryWorkflowRepository>;
 
 /// Delivers a closed sprint, or a released version (D84), to its reaction of
 /// issues at once, as the
@@ -562,6 +566,8 @@ pub struct TestPorts {
     pub workflow_status: TestWorkflowStatus,
     pub issue_sprints: TestIssueSprints,
     pub issue_versions: TestIssueVersions,
+    pub rules: TestRules,
+    pub open_issues: TestOpenIssues,
     pub planning_events: DeliverAtOnce,
     pub issue_events: NotifyAtOnce,
     pub notifications: InMemoryNotificationRepository,
@@ -615,6 +621,8 @@ impl TestPorts {
         let issue_sprints = PlanningSprints::new(sprints.clone());
         let versions = InMemoryVersionRepository::new();
         let issue_versions = PlanningVersions::new(versions.clone());
+        let rules = RulesOfProjects::new(projects.clone());
+        let open_issues = OpenIssuesOfVersions::new(issues.clone(), workflows.clone());
         let planning_events = DeliverAtOnce {
             reaction: SprintClosedReaction::new(
                 issues.clone(),
@@ -716,6 +724,8 @@ impl TestPorts {
             workflow_status,
             issue_sprints,
             issue_versions,
+            rules,
+            open_issues,
             planning_events,
             issue_events,
             notifications_core,
@@ -858,6 +868,7 @@ impl IssuePorts for TestPorts {
     type WorkflowStatus = TestWorkflowStatus;
     type IssueSprints = TestIssueSprints;
     type IssueVersions = TestIssueVersions;
+    type IssueRules = TestRules;
     type IssueEvents = NotifyAtOnce;
 
     fn issues(&self) -> &Self::Issues {
@@ -878,6 +889,9 @@ impl IssuePorts for TestPorts {
     fn issue_versions(&self) -> &Self::IssueVersions {
         &self.issue_versions
     }
+    fn issue_rules(&self) -> &Self::IssueRules {
+        &self.rules
+    }
     fn issue_events(&self) -> &Self::IssueEvents {
         &self.issue_events
     }
@@ -887,6 +901,8 @@ impl PlanningPorts for TestPorts {
     type Sprints = InMemorySprintRepository;
     type Versions = InMemoryVersionRepository;
     type PlanningAccess = TestPlanningAccess;
+    type PlanningRules = TestRules;
+    type OpenIssues = TestOpenIssues;
     type PlanningEvents = DeliverAtOnce;
     type VersionEvents = DeliverAtOnce;
 
@@ -898,6 +914,12 @@ impl PlanningPorts for TestPorts {
     }
     fn planning_access(&self) -> &Self::PlanningAccess {
         &self.planning_access
+    }
+    fn planning_rules(&self) -> &Self::PlanningRules {
+        &self.rules
+    }
+    fn open_issues(&self) -> &Self::OpenIssues {
+        &self.open_issues
     }
     fn planning_events(&self) -> &Self::PlanningEvents {
         &self.planning_events

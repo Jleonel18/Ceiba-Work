@@ -5,7 +5,7 @@ use super::{App, Command, Msg, Route, Ticket};
 use crate::gateway::{GatewayError, OpenedProject, OrganizationId, ProjectId};
 use crate::screens::create::{KeyError, NameError};
 use crate::screens::project::{
-    DescriptionError, DetailsNotice, ProjectDialog, ProjectForm, ProjectPage,
+    DescriptionError, DetailsNotice, ProjectDialog, ProjectForm, ProjectPage, RulesForm,
 };
 
 impl App {
@@ -15,6 +15,15 @@ impl App {
         };
         let form = ProjectForm::of(&page.project);
         self.open_project_dialog(ProjectDialog::Edit(form))
+    }
+
+    /// «Reglas»: only for who manages the project, as the other dialogs.
+    pub(super) fn open_project_rules(&mut self) -> Vec<Command> {
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        let form = RulesForm::of(&page.project);
+        self.open_project_dialog(ProjectDialog::Rules(form))
     }
 
     pub(super) fn open_delete_project(&mut self) -> Vec<Command> {
@@ -79,12 +88,24 @@ impl App {
             let commands = self.refresh_project();
             if let Some(page) = self.project_page_mut() {
                 let refreshing = page.refreshing;
-                if let Some(ProjectDialog::Edit(form)) = &mut page.dialog {
-                    form.pending = refreshing;
-                    form.notice = Some(DetailsNotice::ChangedMeanwhile);
+                let changed = Some(DetailsNotice::ChangedMeanwhile);
+                match &mut page.dialog {
+                    Some(ProjectDialog::Edit(form)) => {
+                        form.pending = refreshing;
+                        form.notice = changed;
+                    }
+                    Some(ProjectDialog::Rules(form)) => {
+                        form.pending = refreshing;
+                        form.notice = changed;
+                    }
+                    _ => {}
                 }
             }
             return commands;
+        }
+        if let Some(ProjectDialog::Rules(form)) = self.project_dialog_mut() {
+            form.pending = None;
+            form.notice = Some(DetailsNotice::Failed(error.failure()));
         }
         if let Some(ProjectDialog::Edit(form)) = self.project_dialog_mut() {
             form.pending = None;
@@ -113,17 +134,7 @@ impl App {
         let Some(page) = self.project_page_mut() else {
             return Vec::new();
         };
-        let dialog = match page.dialog.take() {
-            Some(ProjectDialog::Edit(form))
-                if form.notice == Some(DetailsNotice::ChangedMeanwhile) =>
-            {
-                Some(ProjectDialog::Edit(ProjectForm {
-                    notice: form.notice,
-                    ..ProjectForm::of(&project)
-                }))
-            }
-            other => other,
-        };
+        let dialog = page.dialog.take().map(|dialog| dialog.refilled(&project));
         if project.role == page.project.role && project.key == page.project.key {
             page.project = project;
             page.dialog = dialog;
@@ -150,7 +161,9 @@ impl App {
         page.board.notice = board_notice;
         page.board.card_move_notice = card_notice;
         if page.manages() {
-            page.dialog = dialog.filter(|dialog| matches!(dialog, ProjectDialog::Edit(_)));
+            page.dialog = dialog.filter(|dialog| {
+                matches!(dialog, ProjectDialog::Edit(_) | ProjectDialog::Rules(_))
+            });
         }
         let mut commands = self.load_tab();
         commands.extend(self.learn_github());

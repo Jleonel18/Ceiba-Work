@@ -13,8 +13,8 @@ use ceiba_ui::gateway::{
     NewProject, NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId,
     OrganizationMember, OrganizationPlugins, OrganizationRole, PluginChoice, PluginInfo,
     ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole,
-    ProjectSummary, ProjectTemplate, PullState, ServerInfo, SessionId, SessionInfo, SessionStatus,
-    Sprint, SprintEdit, SprintState, Version, VersionDraft, VersionState,
+    ProjectRules, ProjectSummary, ProjectTemplate, PullState, ServerInfo, SessionId, SessionInfo,
+    SessionStatus, Sprint, SprintEdit, SprintState, Version, VersionDraft, VersionState,
 };
 use ceiba_ui::gateway::{
     AiIdea, AiModel, AiProvider, AiReply, AiTurn, BoardIssue, BoardStatus, FileContent,
@@ -63,6 +63,7 @@ pub enum Call {
     ListProjects,
     OpenProject,
     EditProject,
+    ChangeProjectRules,
     DeleteProject,
     CreateProject,
     JoinProject,
@@ -152,6 +153,8 @@ pub struct FakeProject {
     pub aliases: Vec<String>,
     pub description: Option<String>,
     pub revision: u32,
+    /// Its rules (E2-6).
+    pub rules: ProjectRules,
     pub code: Option<String>,
     pub members: HashMap<String, ProjectRole>,
     /// Removed by an admin: the code does not let them back in (D33).
@@ -258,6 +261,8 @@ pub struct FakeServer {
     pub rank_requests: RefCell<Vec<(IssueId, Placement)>>,
     /// Every deletion of an issue asked for, refused or not (E4-8).
     pub delete_requests: RefCell<Vec<IssueId>>,
+    /// How many subtasks each one accepted to lose (E2-6).
+    pub accepted_subtasks: RefCell<Vec<usize>>,
     /// The comments written in the scenario, by issue and in order (E4-4).
     pub comments: RefCell<Vec<(IssueId, IssueComment)>>,
     /// The repositories connected, all of the only project that a scenario
@@ -441,6 +446,7 @@ impl FakeServer {
             name: name.to_owned(),
             aliases: Vec::new(),
             description: None,
+            rules: ProjectRules::default(),
             revision: 1,
             code: None,
             members: HashMap::new(),
@@ -609,6 +615,7 @@ impl FakeServer {
             template: template.then_some(ProjectTemplate::Scrum),
             role,
             description: project.description.clone(),
+            rules: project.rules,
             revision: project.revision,
         }
     }
@@ -1293,6 +1300,29 @@ impl Gateway for FakeServer {
         Ok(Self::opened(found, ProjectRole::Admin, true))
     }
 
+    async fn change_project_rules(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        rules: ProjectRules,
+        revision: u32,
+    ) -> Result<OpenedProject, GatewayError> {
+        self.enter(Call::ChangeProjectRules)?;
+        self.administering(organization, project)?;
+        let opened = self.with_project_id(project, |found| {
+            if found.revision != revision {
+                return Err(Self::code("changed_meanwhile"));
+            }
+            if found.rules != rules {
+                found.rules = rules;
+                found.revision += 1;
+            }
+            Ok(Self::opened(found, ProjectRole::Admin, true))
+        })?;
+        self.answer(Call::ChangeProjectRules)?;
+        Ok(opened)
+    }
+
     async fn delete_project(
         &self,
         organization: &OrganizationId,
@@ -1576,10 +1606,11 @@ impl Gateway for FakeServer {
             if current.start_date.is_none() || current.end_date.is_none() {
                 return Err(Self::code("sprint_dates_required"));
             }
-            if found
-                .sprints
-                .iter()
-                .any(|other| other.id != sprint && other.state == SprintState::Active)
+            if !found.rules.parallel_sprints
+                && found
+                    .sprints
+                    .iter()
+                    .any(|other| other.id != sprint && other.state == SprintState::Active)
             {
                 return Err(Self::code("another_sprint_active"));
             }
@@ -1756,6 +1787,20 @@ impl Gateway for FakeServer {
                     }))
             {
                 return Err(Self::code("destination_not_unreleased"));
+            }
+            let done: Vec<_> = found
+                .workflow
+                .iter()
+                .flat_map(|workflow| &workflow.statuses)
+                .filter(|status| status.group == StatusGroup::Done)
+                .map(|status| status.id.clone())
+                .collect();
+            if !found.rules.release_with_open_issues
+                && found.issues.iter().any(|issue| {
+                    issue.version.as_deref() == Some(version) && !done.contains(&issue.status)
+                })
+            {
+                return Err(Self::code("version_has_open_issues"));
             }
             if self.versions_move_late.get() {
                 return Ok(mark_released(found, version));
@@ -2178,14 +2223,16 @@ impl Gateway for FakeServer {
     }
 
     /// Deletes the issue as the server does (D48): not while an issue has
-    /// it as parent.
+    /// it as parent, unless they are the subtasks accepted (E2-6).
     async fn delete_issue(
         &self,
         organization: &OrganizationId,
         project: &ProjectId,
         issue: &IssueId,
+        subtasks: usize,
     ) -> Result<(), GatewayError> {
         self.delete_requests.borrow_mut().push(issue.clone());
+        self.accepted_subtasks.borrow_mut().push(subtasks);
         self.enter(Call::DeleteIssue)?;
         let (_, role) = self.project_role(organization, project)?;
         if role == ProjectRole::ReadOnly {
@@ -2197,15 +2244,24 @@ impl Gateway for FakeServer {
                 .iter()
                 .position(|stored| stored.id == *issue)
                 .ok_or_else(|| Self::code("issue_not_found"))?;
-            if found
+            let (own, others): (Vec<_>, Vec<_>) = found
                 .issues
                 .iter()
-                .any(|child| child.parent.as_ref() == Some(issue))
-            {
+                .filter(|child| child.parent.as_ref() == Some(issue))
+                .partition(|child| child.issue_type == IssueType::Subtask);
+            let accepted = if found.rules.delete_with_subtasks {
+                subtasks
+            } else {
+                0
+            };
+            if !others.is_empty() || own.len() > accepted {
                 return Err(Self::code("issue_has_children"));
             }
             let removed = found.issues.remove(index);
             self.deleted_keys.borrow_mut().push(removed.key);
+            found
+                .issues
+                .retain(|child| child.parent.as_ref() != Some(issue));
             Ok(())
         })?;
         self.answer(Call::DeleteIssue)

@@ -78,6 +78,13 @@ fn another_active_sprint_prevents_a_start() {
 }
 
 #[test]
+fn a_parallel_sprint_starts_beside_an_active_one() {
+    block_on(contract::a_parallel_sprint_starts_beside_an_active_one(
+        &InMemorySprintRepository::new(),
+    ));
+}
+
+#[test]
 fn an_old_start_revision_is_reported_before_another_active_sprint() {
     let repository = InMemorySprintRepository::new();
     block_on(

@@ -181,6 +181,7 @@ pub(crate) async fn start<P: PlanningPorts>(
     let started = StartSprint::new(
         ports.sprints(),
         ports.planning_access(),
+        ports.planning_rules(),
         ports.clock(),
         ports.ids(),
     )

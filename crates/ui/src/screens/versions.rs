@@ -69,6 +69,9 @@ pub enum VersionNotice {
     /// `destination_not_unreleased`: the version chosen for the open issues
     /// no longer takes them.
     DestinationNotUnreleased,
+    /// `version_has_open_issues`: the rules of the project do not let it be
+    /// released with them (E2-6).
+    OpenIssues,
     /// No answer: it may have been saved, and it is not sent again.
     Unreachable,
     /// Anything the screen has no words of its own for, explained by its

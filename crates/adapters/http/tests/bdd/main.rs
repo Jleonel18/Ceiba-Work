@@ -22,6 +22,7 @@ mod mvp;
 mod notifications;
 mod plugins;
 mod request_id;
+mod rules;
 mod steps;
 mod support;
 mod versions;

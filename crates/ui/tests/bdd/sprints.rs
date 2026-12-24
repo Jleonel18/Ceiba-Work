@@ -55,7 +55,7 @@ pub(crate) fn add_sprint(
     });
 }
 
-fn add_active_sprint(server: &FakeServer, key: &str, name: String) {
+pub(crate) fn add_active_sprint(server: &FakeServer, key: &str, name: String) {
     add_sprint(
         server,
         key,

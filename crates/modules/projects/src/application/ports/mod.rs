@@ -56,7 +56,8 @@ pub enum SaveCodeOutcome {
     AuthorityLost,
 }
 
-/// What happened when trying to save new details of a project (E2-4).
+/// What happened when trying to save new details of a project (E2-4), or
+/// its rules (E2-6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveDetailsOutcome {
     Saved,
@@ -271,8 +272,8 @@ pub trait ProjectRepository {
         authority: &Membership,
     ) -> impl Future<Output = Result<SaveCodeOutcome, StorageError>> + Send;
 
-    /// Saves the new key, name and description of a project that is already
-    /// stored (E2-4), with its revision, its update instant and the events,
+    /// Saves the new key, name, description and rules of a project that is
+    /// already stored (E2-4, E2-6), with its revision, its update instant and the events,
     /// in one transaction. Nothing else of the project is saved.
     ///
     /// The key it had stays its own as an alias (D10): [`Self::find_by_key`]

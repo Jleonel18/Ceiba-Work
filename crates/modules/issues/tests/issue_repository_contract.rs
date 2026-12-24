@@ -304,6 +304,15 @@ fn an_issue_with_children_is_not_deleted() {
 }
 
 #[test]
+fn subtasks_are_deleted_with_their_issue() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(contract::subtasks_are_deleted_with_their_issue(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
 fn an_edit_under_a_deleted_parent_is_refused() {
     block_on(contract::an_edit_under_a_deleted_parent_is_refused(
         &InMemoryIssueRepository::new(),

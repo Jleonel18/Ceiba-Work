@@ -9,7 +9,7 @@ use super::account::insert_event_row;
 use super::{timestamp_from_text, timestamp_to_text};
 use crate::error::planning_storage_error;
 use crate::event_row::sprint_event_row;
-use crate::sprint_row::{SprintColumns, is_active_sprint_conflict, sprint_from_columns};
+use crate::sprint_row::{SprintColumns, sprint_from_columns};
 
 /// Sprints of projects and their events in the SQLite database (E6-1).
 #[derive(Debug, Clone)]
@@ -161,10 +161,13 @@ impl SprintRepository for SqliteSprintRepository {
         &self,
         sprint: Sprint,
         expected_revision: u64,
+        parallel: bool,
         event: SprintEvent,
     ) -> Result<SavedSprintStart, StorageError> {
         let mut transaction = self.begin_immediate().await?;
-        let updated = match sqlx::query(
+        // `BEGIN IMMEDIATE`: one start at a time, and the second sees the
+        // first.
+        let updated = sqlx::query(
             "UPDATE sprint
              SET state = ?1, revision = ?2, updated_at = ?3
              WHERE id = ?4 AND revision = ?5",
@@ -176,18 +179,24 @@ impl SprintRepository for SqliteSprintRepository {
         .bind(i64::try_from(expected_revision).map_err(planning_storage_error)?)
         .execute(&mut *transaction)
         .await
-        {
-            Ok(updated) => updated,
-            Err(sqlx::Error::Database(error))
-                if error.is_unique_violation() && is_active_sprint_conflict(error.as_ref()) =>
-            {
-                drop(transaction);
-                return Ok(SavedSprintStart::AnotherSprintActive);
-            }
-            Err(error) => return Err(planning_storage_error(error)),
-        };
+        .map_err(planning_storage_error)?;
         if updated.rows_affected() == 0 {
             return Ok(SavedSprintStart::ChangedMeanwhile);
+        }
+        if !parallel {
+            let another: Option<i32> = sqlx::query_scalar(
+                "SELECT 1 FROM sprint
+                 WHERE project_id = ?1 AND id <> ?2 AND state = 'active' LIMIT 1",
+            )
+            .bind(sprint.project_id().as_id().to_string())
+            .bind(sprint.id().as_id().to_string())
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(planning_storage_error)?;
+            if another.is_some() {
+                // Rolled back (D53, D86).
+                return Ok(SavedSprintStart::AnotherSprintActive);
+            }
         }
         insert_event_row(&mut transaction, sprint_event_row(&event))
             .await

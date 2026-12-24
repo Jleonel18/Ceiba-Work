@@ -163,6 +163,14 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
             ticket,
             gateway.edit_project(&organization, &project, &edit).await,
         ),
+        Command::ChangeProjectRules(ticket, organization, project, rules, revision) => {
+            Msg::ProjectEdited(
+                ticket,
+                gateway
+                    .change_project_rules(&organization, &project, rules, revision)
+                    .await,
+            )
+        }
         Command::DeleteProject(ticket, organization, project) => Msg::ProjectDeleted(
             ticket,
             gateway.delete_project(&organization, &project).await,
@@ -309,9 +317,11 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                 .rank_issue(&organization, &project, &issue, &placement)
                 .await,
         ),
-        Command::DeleteIssue(ticket, organization, project, issue) => Msg::IssueDeleted(
+        Command::DeleteIssue(ticket, organization, project, issue, subtasks) => Msg::IssueDeleted(
             ticket,
-            gateway.delete_issue(&organization, &project, &issue).await,
+            gateway
+                .delete_issue(&organization, &project, &issue, subtasks)
+                .await,
         ),
         Command::LoadIssueComments(ticket, organization, project, issue) => {
             Msg::IssueCommentsLoaded(

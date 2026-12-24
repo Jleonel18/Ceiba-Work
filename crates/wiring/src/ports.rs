@@ -15,9 +15,9 @@ use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublishe
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
     AiCore, EmailCore, GitHubCore, IdentityOrganizationAccess, IssuesStatusRetirement, McpCore,
-    NotificationsCore, PlanningSprints, PlanningVersions, ProjectsIssueAccess,
-    ProjectsPlanningAccess, ProjectsPluginAccess, ProjectsWorkflowAccess, WorkflowInitialStatus,
-    WorkflowStatuses,
+    NotificationsCore, OpenIssuesOfVersions, PlanningSprints, PlanningVersions,
+    ProjectsIssueAccess, ProjectsPlanningAccess, ProjectsPluginAccess, ProjectsWorkflowAccess,
+    RulesOfProjects, WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssuesEventPublisher, StorageError as IssuesStorageError,
@@ -325,6 +325,8 @@ pub struct Ports<E: Engine> {
     workflow_status: WorkflowStatuses<E::Workflows>,
     issue_sprints: PlanningSprints<E::Sprints>,
     issue_versions: PlanningVersions<E::Versions>,
+    rules: RulesOfProjects<E::Projects>,
+    open_issues: OpenIssuesOfVersions<E::Issues, E::Workflows>,
     hasher: YieldingPasswordHasher<Argon2idPasswordHasher>,
     tokens: RandomSessionTokens,
     team_codes: RandomTeamCodeGenerator,
@@ -417,6 +419,8 @@ impl<E: Engine> Ports<E> {
             workflow_status: WorkflowStatuses::new(storage.workflows()),
             issue_sprints: PlanningSprints::new(storage.sprints()),
             issue_versions: PlanningVersions::new(storage.versions()),
+            rules: RulesOfProjects::new(storage.projects()),
+            open_issues: OpenIssuesOfVersions::new(storage.issues(), storage.workflows()),
             hasher: YieldingPasswordHasher::new(Argon2idPasswordHasher::default()),
             tokens: RandomSessionTokens,
             team_codes: RandomTeamCodeGenerator,
@@ -561,6 +565,7 @@ impl<E: Engine> IssuePorts for Ports<E> {
     type WorkflowStatus = WorkflowStatuses<E::Workflows>;
     type IssueSprints = PlanningSprints<E::Sprints>;
     type IssueVersions = PlanningVersions<E::Versions>;
+    type IssueRules = RulesOfProjects<E::Projects>;
     type IssueEvents = DeliveryWaker;
 
     fn issues(&self) -> &Self::Issues {
@@ -581,6 +586,9 @@ impl<E: Engine> IssuePorts for Ports<E> {
     fn issue_versions(&self) -> &Self::IssueVersions {
         &self.issue_versions
     }
+    fn issue_rules(&self) -> &Self::IssueRules {
+        &self.rules
+    }
     fn issue_events(&self) -> &Self::IssueEvents {
         &self.events
     }
@@ -593,6 +601,8 @@ impl<E: Engine> PlanningPorts for Ports<E> {
         E::Projects,
         IdentityOrganizationAccess<E::Accounts, E::Organizations>,
     >;
+    type PlanningRules = RulesOfProjects<E::Projects>;
+    type OpenIssues = OpenIssuesOfVersions<E::Issues, E::Workflows>;
     type PlanningEvents = DeliveryWaker;
     type VersionEvents = DeliveryWaker;
 
@@ -604,6 +614,12 @@ impl<E: Engine> PlanningPorts for Ports<E> {
     }
     fn planning_access(&self) -> &Self::PlanningAccess {
         &self.planning_access
+    }
+    fn planning_rules(&self) -> &Self::PlanningRules {
+        &self.rules
+    }
+    fn open_issues(&self) -> &Self::OpenIssues {
+        &self.open_issues
     }
     fn planning_events(&self) -> &Self::PlanningEvents {
         &self.events

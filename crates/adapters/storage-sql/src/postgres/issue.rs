@@ -1159,39 +1159,49 @@ impl IssueRepository for PostgresIssueRepository {
         if seen.is_none() {
             return Ok(SavedDeletion::Gone);
         }
-        let children: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM issue WHERE parent_id = $1::uuid AND deleted_at IS NULL",
+        let children: Vec<String> = sqlx::query_scalar(
+            "SELECT id::text FROM issue WHERE parent_id = $1::uuid AND deleted_at IS NULL
+             ORDER BY number",
         )
         .bind(&issue)
-        .fetch_one(&mut *transaction)
+        .fetch_all(&mut *transaction)
         .await
         .map_err(issue_storage_error)?;
-        if children > 0 {
+        let children = children
+            .iter()
+            .map(|child| id_from_text(child, "issue").map(IssueId::new))
+            .collect::<Result<Vec<_>, _>>()?;
+        let Some(deleted) = deletion.with_children(&children) else {
             return Ok(SavedDeletion::HasChildren);
-        }
+        };
         if let Some(account) = not_a_writer(&mut transaction, project, writers).await? {
             // Rolled back (D46).
             return Ok(SavedDeletion::NotAWriter(account));
         }
-        sqlx::query("UPDATE issue SET deleted_at = $1 WHERE id = $2::uuid")
-            .bind(timestamp_to_sql(deletion.occurred_at()))
+        let mut events = Vec::with_capacity(deleted.len());
+        for (issue, event) in deleted {
+            let issue = issue.as_id().to_string();
+            sqlx::query("UPDATE issue SET deleted_at = $1 WHERE id = $2::uuid")
+                .bind(timestamp_to_sql(deletion.occurred_at()))
+                .bind(&issue)
+                .execute(&mut *transaction)
+                .await
+                .map_err(issue_storage_error)?;
+            // It no longer blocks any other, nor is blocked (D78).
+            sqlx::query(
+                "DELETE FROM issue_dependency WHERE blocked_id = $1::uuid OR blocker_id = $1::uuid",
+            )
             .bind(&issue)
             .execute(&mut *transaction)
             .await
             .map_err(issue_storage_error)?;
-        // It no longer blocks any other, nor is blocked (D78).
-        sqlx::query(
-            "DELETE FROM issue_dependency WHERE blocked_id = $1::uuid OR blocker_id = $1::uuid",
-        )
-        .bind(&issue)
-        .execute(&mut *transaction)
-        .await
-        .map_err(issue_storage_error)?;
-        insert_event_row(&mut transaction, issue_event_row(deletion.event()))
-            .await
-            .map_err(issue_storage_error)?;
+            insert_event_row(&mut transaction, issue_event_row(&event))
+                .await
+                .map_err(issue_storage_error)?;
+            events.push(event);
+        }
         transaction.commit().await.map_err(issue_storage_error)?;
-        Ok(SavedDeletion::Deleted(Box::new(deletion.event().clone())))
+        Ok(SavedDeletion::Deleted(events))
     }
 
     async fn refresh_writer<W: ProjectWriters + Sync>(

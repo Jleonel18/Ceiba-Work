@@ -26,7 +26,7 @@ fn instant(text: &str) -> Timestamp {
 
 /// The account of `username`, made up the first time it is named: accounts
 /// belong to the identity module, and here only their identifier matters.
-fn account(world: &mut ProjectsWorld, username: &str) -> AccountId {
+pub(crate) fn account(world: &mut ProjectsWorld, username: &str) -> AccountId {
     *world
         .accounts
         .entry(username.to_owned())
@@ -51,7 +51,7 @@ async fn find_project(world: &ProjectsWorld, organization: OrganizationId, key: 
 }
 
 /// The only project with this key in any organization of the scenario.
-async fn project_with_key(world: &ProjectsWorld, key: &str) -> Project {
+pub(crate) async fn project_with_key(world: &ProjectsWorld, key: &str) -> Project {
     let mut found = Vec::new();
     for organization in world.organizations.values() {
         let key = ProjectKey::new(key).unwrap();
@@ -962,6 +962,7 @@ async fn no_event_for(world: &mut ProjectsWorld, name: String, username: String)
             | ProjectEvent::ProjectCreated { account_id, .. } => *account_id == account,
             ProjectEvent::ProjectCodeRegenerated { .. }
             | ProjectEvent::ProjectEdited { .. }
+            | ProjectEvent::ProjectRulesChanged { .. }
             | ProjectEvent::ProjectDeleted { .. } => false,
         })
         .collect();

@@ -104,8 +104,32 @@ pub struct OpenedProject {
     pub role: ProjectRole,
     /// Plain text, if it has one (E2-4).
     pub description: Option<String>,
-    /// The one a change of the project is made on (E2-4).
+    /// What its admins decided about how it works (E2-6).
+    pub rules: ProjectRules,
+    /// The one a change of the project is made on (E2-4, E2-6).
     pub revision: u32,
+}
+
+/// The rules of a project (E2-6, D86).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProjectRules {
+    /// A sprint starts while another one is active.
+    pub parallel_sprints: bool,
+    /// Deleting an issue deletes its subtasks.
+    pub delete_with_subtasks: bool,
+    /// A version is released while it has open issues.
+    pub release_with_open_issues: bool,
+}
+
+impl Default for ProjectRules {
+    /// Those of a new project, for a server from before them.
+    fn default() -> Self {
+        Self {
+            parallel_sprints: false,
+            delete_with_subtasks: true,
+            release_with_open_issues: true,
+        }
+    }
 }
 
 /// What an admin changes of a project (E2-4).
@@ -1267,6 +1291,17 @@ pub trait Gateway {
         edit: &ProjectEdit,
     ) -> Result<OpenedProject, GatewayError>;
 
+    /// `PUT /organizations/{org}/projects/{project}/rules` (E2-6): answers
+    /// the project as it is now. `revision` is the one the rules were read
+    /// with.
+    async fn change_project_rules(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        rules: ProjectRules,
+        revision: u32,
+    ) -> Result<OpenedProject, GatewayError>;
+
     /// `DELETE /organizations/{org}/projects/{project}` (E2-3).
     async fn delete_project(
         &self,
@@ -1489,12 +1524,14 @@ pub trait Gateway {
     ) -> Result<BoardIssue, GatewayError>;
 
     /// `DELETE /organizations/{org}/projects/{project}/issues/{issue}`
-    /// (E4-8): answers 204 once the issue is deleted.
+    /// (E4-8): answers 204 once the issue is deleted, with its subtasks if
+    /// they are not more than `subtasks`, what the person was told (E2-6).
     async fn delete_issue(
         &self,
         organization: &OrganizationId,
         project: &ProjectId,
         issue: &IssueId,
+        subtasks: usize,
     ) -> Result<(), GatewayError>;
 
     /// `GET /organizations/{org}/projects/{project}/issues/{issue}/comments`

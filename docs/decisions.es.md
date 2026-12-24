@@ -1643,6 +1643,20 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Límites:** el grupo hecho tiene todas las formas de terminar, así que un error en «Descartado» (D83) sale en las notas igual que uno resuelto, y se quita de ellas sacándolo de la versión. Por eso el título es «Errores» y no «Errores corregidos».
 - **Fuera:** editar las notas a mano, elegir qué tipos entran, publicarlas en GitHub y reescribirlas con el plugin de IA.
 
+## D86 · Las reglas de un proyecto (E2-6)
+
+- **Decisión (2026-12-24):** el admin de un proyecto decide tres reglas, que guarda el `Project` (`ProjectRules`): `parallel_sprints` (no por defecto), `delete_with_subtasks` (sí) y `release_with_open_issues` (sí). Son los valores por defecto de D9 y de `docs/domain.es.md`, también para los proyectos que ya existen. La cuarta de esa tabla, cómo se mide el progreso de una épica, espera a la vista que lo enseñe.
+- **Quién las hace cumplir:** las guarda `projects`; `planning` e `issues` las preguntan en cada operación, cada uno por un puerto propio (`ProjectRules`) que responde `ceiba-integration`. No se copian con eventos: una regla cambiada rige al momento. Una operación que preguntó un instante antes del cambio termina con la regla que leyó.
+- **Sprints en paralelo:** iniciar uno ya no depende de un índice único, que no puede conocer la regla, sino de una comprobación en la misma transacción, un inicio a la vez en cada proyecto. Volver a uno a la vez no cierra nada: los activos siguen hasta que se cierren, y mientras tanto no se inicia otro. El tablero enseña un sprint activo a la vez, con un botón para cada uno y «Todas».
+- **Borrar con subtareas:** las subtareas se van con su tarea, todo o nada, cada una con su propio `IssueDeleted`. Quien borra dice cuántas subtareas acepta perder: si hay más, no se borra nada. Así el aviso sigue siendo cierto cuando alguien añade una subtarea mientras tanto, y los programas que ya usaban la API no empiezan a borrar más que antes: sin decirlo, la respuesta sigue siendo `issue_has_children`. Las hijas de una épica no son subtareas y siguen impidiendo borrarla (D48).
+- **Publicar con tareas abiertas:** cuando la regla lo impide, `planning` pregunta a `issues` si la versión tiene alguna tarea fuera del grupo hecho, y no la publica (`version_has_open_issues`). Una tarea reabierta entre la pregunta y la publicación se queda sin versión, como en D84.
+- **Permisos:** cambiarlas pide `AdministerProject`; quien ve el proyecto ve sus reglas. El cambio sube la revisión del proyecto y emite `ProjectRulesChanged` con las tres.
+- **API:** `PUT /organizations/{org}/projects/{project}/rules` con las tres y `revision`; el proyecto trae `rules`; `DELETE …/issues/{issue}?subtasks=N`.
+- **Interfaz:** «Reglas» en la cabecera del proyecto. La confirmación de un borrado dice cuántas subtareas se van también; la de una publicación no pregunta a dónde va lo abierto cuando no puede haberlo.
+- **Migración `0047_project_rules`:** tres columnas en `project`, y se va el índice de `0028_one_active_sprint`. Deshacerla pierde las reglas; si un proyecto tiene varios sprints activos, el más antiguo sigue activo y los demás vuelven a planificados con sus tareas, porque la versión anterior solo admite uno.
+- **Escenarios y pruebas:** `E2-6-reglas-del-proyecto.feature` (projects e interfaz), `E2-6-reglas-de-planificacion.feature`, `E2-6-eliminar-con-subtareas.feature`, `E2-6-api-de-reglas.feature`, los contratos de los repositorios en memoria y en los dos motores, el deshacer de la migración y el recorrido de navegador `rules.js`.
+- **Fuera:** el progreso de las épicas, reglas para toda la organización y un tablero con las tareas de varios sprints juntas.
+
 ## Sin decidir
 
 - Gramática del JQL y sus palabras clave en español.

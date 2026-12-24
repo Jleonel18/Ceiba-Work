@@ -16,6 +16,7 @@ mod history;
 mod list;
 mod list_comments;
 mod list_watchers;
+mod open_issues;
 pub mod ports;
 mod rank;
 mod release;
@@ -40,6 +41,7 @@ pub use history::{
 pub use list::{ListIssues, ListIssuesError};
 pub use list_comments::{ListIssueComments, ListIssueCommentsError};
 pub use list_watchers::{ListIssueWatchers, ListIssueWatchersError};
+pub use open_issues::VersionOpenIssues;
 pub use rank::{RankIssue, RankIssueCommand, RankIssueError};
 pub use release::{ClosedSprint, RecordReleasedVersion, ReleaseClosedSprint, ReleasedVersion};
 pub use retirement::RetireStatus;

@@ -1,5 +1,5 @@
 //! Undoing migrations on PostgreSQL: each one with a script
-//! (`0046_versions`, `0045_project_template`, `0044_attachment`, `0043_ai_provider`, `0042_project_plugin_off`, `0041_issue_dependency`, `0040_ai`, `0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
+//! (`0047_project_rules`, `0046_versions`, `0045_project_template`, `0044_attachment`, `0043_ai_provider`, `0042_project_plugin_off`, `0041_issue_dependency`, `0040_ai`, `0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
 //! `0033_ordered_dates`, `0032_local_account`, `0031_issue_closed_sprint`,
 //! `0030_issue_sprint`,
 //! `0029_issue_rank`, `0028_one_active_sprint`, `0027_sprints`,
@@ -48,8 +48,10 @@ const AI_PROVIDER: i64 = 43;
 const ATTACHMENT: i64 = 44;
 const PROJECT_TEMPLATE: i64 = 45;
 const VERSIONS: i64 = 46;
+const PROJECT_RULES: i64 = 47;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 26] = [
+const UNDOABLE: [i64; 27] = [
+    PROJECT_RULES,
     VERSIONS,
     PROJECT_TEMPLATE,
     ATTACHMENT,
@@ -300,7 +302,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
 
     // The current release migrates it again: the fields come back empty.
     PostgresStorage::connect(&url).await.unwrap().close().await;
-    assert_eq!(latest(&pool).await, VERSIONS);
+    assert_eq!(latest(&pool).await, PROJECT_RULES);
     let priority: Option<String> =
         sqlx::query_scalar("SELECT priority FROM issue WHERE id = $1::uuid")
             .bind(ISSUE)
@@ -330,9 +332,12 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         PostgresStorage::undo_migration(&url, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: VERSIONS
+            latest: PROJECT_RULES
         })
     );
+    PostgresStorage::undo_migration(&url, PROJECT_RULES)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, VERSIONS)
         .await
         .unwrap();
@@ -408,18 +413,21 @@ async fn nothing_is_undone_while_anything_uses_the_database() {
     // Any other connection, not only a server: here, a plain pool, as an
     // older server or a console would have.
     sqlx::query("SELECT 1").execute(&other).await.unwrap();
-    match PostgresStorage::undo_migration(&url, VERSIONS).await {
+    match PostgresStorage::undo_migration(&url, PROJECT_RULES).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     other.close().await;
     // A server connected to the database, as `ceiba-server` connects.
     let server = PostgresStorage::connect(&url).await.unwrap();
-    match PostgresStorage::undo_migration(&url, VERSIONS).await {
+    match PostgresStorage::undo_migration(&url, PROJECT_RULES).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     server.close().await;
+    PostgresStorage::undo_migration(&url, PROJECT_RULES)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, VERSIONS)
         .await
         .unwrap();
@@ -519,6 +527,9 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, PROJECT_RULES)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, VERSIONS)
         .await
         .unwrap();
@@ -652,6 +663,9 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, PROJECT_RULES)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, VERSIONS)
         .await
         .unwrap();
@@ -819,6 +833,9 @@ async fn undoing_the_dependencies_and_the_versions_puts_their_history_aside() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, PROJECT_RULES)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, VERSIONS)
         .await
         .unwrap();
@@ -886,6 +903,9 @@ async fn undoing_the_providers_keeps_only_the_keys_of_claude() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, PROJECT_RULES)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, VERSIONS)
         .await
         .unwrap();
@@ -937,6 +957,9 @@ async fn undoing_the_templates_keeps_the_projects() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, PROJECT_RULES)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, VERSIONS)
         .await
         .unwrap();
@@ -956,5 +979,103 @@ async fn undoing_the_templates_keeps_the_projects() {
     assert_eq!(kept, ["scrum", "mcp", "scrum", "SOP"]);
     pool.close().await;
     PostgresStorage::connect(&url).await.unwrap().close().await;
+    drop_database(&url).await;
+}
+
+/// The release before E2-6 admits one active sprint in each project: the
+/// oldest one stays, and the others go back to planned. The rules are lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_the_rules_leaves_one_active_sprint() {
+    const PROJECT: &str = "0193a9a0-0000-7000-8000-0000000000d1";
+    const OTHER: &str = "0193a9a0-0000-7000-8000-0000000000d2";
+    let Some((fresh, url)) = fresh_database("undo").await else {
+        return;
+    };
+    fresh.close().await;
+    PostgresStorage::connect(&url).await.unwrap().close().await;
+    let before = sqlx::PgPool::connect(&url).await.unwrap();
+    for (id, project, state, created_at) in [
+        (
+            "0193a9a0-0000-7000-8000-000000000003",
+            PROJECT,
+            "active",
+            "2026-11-20T10:00:00.000Z",
+        ),
+        (
+            "0193a9a0-0000-7000-8000-000000000001",
+            PROJECT,
+            "active",
+            "2026-11-21T10:00:00.000Z",
+        ),
+        (
+            "0193a9a0-0000-7000-8000-000000000002",
+            PROJECT,
+            "active",
+            "2026-11-21T10:00:00.000Z",
+        ),
+        (
+            "0193a9a0-0000-7000-8000-000000000004",
+            PROJECT,
+            "closed",
+            "2026-11-01T10:00:00.000Z",
+        ),
+        (
+            "0193a9a0-0000-7000-8000-000000000005",
+            OTHER,
+            "active",
+            "2026-11-22T10:00:00.000Z",
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO sprint (id, organization_id, project_id, name, state, revision,
+                                 created_at, updated_at)
+             VALUES ($1::uuid, $2::uuid, $2::uuid, 'Sprint', $3, 2, $4::timestamptz, $4::timestamptz)",
+        )
+        .bind(id)
+        .bind(project)
+        .bind(state)
+        .bind(created_at)
+        .execute(&before)
+        .await
+        .unwrap();
+    }
+    before.close().await;
+
+    PostgresStorage::undo_migration(&url, PROJECT_RULES)
+        .await
+        .unwrap();
+
+    let after = sqlx::PgPool::connect(&url).await.unwrap();
+    let sprints =
+        "SELECT substr(id::text, 36) || ' ' || state || ' ' || revision FROM sprint ORDER BY id";
+    let kept: Vec<String> = sqlx::query_scalar(sprints).fetch_all(&after).await.unwrap();
+    assert_eq!(
+        kept,
+        [
+            "1 planned 3",
+            "2 planned 3",
+            "3 active 2",
+            "4 closed 2",
+            "5 active 2"
+        ]
+    );
+    let start = "UPDATE sprint SET state = 'active' WHERE state = 'planned'";
+    assert!(sqlx::query(start).execute(&after).await.is_err());
+    let columns: Vec<String> = sqlx::query_scalar(
+        "SELECT column_name::text FROM information_schema.columns
+         WHERE table_name = 'project' AND column_name IN
+             ('parallel_sprints', 'delete_with_subtasks', 'release_with_open_issues')",
+    )
+    .fetch_all(&after)
+    .await
+    .unwrap();
+    assert!(columns.is_empty(), "{columns:?}");
+    after.close().await;
+    // The release before admits one active sprint, and this one, again,
+    // several.
+    PostgresStorage::connect(&url).await.unwrap().close().await;
+    let again = sqlx::PgPool::connect(&url).await.unwrap();
+    sqlx::query(start).execute(&again).await.unwrap();
+    again.close().await;
     drop_database(&url).await;
 }

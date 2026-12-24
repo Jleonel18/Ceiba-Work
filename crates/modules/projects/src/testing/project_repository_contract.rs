@@ -26,7 +26,7 @@ use crate::application::ports::{
 use crate::domain::{
     AccountId, MembersUpdate, Membership, OrganizationId, OrganizationStanding, Project,
     ProjectCode, ProjectDescription, ProjectDetails, ProjectEvent, ProjectId, ProjectKey,
-    ProjectName, ProjectTemplate, Role,
+    ProjectName, ProjectRules, ProjectTemplate, Role,
 };
 
 /// An instant with milliseconds, to catch a storage that drops them.
@@ -1850,7 +1850,43 @@ pub async fn new_details_are_read_back_and_the_old_key_stays<R: ProjectRepositor
         .unwrap();
     assert_eq!(saved, SaveDetailsOutcome::Saved);
     let found = found_by(repository, organization, "SHOP").await;
-    assert_eq!(found, Some(back));
+    assert_eq!(found, Some(back.clone()));
+
+    // Its rules are saved the same way (E2-6), and stay when it is edited.
+    assert_eq!(back.rules(), ProjectRules::default());
+    for (index, rules) in [
+        (true, true, true),
+        (false, false, true),
+        (false, true, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let current = repository.find_by_id(back.id()).await.unwrap().unwrap();
+        let rules = ProjectRules {
+            parallel_sprints: rules.0,
+            delete_with_subtasks: rules.1,
+            release_with_open_issues: rules.2,
+        };
+        let mut ruled = current.clone();
+        let event = ruled
+            .change_rules(rules, admin.account_id(), new_id, later())
+            .unwrap();
+        let saved = repository
+            .save_details(&ruled, std::slice::from_ref(&event), admin)
+            .await
+            .unwrap();
+        assert_eq!(saved, SaveDetailsOutcome::Saved);
+        let (edited, event) = editing(&ruled, admin, "APP", &format!("Tienda {index}"), "");
+        let saved = repository
+            .save_details(&edited, std::slice::from_ref(&event), admin)
+            .await
+            .unwrap();
+        assert_eq!(saved, SaveDetailsOutcome::Saved);
+        let stored = repository.find_by_id(back.id()).await.unwrap();
+        assert_eq!(stored.as_ref().map(Project::rules), Some(rules));
+        assert_eq!(stored, Some(edited));
+    }
 }
 
 /// Of two changes of one revision only one is saved, and one read before a

@@ -65,9 +65,10 @@ use ceiba_projects::application::ports::{
     CodeGenerationError, StorageError as ProjectsStorageError,
 };
 use ceiba_projects::application::{
-    AddProjectMemberError, ChangeProjectMemberRoleError, CreateProjectError, DeleteProjectError,
-    EditProjectError, JoinProjectWithCodeError, ListMyProjectsError, ListProjectMembersError,
-    OpenProjectError, RegenerateProjectCodeError, RemoveProjectMemberError, ViewProjectCodeError,
+    AddProjectMemberError, ChangeProjectMemberRoleError, ChangeProjectRulesError,
+    CreateProjectError, DeleteProjectError, EditProjectError, JoinProjectWithCodeError,
+    ListMyProjectsError, ListProjectMembersError, OpenProjectError, RegenerateProjectCodeError,
+    RemoveProjectMemberError, ViewProjectCodeError,
 };
 use ceiba_projects::domain::{
     ProjectDescriptionViolation, ProjectKeyViolation, ProjectNameViolation,
@@ -442,6 +443,17 @@ impl From<EditProjectError> for ApiError {
     }
 }
 
+impl From<ChangeProjectRulesError> for ApiError {
+    fn from(error: ChangeProjectRulesError) -> Self {
+        match error {
+            ChangeProjectRulesError::NotAllowed => Self::not_allowed(),
+            ChangeProjectRulesError::NotFound => project_not_found(),
+            ChangeProjectRulesError::Changed => changed_meanwhile(),
+            ChangeProjectRulesError::Storage(error) => error.into(),
+        }
+    }
+}
+
 impl From<DeleteProjectError> for ApiError {
     fn from(error: DeleteProjectError) -> Self {
         match error {
@@ -764,6 +776,7 @@ impl From<VersionError> for ApiError {
             VersionError::Violation(violation) => violation.into(),
             VersionError::NameTaken => conflict("version_name_taken"),
             VersionError::ChangedMeanwhile => changed_meanwhile(),
+            VersionError::OpenIssues => conflict("version_has_open_issues"),
             VersionError::DestinationNotUnreleased => unprocessable("destination_not_unreleased"),
             VersionError::Storage(error) => error.into(),
         }

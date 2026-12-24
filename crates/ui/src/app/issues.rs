@@ -12,7 +12,7 @@ use crate::screens::account::Loadable;
 use crate::screens::board::{
     BoardScope, CardMove, CardMoveNotice, IssueCommentError, IssueCommentNotice, IssueDeleteNotice,
     IssueEditError, IssueEditForm, IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanel,
-    IssuePanelTab, IssueTitleError, IssueWatchNotice, NewIssueForm, ParentError,
+    IssuePanelTab, IssueTitleError, IssueWatchNotice, NewIssueForm, ParentError, is_subtask_of,
 };
 use crate::screens::project::ProjectView;
 
@@ -1245,13 +1245,29 @@ impl App {
         if !page.writes() {
             return Vec::new();
         }
-        if let Some(panel) = page.board.panel.as_mut()
-            && !panel.is_busy()
-            && !panel.is_editing()
-        {
-            panel.confirming_delete = true;
-            panel.delete_notice = None;
+        let subtasks = page
+            .board
+            .panel
+            .as_ref()
+            .map_or(0, |panel| page.board.subtasks_of(&panel.issue));
+        let allowed = page.project.rules.delete_with_subtasks;
+        let Some(panel) = page
+            .board
+            .panel
+            .as_mut()
+            .filter(|panel| !panel.is_busy() && !panel.is_editing())
+        else {
+            return Vec::new();
+        };
+        if subtasks > 0 && !allowed {
+            // The rules of the project prevent it (E2-6, D86): nothing to
+            // confirm. They are read again, in case they changed.
+            panel.delete_notice = Some(IssueDeleteNotice::HasChildren);
+            return self.refresh_project();
         }
+        panel.confirming_delete = true;
+        panel.doomed_subtasks = subtasks;
+        panel.delete_notice = None;
         Vec::new()
     }
 
@@ -1282,10 +1298,17 @@ impl App {
         }
         panel.deleting = Some(ticket);
         let issue = panel.issue.clone();
+        let subtasks = panel.doomed_subtasks;
         self.sent_deletes
             .retain(|(sent, _)| sent.0 > self.session_began);
         self.sent_deletes.push((ticket, project.clone()));
-        vec![Command::DeleteIssue(ticket, organization, project, issue)]
+        vec![Command::DeleteIssue(
+            ticket,
+            organization,
+            project,
+            issue,
+            subtasks,
+        )]
     }
 
     pub(super) fn issue_deleted(
@@ -1327,15 +1350,15 @@ impl App {
         }
         let error = match answer {
             Ok(()) => {
-                // The card goes without reading the board; a read started
-                // before the deletion would bring it back, so it is left
-                // behind and asked again (D48).
+                // The card goes, with those of its subtasks (E2-6), without
+                // reading the board; a read started before the deletion would
+                // bring them back, so it is left behind and asked again (D48).
                 let deleted = page.board.panel.take().map(|panel| panel.issue);
                 let stale = page.board.issues_loading.take().is_some();
                 if let Loadable::Loaded(issues) = &mut page.board.issues
                     && let Some(deleted) = deleted
                 {
-                    issues.retain(|known| known.id != deleted);
+                    issues.retain(|known| known.id != deleted && !is_subtask_of(known, &deleted));
                 }
                 return if stale {
                     self.load_issues()
@@ -1362,7 +1385,12 @@ impl App {
         match error.code() {
             Some("issue_has_children") => {
                 panel.delete_notice = Some(IssueDeleteNotice::HasChildren);
-                Vec::new()
+                // It may have more than the board knew: the next
+                // confirmation counts them again. Or its rules prevent it
+                // since the project was read (E2-6).
+                let mut commands = self.load_issues();
+                commands.extend(self.refresh_project());
+                commands
             }
             // Deleted meanwhile, by someone else: it goes, and the issues
             // are read again.

@@ -269,6 +269,10 @@ fn with_actor<P: EmailPorts>() -> Router<AppState<P>> {
                 .delete(projects::delete::<P>),
         )
         .route(
+            "/organizations/{org}/projects/{project}/rules",
+            put(projects::change_rules::<P>),
+        )
+        .route(
             "/organizations/{org}/projects/{project}/issues",
             get(issues::list::<P>).post(issues::create::<P>),
         )

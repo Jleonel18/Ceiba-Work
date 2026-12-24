@@ -3,6 +3,7 @@ use ceiba_kernel::{Id, Language, Timestamp};
 use super::membership::Role;
 use super::project::{ProjectDescription, ProjectId, ProjectKey, ProjectName};
 use super::references::{AccountId, OrganizationId};
+use super::rules::ProjectRules;
 use super::template::ProjectTemplate;
 
 /// Domain events of the projects module. Every state change emits one.
@@ -92,6 +93,16 @@ pub enum ProjectEvent {
         edited_by: AccountId,
         occurred_at: Timestamp,
     },
+    /// An admin of the project changed its rules (E2-6). It carries all of
+    /// them as they are now.
+    ProjectRulesChanged {
+        event_id: Id,
+        project_id: ProjectId,
+        rules: ProjectRules,
+        /// The admin who changed them.
+        changed_by: AccountId,
+        occurred_at: Timestamp,
+    },
     /// An admin deleted the project (E2-3): nobody is a member of it any
     /// more, and its keys and its code are free.
     ProjectDeleted {
@@ -116,6 +127,7 @@ impl ProjectEvent {
             | Self::MemberRemoved { event_id, .. }
             | Self::ProjectCodeRegenerated { event_id, .. }
             | Self::ProjectEdited { event_id, .. }
+            | Self::ProjectRulesChanged { event_id, .. }
             | Self::ProjectDeleted { event_id, .. } => *event_id,
         }
     }
@@ -129,6 +141,7 @@ impl ProjectEvent {
             Self::MemberRemoved { .. } => "MemberRemoved",
             Self::ProjectCodeRegenerated { .. } => "ProjectCodeRegenerated",
             Self::ProjectEdited { .. } => "ProjectEdited",
+            Self::ProjectRulesChanged { .. } => "ProjectRulesChanged",
             Self::ProjectDeleted { .. } => "ProjectDeleted",
         }
     }
@@ -141,6 +154,7 @@ impl ProjectEvent {
             | Self::MemberRemoved { occurred_at, .. }
             | Self::ProjectCodeRegenerated { occurred_at, .. }
             | Self::ProjectEdited { occurred_at, .. }
+            | Self::ProjectRulesChanged { occurred_at, .. }
             | Self::ProjectDeleted { occurred_at, .. } => *occurred_at,
         }
     }
@@ -154,6 +168,7 @@ impl ProjectEvent {
             | Self::MemberRemoved { project_id, .. }
             | Self::ProjectCodeRegenerated { project_id, .. }
             | Self::ProjectEdited { project_id, .. }
+            | Self::ProjectRulesChanged { project_id, .. }
             | Self::ProjectDeleted { project_id, .. } => *project_id,
         }
     }
@@ -167,6 +182,7 @@ impl ProjectEvent {
             Self::MemberRemoved { removed_by, .. } => *removed_by,
             Self::ProjectCodeRegenerated { regenerated_by, .. } => *regenerated_by,
             Self::ProjectEdited { edited_by, .. } => *edited_by,
+            Self::ProjectRulesChanged { changed_by, .. } => *changed_by,
             Self::ProjectDeleted { deleted_by, .. } => *deleted_by,
         }
     }

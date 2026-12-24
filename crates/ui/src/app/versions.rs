@@ -316,6 +316,14 @@ impl App {
         {
             versions.notice = None;
             versions.releasing = Some(releasing);
+            // The rules may have changed since the page was opened, and then
+            // it has to ask where the open issues go (E2-6, D86).
+            if self
+                .project_page_mut()
+                .is_some_and(|page| !page.asks_release_destination())
+            {
+                return self.refresh_project();
+            }
         }
         Vec::new()
     }
@@ -431,6 +439,10 @@ impl App {
         if may_be_released {
             commands.extend(self.reload_loaded_issues());
         }
+        // The rules may have changed since the project was read (E2-6).
+        if notice == Some(VersionNotice::OpenIssues) {
+            commands.extend(self.refresh_project());
+        }
         commands
     }
 
@@ -441,6 +453,7 @@ impl App {
             None => Ok(VersionNotice::Unreachable),
             Some("changed_meanwhile") => Ok(VersionNotice::ChangedMeanwhile),
             Some("version_released") => Ok(VersionNotice::AlreadyReleased),
+            Some("version_has_open_issues") => Ok(VersionNotice::OpenIssues),
             Some("destination_not_unreleased") => Ok(VersionNotice::DestinationNotUnreleased),
             Some("not_allowed") => {
                 if let Some(versions) = self.versions_mut() {

@@ -13,9 +13,10 @@ use ceiba_ui::gateway::{
     NewAccessToken, NewAccount, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification,
     NotificationReason, OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins,
     OrganizationRole, PluginChoice, PluginInfo, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId,
-    ProjectMembership, ProjectPlugin, ProjectRole, ProjectSummary, ProjectTemplate, PullChecks,
-    PullReview, PullState, RequestId, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint,
-    SprintEdit, SprintState, Version, VersionDraft, VersionState, WorkspaceUse,
+    ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate,
+    PullChecks, PullReview, PullState, RequestId, ServerInfo, SessionId, SessionInfo,
+    SessionStatus, Sprint, SprintEdit, SprintState, Version, VersionDraft, VersionState,
+    WorkspaceUse,
 };
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, FileContent, IssueAttachment, IssueComment, IssueEdit,
@@ -686,6 +687,24 @@ struct ProjectBody {
     /// Missing in the list of projects, which does not use it.
     #[serde(default)]
     revision: u32,
+    /// Missing there too.
+    #[serde(default)]
+    rules: Option<RulesBody>,
+}
+
+#[derive(Deserialize)]
+struct RulesBody {
+    parallel_sprints: bool,
+    delete_with_subtasks: bool,
+    release_with_open_issues: bool,
+}
+
+#[derive(Serialize)]
+struct ChangeRulesBody {
+    parallel_sprints: bool,
+    delete_with_subtasks: bool,
+    release_with_open_issues: bool,
+    revision: u32,
 }
 
 #[derive(Serialize)]
@@ -836,6 +855,14 @@ impl ProjectBody {
             key: self.key,
             name: self.name,
             description: self.description,
+            rules: self
+                .rules
+                .map(|rules| ProjectRules {
+                    parallel_sprints: rules.parallel_sprints,
+                    delete_with_subtasks: rules.delete_with_subtasks,
+                    release_with_open_issues: rules.release_with_open_issues,
+                })
+                .unwrap_or_default(),
             revision: self.revision,
         })
     }
@@ -1497,6 +1524,26 @@ impl Gateway for HttpGateway {
         .await
     }
 
+    async fn change_project_rules(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        rules: ProjectRules,
+        revision: u32,
+    ) -> Result<OpenedProject, GatewayError> {
+        let path = project_path(organization, project, "/rules");
+        let body = write(&ChangeRulesBody {
+            parallel_sprints: rules.parallel_sprints,
+            delete_with_subtasks: rules.delete_with_subtasks,
+            release_with_open_issues: rules.release_with_open_issues,
+            revision,
+        })?;
+        fetch("PUT", &path, Some(body), |text| {
+            read::<ProjectBody>(&text)?.opened()
+        })
+        .await
+    }
+
     async fn delete_project(
         &self,
         organization: &OrganizationId,
@@ -1993,9 +2040,10 @@ impl Gateway for HttpGateway {
         organization: &OrganizationId,
         project: &ProjectId,
         issue: &IssueId,
+        subtasks: usize,
     ) -> Result<(), GatewayError> {
         let path = format!(
-            "{}/{}",
+            "{}/{}?subtasks={subtasks}",
             project_path(organization, project, "/issues"),
             issue.0
         );

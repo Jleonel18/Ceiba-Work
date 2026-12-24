@@ -51,6 +51,7 @@ mod mcp;
 mod notifications;
 mod planning;
 mod plugins;
+mod rules;
 mod workflow;
 
 pub use ai::AiCore;
@@ -67,6 +68,7 @@ pub use planning::{
     VERSION_RELEASED, VersionReleasedReaction, WorkflowDoneStatuses,
 };
 pub use plugins::ProjectsPluginAccess;
+pub use rules::{OpenIssuesOfVersions, RulesOfProjects};
 pub use workflow::{
     ProjectTemplateReaction, ProjectsWorkflowAccess, STATUS_REMOVAL, StatusRemovalReaction,
     WORKFLOW_FROM_TEMPLATE,

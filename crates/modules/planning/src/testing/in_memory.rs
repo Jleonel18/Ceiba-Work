@@ -98,11 +98,12 @@ impl SprintRepository for InMemorySprintRepository {
         &self,
         sprint: Sprint,
         expected_revision: u64,
+        parallel: bool,
         event: SprintEvent,
     ) -> Result<SavedSprintStart, StorageError> {
         let mut state = self.state();
-        // Same order as the SQL adapters: the guarded update matches no row
-        // on an old revision before the unique index is ever checked.
+        // Same order as the SQL adapters: an old revision is answered
+        // before looking at the other sprints.
         let Some(index) = state
             .sprints
             .iter()
@@ -115,11 +116,13 @@ impl SprintRepository for InMemorySprintRepository {
         if state.sprints[index].revision() != expected_revision {
             return Ok(SavedSprintStart::ChangedMeanwhile);
         }
-        if state.sprints.iter().any(|stored| {
-            stored.id() != sprint.id()
-                && stored.project_id() == sprint.project_id()
-                && stored.state() == SprintState::Active
-        }) {
+        if !parallel
+            && state.sprints.iter().any(|stored| {
+                stored.id() != sprint.id()
+                    && stored.project_id() == sprint.project_id()
+                    && stored.state() == SprintState::Active
+            })
+        {
             return Ok(SavedSprintStart::AnotherSprintActive);
         }
         state.sprints[index] = sprint.clone();

@@ -530,29 +530,34 @@ impl IssueRepository for InMemoryIssueRepository {
         {
             return Ok(SavedDeletion::Gone);
         }
-        let has_children = state
+        let children: Vec<IssueId> = state
             .issues
             .iter()
-            .any(|child| child.parent_id() == Some(issue) && !state.deleted.contains(&child.id()));
-        if has_children {
+            .filter(|child| {
+                child.parent_id() == Some(issue) && !state.deleted.contains(&child.id())
+            })
+            .map(Issue::id)
+            .collect();
+        let Some(deleted) = deletion.with_children(&children) else {
             return Ok(SavedDeletion::HasChildren);
-        }
+        };
         if let Some(account) = state.not_a_writer(deletion.project_id(), writers) {
             return Ok(SavedDeletion::NotAWriter(account));
         }
-        state.deleted.insert(issue);
-        // It no longer blocks any other, nor is blocked (D78).
+        let (gone, events): (Vec<IssueId>, Vec<IssueEvent>) = deleted.into_iter().unzip();
+        state.deleted.extend(gone.iter().copied());
+        // They no longer block any other, nor are blocked (D78).
         for stored in &mut state.issues {
             let left = stored
                 .blockers()
                 .iter()
                 .copied()
-                .filter(|blocker| *blocker != issue && stored.id() != issue)
+                .filter(|blocker| !gone.contains(blocker) && !gone.contains(&stored.id()))
                 .collect();
             *stored = stored.clone().with_blockers(Blockers::restore(left));
         }
-        state.events.push(deletion.event().clone());
-        Ok(SavedDeletion::Deleted(Box::new(deletion.event().clone())))
+        state.events.extend(events.iter().cloned());
+        Ok(SavedDeletion::Deleted(events))
     }
 
     async fn refresh_writer<W: ProjectWriters + Sync>(
