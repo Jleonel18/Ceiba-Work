@@ -11,7 +11,7 @@ use ceiba_planning::domain::{
 };
 use ceiba_projects::domain::{
     AccountId as ProjectAccountId, OrganizationId as ProjectOrganizationId, ProjectEvent,
-    ProjectId, ProjectKey, ProjectName, ProjectTemplate,
+    ProjectId, ProjectKey, ProjectName,
 };
 use ceiba_workflow::domain::{
     AccountId as WorkflowAccountId, ProjectId as WorkflowProjectId, RetirementMark, StatusId,
@@ -20,7 +20,7 @@ use ceiba_workflow::domain::{
 use serde_json::Value;
 
 use crate::error::delivery_error;
-use crate::project_row::role_from_text;
+use crate::project_row::{role_from_text, template_from_text};
 
 /// The values of one row of `change_event`, as read.
 pub(crate) struct StoredEvent {
@@ -139,10 +139,10 @@ pub(crate) fn decode_project_event(
                 .map_err(|_| malformed(stored, "project key is not valid".to_owned()))?,
             name: ProjectName::new(text("name")?)
                 .map_err(|_| malformed(stored, "project name is not valid".to_owned()))?,
-            template: match text("template")? {
-                "scrum" => ProjectTemplate::Scrum,
-                other => return Err(malformed(stored, format!("unknown template {other:?}"))),
-            },
+            template: text("template").and_then(|text| {
+                template_from_text(text)
+                    .map_err(|_| malformed(stored, format!("unknown template {text:?}")))
+            })?,
             language: match payload.get("language") {
                 None => Language::Spanish,
                 Some(value) => value
@@ -339,6 +339,23 @@ mod tests {
 
     use super::*;
     use crate::event_row::{event_row, project_event_row};
+    use ceiba_projects::domain::ProjectTemplate;
+
+    #[test]
+    fn every_template_reads_back() {
+        for template in [
+            ProjectTemplate::Scrum,
+            ProjectTemplate::Kanban,
+            ProjectTemplate::BugTracking,
+        ] {
+            let mut event = project_created(Language::Spanish);
+            if let ProjectEvent::ProjectCreated { template: of, .. } = &mut event {
+                *of = template;
+            }
+            let decoded = decode_project_event(&stored_project_event(&event)).unwrap();
+            assert_eq!(decoded.event, event);
+        }
+    }
 
     fn project_created(language: Language) -> ProjectEvent {
         ProjectEvent::ProjectCreated {

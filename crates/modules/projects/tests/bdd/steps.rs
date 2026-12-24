@@ -93,7 +93,17 @@ async fn create(
 ) -> Result<(), CreateProjectError> {
     let actor = account(world, username);
     let organization = organization(world, organization_name);
-    create_as(world, actor, organization, name, key, Language::Spanish).await
+    let scrum = ProjectTemplate::Scrum;
+    create_as(
+        world,
+        actor,
+        organization,
+        name,
+        key,
+        scrum,
+        Language::Spanish,
+    )
+    .await
 }
 
 async fn create_as(
@@ -102,6 +112,7 @@ async fn create_as(
     organization: OrganizationId,
     name: &str,
     key: &str,
+    template: ProjectTemplate,
     language: Language,
 ) -> Result<(), CreateProjectError> {
     CreateProject::new(
@@ -118,7 +129,7 @@ async fn create_as(
         CreateProjectCommand {
             name: name.to_owned(),
             key: key.to_owned(),
-            template: ProjectTemplate::Scrum,
+            template,
             language,
         },
     )
@@ -190,7 +201,7 @@ async fn created_project(
 }
 
 #[when(
-    expr = "{string} crea en {string} el proyecto {string} con la clave {string} y la plantilla Scrum"
+    expr = "{string} crea en {string} el proyecto {string} con la clave {string} y la plantilla {template}"
 )]
 async fn creates_project(
     world: &mut ProjectsWorld,
@@ -198,8 +209,12 @@ async fn creates_project(
     organization_name: String,
     name: String,
     key: String,
+    template: TemplateParam,
 ) {
-    let result = create(world, &username, &organization_name, &name, &key).await;
+    let actor = account(world, &username);
+    let organization = organization(world, &organization_name);
+    let spanish = Language::Spanish;
+    let result = create_as(world, actor, organization, &name, &key, template.0, spanish).await;
     world.creation = Some(result);
 }
 
@@ -216,8 +231,27 @@ async fn creates_project_in(
 ) {
     let actor = account(world, &username);
     let organization = organization(world, &organization_name);
-    let result = create_as(world, actor, organization, &name, &key, language.0).await;
+    let scrum = ProjectTemplate::Scrum;
+    let result = create_as(world, actor, organization, &name, &key, scrum, language.0).await;
     world.creation = Some(result);
+}
+
+/// A template as the scenarios name it (E2-7).
+#[derive(Debug, cucumber::Parameter)]
+#[param(name = "template", regex = "Scrum|Kanban|seguimiento de errores")]
+struct TemplateParam(ProjectTemplate);
+
+impl std::str::FromStr for TemplateParam {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "Scrum" => Ok(Self(ProjectTemplate::Scrum)),
+            "Kanban" => Ok(Self(ProjectTemplate::Kanban)),
+            "seguimiento de errores" => Ok(Self(ProjectTemplate::BugTracking)),
+            other => Err(format!("unknown template {other:?}")),
+        }
+    }
 }
 
 /// A language as the scenarios name it: «español» or «inglés».
@@ -261,9 +295,26 @@ async fn create_at_once(
     let one = account(world, &one);
     let other = account(world, &other);
     let organization = organization(world, &organization_name);
+    let scrum = ProjectTemplate::Scrum;
     let (first, second) = futures::join!(
-        create_as(world, one, organization, "Una", &key, Language::Spanish),
-        create_as(world, other, organization, "Otra", &key, Language::Spanish),
+        create_as(
+            world,
+            one,
+            organization,
+            "Una",
+            &key,
+            scrum,
+            Language::Spanish
+        ),
+        create_as(
+            world,
+            other,
+            organization,
+            "Otra",
+            &key,
+            scrum,
+            Language::Spanish
+        ),
     );
     world.simultaneous_creations = vec![first, second];
 }
@@ -282,10 +333,10 @@ async fn project_exists(
     assert_eq!(project.organization_id(), organization);
 }
 
-#[then(expr = "el proyecto {string} usa la plantilla Scrum")]
-async fn uses_scrum(world: &mut ProjectsWorld, key: String) {
+#[then(expr = "el proyecto {string} usa la plantilla {template}")]
+async fn uses_template(world: &mut ProjectsWorld, key: String, template: TemplateParam) {
     let project = project_with_key(world, &key).await;
-    assert_eq!(project.template(), ProjectTemplate::Scrum);
+    assert_eq!(project.template(), template.0);
 }
 
 async fn assert_admin(world: &ProjectsWorld, username: &str, project: &Project) {

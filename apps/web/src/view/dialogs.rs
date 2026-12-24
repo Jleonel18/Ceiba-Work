@@ -13,6 +13,13 @@ use wasm_bindgen::JsCast;
 
 use super::{FailureNotice, NoticeBox, PlusIcon, Spinner, store};
 
+/// The templates offered, in order (E2-7).
+const TEMPLATES: [ProjectTemplate; 3] = [
+    ProjectTemplate::Scrum,
+    ProjectTemplate::Kanban,
+    ProjectTemplate::BugTracking,
+];
+
 /// The mark of the element that opened the dialog.
 const OPENER: &str = "data-dialog-opener";
 
@@ -199,8 +206,7 @@ pub fn CreateProjectDialog() -> impl IntoView {
             store.create(|dialog| dialog.name_length())
         )
     };
-    let scrum =
-        move || store.create(|dialog| Some(dialog.template())) == Some(ProjectTemplate::Scrum);
+    let template = move || store.create(|dialog| Some(dialog.template()));
     view! {
         <Modal title_id="create-title" help_id="create-help">
             <form class="create" novalidate on:submit=move |ev: ev::SubmitEvent| {
@@ -270,12 +276,27 @@ pub fn CreateProjectDialog() -> impl IntoView {
                             }}
                         </div>
                     </div>
-                    <fieldset class="field">
+                    <fieldset class="field" disabled=sending>
                         <legend class="label">{move || t().template}</legend>
-                        <label class="tpl">
-                            <input type="radio" name="template" checked=scrum/>
-                            <span><b>"Scrum"</b>{move || t().scrum}</span>
-                        </label>
+                        <div class="choices">
+                            {TEMPLATES
+                                .into_iter()
+                                .map(|option| view! {
+                                    <label class="choice">
+                                        <input
+                                            type="radio"
+                                            name="template"
+                                            prop:checked=move || template() == Some(option)
+                                            on:change=move |_| store.send(Msg::CreateTemplateChosen(option))
+                                        />
+                                        <span>
+                                            <b>{move || t().template_name(option)}</b>
+                                            {move || t().template_help(option)}
+                                        </span>
+                                    </label>
+                                })
+                                .collect_view()}
+                        </div>
                     </fieldset>
                     {move || store.create(|dialog| dialog.notice()).map(|notice| match notice {
                         CreateNotice::Failed(failure) => view! { <FailureNotice failure=failure/> },

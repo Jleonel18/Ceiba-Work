@@ -1,4 +1,4 @@
-//! Undoing migrations on SQLite: each one with a script (`0044_attachment`, `0043_ai_provider`, `0042_project_plugin_off`, `0041_issue_dependency`, `0040_ai`, `0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
+//! Undoing migrations on SQLite: each one with a script (`0045_project_template`, `0044_attachment`, `0043_ai_provider`, `0042_project_plugin_off`, `0041_issue_dependency`, `0040_ai`, `0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
 //! `0033_ordered_dates`, `0032_local_account`,
 //! `0031_issue_closed_sprint`,
 //! `0030_issue_sprint`,
@@ -44,8 +44,10 @@ const ISSUE_DEPENDENCY: i64 = 41;
 const PROJECT_PLUGIN_OFF: i64 = 42;
 const AI_PROVIDER: i64 = 43;
 const ATTACHMENT: i64 = 44;
+const PROJECT_TEMPLATE: i64 = 45;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 24] = [
+const UNDOABLE: [i64; 25] = [
+    PROJECT_TEMPLATE,
     ATTACHMENT,
     AI_PROVIDER,
     PROJECT_PLUGIN_OFF,
@@ -264,7 +266,7 @@ async fn upgrading_to_the_ranks_keeps_the_order_by_number() {
         .await
         .unwrap();
     assert_eq!(ranks, ["0000000001i", "0000000002i", "0000000003i"]);
-    assert_eq!(latest(&pool).await, ATTACHMENT);
+    assert_eq!(latest(&pool).await, PROJECT_TEMPLATE);
     pool.close().await;
 }
 
@@ -294,7 +296,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
     // The current release migrates it again: the fields come back empty.
     SqliteStorage::open(&path).await.unwrap().close().await;
     let pool = self::pool(&path).await;
-    assert_eq!(latest(&pool).await, ATTACHMENT);
+    assert_eq!(latest(&pool).await, PROJECT_TEMPLATE);
     let priority: Option<String> = sqlx::query_scalar("SELECT priority FROM issue WHERE id = ?1")
         .bind(ISSUE)
         .fetch_one(&pool)
@@ -319,9 +321,12 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         SqliteStorage::undo_migration(&path, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: ATTACHMENT
+            latest: PROJECT_TEMPLATE
         })
     );
+    SqliteStorage::undo_migration(&path, PROJECT_TEMPLATE)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ATTACHMENT)
         .await
         .unwrap();
@@ -384,6 +389,9 @@ async fn a_migration_applied_with_another_content_is_not_undone() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ceiba.db");
     SqliteStorage::open(&path).await.unwrap().close().await;
+    SqliteStorage::undo_migration(&path, PROJECT_TEMPLATE)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ATTACHMENT)
         .await
         .unwrap();
@@ -469,9 +477,12 @@ async fn nothing_is_undone_while_the_app_has_the_file_open() {
         other => panic!("expected the database in use, got {other:?}"),
     }
     let check = pool(&path).await;
-    assert_eq!(latest(&check).await, ATTACHMENT);
+    assert_eq!(latest(&check).await, PROJECT_TEMPLATE);
     check.close().await;
     app.close().await;
+    SqliteStorage::undo_migration(&path, PROJECT_TEMPLATE)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ATTACHMENT)
         .await
         .unwrap();
@@ -559,6 +570,9 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
         .unwrap();
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, PROJECT_TEMPLATE)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ATTACHMENT)
         .await
         .unwrap();
@@ -712,6 +726,9 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     .await;
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, PROJECT_TEMPLATE)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ATTACHMENT)
         .await
         .unwrap();
@@ -836,7 +853,7 @@ async fn upgrading_to_the_local_account_keeps_the_accounts_and_their_references(
     SqliteStorage::open(&path).await.unwrap().close().await;
 
     let pool = self::pool(&path).await;
-    assert_eq!(latest(&pool).await, ATTACHMENT);
+    assert_eq!(latest(&pool).await, PROJECT_TEMPLATE);
     let owner: String = sqlx::query_scalar(
         "SELECT a.username FROM organization_member m JOIN account a ON a.id = m.account_id
          WHERE m.organization_id = ?1",
@@ -891,6 +908,9 @@ async fn the_local_account_cannot_be_undone() {
         .unwrap();
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, PROJECT_TEMPLATE)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ATTACHMENT)
         .await
         .unwrap();
@@ -1065,6 +1085,9 @@ async fn undoing_the_dependencies_puts_their_history_aside() {
     };
     pool.close().await;
 
+    SqliteStorage::undo_migration(&path, PROJECT_TEMPLATE)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ATTACHMENT)
         .await
         .unwrap();
@@ -1113,6 +1136,9 @@ async fn undoing_the_providers_keeps_only_the_keys_of_claude() {
             .await
             .unwrap();
         before.close().await;
+        SqliteStorage::undo_migration(&path, PROJECT_TEMPLATE)
+            .await
+            .unwrap();
         SqliteStorage::undo_migration(&path, ATTACHMENT)
             .await
             .unwrap();
@@ -1168,6 +1194,9 @@ async fn undoing_the_files_forgets_what_the_bell_told_of_them() {
         .unwrap();
     }
     before.close().await;
+    SqliteStorage::undo_migration(&path, PROJECT_TEMPLATE)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, ATTACHMENT)
         .await
         .unwrap();
@@ -1177,4 +1206,64 @@ async fn undoing_the_files_forgets_what_the_bell_told_of_them() {
         .await
         .unwrap();
     assert_eq!(kept, ["commented"]);
+}
+
+/// The release before E2-7 only knows Scrum: the projects of the other
+/// templates stay, with what refers to them, and it can read them and the
+/// events of their creation. Rebuilding the table, one way and the other,
+/// loses nothing of what refers to it.
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_the_templates_keeps_the_projects() {
+    const PROJECT: &str = "0193a9a0-0000-7000-8000-0000000000c1";
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ceiba.db");
+    SqliteStorage::open(&path).await.unwrap().close().await;
+    let before = pool(&path).await;
+    account_with_membership(&before).await;
+    for statement in [
+        "INSERT INTO project (id, organization_id, key, name, template, code, revision,
+                              members_revision, created_at, updated_at, description)
+         VALUES (?1, ?2, 'SOP', 'Soporte', 'bugs', 'H4NP7WQC3MXE', 3, 2, ?4, ?4, 'Errores')",
+        "INSERT INTO membership (project_id, account_id, role, admission, revision, created_at,
+                                 updated_at)
+         VALUES (?1, ?3, 'admin', 1, 1, ?4, ?4)",
+        "INSERT INTO project_plugin_off (project_id, plugin) VALUES (?1, 'mcp')",
+        "INSERT INTO change_event (id, kind, payload, occurred_at, created_at, updated_at)
+         VALUES (?1, 'ProjectCreated', '{\"template\": \"bugs\", \"key\": \"SOP\"}', ?4, ?4, ?4)",
+    ] {
+        sqlx::query(statement)
+            .bind(PROJECT)
+            .bind(ORGANIZATION)
+            .bind(ANA)
+            .bind(AT)
+            .execute(&before)
+            .await
+            .unwrap();
+    }
+    before.close().await;
+
+    let stored = async || -> String {
+        let pool = pool(&path).await;
+        let stored = sqlx::query_scalar(
+            "SELECT concat_ws(' ', p.key, p.name, p.template, p.code, p.revision,
+                              p.members_revision, p.description, m.role, o.plugin, e.payload)
+             FROM project p JOIN membership m ON m.project_id = p.id
+             JOIN project_plugin_off o ON o.project_id = p.id
+             JOIN change_event e ON e.id = p.id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        stored
+    };
+    SqliteStorage::undo_migration(&path, PROJECT_TEMPLATE)
+        .await
+        .unwrap();
+    let kept = "SOP Soporte scrum H4NP7WQC3MXE 3 2 Errores admin mcp \
+                {\"template\":\"scrum\",\"key\":\"SOP\"}";
+    assert_eq!(stored().await, kept);
+    // And migrating again, with a project in the table to rebuild.
+    SqliteStorage::open(&path).await.unwrap().close().await;
+    assert_eq!(stored().await, kept);
 }

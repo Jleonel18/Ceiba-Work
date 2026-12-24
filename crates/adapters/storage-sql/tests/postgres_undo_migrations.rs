@@ -1,5 +1,5 @@
 //! Undoing migrations on PostgreSQL: each one with a script
-//! (`0044_attachment`, `0043_ai_provider`, `0042_project_plugin_off`, `0041_issue_dependency`, `0040_ai`, `0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
+//! (`0045_project_template`, `0044_attachment`, `0043_ai_provider`, `0042_project_plugin_off`, `0041_issue_dependency`, `0040_ai`, `0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
 //! `0033_ordered_dates`, `0032_local_account`, `0031_issue_closed_sprint`,
 //! `0030_issue_sprint`,
 //! `0029_issue_rank`, `0028_one_active_sprint`, `0027_sprints`,
@@ -46,8 +46,10 @@ const ISSUE_DEPENDENCY: i64 = 41;
 const PROJECT_PLUGIN_OFF: i64 = 42;
 const AI_PROVIDER: i64 = 43;
 const ATTACHMENT: i64 = 44;
+const PROJECT_TEMPLATE: i64 = 45;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 24] = [
+const UNDOABLE: [i64; 25] = [
+    PROJECT_TEMPLATE,
     ATTACHMENT,
     AI_PROVIDER,
     PROJECT_PLUGIN_OFF,
@@ -296,7 +298,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
 
     // The current release migrates it again: the fields come back empty.
     PostgresStorage::connect(&url).await.unwrap().close().await;
-    assert_eq!(latest(&pool).await, ATTACHMENT);
+    assert_eq!(latest(&pool).await, PROJECT_TEMPLATE);
     let priority: Option<String> =
         sqlx::query_scalar("SELECT priority FROM issue WHERE id = $1::uuid")
             .bind(ISSUE)
@@ -326,9 +328,12 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         PostgresStorage::undo_migration(&url, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: ATTACHMENT
+            latest: PROJECT_TEMPLATE
         })
     );
+    PostgresStorage::undo_migration(&url, PROJECT_TEMPLATE)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, ATTACHMENT)
         .await
         .unwrap();
@@ -398,18 +403,21 @@ async fn nothing_is_undone_while_anything_uses_the_database() {
     // Any other connection, not only a server: here, a plain pool, as an
     // older server or a console would have.
     sqlx::query("SELECT 1").execute(&other).await.unwrap();
-    match PostgresStorage::undo_migration(&url, ATTACHMENT).await {
+    match PostgresStorage::undo_migration(&url, PROJECT_TEMPLATE).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     other.close().await;
     // A server connected to the database, as `ceiba-server` connects.
     let server = PostgresStorage::connect(&url).await.unwrap();
-    match PostgresStorage::undo_migration(&url, ATTACHMENT).await {
+    match PostgresStorage::undo_migration(&url, PROJECT_TEMPLATE).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     server.close().await;
+    PostgresStorage::undo_migration(&url, PROJECT_TEMPLATE)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, ATTACHMENT)
         .await
         .unwrap();
@@ -503,6 +511,9 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, PROJECT_TEMPLATE)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, ATTACHMENT)
         .await
         .unwrap();
@@ -630,6 +641,9 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, PROJECT_TEMPLATE)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, ATTACHMENT)
         .await
         .unwrap();
@@ -789,6 +803,9 @@ async fn undoing_the_dependencies_puts_their_history_aside() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, PROJECT_TEMPLATE)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, ATTACHMENT)
         .await
         .unwrap();
@@ -849,6 +866,9 @@ async fn undoing_the_providers_keeps_only_the_keys_of_claude() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, PROJECT_TEMPLATE)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, ATTACHMENT)
         .await
         .unwrap();
@@ -863,5 +883,52 @@ async fn undoing_the_providers_keeps_only_the_keys_of_claude() {
         .unwrap();
     assert_eq!(kept, [("claude".to_owned(), "claude".to_owned())]);
     pool.close().await;
+    drop_database(&url).await;
+}
+
+/// The release before E2-7 only knows Scrum: the projects of the other
+/// templates stay, with what refers to them, and it can read them and the
+/// events of their creation.
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_the_templates_keeps_the_projects() {
+    let Some((pool, url)) = fresh_database("undo_templates").await else {
+        return;
+    };
+    pool.close().await;
+    PostgresStorage::connect(&url).await.unwrap().close().await;
+    let pool = PgPool::connect(&url).await.unwrap();
+    for statement in [
+        "INSERT INTO organization (id, name, team_code, created_at, updated_at)
+         VALUES ('0193a9a0-0000-7000-8000-0000000000b1', 'Ceiba', 'K7QM2XRD9TFA', now(), now())",
+        "INSERT INTO project (id, organization_id, key, name, template, code, revision,
+                              members_revision, created_at, updated_at)
+         VALUES ('0193a9a0-0000-7000-8000-0000000000c1', '0193a9a0-0000-7000-8000-0000000000b1',
+                 'SOP', 'Soporte', 'bugs', 'H4NP7WQC3MXE', 1, 1, now(), now())",
+        "INSERT INTO project_plugin_off (project_id, plugin)
+         VALUES ('0193a9a0-0000-7000-8000-0000000000c1', 'mcp')",
+        "INSERT INTO change_event (id, kind, payload, occurred_at, created_at, updated_at)
+         VALUES ('0193a9a0-0000-7000-8000-0000000000e1', 'ProjectCreated',
+                 '{\"template\": \"bugs\", \"key\": \"SOP\"}', now(), now(), now())",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    pool.close().await;
+
+    PostgresStorage::undo_migration(&url, PROJECT_TEMPLATE)
+        .await
+        .unwrap();
+    let pool = PgPool::connect(&url).await.unwrap();
+    let kept: (String, String, String, String) = sqlx::query_as(
+        "SELECT p.template, o.plugin, e.payload ->> 'template', e.payload ->> 'key'
+         FROM project p JOIN project_plugin_off o ON o.project_id = p.id
+         CROSS JOIN change_event e",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let kept = [kept.0, kept.1, kept.2, kept.3];
+    assert_eq!(kept, ["scrum", "mcp", "scrum", "SOP"]);
+    pool.close().await;
+    PostgresStorage::connect(&url).await.unwrap().close().await;
     drop_database(&url).await;
 }

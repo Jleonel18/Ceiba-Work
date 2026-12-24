@@ -239,6 +239,8 @@ pub struct FakeServer {
     pub lost: RefCell<Vec<Call>>,
     /// The language the last request to create a project carried (D37).
     pub created_in: RefCell<Option<Language>>,
+    /// The template of the last project created (E2-7).
+    pub created_from: RefCell<Option<ProjectTemplate>>,
     /// Every issue asked to be created, refused or not (E4-1).
     pub issue_requests: RefCell<Vec<NewIssue>>,
     /// Every edit of an issue asked for, refused or not (E4-2).
@@ -1299,6 +1301,7 @@ impl Gateway for FakeServer {
             return Err(Self::code("project_key_taken"));
         }
         *self.created_in.borrow_mut() = Some(project.language);
+        *self.created_from.borrow_mut() = Some(project.template);
         // Its board, in the language it was created in (D37).
         let id = self.add_project_in(&name, &key, project.name.trim(), project.language);
         self.with_project_id(&id, |created| {

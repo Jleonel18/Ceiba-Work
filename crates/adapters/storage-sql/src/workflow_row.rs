@@ -47,6 +47,8 @@ fn board_mode_from_text(text: &str) -> Result<BoardMode, StorageError> {
 pub(crate) fn workflow_template_to_text(template: WorkflowTemplate) -> &'static str {
     match template {
         WorkflowTemplate::Scrum => "scrum",
+        WorkflowTemplate::Kanban => "kanban",
+        WorkflowTemplate::BugTracking => "bugs",
     }
 }
 

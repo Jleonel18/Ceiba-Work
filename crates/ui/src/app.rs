@@ -26,8 +26,8 @@ use crate::gateway::{
     NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember,
     OrganizationPlugins, Placement, PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit,
     ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectSummary,
-    RequestId, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId,
-    Workflow, WorkflowChange, WorkspaceUse,
+    ProjectTemplate, RequestId, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit,
+    StatusGroup, StatusId, Workflow, WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -397,6 +397,7 @@ pub enum Msg {
     CreatePressed,
     CreateNameChanged(String),
     CreateKeyChanged(String),
+    CreateTemplateChosen(ProjectTemplate),
     CreateSubmitted,
 
     /// Cancel, the close button or Escape on a dialog.
@@ -1459,6 +1460,15 @@ impl App {
                     dialog.key = key.to_uppercase();
                     dialog.key_touched = true;
                     dialog.key_error = None;
+                }
+                Vec::new()
+            }
+            Msg::CreateTemplateChosen(template) => {
+                // What is on its way was sent with the one chosen then.
+                if let Some(dialog) = self.create_dialog_mut()
+                    && !dialog.is_sending()
+                {
+                    dialog.template = template;
                 }
                 Vec::new()
             }

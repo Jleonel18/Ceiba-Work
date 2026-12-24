@@ -367,7 +367,7 @@ pub(crate) fn project_member_not_found() -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "project_member_not_found")
 }
 
-/// A template the server does not have (only Scrum in the MVP, D23).
+/// A template the server does not have (D83).
 pub(crate) fn template_not_available() -> ApiError {
     unprocessable("template_not_available")
 }

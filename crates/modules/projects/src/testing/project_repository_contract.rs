@@ -67,13 +67,24 @@ const FIRST: u32 = 1;
 
 /// A project created by `creator`, admin within its first admission.
 fn creation(organization: OrganizationId, creator: AccountId, key: &str, name: &str) -> Creation {
+    creation_from(organization, creator, key, name, ProjectTemplate::Scrum)
+}
+
+/// The same, from `template` (E2-7).
+fn creation_from(
+    organization: OrganizationId,
+    creator: AccountId,
+    key: &str,
+    name: &str,
+    template: ProjectTemplate,
+) -> Creation {
     let (project, admin, event) = Project::create(
         ProjectId::new(new_id()),
         new_id(),
         organization,
         ProjectKey::new(key).unwrap(),
         ProjectName::new(name).unwrap(),
-        ProjectTemplate::Scrum,
+        template,
         Language::Spanish,
         new_code(),
         creator,
@@ -169,6 +180,16 @@ pub async fn a_new_project_is_read_back_with_its_admin<R: ProjectRepository>(
     assert_eq!(project.name().as_str(), "Aplicación móvil");
     assert_eq!(project.template(), ProjectTemplate::Scrum);
     assert_eq!(project.created_at(), now());
+    // From the other templates too (E2-7).
+    for (key, template) in [
+        ("KAN", ProjectTemplate::Kanban),
+        ("BUG", ProjectTemplate::BugTracking),
+    ] {
+        let other = creation_from(organization, creator, key, "Soporte", template);
+        assert_eq!(save(repository, &other).await, CreateProjectOutcome::Saved);
+        let stored = repository.find_by_id(other.project.id()).await.unwrap();
+        assert_eq!(stored, Some(other.project));
+    }
 
     let membership = repository
         .find_membership(project.id(), creator)

@@ -85,6 +85,7 @@ async fn create_project(
     world: &mut WorkflowWorld,
     username: &str,
     key: &str,
+    template: WorkflowTemplate,
     language: Option<Language>,
 ) {
     let creator = account(world, username);
@@ -94,7 +95,7 @@ async fn create_project(
     let notice = ProjectCreatedNotice {
         project,
         organization: world.organization,
-        template: WorkflowTemplate::Scrum,
+        template,
         language,
         creator,
     };
@@ -163,21 +164,32 @@ fn event_by(world: &WorkflowWorld, name: &str, key: &str, username: &str) -> Wor
 // The project and its members
 
 #[given(
-    regex = r#"^que "([^"]+)" creó el proyecto "([^"]+)" con la plantilla Scrum en (español|inglés)$"#
+    regex = r#"^que "([^"]+)" creó el proyecto "([^"]+)" con la plantilla (Scrum|Kanban|seguimiento de errores) en (español|inglés)$"#
 )]
-async fn created(world: &mut WorkflowWorld, username: String, key: String, language: String) {
+async fn created(
+    world: &mut WorkflowWorld,
+    username: String,
+    key: String,
+    template: String,
+    language: String,
+) {
+    let template = match template.as_str() {
+        "Scrum" => WorkflowTemplate::Scrum,
+        "Kanban" => WorkflowTemplate::Kanban,
+        _ => WorkflowTemplate::BugTracking,
+    };
     let language = match language.as_str() {
         "español" => Language::Spanish,
         _ => Language::English,
     };
-    create_project(world, &username, &key, Some(language)).await;
+    create_project(world, &username, &key, template, Some(language)).await;
 }
 
 #[given(
     expr = "que {string} creó el proyecto {string} con la plantilla Scrum antes de que se guardara el idioma"
 )]
 async fn created_without_language(world: &mut WorkflowWorld, username: String, key: String) {
-    create_project(world, &username, &key, None).await;
+    create_project(world, &username, &key, WorkflowTemplate::Scrum, None).await;
 }
 
 #[given(regex = r#"^que "([^"]+)" es (admin|miembro|solo lectura) del proyecto "([^"]+)"$"#)]

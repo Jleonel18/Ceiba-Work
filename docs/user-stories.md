@@ -41,6 +41,8 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S13 · What an issue holds**: E4-6 (done, D82): files attached to an issue, with a preview of the images.
 
+**S14 · Starting with what the work needs**: E2-7 (done, D83): the Kanban and bug tracking templates, besides Scrum.
+
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
 ## Core
@@ -72,7 +74,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | E2-4 | S9           | As a **project admin**, I want to change the project's name, key and description, and have the old keys keep working as aliases.                                                           | ✅   |
 | E2-5 | —            | As an **organization member**, I want to upload to it a project I had in local mode and become its admin.                                                                                  |      |
 | E2-6 | —            | As a **project admin**, I want to decide the project's rules: parallel sprints, what happens to subtasks when an issue is deleted, and whether a version can be released with open issues. |      |
-| E2-7 | —            | As an **organization member**, I want to create a project from the Kanban and bug tracking templates, besides Scrum, to start with the statuses that work needs. |      |
+| E2-7 | S14          | As an **organization member**, I want to create a project from the Kanban and bug tracking templates, besides Scrum, to start with the statuses that work needs. | ✅   |
 
 ### E3 · Members and permissions
 

@@ -138,6 +138,8 @@ where
             organization: OrganizationId::new(organization_id.as_id()),
             template: match template {
                 ProjectTemplate::Scrum => WorkflowTemplate::Scrum,
+                ProjectTemplate::Kanban => WorkflowTemplate::Kanban,
+                ProjectTemplate::BugTracking => WorkflowTemplate::BugTracking,
             },
             language: Some(*language),
             creator: AccountId::new(account_id.as_id()),

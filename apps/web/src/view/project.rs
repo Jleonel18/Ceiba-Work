@@ -5,7 +5,7 @@
 //! with its code for the admin (E3-5), as approved in
 //! `docs/mockups/proyecto-miembros.html` (D36).
 
-use ceiba_ui::gateway::{AccountId, ProjectRole, ProjectTemplate};
+use ceiba_ui::gateway::{AccountId, ProjectRole};
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::organization::CopyTarget;
 use ceiba_ui::screens::project::{
@@ -184,9 +184,7 @@ fn ProjectHead() -> impl IntoView {
     let template = move || {
         project()
             .and_then(|project| project.template)
-            .map(|template| match template {
-                ProjectTemplate::Scrum => "Scrum",
-            })
+            .map(|template| t().template_name(template))
     };
     let tab = move || store.project(|page| Some(page.tab()));
     let github = Memo::new(move |_| store.project(|page| page.shows_github()));

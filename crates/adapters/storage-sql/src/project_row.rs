@@ -13,12 +13,16 @@ use crate::error::project_storage_error;
 pub(crate) fn template_to_text(template: ProjectTemplate) -> &'static str {
     match template {
         ProjectTemplate::Scrum => "scrum",
+        ProjectTemplate::Kanban => "kanban",
+        ProjectTemplate::BugTracking => "bugs",
     }
 }
 
-fn template_from_text(text: &str) -> Result<ProjectTemplate, StorageError> {
+pub(crate) fn template_from_text(text: &str) -> Result<ProjectTemplate, StorageError> {
     match text {
         "scrum" => Ok(ProjectTemplate::Scrum),
+        "kanban" => Ok(ProjectTemplate::Kanban),
+        "bugs" => Ok(ProjectTemplate::BugTracking),
         other => Err(project_storage_error(format!(
             "unknown project template {other:?}"
         ))),
