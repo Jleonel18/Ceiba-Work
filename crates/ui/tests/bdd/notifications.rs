@@ -100,6 +100,7 @@ fn shows(world: &mut UiWorld, expected: String, unread: usize) {
                 NotificationReason::Assigned => "asignó",
                 NotificationReason::Mentioned => "mencionó",
                 NotificationReason::Commented => "comentó",
+                NotificationReason::Attached => "adjuntó",
                 NotificationReason::StatusChanged(_) => "cambió",
             };
             format!("{} {did} {}", shown.actor, shown.issue_key)

@@ -55,6 +55,7 @@ pub struct BellTexts {
     pub assigned: &'static str,
     pub mentioned: &'static str,
     pub commented: &'static str,
+    pub attached: &'static str,
     /// Around the name of the status.
     pub status_changed: Around,
 }
@@ -667,6 +668,32 @@ pub struct Texts {
     pub timeline: TimelineTexts,
 }
 
+/// The files of an issue (E4-6, D82).
+#[derive(Debug)]
+pub struct AttachmentTexts {
+    pub title: &'static str,
+    pub loading: &'static str,
+    pub empty: &'static str,
+    pub limits: &'static str,
+    pub attach: &'static str,
+    pub attaching: &'static str,
+    pub download: &'static str,
+    pub remove: &'static str,
+    pub confirm: &'static str,
+    pub remove_confirmed: &'static str,
+    pub keep: &'static str,
+    pub preview_of: &'static str,
+    pub load_failed: Notice,
+    pub too_large: Notice,
+    pub file_empty: Notice,
+    pub name_invalid: Notice,
+    pub name_too_long: Notice,
+    pub too_many: Notice,
+    pub unreadable: Notice,
+    pub unreachable: Notice,
+    pub removal_unreachable: Notice,
+}
+
 /// The words of the board of a project (E5-1, D39).
 #[derive(Debug)]
 pub struct BoardTexts {
@@ -815,6 +842,7 @@ pub struct BoardTexts {
     pub loading: &'static str,
     pub adding: &'static str,
     pub saving: &'static str,
+    pub attachments: AttachmentTexts,
     // The comments of the issue (E4-4, D49).
     pub comments: &'static str,
     pub comments_loading: &'static str,
@@ -851,6 +879,9 @@ pub struct BoardTexts {
     pub history_transitioned: &'static str,
     pub history_transition_to: &'static str,
     pub history_commented: &'static str,
+    // Before the name of the file (E4-6).
+    pub history_attached: &'static str,
+    pub history_detached: &'static str,
     pub history_empty: &'static str,
     pub history_unknown_parent: &'static str,
     /// The sprint of an issue (E6-2, D55).
@@ -1204,6 +1235,7 @@ static SPANISH: Texts = Texts {
         assigned: "te asignó una tarea",
         mentioned: "te mencionó",
         commented: "comentó",
+        attached: "adjuntó un archivo",
         status_changed: ("la pasó a «", "»"),
     },
     plugins: PluginTexts {
@@ -2149,6 +2181,56 @@ static SPANISH: Texts = Texts {
         loading: "Cargando el tablero…",
         adding: "Añadiendo…",
         saving: "Guardando…",
+        attachments: AttachmentTexts {
+            title: "Adjuntos",
+            loading: "Cargando los archivos…",
+            empty: "Todavía no hay archivos.",
+            limits: "Hasta 10 MB por archivo y 20 por tarea.",
+            attach: "Adjuntar un archivo",
+            attaching: "Adjuntando…",
+            download: "Descargar",
+            remove: "Quitar",
+            confirm: "Se elimina para siempre y nadie podrá descargarlo.",
+            remove_confirmed: "Quitar el archivo",
+            keep: "Conservarlo",
+            preview_of: "Vista previa de ",
+            load_failed: Notice {
+                title: "No pudimos cargar los archivos.",
+                detail: "Revisa tu conexión y vuelve a intentarlo.",
+            },
+            too_large: Notice {
+                title: "El archivo pesa demasiado.",
+                detail: "Cada archivo puede tener hasta 10 MB.",
+            },
+            file_empty: Notice {
+                title: "El archivo está vacío.",
+                detail: "Elige uno que tenga contenido.",
+            },
+            name_invalid: Notice {
+                title: "El nombre del archivo no sirve.",
+                detail: "Cámbialo por uno sin barras ni caracteres invisibles y vuelve a elegirlo.",
+            },
+            name_too_long: Notice {
+                title: "El nombre del archivo es demasiado largo.",
+                detail: "Cámbialo por uno de hasta 255 caracteres y vuelve a elegirlo.",
+            },
+            too_many: Notice {
+                title: "La tarea ya tiene 20 archivos.",
+                detail: "Quita alguno que no haga falta para adjuntar otro.",
+            },
+            unreadable: Notice {
+                title: "No pudimos leer el archivo.",
+                detail: "Comprueba que sigue en su sitio y que puedes abrirlo.",
+            },
+            unreachable: Notice {
+                title: "No sabemos si se adjuntó el archivo.",
+                detail: "Revisa la lista antes de volver a elegirlo: el servidor pudo haberlo guardado.",
+            },
+            removal_unreachable: Notice {
+                title: "No sabemos si se quitó el archivo.",
+                detail: "Si sigue en la lista, vuelve a intentarlo.",
+            },
+        },
         comments: "Comentarios",
         comments_loading: "Cargando comentarios…",
         no_comments: "Todavía no hay comentarios.",
@@ -2200,6 +2282,8 @@ static SPANISH: Texts = Texts {
         history_transitioned: "movió la tarea de",
         history_transition_to: "a",
         history_commented: "comentó",
+        history_attached: "adjuntó",
+        history_detached: "quitó el archivo",
         history_empty: "(vacío)",
         history_unknown_parent: "una tarea que ya no se ve",
         sprint: "Sprint",
@@ -2423,6 +2507,7 @@ static ENGLISH: Texts = Texts {
         assigned: "assigned you an issue",
         mentioned: "mentioned you",
         commented: "commented",
+        attached: "attached a file",
         status_changed: ("moved it to “", "”"),
     },
     plugins: PluginTexts {
@@ -3368,6 +3453,56 @@ static ENGLISH: Texts = Texts {
         loading: "Loading the board…",
         adding: "Adding…",
         saving: "Saving…",
+        attachments: AttachmentTexts {
+            title: "Attachments",
+            loading: "Loading the files…",
+            empty: "No files yet.",
+            limits: "Up to 10 MB per file and 20 per issue.",
+            attach: "Attach a file",
+            attaching: "Attaching…",
+            download: "Download",
+            remove: "Remove",
+            confirm: "It is deleted for good and nobody will be able to download it.",
+            remove_confirmed: "Remove the file",
+            keep: "Keep it",
+            preview_of: "Preview of ",
+            load_failed: Notice {
+                title: "We couldn't load the files.",
+                detail: "Check your connection and try again.",
+            },
+            too_large: Notice {
+                title: "The file is too large.",
+                detail: "Each file can be up to 10 MB.",
+            },
+            file_empty: Notice {
+                title: "The file is empty.",
+                detail: "Choose one that has content.",
+            },
+            name_invalid: Notice {
+                title: "The name of the file can't be used.",
+                detail: "Rename it without slashes or invisible characters and choose it again.",
+            },
+            name_too_long: Notice {
+                title: "The name of the file is too long.",
+                detail: "Rename it to 255 characters or less and choose it again.",
+            },
+            too_many: Notice {
+                title: "The issue already has 20 files.",
+                detail: "Remove one you don't need to attach another.",
+            },
+            unreadable: Notice {
+                title: "We couldn't read the file.",
+                detail: "Check that it is still there and that you can open it.",
+            },
+            unreachable: Notice {
+                title: "We don't know whether the file was attached.",
+                detail: "Check the list before choosing it again: the server may have saved it.",
+            },
+            removal_unreachable: Notice {
+                title: "We don't know whether the file was removed.",
+                detail: "If it is still in the list, try again.",
+            },
+        },
         comments: "Comments",
         comments_loading: "Loading comments…",
         no_comments: "No comments yet.",
@@ -3419,6 +3554,8 @@ static ENGLISH: Texts = Texts {
         history_transitioned: "moved the issue from",
         history_transition_to: "to",
         history_commented: "commented",
+        history_attached: "attached",
+        history_detached: "removed the file",
         history_empty: "(empty)",
         history_unknown_parent: "an issue no longer shown",
         sprint: "Sprint",

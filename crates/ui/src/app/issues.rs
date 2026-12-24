@@ -452,6 +452,7 @@ impl App {
             commands.extend(self.load_project_members());
         }
         commands.extend(self.load_issue_comments());
+        commands.extend(self.load_attachments());
         commands.extend(self.load_issue_watchers());
         commands.extend(self.load_issue_github());
         commands
@@ -463,6 +464,9 @@ impl App {
             && !board.panel.as_ref().is_some_and(|panel| {
                 panel.is_deleting()
                     || panel.is_sending_comment()
+                    // A file on its way, or one being removed (E4-6).
+                    || panel.is_attaching()
+                    || panel.is_removing_attachment()
                     // A watch change on its way: its answer re-reads the
                     // watchers of this panel (D50).
                     || panel.is_saving_watch()

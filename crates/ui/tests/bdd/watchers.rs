@@ -345,6 +345,7 @@ fn has_history(world: &mut UiWorld, key: String, step: &Step) {
                 from_status_name: from,
                 to_status_name: to,
                 comment_id: (kind == IssueHistoryKind::Commented).then(|| world.server.new_id()),
+                file_name: None,
             },
         ));
     }
@@ -455,6 +456,7 @@ fn has_many_history_entries(world: &mut UiWorld, key: String, count: usize) {
                 from_status_name: None,
                 to_status_name: None,
                 comment_id: Some(world.server.new_id()),
+                file_name: None,
             },
         ));
     }
@@ -557,6 +559,9 @@ fn history_sentence(world: &UiWorld, entry: &IssueHistoryEntry) -> String {
             entry.to_status_name.as_deref().unwrap_or_default()
         ),
         IssueHistoryKind::Commented => format!("{actor} comentó"),
+        IssueHistoryKind::Attached | IssueHistoryKind::Detached => {
+            unreachable!("no scenario of the history has files")
+        }
     }
 }
 

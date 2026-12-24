@@ -5,6 +5,8 @@
 //! never imports a domain module: it works with the data below and with the
 //! stable error codes of the API, whose words it writes itself (E13-5).
 
+use std::sync::Arc;
+
 use crate::language::Language;
 
 /// Identifier of an organization, as the API gives it. Opaque here.
@@ -249,6 +251,8 @@ pub enum NotificationReason {
     Assigned,
     Mentioned,
     Commented,
+    /// Someone attached a file (E4-6, D82).
+    Attached,
     /// The name of the status the issue went to.
     StatusChanged(String),
 }
@@ -701,6 +705,48 @@ pub struct IssueComment {
     pub body: String,
 }
 
+/// The most a file may weigh, as the server says (E4-6, D82): what does not
+/// fit is refused without reading or sending it.
+pub const MAX_ATTACHMENT_BYTES: u64 = 10 * 1024 * 1024;
+
+/// A file of an issue (E4-6, D82), without its content: the interface asks
+/// for it by its address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueAttachment {
+    pub id: String,
+    pub uploader: AccountId,
+    pub file_name: String,
+    /// It has a preview: the server recognised its content as an image.
+    pub image: bool,
+    /// In bytes.
+    pub size: u64,
+}
+
+/// The content of a file to attach (E4-6): cheap to copy, and only its
+/// size is written when debugging.
+#[derive(Clone, PartialEq, Eq)]
+pub struct FileContent(Arc<[u8]>);
+
+impl FileContent {
+    pub fn new(content: &[u8]) -> Self {
+        Self(content.into())
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    pub fn size(&self) -> u64 {
+        u64::try_from(self.0.len()).unwrap_or(u64::MAX)
+    }
+}
+
+impl std::fmt::Debug for FileContent {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "FileContent({} bytes)", self.0.len())
+    }
+}
+
 /// A person watching an issue (E4-7, D50).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueWatcher {
@@ -715,6 +761,10 @@ pub enum IssueHistoryKind {
     FieldChanged,
     Transitioned,
     Commented,
+    /// A file was attached (E4-6, D82).
+    Attached,
+    /// A file was removed (E4-6, D82).
+    Detached,
 }
 
 /// An issue-history entry as the API gives it to the panel (E4-7, D50).
@@ -732,6 +782,8 @@ pub struct IssueHistoryEntry {
     pub from_status_name: Option<String>,
     pub to_status_name: Option<String>,
     pub comment_id: Option<String>,
+    /// The file attached or removed (E4-6).
+    pub file_name: Option<String>,
 }
 
 /// One page of an issue's history (D50): its entries, and the `after` of
@@ -1389,6 +1441,36 @@ pub trait Gateway {
         issue: &IssueId,
         body: &str,
     ) -> Result<IssueComment, GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/issues/{issue}/attachments`
+    /// (E4-6, D82): the files of the issue, from the oldest to the newest.
+    async fn list_attachments(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+    ) -> Result<Vec<IssueAttachment>, GatewayError>;
+
+    /// `POST /organizations/{org}/projects/{project}/issues/{issue}/attachments`
+    /// (E4-6, D82): the body is the file as it is.
+    async fn attach_file(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        name: &str,
+        content: &FileContent,
+    ) -> Result<IssueAttachment, GatewayError>;
+
+    /// `DELETE /organizations/{org}/projects/{project}/issues/{issue}/attachments/{attachment}`
+    /// (E4-6, D82).
+    async fn remove_attachment(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issue: &IssueId,
+        attachment: &str,
+    ) -> Result<(), GatewayError>;
 
     /// `GET /organizations/{org}/projects/{project}/github` (E12-1).
     async fn project_github(

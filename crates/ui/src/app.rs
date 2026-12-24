@@ -3,6 +3,7 @@
 mod account;
 mod ai;
 mod assistant;
+mod attachments;
 mod bell;
 mod board;
 mod details;
@@ -19,19 +20,19 @@ mod timeline;
 
 use crate::gateway::{
     AccessLevel, AccessTokens, AccountId, AiReply, AiTurn, BoardIssue, EmailSettings, Failure,
-    GatewayError, GitHubRepository, IssueComment, IssueEdit, IssueGitHub, IssueHistoryPage,
-    IssueId, IssueType, IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken,
-    NewAccount, NewIssue, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification,
-    OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins, Placement,
-    PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId,
-    ProjectMembership, ProjectPlugin, ProjectRole, ProjectSummary, RequestId, ServerInfo,
-    SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId, Workflow, WorkflowChange,
-    WorkspaceUse,
+    FileContent, GatewayError, GitHubRepository, IssueAttachment, IssueComment, IssueEdit,
+    IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode, Me, Mode,
+    MyOrganization, NewAccessToken, NewAccount, NewIssue, NewOrganization, NewProject, NewSprint,
+    NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember,
+    OrganizationPlugins, Placement, PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit,
+    ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectSummary,
+    RequestId, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId,
+    Workflow, WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
 use crate::screens::bell::Bell;
-use crate::screens::board::{BoardScope, IssuePanelTab};
+use crate::screens::board::{BoardScope, IssueAttachmentNotice, IssuePanelTab};
 use crate::screens::create::{CreateDialog, CreateNotice, KeyError, NameError, suggest_key};
 use crate::screens::entry::{EntryField, EntryForm, EntryKind, EntryNotice};
 use crate::screens::join::{JoinDialog, JoinNotice};
@@ -311,6 +312,16 @@ pub enum Msg {
     IssueCommentTyped(String),
     IssueCommentSubmitted,
     RetryCommentsPressed,
+    /// A file chosen and read, for the issue whose panel was open when it
+    /// was chosen (E4-6, D82).
+    AttachmentChosen(IssueId, String, FileContent),
+    /// A chosen file that will not be sent.
+    AttachmentRefused(IssueId, IssueAttachmentNotice),
+    RetryAttachmentsPressed,
+    /// «Quitar» in a file, still to be confirmed.
+    AttachmentRemovePressed(String),
+    AttachmentRemoveCancelled,
+    AttachmentRemoveConfirmed,
     /// Watch preferences and the history of the open issue (E4-7, D50).
     IssueWatchToggled,
     RetryWatchersPressed,
@@ -456,6 +467,9 @@ pub enum Msg {
     IssueDeleted(Ticket, Result<(), GatewayError>),
     IssueCommentsLoaded(Ticket, Result<Vec<IssueComment>, GatewayError>),
     IssueCommentAdded(Ticket, Result<IssueComment, GatewayError>),
+    AttachmentsLoaded(Ticket, Result<Vec<IssueAttachment>, GatewayError>),
+    FileAttached(Ticket, Result<IssueAttachment, GatewayError>),
+    AttachmentRemoved(Ticket, Result<(), GatewayError>),
     GitHubLoaded(Ticket, Result<ProjectGitHub, GatewayError>),
     RepositoryConnected(Ticket, Result<GitHubRepository, GatewayError>),
     RepositoryDisconnected(Ticket, Result<(), GatewayError>),
@@ -636,6 +650,17 @@ pub enum Command {
     LoadIssueComments(Ticket, OrganizationId, ProjectId, IssueId),
     /// Writes a comment of an issue (E4-4, D49).
     AddIssueComment(Ticket, OrganizationId, ProjectId, IssueId, String),
+    /// Reads the files of an issue, without their content (E4-6, D82).
+    LoadAttachments(Ticket, OrganizationId, ProjectId, IssueId),
+    AttachFile {
+        ticket: Ticket,
+        organization: OrganizationId,
+        project: ProjectId,
+        issue: IssueId,
+        name: String,
+        content: FileContent,
+    },
+    RemoveAttachment(Ticket, OrganizationId, ProjectId, IssueId, String),
     LoadGitHub(Ticket, OrganizationId, ProjectId),
     ConnectRepository {
         ticket: Ticket,
@@ -1254,6 +1279,15 @@ impl App {
             Msg::RetryCommentsPressed => self.load_issue_comments(),
             Msg::IssueCommentsLoaded(ticket, answer) => self.issue_comments_loaded(ticket, answer),
             Msg::IssueCommentAdded(ticket, answer) => self.issue_comment_added(ticket, answer),
+            Msg::AttachmentChosen(issue, name, content) => self.attach_file(&issue, name, content),
+            Msg::AttachmentRefused(issue, notice) => self.refuse_attachment(&issue, notice),
+            Msg::RetryAttachmentsPressed => self.load_attachments(),
+            Msg::AttachmentRemovePressed(id) => self.ask_to_remove_attachment(id),
+            Msg::AttachmentRemoveCancelled => self.keep_attachment(),
+            Msg::AttachmentRemoveConfirmed => self.remove_attachment(),
+            Msg::AttachmentsLoaded(ticket, answer) => self.attachments_loaded(ticket, answer),
+            Msg::FileAttached(ticket, answer) => self.file_attached(ticket, answer),
+            Msg::AttachmentRemoved(ticket, answer) => self.attachment_removed(ticket, answer),
             Msg::IssueWatchToggled => self.toggle_issue_watch(),
             Msg::RepositoryNameTyped(name) => self.repository_name_typed(name),
             Msg::RepositoryTokenTyped(token) => self.repository_token_typed(token),
