@@ -159,8 +159,8 @@ async function quiet(page) {
   await small.screenshot({ path: `${OUT}/notes-phone.png` });
   await sheet.getByRole('button', { name: 'Copy as Markdown' }).click();
   await sheet.getByText("It couldn't be copied.").waitFor();
-  check(await sheet.getByText("It couldn't be copied.").isVisible(), 'phone: a refused copy is said');
-  await sheet.getByText("It couldn't be copied.").scrollIntoViewIfNeeded();
+  const said = await sheet.getByText("It couldn't be copied.").boundingBox();
+  check(said && said.y >= 0 && said.y + said.height <= 844, 'phone: a refused copy is said in sight, without scrolling');
   await small.screenshot({ path: `${OUT}/notes-phone-refused.png` });
 
   check(errors.length === 0, `no page errors (${errors.join(' | ')})`);

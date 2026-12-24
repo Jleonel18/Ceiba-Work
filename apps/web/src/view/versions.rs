@@ -477,11 +477,11 @@ fn NotesDialog() -> impl IntoView {
                     </div>
                     <div class="dlg-body notes">
                         {content}
+                    </div>
+                    <div class="dlg-foot">
                         {move || (copied() == Some(false)).then(|| view! {
                             <NoticeBox notice=move || t().versions.notes_not_copied dot="dot signal"/>
                         })}
-                    </div>
-                    <div class="dlg-foot">
                         <span class="sr-only" role="status">
                             {move || (copied() == Some(true)).then(|| t().versions.notes_copied)}
                         </span>

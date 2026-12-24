@@ -859,6 +859,7 @@ h1 {
 .notes-dialog .dlg-foot {
   position: sticky;
   bottom: 0;
+  flex-wrap: wrap;
 }
 .notes-name {
   font-size: 20px;
