@@ -197,10 +197,14 @@ erDiagram
   }
   VERSION {
     uuid id PK
+    uuid organization_id
     uuid project_id FK
-    string name
+    string name "unique in the project"
+    text description "optional"
+    date release_date "expected, optional"
     string state
-    date release_date
+    int revision "concurrency"
+    datetime released_at "optional"
   }
   SAVED_FILTER {
     uuid id PK
@@ -440,6 +444,7 @@ Notes:
 - `SPRINT` (table `sprint`, migration `0027_sprints`, E6-1, D52) stores `id`, `organization_id`, `project_id`, name, optional goal, optional civil dates, state and revision; `created_at` and `updated_at` follow the UTC convention of all tables. The organization and project identifiers have no foreign keys across modules. The index `(project_id, created_at, id)` serves the list order. SQLite uses `TEXT` in a `STRICT` table; PostgreSQL uses `uuid`, `text`, `date`, `bigint` and `timestamptz`. The mutation and its `SprintCreated`, `SprintEdited` or `SprintStarted` event are saved in the same transaction; the goal is not copied into the event. The `0028_one_active_sprint` migration (E6-2 part 1, D53) adds the partial unique index `sprint_one_active_per_project` on `sprint(project_id)` when `state = 'active'`, so that there is at most one active sprint per project. Its rollback drops that index; the rollback of `0027_sprints` drops the table and its index.
 - `ISSUE.sprint_id` (migration `0030_issue_sprint`, E6-2, D55) is the sprint of a story, a task or a bug, with no foreign key to `SPRINT`, which belongs to `planning`; empty means the backlog. A subtask has no sprint of its own: it is in its parent's. The index `issue_sprint (project_id, sprint_id)` serves the active sprint's board and closing a sprint. The rollback removes the index and the column.
 - `ISSUE_CLOSED_SPRINT` (table `issue_closed_sprint`, migration `0031_issue_closed_sprint`, E6-3, D56) is the copy that `issues` keeps of closed sprints: `sprint_id` (primary key), `project_id` and `closed_at`, with no foreign keys to `planning`. It is inserted by the `issues.sprint-closed` reaction in the same transaction that moves the sprint's unfinished issues, and an edit that would put an issue into a sprint in this table is not saved; if the destination for the unfinished work is already in it, the unfinished work goes to the backlog. Its rollback removes the table and keeps the subscriber's deliveries.
+- `VERSION` (table `version`, migration `0046_versions`, E7-1, D84) stores `id`, `organization_id`, `project_id`, name, optional description, optional expected date, state (`unreleased` or `released`), revision, `released_at` and the timestamps. `name_key`, the name in lowercase, is unique with `project_id` (index `version_name_per_project`). It has no foreign keys across modules, and each change is saved with its event. `ISSUE.version_id` is the version of an issue, without a foreign key, with the index `issue_version (project_id, version_id)`. `ISSUE_RELEASED_VERSION` (`version_id` as primary key, `project_id` and `released_at`) is the copy that `issues` keeps of the released versions, as `ISSUE_CLOSED_SPRINT` is of the closed sprints. The rollback removes all three and puts aside the entries of the history about the version.
 - `ACCOUNT.email` is unique and stored in lowercase. Accounts created before it was mandatory have it empty (`NULL`), which does not clash with the unique index (D8).
 - In `SESSION`, `created_at` is the moment the session started. The server deletes a session 90 days after it was closed or expired (D67).
 - `PASSWORD_RESET` stores the one-time codes for resetting a password (E1-6): only the hash of the code, who generated it and the account's credential version at that moment. `created_at` is when it was generated; once used (`used_at`), the row does not change again. The server deletes it 90 days after it was used or expired (D67).

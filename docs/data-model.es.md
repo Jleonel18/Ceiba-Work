@@ -197,10 +197,14 @@ erDiagram
   }
   VERSION {
     uuid id PK
+    uuid organization_id
     uuid project_id FK
-    string name
+    string name "único en el proyecto"
+    text description "opcional"
+    date release_date "prevista, opcional"
     string state
-    date release_date
+    int revision "concurrencia"
+    datetime released_at "opcional"
   }
   SAVED_FILTER {
     uuid id PK
@@ -440,6 +444,7 @@ Notas:
 - `SPRINT` (tabla `sprint`, migración `0027_sprints`, E6-1, D52) guarda `id`, `organization_id`, `project_id`, nombre, objetivo opcional, fechas civiles opcionales, estado y revisión; `created_at` y `updated_at` siguen la convención UTC de todas las tablas. Los identificadores de organización y proyecto no tienen claves foráneas entre módulos. El índice `(project_id, created_at, id)` sirve el orden del listado. SQLite usa `TEXT` en tabla `STRICT`; PostgreSQL usa `uuid`, `text`, `date`, `bigint` y `timestamptz`. La mutación y su evento `SprintCreated`, `SprintEdited` o `SprintStarted` se guardan en la misma transacción; el objetivo no se copia al evento. La migración `0028_one_active_sprint` (E6-2 parte 1, D53) añade el índice único parcial `sprint_one_active_per_project` sobre `sprint(project_id)` cuando `state = 'active'`, para que haya como máximo un sprint activo por proyecto. Su rollback elimina ese índice; el rollback de `0027_sprints` elimina la tabla y su índice.
 - `ISSUE.sprint_id` (migración `0030_issue_sprint`, E6-2, D55) es el sprint de una historia, una tarea o un error, sin clave foránea a `SPRINT`, que es de `planning`; vacío es el backlog. Una subtarea no tiene sprint propio: está en el de su padre. El índice `issue_sprint (project_id, sprint_id)` sirve el tablero del sprint activo y cerrar un sprint. El rollback quita el índice y la columna.
 - `ISSUE_CLOSED_SPRINT` (tabla `issue_closed_sprint`, migración `0031_issue_closed_sprint`, E6-3, D56) es la copia que guarda `issues` de los sprints cerrados: `sprint_id` (clave primaria), `project_id` y `closed_at`, sin claves foráneas a `planning`. La inserta la reacción `issues.sprint-closed` en la misma transacción que mueve las tareas sin terminar del sprint, y una edición que pondría una tarea en un sprint de esta tabla no se guarda; si el destino de lo pendiente ya está en ella, lo pendiente va al backlog. Su rollback quita la tabla y conserva las entregas del suscriptor.
+- `VERSION` (tabla `version`, migración `0046_versions`, E7-1, D84) guarda `id`, `organization_id`, `project_id`, nombre, descripción opcional, fecha prevista opcional, estado (`unreleased` o `released`), revisión, `released_at` y las marcas de tiempo. `name_key`, el nombre en minúsculas, es único junto con `project_id` (índice `version_name_per_project`). No tiene claves foráneas entre módulos, y cada cambio se guarda con su evento. `ISSUE.version_id` es la versión de una tarea, sin clave foránea, con el índice `issue_version (project_id, version_id)`. `ISSUE_RELEASED_VERSION` (`version_id` como clave primaria, `project_id` y `released_at`) es la copia que guarda `issues` de las versiones publicadas, como `ISSUE_CLOSED_SPRINT` lo es de los sprints cerrados. Deshacerla quita las tres cosas y aparta las entradas del historial sobre la versión.
 - `ACCOUNT.email` es único y se guarda en minúsculas. Las cuentas creadas antes de que fuera obligatorio lo tienen vacío (`NULL`), que no choca con el índice único (D8).
 - En `SESSION`, `created_at` es el momento en que empezó la sesión. El servidor borra una sesión 90 días después de cerrarse o vencer (D67).
 - `PASSWORD_RESET` guarda los códigos de un solo uso para restablecer una contraseña (E1-6): solo el hash del código, quién lo generó y la versión de credencial de la cuenta en ese momento. `created_at` es cuando se generó; una vez usado (`used_at`), la fila no vuelve a cambiar. El servidor la borra 90 días después de usarse o vencer (D67).
