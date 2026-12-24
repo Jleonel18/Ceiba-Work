@@ -794,6 +794,8 @@ impl ProjectBody {
             role: role(&self.role)?,
             template: match self.template.as_deref() {
                 Some("scrum") => Some(ProjectTemplate::Scrum),
+                Some("kanban") => Some(ProjectTemplate::Kanban),
+                Some("bugs") => Some(ProjectTemplate::BugTracking),
                 _ => None,
             },
             id: ProjectId(self.project_id),
@@ -904,6 +906,8 @@ fn write<T: Serialize>(body: &T) -> Result<String, GatewayError> {
 fn template(template: ProjectTemplate) -> &'static str {
     match template {
         ProjectTemplate::Scrum => "scrum",
+        ProjectTemplate::Kanban => "kanban",
+        ProjectTemplate::BugTracking => "bugs",
     }
 }
 

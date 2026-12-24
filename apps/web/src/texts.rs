@@ -7,7 +7,7 @@
 //! in between, as it changes.
 
 use ceiba_ui::Language;
-use ceiba_ui::gateway::{Failure, OrganizationRole, ProjectRole, SessionStatus};
+use ceiba_ui::gateway::{Failure, OrganizationRole, ProjectRole, ProjectTemplate, SessionStatus};
 use ceiba_ui::screens::create::{KeyError, NAME_MAX_LENGTH, NameError};
 use ceiba_ui::screens::join::JoinNotice;
 use ceiba_ui::screens::login::LoginNotice;
@@ -441,7 +441,11 @@ pub struct Texts {
     /// of the role.
     pub created_in: (&'static str, &'static str, &'static str),
     pub template: &'static str,
+    /// What each template brings (E2-7).
     pub scrum: &'static str,
+    pub kanban: &'static str,
+    pub bug_tracking: &'static str,
+    pub bug_tracking_name: &'static str,
     /// Around the name of the organization.
     pub key_help: Around,
     pub name_missing: &'static str,
@@ -1038,6 +1042,24 @@ pub const LANGUAGES: [(Language, &str, &str); 2] = [
 ];
 
 impl Texts {
+    /// The name of a template (E2-7).
+    pub fn template_name(&self, template: ProjectTemplate) -> &'static str {
+        match template {
+            ProjectTemplate::Scrum => "Scrum",
+            ProjectTemplate::Kanban => "Kanban",
+            ProjectTemplate::BugTracking => self.bug_tracking_name,
+        }
+    }
+
+    /// The statuses a template brings, for whoever chooses one (E2-7).
+    pub fn template_help(&self, template: ProjectTemplate) -> &'static str {
+        match template {
+            ProjectTemplate::Scrum => self.scrum,
+            ProjectTemplate::Kanban => self.kanban,
+            ProjectTemplate::BugTracking => self.bug_tracking,
+        }
+    }
+
     /// The words of a failure the screen has no words of its own for.
     pub fn failure(&self, failure: Failure) -> Notice {
         let words = &self.failures;
@@ -1708,7 +1730,10 @@ static SPANISH: Texts = Texts {
 
     created_in: ("Se crea en ", " y quedas como su ", "admin del proyecto."),
     template: "Plantilla",
-    scrum: "Sprints, backlog y tablero.",
+    scrum: "Para trabajar por sprints: por hacer, en curso y hecho.",
+    kanban: "Para un flujo continuo: pendiente, listo para empezar, en curso, en revisión y hecho.",
+    bug_tracking: "Para atender errores: nuevo, confirmado, en curso, por verificar, resuelto y descartado.",
+    bug_tracking_name: "Seguimiento de errores",
     key_help: (
         "De 2 a 10 letras o cifras, empezando por una letra. No puede repetirse en ",
         ".",
@@ -2025,7 +2050,7 @@ static SPANISH: Texts = Texts {
         ),
         preparing: Notice {
             title: "Estamos preparando el tablero de este proyecto.",
-            detail: "Sus columnas salen de la plantilla Scrum. Tarda solo un momento; lo volvemos a pedir por ti.",
+            detail: "Sus columnas salen de la plantilla con la que se creó. Tarda solo un momento; lo volvemos a pedir por ti.",
         },
         try_again: "Volver a intentar",
         changed_meanwhile: Notice {
@@ -2980,7 +3005,10 @@ static ENGLISH: Texts = Texts {
 
     created_in: ("It's created in ", ", with you as its ", "project admin."),
     template: "Template",
-    scrum: "Sprints, backlog and board.",
+    scrum: "To work in sprints: to do, in progress and done.",
+    kanban: "For a continuous flow: pending, ready to start, in progress, in review and done.",
+    bug_tracking: "To handle bugs: new, confirmed, in progress, to verify, resolved and discarded.",
+    bug_tracking_name: "Bug tracking",
     key_help: (
         "2 to 10 letters or digits, starting with a letter. It can't repeat in ",
         ".",
@@ -3297,7 +3325,7 @@ static ENGLISH: Texts = Texts {
         ),
         preparing: Notice {
             title: "We are preparing this project's board.",
-            detail: "Its columns come from the Scrum template. It only takes a moment; we will ask again for you.",
+            detail: "Its columns come from the template it was created from. It only takes a moment; we will ask again for you.",
         },
         try_again: "Try again",
         changed_meanwhile: Notice {

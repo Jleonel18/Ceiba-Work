@@ -55,10 +55,12 @@ pub struct AccountId(pub String);
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SessionId(pub String);
 
-/// The template of a project. Scrum is the only one in the MVP (D23).
+/// The template of a project (E2-7, D83).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectTemplate {
     Scrum,
+    Kanban,
+    BugTracking,
 }
 
 /// The account of the session and where it belongs (`GET /me`).

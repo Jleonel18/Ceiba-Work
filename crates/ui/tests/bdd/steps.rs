@@ -614,9 +614,24 @@ fn sees_create_dialog(world: &mut UiWorld) {
     create_dialog(world);
 }
 
-#[then(expr = "la plantilla Scrum está elegida")]
-fn scrum_chosen(world: &mut UiWorld) {
-    assert_eq!(create_dialog(world).template(), ProjectTemplate::Scrum);
+/// A template as the scenarios name it (E2-7).
+fn template(name: &str) -> ProjectTemplate {
+    match name {
+        "Scrum" => ProjectTemplate::Scrum,
+        "Kanban" => ProjectTemplate::Kanban,
+        "seguimiento de errores" => ProjectTemplate::BugTracking,
+        other => panic!("unknown template {other:?}"),
+    }
+}
+
+#[when(regex = r"^elige la plantilla (Scrum|Kanban|seguimiento de errores)$")]
+async fn choose_template(world: &mut UiWorld, name: String) {
+    world.send(Msg::CreateTemplateChosen(template(&name))).await;
+}
+
+#[then(regex = r"^la plantilla (Scrum|Kanban|seguimiento de errores) está elegida$")]
+fn template_chosen(world: &mut UiWorld, name: String) {
+    assert_eq!(create_dialog(world).template(), template(&name));
 }
 
 #[when(expr = "escribe el nombre {string}")]
@@ -659,8 +674,11 @@ fn one_create_request(world: &mut UiWorld) {
     assert_eq!(world.server.count(Call::CreateProject), 1);
 }
 
-#[then(expr = "se pide crear el proyecto {string} con la clave {string} y la plantilla Scrum")]
-fn creation_asked(world: &mut UiWorld, name: String, key: String) {
+#[then(
+    regex = r#"^se pide crear el proyecto "([^"]*)" con la clave "([^"]*)" y la plantilla (Scrum|Kanban|seguimiento de errores)$"#
+)]
+fn creation_asked(world: &mut UiWorld, name: String, key: String, chosen: String) {
+    assert_eq!(*world.server.created_from.borrow(), Some(template(&chosen)));
     assert_eq!(world.server.count(Call::CreateProject), 1);
     let created = world
         .server
