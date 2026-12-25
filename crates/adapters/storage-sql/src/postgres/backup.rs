@@ -355,11 +355,14 @@ async fn write_database(
     from: &mut (impl BufRead + Send),
     summary: BackupSummary,
 ) -> Result<(), BackupError> {
+    // Everything in one transaction, the schema too: a restore cut halfway
+    // leaves the database empty, and it is only run again.
+    let mut transaction = pool.begin().await?;
     let relations: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM pg_class
          WHERE relnamespace = current_schema()::regnamespace AND relkind IN ('r', 'p', 'v', 'm')",
     )
-    .fetch_one(pool)
+    .fetch_one(&mut *transaction)
     .await?;
     if relations > 0 {
         return Err(BackupError::NotEmpty);
@@ -373,12 +376,11 @@ async fn write_database(
             .cloned()
             .collect(),
     )
-    .run(pool)
+    .run(&mut *transaction)
     .await
     .map_err(storage_error)
     .map_err(BackupError::Storage)?;
 
-    let mut transaction = pool.begin().await?;
     // Every table the schema has: the names of the file are only compared
     // with them, so nothing in it reaches the SQL. Those a migration filled
     // are emptied: the backup brings their rows.
@@ -420,12 +422,13 @@ async fn write_database(
         copy.send(chunk.as_slice()).await?;
         copy.finish().await?;
     }
-    transaction.commit().await?;
     MIGRATOR
-        .run(pool)
+        .run(&mut *transaction)
         .await
         .map_err(storage_error)
-        .map_err(BackupError::Storage)
+        .map_err(BackupError::Storage)?;
+    transaction.commit().await?;
+    Ok(())
 }
 
 #[cfg(test)]

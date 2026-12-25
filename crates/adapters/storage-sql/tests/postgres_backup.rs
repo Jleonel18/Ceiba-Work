@@ -5,8 +5,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::io::Cursor;
+use std::io::{self, BufReader, Cursor, Read};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ceiba_kernel::{Clock as _, Id, SystemClock};
 use ceiba_storage_sql::postgres::{BackupError, PostgresStorage};
@@ -220,6 +221,68 @@ async fn a_backup_of_an_older_schema_is_brought_up_to_date() {
         .await
         .unwrap();
     assert_eq!(keys, ["APP"]);
+    source.drop().await;
+    target.drop().await;
+}
+
+/// A backup whose reading fails once it has given `left` bytes, as a disk or
+/// a connection that goes away.
+struct CutShort<'a> {
+    bytes: &'a [u8],
+    left: usize,
+}
+
+impl Read for CutShort<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.left == 0 {
+            return Err(io::Error::other("cut short"));
+        }
+        let size = buffer.len().min(self.left).min(self.bytes.len());
+        buffer[..size].copy_from_slice(&self.bytes[..size]);
+        self.bytes = &self.bytes[size..];
+        self.left -= size;
+        Ok(size)
+    }
+}
+
+/// A restore cut halfway leaves the database as empty as it was: it is only
+/// run again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_cut_halfway_is_run_again() {
+    let (Some(source), Some(target)) = (Database::empty().await, Database::empty().await) else {
+        return;
+    };
+    PostgresStorage::connect(&source.url)
+        .await
+        .unwrap()
+        .close()
+        .await;
+    source.run(ROWS).await;
+    let mut backup = Vec::new();
+    PostgresStorage::back_up(&source.url, &mut backup)
+        .await
+        .unwrap();
+
+    // The first reading checks the backup, and the second one restores it.
+    let readings = AtomicUsize::new(0);
+    let cut = PostgresStorage::restore(&target.url, || {
+        let left = match readings.fetch_add(1, Ordering::Relaxed) {
+            0 => usize::MAX,
+            _ => backup.len() - 20,
+        };
+        Ok(BufReader::new(CutShort {
+            bytes: &backup,
+            left,
+        }))
+    })
+    .await;
+    assert!(matches!(cut, Err(BackupError::Io(_))), "{cut:?}");
+    assert_eq!(target.contents().await, vec![]);
+
+    PostgresStorage::restore(&target.url, || Ok(Cursor::new(backup.clone())))
+        .await
+        .unwrap();
+    assert_eq!(target.contents().await, source.contents().await);
     source.drop().await;
     target.drop().await;
 }
