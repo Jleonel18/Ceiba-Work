@@ -88,12 +88,20 @@ fn project_key(world: &mut SearchWorld, key: String) {
 
 #[given(expr = "que {string} puede exportar")]
 fn may_export(world: &mut SearchWorld, username: String) {
-    grant(world, &username, &[SearchAction::View, SearchAction::Export]);
+    grant(
+        world,
+        &username,
+        &[SearchAction::View, SearchAction::Export],
+    );
 }
 
 #[given(expr = "que {string} solo lee y puede exportar")]
 fn reader_may_export(world: &mut SearchWorld, username: String) {
-    grant(world, &username, &[SearchAction::View, SearchAction::Export]);
+    grant(
+        world,
+        &username,
+        &[SearchAction::View, SearchAction::Export],
+    );
 }
 
 #[given(expr = "que {string} es miembro sin permiso para exportar")]
@@ -144,7 +152,10 @@ fn header(world: &mut SearchWorld, expected: String) {
 #[then(expr = "el archivo lista, en este orden, {string}")]
 fn lists(world: &mut SearchWorld, keys: String) {
     let records = parse(&exported(world).csv);
-    let listed: Vec<_> = records[1..].iter().map(|record| record[0].as_str()).collect();
+    let listed: Vec<_> = records[1..]
+        .iter()
+        .map(|record| record[0].as_str())
+        .collect();
     assert_eq!(listed.join(", "), keys);
 }
 

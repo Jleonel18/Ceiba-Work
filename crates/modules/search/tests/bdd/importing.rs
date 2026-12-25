@@ -54,7 +54,11 @@ fn may_create_statuses(world: &mut SearchWorld, username: String) {
 
 #[given(expr = "que {string} puede importar")]
 fn may_import(world: &mut SearchWorld, username: String) {
-    grant(world, &username, &[SearchAction::View, SearchAction::Import]);
+    grant(
+        world,
+        &username,
+        &[SearchAction::View, SearchAction::Import],
+    );
 }
 
 #[given(expr = "que el destino tiene los estados {string}")]
@@ -351,7 +355,9 @@ fn name_of<T: PartialEq>(list: &[Named<T>], id: Option<T>) -> Option<String> {
 
 fn created_issue(world: &SearchWorld, title: &str) -> CreatedIssue {
     let issues = world.csv.target.issues();
-    let found = issues.into_iter().find(|created| created.issue.title == title);
+    let found = issues
+        .into_iter()
+        .find(|created| created.issue.title == title);
     found.unwrap_or_else(|| panic!("no issue {title:?} was created"))
 }
 

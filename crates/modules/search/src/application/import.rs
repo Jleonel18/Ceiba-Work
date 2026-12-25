@@ -1,5 +1,14 @@
-use super::ports::{ImportTarget, ProjectAccess, StorageError};
-use crate::domain::{AccountId, FileError, OrganizationId, ProjectId, RowProblem};
+use std::collections::HashMap;
+
+use super::ports::{
+    CreateOutcome, CreateStatusOutcome, ImportTarget, ProjectAccess, ProjectPermission,
+    SearchAction, StorageError,
+};
+use crate::domain::{
+    AccountId, FileError, ImportLookup, IssueId, IssueToImport, NewStatus, OrganizationId,
+    ParentRef, ProjectId, RowProblem, StatusId, distinct_names, distinct_statuses, plan_import,
+    read_import,
+};
 
 /// Why a file was not looked at or imported.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -10,6 +19,18 @@ pub enum ImportError {
     File(FileError),
     /// What was already created stays.
     Storage(StorageError),
+}
+
+impl From<StorageError> for ImportError {
+    fn from(error: StorageError) -> Self {
+        Self::Storage(error)
+    }
+}
+
+impl From<FileError> for ImportError {
+    fn from(error: FileError) -> Self {
+        Self::File(error)
+    }
 }
 
 /// A row that was not created, or was created without all it asked for.
@@ -25,11 +46,15 @@ pub struct RowFailure {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportPreview {
     pub rows: usize,
+    /// Those that would be created.
     pub ready: usize,
+    /// The statuses those name and the project does not have.
     pub missing_statuses: Vec<String>,
     pub can_create_statuses: bool,
+    /// The people those name who cannot be given issues here.
     pub unknown_people: Vec<String>,
     pub ignored_columns: Vec<String>,
+    /// By row.
     pub problems: Vec<RowFailure>,
 }
 
@@ -37,10 +62,117 @@ pub struct ImportPreview {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportReport {
     pub created: usize,
+    /// By row: those not created, and those created without all they asked
+    /// for, which count in `created` too.
     pub failed: Vec<RowFailure>,
 }
 
-/// Query use case: what a file would create, without storing (E8-5).
+/// A row of the plan, matched with the project and checked.
+struct Prepared {
+    issue: IssueToImport,
+    parent: Option<ParentRef>,
+    new_status: Option<NewStatus>,
+    unknown_person: Option<String>,
+    problem: Option<RowProblem>,
+}
+
+/// What looking at a file and importing it share: everything but storing.
+struct Preparation {
+    /// Parents before children.
+    rows: Vec<Prepared>,
+    ignored_columns: Vec<String>,
+}
+
+/// Who asks, and where.
+type Asked = (AccountId, OrganizationId, ProjectId);
+
+async fn may<A: ProjectAccess>(
+    access: &A,
+    (actor, organization, project): Asked,
+    action: SearchAction,
+) -> Result<(), ImportError> {
+    match access
+        .permission(actor, organization, project, action)
+        .await?
+    {
+        ProjectPermission::Allowed => Ok(()),
+        ProjectPermission::NotAllowed => Err(ImportError::NotAllowed),
+        ProjectPermission::NotFound => Err(ImportError::NotFound),
+    }
+}
+
+/// Asks the permission first, then reads the file and checks each row
+/// against the project.
+async fn prepare<T: ImportTarget, A: ProjectAccess>(
+    target: &T,
+    access: &A,
+    asked: Asked,
+    file: &[u8],
+    create_statuses: bool,
+) -> Result<Preparation, ImportError> {
+    may(access, asked, SearchAction::Import).await?;
+    let file = read_import(file)?;
+    let (actor, organization, project) = asked;
+    let context = target.context(actor, organization, project).await?;
+    let lookup = ImportLookup::new(&context);
+    let planned = plan_import(file.rows, &context.issues);
+    let mut rows: Vec<Prepared> = Vec::with_capacity(planned.len());
+    for planned in planned {
+        let resolved = lookup.resolve(&planned.issue);
+        let (parent_type, parent_problem) = match planned.parent {
+            // In a row without problem the parent is an earlier one.
+            Some(ParentRef::Row(position)) => rows.get(position).map_or((None, None), |row| {
+                let failed = row.problem.map(|_| RowProblem::ParentFailed);
+                (Some(row.issue.issue_type), failed)
+            }),
+            Some(ParentRef::Existing(_, issue_type)) => (Some(issue_type), None),
+            None => (None, None),
+        };
+        let problem = planned
+            .problem
+            .or(parent_problem)
+            .or_else(|| {
+                let status = resolved.new_status.as_ref().filter(|_| create_statuses)?;
+                target.check_status(&status.name)
+            })
+            .or_else(|| target.check(&resolved.issue, parent_type));
+        rows.push(Prepared {
+            issue: resolved.issue,
+            parent: planned.parent,
+            new_status: resolved.new_status,
+            unknown_person: resolved.unknown_person,
+            problem,
+        });
+    }
+    Ok(Preparation {
+        rows,
+        ignored_columns: file.ignored_columns,
+    })
+}
+
+impl Preparation {
+    /// The rows that can be created, in the order of the file.
+    fn ready(&self) -> Vec<&Prepared> {
+        let mut ready: Vec<&Prepared> = self
+            .rows
+            .iter()
+            .filter(|row| row.problem.is_none())
+            .collect();
+        ready.sort_by_key(|row| row.issue.row);
+        ready
+    }
+
+    fn missing_statuses(&self) -> Vec<NewStatus> {
+        distinct_statuses(
+            self.ready()
+                .into_iter()
+                .filter_map(|row| row.new_status.as_ref()),
+        )
+    }
+}
+
+/// Query use case: what importing a file would do, without storing anything
+/// (E8-5).
 pub struct LookAtImport<'a, T, A> {
     target: &'a T,
     access: &'a A,
@@ -53,18 +185,53 @@ impl<'a, T: ImportTarget, A: ProjectAccess> LookAtImport<'a, T, A> {
 
     pub async fn execute(
         &self,
-        _actor: AccountId,
-        _organization: OrganizationId,
-        _project: ProjectId,
-        _file: &[u8],
-        _create_statuses: bool,
+        actor: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+        file: &[u8],
+        create_statuses: bool,
     ) -> Result<ImportPreview, ImportError> {
-        let _ = (self.target, self.access);
-        Err(ImportError::NotFound)
+        let asked = (actor, organization, project);
+        let prepared = prepare(self.target, self.access, asked, file, create_statuses).await?;
+        let can_create_statuses = self
+            .access
+            .permission(actor, organization, project, SearchAction::CreateStatuses)
+            .await?
+            == ProjectPermission::Allowed;
+        let ready = prepared.ready();
+        let unknown_people =
+            distinct_names(ready.iter().filter_map(|row| row.unknown_person.as_deref()));
+        let mut problems: Vec<RowFailure> = prepared
+            .rows
+            .iter()
+            .filter_map(|row| {
+                row.problem.map(|problem| RowFailure {
+                    row: row.issue.row,
+                    problem,
+                    created: false,
+                })
+            })
+            .collect();
+        problems.sort_by_key(|failure| failure.row);
+        let missing_statuses = prepared
+            .missing_statuses()
+            .into_iter()
+            .map(|status| status.name)
+            .collect();
+        Ok(ImportPreview {
+            rows: prepared.rows.len(),
+            ready: ready.len(),
+            missing_statuses,
+            can_create_statuses,
+            unknown_people,
+            ignored_columns: prepared.ignored_columns,
+            problems,
+        })
     }
 }
 
-/// Use case: imports the issues of a CSV file (E8-5).
+/// Use case: creates the issues of a CSV file (E8-5). Not all or nothing:
+/// the report says which rows were not created. Nothing is overwritten.
 pub struct ImportIssues<'a, T, A> {
     target: &'a T,
     access: &'a A,
@@ -77,13 +244,95 @@ impl<'a, T: ImportTarget, A: ProjectAccess> ImportIssues<'a, T, A> {
 
     pub async fn execute(
         &self,
-        _actor: AccountId,
-        _organization: OrganizationId,
-        _project: ProjectId,
-        _file: &[u8],
-        _create_statuses: bool,
+        actor: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+        file: &[u8],
+        create_statuses: bool,
     ) -> Result<ImportReport, ImportError> {
-        let _ = (self.target, self.access);
-        Err(ImportError::NotFound)
+        let asked = (actor, organization, project);
+        let prepared = prepare(self.target, self.access, asked, file, create_statuses).await?;
+        // By the key of each name: the new status, or why it is not there.
+        let mut statuses: HashMap<String, Result<StatusId, RowProblem>> = HashMap::new();
+        if create_statuses {
+            let missing = prepared.missing_statuses();
+            if !missing.is_empty() {
+                // Before anything is created.
+                may(self.access, asked, SearchAction::CreateStatuses).await?;
+            }
+            for status in missing {
+                let group = status.group_to_create();
+                let outcome = match self
+                    .target
+                    .create_status(actor, organization, project, &status.name, group)
+                    .await?
+                {
+                    CreateStatusOutcome::Created(id) => Ok(id),
+                    CreateStatusOutcome::Refused(problem) => Err(problem),
+                };
+                statuses.insert(status.key, outcome);
+            }
+        }
+
+        // The issue of each row, by its position in the plan.
+        let mut created: Vec<Option<IssueId>> = Vec::with_capacity(prepared.rows.len());
+        let mut failed = Vec::new();
+        for row in prepared.rows {
+            let number = row.issue.row;
+            let mut failure = |problem, created| {
+                failed.push(RowFailure {
+                    row: number,
+                    problem,
+                    created,
+                });
+            };
+            let status = row
+                .new_status
+                .and_then(|status| statuses.get(&status.key).copied())
+                .transpose();
+            let parent = match row.parent {
+                Some(ParentRef::Row(position)) => created
+                    .get(position)
+                    .copied()
+                    .flatten()
+                    .map(Some)
+                    .ok_or(RowProblem::ParentFailed),
+                Some(ParentRef::Existing(id, _)) => Ok(Some(id)),
+                None => Ok(None),
+            };
+            let (status, parent) = match (row.problem, status, parent) {
+                (None, Ok(status), Ok(parent)) => (status, parent),
+                (Some(problem), _, _) | (None, Err(problem), _) | (None, _, Err(problem)) => {
+                    failure(problem, false);
+                    created.push(None);
+                    continue;
+                }
+            };
+            let mut issue = row.issue;
+            // Without a new one it keeps the one it was matched with, or
+            // none: the first one.
+            issue.status = status.or(issue.status);
+            let outcome = self
+                .target
+                .create(actor, organization, project, &issue, parent)
+                .await?;
+            created.push(match outcome {
+                CreateOutcome::Created { id, problem } => {
+                    if let Some(problem) = problem {
+                        failure(problem, true);
+                    }
+                    Some(id)
+                }
+                CreateOutcome::Refused(problem) => {
+                    failure(problem, false);
+                    None
+                }
+            });
+        }
+        failed.sort_by_key(|failure| failure.row);
+        Ok(ImportReport {
+            created: created.iter().flatten().count(),
+            failed,
+        })
     }
 }

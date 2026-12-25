@@ -29,10 +29,11 @@ Característica: Importar tareas desde CSV
       Check email,Sub-task,JI-2,10002,En curso,,Lowest,jose nunez,,,,,,,,24/Dec/2026,,JI-1,
       """
     Entonces se crean 2 tareas y ninguna fila falla
+    # El destino no tiene "In progress": la tarea empieza en el primero.
     Y la tarea creada "Login" tiene
       | campo       | valor                     |
       | tipo        | historia                  |
-      | estado      | En curso                  |
+      | estado      | Por hacer                 |
       | prioridad   | más_alta                  |
       | asignado    | marta                     |
       | etiquetas   | security, ux              |

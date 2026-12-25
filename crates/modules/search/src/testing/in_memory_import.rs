@@ -8,8 +8,8 @@ use ceiba_kernel::{IdGenerator, SystemClock, UuidV7Generator};
 
 use crate::application::ports::{CreateOutcome, CreateStatusOutcome, ImportTarget, StorageError};
 use crate::domain::{
-    AccountId, ImportContext, IssueId, IssueToImport, IssueType, Named, OrganizationId,
-    ProjectId, RowProblem, StatusGroup, StatusId,
+    AccountId, ImportContext, IssueId, IssueToImport, IssueType, Named, OrganizationId, ProjectId,
+    RowProblem, StatusGroup, StatusId,
 };
 
 /// An issue an import created.
@@ -120,7 +120,11 @@ impl ImportTarget for InMemoryImportTarget {
         if issue.issue_type == IssueType::Epic && issue.points.is_some() {
             return Some(RowProblem::PointsNotAllowed);
         }
-        if issue.start.zip(issue.due).is_some_and(|(start, due)| start > due) {
+        if issue
+            .start
+            .zip(issue.due)
+            .is_some_and(|(start, due)| start > due)
+        {
             return Some(RowProblem::StartAfterDue);
         }
         if issue.labels.len() > 10 || issue.labels.iter().any(|label| label.chars().count() > 32) {
