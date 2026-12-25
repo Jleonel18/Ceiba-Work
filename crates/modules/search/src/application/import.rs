@@ -5,9 +5,9 @@ use super::ports::{
     SearchAction, StorageError,
 };
 use crate::domain::{
-    AccountId, FileError, ImportLookup, IssueId, IssueToImport, NewStatus, OrganizationId,
-    ParentRef, ProjectId, RowProblem, StatusId, distinct_names, distinct_statuses, plan_import,
-    read_import,
+    AccountId, FileError, ImportFile, ImportLookup, IssueId, IssueToImport, NewStatus,
+    OrganizationId, ParentRef, ProjectId, RowProblem, StatusId, distinct_names, distinct_statuses,
+    plan_import, read_import,
 };
 
 /// Why a file was not looked at or imported.
@@ -107,17 +107,42 @@ async fn may<A: ProjectAccess>(
     }
 }
 
-/// Asks the permission first, then reads the file and checks each row
-/// against the project.
-async fn prepare<T: ImportTarget, A: ProjectAccess>(
-    target: &T,
+/// A file that who asks may import, read and not yet checked against the
+/// project. Only [`ImportIssues::read`] and looking make one, so the
+/// permission was asked before.
+#[derive(Debug)]
+pub struct FileToImport {
+    asked: Asked,
+    file: ImportFile,
+}
+
+impl FileToImport {
+    /// How many rows it has, so that whoever limits how much is written can
+    /// charge for them before anything is.
+    pub fn rows(&self) -> usize {
+        self.file.rows.len()
+    }
+}
+
+/// Asks the permission first, then reads the file.
+async fn read<A: ProjectAccess>(
     access: &A,
     asked: Asked,
     file: &[u8],
+) -> Result<FileToImport, ImportError> {
+    may(access, asked, SearchAction::Import).await?;
+    Ok(FileToImport {
+        asked,
+        file: read_import(file)?,
+    })
+}
+
+/// Checks each row of a file against the project.
+async fn prepare<T: ImportTarget>(
+    target: &T,
+    FileToImport { asked, file }: FileToImport,
     create_statuses: bool,
 ) -> Result<Preparation, ImportError> {
-    may(access, asked, SearchAction::Import).await?;
-    let file = read_import(file)?;
     let (actor, organization, project) = asked;
     let context = target.context(actor, organization, project).await?;
     let lookup = ImportLookup::new(&context);
@@ -199,8 +224,8 @@ impl<'a, T: ImportTarget, A: ProjectAccess> LookAtImport<'a, T, A> {
         file: &[u8],
         create_statuses: bool,
     ) -> Result<ImportPreview, ImportError> {
-        let asked = (actor, organization, project);
-        let prepared = prepare(self.target, self.access, asked, file, create_statuses).await?;
+        let file = read(self.access, (actor, organization, project), file).await?;
+        let prepared = prepare(self.target, file, create_statuses).await?;
         let can_create_statuses = self
             .access
             .permission(actor, organization, project, SearchAction::CreateStatuses)
@@ -264,8 +289,31 @@ impl<'a, T: ImportTarget, A: ProjectAccess> ImportIssues<'a, T, A> {
         file: &[u8],
         create_statuses: bool,
     ) -> Result<ImportReport, ImportError> {
-        let asked = (actor, organization, project);
-        let prepared = prepare(self.target, self.access, asked, file, create_statuses).await?;
+        let file = self.read(actor, organization, project, file).await?;
+        self.import(file, create_statuses).await
+    }
+
+    /// The first half of [`Self::execute`], for who has to know the size of
+    /// the file before anything is created.
+    pub async fn read(
+        &self,
+        actor: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+        file: &[u8],
+    ) -> Result<FileToImport, ImportError> {
+        read(self.access, (actor, organization, project), file).await
+    }
+
+    /// The second half: creates the issues of a file already read.
+    pub async fn import(
+        &self,
+        file: FileToImport,
+        create_statuses: bool,
+    ) -> Result<ImportReport, ImportError> {
+        let asked = file.asked;
+        let (actor, organization, project) = asked;
+        let prepared = prepare(self.target, file, create_statuses).await?;
         // By the key of each name: the new status, or why it is not there.
         let mut statuses: HashMap<String, Result<StatusId, RowProblem>> = HashMap::new();
         if create_statuses {

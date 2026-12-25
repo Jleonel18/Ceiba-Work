@@ -9,6 +9,6 @@ mod search;
 pub use export::{ExportIssues, ExportIssuesError, ExportedIssues};
 pub use filters::{DeleteFilter, EditFilter, FilterDraft, FilterError, ListFilters, SaveFilter};
 pub use import::{
-    ImportError, ImportIssues, ImportPreview, ImportReport, LookAtImport, RowFailure,
+    FileToImport, ImportError, ImportIssues, ImportPreview, ImportReport, LookAtImport, RowFailure,
 };
 pub use search::{FoundIssues, SearchIssues, SearchIssuesError};
