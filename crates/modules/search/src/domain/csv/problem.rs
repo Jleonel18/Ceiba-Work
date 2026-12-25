@@ -7,6 +7,11 @@ pub const MAX_IMPORT_ROWS: usize = 500;
 /// How many columns its header may have: far more than any export has.
 pub const MAX_IMPORT_COLUMNS: usize = 1000;
 
+/// How many bytes the description of a row may have: 48 KiB. An issue with
+/// more could be created and then never edited, since an edit carries its
+/// description in a request of 64 KiB at most.
+pub const MAX_IMPORTED_DESCRIPTION: usize = 48 * 1024;
+
 /// Why nothing of a file is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileError {
@@ -29,6 +34,8 @@ pub enum FileError {
 pub enum RowProblem {
     TitleMissing,
     TitleTooLong,
+    /// More than [`MAX_IMPORTED_DESCRIPTION`].
+    DescriptionTooLong,
     /// A character that cannot be stored, such as NUL.
     InvalidCharacter,
     /// Not a whole number, zero or more.

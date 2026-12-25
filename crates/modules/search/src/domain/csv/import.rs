@@ -7,7 +7,9 @@ use time::Date;
 use super::codec;
 use super::columns::Column;
 use super::dates;
-use super::problem::{FileError, MAX_IMPORT_BYTES, MAX_IMPORT_ROWS, RowProblem};
+use super::problem::{
+    FileError, MAX_IMPORT_BYTES, MAX_IMPORT_ROWS, MAX_IMPORTED_DESCRIPTION, RowProblem,
+};
 use super::words;
 use crate::domain::query::folded;
 use crate::domain::{IssueType, Priority, StatusGroup};
@@ -130,6 +132,15 @@ fn row(number: u32, cells: &[String], columns: &Columns) -> ImportedRow {
     };
     let (start, due) = (day(Column::Start), day(Column::Due));
 
+    // As it was written, spaces and all.
+    let description = all(Column::Description).next().cloned();
+    if description
+        .as_ref()
+        .is_some_and(|text| text.len() > MAX_IMPORTED_DESCRIPTION)
+    {
+        problem = problem.or(Some(RowProblem::DescriptionTooLong));
+    }
+
     let mut seen = HashSet::new();
     let labels = all(Column::Labels)
         .flat_map(|cell| cell.split(','))
@@ -143,8 +154,7 @@ fn row(number: u32, cells: &[String], columns: &Columns) -> ImportedRow {
         key: first(Column::Key),
         file_id: first(Column::Id),
         title: first(Column::Title).unwrap_or_default(),
-        // As it was written, spaces and all.
-        description: all(Column::Description).next().cloned(),
+        description,
         issue_type: first(Column::Type)
             .and_then(|word| words::issue_type(&word))
             .unwrap_or(IssueType::Task),

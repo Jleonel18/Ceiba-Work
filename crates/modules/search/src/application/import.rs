@@ -77,8 +77,8 @@ struct Prepared {
     parent: Option<ParentRef>,
     new_status: Option<NewStatus>,
     unknown_person: Option<String>,
-    unknown_sprint: Option<String>,
-    unknown_version: Option<String>,
+    unknown_sprints: Vec<String>,
+    unknown_versions: Vec<String>,
     problem: Option<RowProblem>,
 }
 
@@ -172,8 +172,8 @@ async fn prepare<T: ImportTarget>(
             parent: planned.parent,
             new_status: resolved.new_status,
             unknown_person: resolved.unknown_person,
-            unknown_sprint: resolved.unknown_sprint,
-            unknown_version: resolved.unknown_version,
+            unknown_sprints: resolved.unknown_sprints,
+            unknown_versions: resolved.unknown_versions,
             problem,
         });
     }
@@ -232,12 +232,12 @@ impl<'a, T: ImportTarget, A: ProjectAccess> LookAtImport<'a, T, A> {
             .await?
             == ProjectPermission::Allowed;
         let ready = prepared.ready();
-        let unknown = |name: fn(&Prepared) -> Option<&str>| {
-            distinct_names(ready.iter().filter_map(|row| name(row)))
+        let unknown = |names: fn(&Prepared) -> &[String]| {
+            distinct_names(ready.iter().flat_map(|row| names(row)).map(String::as_str))
         };
-        let unknown_people = unknown(|row| row.unknown_person.as_deref());
-        let unknown_sprints = unknown(|row| row.unknown_sprint.as_deref());
-        let unknown_versions = unknown(|row| row.unknown_version.as_deref());
+        let unknown_people = unknown(|row| row.unknown_person.as_slice());
+        let unknown_sprints = unknown(|row| &row.unknown_sprints);
+        let unknown_versions = unknown(|row| &row.unknown_versions);
         let mut problems: Vec<RowFailure> = prepared
             .rows
             .iter()

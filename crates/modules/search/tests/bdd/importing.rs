@@ -188,6 +188,12 @@ async fn looks_at_many(world: &mut SearchWorld, username: String, rows: usize) {
     look(world, &username, file.as_bytes()).await;
 }
 
+#[when(expr = "{string} mira un archivo con una descripción de {int} bytes")]
+async fn looks_at_long(world: &mut SearchWorld, username: String, bytes: usize) {
+    let file = format!("Summary,Description\nUna,{}", "a".repeat(bytes));
+    look(world, &username, file.as_bytes()).await;
+}
+
 #[when(expr = "{string} importa el archivo")]
 async fn imports(world: &mut SearchWorld, username: String, step: &Step) {
     import(world, &username, docstring(step).as_bytes(), false).await;

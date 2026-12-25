@@ -109,11 +109,11 @@ pub struct Resolved {
     pub issue: IssueToImport,
     pub new_status: Option<NewStatus>,
     pub unknown_person: Option<String>,
-    /// The sprint the row names, when the issue ends without one: none of
+    /// The sprints the row names, when the issue ends without one: none of
     /// them is open here, or its type has none.
-    pub unknown_sprint: Option<String>,
-    /// The same for the version.
-    pub unknown_version: Option<String>,
+    pub unknown_sprints: Vec<String>,
+    /// The same for the versions.
+    pub unknown_versions: Vec<String>,
 }
 
 /// The names of a project, folded once to look many rows up.
@@ -156,17 +156,17 @@ impl ImportLookup {
             _ => first_known(&self.versions, &issue.versions),
         };
         // Never lost in silence, whatever left the issue without it.
-        let unknown_sprint = match sprint {
-            None => issue.sprints.first().cloned(),
-            Some(_) => None,
+        let unknown_sprints = match sprint {
+            None => issue.sprints.clone(),
+            Some(_) => Vec::new(),
         };
-        let unknown_version = match version {
-            None => issue.versions.first().cloned(),
-            Some(_) => None,
+        let unknown_versions = match version {
+            None => issue.versions.clone(),
+            Some(_) => Vec::new(),
         };
         Resolved {
-            unknown_sprint,
-            unknown_version,
+            unknown_sprints,
+            unknown_versions,
             new_status: match status {
                 Some((name, None)) => Some(NewStatus {
                     name: name.to_owned(),

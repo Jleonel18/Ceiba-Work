@@ -119,13 +119,13 @@ Característica: Importar tareas desde CSV
       """
       Summary,Issue Type,Sprint,Sprint,Fix Version/s
       Uno,Story,Sprint 0,,0.9
-      Dos,Story,SPRINT 0,,0.9
+      Dos,Story,SPRINT 0,Sprint 5,0.9
       Tres,Story,Sprint 0,Sprint 2,1.0
       Cuatro,Epic,Sprint 1,,
       Cinco,Sub-task,Sprint 7,,1.0
       ,Story,Sprint 9,,9.9
       """
-    Entonces los sprints desconocidos son "Sprint 0, Sprint 1"
+    Entonces los sprints desconocidos son "Sprint 0, Sprint 5, Sprint 1"
     Y las versiones desconocidas son "0.9"
 
   Escenario: Lo que no llega a crearse no se cuenta como desconocido
@@ -322,6 +322,16 @@ Característica: Importar tareas desde CSV
       """
     Entonces la importación falla por el almacenamiento
     Y se han creado solo "Uno"
+
+  # Más larga se guardaría, pero después no se podría editar.
+  Esquema del escenario: La descripción de una fila tiene un máximo
+    Cuando "marta" mira un archivo con una descripción de <tamaño> bytes
+    Entonces se podrían crear <listas> de 1 filas
+
+    Ejemplos:
+      | tamaño | listas |
+      | 49152  | 1      |
+      | 49153  | 0      |
 
   # Solo nuestros archivos llevan marcas por dentro de una celda.
   Escenario: Un archivo de otra parte conserva sus comillas simples

@@ -1491,6 +1491,7 @@ pub(crate) fn row_problem_code(problem: RowProblem) -> &'static str {
     match problem {
         RowProblem::TitleMissing => "issue_title_missing",
         RowProblem::TitleTooLong => "issue_title_too_long",
+        RowProblem::DescriptionTooLong => "issue_description_too_long",
         RowProblem::InvalidCharacter => "invalid_character",
         RowProblem::InvalidPoints => "invalid_points",
         RowProblem::PointsNotAllowed => "epic_with_points",
