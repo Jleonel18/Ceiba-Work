@@ -291,6 +291,16 @@ fn unknown_people(world: &mut SearchWorld, list: String) {
     assert_eq!(preview(world).unknown_people.join(", "), list);
 }
 
+#[then(expr = "los sprints desconocidos son {string}")]
+fn unknown_sprints(world: &mut SearchWorld, list: String) {
+    assert_eq!(preview(world).unknown_sprints.join(", "), list);
+}
+
+#[then(expr = "las versiones desconocidas son {string}")]
+fn unknown_versions(world: &mut SearchWorld, list: String) {
+    assert_eq!(preview(world).unknown_versions.join(", "), list);
+}
+
 #[then(expr = "las columnas ignoradas son {string}")]
 fn ignored_columns(world: &mut SearchWorld, list: String) {
     assert_eq!(preview(world).ignored_columns.join(", "), list);

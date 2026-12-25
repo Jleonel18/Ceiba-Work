@@ -53,6 +53,10 @@ pub struct ImportPreview {
     pub can_create_statuses: bool,
     /// The people those name who cannot be given issues here.
     pub unknown_people: Vec<String>,
+    /// The sprints those name that are not open here: they end without one.
+    pub unknown_sprints: Vec<String>,
+    /// The same for the versions.
+    pub unknown_versions: Vec<String>,
     pub ignored_columns: Vec<String>,
     /// By row.
     pub problems: Vec<RowFailure>,
@@ -73,6 +77,8 @@ struct Prepared {
     parent: Option<ParentRef>,
     new_status: Option<NewStatus>,
     unknown_person: Option<String>,
+    unknown_sprint: Option<String>,
+    unknown_version: Option<String>,
     problem: Option<RowProblem>,
 }
 
@@ -141,6 +147,8 @@ async fn prepare<T: ImportTarget, A: ProjectAccess>(
             parent: planned.parent,
             new_status: resolved.new_status,
             unknown_person: resolved.unknown_person,
+            unknown_sprint: resolved.unknown_sprint,
+            unknown_version: resolved.unknown_version,
             problem,
         });
     }
@@ -199,8 +207,12 @@ impl<'a, T: ImportTarget, A: ProjectAccess> LookAtImport<'a, T, A> {
             .await?
             == ProjectPermission::Allowed;
         let ready = prepared.ready();
-        let unknown_people =
-            distinct_names(ready.iter().filter_map(|row| row.unknown_person.as_deref()));
+        let unknown = |name: fn(&Prepared) -> Option<&str>| {
+            distinct_names(ready.iter().filter_map(|row| name(row)))
+        };
+        let unknown_people = unknown(|row| row.unknown_person.as_deref());
+        let unknown_sprints = unknown(|row| row.unknown_sprint.as_deref());
+        let unknown_versions = unknown(|row| row.unknown_version.as_deref());
         let mut problems: Vec<RowFailure> = prepared
             .rows
             .iter()
@@ -224,6 +236,8 @@ impl<'a, T: ImportTarget, A: ProjectAccess> LookAtImport<'a, T, A> {
             missing_statuses,
             can_create_statuses,
             unknown_people,
+            unknown_sprints,
+            unknown_versions,
             ignored_columns: prepared.ignored_columns,
             problems,
         })

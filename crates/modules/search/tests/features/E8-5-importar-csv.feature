@@ -112,6 +112,40 @@ Característica: Importar tareas desde CSV
     Y las columnas ignoradas son "Reporter, Watchers"
     Y no se crea nada
 
+  # Los sprints cerrados y las versiones publicadas no se tocan: el archivo
+  # los nombra y la tarea queda sin ellos, pero nunca en silencio.
+  Escenario: Mirar dice los sprints y las versiones que no se pondrán
+    Cuando "marta" mira el archivo
+      """
+      Summary,Issue Type,Sprint,Sprint,Fix Version/s
+      Uno,Story,Sprint 0,,0.9
+      Dos,Story,SPRINT 0,,0.9
+      Tres,Story,Sprint 0,Sprint 2,1.0
+      Cuatro,Epic,Sprint 1,,
+      Cinco,Sub-task,Sprint 7,,1.0
+      ,Story,Sprint 9,,9.9
+      """
+    Entonces los sprints desconocidos son "Sprint 0, Sprint 1"
+    Y las versiones desconocidas son "0.9"
+
+  Escenario: Lo que no llega a crearse no se cuenta como desconocido
+    Cuando "marta" mira el archivo
+      """
+      Summary,Issue Type,Sprint,Fix Version/s
+      Suelta,Sub-task,Sprint 8,8.0
+      """
+    Entonces los sprints desconocidos son ""
+    Y las versiones desconocidas son ""
+
+  Escenario: Una subtarea no tiene versión, aunque esté sin publicar
+    Cuando "marta" mira el archivo
+      """
+      Summary,Issue Type,Issue key,Parent,Fix Version/s
+      Madre,Story,A-1,,1.0
+      Hija,Sub-task,A-2,A-1,1.0
+      """
+    Entonces las versiones desconocidas son "1.0"
+
   Escenario: Un estado que falta, sin crearlo, deja la tarea en el primero
     Cuando "marta" importa el archivo
       """

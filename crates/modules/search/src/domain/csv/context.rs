@@ -109,6 +109,11 @@ pub struct Resolved {
     pub issue: IssueToImport,
     pub new_status: Option<NewStatus>,
     pub unknown_person: Option<String>,
+    /// The sprint the row names, when the issue ends without one: none of
+    /// them is open here, or its type has none.
+    pub unknown_sprint: Option<String>,
+    /// The same for the version.
+    pub unknown_version: Option<String>,
 }
 
 /// The names of a project, folded once to look many rows up.
@@ -150,7 +155,18 @@ impl ImportLookup {
             IssueType::Subtask => None,
             _ => first_known(&self.versions, &issue.versions),
         };
+        // Never lost in silence, whatever left the issue without it.
+        let unknown_sprint = match sprint {
+            None => issue.sprints.first().cloned(),
+            Some(_) => None,
+        };
+        let unknown_version = match version {
+            None => issue.versions.first().cloned(),
+            Some(_) => None,
+        };
         Resolved {
+            unknown_sprint,
+            unknown_version,
             new_status: match status {
                 Some((name, None)) => Some(NewStatus {
                     name: name.to_owned(),
