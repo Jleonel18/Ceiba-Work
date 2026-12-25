@@ -147,6 +147,9 @@ pub enum SavedAttachment {
     /// The issue has [`MAX_ATTACHMENTS`](crate::domain::MAX_ATTACHMENTS)
     /// already: nothing was stored.
     TooMany,
+    /// With it, the files of the organization would weigh more than they
+    /// may: nothing was stored.
+    OrganizationFull,
     /// The copy of the writers knows that this account may not write in the
     /// project any more (D46): nothing was stored.
     NotAWriter(AccountId),
@@ -368,13 +371,16 @@ pub trait IssueRepository {
     /// while the issue is seen and looking at the copy of the writers; and
     /// only while the issue has less than
     /// [`MAX_ATTACHMENTS`](crate::domain::MAX_ATTACHMENTS), also when several
-    /// are stored at the same time.
+    /// are stored at the same time. With `room`, all the files of the
+    /// organization together never weigh more than those bytes, counting
+    /// those of deleted issues, which are still stored.
     fn add_attachment(
         &self,
         attachment: Attachment,
         content: &[u8],
         event: IssueEvent,
         writers: &[AccountId],
+        room: Option<u64>,
     ) -> impl Future<Output = Result<SavedAttachment, StorageError>> + Send;
 
     /// The files of an issue that is seen, without their content, from the

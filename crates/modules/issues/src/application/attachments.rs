@@ -35,6 +35,8 @@ pub enum AttachmentError {
     AttachmentNotFound,
     /// The issue has as many as it may.
     TooMany,
+    /// The files of the organization would weigh more than they may.
+    OrganizationFull,
     /// The file breaks a rule of the domain.
     Violation(AttachmentViolation),
     Storage(StorageError),
@@ -86,6 +88,7 @@ pub struct AttachFile<'a, R, A, E, C, G> {
     events: &'a E,
     clock: &'a C,
     ids: &'a G,
+    room: Option<u64>,
 }
 
 impl<'a, R, A, E, C, G> AttachFile<'a, R, A, E, C, G>
@@ -96,13 +99,23 @@ where
     C: Clock,
     G: IdGenerator,
 {
-    pub fn new(issues: &'a R, access: &'a A, events: &'a E, clock: &'a C, ids: &'a G) -> Self {
+    /// `room` is how many bytes all the files of an organization may weigh
+    /// together; `None` for no limit.
+    pub fn new(
+        issues: &'a R,
+        access: &'a A,
+        events: &'a E,
+        clock: &'a C,
+        ids: &'a G,
+        room: Option<u64>,
+    ) -> Self {
         Self {
             issues,
             access,
             events,
             clock,
             ids,
+            room,
         }
     }
 
@@ -134,7 +147,13 @@ where
         loop {
             let saved = self
                 .issues
-                .add_attachment(attachment.clone(), command.content, event.clone(), &[actor])
+                .add_attachment(
+                    attachment.clone(),
+                    command.content,
+                    event.clone(),
+                    &[actor],
+                    self.room,
+                )
                 .await?;
             match saved {
                 SavedAttachment::Saved(saved) => {
@@ -145,6 +164,7 @@ where
                 }
                 SavedAttachment::IssueGone => return Err(AttachmentError::IssueNotFound),
                 SavedAttachment::TooMany => return Err(AttachmentError::TooMany),
+                SavedAttachment::OrganizationFull => return Err(AttachmentError::OrganizationFull),
                 SavedAttachment::NotAWriter(account) => {
                     if rechecked
                         || !may_write_now(self.issues, self.access, account, organization, project)

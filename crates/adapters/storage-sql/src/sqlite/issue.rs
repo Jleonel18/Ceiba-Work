@@ -1221,6 +1221,7 @@ impl IssueRepository for SqliteIssueRepository {
         content: &[u8],
         event: IssueEvent,
         writers: &[AccountId],
+        room: Option<u64>,
     ) -> Result<SavedAttachment, StorageError> {
         let mut transaction = self.begin_immediate().await?;
         let project = event.project_id();
@@ -1249,6 +1250,22 @@ impl IssueRepository for SqliteIssueRepository {
             .map_err(issue_storage_error)?;
         if usize::try_from(stored).map_err(issue_storage_error)? >= MAX_ATTACHMENTS {
             return Ok(SavedAttachment::TooMany);
+        }
+        if let Some(room) = room {
+            let organization = event.organization_id().as_id().to_string();
+            let weight: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(SUM(attachment.size_bytes), 0)
+                 FROM attachment JOIN issue ON issue.id = attachment.issue_id
+                 WHERE issue.organization_id = ?1",
+            )
+            .bind(&organization)
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?;
+            let weight = u64::try_from(weight).map_err(issue_storage_error)?;
+            if weight.saturating_add(attachment.size()) > room {
+                return Ok(SavedAttachment::OrganizationFull);
+            }
         }
         let id = attachment.id().as_id().to_string();
         sqlx::query(

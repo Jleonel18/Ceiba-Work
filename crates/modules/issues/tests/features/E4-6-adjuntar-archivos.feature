@@ -12,6 +12,10 @@ Característica: Adjuntar archivos a una tarea
   tiene como mucho 20 (D82). Qué tipo de archivo es lo dice su contenido, no
   su nombre ni quien lo sube: solo PNG, JPEG, GIF y WebP tienen vista previa.
 
+  Quien opera el servidor decide cuánto pesan como mucho todos los archivos de
+  una organización, para que nadie llene el disco de las demás. Cuentan
+  también los de las tareas eliminadas, que siguen guardados (D48).
+
   Quitar un archivo borra su contenido para siempre; el historial recuerda
   quién lo adjuntó y quién lo quitó. Adjuntar no sube la revisión de la tarea.
 
@@ -110,6 +114,31 @@ Característica: Adjuntar archivos a una tarea
     Cuando "luis" adjunta a la tarea "PC-1" el archivo "otro.txt" con el contenido "Hola"
     Entonces la operación se rechaza porque la tarea ya tiene el máximo de archivos
     Y la tarea "PC-1" tiene 20 archivos
+
+  Escenario: Los archivos de una organización no pesan más de lo que se le deja
+    Dado que los archivos de cada organización pesan como mucho 10 bytes
+    Y que "luis" creó en el proyecto "PC" una tarea de tipo tarea con el título "Escribir las notas"
+    Y que "luis" adjuntó a la tarea "PC-1" el archivo "uno.txt" con el contenido "123456"
+    Cuando "luis" adjunta a la tarea "PC-2" el archivo "dos.txt" con el contenido "12345"
+    Entonces la operación se rechaza porque la organización no tiene sitio para más archivos
+    Y la tarea "PC-2" tiene 0 archivos
+    Cuando "luis" adjunta a la tarea "PC-2" el archivo "tres.txt" con el contenido "1234"
+    Entonces la tarea "PC-2" tiene 1 archivos
+
+  Escenario: Quitar un archivo deja sitio en la organización
+    Dado que los archivos de cada organización pesan como mucho 10 bytes
+    Y que "luis" adjuntó a la tarea "PC-1" el archivo "uno.txt" con el contenido "1234567890"
+    Y que "luis" quitó el archivo "uno.txt" de la tarea "PC-1"
+    Cuando "luis" adjunta a la tarea "PC-1" el archivo "dos.txt" con el contenido "1234567890"
+    Entonces la tarea "PC-1" tiene 1 archivos
+
+  Escenario: Los archivos de una tarea eliminada siguen ocupando sitio
+    Dado que los archivos de cada organización pesan como mucho 10 bytes
+    Y que "luis" creó en el proyecto "PC" una tarea de tipo tarea con el título "Escribir las notas"
+    Y que "luis" adjuntó a la tarea "PC-1" el archivo "uno.txt" con el contenido "1234567890"
+    Cuando "luis" elimina la tarea "PC-1"
+    Y "luis" adjunta a la tarea "PC-2" el archivo "dos.txt" con el contenido "1"
+    Entonces la operación se rechaza porque la organización no tiene sitio para más archivos
 
   Escenario: Cualquiera que escribe en el proyecto quita un archivo
     Dado que "luis" adjuntó a la tarea "PC-1" el archivo "claves.txt" con el contenido "Hola"

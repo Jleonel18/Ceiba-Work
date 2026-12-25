@@ -38,6 +38,8 @@ services:
       CEIBA_SECRET_KEY: ${CEIBA_SECRET_KEY:-}
       CEIBA_BACKUP_DIR: /var/lib/ceiba/backups
       CEIBA_BACKUP_KEEP: ${CEIBA_BACKUP_KEEP:-7}
+      # How many MiB the files of each organization may weigh together (D82).
+      CEIBA_ATTACHMENTS_MAX_MIB: ${CEIBA_ATTACHMENTS_MAX_MIB:-}
       # Optional; each one empty means unset (the default). Fill the ones you
       # use in deploy/.env. The README explains them all in "Running the
       # server".

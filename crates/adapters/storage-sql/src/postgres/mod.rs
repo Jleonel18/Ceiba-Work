@@ -487,8 +487,9 @@ fn timestamp_to_sql(timestamp: Timestamp) -> OffsetDateTime {
 /// Written here rather than taken from `std`, whose hasher may change
 /// between versions of Rust and is seeded per process: two servers on the
 /// same database must compute the same key. Two keys that collide only wait
-/// for each other. Every transaction of this crate takes at most one
-/// advisory lock, as its first statement, so a collision never deadlocks.
+/// for each other. Every transaction of this crate takes at most one of
+/// these locks, as its first statement, so a collision never deadlocks;
+/// attaching a file also takes, last, one of another kind (D82).
 fn advisory_lock_key(table: &str, key: &str) -> i64 {
     let bytes = table.as_bytes().iter().chain(b":").chain(key.as_bytes());
     // The same 64 bits, read as the signed integer PostgreSQL takes.

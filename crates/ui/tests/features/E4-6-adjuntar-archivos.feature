@@ -71,12 +71,13 @@ Característica: Adjuntar archivos a una tarea desde su panel
     Y el panel muestra los archivos "captura.png de lucia.m"
 
     Ejemplos:
-      | código                   | motivo                       |
-      | too_many_attachments     | no caben más archivos        |
-      | payload_too_large        | el archivo no cabe           |
-      | attachment_name_too_long | el nombre es demasiado largo |
-      | attachment_name_invalid  | el nombre no sirve           |
-      | too_many_requests        | hay que esperar un momento   |
+      | código                        | motivo                         |
+      | too_many_attachments          | no caben más archivos          |
+      | organization_attachments_full | la organización no tiene sitio |
+      | payload_too_large             | el archivo no cabe             |
+      | attachment_name_too_long      | el nombre es demasiado largo   |
+      | attachment_name_invalid       | el nombre no sirve             |
+      | too_many_requests             | hay que esperar un momento     |
 
   Escenario: Si no hay respuesta, relee los archivos y no reenvía
     Dado que "pedro.r" ya inició sesión en el navegador

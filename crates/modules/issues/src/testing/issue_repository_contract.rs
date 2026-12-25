@@ -1838,7 +1838,7 @@ pub async fn a_file_is_stored_read_and_removed<R: IssueRepository>(repository: &
     ] {
         assert_eq!(
             repository
-                .add_attachment(file.clone(), content, event.clone(), &[uploader])
+                .add_attachment(file.clone(), content, event.clone(), &[uploader], None)
                 .await
                 .unwrap(),
             SavedAttachment::Saved(Box::new((file.clone(), event.clone())))
@@ -1921,7 +1921,7 @@ pub async fn a_file_needs_a_writer_and_an_issue_that_is_seen<R: IssueRepository>
     let (file, event) = file_on(&project, &issue, uploader, "a.txt", b"a", now());
     let add = async |file: &Attachment, event: &IssueEvent, writer| {
         repository
-            .add_attachment(file.clone(), b"a", event.clone(), &[writer])
+            .add_attachment(file.clone(), b"a", event.clone(), &[writer], None)
             .await
             .unwrap()
     };
@@ -1978,7 +1978,7 @@ pub async fn an_issue_never_has_too_many_files<R: IssueRepository>(repository: &
     let add = async || {
         let (file, event) = file_on(&project, &issue, uploader, "a.txt", b"a", now());
         repository
-            .add_attachment(file, b"a", event, &[uploader])
+            .add_attachment(file, b"a", event, &[uploader], None)
             .await
             .unwrap()
     };
@@ -1991,6 +1991,43 @@ pub async fn an_issue_never_has_too_many_files<R: IssueRepository>(repository: &
     assert_eq!(add().await, SavedAttachment::TooMany);
     let files = repository.list_attachments(issue.id()).await.unwrap();
     assert_eq!(files.unwrap().len(), MAX_ATTACHMENTS);
+}
+
+/// The files of an organization, whatever their issues, never weigh more than
+/// they may together (D82), also when two arrive at the same time; those of
+/// another organization do not count, and those of a deleted issue do.
+pub async fn the_files_of_an_organization_never_weigh_too_much<R: IssueRepository>(repository: &R) {
+    let project = Project::new();
+    let other = Project::new();
+    let uploader = AccountId::new(new_id());
+    let (one, _) = created(repository, project.draft(IssueType::Task, "Una", None)).await;
+    let (two, _) = created(repository, project.draft(IssueType::Task, "Dos", None)).await;
+    let (apart, _) = created(repository, other.draft(IssueType::Task, "Aparte", None)).await;
+    let add = async |project: &Project, issue: &Issue, content: &'static [u8]| {
+        let (file, event) = file_on(project, issue, uploader, "a.txt", content, now());
+        repository
+            .add_attachment(file, content, event, &[uploader], Some(10))
+            .await
+            .unwrap()
+    };
+    let saved = |answer: &SavedAttachment| matches!(answer, SavedAttachment::Saved(_));
+    assert!(saved(&add(&other, &apart, b"1234567890").await));
+    assert!(saved(&add(&project, &one, b"1234").await));
+    // Only one of the two fits.
+    let (first, second) = futures::join!(
+        add(&project, &one, b"123456"),
+        add(&project, &two, b"123456")
+    );
+    assert!(saved(&first) != saved(&second), "{first:?} {second:?}");
+    assert_eq!(
+        add(&project, &two, b"1").await,
+        SavedAttachment::OrganizationFull
+    );
+    repository.delete(deletion(&one), &[]).await.unwrap();
+    assert_eq!(
+        add(&project, &two, b"1").await,
+        SavedAttachment::OrganizationFull
+    );
 }
 
 fn watch_event(

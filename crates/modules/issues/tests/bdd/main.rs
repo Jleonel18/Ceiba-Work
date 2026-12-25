@@ -95,6 +95,8 @@ pub struct IssuesWorld {
     /// What the last thing asked about a file answered: its content, if it
     /// was to read it (E4-6, D82).
     pub attached: Option<Result<Vec<u8>, Rejection>>,
+    /// How much the files of each organization may weigh (E4-6, D82).
+    pub room_for_files: Option<u64>,
     /// The files attached in the scenario, by name, removed ones too.
     pub files: HashMap<String, (IssueId, AttachmentId)>,
     /// What the last watch request answered (E4-7, D50).
@@ -143,6 +145,7 @@ impl Default for IssuesWorld {
             commented: None,
             listed_comments: None,
             attached: None,
+            room_for_files: None,
             files: HashMap::new(),
             watched: None,
             unwatched: None,
@@ -193,6 +196,7 @@ pub enum Rejection {
     Comment(CommentViolation),
     AttachmentNotFound,
     TooManyAttachments,
+    OrganizationFull,
     Attachment(AttachmentViolation),
 }
 

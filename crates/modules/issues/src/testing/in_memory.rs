@@ -674,6 +674,7 @@ impl IssueRepository for InMemoryIssueRepository {
         content: &[u8],
         event: IssueEvent,
         writers: &[AccountId],
+        room: Option<u64>,
     ) -> Result<SavedAttachment, StorageError> {
         let _copy = self.copy.lock().await;
         yield_now().await;
@@ -693,6 +694,23 @@ impl IssueRepository for InMemoryIssueRepository {
             .count();
         if stored >= MAX_ATTACHMENTS {
             return Ok(SavedAttachment::TooMany);
+        }
+        if let Some(room) = room {
+            // Those of deleted issues too: they are still stored.
+            let weight: u64 = state
+                .attachments
+                .iter()
+                .filter(|(stored, _)| {
+                    state.issues.iter().any(|issue| {
+                        issue.id() == stored.issue_id()
+                            && issue.organization_id() == event.organization_id()
+                    })
+                })
+                .map(|(stored, _)| stored.size())
+                .sum();
+            if weight.saturating_add(attachment.size()) > room {
+                return Ok(SavedAttachment::OrganizationFull);
+            }
         }
         state
             .attachments

@@ -2680,6 +2680,13 @@ async fn issue_a_file_needs_a_writer_and_an_issue_that_is_seen() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn issue_the_files_of_an_organization_never_weigh_too_much() {
+    let database = TestDatabase::create().await;
+    issue_contract::the_files_of_an_organization_never_weigh_too_much(&database.storage.issues())
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn issue_an_issue_never_has_too_many_files() {
     let database = TestDatabase::create().await;
     issue_contract::an_issue_never_has_too_many_files(&database.storage.issues()).await;
