@@ -3,6 +3,7 @@
 use cucumber::World;
 
 mod language;
+mod searching;
 mod support;
 
 use support::SearchWorld;

@@ -2,6 +2,7 @@
 //! order, written in Spanish or English.
 
 mod error;
+mod evaluate;
 mod field;
 mod fold;
 mod lexer;
@@ -13,7 +14,8 @@ mod writer;
 pub use error::{QueryError, QueryProblem, UnknownValue};
 pub use field::Field;
 
-use crate::domain::Language;
+use crate::domain::{AccountId, IssueId, Language, Searchable};
+use time::Date;
 use tree::{Condition, Sort};
 
 /// How many characters a query may have.
@@ -56,5 +58,22 @@ impl Query {
     /// Its canonical text in a language: parsing it gives the same query.
     pub fn written(&self, language: Language) -> String {
         writer::write(self.condition.as_ref(), &self.sorts, language)
+    }
+
+    /// The issues it finds, in its order. `today` is the day `today()`
+    /// means and `actor` who `currentUser()` is.
+    pub fn run(
+        &self,
+        searchable: &Searchable,
+        today: Date,
+        actor: AccountId,
+    ) -> Result<Vec<IssueId>, UnknownValue> {
+        evaluate::run(
+            self.condition.as_ref(),
+            &self.sorts,
+            searchable,
+            today,
+            actor,
+        )
     }
 }
