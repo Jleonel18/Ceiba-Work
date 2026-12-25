@@ -20,7 +20,7 @@ use crate::steps::{
 use crate::watchers::history_path;
 
 /// The name of the application's browser in the world.
-const APP: &str = "aplicación";
+pub(crate) const APP: &str = "aplicación";
 
 /// The project the scenario created: local scenarios have one.
 fn the_project(world: &HttpWorld) -> String {

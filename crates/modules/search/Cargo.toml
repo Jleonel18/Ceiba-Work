@@ -1,6 +1,6 @@
 [package]
 name = "ceiba-search"
-description = "Search module: the query language of the issues of a project."
+description = "Search module: the query language of the issues of a project and the saved filters."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,10 +10,11 @@ publish.workspace = true
 workspace = true
 
 [features]
-testing = []
+testing = ["dep:futures"]
 
 [dependencies]
 ceiba-kernel.workspace = true
+futures = { workspace = true, optional = true }
 time.workspace = true
 
 [dev-dependencies]

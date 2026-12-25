@@ -16,6 +16,10 @@ use ceiba_projects::domain::{
     AccountId as ProjectsAccountId, OrganizationId as ProjectsOrganizationId, ProjectId,
     ProjectTemplate, Role as ProjectRole,
 };
+use ceiba_search::domain::{
+    AccountId as SearchAccountId, OrganizationId as SearchOrganizationId,
+    ProjectId as SearchProjectId,
+};
 
 use ceiba_workflow::domain::{
     AccountId as WorkflowAccountId, BoardMode, OrganizationId as WorkflowOrganizationId,
@@ -339,6 +343,22 @@ pub(crate) fn board_mode(mode: BoardMode) -> &'static str {
     match mode {
         BoardMode::Sprint => "sprint",
     }
+}
+
+/// The same organization, project and actor, for the use cases of search
+/// (E8-1, E8-2).
+pub(crate) fn search_place(
+    organization: &str,
+    project: &str,
+    actor: ceiba_identity::domain::AccountId,
+) -> Result<(SearchAccountId, SearchOrganizationId, SearchProjectId), ApiError> {
+    let organization = organization_id(organization)?;
+    let project = project_id(project)?;
+    Ok((
+        SearchAccountId::new(actor.as_id()),
+        SearchOrganizationId::new(organization.as_id()),
+        SearchProjectId::new(project.as_id()),
+    ))
 }
 
 #[cfg(test)]

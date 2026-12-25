@@ -39,6 +39,7 @@ use ceiba_planning::testing::version_repository_contract as version_contract;
 use ceiba_plugins::testing::plugin_choice_repository_contract as plugin_contract;
 use ceiba_projects::domain as projects;
 use ceiba_projects::testing::project_repository_contract as project_contract;
+use ceiba_search::testing::saved_filter_repository_contract as filter_contract;
 use ceiba_storage_sql::postgres::PostgresStorage;
 use ceiba_workflow::testing::workflow_repository_contract as workflow_contract;
 use sqlx::{AssertSqlSafe, PgPool};
@@ -4720,4 +4721,70 @@ async fn issue_edits_racing_a_release_leave_nothing_open_in_the_released_version
     )
     .await;
     database.drop().await;
+}
+
+// The saved filter repository (E8-2).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn filter_a_new_filter_is_found_as_it_was_saved() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    filter_contract::a_new_filter_is_found_as_it_was_saved(&database.storage.saved_filters()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn filter_own_and_shared_filters_are_listed() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    filter_contract::own_and_shared_filters_are_listed(&database.storage.saved_filters()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn filter_a_change_is_saved_from_its_revision() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    filter_contract::a_change_is_saved_from_its_revision(&database.storage.saved_filters()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn filter_a_filter_is_deleted_from_its_revision() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    filter_contract::a_filter_is_deleted_from_its_revision(&database.storage.saved_filters()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn filter_each_owner_keeps_a_limited_number_in_a_project() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    filter_contract::each_owner_keeps_a_limited_number_in_a_project(
+        &database.storage.saved_filters(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn filter_two_saves_at_once_do_not_pass_the_limit() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    filter_contract::two_saves_at_once_do_not_pass_the_limit(&database.storage.saved_filters())
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn filter_events_are_stored_with_their_change() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    filter_contract::events_are_stored_with_their_change(
+        &database.storage.saved_filters(),
+        database.stored_event_ids(),
+    )
+    .await;
 }

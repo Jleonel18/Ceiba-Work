@@ -22,6 +22,7 @@ ceiba-notifications.workspace = true
 ceiba-planning.workspace = true
 ceiba-plugins.workspace = true
 ceiba-projects.workspace = true
+ceiba-search.workspace = true
 ceiba-workflow.workspace = true
 # The names of the attached files, in the query and in `filename*` (E4-6,
 # D82). Already built for axum.
@@ -46,6 +47,7 @@ ceiba-identity = { workspace = true, features = ["testing"] }
 ceiba-integration.workspace = true
 ceiba-issues = { workspace = true, features = ["testing"] }
 ceiba-projects = { workspace = true, features = ["testing"] }
+ceiba-search = { workspace = true, features = ["testing"] }
 ceiba-notifications = { workspace = true, features = ["testing"] }
 ceiba-planning = { workspace = true, features = ["testing"] }
 ceiba-plugins = { workspace = true, features = ["testing"] }

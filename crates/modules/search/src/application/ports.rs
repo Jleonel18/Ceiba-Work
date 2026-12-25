@@ -4,8 +4,8 @@
 use std::future::Future;
 
 use crate::domain::{
-    AccountId, ImportContext, IssueId, IssueToImport, IssueType, OrganizationId, ProjectId,
-    RowProblem, Searchable, StatusGroup, StatusId,
+    AccountId, FilterEvent, FilterId, ImportContext, IssueId, IssueToImport, IssueType,
+    OrganizationId, ProjectId, RowProblem, SavedFilter, Searchable, StatusGroup, StatusId,
 };
 
 /// Failure of the storage behind a port.
@@ -119,4 +119,63 @@ pub trait ImportTarget {
         name: &str,
         group: StatusGroup,
     ) -> impl Future<Output = Result<CreateStatusOutcome, StorageError>> + Send;
+}
+
+/// What saving or editing a filter did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FilterSave {
+    Saved(Box<SavedFilter>),
+    /// Its owner already has as many as may be kept in the project.
+    TooMany,
+    ChangedMeanwhile,
+}
+
+/// Where the saved filters and their events live (E8-2).
+pub trait SavedFilterRepository {
+    /// Saves a new filter and its event together, unless its owner already
+    /// has [`crate::domain::MAX_FILTERS_PER_OWNER`] in the project. Two saves
+    /// at once do not pass the limit.
+    fn create(
+        &self,
+        filter: SavedFilter,
+        event: FilterEvent,
+    ) -> impl Future<Output = Result<FilterSave, StorageError>> + Send;
+
+    /// Finds a filter by identifier, whoever's and of whatever project.
+    fn find(
+        &self,
+        filter: FilterId,
+    ) -> impl Future<Output = Result<Option<SavedFilter>, StorageError>> + Send;
+
+    /// The filters of the project that `viewer` owns or that are shared, in
+    /// no particular order.
+    fn list(
+        &self,
+        project: ProjectId,
+        viewer: AccountId,
+    ) -> impl Future<Output = Result<Vec<SavedFilter>, StorageError>> + Send;
+
+    /// Saves an edit and its event atomically, only if the stored revision is
+    /// `expected_revision`.
+    fn save(
+        &self,
+        filter: SavedFilter,
+        expected_revision: u64,
+        event: FilterEvent,
+    ) -> impl Future<Output = Result<FilterSave, StorageError>> + Send;
+
+    /// Deletes a filter and stores its event, only if it is still at
+    /// `expected_revision`: who may delete it was decided on what was read.
+    /// Answers whether it did.
+    fn delete(
+        &self,
+        filter: FilterId,
+        expected_revision: u64,
+        event: FilterEvent,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+}
+
+/// Tells the rest of the system about a stored event of a filter.
+pub trait FilterEventPublisher {
+    fn publish(&self, event: FilterEvent) -> impl Future<Output = Result<(), StorageError>> + Send;
 }

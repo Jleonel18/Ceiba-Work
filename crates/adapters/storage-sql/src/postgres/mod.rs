@@ -16,6 +16,7 @@ mod organization;
 mod password_reset;
 mod plugins;
 mod project;
+mod saved_filter;
 mod session;
 mod sprint;
 mod version;
@@ -48,6 +49,7 @@ pub use organization::PostgresOrganizationRepository;
 pub use password_reset::PostgresPasswordResetRepository;
 pub use plugins::PostgresPluginChoiceRepository;
 pub use project::PostgresProjectRepository;
+pub use saved_filter::PostgresSavedFilterRepository;
 pub use session::PostgresSessionRepository;
 pub use sprint::PostgresSprintRepository;
 pub use version::PostgresVersionRepository;
@@ -188,6 +190,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
     (
         47,
         include_str!("../../rollbacks/postgres/0047_project_rules.sql"),
+    ),
+    (
+        48,
+        include_str!("../../rollbacks/postgres/0048_saved_filters.sql"),
     ),
 ];
 
@@ -425,6 +431,11 @@ impl PostgresStorage {
     /// The versions of each project and their events (E7-1).
     pub fn versions(&self) -> PostgresVersionRepository {
         PostgresVersionRepository::new(self.pool.clone())
+    }
+
+    /// The saved filters of each project and their events (E8-2).
+    pub fn saved_filters(&self) -> PostgresSavedFilterRepository {
+        PostgresSavedFilterRepository::new(self.pool.clone())
     }
 
     /// The sprints of each project and their events (E6-1).

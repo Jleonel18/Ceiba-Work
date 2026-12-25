@@ -15,6 +15,7 @@ mod attachments;
 mod bulk;
 mod comments;
 mod email;
+mod filters;
 mod github;
 mod health;
 mod history;
@@ -28,6 +29,7 @@ mod organizations;
 mod password_resets;
 mod plugins;
 mod projects;
+mod search;
 mod server;
 mod sessions;
 mod sprints;
@@ -103,10 +105,12 @@ pub fn router<P: EmailPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
         open::<P>()
             .merge(local_only::<P>())
             .merge(with_actor::<P>())
+            .merge(search_routes::<P>())
     } else {
         let api = open::<P>()
             .merge(without_session(state.clone()))
             .merge(with_actor::<P>())
+            .merge(search_routes::<P>())
             .merge(server_only::<P>());
         if config.metrics_token.is_some() {
             api.route("/metrics", get(metrics::scrape::<P>))
@@ -223,6 +227,23 @@ fn server_only<P: McpPorts>() -> Router<AppState<P>> {
         .route(
             "/organizations/{org}/projects/{project}/members/{account}",
             put(projects::change_member_role::<P>).delete(projects::remove_member::<P>),
+        )
+}
+
+/// The search of issues and the saved filters (E8-1, E8-2), in both modes.
+fn search_routes<P: EmailPorts>() -> Router<AppState<P>> {
+    Router::new()
+        .route(
+            "/organizations/{org}/projects/{project}/search",
+            get(search::run::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/filters",
+            get(filters::list::<P>).post(filters::create::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/filters/{filter}",
+            put(filters::edit::<P>).delete(filters::delete::<P>),
         )
 }
 

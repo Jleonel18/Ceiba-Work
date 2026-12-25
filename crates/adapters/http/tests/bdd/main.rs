@@ -13,6 +13,7 @@ mod backlog;
 mod bulk;
 mod comments;
 mod email;
+mod filters;
 mod github;
 mod health;
 mod local;
@@ -24,6 +25,7 @@ mod notifications;
 mod plugins;
 mod request_id;
 mod rules;
+mod search;
 mod steps;
 mod support;
 mod versions;
@@ -147,6 +149,8 @@ pub struct HttpWorld {
     pub sprint_ids: HashMap<String, String>,
     /// The same for the versions (E7-1), by the name they were created with.
     pub version_ids: HashMap<String, String>,
+    /// The same for the saved filters (E8-2).
+    pub filter_ids: HashMap<String, String>,
     /// The personal tokens the scenario created, by name (E1-12).
     pub access_tokens: HashMap<String, AccessToken>,
     /// The latest repository of GitHub connected (E12-1).
@@ -199,6 +203,7 @@ impl HttpWorld {
             ranks: HashMap::new(),
             sprint_ids: HashMap::new(),
             version_ids: HashMap::new(),
+            filter_ids: HashMap::new(),
             access_tokens: HashMap::new(),
             github_repository: None,
             history_seen: Vec::new(),

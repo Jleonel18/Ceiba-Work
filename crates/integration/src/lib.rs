@@ -52,6 +52,7 @@ mod notifications;
 mod planning;
 mod plugins;
 mod rules;
+mod search;
 mod workflow;
 
 pub use ai::AiCore;
@@ -69,6 +70,7 @@ pub use planning::{
 };
 pub use plugins::ProjectsPluginAccess;
 pub use rules::{OpenIssuesOfVersions, RulesOfProjects};
+pub use search::{ProjectSearchableIssues, ProjectsSearchAccess};
 pub use workflow::{
     ProjectTemplateReaction, ProjectsWorkflowAccess, STATUS_REMOVAL, StatusRemovalReaction,
     WORKFLOW_FROM_TEMPLATE,

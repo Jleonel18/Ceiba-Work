@@ -1,9 +1,13 @@
 use std::collections::HashMap;
 
 use ceiba_kernel::{Clock, IdGenerator, Timestamp, UuidV7Generator};
-use ceiba_search::application::{FoundIssues, SearchIssuesError};
-use ceiba_search::domain::{AccountId, OrganizationId, ProjectId, Query, QueryError, Searchable};
-use ceiba_search::testing::{InMemoryProjectAccess, InMemorySearchableIssues};
+use ceiba_search::application::{FilterError, FoundIssues, SearchIssuesError};
+use ceiba_search::domain::{
+    AccountId, FilterId, OrganizationId, ProjectId, Query, QueryError, SavedFilter, Searchable,
+};
+use ceiba_search::testing::{
+    InMemoryProjectAccess, InMemorySavedFilterRepository, InMemorySearchableIssues,
+};
 use cucumber::World;
 
 use crate::importing::CsvWorld;
@@ -39,6 +43,13 @@ pub struct SearchWorld {
     pub searchable: Searchable,
     pub found: Option<Result<FoundIssues, SearchIssuesError>>,
     pub csv: CsvWorld,
+    pub filters: InMemorySavedFilterRepository,
+    /// Each filter the scenario saved, by its name.
+    pub filter_ids: HashMap<String, FilterId>,
+    /// The filter of the last save that worked.
+    pub saved: Option<SavedFilter>,
+    /// What the last thing asked of the filters gave.
+    pub asked: Option<Result<(), FilterError>>,
 }
 
 impl Default for SearchWorld {
@@ -56,6 +67,10 @@ impl Default for SearchWorld {
             searchable: Searchable::default(),
             found: None,
             csv: CsvWorld::default(),
+            filters: InMemorySavedFilterRepository::new(),
+            filter_ids: HashMap::new(),
+            saved: None,
+            asked: None,
         }
     }
 }

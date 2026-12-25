@@ -3,6 +3,7 @@
 use cucumber::World;
 
 mod exporting;
+mod filters;
 mod importing;
 mod language;
 mod searching;
