@@ -858,7 +858,7 @@ impl Board {
     }
 
     /// Whether the issues of the project were read.
-    pub(crate) fn has_issues_read(&self) -> bool {
+    pub fn has_issues_read(&self) -> bool {
         self.issues.loaded().is_some()
     }
 

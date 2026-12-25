@@ -13,6 +13,7 @@ mod dialogs;
 mod email;
 mod entry;
 mod github;
+mod list;
 mod login;
 mod organization;
 mod plugins;

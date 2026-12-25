@@ -23,6 +23,7 @@ use ceiba_ui::gateway::{
     IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueId, IssueType, IssueWatcher,
     NewIssue, Placement, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
+use ceiba_ui::gateway::{Column, FilterDraft, SavedFilter, SearchResult};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::{JsCast, JsValue};
@@ -87,21 +88,28 @@ fn credentials(origin: &str) -> RequestCredentials {
 pub struct HttpGateway;
 
 /// An error of the API, in the format of RFC 9457 (D64). The interface
-/// reads only its stable code; the other members are ignored.
+/// reads its stable code and, for a query that is wrong, where (E8-1); the
+/// other members are ignored.
 #[derive(Deserialize)]
 struct ErrorBody {
     code: String,
+    #[serde(default)]
+    position: Option<u32>,
+    #[serde(default)]
+    term: Option<String>,
 }
 
 /// The error an answer that is not a success says, with its HTTP status
 /// and the identifier of its request (E19-3): the status of the answer, not
 /// the advisory `status` member of the body (RFC 9457).
 fn error_of(text: &str, status: u16, request_id: Option<RequestId>) -> GatewayError {
-    let code = match serde_json::from_str::<ErrorBody>(text) {
-        Ok(body) => body.code,
-        Err(_) => GatewayError::UNREADABLE.to_owned(),
+    let (code, position, term) = match serde_json::from_str::<ErrorBody>(text) {
+        Ok(body) => (body.code, body.position, body.term),
+        Err(_) => (GatewayError::UNREADABLE.to_owned(), None, None),
     };
-    GatewayError::refused(status, code).with_request_id(request_id)
+    GatewayError::refused(status, code)
+        .at(position, term)
+        .with_request_id(request_id)
 }
 
 #[derive(Serialize)]
@@ -1909,6 +1917,87 @@ impl Gateway for HttpGateway {
         .await
     }
 
+    async fn search(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        query: &str,
+        language: Language,
+    ) -> Result<SearchResult, GatewayError> {
+        let path = search_path(organization, project, query, language);
+        fetch("GET", &path, None, |text| {
+            Ok(read::<SearchBody>(&text)?.result())
+        })
+        .await
+    }
+
+    async fn filters(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        language: Language,
+    ) -> Result<Vec<SavedFilter>, GatewayError> {
+        let path = project_path(
+            organization,
+            project,
+            &format!("/filters?language={}", language.tag()),
+        );
+        fetch("GET", &path, None, |text| {
+            let body: FiltersBody = read(&text)?;
+            body.filters.into_iter().map(FilterBody::filter).collect()
+        })
+        .await
+    }
+
+    async fn save_filter(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        draft: &FilterDraft,
+        language: Language,
+    ) -> Result<SavedFilter, GatewayError> {
+        let path = project_path(
+            organization,
+            project,
+            &format!("/filters?language={}", language.tag()),
+        );
+        fetch("POST", &path, Some(filter_body(draft, None)), |text| {
+            read::<FilterBody>(&text)?.filter()
+        })
+        .await
+    }
+
+    async fn edit_filter(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        filter: &str,
+        revision: u64,
+        draft: &FilterDraft,
+        language: Language,
+    ) -> Result<SavedFilter, GatewayError> {
+        let path = project_path(
+            organization,
+            project,
+            &format!("/filters/{filter}?language={}", language.tag()),
+        );
+        let body = filter_body(draft, Some(revision));
+        fetch("PUT", &path, Some(body), |text| {
+            read::<FilterBody>(&text)?.filter()
+        })
+        .await
+    }
+
+    async fn delete_filter(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        filter: &str,
+    ) -> Result<(), GatewayError> {
+        let path = project_path(organization, project, &format!("/filters/{filter}"));
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
     async fn list_issues(
         &self,
         organization: &OrganizationId,
@@ -2719,6 +2808,13 @@ struct IssueBody {
     /// E4-9, D78: absent from an older server is none.
     #[serde(default)]
     blocked_by: Vec<String>,
+    /// E8-3: absent from an older server.
+    #[serde(default)]
+    reporter_id: Option<String>,
+    #[serde(default)]
+    created_at: Option<String>,
+    #[serde(default)]
+    updated_at: Option<String>,
     revision: u64,
     rank: String,
 }
@@ -2759,6 +2855,9 @@ impl IssueBody {
             sprint: self.sprint_id,
             version: self.version_id,
             blocked_by,
+            reporter: self.reporter_id.map(AccountId),
+            created_at: self.created_at,
+            updated_at: self.updated_at,
             revision: self.revision,
             rank: self.rank,
         })
@@ -2767,6 +2866,101 @@ impl IssueBody {
 
 fn priority_text(priority: Priority) -> &'static str {
     priority.as_str()
+}
+
+#[derive(Deserialize)]
+struct SearchBody {
+    issue_ids: Vec<String>,
+    query: String,
+}
+
+impl SearchBody {
+    fn result(self) -> SearchResult {
+        SearchResult {
+            issue_ids: self.issue_ids.into_iter().map(IssueId).collect(),
+            query: self.query,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct FiltersBody {
+    filters: Vec<FilterBody>,
+}
+
+#[derive(Deserialize)]
+struct FilterBody {
+    filter_id: String,
+    name: String,
+    query: String,
+    columns: Vec<String>,
+    shared: bool,
+    owner_id: String,
+    revision: u64,
+}
+
+impl FilterBody {
+    fn filter(self) -> Result<SavedFilter, GatewayError> {
+        Ok(SavedFilter {
+            id: self.filter_id,
+            name: self.name,
+            query: self.query,
+            columns: self
+                .columns
+                .iter()
+                .map(|column| Column::parse(column).ok_or_else(unreadable))
+                .collect::<Result<_, _>>()?,
+            shared: self.shared,
+            owner: AccountId(self.owner_id),
+            revision: self.revision,
+        })
+    }
+}
+
+/// The body that saves a filter; with `revision`, over that one.
+fn filter_body(draft: &FilterDraft, revision: Option<u64>) -> String {
+    let columns: Vec<&str> = draft.columns.iter().map(|column| column.as_str()).collect();
+    let mut body = serde_json::json!({
+        "name": draft.name,
+        "query": draft.query,
+        "columns": columns,
+        "shared": draft.shared,
+    });
+    if let Some(revision) = revision {
+        body["revision"] = revision.into();
+    }
+    body.to_string()
+}
+
+/// A text written in the query of an address: every byte that is not
+/// unreserved (RFC 3986) is percent-encoded.
+fn percent_encoded(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+fn search_path(
+    organization: &OrganizationId,
+    project: &ProjectId,
+    query: &str,
+    language: Language,
+) -> String {
+    project_path(
+        organization,
+        project,
+        &format!(
+            "/search?q={}&language={}",
+            percent_encoded(query),
+            language.tag()
+        ),
+    )
 }
 
 fn issue_type_text(issue_type: IssueType) -> &'static str {
@@ -2847,6 +3041,102 @@ mod tests {
         assert_eq!(
             error_of(r#"{"error":{"code":"username_taken"}}"#, 409, None).code(),
             Some("unreadable_response")
+        );
+    }
+
+    #[test]
+    fn a_query_error_says_where_it_is() {
+        let body = r#"{"status":422,"code":"query_unknown_field","position":4,"term":"prio"}"#;
+        assert_eq!(
+            error_of(body, 422, None),
+            GatewayError::refused(422, "query_unknown_field").at(Some(4), Some("prio".to_owned()))
+        );
+    }
+
+    #[test]
+    fn the_query_of_a_search_is_percent_encoded() {
+        assert_eq!(percent_encoded("a b&c=d#é~"), "a%20b%26c%3Dd%23%C3%A9~");
+        let organization = OrganizationId("o".to_owned());
+        let project = ProjectId("p".to_owned());
+        assert_eq!(
+            search_path(&organization, &project, "tipo = error", Language::English),
+            "/organizations/o/projects/p/search?q=tipo%20%3D%20error&language=en"
+        );
+    }
+
+    #[test]
+    fn a_search_and_the_filters_are_read() {
+        let found = read::<SearchBody>(r#"{"issue_ids":["b","a"],"query":"tipo = error"}"#)
+            .map(SearchBody::result);
+        assert_eq!(
+            found,
+            Ok(SearchResult {
+                issue_ids: vec![IssueId("b".to_owned()), IssueId("a".to_owned())],
+                query: "tipo = error".to_owned(),
+            })
+        );
+        let body = r#"{"filter_id":"f","name":"Errores","query":"tipo = error",
+            "columns":["key","updated"],"shared":true,"owner_id":"u","revision":3}"#;
+        let filter = read::<FilterBody>(body).and_then(FilterBody::filter);
+        assert_eq!(
+            filter,
+            Ok(SavedFilter {
+                id: "f".to_owned(),
+                name: "Errores".to_owned(),
+                query: "tipo = error".to_owned(),
+                columns: vec![Column::Key, Column::Updated],
+                shared: true,
+                owner: AccountId("u".to_owned()),
+                revision: 3,
+            })
+        );
+        let unknown = body.replace("updated", "colour");
+        assert_eq!(
+            read::<FilterBody>(&unknown).and_then(FilterBody::filter),
+            Err(unreadable())
+        );
+    }
+
+    #[test]
+    fn a_filter_is_sent_with_its_revision_only_when_saved_over() {
+        let draft = FilterDraft {
+            name: "Errores".to_owned(),
+            query: "tipo = error".to_owned(),
+            columns: vec![Column::Key],
+            shared: false,
+        };
+        let sent = |revision| {
+            serde_json::from_str::<serde_json::Value>(&filter_body(&draft, revision)).ok()
+        };
+        let new = serde_json::json!({
+            "name": "Errores",
+            "query": "tipo = error",
+            "columns": ["key"],
+            "shared": false,
+        });
+        let mut over = new.clone();
+        over["revision"] = 2.into();
+        assert_eq!(sent(None), Some(new));
+        assert_eq!(sent(Some(2)), Some(over));
+    }
+
+    #[test]
+    fn an_issue_says_who_reported_it_and_when_if_the_server_does() {
+        let body = r#"{"issue_id":"i","key":"PC-1","number":1,"type":"task","title":"T",
+            "status_id":"s","parent_id":null,"assignee_id":null,"priority":null,"points":null,
+            "start_date":null,"due_date":null,"revision":1,"rank":"i",
+            "reporter_id":"u","created_at":"2026-12-24T10:00:00Z",
+            "updated_at":"2026-12-25T10:00:00Z"}"#;
+        let said = read::<IssueBody>(body)
+            .and_then(IssueBody::issue)
+            .map(|issue| (issue.reporter, issue.created_at, issue.updated_at));
+        assert_eq!(
+            said,
+            Ok((
+                Some(AccountId("u".to_owned())),
+                Some("2026-12-24T10:00:00Z".to_owned()),
+                Some("2026-12-25T10:00:00Z".to_owned()),
+            ))
         );
     }
 
