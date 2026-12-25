@@ -1696,7 +1696,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Lo que se queda fuera:** las personas que no están en el proyecto, los sprints cerrados o que no existen y las versiones publicadas o que no existen. La tarea se crea sin ellos y al mirar se dice cuáles son. No se crean ni se rellenan, porque un CSV no trae historial: meter una tarea en un sprint cerrado cambiaría lo que ese sprint entregó sin que nada diga cuándo.
 - **Límites:** 5 MiB, 500 filas, 1000 columnas y 48 KiB por descripción, porque una más larga no se podría editar después: la petición para editar la lleva entera y admite 64 KiB. El límite de escrituras (D51) no se esquiva: importar gasta una por cada 10 filas, pedidas antes de crear nada.
 - **API:** `GET …/projects/{project}/export?q=&language=&separator=` y `POST …/projects/{project}/import?apply=&create_statuses=`, con el archivo como cuerpo. Códigos: `csv_empty`, `csv_unreadable`, `csv_no_title_column` y `csv_too_many_rows` (422), y `payload_too_large` (413). Nada del archivo va a los registros ni a los errores. En el escritorio, cuya ventana no tiene descargas propias, el archivo exportado se guarda como uno adjunto (D82).
-- **Escenarios:** `E8-5-exportar-csv.feature` y `E8-5-importar-csv.feature` (search), `E8-5-api-de-csv.feature` (API) y `E8-5-csv.feature` (interfaz). Sin migración.
+- **Escenarios:** `E8-5-exportar-csv.feature` y `E8-5-importar-csv.feature` (search), `E8-5-api-de-csv.feature` (API) y `E8-5-csv.feature` (interfaz), y el recorrido de navegador `search.js`. Sin migración.
 
 ## Sin decidir
 

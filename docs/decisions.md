@@ -1697,7 +1697,7 @@ Date of this round: November 10, 2026.
 - **What is left out:** people who are not in the project, sprints that are closed or do not exist, and versions that are released or do not exist. The issue is created without them and looking says which ones. They are not created nor filled in, because a CSV has no history: putting an issue in a closed sprint would change what that sprint delivered without anything saying when.
 - **Limits:** 5 MiB, 500 rows, 1000 columns and 48 KiB for each description, since a longer one could not be edited later: a request to edit carries it whole and admits 64 KiB. The limit of writes (D51) is not avoided: importing spends one for every 10 rows, asked for before creating anything.
 - **API:** `GET …/projects/{project}/export?q=&language=&separator=` and `POST …/projects/{project}/import?apply=&create_statuses=`, with the file as the body. Codes: `csv_empty`, `csv_unreadable`, `csv_no_title_column` and `csv_too_many_rows` (422), and `payload_too_large` (413). Nothing of the file goes into the logs or into the errors. In the desktop, whose window has no downloads of its own, the exported file is kept as an attached one is (D82).
-- **Scenarios:** `E8-5-exportar-csv.feature` and `E8-5-importar-csv.feature` (search), `E8-5-api-de-csv.feature` (API) and `E8-5-csv.feature` (interface). No migration.
+- **Scenarios:** `E8-5-exportar-csv.feature` and `E8-5-importar-csv.feature` (search), `E8-5-api-de-csv.feature` (API) and `E8-5-csv.feature` (interface), and the browser walk `search.js`. No migration.
 
 ## Undecided
 

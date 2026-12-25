@@ -1696,6 +1696,15 @@ dialog .field .help {
   box-shadow: inset 0 0 0 2px var(--ink);
   background: radial-gradient(circle, var(--ink) 0 4px, transparent 4.5px);
 }
+/* one that is ticked, not chosen among others (E8-2, E8-5), looks like the
+   boxes of the plugins */
+.choice input[type="checkbox"] {
+  appearance: auto;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  accent-color: var(--ink);
+}
 .choice:has(input:disabled) {
   cursor: default;
 }

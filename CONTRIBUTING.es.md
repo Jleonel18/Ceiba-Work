@@ -135,6 +135,7 @@ node apps/web/smoke/local.js <carpeta para las capturas>
 | `versions.js` | Crear, editar y publicar versiones, la de cada tarea y la reacción que mueve lo abierto, en computadora y teléfono (E7-1). |
 | `release-notes.js` | Las notas de versión: un borrador y una versión publicada, copiarlas en Markdown y un navegador que no deja, en computadora y teléfono (E7-2). |
 | `rules.js` | Las reglas de un proyecto: eliminar con subtareas, dos sprints activos en el tablero y una publicación que se impide, en escritorio y teléfono (E2-6). |
+| `search.js` | La lista de un proyecto: buscar, un filtro compartido y sus columnas, cambiar y eliminar varias tareas, y exportar e importar CSV, en escritorio y teléfono (E8-1 a E8-5). |
 | `plugins.js` | Los plugins que lleva un servidor, y borrar lo que guardó uno apagado, y los de cada proyecto, en computadora y teléfono (E11-1, E11-2, E11-3). Arranca el servidor con `CEIBA_PLUGINS=notifications,email,github,mcp`. |
 | `avisos.js`  | El plugin de avisos: la campana, su menú y abrir la tarea, en computadora y teléfono (E9-1, E9-2).                                              |
 | `mcp.js`     | Conectar un asistente de IA: el token desde «Mi cuenta», el asistente usándolo y revocarlo, en computadora y teléfono (E1-12, E14-7).           |
