@@ -147,10 +147,24 @@ Esta tabla está en un único sitio, `Role::allows(ProjectAction)`, con una fila
 
 ### search
 
-- **`Query`** — árbol canónico independiente del idioma. Se valida contra los campos existentes antes de ejecutarse y siempre se filtra por los proyectos visibles para quien consulta.
-- **`SavedFilter`** — privado o compartido con el proyecto; incluye las columnas elegidas para la vista de lista.
+- **`Query`** — una condición y un orden sobre las tareas de un proyecto, como árbol canónico independiente del idioma (D87). Al leerla se comprueban sus campos, operadores y límites; al ejecutarla, los nombres del proyecto. La ejecuta quien tiene `ViewProject`.
+
+  | Campo (español / inglés)                                                             | Admite                              |
+  | ------------------------------------------------------------------------------------ | ----------------------------------- |
+  | `clave` / `key`, `tipo` / `type`, `estado` / `status`, `grupo` / `group`, `creador` / `reporter` | `=` `!=` `EN`, ordenar              |
+  | `asignado` / `assignee`, `sprint`, `versión` / `version`, `padre` / `parent`         | lo mismo y `ESTÁ VACÍO`             |
+  | `etiqueta` / `label`                                                                 | `=` `!=` `EN`, `ESTÁ VACÍO`         |
+  | `prioridad` / `priority`, `puntos` / `points`, `inicio` / `start`, `vencimiento` / `due` | `=` `!=` `EN`, `>` `>=` `<` `<=`, `ESTÁ VACÍO`, ordenar |
+  | `creada` / `created`, `actualizada` / `updated`                                      | lo mismo sin `ESTÁ VACÍO`           |
+  | `título` / `title`                                                                   | `=` `!=` `EN`, `~` `!~`, ordenar    |
+  | `descripción` / `description`                                                        | `~` `!~`, `ESTÁ VACÍO`, ordenar     |
+  | `texto` / `text` (título o descripción)                                              | `~` `!~`                            |
+  | `orden` / `rank`                                                                     | ordenar                             |
+
+  Las condiciones se unen con `Y` / `AND`, `O` / `OR`, `NO` / `NOT` y paréntesis, `Y` antes que `O`; el orden es `ORDENAR POR` / `ORDER BY`, con `DESC` donde haga falta. `EN` / `IN` lleva una lista entre paréntesis y `ESTÁ VACÍO` / `IS EMPTY` se niega con `NO ESTÁ VACÍO` / `IS NOT EMPTY`. Las funciones son `yo()` / `currentUser()`, `sprintActivo()` / `activeSprint()` y `hoy()` / `today()`, con `+ 7d` o `- 2s` (`2w` en inglés). Un valor con espacios va entre comillas.
+- **`SavedFilter`** — una consulta con nombre y las columnas de la lista, privada o compartida con el proyecto. Una privada solo existe para su dueño. Como mucho 100 por persona y proyecto.
 - **Cambios en bloque** — aplican el mismo caso de uso que el cambio individual, tarea por tarea, y devuelven qué falló.
-- **Importación CSV** — los valores se mapean a estados, tipos y cuentas existentes; crear estados nuevos durante la importación exige `Admin`.
+- **Importación CSV** — los valores se mapean a estados, tipos y cuentas existentes; crear estados nuevos durante la importación exige `ConfigureProject`.
 
 ### plugins
 
@@ -468,6 +482,5 @@ Los eventos de proyecto llevan actor, proyecto, momento y, si aplica, la tarea. 
 
 ## Pendiente de definir
 
-- Detalle de la gramática JQL y sus palabras clave en español.
 - Alcances concretos de los tokens de las cuentas de servicio.
 - Contrato de la API pública y de los webhooks salientes para la suite Ceiba y terceros (E16-2, E16-3).

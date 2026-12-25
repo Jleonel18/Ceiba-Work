@@ -33,7 +33,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 ## D5 · SQLite en modo local, PostgreSQL en el servidor
 
 - **Decisión:** el modo local de escritorio guarda en un archivo SQLite. El servidor usa PostgreSQL, tanto autoalojado como en la nube. Ambos comparten el mismo esquema lógico.
-- **Por qué:** SQLite no necesita instalación y da transacciones e integridad referencial; PostgreSQL soporta el uso concurrente de un equipo. Dos motores SQL permiten un solo traductor de búsquedas.
+- **Por qué:** SQLite no necesita instalación y da transacciones e integridad referencial; PostgreSQL soporta el uso concurrente de un equipo. Dos motores SQL permiten un solo traductor de búsquedas (al final la búsqueda no se traduce a SQL, D87).
 - **Descartado:** archivos JSON para el modo local (la historia E13-1 original), por las dudas sobre integridad y por obligar a un segundo motor de búsqueda en memoria.
 - **Abierto:** otros motores se añadirían como adaptadores nuevos.
 
@@ -1657,7 +1657,17 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Escenarios y pruebas:** `E2-6-reglas-del-proyecto.feature` (projects e interfaz), `E2-6-reglas-de-planificacion.feature`, `E2-6-eliminar-con-subtareas.feature`, `E2-6-api-de-reglas.feature`, los contratos de los repositorios en memoria y en los dos motores, el deshacer de la migración y el recorrido de navegador `rules.js`.
 - **Fuera:** el progreso de las épicas, reglas para toda la organización y un tablero con las tareas de varios sprints juntas.
 
+## D87 · La búsqueda, los filtros guardados y la lista (E8-1 a E8-3)
+
+- **Decisión (2026-12-25):** cada proyecto tiene una lista de sus tareas en la que se busca con un lenguaje de consultas a la manera de JQL, cuyas consultas se guardan como filtros y cuyas columnas se eligen. Vive en un módulo nuevo, `search` (`ceiba-search`), y busca siempre en un solo proyecto: busca en él quien tiene `ViewProject`, también con solo lectura.
+- **El lenguaje:** condiciones `campo operador valor` unidas con `Y`, `O`, `NO` y paréntesis, y `ORDENAR POR`. Siempre se aceptan las palabras del español y del inglés, también mezcladas (`asignado = yo() ORDER BY vencimiento`), sin distinguir mayúsculas ni acentos. Tiene las funciones `yo()`, `sprintActivo()` y `hoy()`, que se puede mover por días o semanas. La gramática completa está en `docs/domain.es.md`.
+- **Dos diferencias con Jira:** `!=`, `NO EN` y `!~` son la negación exacta de su positivo, así que una tarea sin responsable sí sale en `asignado != luis`; y lo vacío va siempre al final al ordenar.
+- **Un nombre que el proyecto no tiene es un error,** no una respuesta vacía: casi siempre es un error al escribir. Se encuentra al ejecutar la consulta y no al leerla, así que un filtro no se rompe cuando se renombra un sprint; lo dice al abrirlo.
+- **La consulta la ejecuta el dominio, no el SQL.** Cambia lo que preveían D5 y la arquitectura, un traductor a SQL. El tablero ya lee todas las tareas de un proyecto; la misma consulta tiene que dar la misma respuesta en los dos motores, y SQLite no pasa `Á` a minúscula; y es una sola pieza, sin dialectos ni nada que inyectar. El coste es leer el proyecto entero en cada búsqueda: con 5000 tareas de descripciones largas y una consulta de cien condiciones, evaluarla tarda 0,3 s. Si un día un proyecto no cabe, la traducción va detrás del mismo puerto (`SearchableIssues`).
+- **Límites:** 2000 caracteres, 100 condiciones, 100 valores en las listas, 20 paréntesis anidados y 5 campos para ordenar, comprobados al leer. Ningún texto puede agotar el servidor.
+- **Lo que se guarda es el árbol,** como su texto canónico en inglés, y cada persona lo lee en su idioma. Quien escribe una consulta la ve reescrita en su forma canónica.
+- **Filtros guardados:** un nombre, una consulta, sus columnas y si está compartido. Uno privado no existe para nadie más, ni para un admin. Lo comparte quien puede escribir tareas; solo lo edita su dueño; lo borra su dueño y, si está compartido, también quien tiene `ConfigureProject`. Hasta 100 por persona y proyecto. Sus eventos (`FilterSaved`, `FilterEdited`, `FilterDeleted`) no llevan ni el nombre ni la consulta.
+
 ## Sin decidir
 
-- Gramática del JQL y sus palabras clave en español.
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.

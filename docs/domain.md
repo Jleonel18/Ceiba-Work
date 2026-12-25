@@ -147,10 +147,24 @@ This table lives in a single place, `Role::allows(ProjectAction)`, with one row 
 
 ### search
 
-- **`Query`** — canonical, language-independent tree. It is validated against the existing fields before running and is always filtered by the projects visible to whoever queries.
-- **`SavedFilter`** — private or shared with the project; it includes the columns chosen for the list view.
+- **`Query`** — a condition and an order over the issues of one project, as a canonical, language-independent tree (D87). Reading it checks its fields, operators and limits; running it, the names of the project. Whoever has `ViewProject` runs it.
+
+  | Field (English / Spanish)                                                            | Admits                              |
+  | ------------------------------------------------------------------------------------ | ----------------------------------- |
+  | `key` / `clave`, `type` / `tipo`, `status` / `estado`, `group` / `grupo`, `reporter` / `creador` | `=` `!=` `IN`, sorting              |
+  | `assignee` / `asignado`, `sprint`, `version` / `versión`, `parent` / `padre`         | the same and `IS EMPTY`             |
+  | `label` / `etiqueta`                                                                 | `=` `!=` `IN`, `IS EMPTY`           |
+  | `priority` / `prioridad`, `points` / `puntos`, `start` / `inicio`, `due` / `vencimiento` | `=` `!=` `IN`, `>` `>=` `<` `<=`, `IS EMPTY`, sorting |
+  | `created` / `creada`, `updated` / `actualizada`                                      | the same without `IS EMPTY`         |
+  | `title` / `título`                                                                   | `=` `!=` `IN`, `~` `!~`, sorting    |
+  | `description` / `descripción`                                                        | `~` `!~`, `IS EMPTY`, sorting       |
+  | `text` / `texto` (title or description)                                              | `~` `!~`                            |
+  | `rank` / `orden`                                                                     | sorting                             |
+
+  The conditions are joined with `AND` / `Y`, `OR` / `O`, `NOT` / `NO` and parentheses, `AND` before `OR`; the order is `ORDER BY` / `ORDENAR POR` with `DESC` where needed. `IN` / `EN` takes a list between parentheses and `IS EMPTY` / `ESTÁ VACÍO` is negated with `IS NOT EMPTY` / `NO ESTÁ VACÍO`. The functions are `currentUser()` / `yo()`, `activeSprint()` / `sprintActivo()` and `today()` / `hoy()`, with `+ 7d` or `- 2w` (`2s` in Spanish). A value with spaces goes between quotes.
+- **`SavedFilter`** — a query with a name and the columns of the list, private or shared with the project. A private one only exists for its owner. At most 100 for each person and project.
 - **Bulk changes** — apply the same use case as the individual change, issue by issue, and return what failed.
-- **CSV import** — values are mapped to existing statuses, types and accounts; creating new statuses during the import requires `Admin`.
+- **CSV import** — values are mapped to existing statuses, types and accounts; creating new statuses during the import requires `ConfigureProject`.
 
 ### plugins
 
@@ -468,6 +482,5 @@ Project events carry actor, project, timestamp and, where applicable, the issue.
 
 ## To be defined
 
-- Details of the JQL grammar and its Spanish keywords.
 - Specific scopes of the tokens of service accounts.
 - Contract of the public API and of outgoing webhooks for the Ceiba suite and third parties (E16-2, E16-3).

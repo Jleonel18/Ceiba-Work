@@ -33,7 +33,7 @@ Date of this round: November 10, 2026.
 ## D5 · SQLite in local mode, PostgreSQL on the server
 
 - **Decision:** desktop local mode stores data in a SQLite file. The server uses PostgreSQL, both self-hosted and in the cloud. Both share the same logical schema.
-- **Why:** SQLite needs no installation and provides transactions and referential integrity; PostgreSQL supports a team's concurrent use. Two SQL engines allow a single search translator.
+- **Why:** SQLite needs no installation and provides transactions and referential integrity; PostgreSQL supports a team's concurrent use. Two SQL engines allow a single search translator (in the end the search is not translated to SQL, D87).
 - **Discarded:** JSON files for local mode (the original story E13-1), because of doubts about integrity and because it would force a second, in-memory search engine.
 - **Open:** other engines would be added as new adapters.
 
@@ -1658,7 +1658,17 @@ Date of this round: November 10, 2026.
 - **Scenarios and tests:** `E2-6-reglas-del-proyecto.feature` (projects and interface), `E2-6-reglas-de-planificacion.feature`, `E2-6-eliminar-con-subtareas.feature`, `E2-6-api-de-reglas.feature`, the contracts of the repositories in memory and in both engines, the undoing of the migration, and the browser walk `rules.js`.
 - **Out:** the progress of the epics, rules for the whole organization, and a board with the issues of several sprints together.
 
+## D87 · Search, saved filters and the list (E8-1 to E8-3)
+
+- **Decision (2026-12-25):** each project has a list of its issues that is searched with a query language in the manner of JQL, with its queries saved as filters and its columns chosen. It lives in a new module, `search` (`ceiba-search`), and always looks in one project: whoever has `ViewProject` searches in it, also with read-only access.
+- **The language:** conditions `field operator value` joined with `AND`, `OR`, `NOT` and parentheses, and `ORDER BY`. The words of Spanish and English are always accepted, mixed too (`asignado = yo() ORDER BY vencimiento`), without telling apart capitals or accents. It has the functions `currentUser()`, `activeSprint()` and `today()`, which can be moved by days or weeks. The whole grammar is in `docs/domain.md`.
+- **Two differences with Jira:** `!=`, `NOT IN` and `!~` are the exact negation of their positive, so an issue with nobody assigned does come out in `assignee != luis`; and what is empty always goes last when sorting.
+- **A name the project does not have is an error,** not an empty answer: it is nearly always a typing mistake. It is found when running the query and not when reading it, so a filter does not break when a sprint is renamed; it says so when it is opened.
+- **The query is run by the domain, not by SQL.** It changes what D5 and the architecture foresaw, a translator to SQL. The board already reads every issue of a project; the same query has to give the same answer in both engines, and SQLite does not turn `Á` into lower case; and it is a single piece without a dialect or anything to inject. The cost is reading the whole project in each search: with 5000 issues of long descriptions and a query of a hundred conditions, the evaluation takes 0.3 s. If one day a project does not fit, the translation goes behind the same port (`SearchableIssues`).
+- **Limits:** 2000 characters, 100 conditions, 100 values in the lists, 20 nested parentheses and 5 fields to sort by, checked while reading. No text can exhaust the server.
+- **What is stored is the tree,** as its canonical text in English, and each person reads it in their language. Whoever types a query sees it rewritten in its canonical form.
+- **Saved filters:** a name, a query, its columns, and whether it is shared. A private one does not exist for anyone else, not even an admin. Whoever may write issues shares it; only its owner edits it; its owner deletes it and, if it is shared, also whoever has `ConfigureProject`. Up to 100 for each person and project. Its events (`FilterSaved`, `FilterEdited`, `FilterDeleted`) carry neither the name nor the query.
+
 ## Undecided
 
-- JQL grammar and its keywords in Spanish.
 - Scopes of the tokens of service accounts (E1-9) and the public API contract.

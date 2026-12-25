@@ -74,11 +74,11 @@ crates/
   modules/
     identity/             cuentas, organizaciones, sesiones, código de equipo, tokens personales
     projects/             proyectos, membresías, roles, plantillas, reglas del proyecto
-    issues/               tareas, comentarios, tiempo, adjuntos, observadores, historial
+    issues/               tareas, comentarios, tiempo, adjuntos, observadores, historial, cambios en bloque
     workflow/             estados, columnas del tablero, límites
     planning/             sprints, backlog, versiones, hoja de ruta
     plugins/              para qué usa Ceiba la organización y los plugins que eligió (D71)
-    search/               JQL, filtros guardados, vistas de lista, cambios en bloque, CSV
+    search/               lenguaje de consultas, filtros guardados, CSV (D87)
     insights/             actividad e informes
     automation/           reglas disparador-condición-acción
   integration/            puentes entre módulos: puertos de consulta y reacciones a eventos (D30)
@@ -212,7 +212,7 @@ En el modo local la propia aplicación hace esa copia antes de migrar, y sin ell
 
 ### Búsqueda
 
-El texto JQL (en español o inglés) se compila a un árbol de consulta canónico, independiente del idioma. Ese árbol se traduce a SQL parametrizado para el dialecto que corresponda. Los filtros guardados almacenan el árbol, así que un filtro escrito en español se muestra en inglés a quien use la interfaz en inglés.
+El texto JQL (en español o inglés) se compila a un árbol de consulta canónico, independiente del idioma. El dominio evalúa ese árbol sobre las tareas del proyecto, que lee por un puerto (`SearchableIssues`); no se traduce a SQL, así que los dos motores responden lo mismo (D87). Los filtros guardados almacenan el árbol, así que un filtro escrito en español se muestra en inglés a quien use la interfaz en inglés.
 
 ### Tiempo real
 
