@@ -7,8 +7,8 @@ use super::ports::{
 };
 use super::writers::may_write_now;
 use crate::domain::{
-    AccountId, Blockers, IssueEdit, IssueEvent, IssueField, IssueId, IssueViolation,
-    OrganizationId, Priority, ProjectId, SprintId, VersionId,
+    AccountId, Blockers, EditOutcome, IssueEdit, IssueEvent, IssueField, IssueId, IssueViolation,
+    OrganizationId, Priority, ProjectId, ProjectKey, SprintId, VersionId,
 };
 
 /// What a member of the project asks to change in an issue (E4-2). The
@@ -139,6 +139,15 @@ impl From<IssueViolation> for EditIssueError {
     }
 }
 
+/// An edit that passed every rule and has not been stored yet.
+pub(super) struct CheckedEdit {
+    project_key: ProjectKey,
+    expected_revision: u64,
+    edited: EditOutcome,
+    /// Whoever it is assigned to with this edit, if it was not theirs.
+    new_assignee: Option<AccountId>,
+}
+
 /// Use case: a member of the project who may write in it edits an issue
 /// (E4-2). The edit is applied only if the issue is still at the revision
 /// the interface read, and every changed field emits `IssueFieldChanged`.
@@ -189,6 +198,21 @@ where
         project: ProjectId,
         command: EditIssueCommand,
     ) -> Result<KeyedIssue, EditIssueError> {
+        let checked = self.check(actor, organization, project, command).await?;
+        self.save(actor, organization, project, checked).await
+    }
+
+    /// Everything [`EditIssue::execute`] checks before it stores, without
+    /// storing anything. A change of many issues asks it before moving an
+    /// issue, so that an edit that would be refused does not leave it moved
+    /// (E8-4).
+    pub(super) async fn check(
+        &self,
+        actor: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+        command: EditIssueCommand,
+    ) -> Result<CheckedEdit, EditIssueError> {
         // Authorization first, as when creating (D40, D43).
         let project_key = match self
             .access
@@ -303,6 +327,27 @@ where
             },
             now,
         )?;
+        Ok(CheckedEdit {
+            project_key,
+            expected_revision: command.expected_revision,
+            edited,
+            new_assignee,
+        })
+    }
+
+    async fn save(
+        &self,
+        actor: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+        checked: CheckedEdit,
+    ) -> Result<KeyedIssue, EditIssueError> {
+        let CheckedEdit {
+            project_key,
+            expected_revision,
+            edited,
+            new_assignee,
+        } = checked;
         let changes = edited.changes;
         if changes.is_empty() {
             // Nothing changed: no event and no new revision (E4-2).
@@ -337,12 +382,7 @@ where
         let saved = loop {
             match self
                 .issues
-                .edit(
-                    edited.issue.clone(),
-                    command.expected_revision,
-                    &events,
-                    &writers,
-                )
+                .edit(edited.issue.clone(), expected_revision, &events, &writers)
                 .await?
             {
                 SavedEdit::NotAWriter(account)
