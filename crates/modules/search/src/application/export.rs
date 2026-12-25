@@ -4,7 +4,8 @@ use super::ports::{
     ProjectAccess, ProjectPermission, SearchAction, SearchableIssues, StorageError,
 };
 use crate::domain::{
-    AccountId, Language, OrganizationId, ProjectId, Query, QueryError, UnknownValue, export_csv,
+    AccountId, Language, OrganizationId, ProjectId, Query, QueryError, Separator, UnknownValue,
+    export_csv,
 };
 
 /// Why nothing was exported.
@@ -75,6 +76,7 @@ where
         project: ProjectId,
         text: &str,
         language: Language,
+        separator: Separator,
     ) -> Result<ExportedIssues, ExportIssuesError> {
         // Asked first: whoever may not export learns nothing about the text.
         match self
@@ -90,7 +92,7 @@ where
         let searchable = self.issues.read(project).await?;
         let today = self.clock.now().as_utc_date_time().date();
         let found = query.run(&searchable, today, actor)?;
-        let csv = export_csv(&searchable, &found, language);
+        let csv = export_csv(&searchable, &found, language, separator);
         Ok(ExportedIssues {
             project_key: searchable.project_key,
             csv,

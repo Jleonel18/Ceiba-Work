@@ -88,6 +88,20 @@ impl Column {
             })
     }
 
+    /// Whether every header is one of an export: a file of ours, though some
+    /// columns were taken out. Jira calls the title something else.
+    pub(super) fn all_exported(headers: &[String]) -> bool {
+        headers
+            .iter()
+            .map(|header| header.trim())
+            .filter(|header| !header.is_empty())
+            .all(|header| {
+                EXPORTED
+                    .iter()
+                    .any(|(_, english, spanish)| header == *english || header == *spanish)
+            })
+    }
+
     /// The column a header names, if it is one that is imported.
     pub(super) fn imported(header: &str) -> Option<Self> {
         let header = folded(header.trim());

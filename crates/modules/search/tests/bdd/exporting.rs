@@ -2,7 +2,7 @@
 
 use ceiba_search::application::ports::SearchAction;
 use ceiba_search::application::{ExportIssues, ExportIssuesError, ExportedIssues};
-use ceiba_search::domain::Language;
+use ceiba_search::domain::{Language, Separator};
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 
@@ -125,15 +125,41 @@ fn described(world: &mut SearchWorld, key: String, step: &Step) {
 
 #[when(regex = r#"^"([^"]+)" exporta «(.*)» en (español|inglés)$"#)]
 async fn export(world: &mut SearchWorld, username: String, text: String, tongue: String) {
-    let actor = world.account(&username);
+    export_as(world, &username, &text, &tongue, Separator::Comma).await;
+}
+
+#[when(regex = r#"^"([^"]+)" exporta «(.*)» en (español|inglés) con (coma|punto y coma)$"#)]
+async fn export_with(
+    world: &mut SearchWorld,
+    username: String,
+    text: String,
+    tongue: String,
+    separator: String,
+) {
+    let separator = match separator.as_str() {
+        "coma" => Separator::Comma,
+        _ => Separator::Semicolon,
+    };
+    export_as(world, &username, &text, &tongue, separator).await;
+}
+
+async fn export_as(
+    world: &mut SearchWorld,
+    username: &str,
+    text: &str,
+    tongue: &str,
+    separator: Separator,
+) {
+    let actor = world.account(username);
     world.issues.put(world.project, world.searchable.clone());
     let exported = ExportIssues::new(&world.issues, &world.access, &world.clock)
         .execute(
             actor,
             world.organization,
             world.project,
-            &text,
-            language(&tongue),
+            text,
+            language(tongue),
+            separator,
         )
         .await;
     world.csv.exported = Some(exported);

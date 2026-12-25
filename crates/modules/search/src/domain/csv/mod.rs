@@ -11,6 +11,7 @@ mod plan;
 mod problem;
 mod words;
 
+pub use codec::Separator;
 pub use context::{
     ExistingIssue, ImportContext, ImportLookup, IssueToImport, Named, NewStatus, Resolved,
     SprintId, StatusId, VersionId, distinct_names, distinct_statuses,

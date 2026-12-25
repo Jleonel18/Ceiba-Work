@@ -289,6 +289,19 @@ Característica: Importar tareas desde CSV
     Entonces la importación falla por el almacenamiento
     Y se han creado solo "Uno"
 
+  # Solo nuestros archivos llevan marcas por dentro de una celda.
+  Escenario: Un archivo de otra parte conserva sus comillas simples
+    Cuando "marta" importa el archivo
+      """
+      Summary,Description
+      Uno,"usar ['a','-','b']"
+      """
+    Entonces se crean 1 tareas y ninguna fila falla
+    Y la descripción de la tarea creada "Uno" es
+      """
+      usar ['a','-','b']
+      """
+
   Escenario: El número de fila es el de la hoja de cálculo
     Cuando "marta" mira el archivo
       """

@@ -4,14 +4,19 @@ use std::collections::HashMap;
 
 use time::Date;
 
-use super::codec;
+use super::codec::{self, Separator};
 use super::columns::Column;
 use crate::domain::query::{priority_word, type_word};
 use crate::domain::{IssueId, Language, Searchable, SearchedIssue, SearchedPerson, StatusGroup};
 
 /// The issues, in that order, with every field and the headers and words of
 /// a language.
-pub fn export_csv(searchable: &Searchable, issues: &[IssueId], language: Language) -> String {
+pub fn export_csv(
+    searchable: &Searchable,
+    issues: &[IssueId],
+    language: Language,
+    separator: Separator,
+) -> String {
     let by_id: HashMap<IssueId, &SearchedIssue> = searchable
         .issues
         .iter()
@@ -38,7 +43,7 @@ pub fn export_csv(searchable: &Searchable, issues: &[IssueId], language: Languag
     let rows = rows
         .iter()
         .map(|row| row.iter().map(String::as_str).collect());
-    codec::write(std::iter::once(header).chain(rows))
+    codec::write(std::iter::once(header).chain(rows), separator)
 }
 
 fn cell(

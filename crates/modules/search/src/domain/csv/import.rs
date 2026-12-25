@@ -77,9 +77,21 @@ pub fn read_import(bytes: &[u8]) -> Result<ImportFile, FileError> {
     if !columns.contains_key(&Column::Title) {
         return Err(FileError::NoTitleColumn);
     }
+    let ours = Column::all_exported(&header.cells);
     let rows = records
         .into_iter()
-        .map(|record| row(record.number, &record.cells, &columns))
+        .map(|mut record| {
+            // Only an export of ours has marks inside its cells: elsewhere
+            // they are part of the text, such as `['a','-']`.
+            for cell in &mut record.cells {
+                *cell = if ours {
+                    codec::unguarded(cell)
+                } else {
+                    codec::unguarded_start(cell).to_owned()
+                };
+            }
+            row(record.number, &record.cells, &columns)
+        })
         .collect();
     Ok(ImportFile {
         rows,

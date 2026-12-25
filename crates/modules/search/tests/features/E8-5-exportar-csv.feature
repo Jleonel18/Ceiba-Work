@@ -7,7 +7,8 @@ Característica: Exportar tareas a CSV
 
   Exportar pide `ExportData`, así que también exporta quien solo lee. Salen las
   tareas de una búsqueda, en su orden y con todos sus campos, con los
-  encabezados y las palabras del idioma pedido.
+  encabezados y las palabras del idioma pedido, separados por coma o por punto
+  y coma.
 
   Antecedentes:
     Dado que hoy es "2026-12-24T23:30:00Z"
@@ -107,6 +108,34 @@ Característica: Exportar tareas a CSV
       | @todos         | '@todos          |
       | '=ya con marca | ''=ya con marca  |
 
+  Escenario: El separador puede ser punto y coma, el que espera Excel en muchos países
+    Dado que "PC-1" se llama «Uno; y medio, casi»
+    Cuando "marta" exporta «clave = PC-1» en español con punto y coma
+    Entonces el archivo contiene «Clave;Tipo;Título;Descripción»
+    Y el archivo contiene «PC-1;Épica;"Uno; y medio, casi";»
+
+  # Si se abre con otro separador, la celda se parte por dentro.
+  Esquema del escenario: Una fórmula escondida dentro de una celda tampoco se ejecuta
+    Dado que "PC-1" se llama «<título>»
+    Cuando "marta" exporta «clave = PC-1» en español con <separador>
+    Entonces el archivo contiene «<escrito>»
+
+    Ejemplos:
+      | título         | separador    | escrito           |
+      | x;=1+41;y      | coma         | "x;'=1+41;y"      |
+      | x,=1+41,y      | punto y coma | "x,'=1+41,y"      |
+      | x;@todos       | coma         | "x;'@todos"       |
+      | 3 - 1 = 2; -no | coma         | "3 - 1 = 2; -no"  |
+
+  Escenario: Ni al empezar una línea de la descripción
+    Dado que "PC-1" tiene este texto como descripción
+      """
+      Primera
+      =1+41
+      """
+    Cuando "marta" exporta «clave = PC-1» en español
+    Entonces el archivo contiene «'=1+41»
+
   Esquema del escenario: Lo exportado se importa igual, en los dos idiomas
     Dado que el proyecto tiene estas tareas
       | clave | tipo     | título                  | estado    | asignado | creador | prioridad | puntos | etiquetas     | sprint   | versión | padre | inicio     | vencimiento | creada     | actualizada | orden |
@@ -117,17 +146,21 @@ Característica: Exportar tareas a CSV
       """
       @todos: primera línea
       "segunda", línea
+      - un punto;=otro
+      '- ya con marca,'=y otra
       """
     Y que "marta" puede importar el archivo que exporta
-    Cuando "marta" exporta «» en <idioma>
+    Cuando "marta" exporta «» en <idioma> con <separador>
     Y "marta" importa lo exportado en otro proyecto con los mismos nombres
     Entonces se importan 6 tareas y ninguna fila falla
     Y las tareas importadas son iguales a las exportadas
 
     Ejemplos:
-      | idioma  |
-      | español |
-      | inglés  |
+      | idioma  | separador    |
+      | español | coma         |
+      | español | punto y coma |
+      | inglés  | coma         |
+      | inglés  | punto y coma |
 
   Escenario: Quien solo lee también exporta
     Cuando "sara" exporta «» en español

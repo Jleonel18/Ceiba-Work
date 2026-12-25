@@ -5,14 +5,34 @@ use super::problem::{FileError, MAX_IMPORT_COLUMNS};
 
 const BOM: char = '\u{feff}';
 
-/// The rows as a file a spreadsheet opens: UTF-8 with its mark, commas and
-/// CRLF.
-pub(super) fn write<'a>(rows: impl IntoIterator<Item = Vec<&'a str>>) -> String {
+/// What goes between two cells of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Separator {
+    #[default]
+    Comma,
+    /// What a spreadsheet expects where the comma is the decimal sign.
+    Semicolon,
+}
+
+impl Separator {
+    fn character(self) -> char {
+        match self {
+            Self::Comma => ',',
+            Self::Semicolon => ';',
+        }
+    }
+}
+
+/// The rows as a file a spreadsheet opens: UTF-8 with its mark and CRLF.
+pub(super) fn write<'a>(
+    rows: impl IntoIterator<Item = Vec<&'a str>>,
+    separator: Separator,
+) -> String {
     let mut text = String::from(BOM);
     for row in rows {
         for (position, cell) in row.into_iter().enumerate() {
             if position > 0 {
-                text.push(',');
+                text.push(separator.character());
             }
             write_cell(&mut text, cell);
         }
@@ -22,33 +42,52 @@ pub(super) fn write<'a>(rows: impl IntoIterator<Item = Vec<&'a str>>) -> String 
 }
 
 fn write_cell(text: &mut String, cell: &str) {
-    let guard = if runs_as_formula(cell) { "'" } else { "" };
-    if cell.contains([',', '"', '\r', '\n']) {
+    let quoted = cell.contains(['"', ',', ';', '\t', '\r', '\n']);
+    if quoted {
         text.push('"');
-        text.push_str(guard);
-        text.push_str(&cell.replace('"', "\"\""));
+    }
+    for piece in pieces(cell) {
+        if runs_as_formula(piece) {
+            text.push('\'');
+        }
+        text.push_str(&piece.replace('"', "\"\""));
+    }
+    if quoted {
         text.push('"');
-    } else {
-        text.push_str(guard);
-        text.push_str(cell);
     }
 }
 
-/// Whether the cell gets a `'` in front: a spreadsheet would run one that
+/// What a cell breaks into if a spreadsheet takes another separator than the
+/// one of the file: then its quotes, in the middle of a cell, say nothing.
+fn pieces(cell: &str) -> impl Iterator<Item = &str> {
+    cell.split_inclusive([',', ';', '\t', '\r', '\n'])
+}
+
+/// Whether a piece gets a `'` in front: a spreadsheet would run one that
 /// starts with a sign of a formula. One that already starts with `'` and
 /// then such a sign gets another, so that reading takes off only the one
 /// written and every cell comes back as it was.
-fn runs_as_formula(cell: &str) -> bool {
-    cell.trim_start_matches('\'')
-        .starts_with(['=', '+', '-', '@', '\t', '\r'])
+fn runs_as_formula(piece: &str) -> bool {
+    piece
+        .trim_start_matches('\'')
+        .starts_with(['=', '+', '-', '@'])
 }
 
 /// Takes off the `'` that [`write_cell`] puts.
-fn unguarded(cell: String) -> String {
-    match cell.strip_prefix('\'') {
-        Some(rest) if runs_as_formula(rest) => rest.to_owned(),
-        _ => cell,
-    }
+pub(super) fn unguarded(cell: &str) -> String {
+    pieces(cell).map(unguarded_piece).collect()
+}
+
+/// Takes off only the first one, which others put in their files too.
+pub(super) fn unguarded_start(cell: &str) -> &str {
+    unguarded_piece(cell)
+}
+
+fn unguarded_piece(piece: &str) -> &str {
+    piece
+        .strip_prefix('\'')
+        .filter(|rest| runs_as_formula(rest))
+        .unwrap_or(piece)
 }
 
 /// A row of a file, with its number as a spreadsheet shows it.
@@ -58,7 +97,8 @@ pub(super) struct Record {
     pub(super) cells: Vec<String>,
 }
 
-/// The header and the rows of a file. Blank lines are skipped, but counted.
+/// The header and the rows of a file, as they are written: whoever knows
+/// where the file comes from takes off its `'`. Blank lines are skipped, but counted.
 /// Reading stops at the first row beyond `max_rows`.
 pub(super) fn read(bytes: &[u8], max_rows: usize) -> Result<(Record, Vec<Record>), FileError> {
     let text = std::str::from_utf8(bytes).map_err(|_| FileError::Unreadable)?;
@@ -141,7 +181,7 @@ impl Reader<'_> {
             let kept = cells.len() < keep;
             let cell = self.cell(kept)?;
             if kept {
-                cells.push(unguarded(cell));
+                cells.push(cell);
             }
             let end = self.byte();
             self.at += usize::from(end.is_some());
@@ -238,19 +278,47 @@ mod tests {
             "''",
             "'=not a formula",
             "''-twice",
+            "x;=1+1;y",
+            "x,'=1+1",
+            "\t=1",
+            "\r\n\r\n- a\n''- b;",
             "  spaces  ",
             "ñandú 🌳",
         ];
         let header: Vec<&str> = cells.to_vec();
-        let written = write([header.clone(), header]);
-        let read = rows(&written);
-        assert_eq!(read, [row(1, &cells), row(2, &cells)]);
+        for separator in [Separator::Comma, Separator::Semicolon] {
+            let written = write([header.clone(), header.clone()], separator);
+            for (_, read) in rows(&written) {
+                let read: Vec<_> = read.iter().map(|cell| unguarded(cell)).collect();
+                assert_eq!(read, cells);
+            }
+        }
     }
 
     #[test]
     fn only_a_quote_before_a_sign_of_a_formula_is_added_and_removed() {
-        assert_eq!(write([vec!["=a", "'=a", "'a"]]), "\u{feff}'=a,''=a,'a\r\n");
-        assert_eq!(rows("'=a,''=a,'a")[0], row(1, &["=a", "'=a", "'a"]));
+        let written = write([vec!["=a", "'=a", "'a"]], Separator::Comma);
+        assert_eq!(written, "\u{feff}'=a,''=a,'a\r\n");
+        for (written, read) in [("'=a", "=a"), ("''=a", "'=a"), ("'a", "'a")] {
+            assert_eq!(unguarded(written), read);
+            assert_eq!(unguarded_start(written), read);
+        }
+    }
+
+    #[test]
+    fn no_piece_of_a_cell_starts_a_formula_with_any_separator() {
+        let hidden = ["a;=1", "a,+1", "a\t-1", "a\n@b", "a\r=1", "\t=1", "a;'=1"];
+        for separator in [Separator::Comma, Separator::Semicolon] {
+            let written = write([hidden.to_vec()], separator);
+            for piece in written.split([',', ';', '\t', '\r', '\n', '"']) {
+                assert!(!piece.starts_with(['=', '+', '-', '@']), "{written:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_of_others_only_loses_the_first_one() {
+        assert_eq!(unguarded_start("'=a,'-b"), "=a,'-b");
     }
 
     #[test]
