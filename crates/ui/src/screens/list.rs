@@ -5,6 +5,7 @@
 use crate::app::Ticket;
 use crate::gateway::{AccountId, Column, Failure, GatewayError, IssueId, SavedFilter};
 use crate::screens::account::Loadable;
+use crate::screens::bulk::Bulk;
 
 /// How many rows are drawn at first, and how many more each «Mostrar más».
 pub const PAGE_ROWS: usize = 100;
@@ -208,6 +209,7 @@ pub struct ListTab {
     pub(crate) removing: Option<String>,
     pub(crate) writing: Option<Writing>,
     pub(crate) filter_notice: Option<FilterNotice>,
+    pub(crate) bulk: Bulk,
 }
 
 impl Default for ListTab {
@@ -232,6 +234,7 @@ impl Default for ListTab {
             removing: None,
             writing: None,
             filter_notice: None,
+            bulk: Bulk::default(),
         }
     }
 }
@@ -239,6 +242,11 @@ impl Default for ListTab {
 impl ListTab {
     pub fn query(&self) -> &str {
         &self.typed
+    }
+
+    /// The selection and what is being done with it (E8-4).
+    pub fn bulk(&self) -> &Bulk {
+        &self.bulk
     }
 
     /// Whether a search is on its way.

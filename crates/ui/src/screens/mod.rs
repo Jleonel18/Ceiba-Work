@@ -5,6 +5,7 @@ pub mod ai;
 pub mod assistant;
 pub mod bell;
 pub mod board;
+pub mod bulk;
 pub mod create;
 pub mod email;
 pub mod entry;

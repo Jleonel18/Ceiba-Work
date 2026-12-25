@@ -12,6 +12,7 @@ use crate::gateway::{
 use crate::screens::account::Loadable;
 use crate::screens::ai::AiTab;
 use crate::screens::board::Board;
+use crate::screens::bulk::DrawnSelection;
 use crate::screens::create::{KeyError, NameError};
 use crate::screens::github::GitHubTab;
 use crate::screens::list::ListTab;
@@ -682,6 +683,20 @@ impl ProjectPage {
             .filter_map(|id| self.board.issue(id))
             .take(self.list.row_limit())
             .collect()
+    }
+
+    /// What the checkbox of the header of the list shows (E8-4).
+    pub fn drawn_selection(&self) -> DrawnSelection {
+        let drawn = self.list_rows();
+        DrawnSelection::of(
+            drawn.iter().map(|issue| &issue.id),
+            self.list.bulk().selected(),
+        )
+    }
+
+    /// Who issues may be assigned to: whoever may write in the project.
+    pub fn assignable(&self) -> Vec<&ProjectMember> {
+        Vec::new()
     }
 
     pub fn timeline(&self) -> &Timeline {

@@ -12,6 +12,7 @@ mod assistant;
 mod attachments;
 mod backlog;
 mod board;
+mod bulk;
 mod comments;
 mod dependencies;
 mod details;
@@ -82,6 +83,8 @@ pub struct UiWorld {
     /// «El servidor tarda en responder las búsquedas» (E8-1): each search is
     /// run when asked and its answer waits in `held_answers`.
     pub slow_searches: bool,
+    /// «La respuesta de los cambios en bloque llega tarde» (E8-4).
+    pub slow_bulk_answers: bool,
     /// Holds the successful answer of the next watch or unwatch (E4-7).
     pub slow_watch_answers: bool,
     pub held_answers: VecDeque<Msg>,
@@ -122,6 +125,7 @@ impl Default for UiWorld {
             slow_move_answers: false,
             slow_issue_history: false,
             slow_searches: false,
+            slow_bulk_answers: false,
             slow_watch_answers: false,
             held_answers: VecDeque::new(),
             finishing: None,
@@ -207,6 +211,8 @@ impl UiWorld {
                     | Command::SaveFilter(..)
                     | Command::EditFilter(..)
                     | Command::DeleteFilter(..)
+                    | Command::ChangeIssues(..)
+                    | Command::DeleteIssues(..)
             );
             if let Command::Wait(..) = command {
                 self.waits.push_back(command);
@@ -222,6 +228,10 @@ impl UiWorld {
             let issue_move = matches!(command, Command::MoveIssue(..) | Command::RankIssue(..));
             let history_read = matches!(command, Command::LoadIssueHistory(..));
             let search = matches!(command, Command::Search(..));
+            let bulk = matches!(
+                command,
+                Command::ChangeIssues(..) | Command::DeleteIssues(..)
+            );
             if let Some(msg) = perform(&self.server, &self.storage, &self.clipboard, command).await
             {
                 let watch_answer =
@@ -235,6 +245,7 @@ impl UiWorld {
                     || watch_answer
                     || slow_history_answer
                     || (self.slow_searches && search)
+                    || (self.slow_bulk_answers && bulk)
                 {
                     self.held_answers.push_back(msg);
                     continue;
@@ -269,6 +280,7 @@ impl UiWorld {
         self.slow_issue_history = false;
         self.slow_watch_answers = false;
         self.slow_searches = false;
+        self.slow_bulk_answers = false;
         let answers: Vec<Msg> = self.held_answers.drain(..).collect();
         for msg in answers {
             let app = self.app.as_mut().expect("no page was opened");

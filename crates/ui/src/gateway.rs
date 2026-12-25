@@ -816,6 +816,43 @@ pub struct FilterDraft {
     pub shared: bool,
 }
 
+/// What a change of many issues at once asks for (E8-4, D88): a field that
+/// is `None` is not changed, and `Some(None)` empties it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IssuesChange {
+    pub status: Option<StatusId>,
+    pub assignee: Option<Option<AccountId>>,
+    pub priority: Option<Option<Priority>>,
+    /// Emptied, the issue goes to the backlog.
+    pub sprint: Option<Option<String>>,
+    pub version: Option<Option<String>>,
+    pub add_labels: Vec<String>,
+    pub remove_labels: Vec<String>,
+}
+
+/// An issue the system did not change or delete, with the code it would
+/// have answered for it alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedIssue {
+    pub issue: IssueId,
+    pub code: String,
+}
+
+/// What `POST /issues/changes` answers (E8-4): the issues as they are
+/// stored now, and those refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedIssues {
+    pub issues: Vec<BoardIssue>,
+    pub failed: Vec<RefusedIssue>,
+}
+
+/// What `POST /issues/deletions` answers (E8-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletedIssues {
+    pub deleted: Vec<IssueId>,
+    pub failed: Vec<RefusedIssue>,
+}
+
 /// An issue of the project, as the board shows it (E4-1, E4-2, D43, D44).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardIssue {
@@ -1721,6 +1758,24 @@ pub trait Gateway {
         issue: &IssueId,
         subtasks: usize,
     ) -> Result<(), GatewayError>;
+
+    /// `POST …/issues/changes` (E8-4): the same change for many issues,
+    /// each answered on its own.
+    async fn change_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issues: &[IssueId],
+        change: &IssuesChange,
+    ) -> Result<ChangedIssues, GatewayError>;
+
+    /// `POST …/issues/deletions` (E8-4).
+    async fn delete_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issues: &[IssueId],
+    ) -> Result<DeletedIssues, GatewayError>;
 
     /// `GET /organizations/{org}/projects/{project}/issues/{issue}/comments`
     /// (E4-4, D49): the comments of the issue, from the oldest to the newest.

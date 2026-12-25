@@ -8,13 +8,14 @@
 use ceiba_ui::Language;
 use ceiba_ui::gateway::{
     AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, AiIdea, AiModel,
-    AiProvider, AiReply, AiTurn, EmailSettings, Gateway, GatewayError, GitHubItem, GitHubItemKind,
-    GitHubProblem, GitHubRepository, IssueGitHub, IssuedResetCode, Me, Mode, MyOrganization,
-    NewAccessToken, NewAccount, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification,
-    NotificationReason, OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins,
-    OrganizationRole, PluginChoice, PluginInfo, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId,
-    ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate,
-    PullChecks, PullReview, PullState, RequestId, ServerInfo, SessionId, SessionInfo,
+    AiProvider, AiReply, AiTurn, ChangedIssues, DeletedIssues, EmailSettings, Gateway,
+    GatewayError, GitHubItem, GitHubItemKind, GitHubProblem, GitHubRepository, IssueGitHub,
+    IssuedResetCode, IssuesChange, Me, Mode, MyOrganization, NewAccessToken, NewAccount,
+    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, NotificationReason,
+    OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationRole,
+    PluginChoice, PluginInfo, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership,
+    ProjectPlugin, ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate, PullChecks,
+    PullReview, PullState, RefusedIssue, RequestId, ServerInfo, SessionId, SessionInfo,
     SessionStatus, Sprint, SprintEdit, SprintState, Version, VersionDraft, VersionState,
     WorkspaceUse,
 };
@@ -2139,6 +2140,34 @@ impl Gateway for HttpGateway {
         send("DELETE", &path, None).await.map(|_| ())
     }
 
+    async fn change_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issues: &[IssueId],
+        change: &IssuesChange,
+    ) -> Result<ChangedIssues, GatewayError> {
+        let path = project_path(organization, project, "/issues/changes");
+        fetch("POST", &path, Some(changes_body(issues, change)), |text| {
+            read::<ChangedBody>(&text)?.changed()
+        })
+        .await
+    }
+
+    async fn delete_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issues: &[IssueId],
+    ) -> Result<DeletedIssues, GatewayError> {
+        let path = project_path(organization, project, "/issues/deletions");
+        let body = serde_json::json!({ "issue_ids": identifiers(issues) }).to_string();
+        fetch("POST", &path, Some(body), |text| {
+            Ok(read::<DeletedBody>(&text)?.deleted())
+        })
+        .await
+    }
+
     async fn list_comments(
         &self,
         organization: &OrganizationId,
@@ -2930,6 +2959,90 @@ fn filter_body(draft: &FilterDraft, revision: Option<u64>) -> String {
         body["revision"] = revision.into();
     }
     body.to_string()
+}
+
+fn identifiers(issues: &[IssueId]) -> Vec<&str> {
+    issues.iter().map(|issue| issue.0.as_str()).collect()
+}
+
+/// The body of a change of many issues (E8-4): what is not chosen is left
+/// out, and `null` empties a field.
+fn changes_body(issues: &[IssueId], change: &IssuesChange) -> String {
+    let mut fields = serde_json::Map::new();
+    if let Some(status) = &change.status {
+        fields.insert("status_id".to_owned(), status.0.as_str().into());
+    }
+    if let Some(assignee) = &change.assignee {
+        let assignee = assignee.as_ref().map(|account| account.0.as_str());
+        fields.insert("assignee_id".to_owned(), assignee.into());
+    }
+    if let Some(priority) = change.priority {
+        fields.insert("priority".to_owned(), priority.map(priority_text).into());
+    }
+    if let Some(sprint) = &change.sprint {
+        fields.insert("sprint_id".to_owned(), sprint.as_deref().into());
+    }
+    if let Some(version) = &change.version {
+        fields.insert("version_id".to_owned(), version.as_deref().into());
+    }
+    if !change.add_labels.is_empty() {
+        fields.insert("add_labels".to_owned(), change.add_labels.clone().into());
+    }
+    if !change.remove_labels.is_empty() {
+        let removed = change.remove_labels.clone();
+        fields.insert("remove_labels".to_owned(), removed.into());
+    }
+    serde_json::json!({ "issue_ids": identifiers(issues), "change": fields }).to_string()
+}
+
+#[derive(Deserialize)]
+struct RefusedBody {
+    issue_id: String,
+    code: String,
+}
+
+fn refused(failed: Vec<RefusedBody>) -> Vec<RefusedIssue> {
+    failed
+        .into_iter()
+        .map(|refused| RefusedIssue {
+            issue: IssueId(refused.issue_id),
+            code: refused.code,
+        })
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct ChangedBody {
+    issues: Vec<IssueBody>,
+    failed: Vec<RefusedBody>,
+}
+
+impl ChangedBody {
+    fn changed(self) -> Result<ChangedIssues, GatewayError> {
+        Ok(ChangedIssues {
+            issues: self
+                .issues
+                .into_iter()
+                .map(IssueBody::issue)
+                .collect::<Result<_, _>>()?,
+            failed: refused(self.failed),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct DeletedBody {
+    deleted: Vec<String>,
+    failed: Vec<RefusedBody>,
+}
+
+impl DeletedBody {
+    fn deleted(self) -> DeletedIssues {
+        DeletedIssues {
+            deleted: self.deleted.into_iter().map(IssueId).collect(),
+            failed: refused(self.failed),
+        }
+    }
 }
 
 /// A text written in the query of an address: every byte that is not

@@ -22,6 +22,7 @@ use ceiba_ui::gateway::{
     IssueAttachment, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement, ProjectAi,
     StatusGroup, StatusId, Workflow, WorkflowChange,
 };
+use ceiba_ui::gateway::{ChangedIssues, DeletedIssues, IssuesChange, RefusedIssue};
 use ceiba_ui::{Clipboard, Language, Storage};
 
 /// The password every account of the scenarios has unless one is given.
@@ -116,6 +117,8 @@ pub enum Call {
     SaveFilter,
     EditFilter,
     DeleteFilter,
+    ChangeIssues,
+    DeleteIssues,
 }
 
 /// The account of a username, as the fake API names it: `id-<username>`,
@@ -221,6 +224,13 @@ pub struct FakeServer {
     /// issues. A query with no answer here finds every issue.
     pub search_answers: RefCell<HashMap<String, (Vec<String>, String)>>,
     pub search_requests: RefCell<Vec<(String, Language)>>,
+    /// Every change of many issues asked for (E8-4).
+    pub change_requests: RefCell<Vec<(Vec<IssueId>, IssuesChange)>>,
+    /// Every deletion of many issues asked for (E8-4).
+    pub bulk_deletions: RefCell<Vec<Vec<IssueId>>>,
+    /// The issues refused in a change or deletion of many, by key, with
+    /// the code.
+    pub bulk_refusals: RefCell<HashMap<String, String>>,
     /// The local account, once the workspace has been opened.
     pub local_account: RefCell<Option<String>>,
     /// What the organization chose (E11-4).
@@ -2433,6 +2443,131 @@ impl Gateway for FakeServer {
         self.answer(Call::DeleteIssue)
     }
 
+    /// Changes each issue without the rules of the domain, which the
+    /// scenarios try with `bulk_refusals` (D34).
+    async fn change_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issues: &[IssueId],
+        change: &IssuesChange,
+    ) -> Result<ChangedIssues, GatewayError> {
+        self.change_requests
+            .borrow_mut()
+            .push((issues.to_vec(), change.clone()));
+        self.enter(Call::ChangeIssues)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let refusals = self.bulk_refusals.borrow().clone();
+        let answer = self.with_project_id(project, |found| {
+            let mut answer = ChangedIssues {
+                issues: Vec::new(),
+                failed: Vec::new(),
+            };
+            for id in issues {
+                let Some(stored) = found.issues.iter_mut().find(|stored| stored.id == *id) else {
+                    answer.failed.push(refused(id, "issue_not_found"));
+                    continue;
+                };
+                if let Some(code) = refusals.get(&stored.key) {
+                    answer.failed.push(refused(id, code));
+                    continue;
+                }
+                let mut edited = stored.clone();
+                if let Some(status) = &change.status {
+                    edited.status = status.clone();
+                }
+                if let Some(assignee) = &change.assignee {
+                    edited.assignee = assignee.clone();
+                }
+                if let Some(priority) = change.priority {
+                    edited.priority = priority;
+                }
+                if let Some(sprint) = &change.sprint {
+                    edited.sprint = sprint.clone();
+                }
+                if let Some(version) = &change.version {
+                    edited.version = version.clone();
+                }
+                edited
+                    .labels
+                    .retain(|label| !change.remove_labels.contains(label));
+                for label in &change.add_labels {
+                    if !edited.labels.contains(label) {
+                        edited.labels.push(label.clone());
+                    }
+                }
+                if edited != *stored {
+                    edited.revision += 1;
+                    *stored = edited;
+                }
+                answer.issues.push(stored.clone());
+            }
+            answer
+        });
+        self.answer(Call::ChangeIssues)?;
+        Ok(answer)
+    }
+
+    /// Deletes each issue as the server does: the subtasks first, and not
+    /// one that keeps children (D88).
+    async fn delete_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issues: &[IssueId],
+    ) -> Result<DeletedIssues, GatewayError> {
+        self.bulk_deletions.borrow_mut().push(issues.to_vec());
+        self.enter(Call::DeleteIssues)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let refusals = self.bulk_refusals.borrow().clone();
+        let answer = self.with_project_id(project, |found| {
+            let mut answer = DeletedIssues {
+                deleted: Vec::new(),
+                failed: Vec::new(),
+            };
+            let mut chosen = issues.to_vec();
+            chosen.sort_by_key(|id| {
+                let kind = found
+                    .issues
+                    .iter()
+                    .find(|issue| issue.id == *id)
+                    .map(|issue| issue.issue_type);
+                match kind {
+                    Some(IssueType::Subtask) => 0,
+                    Some(IssueType::Epic) => 2,
+                    _ => 1,
+                }
+            });
+            for id in &chosen {
+                let Some(index) = found.issues.iter().position(|stored| stored.id == *id) else {
+                    answer.failed.push(refused(id, "issue_not_found"));
+                    continue;
+                };
+                let has_children = found
+                    .issues
+                    .iter()
+                    .any(|child| child.parent.as_ref() == Some(id));
+                if let Some(code) = refusals.get(&found.issues[index].key) {
+                    answer.failed.push(refused(id, code));
+                } else if has_children {
+                    answer.failed.push(refused(id, "issue_has_children"));
+                } else {
+                    found.issues.remove(index);
+                    answer.deleted.push(id.clone());
+                }
+            }
+            answer
+        });
+        self.answer(Call::DeleteIssues)?;
+        Ok(answer)
+    }
+
     async fn list_comments(
         &self,
         organization: &OrganizationId,
@@ -3219,6 +3354,13 @@ impl FakeServer {
                 .unwrap_or_default();
             release(found, &sprint, move_to.as_deref(), &done);
         });
+    }
+}
+
+fn refused(issue: &IssueId, code: &str) -> RefusedIssue {
+    RefusedIssue {
+        issue: issue.clone(),
+        code: code.to_owned(),
     }
 }
 

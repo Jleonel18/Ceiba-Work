@@ -353,6 +353,18 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                 .delete_issue(&organization, &project, &issue, subtasks)
                 .await,
         ),
+        Command::ChangeIssues(ticket, organization, project, issues, change) => Msg::BulkChanged(
+            ticket,
+            gateway
+                .change_issues(&organization, &project, &issues, &change)
+                .await,
+        ),
+        Command::DeleteIssues(ticket, organization, project, issues) => Msg::BulkDeleted(
+            ticket,
+            gateway
+                .delete_issues(&organization, &project, &issues)
+                .await,
+        ),
         Command::LoadIssueComments(ticket, organization, project, issue) => {
             Msg::IssueCommentsLoaded(
                 ticket,

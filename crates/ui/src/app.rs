@@ -6,6 +6,7 @@ mod assistant;
 mod attachments;
 mod bell;
 mod board;
+mod bulk;
 mod details;
 mod email;
 mod entry;
@@ -21,16 +22,17 @@ mod timeline;
 mod versions;
 
 use crate::gateway::{
-    AccessLevel, AccessTokens, AccountId, AiReply, AiTurn, BoardIssue, Column, EmailSettings,
-    Failure, FileContent, FilterDraft, GatewayError, GitHubRepository, IssueAttachment,
-    IssueComment, IssueEdit, IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher,
-    IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue,
-    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
-    OrganizationId, OrganizationMember, OrganizationPlugins, Placement, PluginChoice, PluginInfo,
-    Priority, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin,
-    ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate, RequestId, SavedFilter,
-    SearchResult, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId,
-    Version, VersionDraft, Workflow, WorkflowChange, WorkspaceUse,
+    AccessLevel, AccessTokens, AccountId, AiReply, AiTurn, BoardIssue, ChangedIssues, Column,
+    DeletedIssues, EmailSettings, Failure, FileContent, FilterDraft, GatewayError,
+    GitHubRepository, IssueAttachment, IssueComment, IssueEdit, IssueGitHub, IssueHistoryPage,
+    IssueId, IssueType, IssueWatcher, IssuedResetCode, IssuesChange, Me, Mode, MyOrganization,
+    NewAccessToken, NewAccount, NewIssue, NewOrganization, NewProject, NewSprint, NewWorkspace,
+    Notification, OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins,
+    Placement, PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit, ProjectGitHub,
+    ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules, ProjectSummary,
+    ProjectTemplate, RequestId, SavedFilter, SearchResult, ServerInfo, SessionId, SessionInfo,
+    Sprint, SprintEdit, StatusGroup, StatusId, Version, VersionDraft, Workflow, WorkflowChange,
+    WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -590,6 +592,30 @@ pub enum Msg {
     DeleteFilterCancelled,
     FilterSaved(Ticket, Result<SavedFilter, GatewayError>),
     FilterDeleted(Ticket, Result<(), GatewayError>),
+
+    // Changing and deleting many issues at once (E8-4).
+    /// The checkbox of a row.
+    RowSelectionToggled(IssueId),
+    /// The checkbox of the header: the rows drawn, or none of them.
+    DrawnSelectionToggled,
+    /// «Seleccionar las N de la consulta».
+    FoundSelectionPressed,
+    SelectionCleared,
+    BulkChangePressed,
+    BulkDeletePressed,
+    BulkDialogClosed,
+    BulkStatusChosen(Option<StatusId>),
+    /// Here and below, `None` is «No cambiar» and `Some(None)` empties.
+    BulkAssigneeChosen(Option<Option<AccountId>>),
+    BulkPriorityChosen(Option<Option<Priority>>),
+    BulkSprintChosen(Option<Option<String>>),
+    BulkVersionChosen(Option<Option<String>>),
+    BulkLabelsAddedTyped(String),
+    BulkLabelsRemovedTyped(String),
+    BulkChangeSubmitted,
+    BulkDeleteConfirmed,
+    BulkChanged(Ticket, Result<ChangedIssues, GatewayError>),
+    BulkDeleted(Ticket, Result<DeletedIssues, GatewayError>),
 }
 
 impl Msg {
@@ -710,6 +736,14 @@ pub enum Command {
         Language,
     ),
     DeleteFilter(Ticket, OrganizationId, ProjectId, String),
+    ChangeIssues(
+        Ticket,
+        OrganizationId,
+        ProjectId,
+        Vec<IssueId>,
+        IssuesChange,
+    ),
+    DeleteIssues(Ticket, OrganizationId, ProjectId, Vec<IssueId>),
     CreateVersion(Ticket, OrganizationId, ProjectId, VersionDraft),
     /// The version, the revision it is edited from, and what it becomes.
     EditVersion(Ticket, OrganizationId, ProjectId, String, u64, VersionDraft),
@@ -1498,6 +1532,24 @@ impl App {
             Msg::DeleteFilterConfirmed => self.delete_filter(),
             Msg::DeleteFilterCancelled => self.cancel_filter_deletion(),
             Msg::FilterSaved(ticket, answer) => self.filter_saved(ticket, answer),
+            Msg::RowSelectionToggled(_)
+            | Msg::DrawnSelectionToggled
+            | Msg::FoundSelectionPressed
+            | Msg::SelectionCleared
+            | Msg::BulkChangePressed
+            | Msg::BulkDeletePressed
+            | Msg::BulkDialogClosed
+            | Msg::BulkStatusChosen(_)
+            | Msg::BulkAssigneeChosen(_)
+            | Msg::BulkPriorityChosen(_)
+            | Msg::BulkSprintChosen(_)
+            | Msg::BulkVersionChosen(_)
+            | Msg::BulkLabelsAddedTyped(_)
+            | Msg::BulkLabelsRemovedTyped(_)
+            | Msg::BulkChangeSubmitted
+            | Msg::BulkDeleteConfirmed
+            | Msg::BulkChanged(..)
+            | Msg::BulkDeleted(..) => Vec::new(),
             Msg::FilterDeleted(ticket, answer) => self.filter_deleted(ticket, answer),
             Msg::RetryVersionsPressed => self.load_versions(),
             Msg::NewVersionPressed => self.open_new_version(),
