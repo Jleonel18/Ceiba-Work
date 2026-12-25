@@ -73,6 +73,8 @@ use ceiba_projects::application::{
 use ceiba_projects::domain::{
     ProjectDescriptionViolation, ProjectKeyViolation, ProjectNameViolation,
 };
+use ceiba_search::application::{FilterError, SearchIssuesError};
+use ceiba_search::domain::{FilterViolation, QueryError, QueryProblem, UnknownValue};
 use ceiba_workflow::application::ports::StorageError as WorkflowStorageError;
 use ceiba_workflow::application::{ConfigureWorkflowError, ViewWorkflowError};
 use ceiba_workflow::domain::{StatusNameViolation, WorkflowViolation};
@@ -1389,4 +1391,73 @@ impl From<AskError> for ApiError {
             AskError::Storage(error) => error.into(),
         }
     }
+}
+
+impl From<QueryError> for ApiError {
+    fn from(error: QueryError) -> Self {
+        unprocessable(match error.problem {
+            QueryProblem::TooLong => "query_too_long",
+            QueryProblem::Unexpected => "query_unexpected",
+            QueryProblem::UnclosedText => "query_unclosed_text",
+            QueryProblem::UnknownField => "query_unknown_field",
+            QueryProblem::UnknownFunction => "query_unknown_function",
+            QueryProblem::UnknownWord => "query_unknown_word",
+            QueryProblem::OperatorNotAllowed => "query_operator_not_allowed",
+            QueryProblem::InvalidValue => "query_invalid_value",
+            QueryProblem::TooComplex => "query_too_complex",
+        })
+        .pointing_at(Some(error.at), error.term)
+    }
+}
+
+impl From<UnknownValue> for ApiError {
+    fn from(unknown: UnknownValue) -> Self {
+        unprocessable("query_unknown_value").pointing_at(None, Some(unknown.term))
+    }
+}
+
+impl From<SearchIssuesError> for ApiError {
+    fn from(error: SearchIssuesError) -> Self {
+        match error {
+            SearchIssuesError::NotAllowed => Self::not_allowed(),
+            SearchIssuesError::NotFound => project_not_found(),
+            SearchIssuesError::Query(error) => error.into(),
+            SearchIssuesError::UnknownValue(unknown) => unknown.into(),
+            SearchIssuesError::Storage(error) => {
+                Self::internal(format!("storage: {}", error.message))
+            }
+        }
+    }
+}
+
+impl From<FilterViolation> for ApiError {
+    fn from(violation: FilterViolation) -> Self {
+        unprocessable(match violation {
+            FilterViolation::NameMissing => "filter_name_missing",
+            FilterViolation::NameTooLong => "filter_name_too_long",
+            FilterViolation::NameInvalidCharacter => "filter_name_invalid_character",
+            FilterViolation::ColumnsInvalid => "filter_columns_invalid",
+        })
+    }
+}
+
+impl From<FilterError> for ApiError {
+    fn from(error: FilterError) -> Self {
+        match error {
+            FilterError::NotAllowed => Self::not_allowed(),
+            FilterError::NotFound => project_not_found(),
+            FilterError::FilterNotFound => filter_not_found(),
+            FilterError::Violation(violation) => violation.into(),
+            FilterError::Query(error) => error.into(),
+            FilterError::TooMany => conflict("too_many_filters"),
+            FilterError::ChangedMeanwhile => changed_meanwhile(),
+            FilterError::Storage(error) => Self::internal(format!("storage: {}", error.message)),
+        }
+    }
+}
+
+/// No filter of the project the account may see has that identifier, or the
+/// identifier is not even a UUID.
+pub(crate) fn filter_not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "filter_not_found")
 }

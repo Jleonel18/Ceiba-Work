@@ -15,6 +15,7 @@ use ceiba_planning::domain::{SprintEvent, VersionEvent};
 use ceiba_plugins::application::ports::PluginChoiceRepository;
 use ceiba_projects::application::ports::ProjectRepository;
 use ceiba_projects::domain::ProjectEvent;
+use ceiba_search::application::ports::SavedFilterRepository;
 use ceiba_workflow::application::ports::WorkflowRepository;
 use ceiba_workflow::domain::WorkflowEvent;
 
@@ -36,6 +37,7 @@ pub trait Engine: Send + Sync + 'static {
     type Issues: IssueRepository + Send + Sync + 'static;
     type Sprints: SprintRepository + Send + Sync + 'static;
     type Versions: VersionRepository + Send + Sync + 'static;
+    type SavedFilters: SavedFilterRepository + Send + Sync + 'static;
     type PluginChoices: PluginChoiceRepository + Send + Sync + 'static;
     type Notifications: NotificationRepository + Send + Sync + 'static;
     type EmailPreferences: PreferenceRepository + Send + Sync + 'static;
@@ -65,6 +67,7 @@ pub trait Engine: Send + Sync + 'static {
     fn issues(&self) -> Self::Issues;
     fn sprints(&self) -> Self::Sprints;
     fn versions(&self) -> Self::Versions;
+    fn saved_filters(&self) -> Self::SavedFilters;
     fn plugin_choices(&self) -> Self::PluginChoices;
     fn notifications(&self) -> Self::Notifications;
     fn email_preferences(&self) -> Self::EmailPreferences;
@@ -93,6 +96,7 @@ impl Engine for ceiba_storage_sql::postgres::PostgresStorage {
     type Issues = ceiba_storage_sql::postgres::PostgresIssueRepository;
     type Sprints = ceiba_storage_sql::postgres::PostgresSprintRepository;
     type Versions = ceiba_storage_sql::postgres::PostgresVersionRepository;
+    type SavedFilters = ceiba_storage_sql::postgres::PostgresSavedFilterRepository;
     type PluginChoices = ceiba_storage_sql::postgres::PostgresPluginChoiceRepository;
     type Notifications = ceiba_storage_sql::postgres::PostgresNotificationRepository;
     type EmailPreferences = ceiba_storage_sql::postgres::PostgresPreferenceRepository;
@@ -149,6 +153,10 @@ impl Engine for ceiba_storage_sql::postgres::PostgresStorage {
         ceiba_storage_sql::postgres::PostgresStorage::versions(self)
     }
 
+    fn saved_filters(&self) -> Self::SavedFilters {
+        ceiba_storage_sql::postgres::PostgresStorage::saved_filters(self)
+    }
+
     fn plugin_choices(&self) -> Self::PluginChoices {
         ceiba_storage_sql::postgres::PostgresStorage::plugin_choices(self)
     }
@@ -200,6 +208,7 @@ impl Engine for ceiba_storage_sql::sqlite::SqliteStorage {
     type Issues = ceiba_storage_sql::sqlite::SqliteIssueRepository;
     type Sprints = ceiba_storage_sql::sqlite::SqliteSprintRepository;
     type Versions = ceiba_storage_sql::sqlite::SqliteVersionRepository;
+    type SavedFilters = ceiba_storage_sql::sqlite::SqliteSavedFilterRepository;
     type PluginChoices = ceiba_storage_sql::sqlite::SqlitePluginChoiceRepository;
     type Notifications = ceiba_storage_sql::sqlite::SqliteNotificationRepository;
     type EmailPreferences = ceiba_storage_sql::sqlite::SqlitePreferenceRepository;
@@ -254,6 +263,10 @@ impl Engine for ceiba_storage_sql::sqlite::SqliteStorage {
     }
     fn versions(&self) -> Self::Versions {
         ceiba_storage_sql::sqlite::SqliteStorage::versions(self)
+    }
+
+    fn saved_filters(&self) -> Self::SavedFilters {
+        ceiba_storage_sql::sqlite::SqliteStorage::saved_filters(self)
     }
 
     fn plugin_choices(&self) -> Self::PluginChoices {

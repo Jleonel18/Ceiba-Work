@@ -77,3 +77,14 @@ Característica: Las métricas HTTP del servidor
     Y que el token de métricas es "metricas-de-prueba-0123456789abcdef"
     Cuando el monitor pide las métricas con el token "metricas-de-prueba-0123456789abcdef"
     Entonces el servidor responde 404 con el error "not_found"
+
+  @E8-1
+  Escenario: Lo que se busca no llega a las métricas
+    Dado que "ana" ya fundó la organización "Ceiba"
+    Y que "ana" inició sesión desde el navegador "ana"
+    Y que "ana" creó el proyecto "Aplicación móvil" con la clave "APP"
+    Y que el flujo del proyecto "APP" ya está preparado
+    Cuando "ana" busca en el proyecto "APP" la consulta «titulo ~ "zanahoriasecreta"»
+    Y el monitor pide las métricas con el token "metricas-de-prueba-0123456789abcdef"
+    Entonces el servidor responde 200 con métricas de Prometheus
+    Y las métricas no contienen "zanahoriasecreta"

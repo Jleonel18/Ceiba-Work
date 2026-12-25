@@ -156,3 +156,18 @@ Característica: Los registros de cada petición
     Y el navegador "portátil" genera un código para restablecer la contraseña de "luis"
     Y un navegador sin sesión usa ese código para elegir la contraseña "Otra-Clave-2"
     Entonces ningún registro contiene una contraseña, un email, el código del equipo, un token de sesión ni el código de un solo uso
+
+  # --- La búsqueda (E8-1) ---
+
+  @E8-1
+  Escenario: Lo que se busca no llega a los registros
+    Dado que "ana" inició sesión desde el navegador "ana"
+    Y que "ana" creó el proyecto "Aplicación móvil" con la clave "APP"
+    Y que el flujo del proyecto "APP" ya está preparado
+    Y que el nivel de los registros es "trace"
+    Cuando "ana" busca en el proyecto "APP" la consulta «titulo ~ "zanahoriasecreta"»
+    Y "ana" busca en el proyecto "APP" la consulta «sprint = "remolachasecreta"»
+    Y "ana" busca en el proyecto "APP" la consulta «nabosecreto = 1»
+    Entonces ningún registro contiene "zanahoriasecreta"
+    Y ningún registro contiene "remolachasecreta"
+    Y ningún registro contiene "nabosecreto"

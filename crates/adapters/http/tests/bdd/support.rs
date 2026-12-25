@@ -12,7 +12,7 @@ use ceiba_email::testing::InMemoryPreferenceRepository;
 use ceiba_github::testing::{FakeGitHub, FakeVault, InMemoryRepositoryStore};
 use ceiba_http::{
     AiPorts, EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts,
-    PlanningPorts, PluginPorts, ProjectPorts, WorkflowPorts,
+    PlanningPorts, PluginPorts, ProjectPorts, SearchPorts, WorkflowPorts,
 };
 use ceiba_identity::application::ports::{
     AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SecurityError, StorageError,
@@ -29,9 +29,10 @@ use ceiba_identity::testing::{
 use ceiba_integration::{
     AiCore, EmailCore, GitHubCore, IdentityOrganizationAccess, IssueNotificationsReaction,
     IssuesStatusRetirement, McpCore, NotificationsCore, OpenIssuesOfVersions, PlanningSprints,
-    PlanningVersions, ProjectsIssueAccess, ProjectsPlanningAccess, ProjectsPluginAccess,
-    ProjectsWorkflowAccess, RulesOfProjects, SprintClosedReaction, VersionReleasedReaction,
-    WorkflowDoneStatuses, WorkflowInitialStatus, WorkflowStatuses,
+    PlanningVersions, ProjectSearchableIssues, ProjectsIssueAccess, ProjectsPlanningAccess,
+    ProjectsPluginAccess, ProjectsSearchAccess, ProjectsWorkflowAccess, RulesOfProjects,
+    SprintClosedReaction, VersionReleasedReaction, WorkflowDoneStatuses, WorkflowInitialStatus,
+    WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, StorageError as IssueStorageError,
@@ -49,6 +50,7 @@ use ceiba_projects::application::ports::{
 };
 use ceiba_projects::domain::{ProjectCode, ProjectEvent};
 use ceiba_projects::testing::InMemoryProjectRepository;
+use ceiba_search::testing::{InMemorySavedFilterRepository, SilentFilterEvents};
 use ceiba_workflow::application::ports::{
     EventPublisher as WorkflowEventPublisher, StorageError as WorkflowStorageError,
 };
@@ -363,6 +365,19 @@ pub type TestWorkflowAccess = ProjectsWorkflowAccess<InMemoryProjectRepository, 
 pub type TestProjectPluginAccess = ProjectsPluginAccess<InMemoryProjectRepository, TestAccess>;
 pub type TestPlanningAccess = ProjectsPlanningAccess<InMemoryProjectRepository, TestAccess>;
 
+/// What search asks of projects and of the modules that own what a query
+/// names (E8-1), over the same repositories.
+pub type TestSearchAccess = ProjectsSearchAccess<InMemoryProjectRepository, TestAccess>;
+pub type TestSearchableIssues = ProjectSearchableIssues<
+    InMemoryAccountRepository,
+    InMemoryProjectRepository,
+    TestAccess,
+    InMemoryWorkflowRepository,
+    InMemorySprintRepository,
+    InMemoryVersionRepository,
+    InMemoryIssueRepository,
+>;
+
 /// What projects asks of identity: the bridge of `ceiba-integration` over
 /// the same in-memory accounts and organizations the API uses.
 pub type TestAccess =
@@ -588,6 +603,9 @@ pub struct TestPorts {
     pub versions: InMemoryVersionRepository,
     pub planning_access: TestPlanningAccess,
     pub project_plugin_access: TestProjectPluginAccess,
+    pub saved_filters: InMemorySavedFilterRepository,
+    pub search_access: TestSearchAccess,
+    pub searchable_issues: TestSearchableIssues,
     pub plugin_choices: InMemoryPluginChoiceRepository,
     pub write_budget: InMemoryWriteBudget,
     pub health: InMemoryStorageHealth,
@@ -615,6 +633,7 @@ impl TestPorts {
         let issue_access = ProjectsIssueAccess::new(projects.clone(), access.clone());
         let planning_access = ProjectsPlanningAccess::new(projects.clone(), access.clone());
         let project_plugin_access = ProjectsPluginAccess::new(projects.clone(), access.clone());
+        let search_access = ProjectsSearchAccess::new(projects.clone(), access.clone());
         let initial_status = WorkflowInitialStatus::new(workflows.clone());
         let workflow_status = WorkflowStatuses::new(workflows.clone());
         let sprints = InMemorySprintRepository::new();
@@ -696,6 +715,15 @@ impl TestPorts {
             access: issue_access.clone(),
             choices: plugin_choices.clone(),
         };
+        let searchable_issues = ProjectSearchableIssues {
+            accounts: accounts.inner.clone(),
+            projects: projects.clone(),
+            organizations: access.clone(),
+            workflows: workflows.clone(),
+            sprints: sprints.clone(),
+            versions: versions.clone(),
+            issues: issues.clone(),
+        };
         Self {
             accounts,
             organizations,
@@ -750,6 +778,9 @@ impl TestPorts {
             versions,
             planning_access,
             project_plugin_access,
+            saved_filters: InMemorySavedFilterRepository::default(),
+            search_access,
+            searchable_issues,
             plugin_choices,
             write_budget: InMemoryWriteBudget::new(),
             health: InMemoryStorageHealth::default(),
@@ -926,6 +957,26 @@ impl PlanningPorts for TestPorts {
     }
     fn version_events(&self) -> &Self::VersionEvents {
         &self.planning_events
+    }
+}
+
+impl SearchPorts for TestPorts {
+    type SavedFilters = InMemorySavedFilterRepository;
+    type SearchAccess = TestSearchAccess;
+    type SearchableIssues = TestSearchableIssues;
+    type FilterEvents = SilentFilterEvents;
+
+    fn saved_filters(&self) -> &Self::SavedFilters {
+        &self.saved_filters
+    }
+    fn search_access(&self) -> &Self::SearchAccess {
+        &self.search_access
+    }
+    fn searchable_issues(&self) -> &Self::SearchableIssues {
+        &self.searchable_issues
+    }
+    fn filter_events(&self) -> &Self::FilterEvents {
+        &SilentFilterEvents
     }
 }
 

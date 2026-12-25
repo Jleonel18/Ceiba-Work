@@ -9,15 +9,16 @@ use ceiba_ai_providers::AiProviders;
 use ceiba_github_api::GitHubApi;
 use ceiba_http::{
     AiPorts, EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts,
-    PlanningPorts, PluginPorts, ProjectPorts, WorkflowPorts,
+    PlanningPorts, PluginPorts, ProjectPorts, SearchPorts, WorkflowPorts,
 };
 use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublisher, StorageError};
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
     AiCore, EmailCore, GitHubCore, IdentityOrganizationAccess, IssuesStatusRetirement, McpCore,
     NotificationsCore, OpenIssuesOfVersions, PlanningSprints, PlanningVersions,
-    ProjectsIssueAccess, ProjectsPlanningAccess, ProjectsPluginAccess, ProjectsWorkflowAccess,
-    RulesOfProjects, WorkflowInitialStatus, WorkflowStatuses,
+    ProjectSearchableIssues, ProjectsIssueAccess, ProjectsPlanningAccess, ProjectsPluginAccess,
+    ProjectsSearchAccess, ProjectsWorkflowAccess, RulesOfProjects, WorkflowInitialStatus,
+    WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssuesEventPublisher, StorageError as IssuesStorageError,
@@ -32,6 +33,8 @@ use ceiba_projects::application::ports::{
     EventPublisher as ProjectsEventPublisher, StorageError as ProjectsStorageError,
 };
 use ceiba_projects::domain::ProjectEvent;
+use ceiba_search::application::ports::{FilterEventPublisher, StorageError as SearchStorageError};
+use ceiba_search::domain::FilterEvent;
 use ceiba_security::{
     Argon2idPasswordHasher, RandomProjectCodeGenerator, RandomSessionTokens,
     RandomTeamCodeGenerator, SecretVault,
@@ -141,6 +144,13 @@ impl VersionEventPublisher for DeliveryWaker {
     }
 }
 
+impl FilterEventPublisher for DeliveryWaker {
+    async fn publish(&self, _event: FilterEvent) -> Result<(), SearchStorageError> {
+        self.wake();
+        Ok(())
+    }
+}
+
 impl IssuesEventPublisher for DeliveryWaker {
     async fn publish(&self, _event: IssueEvent) -> Result<(), IssuesStorageError> {
         self.wake();
@@ -179,6 +189,17 @@ pub(crate) fn notifications_core<E: Engine>(
         ids: UuidV7Generator::new(SystemClock),
     }
 }
+
+/// What search reads of a project, over the repositories of one engine.
+type EngineSearchableIssues<E> = ProjectSearchableIssues<
+    <E as Engine>::Accounts,
+    <E as Engine>::Projects,
+    IdentityOrganizationAccess<<E as Engine>::Accounts, <E as Engine>::Organizations>,
+    <E as Engine>::Workflows,
+    <E as Engine>::Sprints,
+    <E as Engine>::Versions,
+    <E as Engine>::Issues,
+>;
 
 /// What the MCP plugin asks of the modules, for one engine.
 pub type EngineMcpCore<E> = McpCore<
@@ -300,6 +321,12 @@ pub struct Ports<E: Engine> {
         ProjectsIssueAccess<E::Projects, IdentityOrganizationAccess<E::Accounts, E::Organizations>>,
     sprints: E::Sprints,
     versions: E::Versions,
+    saved_filters: E::SavedFilters,
+    search_access: ProjectsSearchAccess<
+        E::Projects,
+        IdentityOrganizationAccess<E::Accounts, E::Organizations>,
+    >,
+    searchable_issues: EngineSearchableIssues<E>,
     planning_access: ProjectsPlanningAccess<
         E::Projects,
         IdentityOrganizationAccess<E::Accounts, E::Organizations>,
@@ -391,6 +418,23 @@ impl<E: Engine> Ports<E> {
             ),
             sprints: storage.sprints(),
             versions: storage.versions(),
+            saved_filters: storage.saved_filters(),
+            search_access: ProjectsSearchAccess::new(
+                storage.projects(),
+                IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
+            ),
+            searchable_issues: ProjectSearchableIssues {
+                accounts: storage.accounts(),
+                projects: storage.projects(),
+                organizations: IdentityOrganizationAccess::new(
+                    storage.accounts(),
+                    storage.organizations(),
+                ),
+                workflows: storage.workflows(),
+                sprints: storage.sprints(),
+                versions: storage.versions(),
+                issues: storage.issues(),
+            },
             planning_access: ProjectsPlanningAccess::new(
                 storage.projects(),
                 IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
@@ -625,6 +669,29 @@ impl<E: Engine> PlanningPorts for Ports<E> {
         &self.events
     }
     fn version_events(&self) -> &Self::VersionEvents {
+        &self.events
+    }
+}
+
+impl<E: Engine> SearchPorts for Ports<E> {
+    type SavedFilters = E::SavedFilters;
+    type SearchAccess = ProjectsSearchAccess<
+        E::Projects,
+        IdentityOrganizationAccess<E::Accounts, E::Organizations>,
+    >;
+    type SearchableIssues = EngineSearchableIssues<E>;
+    type FilterEvents = DeliveryWaker;
+
+    fn saved_filters(&self) -> &Self::SavedFilters {
+        &self.saved_filters
+    }
+    fn search_access(&self) -> &Self::SearchAccess {
+        &self.search_access
+    }
+    fn searchable_issues(&self) -> &Self::SearchableIssues {
+        &self.searchable_issues
+    }
+    fn filter_events(&self) -> &Self::FilterEvents {
         &self.events
     }
 }
