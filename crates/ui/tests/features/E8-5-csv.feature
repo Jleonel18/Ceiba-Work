@@ -159,7 +159,7 @@ Característica: Exportar e importar tareas en CSV
     Dado que "pedro.r" ya inició sesión en el navegador
     Y que abre la pestaña «Lista» del proyecto "PC"
     Cuando pulsa «Importar»
-    Y elige un archivo de 5242881 bytes
+    Y elige para importar un archivo de 5242881 bytes
     Entonces el diálogo de importar dice "es demasiado grande"
     Y la importación está en el paso "elegir"
     Y el archivo se miró 0 veces
@@ -170,7 +170,7 @@ Característica: Exportar e importar tareas en CSV
     Dado que "pedro.r" ya inició sesión en el navegador
     Y que abre la pestaña «Lista» del proyecto "PC"
     Cuando pulsa «Importar»
-    Y elige un archivo de 5242880 bytes
+    Y elige para importar un archivo de 5242880 bytes
     Entonces el archivo se miró 1 veces sin crear estados
 
   Escenario: Al elegir el archivo se mira y se dice lo que se hará
@@ -260,11 +260,11 @@ Característica: Exportar e importar tareas en CSV
     Y elige el archivo "tareas.csv"
     Entonces se ofrece crear los estados que faltan, sin marcar
     Y la vista previa dice que se crearán 3 de 3 filas
-    Cuando marca «Crear los estados que faltan»
+    Cuando pulsa la casilla «Crear los estados que faltan»
     Entonces el archivo se miró 2 veces y la última creando estados
     Y la vista previa dice que se crearán 2 de 3 filas
     Y se ofrece crear los estados que faltan, marcado
-    Cuando marca «Crear los estados que faltan»
+    Cuando pulsa la casilla «Crear los estados que faltan»
     Entonces el archivo se miró 3 veces y la última sin crear estados
     Y la vista previa dice que se crearán 3 de 3 filas
 
@@ -286,9 +286,9 @@ Característica: Exportar e importar tareas en CSV
     Y que pulsa «Importar»
     Y que elige el archivo "tareas.csv"
     Y que el servidor tarda en responder las miradas del archivo
-    Cuando marca «Crear los estados que faltan»
-    Y marca «Crear los estados que faltan»
-    Y marca «Crear los estados que faltan»
+    Cuando pulsa la casilla «Crear los estados que faltan»
+    Y pulsa la casilla «Crear los estados que faltan»
+    Y pulsa la casilla «Crear los estados que faltan»
     Entonces la importación no se puede confirmar
     Cuando las respuestas llegan en orden contrario
     Entonces la vista previa dice que se crearán 2 de 3 filas
@@ -306,7 +306,7 @@ Característica: Exportar e importar tareas en CSV
     Y que pulsa «Importar»
     Y que elige el archivo "tareas.csv"
     Y que el servidor tarda en responder las miradas del archivo
-    Cuando marca «Crear los estados que faltan»
+    Cuando pulsa la casilla «Crear los estados que faltan»
     Entonces la importación no se puede confirmar
     Cuando confirma la importación
     Entonces no se importó nada
@@ -366,7 +366,7 @@ Característica: Exportar e importar tareas en CSV
     Y que abre la pestaña «Lista» del proyecto "PC"
     Cuando pulsa «Importar»
     Y elige el archivo "tareas.csv"
-    Y marca «Crear los estados que faltan»
+    Y pulsa la casilla «Crear los estados que faltan»
     Y elige otro archivo
     Entonces la importación está en el paso "elegir"
     Cuando elige el archivo "tareas.csv"
@@ -403,7 +403,7 @@ Característica: Exportar e importar tareas en CSV
     Y que abre la pestaña «Lista» del proyecto "PC"
     Cuando pulsa «Importar»
     Y elige el archivo "tareas.csv"
-    Y marca «Crear los estados que faltan»
+    Y pulsa la casilla «Crear los estados que faltan»
     Y confirma la importación
     Entonces se importó 1 veces creando estados
     Y el tablero se ha pedido 2 veces
@@ -529,7 +529,7 @@ Característica: Exportar e importar tareas en CSV
     Y abre la pestaña «Lista» del proyecto "PC"
     Y llegan las respuestas
     Entonces no hay ningún diálogo de importar
-    Y las tareas del proyecto "PC" se han vuelto a leer tras la respuesta
+    Y las tareas se han pedido 4 veces
 
   Escenario: La sesión vence al importar
     Dado que "pedro.r" ya inició sesión en el navegador

@@ -7,6 +7,7 @@ pub mod bell;
 pub mod board;
 pub mod bulk;
 pub mod create;
+pub mod csv;
 pub mod email;
 pub mod entry;
 pub mod github;

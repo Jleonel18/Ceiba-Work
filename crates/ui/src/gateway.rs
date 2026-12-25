@@ -793,6 +793,65 @@ pub struct SearchResult {
     pub query: String,
 }
 
+/// The largest file an import takes (E8-5): the server refuses more, so one
+/// that does not fit is refused without reading or sending it.
+pub const MAX_IMPORT_BYTES: u64 = 5 * 1024 * 1024;
+
+/// What separates the cells of an export (E8-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Separator {
+    Comma,
+    /// What Excel expects in Spanish and other languages.
+    Semicolon,
+}
+
+impl Separator {
+    /// How the API writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Comma => "comma",
+            Self::Semicolon => "semicolon",
+        }
+    }
+}
+
+/// A row of the file that would not be created, by its number there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportProblem {
+    pub row: u32,
+    pub code: String,
+}
+
+/// What looking at a file answers, without creating anything (E8-5).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportPreview {
+    pub rows: u32,
+    pub ready: u32,
+    pub missing_statuses: Vec<String>,
+    pub can_create_statuses: bool,
+    pub unknown_people: Vec<String>,
+    pub unknown_sprints: Vec<String>,
+    pub unknown_versions: Vec<String>,
+    pub ignored_columns: Vec<String>,
+    pub problems: Vec<ImportProblem>,
+}
+
+/// A row that was not created, or with `created` one that was, but a later
+/// step of it was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportFailure {
+    pub row: u32,
+    pub code: String,
+    pub created: bool,
+}
+
+/// What an import answers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportReport {
+    pub created: u32,
+    pub failed: Vec<ImportFailure>,
+}
+
 /// A saved filter of a project (E8-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedFilter {
@@ -1768,6 +1827,34 @@ pub trait Gateway {
         issues: &[IssueId],
         change: &IssuesChange,
     ) -> Result<ChangedIssues, GatewayError>;
+
+    /// `GET …/export?q=&language=&separator=` (E8-5): the file as it is.
+    async fn export_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        query: &str,
+        language: Language,
+        separator: Separator,
+    ) -> Result<FileContent, GatewayError>;
+
+    /// `POST …/import?apply=false&create_statuses=` (E8-5): creates nothing.
+    async fn preview_import(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        content: &FileContent,
+        create_statuses: bool,
+    ) -> Result<ImportPreview, GatewayError>;
+
+    /// `POST …/import?apply=true&create_statuses=` (E8-5).
+    async fn import_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        content: &FileContent,
+        create_statuses: bool,
+    ) -> Result<ImportReport, GatewayError>;
 
     /// `POST …/issues/deletions` (E8-4).
     async fn delete_issues(

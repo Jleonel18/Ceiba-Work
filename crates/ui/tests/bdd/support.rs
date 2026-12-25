@@ -23,6 +23,7 @@ use ceiba_ui::gateway::{
     StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use ceiba_ui::gateway::{ChangedIssues, DeletedIssues, IssuesChange, RefusedIssue};
+use ceiba_ui::gateway::{ImportFailure, ImportPreview, ImportReport, Separator};
 use ceiba_ui::{Clipboard, Language, Storage};
 
 /// The password every account of the scenarios has unless one is given.
@@ -119,6 +120,9 @@ pub enum Call {
     DeleteFilter,
     ChangeIssues,
     DeleteIssues,
+    ExportIssues,
+    PreviewImport,
+    ImportIssues,
 }
 
 /// The account of a username, as the fake API names it: `id-<username>`,
@@ -224,6 +228,17 @@ pub struct FakeServer {
     /// issues. A query with no answer here finds every issue.
     pub search_answers: RefCell<HashMap<String, (Vec<String>, String)>>,
     pub search_requests: RefCell<Vec<(String, Language)>>,
+    /// Every export asked for (E8-5).
+    pub export_requests: RefCell<Vec<(String, Language, Separator)>>,
+    /// Every look at a file and every import: whether to create statuses.
+    pub looks: RefCell<Vec<bool>>,
+    pub imports: RefCell<Vec<bool>>,
+    /// What a look answers, by whether statuses would be created.
+    pub previews: RefCell<HashMap<bool, ImportPreview>>,
+    /// How many issues an import creates, one by default, and the rows it
+    /// says failed.
+    pub import_creates: Cell<Option<u32>>,
+    pub import_failures: RefCell<Vec<ImportFailure>>,
     /// Every change of many issues asked for (E8-4).
     pub change_requests: RefCell<Vec<(Vec<IssueId>, IssuesChange)>>,
     /// Every deletion of many issues asked for (E8-4).
@@ -559,6 +574,20 @@ impl FakeServer {
 
     fn code(code: &str) -> GatewayError {
         refusal(code)
+    }
+
+    /// The look of the scenario, else one row ready to be created.
+    fn preview_of(&self, create_statuses: bool) -> ImportPreview {
+        let previews = self.previews.borrow();
+        previews
+            .get(&create_statuses)
+            .or_else(|| previews.get(&false))
+            .cloned()
+            .unwrap_or_else(|| ImportPreview {
+                rows: 1,
+                ready: 1,
+                ..ImportPreview::default()
+            })
     }
 
     /// The account of the session, or `invalid_session`: the session of
@@ -2509,6 +2538,97 @@ impl Gateway for FakeServer {
         });
         self.answer(Call::ChangeIssues)?;
         Ok(answer)
+    }
+
+    /// Reads no query and writes no CSV, as the interface does not (D34).
+    async fn export_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        query: &str,
+        language: Language,
+        separator: Separator,
+    ) -> Result<FileContent, GatewayError> {
+        self.export_requests
+            .borrow_mut()
+            .push((query.to_owned(), language, separator));
+        self.enter(Call::ExportIssues)?;
+        self.project_role(organization, project)?;
+        self.answer(Call::ExportIssues)?;
+        Ok(FileContent::new(b"Key\r\n"))
+    }
+
+    /// Answers what the scenario says of the file, which it does not read.
+    async fn preview_import(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        _content: &FileContent,
+        create_statuses: bool,
+    ) -> Result<ImportPreview, GatewayError> {
+        self.looks.borrow_mut().push(create_statuses);
+        self.enter(Call::PreviewImport)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        self.answer(Call::PreviewImport)?;
+        Ok(self.preview_of(create_statuses))
+    }
+
+    /// Creates as many issues as the scenario says, and the statuses the
+    /// look said were missing if asked.
+    async fn import_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        _content: &FileContent,
+        create_statuses: bool,
+    ) -> Result<ImportReport, GatewayError> {
+        self.imports.borrow_mut().push(create_statuses);
+        self.enter(Call::ImportIssues)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let missing = if create_statuses {
+            self.preview_of(true).missing_statuses
+        } else {
+            Vec::new()
+        };
+        let statuses: Vec<BoardStatus> = missing
+            .into_iter()
+            .map(|name| BoardStatus {
+                id: StatusId(self.new_id()),
+                name,
+                group: StatusGroup::InProgress,
+                retiring: false,
+            })
+            .collect();
+        let created = self.import_creates.get().unwrap_or(1);
+        let ids: Vec<IssueId> = (0..created).map(|_| IssueId(self.new_id())).collect();
+        self.with_project_id(project, |found| {
+            if let Some(workflow) = &mut found.workflow {
+                workflow.statuses.extend(statuses);
+            }
+            for id in ids {
+                let number = found.next_issue;
+                found.next_issue += 1;
+                let mut issue = found.issues[0].clone();
+                issue.id = id;
+                issue.number = number;
+                issue.key = format!("{}-{number}", found.key);
+                issue.parent = None;
+                issue.revision = 1;
+                issue.rank = rank_after_last(&found.issues);
+                found.issues.push(issue);
+            }
+        });
+        self.answer(Call::ImportIssues)?;
+        Ok(ImportReport {
+            created,
+            failed: self.import_failures.borrow().clone(),
+        })
     }
 
     /// Deletes each issue as the server does: the subtasks first, and not

@@ -359,6 +359,32 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                 .change_issues(&organization, &project, &issues, &change)
                 .await,
         ),
+        Command::ExportIssues(ticket, organization, project, query, language, separator) => {
+            Msg::Exported(
+                ticket,
+                gateway
+                    .export_issues(&organization, &project, &query, language, separator)
+                    .await,
+            )
+        }
+        Command::PreviewImport(ticket, organization, project, content, create_statuses) => {
+            Msg::ImportLooked(
+                ticket,
+                gateway
+                    .preview_import(&organization, &project, &content, create_statuses)
+                    .await,
+            )
+        }
+        Command::ImportIssues(ticket, organization, project, content, create_statuses) => {
+            Msg::Imported(
+                ticket,
+                gateway
+                    .import_issues(&organization, &project, &content, create_statuses)
+                    .await,
+            )
+        }
+        // Saving a file is the shell's (`Command::SaveExport`).
+        Command::SaveExport { .. } => return None,
         Command::DeleteIssues(ticket, organization, project, issues) => Msg::BulkDeleted(
             ticket,
             gateway

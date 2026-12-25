@@ -14,6 +14,7 @@ mod backlog;
 mod board;
 mod bulk;
 mod comments;
+mod csv;
 mod dependencies;
 mod details;
 mod drag;
@@ -85,6 +86,13 @@ pub struct UiWorld {
     pub slow_searches: bool,
     /// «La respuesta de los cambios en bloque llega tarde» (E8-4).
     pub slow_bulk_answers: bool,
+    /// The answers of an export, a look at a file and an import wait in
+    /// `held_answers` (E8-5).
+    pub slow_exports: bool,
+    pub slow_looks: bool,
+    pub slow_imports: bool,
+    /// The files the interface asked to keep, with their names (E8-5).
+    pub downloads: Vec<(String, ceiba_ui::gateway::FileContent)>,
     /// Holds the successful answer of the next watch or unwatch (E4-7).
     pub slow_watch_answers: bool,
     pub held_answers: VecDeque<Msg>,
@@ -126,6 +134,10 @@ impl Default for UiWorld {
             slow_issue_history: false,
             slow_searches: false,
             slow_bulk_answers: false,
+            slow_exports: false,
+            slow_looks: false,
+            slow_imports: false,
+            downloads: Vec::new(),
             slow_watch_answers: false,
             held_answers: VecDeque::new(),
             finishing: None,
@@ -218,6 +230,13 @@ impl UiWorld {
                 self.waits.push_back(command);
                 continue;
             }
+            if let Command::SaveExport { name, content, .. } = command {
+                self.downloads.push((name, content));
+                continue;
+            }
+            let export = matches!(command, Command::ExportIssues(..));
+            let look = matches!(command, Command::PreviewImport(..));
+            let import = matches!(command, Command::ImportIssues(..));
             let reads = matches!(command, Command::LoadWorkflow(..));
             if (self.slow && changes) || (self.slow_reads && reads) {
                 self.held.push_back(command);
@@ -246,6 +265,9 @@ impl UiWorld {
                     || slow_history_answer
                     || (self.slow_searches && search)
                     || (self.slow_bulk_answers && bulk)
+                    || (self.slow_exports && export)
+                    || (self.slow_looks && look)
+                    || (self.slow_imports && import)
                 {
                     self.held_answers.push_back(msg);
                     continue;
@@ -281,6 +303,9 @@ impl UiWorld {
         self.slow_watch_answers = false;
         self.slow_searches = false;
         self.slow_bulk_answers = false;
+        self.slow_exports = false;
+        self.slow_looks = false;
+        self.slow_imports = false;
         let answers: Vec<Msg> = self.held_answers.drain(..).collect();
         for msg in answers {
             let app = self.app.as_mut().expect("no page was opened");

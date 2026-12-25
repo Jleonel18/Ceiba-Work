@@ -574,6 +574,16 @@ impl ProjectPage {
         self.project.role != ProjectRole::ReadOnly
     }
 
+    /// Every member takes the issues out to a file (`ProjectAction::ExportData`).
+    pub fn exports_data(&self) -> bool {
+        true
+    }
+
+    /// Whoever writes brings issues from a file (`ProjectAction::ImportData`).
+    pub fn imports_data(&self) -> bool {
+        self.project.role != ProjectRole::ReadOnly
+    }
+
     /// Whether a card of the board may be dragged (E5-4, D54): whoever may
     /// write in the project, one move at a time.
     pub fn can_drag_cards(&self) -> bool {

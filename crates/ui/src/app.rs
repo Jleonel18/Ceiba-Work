@@ -7,6 +7,7 @@ mod attachments;
 mod bell;
 mod board;
 mod bulk;
+mod csv;
 mod details;
 mod email;
 mod entry;
@@ -24,15 +25,15 @@ mod versions;
 use crate::gateway::{
     AccessLevel, AccessTokens, AccountId, AiReply, AiTurn, BoardIssue, ChangedIssues, Column,
     DeletedIssues, EmailSettings, Failure, FileContent, FilterDraft, GatewayError,
-    GitHubRepository, IssueAttachment, IssueComment, IssueEdit, IssueGitHub, IssueHistoryPage,
-    IssueId, IssueType, IssueWatcher, IssuedResetCode, IssuesChange, Me, Mode, MyOrganization,
-    NewAccessToken, NewAccount, NewIssue, NewOrganization, NewProject, NewSprint, NewWorkspace,
-    Notification, OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins,
-    Placement, PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit, ProjectGitHub,
-    ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules, ProjectSummary,
-    ProjectTemplate, RequestId, SavedFilter, SearchResult, ServerInfo, SessionId, SessionInfo,
-    Sprint, SprintEdit, StatusGroup, StatusId, Version, VersionDraft, Workflow, WorkflowChange,
-    WorkspaceUse,
+    GitHubRepository, ImportPreview, ImportReport, IssueAttachment, IssueComment, IssueEdit,
+    IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode, IssuesChange,
+    Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue, NewOrganization, NewProject,
+    NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember,
+    OrganizationPlugins, Placement, PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit,
+    ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules,
+    ProjectSummary, ProjectTemplate, RequestId, SavedFilter, SearchResult, Separator, ServerInfo,
+    SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId, Version, VersionDraft,
+    Workflow, WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -40,6 +41,7 @@ use crate::screens::bell::Bell;
 use crate::screens::board::{BoardScope, IssueAttachmentNotice, IssuePanelTab};
 use crate::screens::bulk::{BulkDialog, ChangeForm};
 use crate::screens::create::{CreateDialog, CreateNotice, KeyError, NameError, suggest_key};
+use crate::screens::csv::ImportError;
 use crate::screens::entry::{EntryField, EntryForm, EntryKind, EntryNotice};
 use crate::screens::join::{JoinDialog, JoinNotice};
 use crate::screens::login::{LoginField, LoginForm, LoginNotice};
@@ -617,6 +619,25 @@ pub enum Msg {
     BulkDeleteConfirmed,
     BulkChanged(Ticket, Result<ChangedIssues, GatewayError>),
     BulkDeleted(Ticket, Result<DeletedIssues, GatewayError>),
+    /// «Exportar» in the list (E8-5).
+    ExportPressed,
+    ExportSeparatorChosen(Separator),
+    ExportConfirmed,
+    ExportClosed,
+    Exported(Ticket, Result<FileContent, GatewayError>),
+    /// «Importar» in the list (E8-5).
+    ImportPressed,
+    ImportClosed,
+    /// The file chosen, with its name.
+    ImportFileChosen(String, FileContent),
+    /// The browser did not hand the file over: too big or unreadable.
+    ImportFileRefused(ImportError),
+    ImportAnotherPressed,
+    ImportStatusesToggled,
+    ImportLookRetried,
+    ImportConfirmed,
+    ImportLooked(Ticket, Result<ImportPreview, GatewayError>),
+    Imported(Ticket, Result<ImportReport, GatewayError>),
 }
 
 impl Msg {
@@ -724,6 +745,29 @@ pub enum Command {
     LoadIssues(Ticket, OrganizationId, ProjectId),
     LoadVersions(Ticket, OrganizationId, ProjectId),
     Search(Ticket, OrganizationId, ProjectId, String, Language),
+    /// The issues of a query as a CSV file (E8-5).
+    ExportIssues(
+        Ticket,
+        OrganizationId,
+        ProjectId,
+        String,
+        Language,
+        Separator,
+    ),
+    /// The shell keeps the exported file: a download of the browser, or in
+    /// the desktop the same request again, which it saves.
+    SaveExport {
+        name: String,
+        content: FileContent,
+        organization: OrganizationId,
+        project: ProjectId,
+        query: String,
+        language: Language,
+        separator: Separator,
+    },
+    /// Looks at a file without creating anything, and then creates (E8-5).
+    PreviewImport(Ticket, OrganizationId, ProjectId, FileContent, bool),
+    ImportIssues(Ticket, OrganizationId, ProjectId, FileContent, bool),
     LoadFilters(Ticket, OrganizationId, ProjectId, Language),
     SaveFilter(Ticket, OrganizationId, ProjectId, FilterDraft, Language),
     /// With the filter and the revision it is edited from.
@@ -1554,6 +1598,21 @@ impl App {
             Msg::BulkDeleteConfirmed => self.confirm_bulk_deletion(),
             Msg::BulkChanged(ticket, answer) => self.bulk_changed(ticket, answer),
             Msg::BulkDeleted(ticket, answer) => self.bulk_deleted(ticket, answer),
+            Msg::ExportPressed => self.open_export(),
+            Msg::ExportSeparatorChosen(separator) => self.choose_separator(separator),
+            Msg::ExportConfirmed => self.confirm_export(),
+            Msg::ExportClosed => self.close_export(),
+            Msg::Exported(ticket, answer) => self.exported(ticket, answer),
+            Msg::ImportPressed => self.open_import(),
+            Msg::ImportClosed => self.close_import(),
+            Msg::ImportFileChosen(name, content) => self.choose_import_file(name, content),
+            Msg::ImportFileRefused(error) => self.refuse_import_file(error),
+            Msg::ImportAnotherPressed => self.choose_another_file(),
+            Msg::ImportStatusesToggled => self.toggle_create_statuses(),
+            Msg::ImportLookRetried => self.retry_look(),
+            Msg::ImportConfirmed => self.confirm_import(),
+            Msg::ImportLooked(ticket, answer) => self.import_looked(ticket, answer),
+            Msg::Imported(ticket, answer) => self.imported(ticket, answer),
             Msg::FilterDeleted(ticket, answer) => self.filter_deleted(ticket, answer),
             Msg::RetryVersionsPressed => self.load_versions(),
             Msg::NewVersionPressed => self.open_new_version(),
